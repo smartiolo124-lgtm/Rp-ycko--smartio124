@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 72" fill="none">
+  <rect width="240" height="72" rx="12" fill="#0f172a"/>
+  <g transform="translate(26, 14)">
+    <polygon points="22,2 42,14 42,32 22,44 2,32 2,14" stroke="#38bdf8" stroke-width="3" fill="#0284c7" fill-opacity="0.18"/>
+    <path d="M22 8L35 28H27L22 19L17 28H9L22 8Z" fill="#ffffff"/>
+  </g>
+  <text x="82" y="44" fill="#ffffff" font-family="Arial, Helvetica, sans-serif" font-weight="900" font-size="25" letter-spacing="2.5">MAXUS</text>
+</svg>

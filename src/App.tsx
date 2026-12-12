@@ -1,0 +1,1758 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Backpack,
+  Briefcase,
+  Calendar,
+  CandlestickChart,
+  Car,
+  Dices,
+  Download,
+  FolderArchive,
+  FolderKanban,
+  LayoutDashboard,
+  Lock,
+  Menu,
+  MessageSquareHeart,
+  Music,
+  Palette,
+  ReceiptText,
+  Smartphone,
+  Truck,
+  User,
+  Video,
+  Volume2,
+  VolumeX,
+  Wallet,
+  Warehouse,
+  X,
+} from 'lucide-react';
+import { ExportGameProjectModal } from './components/ExportGameProjectModal';
+import { gameAudio } from './game/audio';
+import { AtmView } from './components/AtmView';
+import { CasinoView } from './components/CasinoView';
+import { GarageShowroomView } from './components/GarageShowroomView';
+import { HeavyArrestProcedureModal } from './components/HeavyArrestProcedureModal';
+import { HideoutView } from './components/HideoutView';
+import { HomeSearchWarrantModal } from './components/HomeSearchWarrantModal';
+import { InventoryView } from './components/InventoryView';
+import { LegalStatusBadge } from './components/LegalStatusBadge';
+import { LiveSceneView } from './components/LiveSceneView';
+import { LoansView } from './components/LoansView';
+import { MeCharacterView } from './components/MeCharacterView';
+import { OverviewView } from './components/OverviewView';
+import { ParentsView } from './components/ParentsView';
+import { AdulthoodHousingModals } from './components/AdulthoodHousingModals';
+import { RealEstatePanel } from './components/RealEstatePanel';
+import { SaveSlotsView } from './components/SaveSlotsView';
+import { PhoneAppId, SmartphoneOverlay } from './components/SmartphoneOverlay';
+import { evaluateParentsAutoEviction } from './game/adulthoodHousing';
+import { syncMordDocumentIssuanceTimer } from './game/mordSystem';
+import { advanceBankAmlCasesOnClock } from './game/bankAmlSystem';
+import { SmugglingRouteModal } from './components/SmugglingRouteModal';
+import { TradingView } from './components/TradingView';
+import {
+  PolicePrisonTransportOverlay,
+  PoliceTransportEventInfo,
+} from './components/PolicePrisonTransportOverlay';
+import { WorkShiftBlackoutOverlay } from './components/WorkShiftBlackoutOverlay';
+import { Workplace2DShiftModal } from './components/Workplace2DShiftModal';
+import { TruckingCareerView } from './components/TruckingCareerView';
+import { WorkView } from './components/WorkView';
+import {
+  ASSETS_IMAGES,
+  clampTimeSpeed,
+  formatDatePL,
+  formatJobScheduleHours,
+  formatPLN,
+  formatShortDatePL,
+  getExactAge,
+} from './game/catalog';
+import { processExpiredVehicleRentals, VehicleRentalContract } from './game/automotiveWebPortals';
+import { OlxCarListing } from './game/cars';
+import {
+  advanceDays,
+  advanceGameMinutes,
+  calculateJobPayroll,
+  createNewSaveGame,
+  dismissLegalNotice,
+  executeScheduledWorkShift,
+  formatLegalRemainingTime,
+  formatPrisonDurationDaysPL,
+  getBackpackCount,
+  getPlayerLocationZone,
+  getUnreadSmugglingOffersCount,
+  isPhoneConfiscatedInPrison,
+  isPlayerInPrison,
+  setPhoneChargingState,
+  shouldTriggerScheduledWorkShift,
+} from './game/engine';
+import { getHappinessStageInfo, HAPPINESS_STAGES } from './game/happiness';
+import { loadSlotsStore, persistSlotsStore } from './game/storage';
+import { applyThemeToDocument, loadSavedTheme, THEME_OPTIONS, ThemeId } from './game/theme';
+import {
+  ActiveTab,
+  CharacterStartPreferences,
+  HappinessNotice,
+  JobOffer,
+  SaveGame,
+  SaveSlotsStore,
+  SlotId,
+  StartingHappinessMood,
+  WorkShiftOverlayEvent,
+} from './game/types';
+import { Workplace2DResult } from './game/workplace2dBlueprints';
+
+const TAB_TITLES: Record<ActiveTab, string> = {
+  me: 'JA',
+  live: 'Na żywo',
+  overview: 'CZAS',
+  inventory: 'Ekwipunek',
+  garage: 'Garaż i Salony 3D',
+  hideout: 'Dziupla poza miastem',
+  parents: 'Rodzice (AI)',
+  work: 'Praca i Kariera',
+  trucking: 'Praca – Transport ciężarowy',
+  trading: 'Trading i Giełda',
+  loans: 'Pożyczki bankowe (18+)',
+  casino: 'Kasyno Royal (18+)',
+  slots: 'Zapisy / 3 Sloty',
+  atm: 'Bankomat',
+};
+
+function formatAgeYearsPL(years: number): string {
+  const mod10 = years % 10;
+  const mod100 = years % 100;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return `${years} lata`;
+  }
+  return `${years} lat`;
+}
+
+function formatHeaderPLN(amount: number): string {
+  const rounded = Math.round(amount * 100) / 100;
+  const hasCents = Math.abs(rounded % 1) > 0.001;
+  return `${rounded.toLocaleString('pl-PL', {
+    minimumFractionDigits: hasCents ? 2 : 0,
+    maximumFractionDigits: hasCents ? 2 : 0,
+  })} PLN`;
+}
+
+export default function App() {
+  const [store, setStore] = useState<SaveSlotsStore>(() => {
+    const loaded = loadSlotsStore();
+    let changed = false;
+    const nextSlots: Record<SlotId, SaveGame | null> = {
+      1: loaded.slots[1],
+      2: loaded.slots[2],
+      3: loaded.slots[3],
+    };
+    ([1, 2, 3] as SlotId[]).forEach((slotId) => {
+      const slot = nextSlots[slotId];
+      const noticeText = slot?.legal?.lastLegalNotice?.text || '';
+      if (
+        slot &&
+        slot.legal &&
+        noticeText.includes('Sądowy zakaz prowadzenia i sprawa w mSĄD zostały anulowane')
+      ) {
+        nextSlots[slotId] = {
+          ...slot,
+          legal: {
+            ...slot.legal,
+            lastLegalNotice: null,
+          },
+        };
+        changed = true;
+      }
+    });
+    if (changed) {
+      const migrated: SaveSlotsStore = {
+        ...loaded,
+        slots: nextSlots,
+      };
+      persistSlotsStore(migrated);
+      return migrated;
+    }
+    return loaded;
+  });
+  const [theme, setTheme] = useState<ThemeId>(() => loadSavedTheme());
+  const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [currentTrack, setCurrentTrack] = useState<'none' | 'calm' | 'aggressive'>('none');
+  const [isMuted, setIsMuted] = useState(false);
+
+  // Floating Smartphone OS state
+  const [phoneOpen, setPhoneOpen] = useState(false);
+  const [phoneMinimized, setPhoneMinimized] = useState(false);
+  const [requestedPhoneApp, setRequestedPhoneApp] = useState<PhoneAppId | null>(null);
+  const [walletBalanceHidden, setWalletBalanceHidden] = useState(false);
+  const [moodPopoverOpen, setMoodPopoverOpen] = useState(false);
+  const [visibleHappinessNotice, setVisibleHappinessNotice] = useState<HappinessNotice | null>(null);
+  const [slotImportEpoch, setSlotImportEpoch] = useState(0);
+
+  // Shared 3D Garage/Showroom focus triggered from Smartphone OLX or Browser
+  const [inspectedOlxListing, setInspectedOlxListing] = useState<OlxCarListing | null>(null);
+  const [showroomFocusModelId, setShowroomFocusModelId] = useState<string | null>(null);
+  const [manualMoveOutModalOpen, setManualMoveOutModalOpen] = useState(false);
+  const [realEstateOffersModalOpen, setRealEstateOffersModalOpen] = useState(false);
+  const [exportProjectModalOpen, setExportProjectModalOpen] = useState(false);
+
+  const moodPopoverRef = useRef<HTMLDivElement | null>(null);
+  const lastToastSlotIdRef = useRef<SlotId | null>(null);
+  const lastShownHappinessIdRef = useRef<string | null>(null);
+  const happinessToastTimerRef = useRef<number | null>(null);
+  const phoneUiStateRef = useRef<{ isOpen: boolean; isMinimized: boolean }>({
+    isOpen: false,
+    isMinimized: false,
+  });
+  phoneUiStateRef.current = { isOpen: phoneOpen, isMinimized: phoneMinimized };
+  const latestStoreRef = useRef<SaveSlotsStore>(store);
+  const lastPersistTimeRef = useRef<number>(0);
+  const persistTimerRef = useRef<number | null>(null);
+  latestStoreRef.current = store;
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+  }, [theme]);
+
+  const activeSave: SaveGame | null =
+    store.activeSlotId !== null ? store.slots[store.activeSlotId] : null;
+  const activeSlotId = store.activeSlotId;
+  const [isLiveSceneDriving, setIsLiveSceneDriving] = useState(false);
+  const [isShowroomDriving, setIsShowroomDriving] = useState(false);
+  const isTimeSpeedLocked = Boolean(
+    activeSave &&
+      (isPlayerInPrison(activeSave) ||
+        Boolean(activeSave.legal?.activeHeavyArrestProcedure) ||
+        activeSave.activeDrive?.isDriving ||
+        isLiveSceneDriving ||
+        isShowroomDriving)
+  );
+  const activeTimeSpeed = isTimeSpeedLocked
+    ? 1
+    : activeSave
+      ? clampTimeSpeed(activeSave.timeSpeed)
+      : 1;
+  const isPhoneConfiscated = activeSave ? isPhoneConfiscatedInPrison(activeSave) : false;
+
+  const [policeTransportEvent, setPoliceTransportEvent] = useState<PoliceTransportEventInfo | null>(
+    null
+  );
+  const [activeWorkShiftEvent, setActiveWorkShiftEvent] = useState<WorkShiftOverlayEvent | null>(
+    null
+  );
+  const [pendingScheduledShiftJob, setPendingScheduledShiftJob] = useState<JobOffer | null>(null);
+  const [autoWorkRunning, setAutoWorkRunning] = useState(false);
+  const [rentalReturnNotice, setRentalReturnNotice] = useState<VehicleRentalContract | null>(null);
+
+  useEffect(() => {
+    if (!isTimeSpeedLocked || !activeSave || activeSave.timeSpeed === 1) return;
+    setStore((prev) => {
+      if (prev.activeSlotId === null) return prev;
+      const cur = prev.slots[prev.activeSlotId];
+      if (!cur || cur.timeSpeed === 1) return prev;
+      return {
+        ...prev,
+        slots: {
+          ...prev.slots,
+          [prev.activeSlotId]: { ...cur, timeSpeed: 1 },
+        },
+      };
+    });
+  }, [isTimeSpeedLocked, activeSave?.slotId, activeSave?.timeSpeed]);
+  const prevWorkClockRef = useRef<{
+    slotId: SlotId | null;
+    epoch: number;
+    date: string;
+    minutes: number;
+  }>({
+    slotId: null,
+    epoch: -1,
+    date: '',
+    minutes: 0,
+  });
+  const prevIncarcerationRef = useRef<{
+    slotId: SlotId | null;
+    epoch: number;
+    hasPrisonSentence: boolean;
+    hasPretrial: boolean;
+  }>({
+    slotId: null,
+    epoch: -1,
+    hasPrisonSentence: false,
+    hasPretrial: false,
+  });
+
+  useEffect(() => {
+    if (isPhoneConfiscated) {
+      setPhoneOpen(false);
+      setPhoneMinimized(false);
+      setRequestedPhoneApp(null);
+    }
+  }, [isPhoneConfiscated]);
+
+  // Immediately evaluate parents auto-eviction when adult living with parents drops below 20% trust or gets a heavy prison sentence
+  useEffect(() => {
+    if (!activeSave || activeSlotId === null) return;
+    const res = evaluateParentsAutoEviction(activeSave);
+    if (!res.evicted) return;
+    setStore((prev) => {
+      if (prev.activeSlotId !== activeSlotId) return prev;
+      const cur = prev.slots[activeSlotId];
+      if (!cur) return prev;
+      const check = evaluateParentsAutoEviction(cur);
+      if (!check.evicted) return prev;
+      return {
+        ...prev,
+        slots: {
+          ...prev.slots,
+          [activeSlotId]: {
+            ...check.nextState,
+            lastSavedAt: new Date().toISOString(),
+          },
+        },
+      };
+    });
+  }, [
+    activeSlotId,
+    activeSave?.trust,
+    activeSave?.legal?.prisonSentence?.caseNumber,
+    activeSave?.legal?.prisonSentence?.remainingMinutes,
+    activeSave?.currentDate,
+  ]);
+
+  // Detect whenever the player goes to prison or pretrial detention and play the Police Car Transport animation
+  useEffect(() => {
+    if (!activeSave) {
+      prevIncarcerationRef.current = {
+        slotId: null,
+        epoch: slotImportEpoch,
+        hasPrisonSentence: false,
+        hasPretrial: false,
+      };
+      return;
+    }
+
+    const sentence = activeSave.legal?.prisonSentence;
+    const pretrial = activeSave.legal?.pretrialDetention;
+    const hasPrisonSentence = Boolean(sentence && sentence.remainingMinutes > 0);
+    const hasPretrial = Boolean(pretrial && pretrial.remainingMinutes > 0);
+
+    const prev = prevIncarcerationRef.current;
+    const isSameSlotSession = prev.slotId === activeSave.slotId && prev.epoch === slotImportEpoch;
+
+    if (isSameSlotSession) {
+      if (!prev.hasPrisonSentence && hasPrisonSentence && sentence) {
+        const totalDays = Math.max(1, Math.round(sentence.totalMinutes / 1440));
+        setPoliceTransportEvent({
+          destinationType: 'prison',
+          playerName: activeSave.playerName,
+          reason: sentence.reason,
+          durationLabel: formatPrisonDurationDaysPL(totalDays),
+          caseNumber: sentence.caseNumber,
+        });
+        setActiveTab('live');
+      } else if (!prev.hasPretrial && hasPretrial && !hasPrisonSentence && pretrial) {
+        setPoliceTransportEvent({
+          destinationType: 'pretrial',
+          playerName: activeSave.playerName,
+          reason: pretrial.reason,
+          durationLabel: formatLegalRemainingTime(pretrial.remainingMinutes),
+        });
+        setActiveTab('live');
+      }
+    }
+
+    prevIncarcerationRef.current = {
+      slotId: activeSave.slotId,
+      epoch: slotImportEpoch,
+      hasPrisonSentence,
+      hasPretrial,
+    };
+  }, [
+    activeSave,
+    slotImportEpoch,
+    activeSave?.legal?.prisonSentence,
+    activeSave?.legal?.pretrialDetention,
+  ]);
+
+  // Support manual replay of the police car escort animation from inside the prison panel
+  useEffect(() => {
+    const handleReplay = () => {
+      const current =
+        latestStoreRef.current.activeSlotId !== null
+          ? latestStoreRef.current.slots[latestStoreRef.current.activeSlotId]
+          : null;
+      if (!current) return;
+      const sentence = current.legal?.prisonSentence;
+      const pretrial = current.legal?.pretrialDetention;
+      if (sentence && sentence.remainingMinutes > 0) {
+        const totalDays = Math.max(1, Math.round(sentence.totalMinutes / 1440));
+        setPoliceTransportEvent({
+          destinationType: 'prison',
+          playerName: current.playerName,
+          reason: sentence.reason,
+          durationLabel: formatPrisonDurationDaysPL(totalDays),
+          caseNumber: sentence.caseNumber,
+        });
+      } else if (pretrial && pretrial.remainingMinutes > 0) {
+        setPoliceTransportEvent({
+          destinationType: 'pretrial',
+          playerName: current.playerName,
+          reason: pretrial.reason,
+          durationLabel: formatLegalRemainingTime(pretrial.remainingMinutes),
+        });
+      }
+    };
+    window.addEventListener('mll:replay-police-transport', handleReplay);
+    return () => window.removeEventListener('mll:replay-police-transport', handleReplay);
+  }, []);
+
+  // Persist automatically on store changes (throttled for high-speed minute ticks, immediate on flush/unload)
+  useEffect(() => {
+    const now = Date.now();
+    const elapsed = now - lastPersistTimeRef.current;
+
+    if (elapsed >= 900) {
+      lastPersistTimeRef.current = now;
+      persistSlotsStore(store);
+      if (persistTimerRef.current !== null) {
+        window.clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (persistTimerRef.current !== null) {
+      window.clearTimeout(persistTimerRef.current);
+    }
+    persistTimerRef.current = window.setTimeout(() => {
+      lastPersistTimeRef.current = Date.now();
+      persistSlotsStore(latestStoreRef.current);
+      persistTimerRef.current = null;
+    }, 900 - elapsed);
+  }, [store]);
+
+  useEffect(() => {
+    const flushNow = () => {
+      if (persistTimerRef.current !== null) {
+        window.clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = null;
+      }
+      persistSlotsStore(latestStoreRef.current);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    window.addEventListener('beforeunload', flushNow);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('beforeunload', flushNow);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      flushNow();
+    };
+  }, []);
+
+  // Global Single Source of Truth simulation clock (0.1x..150x exact tick cadence)
+  const isWorkShiftOverlayOpen =
+    activeWorkShiftEvent !== null ||
+    pendingScheduledShiftJob !== null ||
+    autoWorkRunning ||
+    Boolean(activeSave?.legal?.activeHeavyArrestProcedure);
+  useEffect(() => {
+    if (activeSlotId === null || isWorkShiftOverlayOpen) return;
+    let tickMs = 100;
+    let minutesPerTick = 1;
+    if (activeTimeSpeed <= 10) {
+      tickMs = Math.max(100, Math.round(1000 / activeTimeSpeed));
+      minutesPerTick = 1;
+    } else if (activeTimeSpeed === 15) {
+      tickMs = 200;
+      minutesPerTick = 3;
+    } else {
+      tickMs = 100;
+      minutesPerTick = Math.max(1, Math.round(activeTimeSpeed / 10));
+    }
+    const intervalId = window.setInterval(() => {
+      setStore((prev) => {
+        if (prev.activeSlotId === null) return prev;
+        const current = prev.slots[prev.activeSlotId];
+        if (!current) return prev;
+        const wasInPrison = isPlayerInPrison(current);
+        let ticked = advanceGameMinutes(current, minutesPerTick, {
+          phoneOpen: phoneUiStateRef.current.isOpen,
+          phoneMinimized: phoneUiStateRef.current.isMinimized,
+        });
+        // Automatically return clock to 1x when released from prison at high speed (500x / 1000x)
+        if (wasInPrison && !isPlayerInPrison(ticked) && current.timeSpeed > 10) {
+          ticked = {
+            ...ticked,
+            timeSpeed: 1,
+          };
+        }
+        return {
+          ...prev,
+          slots: {
+            ...prev.slots,
+            [prev.activeSlotId]: ticked,
+          },
+        };
+      });
+    }, tickMs);
+
+    return () => window.clearInterval(intervalId);
+  }, [activeSlotId, activeTimeSpeed, isWorkShiftOverlayOpen]);
+
+  // Automatically trigger scheduled work shift blackout screen when the clock reaches the job's start hour
+  useEffect(() => {
+    if (!activeSave) {
+      prevWorkClockRef.current = { slotId: null, epoch: slotImportEpoch, date: '', minutes: 0 };
+      return;
+    }
+    const prev = prevWorkClockRef.current;
+    const sameSession = prev.slotId === activeSave.slotId && prev.epoch === slotImportEpoch;
+    if (!sameSession) {
+      prevWorkClockRef.current = {
+        slotId: activeSave.slotId,
+        epoch: slotImportEpoch,
+        date: activeSave.currentDate,
+        minutes: activeSave.currentTimeMinutes,
+      };
+      return;
+    }
+    if (
+      activeWorkShiftEvent ||
+      pendingScheduledShiftJob ||
+      policeTransportEvent ||
+      autoWorkRunning
+    ) {
+      prevWorkClockRef.current = {
+        slotId: activeSave.slotId,
+        epoch: slotImportEpoch,
+        date: activeSave.currentDate,
+        minutes: activeSave.currentTimeMinutes,
+      };
+      return;
+    }
+    const prevSnapshot: SaveGame = {
+      ...activeSave,
+      currentDate: prev.date,
+      currentTimeMinutes: prev.minutes,
+    };
+    prevWorkClockRef.current = {
+      slotId: activeSave.slotId,
+      epoch: slotImportEpoch,
+      date: activeSave.currentDate,
+      minutes: activeSave.currentTimeMinutes,
+    };
+
+    const triggeredJob = shouldTriggerScheduledWorkShift(prevSnapshot, activeSave);
+    if (!triggeredJob) return;
+
+    if (activeSave.timeSpeed > 10) {
+      setStore((curr) => {
+        const currentSlot = curr.slots[activeSave.slotId];
+        if (!currentSlot) return curr;
+        return {
+          ...curr,
+          slots: {
+            ...curr.slots,
+            [activeSave.slotId]: { ...currentSlot, timeSpeed: 1 },
+          },
+        };
+      });
+    }
+    setPendingScheduledShiftJob(triggeredJob);
+  }, [
+    activeSave?.slotId,
+    activeSave?.currentDate,
+    activeSave?.currentTimeMinutes,
+    activeSave?.currentJobId,
+    slotImportEpoch,
+    activeWorkShiftEvent,
+    pendingScheduledShiftJob,
+    policeTransportEvent,
+    autoWorkRunning,
+  ]);
+
+  // Global MORD issuance & Bank AML verification timer check across all tabs
+  useEffect(() => {
+    if (!activeSave) return;
+    let working = activeSave;
+    let didChange = false;
+    const sync = syncMordDocumentIssuanceTimer(working);
+    if (sync.changed) {
+      working = sync.nextState;
+      didChange = true;
+    }
+    const amlSync = advanceBankAmlCasesOnClock(working);
+    if (amlSync.changed) {
+      working = amlSync.nextState;
+      didChange = true;
+    }
+    const rentalSync = processExpiredVehicleRentals(working);
+    if (rentalSync.returnedContracts.length > 0) {
+      working = rentalSync.nextSave;
+      didChange = true;
+      setRentalReturnNotice(rentalSync.returnedContracts[0]);
+    }
+    if (!didChange) return;
+    setStore((curr) => ({
+      ...curr,
+      slots: {
+        ...curr.slots,
+        [working.slotId]: working,
+      },
+    }));
+  }, [activeSave?.slotId, activeSave?.currentDate, activeSave?.currentTimeMinutes]);
+
+  // Close mood popover on click outside or Escape
+  useEffect(() => {
+    if (!moodPopoverOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (moodPopoverRef.current && !moodPopoverRef.current.contains(e.target as Node)) {
+        setMoodPopoverOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMoodPopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [moodPopoverOpen]);
+
+  // Show subtle floating toast whenever a new happiness event occurs in active save
+  const activeNoticeId = activeSave?.lastHappinessNotice?.id ?? null;
+  useEffect(() => {
+    if (!activeSave) {
+      lastToastSlotIdRef.current = null;
+      lastShownHappinessIdRef.current = null;
+      setVisibleHappinessNotice(null);
+      return;
+    }
+    if (lastToastSlotIdRef.current !== activeSave.slotId) {
+      lastToastSlotIdRef.current = activeSave.slotId;
+      lastShownHappinessIdRef.current = activeNoticeId;
+      setVisibleHappinessNotice(null);
+      return;
+    }
+    if (!activeNoticeId || activeNoticeId === lastShownHappinessIdRef.current) return;
+    lastShownHappinessIdRef.current = activeNoticeId;
+    setVisibleHappinessNotice(activeSave.lastHappinessNotice ?? null);
+    if (happinessToastTimerRef.current !== null) {
+      window.clearTimeout(happinessToastTimerRef.current);
+    }
+    happinessToastTimerRef.current = window.setTimeout(() => {
+      setVisibleHappinessNotice(null);
+      happinessToastTimerRef.current = null;
+    }, 4500);
+  }, [activeSave, activeNoticeId]);
+
+  useEffect(() => {
+    return () => {
+      if (happinessToastTimerRef.current !== null) {
+        window.clearTimeout(happinessToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleTogglePhoneOpen = (open: boolean) => {
+    if (open && isPhoneConfiscated) {
+      setPhoneMinimized(false);
+      setPhoneOpen(false);
+      return;
+    }
+    if (!open) {
+      setPhoneMinimized(false);
+      if (activeSlotId !== null) {
+        setStore((prev) => {
+          if (prev.activeSlotId === null) return prev;
+          const current = prev.slots[prev.activeSlotId];
+          if (!current) return prev;
+          const zone = getPlayerLocationZone(current);
+          if ((zone === 'dom' || zone === 'budynek' || zone === 'auto') && (current.phoneBatteryPct ?? 100) < 99.95) {
+            const updated = setPhoneChargingState(current, true);
+            return {
+              ...prev,
+              slots: {
+                ...prev.slots,
+                [prev.activeSlotId]: updated,
+              },
+            };
+          }
+          return prev;
+        });
+      }
+    }
+    setPhoneOpen(open);
+  };
+
+  const openPhoneTo = (app: PhoneAppId) => {
+    if (isPhoneConfiscated) return;
+    setRequestedPhoneApp(app);
+    setPhoneMinimized(false);
+    handleTogglePhoneOpen(true);
+    setMobileMenuOpen(false);
+  };
+
+  const handleSetTimeSpeed = (nextSpeed: number) => {
+    const clamped = isTimeSpeedLocked ? 1 : clampTimeSpeed(nextSpeed);
+    setStore((prev) => {
+      if (prev.activeSlotId === null) return prev;
+      const current = prev.slots[prev.activeSlotId];
+      if (!current) return prev;
+      const isDriving = Boolean(current.activeDrive?.isDriving);
+      const lockedForCurrent =
+        isTimeSpeedLocked ||
+        isPlayerInPrison(current);
+      const effectiveSpeed = isDriving
+        ? Math.min(5, Math.max(1, clamped))
+        : (lockedForCurrent ? 1 : clamped);
+      if (current.timeSpeed === effectiveSpeed) return prev;
+      return {
+        ...prev,
+        slots: {
+          ...prev.slots,
+          [prev.activeSlotId]: {
+            ...current,
+            timeSpeed: effectiveSpeed,
+            lastSavedAt: new Date().toISOString(),
+          },
+        },
+      };
+    });
+  };
+
+  const handleUpdateActiveSave = (nextSave: SaveGame | null | undefined) => {
+    if (!nextSave || typeof nextSave !== 'object') return;
+    setStore((prev) => {
+      const targetSlotId = nextSave.slotId ?? prev.activeSlotId;
+      if (!targetSlotId) return prev;
+      return {
+        ...prev,
+        slots: {
+          ...prev.slots,
+          [targetSlotId]: {
+            ...nextSave,
+            slotId: targetSlotId,
+            lastSavedAt: new Date().toISOString(),
+          },
+        },
+      };
+    });
+  };
+
+  const handleSelectSlot = (slotId: SlotId) => {
+    if (!store.slots[slotId]) return;
+    setStore((prev) => ({ ...prev, activeSlotId: slotId }));
+    setActiveTab('overview');
+    setMobileMenuOpen(false);
+  };
+
+  const handleCreateSlot = (
+    slotId: SlotId,
+    name: string,
+    startingAge: number,
+    startPreferences: CharacterStartPreferences,
+    startMonth: number | undefined,
+    birthMonth: number,
+    birthDay: number,
+    startingMood: StartingHappinessMood = 'random'
+  ) => {
+    const fresh = createNewSaveGame(
+      slotId,
+      name,
+      startingAge,
+      startPreferences,
+      startMonth,
+      birthMonth,
+      birthDay,
+      startingMood
+    );
+    setStore((prev) => ({
+      activeSlotId: slotId,
+      slots: {
+        ...prev.slots,
+        [slotId]: fresh,
+      },
+    }));
+    setActiveTab('overview');
+  };
+
+  const handleImportSlot = (slotId: SlotId, save: SaveGame) => {
+    setStore((prev) => ({
+      activeSlotId: slotId,
+      slots: {
+        ...prev.slots,
+        [slotId]: save,
+      },
+    }));
+    setSlotImportEpoch((n) => n + 1);
+    setActiveTab('overview');
+  };
+
+  const handleResetSlot = (slotId: SlotId) => {
+    setStore((prev) => ({
+      activeSlotId: prev.activeSlotId === slotId ? null : prev.activeSlotId,
+      slots: {
+        ...prev.slots,
+        [slotId]: null,
+      },
+    }));
+  };
+
+  const handleManualSave = () => {
+    if (!activeSave) return;
+    handleUpdateActiveSave(activeSave);
+  };
+
+  const handleAdvanceTime = (days: number, label: string) => {
+    if (!activeSave) return;
+    const next = advanceDays(activeSave, days, label);
+    handleUpdateActiveSave(next);
+  };
+
+  // Full-screen 3-Slot Selector when no slot is active
+  if (!activeSave) {
+    return (
+      <div className="min-h-screen flex flex-col bg-[#F1F5F9] dark:bg-[#0B1120]">
+        <header className="sticky top-0 z-30 bg-white dark:bg-[#111827] border-b border-[#E2E8F0] dark:border-slate-800 px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <h1 className="font-display text-base font-semibold text-[#0F172A] dark:text-white truncate whitespace-nowrap">
+              MY LIFE LAB
+            </h1>
+          </div>
+          <div className="flex items-center gap-2">
+            <a
+              href="/api/download-project-zip"
+              download="Kapital_Zycia_Pelny_Projekt.zip"
+              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white px-4 py-2 text-xs font-bold shadow-md transition-all cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>Pobierz w 1 pliku ZIP (62.5 MB)</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => setExportProjectModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white px-3 py-2 text-xs font-semibold border border-slate-700 transition-all cursor-pointer"
+            >
+              <FolderArchive className="w-4 h-4 text-emerald-400" />
+              <span>Instrukcja</span>
+            </button>
+          </div>
+        </header>
+        <div className="flex-1">
+          <SaveSlotsView
+            store={store}
+            isFullScreen
+            theme={theme}
+            onChangeTheme={setTheme}
+            onSelectSlot={handleSelectSlot}
+            onCreateSlot={handleCreateSlot}
+            onImportSlot={handleImportSlot}
+            onResetSlot={handleResetSlot}
+          />
+        </div>
+        <ExportGameProjectModal
+          isOpen={exportProjectModalOpen}
+          onClose={() => setExportProjectModalOpen(false)}
+        />
+      </div>
+    );
+  }
+
+  const age = getExactAge(activeSave.birthDate, activeSave.currentDate);
+  const isAdult = age.years >= 18;
+  const activeLegalNotice = activeSave.legal?.lastLegalNotice ?? null;
+  const backpackCount = getBackpackCount(activeSave);
+  const headerMoodInfo = getHappinessStageInfo(activeSave.happiness, activeSave.substances);
+  const hasStimulantTolerance = (activeSave.substances?.monthsSinceFirstPowderUse || 0) >= 4;
+
+  const navItems: Array<{
+    id: ActiveTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    adultOnly?: boolean;
+  }> = [
+    { id: 'me', label: 'JA', icon: User },
+    { id: 'live', label: 'Na żywo', icon: Video },
+    { id: 'overview', label: 'CZAS', icon: LayoutDashboard },
+    { id: 'inventory', label: `Ekwipunek (${backpackCount})`, icon: Backpack },
+    { id: 'garage', label: 'Garaż i Salony 3D', icon: Car },
+    { id: 'hideout', label: 'Dziupla poza miastem', icon: Warehouse },
+    { id: 'parents', label: 'Rodzice (AI)', icon: MessageSquareHeart },
+    { id: 'work', label: 'Praca', icon: Briefcase },
+    { id: 'trucking', label: 'Praca – Transport ciężarowy', icon: Truck },
+    { id: 'slots', label: 'Zapisy / 3 Sloty', icon: FolderKanban },
+  ];
+
+  const renderSidebarContent = () => (
+    <div className="flex h-full flex-col justify-between bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
+      <div>
+        {/* Brand */}
+        <div className="px-6 py-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+            MY LIFE LAB
+          </span>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="lg:hidden rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label="Zamknij menu"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Active Character Compact Summary */}
+        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3">
+          <img
+            src={ASSETS_IMAGES.playerAvatar}
+            alt={activeSave.playerName}
+            referrerPolicy="no-referrer"
+            className="h-10 w-10 rounded-lg object-cover object-top bg-[#223747] border border-slate-200 dark:border-slate-700 shrink-0"
+          />
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+              {activeSave.playerName}
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              Slot {activeSave.slotId} · {age.years} lat, {age.months} m.
+            </p>
+          </div>
+        </div>
+
+        {/* Nav Links */}
+        <nav className="p-3 space-y-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            const locked = Boolean(item.adultOnly && !isAdult);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {locked && <Lock className="w-3.5 h-3.5 shrink-0 text-slate-400" />}
+              </button>
+            );
+          })}
+
+          {/* Quick Open Smartphone Bank Shortcut */}
+          <div className="pt-2 mt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              disabled={isPhoneConfiscated}
+              onClick={() => openPhoneTo('bank')}
+              title={
+                isPhoneConfiscated
+                  ? 'Smartfon skonfiskowany do depozytu więziennego na czas odbywania kary'
+                  : 'Otwórz aplikację Bank w Smartfonie'
+              }
+              className={`w-full flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                isPhoneConfiscated
+                  ? 'border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/50 text-slate-400 dark:text-slate-500 cursor-not-allowed opacity-70'
+                  : 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 cursor-pointer'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <Smartphone
+                  className={`w-4 h-4 shrink-0 ${
+                    isPhoneConfiscated ? 'text-slate-400' : 'text-emerald-700 dark:text-emerald-400'
+                  }`}
+                />
+                <span className="truncate">
+                  {isPhoneConfiscated ? 'Telefon w depozycie' : 'Bank w Smartfonie'}
+                </span>
+              </span>
+              {isPhoneConfiscated && <Lock className="w-3.5 h-3.5 shrink-0 text-slate-400" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setExportProjectModalOpen(true)}
+              className="w-full mt-2 flex items-center justify-between rounded-lg border border-emerald-500/30 bg-emerald-950/20 hover:bg-emerald-950/40 px-3 py-2.5 text-sm font-semibold text-emerald-300 transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <FolderArchive className="w-4 h-4 shrink-0 text-emerald-400" />
+                <span className="truncate">Eksportuj projekt (ZIP)</span>
+              </span>
+            </button>
+          </div>
+        </nav>
+      </div>
+
+      {/* Bottom Audio, Theme Switcher & Auto-save Info */}
+      <div className="p-4 border-t border-slate-100 dark:border-[#243241] space-y-3">
+        {/* Background Music & Sound Effects Controls */}
+        <div className="flex items-center justify-between gap-1.5 rounded-lg bg-slate-100 dark:bg-[#18232e] border border-slate-200 dark:border-[#2a3948] p-1">
+          <button
+            type="button"
+            onClick={() => {
+              const nextMute = gameAudio.toggleMute();
+              setIsMuted(nextMute);
+              gameAudio.playClick();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-[#233242] transition-colors cursor-pointer"
+          >
+            {isMuted ? (
+              <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+            )}
+            <span>{isMuted ? 'Wyciszono' : 'Dźwięk'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const nextTrack =
+                currentTrack === 'none'
+                  ? 'calm'
+                  : currentTrack === 'calm'
+                    ? 'aggressive'
+                    : 'none';
+              setCurrentTrack(nextTrack);
+              gameAudio.setTrack(nextTrack);
+              gameAudio.playClick();
+            }}
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+              currentTrack === 'calm'
+                ? 'bg-sky-600 text-white'
+                : currentTrack === 'aggressive'
+                  ? 'bg-rose-600 text-white'
+                  : 'bg-slate-200 dark:bg-[#233242] text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <Music className="w-3 h-3 shrink-0" />
+            <span>
+              {currentTrack === 'none'
+                ? 'Muzyka: Wył'
+                : currentTrack === 'calm'
+                  ? 'Spokojna'
+                  : 'Agresywna'}
+            </span>
+          </button>
+        </div>
+
+        <div className="space-y-1.5">
+          <p className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <Palette className="w-3.5 h-3.5" />
+            Motyw wyglądu
+          </p>
+          <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 dark:bg-[#18232e] p-0.5">
+            {THEME_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setTheme(opt.id)}
+                className={`rounded-md py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  theme === opt.id
+                    ? 'bg-white dark:bg-[#2a3948] text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="text-xs text-slate-500 dark:text-slate-400 space-y-0.5">
+          <p className="font-medium text-slate-700 dark:text-slate-300">Autozapis aktywny</p>
+          <p className="font-mono tabular-nums text-[11px]">
+            Ostatni zapis:{' '}
+            {new Date(activeSave.lastSavedAt).toLocaleTimeString('pl-PL', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            })}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#F1F5F9] dark:bg-[#101821] text-[#0F172A] dark:text-slate-100 flex">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:block lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen">
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-[2px]" onClick={() => setMobileMenuOpen(false)} />
+          <div className="relative z-10 w-64 max-w-[80vw] h-full">{renderSidebarContent()}</div>
+        </div>
+      )}
+
+      {/* Main Viewport */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Navigation Header — Sleek 2-Line Dark Slate HUD Bar */}
+        <header className="sticky top-0 z-30 bg-white dark:bg-[#141d26] text-[#0F172A] dark:text-white border-b border-[#E2E8F0] dark:border-[#243241] px-3 sm:px-5 lg:px-7 h-14 flex items-center justify-between gap-2 transition-colors">
+          {/* Left: Clean Hamburger Menu + 2-Line Character Profile */}
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden rounded-lg p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1f2c3a] hover:text-slate-900 dark:hover:text-white transition-colors shrink-0 cursor-pointer"
+              aria-label="Otwórz menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            {activeSave ? (
+              <div className="flex flex-col justify-center leading-tight min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[14px] sm:text-[15px] font-bold tracking-tight text-[#0F172A] dark:text-white truncate">
+                    {activeSave.playerName}
+                  </span>
+                  <div ref={moodPopoverRef} className="relative inline-flex items-center shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoodPopoverOpen((o) => !o);
+                        gameAudio.playClick();
+                      }}
+                      title={`${headerMoodInfo.emoji} ${headerMoodInfo.displayLabel} (${headerMoodInfo.value}%) — ${headerMoodInfo.gameplayEffect}`}
+                      aria-label={`Nastrój: ${headerMoodInfo.displayLabel} (${headerMoodInfo.value}%)`}
+                      className="inline-flex items-center justify-center rounded-full p-0.5 text-base sm:text-[17px] leading-none transition-transform hover:scale-110 cursor-pointer"
+                    >
+                      <span role="img" aria-hidden="true">
+                        {headerMoodInfo.emoji}
+                      </span>
+                    </button>
+
+                    {moodPopoverOpen && (
+                      <div className="absolute left-0 top-full mt-2 z-50 w-72 sm:w-80 rounded-2xl border border-[#E2E8F0] dark:border-[#2e3e50] bg-white dark:bg-[#18232e]/98 backdrop-blur p-3.5 shadow-2xl space-y-3 text-left">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                              Szczęście i samopoczucie
+                            </p>
+                            <p className="text-sm font-extrabold text-slate-950 dark:text-white flex items-center gap-1.5 mt-0.5">
+                              <span>{headerMoodInfo.emoji}</span>
+                              <span>{headerMoodInfo.displayLabel}</span>
+                              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                ({headerMoodInfo.displaySublabel})
+                              </span>
+                            </p>
+                          </div>
+                          <span className="font-mono text-base font-black tabular-nums text-slate-950 dark:text-white">
+                            {headerMoodInfo.value}%
+                          </span>
+                        </div>
+
+                        <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#101821] overflow-hidden">
+                          <div
+                            className={`h-full transition-all duration-300 ${headerMoodInfo.barClass}`}
+                            style={{ width: `${Math.max(3, headerMoodInfo.value)}%` }}
+                          />
+                        </div>
+
+                        <div className="space-y-1 text-[11px]">
+                          <p className="text-slate-700 dark:text-slate-300 leading-snug">
+                            {headerMoodInfo.description}
+                          </p>
+                          <p className="font-semibold text-sky-700 dark:text-sky-300">
+                            Wpływ: {headerMoodInfo.gameplayEffect}
+                          </p>
+                          {headerMoodInfo.isSyntheticEuphoria && (
+                            <p className="rounded-lg bg-fuchsia-500/15 border border-fuchsia-500/40 px-2 py-1 text-[10px] font-bold text-fuchsia-700 dark:text-fuchsia-200">
+                              Sztuczna euforia (efekt używek) — po zakończeniu fazy nastąpi gwałtowny spadek nastroju.
+                            </p>
+                          )}
+                          {hasStimulantTolerance && (
+                            <p className="rounded-lg bg-amber-500/15 border border-amber-500/40 px-2 py-1 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
+                              Wieloletnia tolerancja (4+ mies. stymulantów) ogranicza naturalną regenerację nastroju na trzeźwo.
+                            </p>
+                          )}
+                        </div>
+
+                        {(activeSave.happinessHistory || []).length > 0 && (
+                          <div className="border-t border-slate-200 dark:border-[#2a3948] pt-2 space-y-1.5">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                              Ostatnie zmiany nastroju
+                            </p>
+                            <div className="space-y-1 max-h-32 overflow-y-auto pr-0.5">
+                              {(activeSave.happinessHistory || []).slice(0, 6).map((entry) => (
+                                <div
+                                  key={entry.id}
+                                  className="flex items-center justify-between gap-2 text-[11px]"
+                                >
+                                  <span className="truncate text-slate-700 dark:text-slate-300">
+                                    {entry.stageEmoji} {entry.reason}
+                                  </span>
+                                  <span
+                                    className={`font-mono font-bold tabular-nums shrink-0 ${
+                                      entry.delta > 0
+                                        ? 'text-emerald-600 dark:text-emerald-400'
+                                        : entry.delta < 0
+                                          ? 'text-rose-600 dark:text-rose-400'
+                                          : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {entry.delta > 0 ? `+${entry.delta}%` : `${entry.delta}%`}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="border-t border-slate-200 dark:border-[#2a3948] pt-2 space-y-1">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            9-stopniowa skala (0–100%)
+                          </p>
+                          <div className="grid grid-cols-3 gap-1">
+                            {HAPPINESS_STAGES.map((st) => {
+                              const isCurrent = headerMoodInfo.id === st.id;
+                              return (
+                                <div
+                                  key={st.id}
+                                  className={`rounded-md px-1.5 py-1 text-[9px] leading-tight border ${
+                                    isCurrent
+                                      ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/60 font-bold text-sky-900 dark:text-sky-100'
+                                      : 'border-slate-200/80 dark:border-[#2a3948] text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  <div className="truncate">
+                                    {st.emoji} {st.label}
+                                  </div>
+                                  <div className="font-mono tabular-nums opacity-80">
+                                    {st.min}–{st.max}%
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 text-[11px] mt-0.5 min-w-0">
+                  <span className="text-[#475569] dark:text-slate-400 font-medium whitespace-nowrap shrink-0">
+                    {formatAgeYearsPL(age.years)}
+                  </span>
+                  <LegalStatusBadge
+                    save={activeSave}
+                    onUpdateSave={handleUpdateActiveSave}
+                    onAdvanceTime={handleAdvanceTime}
+                    onOpenMSad={() => openPhoneTo('msad')}
+                  />
+                </div>
+              </div>
+            ) : (
+              <h1 className="font-display text-base font-semibold text-[#0F172A] dark:text-white truncate whitespace-nowrap">
+                {TAB_TITLES[activeTab]}
+              </h1>
+            )}
+          </div>
+
+          {/* Right: Clean 2-Line Stacked Date & Emerald Cash Readout + Quick Download */}
+          {activeSave && (
+            <div className="shrink-0 flex items-center gap-3">
+              <a
+                href="/api/download-project-zip"
+                download="Kapital_Zycia_Pelny_Projekt.zip"
+                title="Pobierz całą grę w jednym pliku ZIP (62.5 MB)"
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 px-2.5 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Pobierz ZIP</span>
+              </a>
+              <div className="flex flex-col items-end justify-center leading-tight gap-0.5">
+              <div
+                title={`Aktualna data w grze: ${formatDatePL(activeSave.currentDate)}`}
+                className="inline-flex items-center gap-1.5 text-[12px] sm:text-[13px] font-semibold text-[#0F172A] dark:text-slate-100 tabular-nums whitespace-nowrap"
+              >
+                <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                <span>{formatShortDatePL(activeSave.currentDate)}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setWalletBalanceHidden((prev) => !prev);
+                  gameAudio.playClick();
+                }}
+                aria-label={
+                  walletBalanceHidden
+                    ? 'Pokaż saldo gotówki w portfelu'
+                    : 'Ukryj saldo gotówki w portfelu'
+                }
+                title={
+                  walletBalanceHidden
+                    ? `Portfel gotówkowy (saldo ukryte: ${formatHeaderPLN(activeSave.cashBalance ?? 0)}) · Kliknij, aby pokazać`
+                    : 'Portfel gotówkowy · Kliknij, aby ukryć saldo'
+                }
+                className="inline-flex items-center gap-1 text-[12px] sm:text-[13px] font-bold text-emerald-600 dark:text-emerald-400 hover:text-emerald-500 dark:hover:text-emerald-300 transition-colors cursor-pointer tabular-nums whitespace-nowrap"
+              >
+                <Wallet className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0" />
+                <span>
+                  {walletBalanceHidden ? '••• PLN' : formatHeaderPLN(activeSave.cashBalance ?? 0)}
+                </span>
+              </button>
+            </div>
+            </div>
+          )}
+        </header>
+
+        {/* Discreet Legal Status Notification Bar */}
+        {activeLegalNotice && (
+          <div
+            className={`px-3 sm:px-6 lg:px-8 py-2 border-b text-xs flex items-center justify-between gap-3 ${
+              activeLegalNotice.tone === 'success'
+                ? 'bg-emerald-50 dark:bg-emerald-950/90 border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-100'
+                : activeLegalNotice.tone === 'warning'
+                  ? 'bg-amber-50 dark:bg-amber-950/90 border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-100'
+                  : activeLegalNotice.tone === 'danger'
+                    ? 'bg-red-50 dark:bg-red-950/90 border-red-200 dark:border-red-800/70 text-red-900 dark:text-red-100'
+                    : 'bg-white dark:bg-slate-900 border-[#E2E8F0] dark:border-slate-800 text-[#0F172A] dark:text-slate-200'
+            }`}
+          >
+            <span className="leading-snug flex-1">{activeLegalNotice.text}</span>
+            {activeLegalNotice.text.includes('mSĄD') && (
+              <button
+                type="button"
+                onClick={() => openPhoneTo('msad')}
+                className="rounded-lg bg-[#0d1b3e] border border-[#eab308]/50 px-2.5 py-1 text-[11px] font-bold text-[#fde047] hover:bg-[#162957] cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                ⚖️ Otwórz mSĄD
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => handleUpdateActiveSave(dismissLegalNotice(activeSave))}
+              className="rounded p-0.5 opacity-75 hover:opacity-100 cursor-pointer shrink-0"
+              aria-label="Zamknij powiadomienie prawne"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Incoming Encrypted Stranger Offer Banner */}
+        {!isPhoneConfiscated &&
+          activeSave &&
+          !activeSave.smuggling?.activeRun &&
+          getUnreadSmugglingOffersCount(activeSave) > 0 && (
+            <div className="px-3 sm:px-6 lg:px-8 py-1.5 border-b border-emerald-500/35 bg-emerald-950/90 text-emerald-100 text-xs flex items-center justify-between gap-3">
+              <span className="flex items-center gap-2 truncate">
+                <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="truncate">
+                  <strong className="text-emerald-300">Nowa wiadomość od nieznajomego:</strong> oferta przewozu towaru za granicę za szybką gotówkę!
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => openPhoneTo('encrypted_chat')}
+                className="rounded-lg bg-emerald-500 hover:bg-emerald-400 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                🔒 Otwórz Szyfrowany Czat
+              </button>
+            </div>
+          )}
+
+        {/* Main Scrollable Content (full-bleed for 2D Live Scene; persistent PiP across all other tabs) */}
+        <main
+          className={
+            activeTab === 'live'
+              ? 'flex-1 w-full overflow-hidden'
+              : 'flex-1 p-4 sm:p-6 lg:p-8 pb-28 max-w-7xl w-full mx-auto'
+          }
+        >
+          <LiveSceneView
+            key={`${activeSave.slotId}-${slotImportEpoch}`}
+            save={activeSave}
+            mode={activeTab === 'live' ? 'fullscreen' : 'pip'}
+            happinessNotice={visibleHappinessNotice}
+            onDismissHappinessNotice={() => setVisibleHappinessNotice(null)}
+            onUpdateSave={handleUpdateActiveSave}
+            onAdvanceTime={handleAdvanceTime}
+            onSetTimeSpeed={handleSetTimeSpeed}
+            onExpandToLive={() => setActiveTab('live')}
+            onOpenMSad={() => openPhoneTo('msad')}
+            onOpenCasino={() => setActiveTab('casino')}
+            onOpenMordApp={() => openPhoneTo('mord')}
+            onAutoWorkRunningChange={setAutoWorkRunning}
+            onDrivingModeChange={setIsLiveSceneDriving}
+            onOpenPhone={() => {
+              setRequestedPhoneApp(null);
+              setPhoneMinimized(false);
+              handleTogglePhoneOpen(true);
+            }}
+          />
+          {activeTab === 'me' && (
+            <MeCharacterView
+              save={activeSave}
+              onUpdateSave={handleUpdateActiveSave}
+              onOpenLive={() => setActiveTab('live')}
+            />
+          )}
+          {activeTab === 'overview' && (
+            <OverviewView
+              save={activeSave}
+              onUpdateSave={handleUpdateActiveSave}
+              onAdvanceTime={handleAdvanceTime}
+              onNavigate={setActiveTab}
+              onOpenBank={() => openPhoneTo('bank')}
+              onOpenRealEstate={() => setRealEstateOffersModalOpen(true)}
+              onOpenMoveOutModal={() => setManualMoveOutModalOpen(true)}
+            />
+          )}
+          {activeTab === 'inventory' && (
+            <InventoryView
+              save={activeSave}
+              onUpdateSave={handleUpdateActiveSave}
+              onOpenLive={() => setActiveTab('live')}
+              onClose={() => setActiveTab('overview')}
+            />
+          )}
+          {activeTab === 'garage' && (
+            <GarageShowroomView
+              save={activeSave}
+              onUpdateSave={handleUpdateActiveSave}
+              onSetTimeSpeed={handleSetTimeSpeed}
+              initialShowroomModelId={showroomFocusModelId}
+              inspectedOlxListing={inspectedOlxListing}
+              onClearExternalFocus={() => setShowroomFocusModelId(null)}
+              onOpenPhoneApp={(app) => openPhoneTo(app)}
+              onNavigate={setActiveTab}
+              onDrivingModeChange={setIsShowroomDriving}
+            />
+          )}
+          {activeTab === 'hideout' && (
+            <HideoutView save={activeSave} onUpdateSave={handleUpdateActiveSave} />
+          )}
+          {activeTab === 'parents' && (
+            <ParentsView save={activeSave} onUpdateSave={handleUpdateActiveSave} />
+          )}
+          {activeTab === 'work' && (
+            <WorkView save={activeSave} onUpdateSave={handleUpdateActiveSave} />
+          )}
+          {activeTab === 'trucking' && (
+            <TruckingCareerView save={activeSave} onUpdateSave={handleUpdateActiveSave} />
+          )}
+          {activeTab === 'trading' && (
+            <TradingView
+              save={activeSave}
+              onUpdateSave={handleUpdateActiveSave}
+              onAdvanceDay={() => handleAdvanceTime(1, 'Sesja giełdowa: +1 dzień')}
+            />
+          )}
+          {activeTab === 'loans' && (
+            <LoansView
+              save={activeSave}
+              onUpdateSave={handleUpdateActiveSave}
+              onNavigate={setActiveTab}
+            />
+          )}
+          {activeTab === 'casino' && (
+            <CasinoView
+              save={activeSave}
+              onUpdateSave={handleUpdateActiveSave}
+              onNavigate={setActiveTab}
+            />
+          )}
+          {activeTab === 'atm' && (
+            <AtmView
+              save={activeSave}
+              onUpdateSave={handleUpdateActiveSave}
+              onOpenBank={() => openPhoneTo('bank')}
+            />
+          )}
+          {activeTab === 'slots' && (
+            <SaveSlotsView
+              store={store}
+              theme={theme}
+              onChangeTheme={setTheme}
+              onSelectSlot={handleSelectSlot}
+              onCreateSlot={handleCreateSlot}
+              onImportSlot={handleImportSlot}
+              onResetSlot={handleResetSlot}
+              onManualSave={handleManualSave}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Floating Smartphone OS (Bank, AI Calls & Chats, OLX, Dealership Browser, Phone Store, Settings, Utilities) */}
+      <SmartphoneOverlay
+        save={activeSave}
+        theme={theme}
+        onChangeTheme={setTheme}
+        isOpen={phoneOpen}
+        isMinimized={phoneMinimized}
+        isConfiscatedInPrison={isPhoneConfiscated}
+        requestedApp={requestedPhoneApp}
+        onToggleOpen={handleTogglePhoneOpen}
+        onToggleMinimized={setPhoneMinimized}
+        onClearRequestedApp={() => setRequestedPhoneApp(null)}
+        onUpdateSave={handleUpdateActiveSave}
+        onAdvanceTime={handleAdvanceTime}
+        onInspectOlxIn3D={(listing) => {
+          setInspectedOlxListing(listing);
+          setActiveTab('garage');
+        }}
+        onOpenShowroomConfigurator={(modelId) => {
+          setShowroomFocusModelId(modelId);
+          setActiveTab('garage');
+        }}
+      />
+
+      {/* Court Home Search Warrant Modal (Policja z nakazem sądu) */}
+      {activeSave.legal?.activeHomeSearchWarrant && (
+        <HomeSearchWarrantModal
+          save={activeSave}
+          warrant={activeSave.legal.activeHomeSearchWarrant}
+          onUpdateSave={handleUpdateActiveSave}
+          onOpenMSad={() => openPhoneTo('msad')}
+        />
+      )}
+
+      {/* Adulthood (18th Birthday), Move-Out, Parents Auto-Eviction & Homeless Warning Modals */}
+      <AdulthoodHousingModals
+        save={activeSave}
+        onUpdateSave={handleUpdateActiveSave}
+        onOpenRealEstateOffers={() => setRealEstateOffersModalOpen(true)}
+        manualMoveOutOpen={manualMoveOutModalOpen}
+        onCloseManualMoveOut={() => setManualMoveOutModalOpen(false)}
+      />
+
+      {/* Quick Real Estate Offers Modal (Domy.pl) opened from Overview or Homeless Warning */}
+      {realEstateOffersModalOpen && (
+        <div className="fixed inset-0 z-[94] flex items-center justify-center bg-slate-950/75 p-3 sm:p-5 backdrop-blur-sm">
+          <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-4 sm:p-5 shadow-2xl">
+            <RealEstatePanel
+              save={activeSave}
+              onUpdateSave={handleUpdateActiveSave}
+              onNavigateToLive={() => {
+                setRealEstateOffersModalOpen(false);
+                setActiveTab('live');
+              }}
+              onClose={() => setRealEstateOffersModalOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Cross-Border Drug Smuggling Run Modal */}
+      {activeSave.smuggling?.activeRun && (
+        <SmugglingRouteModal
+          save={activeSave}
+          run={activeSave.smuggling.activeRun}
+          onUpdateSave={handleUpdateActiveSave}
+        />
+      )}
+
+      {/* Cinematic Polish Police Squad Car ("Radiowóz") Escort to Prison / Pretrial Detention */}
+      {policeTransportEvent && (
+        <PolicePrisonTransportOverlay
+          event={policeTransportEvent}
+          onComplete={() => setPoliceTransportEvent(null)}
+        />
+      )}
+
+      {/* Interactive 2D Workplace Shift for Scheduled Jobs (Default 2D + Quick Shift inside) */}
+      {pendingScheduledShiftJob && activeSave && (() => {
+        const payroll = calculateJobPayroll(activeSave, pendingScheduledShiftJob);
+        const workdays =
+          pendingScheduledShiftJob.workDays.length >= 6
+            ? 26
+            : pendingScheduledShiftJob.workDays.length <= 2
+              ? 8
+              : 22;
+        const baseDailyNet = Math.round((payroll.netPay / workdays) * 100) / 100;
+        const restNow = Math.round(typeof activeSave.restLevel === 'number' ? activeSave.restLevel : 92);
+        const isTired = restNow < 45 || activeSave.energy < 35;
+        return (
+          <Workplace2DShiftModal
+            jobId={pendingScheduledShiftJob.id}
+            save={activeSave}
+            onUpdateSave={(nextSave) =>
+              setStore((curr) => ({
+                ...curr,
+                slots: {
+                  ...curr.slots,
+                  [nextSave.slotId]: nextSave,
+                },
+              }))
+            }
+            customTitle={pendingScheduledShiftJob.title}
+            customEmployer={pendingScheduledShiftJob.employer}
+            basePayPln={baseDailyNet}
+            payUnitLabel="za zmianę"
+            scheduleLabel={`${formatJobScheduleHours(pendingScheduledShiftJob)} (${pendingScheduledShiftJob.shiftHours} godz.)`}
+            warningNotice={
+              isTired
+                ? `Uwaga: Wchodzisz na zmianę zmęczony (Wypoczęcie ${restNow}%, Energia ${activeSave.energy}%) — zwiększy to poziom stresu i lęków.`
+                : undefined
+            }
+            allowCancel={false}
+            postCompleteHint="Zarobek za zmianę zostanie dopisany do naliczeń wypłaty na koniec miesiąca (lub wypłacony natychmiast, jeśli dziś ostatni dzień miesiąca)."
+            onFinish={(result: Workplace2DResult) => {
+              const { nextState } = executeScheduledWorkShift(activeSave, pendingScheduledShiftJob, {
+                bonusPct: result.bonusPct,
+                knowledgeBonus: result.knowledgeBonus,
+                stressReliefPct: result.stressReliefPct,
+                played2D: result.played2D,
+              });
+              const finalState: SaveGame =
+                nextState.timeSpeed > 10 ? { ...nextState, timeSpeed: 1 } : nextState;
+              prevWorkClockRef.current = {
+                slotId: finalState.slotId,
+                epoch: slotImportEpoch,
+                date: finalState.currentDate,
+                minutes: finalState.currentTimeMinutes,
+              };
+              setStore((curr) => ({
+                ...curr,
+                slots: {
+                  ...curr.slots,
+                  [finalState.slotId]: finalState,
+                },
+              }));
+              setPendingScheduledShiftJob(null);
+            }}
+          />
+        );
+      })()}
+
+      {/* Full-Screen Dimmed Blackout Overlay Fallback */}
+      {activeWorkShiftEvent && (
+        <WorkShiftBlackoutOverlay
+          event={activeWorkShiftEvent}
+          onComplete={() => setActiveWorkShiftEvent(null)}
+        />
+      )}
+
+      {/* Blocking 7-Step Heavy Crime Arrest Procedure (Policja -> KMP -> Przesłuchanie -> Prokuratura -> Sąd Aresztowy) */}
+      {activeSave?.legal?.activeHeavyArrestProcedure && (
+        <HeavyArrestProcedureModal
+          save={activeSave}
+          procedure={activeSave.legal.activeHeavyArrestProcedure}
+          onUpdateSave={(nextSave) =>
+            setStore((curr) => ({
+              ...curr,
+              slots: {
+                ...curr.slots,
+                [nextSave.slotId]: nextSave,
+              },
+            }))
+          }
+        />
+      )}
+
+      {/* Global Floating Mood Change Notification Toast (positioned clear of top headers & phone widget outside Live tab) */}
+      {visibleHappinessNotice && activeTab !== 'live' && (
+        <button
+          type="button"
+          onClick={() => setVisibleHappinessNotice(null)}
+          className={`fixed bottom-20 right-3 sm:bottom-4 sm:right-24 z-40 max-w-xs text-left rounded-2xl border px-3.5 py-2.5 shadow-xl backdrop-blur transition-all cursor-pointer ${
+            visibleHappinessNotice.tone === 'synthetic'
+              ? 'border-fuchsia-400/70 bg-fuchsia-950/92 text-fuchsia-100'
+              : visibleHappinessNotice.tone === 'positive'
+                ? 'border-emerald-400/70 bg-emerald-950/92 text-emerald-100'
+                : 'border-rose-400/70 bg-rose-950/92 text-rose-100'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
+            <span>
+              {visibleHappinessNotice.stageEmoji}{' '}
+              {visibleHappinessNotice.delta >= 0
+                ? `+${visibleHappinessNotice.delta}%`
+                : `${visibleHappinessNotice.delta}%`}{' '}
+              Szczęścia
+            </span>
+            <span className="font-mono text-[11px] tabular-nums opacity-90">
+              {visibleHappinessNotice.newValue}% · {visibleHappinessNotice.stageLabel}
+            </span>
+          </div>
+          <p className="text-[11px] opacity-90 mt-0.5 leading-snug">
+            {visibleHappinessNotice.reason}
+          </p>
+        </button>
+      )}
+      {/* Global Rental End / Deposit Settlement Incoming SMS & Call Toast */}
+      {rentalReturnNotice && (
+        <div className="fixed bottom-20 left-3 sm:bottom-4 sm:left-4 z-40 max-w-sm rounded-2xl border border-amber-400/70 bg-slate-950/95 text-slate-100 px-3.5 py-3 shadow-2xl backdrop-blur space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-extrabold uppercase tracking-wide text-amber-400">
+                📞 SMS / Połączenie · {rentalReturnNotice.portalName}
+              </p>
+              <p className="text-xs font-bold mt-0.5">
+                Zakończono wynajem: {rentalReturnNotice.brand} {rentalReturnNotice.model}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRentalReturnNotice(null)}
+              className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-300 leading-snug">
+            {rentalReturnNotice.depositOutcome === 'full'
+              ? `Auto zwrócono automatycznie w idealnym stanie — pełny zwrot kaucji (${formatPLN(rentalReturnNotice.depositRefundedPln ?? 0)}).`
+              : rentalReturnNotice.depositOutcome === 'invoice'
+                ? `Auto zwrócone w tragicznym stanie! Kaucja przepadła + rachunek do zapłaty ${formatPLN(rentalReturnNotice.damageBillPln ?? 0)}.`
+                : `Rozliczono kaucję: zwrócono ${formatPLN(rentalReturnNotice.depositRefundedPln ?? 0)} z ${formatPLN(rentalReturnNotice.blockedDepositPln)}. Możesz podjąć dyskusję.`}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setRentalReturnNotice(null);
+                openPhoneTo('messages');
+              }}
+              className="flex-1 rounded-lg bg-sky-600 hover:bg-sky-500 px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+            >
+              Otwórz SMS / Dyskusja
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRentalReturnNotice(null);
+                openPhoneTo('phone');
+              }}
+              className="flex-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+            >
+              Odbierz telefon
+            </button>
+          </div>
+        </div>
+      )}
+      <ExportGameProjectModal
+        isOpen={exportProjectModalOpen}
+        onClose={() => setExportProjectModalOpen(false)}
+        save={activeSave || undefined}
+      />
+    </div>
+  );
+}

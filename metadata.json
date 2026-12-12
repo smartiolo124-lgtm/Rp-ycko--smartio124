@@ -1,0 +1,6 @@
+{
+  "name": "Kapitał Życia",
+  "description": "Realistyczny symulator dorastania, bankowości, pracy, giełdy, kredytów, kasyna 18+ i relacji rodzinnych od 15. roku życia.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

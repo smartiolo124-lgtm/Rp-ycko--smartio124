@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">
+  <rect width="400" height="300" fill="#ffffff"/>
+  <!-- Shield outline -->
+  <path d="M105,36 C155,18 245,18 295,36 C302,115 278,205 200,270 C122,205 98,115 105,36 Z" fill="#0b0d11" stroke="#d4af37" stroke-width="7"/>
+  <path d="M113,43 C158,27 242,27 287,43 C293,115 271,197 200,258 C129,197 107,115 113,43 Z" fill="none" stroke="#d4af37" stroke-width="2"/>
+  <!-- LAMBORGHINI arch lettering -->
+  <text x="200" y="76" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="900" letter-spacing="2.5" fill="#d4af37" text-anchor="middle">LAMBORGHINI</text>
+  <!-- Charging bull silhouette in gold -->
+  <g fill="#d4af37">
+    <!-- Tail -->
+    <path d="M185,95 C165,92 172,82 206,86 C225,88 232,98 220,108 C210,100 198,96 185,95 Z"/>
+    <!-- Muscular torso & shoulders -->
+    <path d="M168,136 C178,112 204,104 226,114 C242,121 250,138 244,158 C252,162 264,160 272,155 C266,166 254,170 242,167 C240,178 232,188 220,192 C212,194 203,190 198,184 L186,214 L175,210 L185,178 C176,174 168,167 164,158 L146,204 L135,199 L155,152 C158,144 162,139 168,136 Z"/>
+    <!-- Bull head & horns -->
+    <path d="M214,150 C226,146 238,152 242,164 C238,176 226,184 214,180 C206,176 204,162 214,150 Z"/>
+    <path d="M196,154 C185,146 182,136 190,128 C192,138 198,144 208,148 Z"/>
+  </g>
+</svg>

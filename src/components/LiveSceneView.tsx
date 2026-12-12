@@ -1,0 +1,16665 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Backpack,
+  Banknote,
+  BatteryCharging,
+  BedDouble,
+  Building2,
+  Calendar,
+  Car,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Compass,
+  CreditCard,
+  Crown,
+  DoorOpen,
+  Dumbbell,
+  Eye,
+  Footprints,
+  Fuel,
+  Gauge,
+  Home,
+  Laptop,
+  Lightbulb,
+  Lock,
+  Map as MapIcon,
+  MapPin,
+  MessageSquare,
+  Minus,
+  Moon,
+  Navigation,
+  Package,
+  Plug,
+  Refrigerator,
+  ShieldAlert,
+  ShoppingBag,
+  Siren,
+  Sun,
+  Sunset,
+  Unlock,
+  Users,
+  Volume2,
+  VolumeX,
+  Watch,
+  X,
+  Zap,
+} from 'lucide-react';
+import { AmberMallModal } from './AmberMallModal';
+import {
+  HomeComputerDeskModal,
+  HomeDeliveryPickupModal,
+  HomeGymModal,
+} from './HomeLifestyleModals';
+import {
+  pickupUberPassenger,
+  completeUberDriverRide,
+  washUberCar,
+  UBER_COSTS,
+} from '../game/uberDriverSystem';
+import {
+  getBestPlayerComputer,
+  getOnlineOrderStatusSummary,
+  getPlayerElectronics,
+  getPlayerHomeGym,
+  getPlayerPowerBankMaxCapacityPct,
+} from '../game/mallAndWardrobe';
+import {
+  BUSINESS_PLOTS_CATALOG,
+  BusinessPlotSpec,
+  getBusinessIndustryById,
+  getBusinessPlotById,
+} from '../game/business';
+import { carRadioAudio, RADIO_STATIONS, RadioStationId } from '../game/carRadioAudio';
+import { getCarAdasCapabilities, OwnedCar } from '../game/cars';
+import {
+  resolveLiveWeatherState,
+  SEASON_PALETTES,
+  SeasonId,
+  WEATHER_CONDITION_META,
+  WeatherConditionId,
+} from '../game/weatherSeasons';
+import { isPlayerHomeless } from '../game/adulthoodHousing';
+import {
+  claimInPostRoutePayout,
+  deliverInPostParcel,
+  getInteractiveJobsState,
+  InPostParcelItem,
+  normalizeInPostParcelCoords,
+} from '../game/interactiveJobs';
+import { AutoWorkSchedulePanel } from './AutoWorkSchedulePanel';
+import {
+  clampTimeSpeed,
+  formatGameTime,
+  formatPLN,
+  formatTimeSpeedLabel,
+  formatWeekdayPL,
+  getExactAge,
+  TIME_SPEED_PRESETS,
+} from '../game/catalog';
+import {
+  boardCityBusWithChoice,
+  buyBikeInShop,
+  buyGasStationAlcoholItem,
+  buyMilitariaItem,
+  buySubstanceFromCygan,
+  buyWatchFromWatchShop,
+  calculateUberFare,
+  checkoutZabkaCart,
+  completeChopShopEscapeDrive,
+  consumeVehicleTripResources,
+  DRIVE_STYLE_SPECS,
+  equipWatch,
+  evaluatePedestrianPoliceSearch,
+  executeStreetSubstancePoliceSearch,
+  formatLegalRemainingTime,
+  getActiveDrivingBan,
+  getActivePhoneMaxChargeCap,
+  getBackpackCount,
+  getCarStashedCash,
+  getEffectivePhoneChargeSource,
+  getEquippedOutfit,
+  getEquippedWatch,
+  getFridgeCount,
+  getHappinessValue,
+  getHideoutState,
+  getHideoutTotalCapacity,
+  getLegalState,
+  getOwnedWatchIds,
+  getPlayerRelaySuitcaseTier,
+  getPlayerTotalPrestige,
+  getPoliceSurveillanceModifiers,
+  getPrisonState,
+  getRealEstateState,
+  getSchoolFriendCarCrewState,
+  getSubstancesState,
+  getTableCash,
+  getDrivingImpairedPatrolCheckRisk,
+  isChopShopNightWindow,
+  isNightCarSleepWindow,
+  isPlayerInPrison,
+  FUEL_QUALITY_SPECS,
+  type FuelQualityType,
+  partyAtNightclub,
+  payUberRide,
+  refuelOwnedCar,
+  resolveChopShopPursuitArrest,
+  resolveCyclistRobbery,
+  resolveLiveBreakInAbandon,
+  resolveLiveBreakInFailure,
+  resolveLiveBreakInStripParts,
+  resolveLiveSchoolFriendCarDelivery,
+  resolvePoliceArrest,
+  startChopShopEscapeDrive,
+  resolveStealthBikeTheft,
+  selectActiveBike,
+  selectActiveVehicle,
+  sellStolenBikeToFence,
+  setPhoneChargingState,
+  sleepInPrisonCell,
+  syncPlayerLocationState,
+  toggleEquipMilitariaItem,
+  toggleRideBikeInLive,
+  triggerBikeDuiPoliceStop,
+  updateParkedVehiclePos,
+  useStreetSubstance,
+} from '../game/engine';
+import { hasPlayerCatCLicense } from '../game/truckingEngine';
+import { getStressBadge } from '../game/smuggling';
+import {
+  A2_EB_LANES,
+  A2_WB_LANES,
+  A2_X_LEFT,
+  A2_X_RIGHT,
+  A2_Y_BOTTOM,
+  A2_Y_TOP,
+  advanceCityBus,
+  buildPedestrianPath,
+  buildRoadDrivePath,
+  CITY_BUS_STOPS,
+  CITY_RESIDENTIAL_BUILDINGS,
+  CityBusStop,
+  CityResidentialBuilding,
+  clamp,
+  createInitialCityBuses,
+  CYGAN_NPC_POS,
+  DayNightLighting,
+  DK50_NB_LANE_X,
+  DK50_RECT,
+  DK50_SB_LANE_X,
+  DK92_NB_LANE_X,
+  DK92_RECT,
+  DK92_SB_LANE_X,
+  EnterableBuildingSpec,
+  estimateBusEtaToStopSec,
+  FAR_SOUTH_LANE_0_Y,
+  FAR_SOUTH_LANE_1_Y,
+  FAR_SOUTH_SOUTH_WALK_Y,
+  FRIEND_HANGOUT_SPOTS,
+  FriendHangoutSpotSpec,
+  generateLiveParkedBikes,
+  generateLiveParkedCars,
+  generateRandomMapAtms,
+  getAccessibleHomeBuildingIds,
+  getActiveHidingAlley,
+  getActiveHomeWorldLayout,
+  getAllHomeLayouts,
+  getBusStopById,
+  getDayNightLighting,
+  getDistanceToNearestRoad,
+  getEnterableBuildingAtPoint,
+  getHomeLayoutAtPoint,
+  getHomeLayoutForBuildingId,
+  getHomeLayoutForPropertyId,
+  getLaneAssistTarget,
+  getNearbyEnterableDoorway,
+  getResolvedLiveLocations,
+  getRoadZoneInfoAtPoint,
+  getTrafficDensityForTime,
+  getTrafficRoadBounds,
+  createInitialCityPedestriansAndSpotters,
+  EAST_CITY_ARTERIAL_1_RECT,
+  EAST_CITY_ARTERIAL_2_RECT,
+  EAST_CITY_ARTERIAL_3_RECT,
+  EAST_CITY_EAST_X,
+  EAST_CITY_WEST_RING_RECT,
+  EAST_CITY_WEST_X,
+  formatSpotterPhotoComment,
+  HidingAlleySpec,
+  HomeWorldLayout,
+  isCasinoNightVipWindow,
+  isLuxuryPlayerCarForSpotters,
+  isParkedCarEligibleForSpotters,
+  isPointFarFromRoad,
+  isPointInAnyHidingAlley,
+  isPointInCasinoCctvZone,
+  isPointInCityTunnel,
+  isPointInsideHomeLayout,
+  isPointOnDirtTrack,
+  isPointOnPavedSurface,
+  isPositionBlocked,
+  isVehiclePositionBlocked,
+  LANE_0_Y,
+  LANE_1_Y,
+  LIVE_DEALERSHIPS,
+  LiveAtmKiosk,
+  LiveCarClass,
+  LiveCityBus,
+  LiveCyclistNpc,
+  LiveDealershipSpec,
+  LiveLocationId,
+  LiveLocationSpec,
+  LiveParkedBike,
+  LiveParkedCar,
+  LivePedestrianNpc,
+  LiveTrafficCar,
+  LiveTrafficVehicleKind,
+  NORTH_SIDEWALK_Y,
+  PARENTS_HOME_ID,
+  PARENTS_HOME_WORLD_LAYOUT,
+  getLiveAudioMuted,
+  playFootstepSfx,
+  playLiveSfx,
+  playPassingTrafficWhooshSfx,
+  rotateLiveParkedCars,
+  stopLiveAmbientAudio,
+  toggleLiveAudioMuted,
+  updateLiveAmbientAudio,
+  S5_NB_LANE_X,
+  S5_RECT,
+  S5_SB_LANE_X,
+  S7_X_LEFT,
+  S7_X_RIGHT,
+  S7_Y_BOTTOM,
+  S7_Y_TOP,
+  S8_EB_LANE_0,
+  S8_EB_LANE_1,
+  S8_WB_LANE_0,
+  S8_WB_LANE_1,
+  S8_X_LEFT,
+  S8_X_RIGHT,
+  S8_Y_BOTTOM,
+  S8_Y_TOP,
+  snapPointToNearestRoad,
+  SOUTH_BLVD_SOUTH_WALK_Y,
+  SOUTH_LANE_0_Y,
+  SOUTH_LANE_1_Y,
+  SOUTH_SIDEWALK_Y,
+  spawnLiveCyclistNpc,
+  spawnLivePedestrianNpc,
+  spawnTrafficCar,
+  STREET_Y_BOTTOM,
+  STREET_Y_TOP,
+  syncCasinoNightVipCars,
+  Vec2,
+  VILLAGE_EB_LANE_Y,
+  VILLAGE_WB_LANE_Y,
+  VILLAGE2_EB_LANE_Y,
+  VILLAGE2_STREET_RECT,
+  VILLAGE2_WB_LANE_Y,
+  VILLAGE3_EB_LANE_Y,
+  VILLAGE3_STREET_RECT,
+  VILLAGE3_WB_LANE_Y,
+  warpBusToStop,
+  WEST_RING_RECT,
+  WORLD_H,
+  WORLD_W,
+  WORLD_SPEED_CAMERAS,
+  WORLD_POLICE_RADAR_SPOTS,
+  calculateSpeedCameraFinePLN,
+  hasLineOfSightBetweenPoints,
+  isPointOnDrivableRoadOrLot,
+  evaluateMordLukCarPosition,
+  getClinicInteriorRoomAtPoint,
+  getMordInteriorRoomAtPoint,
+  MORD_LUK_GEOMETRY,
+  MORD_YARD_RECT,
+  MC_DX,
+  MC_DY,
+  A1_RECT,
+  WORLD_TOLL_BOOTHS,
+  getAllLiveTrainSnapshots,
+  getNearestRailwayStation,
+  getStationTimetable,
+  formatClockMinutes,
+  type ClinicInteriorRoomSpec,
+  type MordInteriorRoomSpec,
+  type RailwayStationId,
+  type RailwayStationSpec,
+  type RailTicketQuote,
+} from '../game/liveWorld';
+import {
+  drawMordYardTasksForCategory,
+  finalizeMordPracticalExam,
+  getMordState,
+  MORD_YARD_TASK_DEFINITIONS,
+  MordExamBooking,
+  MordExaminerProfile,
+  MordRoomId,
+  MordYardTaskId,
+  syncMordDocumentIssuanceTimer,
+} from '../game/mordSystem';
+import { advanceBankAmlCasesOnClock } from '../game/bankAmlSystem';
+import { MordFacilityModal } from './MordFacilityModal';
+import { MordPracticalVehicleCheckModal } from './MordPracticalVehicleCheckModal';
+import {
+  WorldMapGpsModal,
+  type AutopilotMapTarget,
+  type SpeedFineRecord,
+} from './WorldMapGpsModal';
+import { RailwayStationModal } from './RailwayStationModal';
+import { ShopRobberyModal } from './ShopRobberyModal';
+import {
+  applyShopRobberyAction,
+  commitShopRobberyToSave,
+  createShopRobberySession,
+  isRobbableShopBuilding,
+  type ShopRobberyAction,
+  type ShopRobberySession,
+} from '../game/shopRobberySystem';
+import { GpsMinimapHud } from './GpsMinimapHud';
+import {
+  getPrisonCellAssignment,
+  getPrisonInmateSpec,
+  isPrisonPositionBlocked,
+  PRISON_INMATES_CATALOG,
+  PRISON_WORLD_H,
+  PRISON_WORLD_W,
+} from '../game/prison';
+import {
+  BIKE_CATALOG,
+  GAS_STATION_ALCOHOL_ITEMS,
+  getBikeCatalogById,
+  getIntoxicationBadge,
+  getPropertyById,
+  INVENTORY_CATEGORIES,
+  MAX_BACKPACK_CAPACITY,
+  MILITARIA_ITEMS,
+  NIGHTCLUBS_CATALOG,
+  WATCH_SHOP_CATALOG,
+  ZABKA_ITEMS,
+} from '../game/realEstate';
+import { getHappinessStageInfo } from '../game/happiness';
+import {
+  calculateDealerPrice,
+  computeAmphetamineDynamicIntensity,
+  computeCannabisDynamicIntensity,
+  computeSubstanceVisuals,
+  formatGramsPL,
+  getActiveSubstanceHudBadge,
+  getCyganAlleyAvailability,
+  getHappinessBadge,
+  getTotalCarriedDrugGrams,
+  roundGrams,
+  STREET_SUBSTANCES,
+} from '../game/substances';
+import {
+  ActiveDrivingSession,
+  EditableDriveStyle,
+  HappinessNotice,
+  InventoryCategory,
+  NightclubId,
+  PlayerLocationZone,
+  PrisonInmateId,
+  SaveGame,
+  StreetSubstanceId,
+  SubstanceUseHidingPlace,
+} from '../game/types';
+import { BusBoardingMode, BusStopModal, KanarInspectionModal } from './BusTransitModals';
+import { ActivePoliceStopContext, PoliceStopModal } from './PoliceStopModal';
+import {
+  DrivingBottomCockpitDock,
+  InteractiveKeyFobWidget,
+  InfotainmentScreenModal,
+  GearboxPosition,
+  getBrandDriveModeSystem,
+  playCarHornAudio,
+  playKeyFobChirpAudio,
+} from './DrivingCockpitAndTouchHUD';
+import {
+  FriendHangoutModal,
+  HospitalModal,
+  MegaGymModal,
+  PoliceStationModal,
+  RestaurantKind,
+  RestaurantModal,
+} from './CityServicesModals';
+import {
+  ClinicModal,
+  MopsModal,
+  PharmacyModal,
+  ShelterModal,
+} from './HealthWelfareModals';
+import { SchoolInteriorModal } from './SchoolInteriorModal';
+import { AutoCentrumModal } from './AutoCentrumModal';
+import { formatServiceDuration, isCarInWorkshopQueue } from '../game/carService';
+import { HideoutView } from './HideoutView';
+import {
+  CarCashStashModal,
+  HomeFridgeModal,
+  HomeTableCashModal,
+  UnderBedCashModal,
+} from './HomeStorageModals';
+import { InteractiveAtmTerminalModal } from './InteractiveAtmTerminalModal';
+import {
+  HomeBedSleepModal,
+  InventoryModal,
+  NightCarSleepModal,
+  PretrialDetentionCard,
+} from './CarSleepPoliceModal';
+import { InventoryUsedEventDetail } from './InventoryView';
+import { SceneryQuickInventory } from './SceneryQuickInventory';
+import { LiveBreakInModal } from './LiveBreakInModal';
+import { LiveDealershipModal } from './LiveDealershipModal';
+import { NbpBankModal } from './NbpBankModal';
+import { LiveBusinessPlotModal } from './LiveBusinessPlotModal';
+import { LiveMBankBranchModal } from './LiveMBankBranchModal';
+import { renderLiveWorldCanvas, renderPrisonWorldCanvas } from './liveSceneCanvas';
+import { ZabkaJobModal } from './ZabkaJobModal';
+import { InPostCourierModal } from './InPostCourierModal';
+import { renderAmphetamineFxLayer } from './amphetamineEffectsLayer';
+import { PrisonInmateModal, PrisonPanel, PrisonPanelTab } from './PrisonPanel';
+import { evaluateSdeCurfewCompliance, returnFromPrisonPass } from '../game/justiceSystem';
+import { RealEstatePanel } from './RealEstatePanel';
+import { VenueStaySceneData, VenueStaySceneOverlay } from './VenueStaySceneOverlay';
+import { GsmShopPanel } from './phone/GsmShopPanel';
+import { CarjackingPanel } from './CarjackingPanel';
+import { DziuplaDriveInModal } from './DziuplaDriveInModal';
+import {
+  ActiveCarjackingScene,
+  CarjackingAction,
+  createDriverProfileForTrafficCar,
+  DZIUPLA_DRIVE_IN_POS,
+  DZIUPLA_ROAD_EXIT_POS,
+  DZIUPLA_WALK_EXIT_POS,
+  DziuplaSaleChannel,
+  ensureTrafficCarVehicleIdentity,
+  evaluateDriverRobberyAction,
+  getInitialDriverDialogue,
+  getPlayerRobberyWeapon,
+  isCarjackableTrafficCar,
+  resolveCarjackingIncidentReport,
+  resolveCarjackingMoneyTaken,
+  resolveCarjackingVehicleStolen,
+  retrieveCarFromDziuplaToDrive,
+  sellCarAtDziuplaFence,
+  storeCarInDziuplaUnlimited,
+} from '../game/carjackingSystem';
+import { VehicleSeatPicker } from './VehicleSeatPicker';
+import {
+  createHitchhikeOffer,
+  evaluateHitchhikeStopChance,
+  getFirstPassengerSeat,
+  getOwnedCarSeatMetrics,
+  getSeatDisplayName,
+  getTrafficCarSeatMetrics,
+  type HitchhikeDestinationOption,
+  type HitchhikeOffer,
+  normalizePassengerSeatForVehicle,
+  type VehicleSeatId,
+} from '../game/hitchhikeAndSeatSystem';
+
+interface LiveSceneViewProps {
+  save: SaveGame;
+  mode?: 'fullscreen' | 'pip';
+  happinessNotice?: HappinessNotice | null;
+  onDismissHappinessNotice?: () => void;
+  onUpdateSave: (next: SaveGame) => void;
+  onAdvanceTime?: (days: number, label: string) => void;
+  onSetTimeSpeed?: (speed: number) => void;
+  onExpandToLive?: () => void;
+  onOpenMSad?: () => void;
+  onOpenCasino?: () => void;
+  onOpenMordApp?: () => void;
+  onAutoWorkRunningChange?: (running: boolean) => void;
+  onDrivingModeChange?: (driving: boolean) => void;
+  onOpenPhone?: () => void;
+}
+
+type CharacterMode =
+  | 'seated'
+  | 'auto_to_couch'
+  | 'auto_to_outside'
+  | 'auto_walk'
+  | 'free_roam'
+  | 'waiting_uber'
+  | 'in_uber'
+  | 'in_bus'
+  | 'in_hitchhike'
+  | 'car_passenger'
+  | 'auto_to_car'
+  | 'auto_drive'
+  | 'manual_drive';
+
+interface CharacterState {
+  x: number;
+  y: number;
+  angle: number;
+  walkPhase: number;
+  isMoving: boolean;
+  mode: CharacterMode;
+  waypoints: Vec2[];
+  doorAngle: number;
+}
+
+interface PolicePatrolState {
+  active: boolean;
+  axis: 'ew' | 'ns';
+  x: number;
+  y: number;
+  lane: 0 | 1;
+  speed: number;
+  nextSpawnInSec: number;
+  cooldownUntilMs: number;
+}
+
+interface UberSessionState {
+  active: boolean;
+  phase: 'pickup' | 'boarding' | 'driving' | 'dropoff' | 'leaving';
+  x: number;
+  y: number;
+  angle: number;
+  waypoints: Vec2[];
+  pickupCurb: Vec2;
+  dropoffCurb: Vec2;
+  finalWalkPos: Vec2;
+  timerSec: number;
+  destLabel: string;
+}
+
+interface ActiveCarDriveState {
+  x: number;
+  y: number;
+  angle: number;
+  speed: number; // signed px/sec (>0 forward, <0 reverse)
+  speedKmh: number;
+  gear: 'P' | 'D' | 'R';
+  braking: boolean;
+  reversing: boolean;
+  steerInput: number; // -1..1
+  waypoints: Vec2[];
+  parkFinalPos: Vec2 & { angle: number };
+  walkExitPos: Vec2;
+  carId: string;
+  distAccumPx: number;
+  destLabel: string;
+  autopilotTarget?: {
+    x: number;
+    y: number;
+    label: string;
+    parkSpot: Vec2 & { angle: number };
+    walkExit: Vec2;
+  } | null;
+}
+
+const DRIVE_PX_TO_KMH = 0.25; // 200 px/s = 50 km/h lawful city speed
+
+function getCityStreetNameForPoint(x: number, y: number): string {
+  return getRoadZoneInfoAtPoint(x, y).roadName;
+}
+
+function resolveActiveHomeKey(s: SaveGame): string | null {
+  if (isPlayerHomeless(s)) return null;
+  if (s.adulthoodHousing?.livingStatus === 'parents') return PARENTS_HOME_ID;
+  return getActiveHomeWorldLayout(s).key;
+}
+
+function getHomePartitionDoorY(hl: HomeWorldLayout): number {
+  const [p0, p1] = hl.partitionSegments;
+  return Math.round((p0.y + p0.h + p1.y) / 2);
+}
+
+type DirKey = 'up' | 'down' | 'left' | 'right';
+type TransportMode = 'walk' | 'uber' | 'car';
+
+interface TravelTarget {
+  id: LiveLocationId | 'custom';
+  label: string;
+  walkPoint: Vec2;
+  curbPoint: Vec2;
+  carParkSpot: Vec2 & { angle: number };
+}
+
+function getCarClassFromBody(bodyType: string): 'compact' | 'sedan' | 'suv' | 'sport' {
+  if (bodyType === 'suv' || bodyType === 'boxy_suv') return 'suv';
+  if (bodyType === 'coupe' || bodyType === 'supercar') return 'sport';
+  if (bodyType === 'hatchback') return 'compact';
+  return 'sedan';
+}
+
+export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
+  save,
+  mode = 'fullscreen',
+  happinessNotice = null,
+  onDismissHappinessNotice,
+  onUpdateSave,
+  onAdvanceTime,
+  onSetTimeSpeed,
+  onExpandToLive,
+  onOpenMSad,
+  onOpenCasino,
+  onOpenMordApp,
+  onAutoWorkRunningChange,
+  onDrivingModeChange,
+  onOpenPhone,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Latest save, mode & callback refs for 60fps rAF loop
+  const saveRef = useRef<SaveGame>(save);
+  saveRef.current = save;
+  const onUpdateSaveRef = useRef(onUpdateSave);
+  onUpdateSaveRef.current = onUpdateSave;
+  const modeRef = useRef<'fullscreen' | 'pip'>(mode);
+  const prevRenderModeRef = useRef<'fullscreen' | 'pip'>(mode);
+  modeRef.current = mode;
+
+  const usableOwnedCars = useMemo(
+    () => (save.ownedCars || []).filter((c) => !c.confiscatedByPolice),
+    [save.ownedCars]
+  );
+  const hasOwnedCars = usableOwnedCars.length > 0;
+  const activeOwnedCar: OwnedCar | null = useMemo(() => {
+    if (usableOwnedCars.length === 0) return null;
+    return usableOwnedCars.find((c) => c.id === save.selectedCarId) ?? usableOwnedCars[0];
+  }, [usableOwnedCars, save.selectedCarId]);
+
+  const initialPrisonWorld =
+    isPlayerInPrison(save) && Boolean(getLegalState(save).prisonSentence);
+  const initialOwnedCar =
+    (save.ownedCars || []).find((c) => c.id === save.selectedCarId && !c.confiscatedByPolice) ??
+    (save.ownedCars || []).find((c) => !c.confiscatedByPolice) ??
+    null;
+  const initialHomeLayout = getActiveHomeWorldLayout(save);
+  const initialHomeless = isPlayerHomeless(save);
+  const initialOwnCarPos = save.parkedVehiclePos ?? initialHomeLayout.drivewaySpot;
+  const initialHighwayDrive = Boolean(
+    save.activeDrive?.isDriving && save.activeDrive.isChopShopEscape && !initialPrisonWorld
+  );
+  const initialZone: PlayerLocationZone = initialPrisonWorld
+    ? 'wiezienie'
+    : initialHighwayDrive
+      ? 'auto'
+      : save.playerLocation?.zone === 'auto' && initialOwnedCar
+        ? 'auto'
+        : save.playerLocation?.zone === 'budynek'
+          ? 'budynek'
+          : save.playerLocation?.zone === 'zewnatrz' || initialHomeless
+            ? 'zewnatrz'
+            : 'dom';
+  const initialPrisonCellSpawn = getPrisonCellAssignment(getPrisonState(save)).cell.playerSpawnPos;
+  const initialCharX =
+    initialZone === 'wiezienie'
+      ? initialPrisonCellSpawn.x
+      : initialZone === 'auto'
+        ? initialOwnCarPos.x
+        : initialZone === 'zewnatrz' || initialZone === 'budynek'
+          ? clamp(save.playerLocation?.x ?? initialHomeLayout.doorOutsidePos.x, 16, WORLD_W - 48)
+          : initialHomeLayout.couchSeatPos.x;
+  const initialCharY =
+    initialZone === 'wiezienie'
+      ? initialPrisonCellSpawn.y
+      : initialZone === 'auto'
+        ? initialOwnCarPos.y
+        : initialZone === 'budynek' || initialZone === 'zewnatrz'
+          ? clamp(save.playerLocation?.y ?? initialHomeLayout.doorOutsidePos.y, 20, WORLD_H - 48)
+          : initialHomeLayout.couchSeatPos.y;
+  const initialCharMode: CharacterMode =
+    initialZone === 'wiezienie'
+      ? 'free_roam'
+      : initialZone === 'auto' && !initialHighwayDrive && initialOwnedCar
+        ? 'manual_drive'
+        : initialZone === 'zewnatrz' || initialZone === 'budynek'
+          ? 'free_roam'
+          : 'seated';
+
+  // Player state ref
+  const charRef = useRef<CharacterState>({
+    x: initialCharX,
+    y: initialCharY,
+    angle: Math.PI / 2,
+    walkPhase: 0,
+    isMoving: false,
+    mode: initialCharMode,
+    waypoints: [],
+    doorAngle: 0,
+  });
+
+  const keysRef = useRef<Record<DirKey, boolean>>({
+    up: false,
+    down: false,
+    left: false,
+    right: false,
+  });
+
+  const parkedCarsRef = useRef<LiveParkedCar[]>(
+    generateLiveParkedCars(save.currentDate, save.currentTimeMinutes)
+  );
+  const lastCasinoVipWindowRef = useRef<boolean>(isCasinoNightVipWindow(save.currentTimeMinutes));
+  const activeInteriorBuildingRef = useRef<EnterableBuildingSpec | null>(null);
+  const nearbyDoorwayBuildingRef = useRef<EnterableBuildingSpec | null>(null);
+  const parkedBikesRef = useRef<LiveParkedBike[]>(generateLiveParkedBikes());
+  const cyclistsRef = useRef<LiveCyclistNpc[]>([]);
+  const nextCyclistSpawnRef = useRef<number>(2.5);
+  const trafficCarsRef = useRef<LiveTrafficCar[]>([]);
+  const nextTrafficSpawnRef = useRef<number>(1.6);
+  const lastRotationAbsMinRef = useRef<number>(save.currentTimeMinutes);
+  const wasInsideRef = useRef<boolean>(initialZone === 'dom');
+  const lastSyncedLocTimeRef = useRef<number>(0);
+  const cameraRef = useRef<{ x: number; y: number; scale: number }>({
+    x: initialCharX,
+    y: initialCharY,
+    scale: 0.9,
+  });
+  const cannabisSmoothIntensityRef = useRef<number>(0);
+  const cannabisCamVelRef = useRef<{ vx: number; vy: number }>({ vx: 0, vy: 0 });
+  const cannabisExprRef = useRef<{
+    type: 'relaxed' | 'yawn' | 'chuckle';
+    startedAtSec: number;
+    durationSec: number;
+    nextTriggerSec: number;
+  }>({
+    type: 'relaxed',
+    startedAtSec: 0,
+    durationSec: 0,
+    nextTriggerSec: 8,
+  });
+  const lastCanvasCssFilterRef = useRef<string>('');
+  const lastCanvasCssTransformRef = useRef<string>('');
+  const amphetamineFxCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const amphetamineSmoothIntensityRef = useRef<number>(0);
+  const sceneCamVelRef = useRef<{ vx: number; vy: number }>({ vx: 0, vy: 0 });
+  const reducedMotionRef = useRef<boolean>(
+    typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  );
+  const simElapsedMsRef = useRef<number>(0);
+  const smoothClockRef = useRef<{
+    date: string;
+    baseMin: number;
+    smoothMin: number;
+    tickStepMin: number;
+  }>({
+    date: save.currentDate,
+    baseMin: save.currentTimeMinutes,
+    smoothMin: save.currentTimeMinutes,
+    tickStepMin: 1,
+  });
+
+  const policePatrolRef = useRef<PolicePatrolState>({
+    active: false,
+    axis: 'ew',
+    x: -120,
+    y: LANE_1_Y,
+    lane: 1,
+    speed: 145,
+    nextSpawnInSec: 4.5,
+    cooldownUntilMs: 0,
+  });
+
+  const uberRef = useRef<UberSessionState>({
+    active: false,
+    phase: 'leaving',
+    x: -200,
+    y: LANE_1_Y,
+    angle: 0,
+    waypoints: [],
+    pickupCurb: { ...initialHomeLayout.walkPoint },
+    dropoffCurb: { ...initialHomeLayout.walkPoint },
+    finalWalkPos: { ...initialHomeLayout.walkPoint },
+    timerSec: 0,
+    destLabel: '',
+  });
+
+  const handbrakeRef = useRef<boolean>(false);
+  const lastCrashToastMsRef = useRef<number>(0);
+
+  const activeDriveRef = useRef<ActiveCarDriveState | null>(
+    initialZone === 'auto' && !initialHighwayDrive && initialOwnedCar
+      ? {
+          x: initialOwnCarPos.x,
+          y: initialOwnCarPos.y,
+          angle: initialOwnCarPos.angle,
+          speed: 0,
+          speedKmh: 0,
+          gear: 'P',
+          braking: false,
+          reversing: false,
+          steerInput: 0,
+          waypoints: [],
+          parkFinalPos: initialOwnCarPos,
+          walkExitPos: { x: initialOwnCarPos.x, y: NORTH_SIDEWALK_Y },
+          carId: initialOwnedCar.id,
+          distAccumPx: 0,
+          destLabel: '',
+          autopilotTarget: null,
+        }
+      : null
+  );
+  const activeDestMarkerRef = useRef<{ x: number; y: number; label: string } | null>(null);
+  const walkGpsWaypointsRef = useRef<Vec2[]>([]);
+
+  // React HUD & Modal states
+  const [characterLocation, setCharacterLocation] = useState<'inside' | 'outside'>(
+    initialZone === 'dom' ? 'inside' : 'outside'
+  );
+  const [charModeHud, setCharModeHud] = useState<CharacterMode>(initialCharMode);
+  const [nearbyCar, setNearbyCar] = useState<LiveParkedCar | null>(null);
+  const [nearbyParkedBike, setNearbyParkedBike] = useState<LiveParkedBike | null>(null);
+  const [nearbyCyclist, setNearbyCyclist] = useState<LiveCyclistNpc | null>(null);
+  const [nearbyTrafficCar, setNearbyTrafficCar] = useState<LiveTrafficCar | null>(null);
+  const [nearbyTrafficCarScreenPos, setNearbyTrafficCarScreenPos] = useState<{
+    x: number;
+    y: number;
+    cw: number;
+    ch: number;
+  } | null>(null);
+  const [activeCarjackingScene, setActiveCarjackingScene] = useState<ActiveCarjackingScene | null>(null);
+  const [nearbyDealership, setNearbyDealership] = useState<LiveDealershipSpec | null>(null);
+  const [nearbyService, setNearbyService] = useState<
+    | 'real_estate'
+    | 'amber_mall'
+    | 'clothing_shop'
+    | 'zabka'
+    | 'gas_station'
+    | 'highway_mop'
+    | 'bike_shop'
+    | 'militaria'
+    | 'gsm_shop'
+    | 'watch_shop'
+    | 'luxury_clothing_shop'
+    | 'nightclub'
+    | 'luxury_hotel'
+    | 'hospital'
+    | 'police_station'
+    | 'pharmacy'
+    | 'clinic'
+    | 'mops'
+    | 'shelter'
+    | 'restaurant_bistro'
+    | 'restaurant_pizzeria'
+    | 'restaurant_vip'
+    | 'village_inn'
+    | 'mega_gym'
+    | 'school_campus'
+    | 'auto_centrum_a2'
+    | 'inpost_depot'
+    | 'atm_bank'
+    | 'nbp_bank'
+    | null
+  >(null);
+  const [nearbyInPostParcel, setNearbyInPostParcel] = useState<InPostParcelItem | null>(null);
+  const [nearUberTarget, setNearUberTarget] = useState(false);
+  const lastSyncedUberKeyRef = useRef<string | null>(null);
+  const [nearOwnCar, setNearOwnCar] = useState(false);
+  const [nearCyganAlley, setNearCyganAlley] = useState(false);
+  const [nearHomeBed, setNearHomeBed] = useState(false);
+  const [nearHomeFridge, setNearHomeFridge] = useState(false);
+  const [nearHomeTable, setNearHomeTable] = useState(false);
+  const [nearHomeWc, setNearHomeWc] = useState(false);
+  const [nearBuildingWc, setNearBuildingWc] = useState(false);
+  const [hideTheftPrompts, setHideTheftPrompts] = useState(false);
+
+  // Expanded city systems: Map ATMs, Pedestrians/Car Spotters/Night Weirdos, Hiding Alleys, Residential Buildings, Friends & Map Zoom
+  const mapAtmsRef = useRef<LiveAtmKiosk[]>(generateRandomMapAtms(11));
+  const pedestriansRef = useRef<LivePedestrianNpc[]>(createInitialCityPedestriansAndSpotters());
+  const nextPedSpawnRef = useRef<number>(0.8);
+  const lastSpotterPlayerToastMsRef = useRef<number>(0);
+  const [mapZoom, setMapZoom] = useState<number>(1);
+  const mapZoomRef = useRef<number>(1);
+  mapZoomRef.current = mapZoom;
+  const [liveSfxMuted, setLiveSfxMuted] = useState<boolean>(() => getLiveAudioMuted());
+  const lastFootstepPhaseRef = useRef<number>(0);
+  const passingTrafficWhooshMapRef = useRef<Record<string, number>>({});
+  const lastPassingWhooshGlobalMsRef = useRef<number>(0);
+
+  const [seasonOverride, setSeasonOverride] = useState<SeasonId | 'auto'>('auto');
+  const [weatherOverride, setWeatherOverride] = useState<WeatherConditionId | 'auto'>('auto');
+  const [weatherMenuOpen, setWeatherMenuOpen] = useState(false);
+  const [scheduleMenuOpen, setScheduleMenuOpen] = useState(false);
+  const [autoWorkRunning, setAutoWorkRunning] = useState(false);
+  const [autoWorkProgress, setAutoWorkProgress] = useState<{
+    actionLabel: string;
+    pct: number;
+  } | null>(null);
+  const onAutoWorkRunningChangeRef = useRef(onAutoWorkRunningChange);
+  onAutoWorkRunningChangeRef.current = onAutoWorkRunningChange;
+  const handleAutoWorkRunningChange = (running: boolean) => {
+    setAutoWorkRunning(running);
+    onAutoWorkRunningChangeRef.current?.(running);
+  };
+  useEffect(() => {
+    return () => {
+      onAutoWorkRunningChangeRef.current?.(false);
+    };
+  }, []);
+  const seasonOverrideRef = useRef<SeasonId | 'auto'>('auto');
+  const weatherOverrideRef = useRef<WeatherConditionId | 'auto'>('auto');
+  seasonOverrideRef.current = seasonOverride;
+  weatherOverrideRef.current = weatherOverride;
+  const currentWeather = useMemo(
+    () =>
+      resolveLiveWeatherState({
+        isoDate: save.currentDate,
+        timeMinutes: save.currentTimeMinutes,
+        seasonOverride,
+        weatherOverride,
+      }),
+    [save.currentDate, save.currentTimeMinutes, seasonOverride, weatherOverride]
+  );
+
+  const [activeHidingAlley, setActiveHidingAlley] = useState<HidingAlleySpec | null>(null);
+  const [nearbyResidentialBuilding, setNearbyResidentialBuilding] =
+    useState<CityResidentialBuilding | null>(null);
+  const [selectedResBuildingForModal, setSelectedResBuildingForModal] =
+    useState<CityResidentialBuilding | null>(null);
+  const [nearbyAtmKiosk, setNearbyAtmKiosk] = useState<LiveAtmKiosk | null>(null);
+  const [openAtmKiosk, setOpenAtmKiosk] = useState<LiveAtmKiosk | null>(null);
+  const [openGenericAtm, setOpenGenericAtm] = useState(false);
+  const [nearbyFriendSpot, setNearbyFriendSpot] = useState<FriendHangoutSpotSpec | null>(null);
+  const [openFriendSpot, setOpenFriendSpot] = useState<FriendHangoutSpotSpec | null>(null);
+  const [nearbyPedestrian, setNearbyPedestrian] = useState<LivePedestrianNpc | null>(null);
+  const [openHospitalModal, setOpenHospitalModal] = useState(false);
+  const [openPoliceStationModal, setOpenPoliceStationModal] = useState(false);
+  const [openPharmacyModal, setOpenPharmacyModal] = useState(false);
+  const [openClinicModalRoom, setOpenClinicModalRoom] = useState<ClinicInteriorRoomSpec['id'] | null>(null);
+  const [openMopsModal, setOpenMopsModal] = useState(false);
+  const [openShelterModal, setOpenShelterModal] = useState(false);
+  const [openNbpModal, setOpenNbpModal] = useState(false);
+  const [openMBankBranchModal, setOpenMBankBranchModal] = useState(false);
+  const [nearbyBusinessPlot, setNearbyBusinessPlot] = useState<BusinessPlotSpec | null>(null);
+  const [openBusinessPlotModal, setOpenBusinessPlotModal] = useState<BusinessPlotSpec | null>(null);
+  const [openMegaGymModal, setOpenMegaGymModal] = useState(false);
+  const [openSchoolModal, setOpenSchoolModal] = useState(false);
+  const [openAutoCentrumModal, setOpenAutoCentrumModal] = useState<{
+    tab: 'mechanic' | 'tuning' | 'warranty' | 'insurance';
+    facility: 'independent_mechanic' | 'aso_centrum';
+    carId?: string;
+  } | null>(null);
+  const [openRestaurantModal, setOpenRestaurantModal] = useState<RestaurantKind | null>(null);
+  const [activeVenueOverlay, setActiveVenueOverlay] = useState<VenueStaySceneData | null>(null);
+  const [activeInteriorBuilding, setActiveInteriorBuilding] = useState<EnterableBuildingSpec | null>(null);
+  const [nearbyDoorwayBuilding, setNearbyDoorwayBuilding] = useState<EnterableBuildingSpec | null>(null);
+  const [inCasinoCctvZone, setInCasinoCctvZone] = useState<boolean>(false);
+  const [driveHud, setDriveHud] = useState<{
+    speedKmh: number;
+    gear: 'P' | 'D' | 'R';
+    isAutopilot: boolean;
+    destLabel: string;
+    patrolNearby: boolean;
+    streetName: string;
+    speedLimitKmh: number;
+    roadBadge: string;
+    inBuiltUpArea: boolean;
+    inTunnel: boolean;
+  }>({
+    speedKmh: 0,
+    gear: 'P',
+    isAutopilot: false,
+    destLabel: '',
+    patrolNearby: false,
+    streetName: 'Miasto · Aleja Główna',
+    speedLimitKmh: 50,
+    roadBadge: 'MIASTO',
+    inBuiltUpArea: true,
+    inTunnel: false,
+  });
+  const [radioStation, setRadioStation] = useState<RadioStationId>('off');
+  const [radioMuted, setRadioMuted] = useState<boolean>(false);
+
+  // Speed Limiter, Headlights (OFF/DRL/LOW) & Realistic ADAS States
+  const [customSpeedLimitKmh, setCustomSpeedLimitKmh] = useState<number | null>(50);
+  const customSpeedLimitRef = useRef<number | null>(50);
+  customSpeedLimitRef.current = customSpeedLimitKmh;
+  const [speedLimitInput, setSpeedLimitInput] = useState<string>('50');
+  const [speedLimitMenuOpen, setSpeedLimitMenuOpen] = useState<boolean>(false);
+
+  const [drivingStyle, setDrivingStyle] = useState<EditableDriveStyle>('normal');
+  const drivingStyleRef = useRef<EditableDriveStyle>('normal');
+  drivingStyleRef.current = drivingStyle;
+  const [driveStyleMenuOpen, setDriveStyleMenuOpen] = useState<boolean>(false);
+
+  const initialAutoLights = initialOwnedCar
+    ? getCarAdasCapabilities(initialOwnedCar).hasAutoLights
+    : false;
+  const [headlightsMode, setHeadlightsMode] = useState<'off' | 'drl' | 'low'>(
+    initialAutoLights ? 'low' : 'off'
+  );
+  const headlightsModeRef = useRef<'off' | 'drl' | 'low'>(
+    initialAutoLights ? 'low' : 'off'
+  );
+  headlightsModeRef.current = headlightsMode;
+
+  const [laneAssistEnabled, setLaneAssistEnabled] = useState<boolean>(true);
+  const laneAssistEnabledRef = useRef<boolean>(true);
+  laneAssistEnabledRef.current = laneAssistEnabled;
+
+  const [gearbox, setGearbox] = useState<GearboxPosition>('D');
+  const brandSystem = useMemo(
+    () =>
+      getBrandDriveModeSystem(
+        activeOwnedCar ||
+          usableOwnedCars[0] ||
+          ({
+            config: { brand: 'Audi', modelName: 'A4', trimName: 'Standard', hp: 150, trimLevel: 1 },
+            year: 2020,
+            mileageKm: 10000,
+            conditionPct: 100,
+          } as unknown as OwnedCar)
+      ),
+    [activeOwnedCar, usableOwnedCars]
+  );
+  const [activeModeId, setActiveModeId] = useState<string>(() => brandSystem.defaultModeId);
+  const [exhaustFlapsOpen, setExhaustFlapsOpen] = useState<boolean>(false);
+  const [engineRunning, setEngineRunning] = useState<boolean>(true);
+  const [infotainmentOpen, setInfotainmentOpen] = useState<boolean>(false);
+  const [keyFobState, setKeyFobState] = useState<{
+    isLocked: boolean;
+    trunkOpen: boolean;
+    hazardFlashUntilMs: number;
+  }>({
+    isLocked: false,
+    trunkOpen: false,
+    hazardFlashUntilMs: 0,
+  });
+
+  const [aebEnabled, setAebEnabled] = useState<boolean>(true);
+  const aebEnabledRef = useRef<boolean>(true);
+  aebEnabledRef.current = aebEnabled;
+
+  const [adasAlertBanner, setAdasAlertBanner] = useState<{
+    text: string;
+    tone: 'info' | 'warn' | 'crit';
+  } | null>(null);
+  const lastAdasWarnMsRef = useRef<number>(0);
+  const lastAebBrakeMsRef = useRef<number>(0);
+  const emergencyPullOverRef = useRef<boolean>(false);
+  const [emergencyPullOverActive, setEmergencyPullOverActive] = useState<boolean>(false);
+  const inCityTunnelRef = useRef<boolean>(false);
+
+  // Autopilot EXTRA: Automated InPost package delivery & autonomous re-routing
+  const [autopilotExtraInPost, setAutopilotExtraInPost] = useState<boolean>(false);
+  const autopilotExtraInPostRef = useRef<boolean>(false);
+  autopilotExtraInPostRef.current = autopilotExtraInPost;
+  const autopilotExtraParcelIdRef = useRef<string | null>(null);
+
+  // World Map GPS Modal, Active Speed Cameras (Fotoradary) & Line-of-Sight Police Radar Warnings
+  const [worldMapModalOpen, setWorldMapModalOpen] = useState<boolean>(false);
+  const [speedCameraFlashUntilMs, setSpeedCameraFlashUntilMs] = useState<number>(0);
+  const speedCameraCooldownsRef = useRef<Record<string, number>>({});
+  const policeRadarFineCooldownsRef = useRef<Record<string, number>>({});
+  const [fineHistory, setFineHistory] = useState<SpeedFineRecord[]>([]);
+  const [visiblePoliceRadarWarning, setVisiblePoliceRadarWarning] = useState<{
+    id: string;
+    label: string;
+    limitKmh: number;
+    distMeters: number;
+  } | null>(null);
+
+  // Public Transit: City Bus Line 105 & Bus Stops & Rare Kanar Checks
+  const cityBusesRef = useRef<LiveCityBus[]>(createInitialCityBuses());
+  const busRideRef = useRef<{
+    busId: string;
+    ticketMode: BusBoardingMode;
+    hasValidTicket: boolean;
+    targetStopId: string | null;
+    requestNextStopExit: boolean;
+    kanarCheckedThisRide: boolean;
+    rideElapsedSec: number;
+    kanarCheckAtSec: number;
+  } | null>(null);
+  const nearbyBusStopIdRef = useRef<string | null>(null);
+  const [nearbyBusStop, setNearbyBusStop] = useState<CityBusStop | null>(null);
+  const [openBusStopModal, setOpenBusStopModal] = useState<CityBusStop | null>(null);
+  const [nearbyRailwayStation, setNearbyRailwayStation] = useState<RailwayStationSpec | null>(null);
+  const [openRailwayStationId, setOpenRailwayStationId] = useState<RailwayStationId | null>(null);
+  const [activeShopRobbery, setActiveShopRobbery] = useState<ShopRobberySession | null>(null);
+  const robbedShopsCooldownRef = useRef<Record<string, number>>({});
+  const [activeBusRideHud, setActiveBusRideHud] = useState<{
+    busId: string;
+    nextStopName: string;
+    atStopName: string | null;
+    ticketMode: BusBoardingMode;
+    targetStopName: string | null;
+    requestExit: boolean;
+  } | null>(null);
+  const [kanarInspectionModal, setKanarInspectionModal] = useState<{ stopName: string } | null>(null);
+  const kanarModalOpenRef = useRef<boolean>(false);
+  kanarModalOpenRef.current = Boolean(kanarInspectionModal);
+  const [activePoliceStop, setActivePoliceStop] = useState<ActivePoliceStopContext | null>(null);
+  const activePoliceStopRef = useRef<ActivePoliceStopContext | null>(null);
+  activePoliceStopRef.current = activePoliceStop;
+
+  const [activeBreakInCar, setActiveBreakInCar] = useState<LiveParkedCar | null>(null);
+  const [activeBikeTheftTarget, setActiveBikeTheftTarget] = useState<LiveParkedBike | null>(null);
+  const [bikeCutProgress, setBikeCutProgress] = useState<number>(0);
+  const [activeCyclistRobberyTarget, setActiveCyclistRobberyTarget] = useState<LiveCyclistNpc | null>(null);
+  const [openDealershipModal, setOpenDealershipModal] = useState<LiveDealershipSpec | null>(null);
+  const [openRealEstateModal, setOpenRealEstateModal] = useState(false);
+  const [openRealEstateInitialSection, setOpenRealEstateInitialSection] = useState<'properties' | 'hotels'>('properties');
+  const [openNightclubModal, setOpenNightclubModal] = useState(false);
+  const [selectedNightclubId, setSelectedNightclubId] = useState<NightclubId>('club_puls');
+  const [clubPayMethod, setClubPayMethod] = useState<'bank' | 'cash'>('bank');
+  const [openHideoutModal, setOpenHideoutModal] = useState(false);
+  const [openDziuplaDriveInModal, setOpenDziuplaDriveInModal] = useState(false);
+  const [nearDziuplaZone, setNearDziuplaZone] = useState(false);
+  const nearDziuplaZoneRef = useRef(false);
+  const [dziuplaDistM, setDziuplaDistM] = useState<number>(0);
+  const [pendingChopShopSession, setPendingChopShopSession] = useState<ActiveDrivingSession | null>(null);
+  const [openAmberMallModal, setOpenAmberMallModal] = useState(false);
+  const [openClothingShopModal, setOpenClothingShopModal] = useState(false);
+  const [openLuxuryClothingShopModal, setOpenLuxuryClothingShopModal] = useState(false);
+  const [openHomeDeliveryModal, setOpenHomeDeliveryModal] = useState(false);
+  const [openHomeGymModal, setOpenHomeGymModal] = useState(false);
+  const [openHomeComputerModal, setOpenHomeComputerModal] = useState(false);
+  const [openWatchShopModal, setOpenWatchShopModal] = useState(false);
+  const [openZabkaModal, setOpenZabkaModal] = useState(false);
+  const [openZabkaJobModal, setOpenZabkaJobModal] = useState<{ storeId: string; storeName: string } | null>(null);
+  const [openInPostModal, setOpenInPostModal] = useState(false);
+  const [openMordFacilityRoom, setOpenMordFacilityRoom] = useState<MordRoomId | null>(null);
+  const [activeMordRoom, setActiveMordRoom] = useState<MordInteriorRoomSpec | null>(null);
+  const activeMordRoomRef = useRef<MordInteriorRoomSpec | null>(null);
+  const [activeClinicRoom, setActiveClinicRoom] = useState<ClinicInteriorRoomSpec | null>(null);
+  const activeClinicRoomRef = useRef<ClinicInteriorRoomSpec | null>(null);
+  const [activeMordPracticalBooking, setActiveMordPracticalBooking] = useState<MordExamBooking | null>(null);
+  const [mordPracticalResultModal, setMordPracticalResultModal] = useState<{
+    passed: boolean;
+    examiner: MordExaminerProfile;
+    reasonNote: string;
+    date: string;
+    timeMinutes: number;
+    category: string;
+  } | null>(null);
+  const mordLukSessionRef = useRef<{
+    booking: MordExamBooking;
+    examiner: MordExaminerProfile;
+    x: number;
+    y: number;
+    angle: number;
+    speed: number;
+    braking: boolean;
+    reversing: boolean;
+    stage:
+      | 'drive_forward'
+      | 'reverse_curve'
+      | 'luk_passed_ready'
+      | 'yard_extra_task'
+      | 'stage_passed'
+      | 'done';
+    attempt: 1 | 2;
+    touchedLine: boolean;
+    hitConeId: string | null;
+    errorCooldownSec: number;
+    stageBanner: string | null;
+    stageBannerUntilMs: number;
+    examinerLine: string;
+    stoppedInEndSec: number;
+    stoppedInStartSec: number;
+    stoppedInExtraBoxSec: number;
+    stagePassedAtMs: number;
+    lastHudSyncMs: number;
+    extraYardTask: MordYardTaskId | null;
+  } | null>(null);
+  const [mordLukHud, setMordLukHud] = useState<{
+    stage:
+      | 'drive_forward'
+      | 'reverse_curve'
+      | 'luk_passed_ready'
+      | 'yard_extra_task'
+      | 'stage_passed';
+    attempt: 1 | 2;
+    speedKmh: number;
+    examinerName: string;
+    examinerLine: string;
+    stageBanner: string | null;
+    touchedLine: boolean;
+    category: string;
+    extraYardTask: MordYardTaskId | null;
+  } | null>(null);
+  const [openCyganModal, setOpenCyganModal] = useState(false);
+  const [cyganSelectedId, setCyganSelectedId] = useState<StreetSubstanceId>('cannabis');
+  const [cyganGrams, setCyganGrams] = useState<number>(1);
+  const [cyganUseCannabisGrams, setCyganUseCannabisGrams] = useState<number>(0.5);
+  const [cyganUsePowderGrams, setCyganUsePowderGrams] = useState<number>(0.5);
+  const [openGasModal, setOpenGasModal] = useState(false);
+  const [gasModalTab, setGasModalTab] = useState<'fuel' | 'alcohol'>('fuel');
+  const [selectedFuelQuality, setSelectedFuelQuality] = useState<FuelQualityType>('standard');
+  const [openMilitariaModal, setOpenMilitariaModal] = useState(false);
+  const [openGsmShopModal, setOpenGsmShopModal] = useState(false);
+  const [militariaDept, setMilitariaDept] = useState<'all' | 'defense' | 'disguise' | 'gloves' | 'tools'>('all');
+  const [openBikeShopModal, setOpenBikeShopModal] = useState(false);
+  const [bikeShopTab, setBikeShopTab] = useState<'salon' | 'my_bikes' | 'fence'>('salon');
+  const [openBedSleepModal, setOpenBedSleepModal] = useState(false);
+  const [openFridgeModal, setOpenFridgeModal] = useState(false);
+  const [openUnderBedModal, setOpenUnderBedModal] = useState(false);
+  const [openHomeTableModal, setOpenHomeTableModal] = useState(false);
+  const [openWcToiletModal, setOpenWcToiletModal] = useState<{ locationLabel: string } | null>(null);
+  const [wcUseCannabisGrams, setWcUseCannabisGrams] = useState<number>(0.5);
+  const [wcUsePowderGrams, setWcUsePowderGrams] = useState<number>(0.5);
+  const [openCarStashModal, setOpenCarStashModal] = useState(false);
+  const [openInventoryModal, setOpenInventoryModal] = useState(false);
+  const [openCarSleepModal, setOpenCarSleepModal] = useState(false);
+  const [selectedInmateId, setSelectedInmateId] = useState<PrisonInmateId | null>(null);
+  const [nearbyInmateId, setNearbyInmateId] = useState<PrisonInmateId | null>(null);
+  const [nearPrisonBed, setNearPrisonBed] = useState(false);
+  const [prisonTab, setPrisonTab] = useState<PrisonPanelTab>('sentence');
+  const [shopPayMethod, setShopPayMethod] = useState<'bank' | 'cash'>('bank');
+  const [zabkaCategory, setZabkaCategory] = useState<'all' | InventoryCategory>('all');
+  const [zabkaCart, setZabkaCart] = useState<Record<string, number>>({});
+
+  // Overhead action bubble + smoking visual animation refs
+  const overheadBubbleRef = useRef<{ text: string; untilMs: number } | null>(null);
+  const smokingRef = useRef<{
+    activeUntilMs: number;
+    isVape: boolean;
+    isCannabis: boolean;
+    doseGrams: number;
+  }>({
+    activeUntilMs: 0,
+    isVape: false,
+    isCannabis: false,
+    doseGrams: 0.5,
+  });
+
+  // Navigation & 3-Mode Transport Panel State
+  const [navOpen, setNavOpen] = useState(false);
+  const [selectedTarget, setSelectedTarget] = useState<TravelTarget | null>(null);
+  const [transportMode, setTransportMode] = useState<TransportMode>('walk');
+  const [uberPayMethod, setUberPayMethod] = useState<'bank' | 'cash'>('bank');
+
+  // Passenger Seating, Seat Selection & Roadside Hitchhiking (Autostop)
+  const [currentSeatId, setCurrentSeatId] = useState<VehicleSeatId>('driver');
+  const currentSeatIdRef = useRef<VehicleSeatId>('driver');
+  currentSeatIdRef.current = currentSeatId;
+  const [ownCarSeatPickerOpen, setOwnCarSeatPickerOpen] = useState(false);
+  const [abandonedCarSeatPickerId, setAbandonedCarSeatPickerId] = useState<string | null>(null);
+  const [passengerCarContext, setPassengerCarContext] = useState<{
+    kind: 'own_car' | 'traffic_car';
+    carId: string;
+    brand: string;
+    modelName: string;
+    plateNumber: string;
+    seatsCount: number;
+    doorsCount: number;
+    carClass: LiveCarClass;
+    vehicleKind?: LiveTrafficVehicleKind;
+    canTakeDriverSeat: boolean;
+    x: number;
+    y: number;
+    angle: number;
+  } | null>(null);
+  const passengerCarContextRef = useRef(passengerCarContext);
+  passengerCarContextRef.current = passengerCarContext;
+
+  const [uberSelectedSeat, setUberSelectedSeat] = useState<VehicleSeatId>('rear_right');
+  const [nearRoadForHitchhike, setNearRoadForHitchhike] = useState(false);
+  const [hitchhikingWaiting, setHitchhikingWaiting] = useState(false);
+  const hitchhikingWaitingRef = useRef(false);
+  hitchhikingWaitingRef.current = hitchhikingWaiting;
+  const [hitchhikeIgnoredCount, setHitchhikeIgnoredCount] = useState(0);
+  const hitchhikeIgnoredCountRef = useRef(0);
+  const hitchhikeEvaluatedCarIdsRef = useRef<Set<string>>(new Set());
+  const [activeHitchhikeOffer, setActiveHitchhikeOffer] = useState<HitchhikeOffer | null>(null);
+  const activeHitchhikeOfferRef = useRef<HitchhikeOffer | null>(null);
+  activeHitchhikeOfferRef.current = activeHitchhikeOffer;
+  const [hitchhikeSelectedSeat, setHitchhikeSelectedSeat] = useState<VehicleSeatId>('front_right');
+  const hitchhikeRideRef = useRef<{
+    active: boolean;
+    carId: string;
+    driverName: string;
+    driverRole: string;
+    brand: string;
+    modelName: string;
+    plateNumber: string;
+    seatsCount: number;
+    doorsCount: number;
+    carClass: LiveCarClass;
+    vehicleKind?: LiveTrafficVehicleKind;
+    destLabel: string;
+    finalWalkPos: Vec2;
+    waypoints: Vec2[];
+  } | null>(null);
+  const [hitchhikeRideHud, setHitchhikeRideHud] = useState<{
+    driverName: string;
+    carLabel: string;
+    destLabel: string;
+    seatsCount: number;
+    doorsCount: number;
+    carClass: LiveCarClass;
+    vehicleKind?: LiveTrafficVehicleKind;
+  } | null>(null);
+
+  const [activeAlarmBanner, setActiveAlarmBanner] = useState(false);
+  const [policeAlertActive, setPoliceAlertActive] = useState(false);
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Floating PiP state
+  const [pipMinimized, setPipMinimized] = useState(false);
+  const [pipPos, setPipPos] = useState<{ x: number; y: number } | null>(null);
+  const [pipDragging, setPipDragging] = useState(false);
+  const dragSessionRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    origLeft: number;
+    origTop: number;
+    width: number;
+    height: number;
+    moved: boolean;
+  } | null>(null);
+
+  const insideBuildingModal = Boolean(
+    openDealershipModal ||
+      openRealEstateModal ||
+      openNightclubModal ||
+      openHideoutModal ||
+      openDziuplaDriveInModal ||
+      openAmberMallModal ||
+      openClothingShopModal ||
+      openLuxuryClothingShopModal ||
+      openHomeDeliveryModal ||
+      openHomeGymModal ||
+      openHomeComputerModal ||
+      openWatchShopModal ||
+      openZabkaModal ||
+      openZabkaJobModal ||
+      openInPostModal ||
+      openMordFacilityRoom ||
+      openGasModal ||
+      openMilitariaModal ||
+      openGsmShopModal ||
+      openBikeShopModal ||
+      openHospitalModal ||
+      openPoliceStationModal ||
+      openPharmacyModal ||
+      Boolean(openClinicModalRoom) ||
+      openMopsModal ||
+      openShelterModal ||
+      openNbpModal ||
+      openMBankBranchModal ||
+      openBusinessPlotModal ||
+      openMegaGymModal ||
+      openSchoolModal ||
+      openAutoCentrumModal ||
+      openRestaurantModal ||
+      activeVenueOverlay
+  );
+  const insideBuildingModalRef = useRef(false);
+  insideBuildingModalRef.current = insideBuildingModal;
+
+  const anyModalOpenRef = useRef(false);
+  anyModalOpenRef.current = Boolean(
+    activeBreakInCar ||
+      activeBikeTheftTarget ||
+      activeCyclistRobberyTarget ||
+      openDealershipModal ||
+      openRealEstateModal ||
+      openNightclubModal ||
+      openHideoutModal ||
+      openDziuplaDriveInModal ||
+      pendingChopShopSession ||
+      openAmberMallModal ||
+      openClothingShopModal ||
+      openLuxuryClothingShopModal ||
+      openHomeDeliveryModal ||
+      openHomeGymModal ||
+      openHomeComputerModal ||
+      openWatchShopModal ||
+      openZabkaModal ||
+      Boolean(openZabkaJobModal) ||
+      openInPostModal ||
+      Boolean(openMordFacilityRoom) ||
+      Boolean(activeMordPracticalBooking) ||
+      Boolean(mordPracticalResultModal) ||
+      openCyganModal ||
+      openGasModal ||
+      openMilitariaModal ||
+      openGsmShopModal ||
+      openBikeShopModal ||
+      openBedSleepModal ||
+      openFridgeModal ||
+      openUnderBedModal ||
+      openHomeTableModal ||
+      Boolean(openWcToiletModal) ||
+      openCarStashModal ||
+      openInventoryModal ||
+      openCarSleepModal ||
+      openHospitalModal ||
+      openPoliceStationModal ||
+      openPharmacyModal ||
+      Boolean(openClinicModalRoom) ||
+      openMopsModal ||
+      openShelterModal ||
+      openNbpModal ||
+      openMBankBranchModal ||
+      Boolean(openBusinessPlotModal) ||
+      openMegaGymModal ||
+      openSchoolModal ||
+      Boolean(openAutoCentrumModal) ||
+      Boolean(openRestaurantModal) ||
+      Boolean(openAtmKiosk) ||
+      openGenericAtm ||
+      Boolean(openFriendSpot) ||
+      Boolean(activeVenueOverlay) ||
+      Boolean(openBusStopModal) ||
+      Boolean(openRailwayStationId) ||
+      Boolean(activeShopRobbery) ||
+      Boolean(kanarInspectionModal) ||
+      Boolean(activePoliceStop) ||
+      Boolean(activeCarjackingScene) ||
+      selectedInmateId ||
+      Boolean(save.activeDrive?.isDriving && save.activeDrive.isChopShopEscape && !isPlayerInPrison(save))
+  );
+  const nearbyCarIdRef = useRef<string | null>(null);
+  const nearbyParkedBikeIdRef = useRef<string | null>(null);
+  const nearbyCyclistIdRef = useRef<string | null>(null);
+  const nearbyTrafficCarRef = useRef<LiveTrafficCar | null>(null);
+  const nearbyTrafficCarIdRef = useRef<string | null>(null);
+  const nearbyTrafficCarScreenPosRef = useRef<{ x: number; y: number; cw: number; ch: number } | null>(null);
+  const carjackingSceneRef = useRef<ActiveCarjackingScene | null>(null);
+  const carjackingCloseTimerRef = useRef<number | null>(null);
+  const nearbyDealerIdRef = useRef<string | null>(null);
+  const nearbyAtmKioskIdRef = useRef<string | null>(null);
+  const nearbyPedestrianIdRef = useRef<string | null>(null);
+  const nearbyFriendSpotIdRef = useRef<string | null>(null);
+  const activeHidingAlleyIdRef = useRef<string | null>(null);
+  const nearbyResidentialBuildingIdRef = useRef<string | null>(null);
+  const nearbyBusinessPlotIdRef = useRef<BusinessPlotSpec['id'] | null>(null);
+  const nearOwnCarRef = useRef<boolean>(false);
+  const nearCyganAlleyRef = useRef<boolean>(false);
+  const nearbyHomeDoorwayIdRef = useRef<string | null>(null);
+  const enteredHomeLayoutRef = useRef<HomeWorldLayout | null>(
+    initialZone === 'dom' ? initialHomeLayout : null
+  );
+  const [enteredHomeLayoutState, setEnteredHomeLayoutState] = useState<HomeWorldLayout | null>(
+    initialZone === 'dom' ? initialHomeLayout : null
+  );
+  const nearHomeBedRef = useRef<boolean>(false);
+  const lastHomelessDoorToastRef = useRef<number>(0);
+  const nearHomeFridgeRef = useRef<boolean>(false);
+  const nearHomeTableRef = useRef<boolean>(false);
+  const nearHomeWcRef = useRef<boolean>(false);
+  const nearBuildingWcRef = useRef<boolean>(false);
+  const wasOutsideCityRef = useRef<boolean>(false);
+  const wasInPrisonWorldRef = useRef<boolean>(initialPrisonWorld);
+  const lastAssignedPrisonCellRef = useRef<number>(getPrisonState(save).assignedCellNumber ?? 1);
+  const nearbyInmateIdRef = useRef<PrisonInmateId | null>(null);
+  const selectedInmateIdRef = useRef<PrisonInmateId | null>(null);
+  selectedInmateIdRef.current = selectedInmateId;
+  const nearPrisonBedRef = useRef<boolean>(false);
+
+  // Selected own vehicle ref
+  const activeOwnedCarRef = useRef<OwnedCar | null>(activeOwnedCar);
+  activeOwnedCarRef.current = activeOwnedCar;
+
+  const getOwnCarWorldPos = (s: SaveGame): Vec2 & { angle: number } => {
+    if (s.parkedVehiclePos) return s.parkedVehiclePos;
+    return getActiveHomeWorldLayout(s).drivewaySpot;
+  };
+
+  // Sync live player position & camera cleanly whenever residence changes (rent, buy, move out, return, eviction)
+  const prevHomeTrackRef = useRef<{ livingStatus: string; propertyId: string }>({
+    livingStatus: save.adulthoodHousing?.livingStatus ?? 'parents',
+    propertyId: getRealEstateState(save).propertyId,
+  });
+  useEffect(() => {
+    const curLiving = save.adulthoodHousing?.livingStatus ?? 'parents';
+    const curProp = getRealEstateState(save).propertyId;
+    if (
+      prevHomeTrackRef.current.livingStatus === curLiving &&
+      prevHomeTrackRef.current.propertyId === curProp
+    ) {
+      return;
+    }
+    prevHomeTrackRef.current = { livingStatus: curLiving, propertyId: curProp };
+
+    const ch = charRef.current;
+    const isDrivingOrTransit =
+      ch.mode === 'manual_drive' ||
+      ch.mode === 'auto_drive' ||
+      ch.mode === 'in_uber' ||
+      ch.mode === 'in_bus' ||
+      isPlayerInPrison(save);
+
+    const nextLayout = getActiveHomeWorldLayout(save);
+    if (curLiving === 'homeless') {
+      const insideLayoutNow = getHomeLayoutAtPoint(ch.x, ch.y);
+      if (insideLayoutNow && !isDrivingOrTransit) {
+        const outY =
+          insideLayoutNow.doorOutsidePos.y + (insideLayoutNow.doorSide === 'south' ? 8 : -8);
+        ch.x = insideLayoutNow.doorOutsidePos.x;
+        ch.y = outY;
+        ch.mode = 'free_roam';
+        ch.waypoints = [];
+        ch.isMoving = false;
+        cameraRef.current.x = ch.x;
+        cameraRef.current.y = ch.y;
+        enteredHomeLayoutRef.current = null;
+        setEnteredHomeLayoutState(null);
+        setCharacterLocation('outside');
+        setCharModeHud('free_roam');
+      }
+      return;
+    }
+
+    if (!isDrivingOrTransit) {
+      const currentlyInsideHome =
+        ch.mode === 'seated' ||
+        ch.mode === 'auto_to_couch' ||
+        Boolean(getHomeLayoutAtPoint(ch.x, ch.y)) ||
+        save.playerLocation?.zone === 'dom';
+      if (currentlyInsideHome) {
+        ch.x = nextLayout.couchSeatPos.x;
+        ch.y = nextLayout.couchSeatPos.y;
+        ch.angle = Math.PI / 2;
+        ch.mode = 'seated';
+        ch.waypoints = [];
+        ch.isMoving = false;
+        cameraRef.current.x = nextLayout.couchSeatPos.x;
+        cameraRef.current.y = nextLayout.couchSeatPos.y;
+        enteredHomeLayoutRef.current = nextLayout;
+        setEnteredHomeLayoutState(nextLayout);
+        setCharacterLocation('inside');
+        setCharModeHud('seated');
+        const synced = syncPlayerLocationState(save, {
+          zone: 'dom',
+          x: nextLayout.couchSeatPos.x,
+          y: nextLayout.couchSeatPos.y,
+        });
+        onUpdateSaveRef.current(synced.nextState);
+        showToast('ok', `🚚 Przeprowadzono do: ${nextLayout.shortName} (${nextLayout.address}).`);
+      } else {
+        activeDestMarkerRef.current = {
+          x: nextLayout.walkPoint.x,
+          y: nextLayout.walkPoint.y,
+          label: nextLayout.shortName,
+        };
+        showToast('ok', `📍 Nowy dom na GPS: ${nextLayout.shortName} (${nextLayout.address}).`);
+      }
+    }
+  }, [save.adulthoodHousing?.livingStatus, save.realEstate?.propertyId]);
+
+  // Keep headlights synced when switching selected car while parked
+  useEffect(() => {
+    if (activeDriveRef.current || !activeOwnedCar) return;
+    const nextLights: 'off' | 'drl' | 'low' = getCarAdasCapabilities(activeOwnedCar).hasAutoLights
+      ? 'low'
+      : 'off';
+    headlightsModeRef.current = nextLights;
+    setHeadlightsMode(nextLights);
+  }, [activeOwnedCar?.id]);
+
+  // Clear modals/keys when entering PiP
+  useEffect(() => {
+    if (mode === 'pip') {
+      keysRef.current = { up: false, down: false, left: false, right: false };
+      setActiveBreakInCar(null);
+      setOpenDealershipModal(null);
+      setOpenRealEstateModal(false);
+      setOpenClothingShopModal(false);
+      setOpenLuxuryClothingShopModal(false);
+      setOpenWatchShopModal(false);
+      setOpenZabkaModal(false);
+      setOpenCyganModal(false);
+      setOpenGasModal(false);
+      setOpenBedSleepModal(false);
+      setOpenFridgeModal(false);
+      setOpenUnderBedModal(false);
+      setOpenHomeTableModal(false);
+      setOpenCarStashModal(false);
+      setOpenInventoryModal(false);
+      setOpenCarSleepModal(false);
+      setOpenMegaGymModal(false);
+      setOpenSchoolModal(false);
+      setSelectedInmateId(null);
+      setNavOpen(false);
+    }
+  }, [mode]);
+
+  // Listen to global inventory consumption events for live overhead bubbles & cigarette/joint smoke
+  useEffect(() => {
+    const handleItemUsed = (ev: Event) => {
+      const detail = (ev as CustomEvent<InventoryUsedEventDetail>).detail;
+      if (!detail) return;
+      const now = performance.now();
+      const isCannabis = Boolean(detail.isCannabis || detail.itemId === 'cannabis');
+      overheadBubbleRef.current = {
+        text: detail.text,
+        untilMs: now + (isCannabis ? 5200 : 3600),
+      };
+      if (detail.isTobacco) {
+        const durationMs =
+          typeof detail.smokeDurationMs === 'number' && detail.smokeDurationMs > 0
+            ? detail.smokeDurationMs
+            : isCannabis
+              ? 22000
+              : 7000;
+        smokingRef.current = {
+          activeUntilMs: now + durationMs,
+          isVape: Boolean(detail.isVape),
+          isCannabis,
+          doseGrams: detail.doseGrams || 0.5,
+        };
+      }
+    };
+    window.addEventListener('mylifelab:item-used', handleItemUsed);
+    return () => window.removeEventListener('mylifelab:item-used', handleItemUsed);
+  }, []);
+
+  // Keep dragged PiP inside viewport on resize
+  useEffect(() => {
+    if (!pipPos) return;
+    const handleResize = () => {
+      setPipPos((prev) => {
+        if (!prev) return null;
+        const approxW = pipMinimized ? 156 : window.innerWidth >= 640 ? 190 : 150;
+        const approxH = pipMinimized ? 40 : window.innerWidth >= 640 ? 135 : 110;
+        return {
+          x: clamp(prev.x, 8, Math.max(8, window.innerWidth - approxW - 8)),
+          y: clamp(prev.y, 72, Math.max(72, window.innerHeight - approxH - 8)),
+        };
+      });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [pipPos, pipMinimized]);
+
+  const handlePipPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if ((e.target as HTMLElement | null)?.closest('[data-pip-control="true"]')) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    dragSessionRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origLeft: rect.left,
+      origTop: rect.top,
+      width: rect.width,
+      height: rect.height,
+      moved: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handlePipPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragSessionRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startClientX;
+    const dy = e.clientY - drag.startClientY;
+    if (!drag.moved && Math.hypot(dx, dy) > 6) {
+      drag.moved = true;
+      setPipDragging(true);
+    }
+    if (drag.moved) {
+      setPipPos({
+        x: clamp(drag.origLeft + dx, 8, Math.max(8, window.innerWidth - drag.width - 8)),
+        y: clamp(drag.origTop + dy, 72, Math.max(72, window.innerHeight - drag.height - 8)),
+      });
+    }
+  };
+
+  const handlePipPointerUp = (e: React.PointerEvent<HTMLDivElement>, onCleanClick: () => void) => {
+    const drag = dragSessionRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const wasDrag = drag.moved;
+    dragSessionRef.current = null;
+    setPipDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    if (!wasDrag) onCleanClick();
+  };
+
+  const showToast = (type: 'ok' | 'err', text: string) => {
+    setToast({ type, text });
+  };
+
+  const handleUseWcToilet = (locationLabel: string) => {
+    const sNow = saveRef.current;
+    const curRest = typeof sNow.restLevel === 'number' ? sNow.restLevel : 85;
+    const curHappy = typeof sNow.happiness === 'number' ? sNow.happiness : 70;
+    const curAnxiety = typeof sNow.anxietyLevel === 'number' ? sNow.anxietyLevel : 0;
+    const nextRest = Math.min(100, curRest + 4);
+    const nextHappy = Math.min(100, curHappy + 3);
+    const nextAnxiety = Math.max(0, curAnxiety - 4);
+    const nextMin = (sNow.currentTimeMinutes + 3) % 1440;
+    playLiveSfx('door');
+    overheadBubbleRef.current = {
+      text: '🚽 Skorzystano z WC i umyto ręce',
+      untilMs: performance.now() + 3400,
+    };
+    onUpdateSaveRef.current({
+      ...sNow,
+      currentTimeMinutes: nextMin,
+      restLevel: nextRest,
+      happiness: nextHappy,
+      anxietyLevel: nextAnxiety,
+    });
+    showToast(
+      'ok',
+      `🚽 Skorzystano z toalety WC i umyto ręce w: ${locationLabel} (+4% Wypoczęcia, +3% Szczęścia).`
+    );
+  };
+
+  const handleUseSubstanceInWc = (
+    id: StreetSubstanceId,
+    requestedGrams: number,
+    locationLabel: string
+  ) => {
+    const sNow = saveRef.current;
+    const subNow = getSubstancesState(sNow);
+    const carried =
+      id === 'cannabis' ? subNow.backpack.cannabisGrams : subNow.backpack.whitePowderGrams;
+    const actualDose = roundGrams(Math.min(carried, Math.max(0.2, requestedGrams || 0.5)));
+    const res = useStreetSubstance(sNow, id, actualDose, 'wc_toilet', false, 0);
+    if (res.error) {
+      playLiveSfx('lock_miss');
+      showToast('err', res.error);
+      return;
+    }
+    onUpdateSaveRef.current(res.nextState);
+    if (typeof window !== 'undefined') {
+      const bubbleText =
+        id === 'cannabis'
+          ? actualDose >= 3.0
+            ? `🌿 Potężny buch w WC (${formatGramsPL(actualDose)})...`
+            : actualDose >= 1.5
+              ? `🌿 Mocne uderzenie w WC (${formatGramsPL(actualDose)})...`
+              : '🌿 Błogi spokój w kabinie WC...'
+          : res.isOverdose
+            ? '⚡ ZA DUŻA DAWKA W WC!'
+            : `❄️ Pobudzenie w WC (${formatGramsPL(actualDose)})!`;
+      const smokeDurationMs =
+        id === 'cannabis' ? Math.min(34000, Math.round(18000 + actualDose * 4500)) : undefined;
+      window.dispatchEvent(
+        new CustomEvent<InventoryUsedEventDetail>('mylifelab:item-used', {
+          detail: {
+            text: bubbleText,
+            isTobacco: id === 'cannabis',
+            isVape: false,
+            isAlcohol: false,
+            isCannabis: id === 'cannabis',
+            smokeDurationMs,
+            doseGrams: actualDose,
+            itemId: id,
+          },
+        })
+      );
+    }
+    playLiveSfx('cash');
+    showToast(
+      'ok',
+      `🚻 [${locationLabel}] ${res.message || 'Bezpiecznie zażyto w toalecie WC (0% ryzyka policji).'}`
+    );
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 5500);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  // Rotate break-in parked cars every ~4 in-game hours & sync Casino VIP night fleet strictly at 00:00–03:00
+  useEffect(() => {
+    const curMin = save.currentTimeMinutes;
+    const vipNow = isCasinoNightVipWindow(curMin);
+    if (vipNow !== lastCasinoVipWindowRef.current) {
+      lastCasinoVipWindowRef.current = vipNow;
+      parkedCarsRef.current = syncCasinoNightVipCars(
+        parkedCarsRef.current,
+        save.currentDate,
+        curMin,
+        activeBreakInCar?.id ?? null
+      );
+      if (vipNow) {
+        showToast(
+          'ok',
+          '💎 00:00 — Na parkingu Kasyna Royal pojawiły się luksusowe hiperauta VIP (do 03:00 · 12 kamer CCTV)!'
+        );
+      } else {
+        showToast('ok', '🕒 03:00 — Luksusowe hiperauta VIP opuściły parking Kasyna Royal.');
+      }
+    }
+
+    let delta = curMin - lastRotationAbsMinRef.current;
+    if (delta < 0) delta += 1440;
+    if (delta >= 240) {
+      lastRotationAbsMinRef.current = curMin;
+      parkedCarsRef.current = rotateLiveParkedCars(
+        parkedCarsRef.current,
+        save.currentDate,
+        performance.now(),
+        activeBreakInCar?.id ?? null,
+        curMin
+      );
+    }
+  }, [save.currentTimeMinutes, save.currentDate, activeBreakInCar?.id]);
+
+  // Auto-check 30-minute MORD Category B document issuance timer & Bank AML verification decisions
+  useEffect(() => {
+    let working = save;
+    let changed = false;
+    const sync = syncMordDocumentIssuanceTimer(working);
+    if (sync.changed) {
+      working = sync.nextState;
+      changed = true;
+      if (sync.justBecameReady) {
+        playLiveSfx('success');
+        showToast(
+          'ok',
+          '🪪 DOKUMENT GOTOWY DO ODBIORU! Prawo Jazdy kat. B jest aktywne w mObywatelu i gotowe w Biurze MORD.'
+        );
+      }
+    }
+    const amlSync = advanceBankAmlCasesOnClock(working);
+    if (amlSync.changed) {
+      working = amlSync.nextState;
+      changed = true;
+      if (amlSync.pushHeadline) {
+        playLiveSfx('success');
+        showToast('ok', `🏦 mBank: ${amlSync.pushHeadline}`);
+      }
+    }
+    if (changed) {
+      onUpdateSave(working);
+    }
+  }, [save.currentTimeMinutes, save.currentDate]);
+
+  // Launch the live 2D real-physics MORD Maneuvering Yard (Łuk) practical exam
+  const startMordLukPracticalDrive = (
+    booking: MordExamBooking,
+    examiner: MordExaminerProfile
+  ) => {
+    setActiveMordPracticalBooking(null);
+    setOpenMordFacilityRoom(null);
+    activeInteriorBuildingRef.current = null;
+    setActiveInteriorBuilding(null);
+    activeMordRoomRef.current = null;
+    setActiveMordRoom(null);
+
+    const sp = MORD_LUK_GEOMETRY.startSpawn;
+    charRef.current.x = sp.x;
+    charRef.current.y = sp.y;
+    charRef.current.angle = sp.angle;
+    charRef.current.mode = 'free_roam';
+    charRef.current.waypoints = [];
+    charRef.current.isMoving = false;
+    keysRef.current = { up: false, down: false, left: false, right: false };
+
+    const drawnTasks =
+      booking.yardTasks && booking.yardTasks.length > 0
+        ? booking.yardTasks
+        : drawMordYardTasksForCategory(booking.category);
+    const extraTask: MordYardTaskId | null =
+      booking.category === 'B'
+        ? null
+        : drawnTasks.find((t) => t !== 'luk_curve') ?? 'yard_ramp_reverse';
+
+    const initialLine =
+      'Jedź płynnie PRZODEM (↑ / W) pasem ruchu po łuku do Koperty B i zatrzymaj pojazd w wyznaczonym miejscu — bez potrącenia pachołków i najechania na linie.';
+
+    mordLukSessionRef.current = {
+      booking,
+      examiner,
+      x: sp.x,
+      y: sp.y,
+      angle: sp.angle,
+      speed: 0,
+      braking: false,
+      reversing: false,
+      stage: 'drive_forward',
+      attempt: 1,
+      touchedLine: false,
+      hitConeId: null,
+      errorCooldownSec: 0.8,
+      stageBanner: null,
+      stageBannerUntilMs: 0,
+      examinerLine: initialLine,
+      stoppedInEndSec: 0,
+      stoppedInStartSec: 0,
+      stoppedInExtraBoxSec: 0,
+      stagePassedAtMs: 0,
+      lastHudSyncMs: 0,
+      extraYardTask: extraTask,
+    };
+
+    setMordLukHud({
+      stage: 'drive_forward',
+      attempt: 1,
+      speedKmh: 0,
+      examinerName: examiner.fullName,
+      examinerLine: initialLine,
+      stageBanner: null,
+      touchedLine: false,
+      category: booking.category,
+      extraYardTask: extraTask,
+    });
+    showToast(
+      'ok',
+      `🚗 Plac manewrowy WORD — Egzaminator ${examiner.fullName}: rozpocznij jazdę po łuku (kat. ${booking.category}).`
+    );
+  };
+
+  // End the MORD Maneuvering Yard session and return player outside MORD doors
+  const finishMordLukPracticalDrive = (
+    passed: boolean,
+    reasonNote: string
+  ) => {
+    const sess = mordLukSessionRef.current;
+    if (!sess) return;
+    mordLukSessionRef.current = null;
+    setMordLukHud(null);
+    keysRef.current = { up: false, down: false, left: false, right: false };
+
+    const sLatest = saveRef.current;
+    const res = finalizeMordPracticalExam(sLatest, {
+      bookingId: sess.booking.id,
+      passed,
+      examinerName: sess.examiner.fullName,
+      reasonNote,
+    });
+    onUpdateSaveRef.current(res.nextState);
+
+    // Place player safely at the MORD entrance walkway
+    charRef.current.x = 23970;
+    charRef.current.y = 1916;
+    charRef.current.angle = -Math.PI / 2;
+    charRef.current.mode = 'free_roam';
+    charRef.current.waypoints = [];
+    charRef.current.isMoving = false;
+
+    playLiveSfx(passed ? 'success' : 'alarm');
+    setMordPracticalResultModal({
+      passed,
+      examiner: sess.examiner,
+      reasonNote,
+      date: sLatest.currentDate,
+      timeMinutes: sLatest.currentTimeMinutes,
+      category: sess.booking.category,
+    });
+  };
+
+  // Toggle phone charging inside home ('dom'), any entered building ('budynek'), or car ('auto')
+  const handleToggleBuildingPhoneCharging = (targetZone: 'dom' | 'budynek' | 'auto') => {
+    if (isPlayerInPrison(save)) {
+      showToast('err', 'W Zakładzie Karnym telefon jest skonfiskowany.');
+      return;
+    }
+    const ch = charRef.current;
+    const maxCapNow = getActivePhoneMaxChargeCap(save);
+    const batteryPctNow = Math.max(
+      0,
+      Math.min(maxCapNow, Math.round(save.phoneBatteryPct ?? maxCapNow))
+    );
+    const currentSource = getEffectivePhoneChargeSource(save);
+    const isChargingHere =
+      (currentSource === 'dom' || currentSource === 'budynek' || currentSource === 'auto') &&
+      batteryPctNow < maxCapNow;
+
+    if (!isChargingHere && batteryPctNow >= maxCapNow) {
+      showToast(
+        'ok',
+        maxCapNow < 100
+          ? `Bateria naładowana do limitu ${maxCapNow}% (wymiana w Serwisie GSM).`
+          : 'Bateria telefonu jest już w pełni naładowana (100%).'
+      );
+      return;
+    }
+
+    const syncedLoc = syncPlayerLocationState(save, {
+      zone: targetZone,
+      x: ch.x,
+      y: ch.y,
+    }).nextState;
+    const nextCharging = !isChargingHere;
+    onUpdateSave(setPhoneChargingState(syncedLoc, nextCharging));
+    playLiveSfx('success');
+    showToast(
+      'ok',
+      nextCharging
+        ? targetZone === 'auto'
+          ? ch.mode === 'in_uber'
+            ? 'Podłączono telefon do ładowarki USB w Uberze!'
+            : 'Podłączono telefon do ładowarki w aucie.'
+          : targetZone === 'dom'
+            ? 'Podłączono telefon do gniazdka w domu.'
+            : 'Podłączono telefon do gniazdka w budynku!'
+        : 'Odłączono ładowarkę telefonu.'
+    );
+  };
+
+  // Open the service/counter modal corresponding to an enterable building
+  const openInteriorBuildingService = (bld: EnterableBuildingSpec) => {
+    switch (bld.serviceKey) {
+      case 'zabka':
+        setOpenZabkaModal(true);
+        break;
+      case 'real_estate':
+        setSelectedResBuildingForModal(null);
+        setOpenRealEstateInitialSection('properties');
+        setOpenRealEstateModal(true);
+        break;
+      case 'amber_mall':
+        setOpenAmberMallModal(true);
+        break;
+      case 'clothing_shop':
+        setOpenClothingShopModal(true);
+        break;
+      case 'bike_shop':
+        setOpenBikeShopModal(true);
+        break;
+      case 'gsm_shop':
+        setOpenGsmShopModal(true);
+        break;
+      case 'militaria':
+        setOpenMilitariaModal(true);
+        break;
+      case 'watch_shop':
+        setOpenWatchShopModal(true);
+        break;
+      case 'luxury_clothing_shop':
+        setOpenLuxuryClothingShopModal(true);
+        break;
+      case 'atm_bank':
+        setOpenMBankBranchModal(true);
+        break;
+      case 'nbp_bank':
+        setOpenNbpModal(true);
+        break;
+      case 'hospital':
+        setOpenHospitalModal(true);
+        break;
+      case 'police_station':
+        setOpenPoliceStationModal(true);
+        break;
+      case 'pharmacy':
+        setOpenPharmacyModal(true);
+        break;
+      case 'clinic':
+        setOpenClinicModalRoom(activeClinicRoomRef.current?.id ?? 'reception');
+        break;
+      case 'mops':
+        setOpenMopsModal(true);
+        break;
+      case 'shelter':
+        setOpenShelterModal(true);
+        break;
+      case 'nightclub':
+        setOpenNightclubModal(true);
+        break;
+      case 'luxury_hotel':
+        setSelectedResBuildingForModal(null);
+        setOpenRealEstateInitialSection('hotels');
+        setOpenRealEstateModal(true);
+        break;
+      case 'casino_royal':
+        if (onOpenCasino) {
+          onOpenCasino();
+        } else {
+          showToast('ok', '🎰 Jesteś w Kasynie Royal — otwórz zakładkę „Kasyno Royal”, aby usiąść przy stołach!');
+        }
+        break;
+      case 'restaurant_pizzeria':
+        setOpenRestaurantModal('restaurant_pizzeria');
+        break;
+      case 'restaurant_vip':
+        setOpenRestaurantModal('restaurant_vip');
+        break;
+      case 'restaurant_bistro':
+      case 'cafe_bulwar':
+        setOpenRestaurantModal('restaurant_bistro');
+        break;
+      case 'village_inn':
+        setOpenRestaurantModal('village_inn');
+        break;
+      case 'mega_gym':
+        setOpenMegaGymModal(true);
+        break;
+      case 'school_campus':
+        setOpenSchoolModal(true);
+        break;
+      case 'auto_centrum_a2':
+        setOpenAutoCentrumModal({ tab: 'mechanic', facility: 'aso_centrum' });
+        break;
+      case 'inpost':
+        setOpenInPostModal(true);
+        break;
+      case 'mord':
+        setOpenMordFacilityRoom(activeMordRoomRef.current?.id ?? 'reception');
+        break;
+      case 'railway_station':
+        setOpenRailwayStationId(bld.id as RailwayStationId);
+        break;
+      default:
+        break;
+    }
+  };
+
+  // Physically walk the player character through the doorway into an enterable building
+  const stepIntoBuilding = (bld: EnterableBuildingSpec) => {
+    const ch = charRef.current;
+    if (ch.mode === 'in_uber' || ch.mode === 'in_bus' || ch.mode === 'auto_drive' || ch.mode === 'manual_drive') {
+      return;
+    }
+    ch.mode = 'auto_walk';
+    ch.waypoints = [
+      { x: bld.doorX, y: bld.doorY },
+      { x: bld.insidePoint.x, y: bld.insidePoint.y },
+    ];
+    playLiveSfx('door');
+  };
+
+  // Physically walk the player character back out onto the sidewalk
+  const stepOutOfBuilding = (bld: EnterableBuildingSpec) => {
+    const ch = charRef.current;
+    ch.mode = 'auto_walk';
+    ch.waypoints = [
+      { x: bld.doorX, y: bld.doorY },
+      { x: bld.outsidePoint.x, y: bld.outsidePoint.y },
+    ];
+    playLiveSfx('door');
+  };
+
+  // Compute a safe non-blocked exit spot right next to the parked car anywhere on the map
+  const findSafeExitSpotNearCar = (carX: number, carY: number, carAngle: number): Vec2 => {
+    const accessibleHomeIds = getAccessibleHomeBuildingIds(saveRef.current);
+    const perpLeftX = Math.cos(carAngle - Math.PI / 2);
+    const perpLeftY = Math.sin(carAngle - Math.PI / 2);
+    const fwdX = Math.cos(carAngle);
+    const fwdY = Math.sin(carAngle);
+    const candidates: Vec2[] = [
+      { x: carX + perpLeftX * 34, y: carY + perpLeftY * 34 },
+      { x: carX - perpLeftX * 34, y: carY - perpLeftY * 34 },
+      { x: carX + perpLeftX * 48, y: carY + perpLeftY * 48 },
+      { x: carX - perpLeftX * 48, y: carY - perpLeftY * 48 },
+      { x: carX - fwdX * 48, y: carY - fwdY * 48 },
+      { x: carX + fwdX * 48, y: carY + fwdY * 48 },
+    ];
+    for (const r of [38, 56, 76, 98, 124]) {
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        candidates.push({ x: carX + Math.cos(a) * r, y: carY + Math.sin(a) * r });
+      }
+    }
+    for (const pt of candidates) {
+      const cx = clamp(pt.x, 12, WORLD_W - 36);
+      const cy = clamp(pt.y, 24, WORLD_H - 36);
+      if (!isPositionBlocked(cx, cy, 12, parkedCarsRef.current, false, accessibleHomeIds)) {
+        return { x: cx, y: cy };
+      }
+    }
+    // Fallback to nearest road sidewalk across the entire map (never teleport across districts)
+    const snapped = snapPointToNearestRoad(carX, carY);
+    const snapFallbacks: Vec2[] = [
+      snapped.walkPoint,
+      { x: snapped.walkPoint.x - 28, y: snapped.walkPoint.y },
+      { x: snapped.walkPoint.x + 28, y: snapped.walkPoint.y },
+      { x: snapped.walkPoint.x, y: snapped.walkPoint.y - 28 },
+      { x: snapped.walkPoint.x, y: snapped.walkPoint.y + 28 },
+    ];
+    for (const pt of snapFallbacks) {
+      const cx = clamp(pt.x, 16, WORLD_W - 36);
+      const cy = clamp(pt.y, 24, WORLD_H - 36);
+      if (!isPositionBlocked(cx, cy, 12, parkedCarsRef.current, false, accessibleHomeIds)) {
+        return { x: cx, y: cy };
+      }
+    }
+    return {
+      x: clamp(snapped.walkPoint.x, 16, WORLD_W - 36),
+      y: clamp(snapped.walkPoint.y, 24, WORLD_H - 36),
+    };
+  };
+
+  // Park anywhere and exit own vehicle cleanly
+  const handleExitOwnCar = () => {
+    const drv = activeDriveRef.current;
+    const ch = charRef.current;
+    const basePos = drv
+      ? { x: drv.x, y: drv.y, angle: drv.angle }
+      : activeOwnedCarRef.current
+        ? getOwnCarWorldPos(saveRef.current)
+        : { x: ch.x, y: ch.y, angle: 0 };
+    const exitPt = findSafeExitSpotNearCar(basePos.x, basePos.y, basePos.angle);
+
+    ch.x = exitPt.x;
+    ch.y = exitPt.y;
+    ch.mode = 'free_roam';
+    ch.waypoints = [];
+    activeDriveRef.current = null;
+    activeDestMarkerRef.current = null;
+    walkGpsWaypointsRef.current = [];
+    keysRef.current = { up: false, down: false, left: false, right: false };
+    handbrakeRef.current = false;
+    emergencyPullOverRef.current = false;
+    setEmergencyPullOverActive(false);
+    setAdasAlertBanner(null);
+    setSpeedLimitMenuOpen(false);
+    setDriveStyleMenuOpen(false);
+    setInfotainmentOpen(false);
+    setOpenCarStashModal(false);
+    setOpenCarSleepModal(false);
+    setOwnCarSeatPickerOpen(false);
+    setAbandonedCarSeatPickerId(null);
+    carRadioAudio.stopAll();
+    setCharModeHud('free_roam');
+    autopilotExtraInPostRef.current = false;
+    setAutopilotExtraInPost(false);
+    autopilotExtraParcelIdRef.current = null;
+
+    let nextSave = saveRef.current;
+    if (nextSave.activeDrive) {
+      nextSave = { ...nextSave, activeDrive: null };
+    }
+    if (drv && drv.distAccumPx > 15) {
+      nextSave = consumeVehicleTripResources(nextSave, drv.carId, drv.distAccumPx, drivingStyleRef.current);
+    }
+    if (drv || activeOwnedCarRef.current) {
+      nextSave = updateParkedVehiclePos(nextSave, basePos);
+    }
+    const synced = syncPlayerLocationState(nextSave, { zone: 'zewnatrz', x: ch.x, y: ch.y });
+    saveRef.current = synced.nextState;
+    lastSyncedLocTimeRef.current = performance.now();
+    onUpdateSaveRef.current(synced.nextState);
+
+    playLiveSfx('car_door');
+    showToast(
+      'ok',
+      synced.interruptedCharging
+        ? 'Zaparkowano auto i wysiadłeś (ładowanie telefonu w aucie przerwane).'
+        : `Zaparkowano pojazd (${getCityStreetNameForPoint(basePos.x, basePos.y)}) i wysiadłeś.`
+    );
+  };
+
+  const handleToggleCityAutopilot = () => {
+    const drv = activeDriveRef.current;
+    if (!drv) return;
+    const ch = charRef.current;
+    if (ch.mode === 'auto_drive') {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      ch.mode = 'manual_drive';
+      setCharModeHud('manual_drive');
+      if (autopilotExtraInPostRef.current) {
+        autopilotExtraInPostRef.current = false;
+        setAutopilotExtraInPost(false);
+        autopilotExtraParcelIdRef.current = null;
+      }
+      showToast('ok', 'Przejąłeś ręczne sterowanie (WASD / strzałki / pedały).');
+      return;
+    }
+    if (drv.autopilotTarget) {
+      const route = buildRoadDrivePath({ x: drv.x, y: drv.y }, drv.autopilotTarget.parkSpot);
+      drv.waypoints = route;
+      activeDestMarkerRef.current = {
+        x: drv.autopilotTarget.x,
+        y: drv.autopilotTarget.y,
+        label: drv.autopilotTarget.label,
+      };
+      ch.mode = 'auto_drive';
+      setCharModeHud('auto_drive');
+      showToast('ok', `Autopilot GPS włączony — cel: ${drv.autopilotTarget.label}.`);
+      return;
+    }
+    setTransportMode('car');
+    setNavOpen(true);
+  };
+
+  const handleToggleAutopilotExtraInPost = (forceEnable?: boolean) => {
+    const inpostState = getInteractiveJobsState(saveRef.current).inpost;
+    const undelivered = inpostState.employed
+      ? (inpostState.activeParcels || []).filter((p) => !p.delivered)
+      : [];
+    if (undelivered.length === 0) {
+      showToast('err', 'Brak aktywnych paczek InPost do rozwiezienia! Weź paczki z sortowni.');
+      return;
+    }
+
+    if (autopilotExtraInPostRef.current && forceEnable !== true) {
+      autopilotExtraInPostRef.current = false;
+      setAutopilotExtraInPost(false);
+      autopilotExtraParcelIdRef.current = null;
+      showToast('ok', 'Autopilot EXTRA został wyłączony.');
+      return;
+    }
+
+    const curX = activeDriveRef.current ? activeDriveRef.current.x : charRef.current.x;
+    const curY = activeDriveRef.current ? activeDriveRef.current.y : charRef.current.y;
+
+    let nearestParcel = undelivered[0];
+    let minD = Infinity;
+    for (const p of undelivered) {
+      const d = Math.hypot(p.x - curX, p.y - curY);
+      if (d < minD) {
+        minD = d;
+        nearestParcel = p;
+      }
+    }
+
+    const norm = normalizeInPostParcelCoords(nearestParcel);
+    const parcelIdx = (inpostState.activeParcels || []).findIndex((p) => p.id === nearestParcel.id);
+    const label = `📦 InPost #${parcelIdx + 1} · ${norm.locationLabel}`;
+    const snapped = snapPointToNearestRoad(norm.x, norm.y);
+
+    autopilotExtraInPostRef.current = true;
+    setAutopilotExtraInPost(true);
+    autopilotExtraParcelIdRef.current = nearestParcel.id;
+
+    if (activeDriveRef.current) {
+      const drv = activeDriveRef.current;
+      const path = buildRoadDrivePath({ x: drv.x, y: drv.y }, snapped.carParkSpot);
+      drv.waypoints = path.length > 0 ? path : [{ x: snapped.carParkSpot.x, y: snapped.carParkSpot.y }];
+      drv.parkFinalPos = { ...snapped.carParkSpot };
+      drv.walkExitPos = { ...snapped.walkPoint };
+      walkGpsWaypointsRef.current = [];
+      drv.autopilotTarget = {
+        x: snapped.walkPoint.x,
+        y: snapped.walkPoint.y,
+        label,
+        parkSpot: { ...snapped.carParkSpot },
+        walkExit: { ...snapped.walkPoint },
+      };
+      drv.destLabel = label;
+      activeDestMarkerRef.current = {
+        x: snapped.walkPoint.x,
+        y: snapped.walkPoint.y,
+        label,
+      };
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      charRef.current.mode = 'auto_drive';
+      setCharModeHud('auto_drive');
+      playLiveSfx('engine');
+      showToast(
+        'ok',
+        `⚡ Autopilot EXTRA WŁĄCZONY! Samochód jedzie do: ${label} (${undelivered.length} paczek). Paczki będą automatycznie dostarczane, a trasy wyznaczane!`
+      );
+    } else {
+      const travelTarget: TravelTarget = {
+        id: 'custom',
+        label,
+        walkPoint: snapped.walkPoint,
+        curbPoint: snapped.curbPoint,
+        carParkSpot: snapped.carParkSpot,
+      };
+      startJourney(travelTarget, 'car');
+      showToast(
+        'ok',
+        `⚡ Autopilot EXTRA WŁĄCZONY! Samochód rusza w trasę pod adres: ${label} (${undelivered.length} paczek w trasie).`
+      );
+    }
+  };
+
+  const handleCycleCarRadio = () => {
+    const idx = RADIO_STATIONS.findIndex((s) => s.id === radioStation);
+    const next = RADIO_STATIONS[(idx + 1) % RADIO_STATIONS.length];
+    setRadioStation(next.id);
+    if (next.id !== 'off') setRadioMuted(false);
+    showToast(
+      'ok',
+      next.id === 'off'
+        ? '🔇 Radio samochodowe wyłączone.'
+        : `${next.emoji} Radio: ${next.label} (${next.freq})`
+    );
+  };
+
+  const handleBoardOwnCarManual = () => {
+    const car = activeOwnedCarRef.current;
+    if (!car) return;
+    const age = getExactAge(saveRef.current.birthDate, saveRef.current.currentDate).years;
+    if (age < 18) {
+      showToast('err', 'Prowadzenie własnego samochodu jest dostępne od 18 roku życia.');
+      return;
+    }
+    const isCatCTruck = Boolean(car.isTruckCatC || car.config?.isTruckCatC);
+    if (isCatCTruck && !hasPlayerCatCLicense(saveRef.current)) {
+      showToast(
+        'err',
+        'Brak uprawnień! Aby prowadzić samochód ciężarowy powyżej 3,5 t (12 t DMC), zdaj prawo jazdy kategorii C w Ośrodku Szkolenia (Praca → Transport ciężarowy → Kursy) lub w MORD.'
+      );
+      return;
+    }
+    const workshopOrder = isCarInWorkshopQueue(saveRef.current, car.id);
+    if (workshopOrder && !car.hasReplacementCar) {
+      showToast(
+        'err',
+        `Auto stoi w serwisie (${workshopOrder.facilityName}) — pozostało ${formatServiceDuration(workshopOrder.remainingMinutes)}.`
+      );
+      return;
+    }
+    if ((car.fuelPct ?? 100) <= 1) {
+      showToast('err', 'Brak paliwa w baku! Podjedź Uberem lub pieszo i zatankuj na Stacji Paliw.');
+      return;
+    }
+    const carPos = getOwnCarWorldPos(saveRef.current);
+    activeDriveRef.current = {
+      x: carPos.x,
+      y: carPos.y,
+      angle: carPos.angle,
+      speed: 0,
+      speedKmh: 0,
+      gear: 'P',
+      braking: false,
+      reversing: false,
+      steerInput: 0,
+      waypoints: [],
+      parkFinalPos: carPos,
+      walkExitPos: findSafeExitSpotNearCar(carPos.x, carPos.y, carPos.angle),
+      carId: car.id,
+      distAccumPx: 0,
+      destLabel: '',
+      autopilotTarget: null,
+    };
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    charRef.current.mode = 'manual_drive';
+    charRef.current.x = carPos.x;
+    charRef.current.y = carPos.y;
+    charRef.current.waypoints = [];
+    setCharModeHud('manual_drive');
+    const synced = syncPlayerLocationState(saveRef.current, {
+      zone: 'auto',
+      x: carPos.x,
+      y: carPos.y,
+    });
+    onUpdateSaveRef.current(synced.nextState);
+
+    const adas = getCarAdasCapabilities(car);
+    emergencyPullOverRef.current = false;
+    setEmergencyPullOverActive(false);
+    setAdasAlertBanner(null);
+    const initialLights: 'off' | 'drl' | 'low' = adas.hasAutoLights ? 'low' : 'off';
+    headlightsModeRef.current = initialLights;
+    setHeadlightsMode(initialLights);
+
+    playLiveSfx('engine');
+    if ((saveRef.current.intoxicationLevel || 0) >= 20) {
+      showToast('err', 'UWAGA! Prowadzisz po alkoholu — wysokie ryzyko zatrzymania i utraty auta!');
+    } else if (!isCatCTruck && !saveRef.current.hasDrivingLicense) {
+      showToast('err', '⚠️ Brak prawa jazdy Kat. B — wysokie ryzyko kontroli i stresu podczas jazdy!');
+    } else {
+      showToast(
+        'ok',
+        `Wsiadłeś do ${car.config.brand} ${car.config.modelName}.${
+          adas.hasAutoLights
+            ? ' Auto włączyło światła automatycznie.'
+            : ' Pamiętaj włączyć światła ([L] lub przycisk Światła)!'
+        }`
+      );
+    }
+    setCurrentSeatId('driver');
+    setOwnCarSeatPickerOpen(false);
+    setPassengerCarContext(null);
+  };
+
+  // =========================================================================
+  // PASSENGER SEATING, SEAT SELECTION & ROADSIDE HITCHHIKING (AUTOSTOP)
+  // =========================================================================
+  const handleBoardOwnCarAsPassenger = (seatId: VehicleSeatId) => {
+    const car = activeOwnedCarRef.current;
+    if (!car) return;
+    if (seatId === 'driver') {
+      handleBoardOwnCarManual();
+      return;
+    }
+    const metrics = getOwnedCarSeatMetrics(car);
+    const carClass = getCarClassFromBody(car.config.bodyType);
+    const validSeat = normalizePassengerSeatForVehicle(seatId, {
+      seatsCount: metrics.seatsCount,
+      doorsCount: metrics.doorsCount,
+      carClass,
+      allowDriver: false,
+    });
+    const carPos = getOwnCarWorldPos(saveRef.current);
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    charRef.current.mode = 'car_passenger';
+    charRef.current.x = carPos.x;
+    charRef.current.y = carPos.y;
+    charRef.current.waypoints = [];
+    setCurrentSeatId(validSeat);
+    setCharModeHud('car_passenger');
+    setOwnCarSeatPickerOpen(false);
+    setHitchhikingWaiting(false);
+    setPassengerCarContext({
+      kind: 'own_car',
+      carId: car.id,
+      brand: car.config.brand,
+      modelName: car.config.modelName,
+      plateNumber: car.plateNumber,
+      seatsCount: metrics.seatsCount,
+      doorsCount: metrics.doorsCount,
+      carClass,
+      canTakeDriverSeat: true,
+      x: carPos.x,
+      y: carPos.y,
+      angle: carPos.angle,
+    });
+    const synced = syncPlayerLocationState(saveRef.current, {
+      zone: 'auto',
+      x: carPos.x,
+      y: carPos.y,
+    });
+    onUpdateSaveRef.current(synced.nextState);
+    playLiveSfx('door');
+    showToast(
+      'ok',
+      `💺 Usiadłeś jako pasażer w ${car.config.brand} ${car.config.modelName}: ${getSeatDisplayName(validSeat)}.`
+    );
+  };
+
+  const handleBoardTrafficCarAsPassenger = (car: LiveTrafficCar, seatId: VehicleSeatId) => {
+    const liveCar = trafficCarsRef.current.find((c) => c.id === car.id) ?? car;
+    ensureTrafficCarVehicleIdentity(liveCar);
+    if (seatId === 'driver') {
+      if (liveCar.abandonedForPlayer) {
+        setAbandonedCarSeatPickerId(null);
+        handleEnterHijackedCar(liveCar);
+      } else {
+        showToast('err', 'Fotel kierowcy jest zajęty przez właściciela pojazdu.');
+      }
+      return;
+    }
+    const metrics = getTrafficCarSeatMetrics(liveCar);
+    const validSeat = normalizePassengerSeatForVehicle(seatId, {
+      seatsCount: metrics.seatsCount,
+      doorsCount: metrics.doorsCount,
+      carClass: liveCar.carClass,
+      vehicleKind: liveCar.vehicleKind,
+      allowDriver: false,
+    });
+    liveCar.stoppedByPlayerUntilMs = performance.now() + 300000;
+    liveCar.speed = 0;
+    liveCar.braking = true;
+    const carAngle = getTrafficCarAngle(liveCar);
+
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    charRef.current.mode = 'car_passenger';
+    charRef.current.x = liveCar.x;
+    charRef.current.y = liveCar.y;
+    charRef.current.waypoints = [];
+    setCurrentSeatId(validSeat);
+    setCharModeHud('car_passenger');
+    setAbandonedCarSeatPickerId(null);
+    setHitchhikingWaiting(false);
+    setPassengerCarContext({
+      kind: 'traffic_car',
+      carId: liveCar.id,
+      brand: liveCar.brand || 'Samochód',
+      modelName: liveCar.modelName || 'Osobowy',
+      plateNumber: liveCar.plateNumber || 'PO 0000X',
+      seatsCount: metrics.seatsCount,
+      doorsCount: metrics.doorsCount,
+      carClass: liveCar.carClass,
+      vehicleKind: liveCar.vehicleKind,
+      canTakeDriverSeat: Boolean(liveCar.abandonedForPlayer),
+      x: liveCar.x,
+      y: liveCar.y,
+      angle: carAngle,
+    });
+    const synced = syncPlayerLocationState(saveRef.current, {
+      zone: 'auto',
+      x: liveCar.x,
+      y: liveCar.y,
+    });
+    onUpdateSaveRef.current(synced.nextState);
+    playLiveSfx('door');
+    showToast(
+      'ok',
+      `💺 Usiadłeś jako pasażer w ${liveCar.brand} ${liveCar.modelName}: ${getSeatDisplayName(validSeat)}.`
+    );
+  };
+
+  const handleSwitchSeatWhileInVehicle = (nextSeat: VehicleSeatId) => {
+    const modeNow = charRef.current.mode;
+    if (modeNow === 'in_uber') {
+      if (nextSeat === 'driver') {
+        showToast('err', 'Fotel kierowcy zajmuje kierowca Ubera.');
+        return;
+      }
+      setUberSelectedSeat(nextSeat);
+      playLiveSfx('door');
+      showToast('ok', `💺 Przesiadłeś się w Uberze na: ${getSeatDisplayName(nextSeat)}.`);
+      return;
+    }
+    if (modeNow === 'in_hitchhike') {
+      if (nextSeat === 'driver') {
+        showToast('err', 'Fotel kierowcy zajmuje osoba, która Cię podwozi.');
+        return;
+      }
+      setHitchhikeSelectedSeat(nextSeat);
+      playLiveSfx('door');
+      showToast('ok', `💺 Zmieniono miejsce w aucie na: ${getSeatDisplayName(nextSeat)}.`);
+      return;
+    }
+    if (modeNow === 'car_passenger' && passengerCarContextRef.current) {
+      const ctx = passengerCarContextRef.current;
+      if (nextSeat === 'driver') {
+        if (ctx.kind === 'own_car') {
+          setPassengerCarContext(null);
+          handleBoardOwnCarManual();
+          return;
+        }
+        const tCar = trafficCarsRef.current.find((c) => c.id === ctx.carId);
+        if (tCar && tCar.abandonedForPlayer) {
+          setPassengerCarContext(null);
+          handleEnterHijackedCar(tCar);
+          return;
+        }
+        showToast('err', 'Fotel kierowcy jest zajęty.');
+        return;
+      }
+      setCurrentSeatId(nextSeat);
+      playLiveSfx('door');
+      showToast('ok', `💺 Przesiadłeś się na miejsce: ${getSeatDisplayName(nextSeat)}.`);
+    }
+  };
+
+  const handleExitPassengerVehicle = () => {
+    const ctx = passengerCarContextRef.current;
+    const ch = charRef.current;
+    const baseX = ctx?.x ?? ch.x;
+    const baseY = ctx?.y ?? ch.y;
+    const baseAngle = ctx?.angle ?? 0;
+    const exitPt = findSafeExitSpotNearCar(baseX, baseY, baseAngle);
+
+    if (ctx?.kind === 'traffic_car') {
+      const tCar = trafficCarsRef.current.find((c) => c.id === ctx.carId);
+      if (tCar && !tCar.abandonedForPlayer) {
+        tCar.stoppedByPlayerUntilMs = performance.now() + 2500;
+      }
+    }
+
+    ch.x = exitPt.x;
+    ch.y = exitPt.y;
+    ch.mode = 'free_roam';
+    ch.waypoints = [];
+    keysRef.current = { up: false, down: false, left: false, right: false };
+    handbrakeRef.current = false;
+    setPassengerCarContext(null);
+    setOwnCarSeatPickerOpen(false);
+    setAbandonedCarSeatPickerId(null);
+    setCurrentSeatId('driver');
+    setCharModeHud('free_roam');
+
+    const synced = syncPlayerLocationState(saveRef.current, {
+      zone: 'zewnatrz',
+      x: ch.x,
+      y: ch.y,
+    });
+    saveRef.current = synced.nextState;
+    lastSyncedLocTimeRef.current = performance.now();
+    onUpdateSaveRef.current(synced.nextState);
+    playLiveSfx('door');
+    showToast(
+      'ok',
+      synced.interruptedCharging
+        ? '🚪 Wysiadłeś z miejsca pasażera (odłączono ładowarkę telefonu).'
+        : '🚪 Wysiadłeś z pojazdu.'
+    );
+  };
+
+  const handleToggleHitchhiking = () => {
+    if (hitchhikingWaitingRef.current) {
+      setHitchhikingWaiting(false);
+      showToast('ok', 'Opuszczono rękę — zakończono łapanie autostopu.');
+      return;
+    }
+    const ch = charRef.current;
+    if (ch.mode !== 'free_roam') {
+      showToast('err', 'Aby łapać autostop, musisz iść swobodnie poboczem drogi.');
+      return;
+    }
+    if (getDistanceToNearestRoad(ch.x, ch.y) > 175) {
+      showToast('err', 'Podejdź bliżej drogi lub chodnika, aby łapać autostop.');
+      return;
+    }
+    hitchhikeEvaluatedCarIdsRef.current.clear();
+    hitchhikeIgnoredCountRef.current = 0;
+    setHitchhikeIgnoredCount(0);
+    setHitchhikingWaiting(true);
+    playLiveSfx('lock_hit');
+    showToast(
+      'ok',
+      '👍 Wystawiłeś kciuk przy drodze! Kierowcy rzadko się zatrzymują — obserwuj przejeżdżające auta.'
+    );
+  };
+
+  const handleRejectHitchhikeOffer = () => {
+    const offer = activeHitchhikeOfferRef.current;
+    if (offer) {
+      const liveCar = trafficCarsRef.current.find((c) => c.id === offer.carId);
+      if (liveCar) {
+        liveCar.hitchhikeStopped = false;
+        liveCar.stoppedByPlayerUntilMs = 0;
+        liveCar.braking = false;
+      }
+    }
+    setActiveHitchhikeOffer(null);
+    setHitchhikingWaiting(true);
+    showToast('ok', 'Podziękowałeś kierowcy i czekasz na kolejny przejeżdżający pojazd.');
+  };
+
+  const handleAcceptHitchhikeDestination = (dest: HitchhikeDestinationOption) => {
+    const offer = activeHitchhikeOfferRef.current;
+    if (!offer) return;
+    let liveCar = trafficCarsRef.current.find((c) => c.id === offer.carId);
+    if (!liveCar) {
+      // Recreate seamlessly if culled edge-case
+      liveCar = {
+        id: offer.carId,
+        roadId: 'main',
+        axis: 'ew',
+        lane: 1,
+        x: charRef.current.x,
+        y: charRef.current.y,
+        length: offer.vehicleKind === 'semi_truck' ? 148 : 76,
+        width: offer.vehicleKind === 'semi_truck' ? 40 : 36,
+        speed: 0,
+        maxSpeed: 210,
+        paintHex: offer.paintHex,
+        carClass: offer.carClass,
+        vehicleKind: offer.vehicleKind,
+        braking: false,
+        brand: offer.brand,
+        modelName: offer.modelName,
+        plateNumber: offer.plateNumber,
+      };
+      trafficCarsRef.current.push(liveCar);
+    }
+
+    liveCar.hitchhikeStopped = false;
+    liveCar.stoppedByPlayerUntilMs = 0;
+    liveCar.braking = false;
+    const routeWps = buildRoadDrivePath({ x: liveCar.x, y: liveCar.y }, dest.curbPoint);
+    hitchhikeRideRef.current = {
+      active: true,
+      carId: liveCar.id,
+      driverName: offer.driverName,
+      driverRole: offer.driverRole,
+      brand: offer.brand,
+      modelName: offer.modelName,
+      plateNumber: offer.plateNumber,
+      seatsCount: offer.seatsCount,
+      doorsCount: offer.doorsCount,
+      carClass: offer.carClass,
+      vehicleKind: offer.vehicleKind,
+      destLabel: dest.label,
+      finalWalkPos: { ...dest.walkPoint },
+      waypoints: routeWps,
+    };
+
+    const chosenSeat = normalizePassengerSeatForVehicle(hitchhikeSelectedSeat, {
+      seatsCount: offer.seatsCount,
+      doorsCount: offer.doorsCount,
+      carClass: offer.carClass,
+      vehicleKind: offer.vehicleKind,
+      allowDriver: false,
+    });
+    setHitchhikeSelectedSeat(chosenSeat);
+    setHitchhikeRideHud({
+      driverName: offer.driverName,
+      carLabel: `${offer.brand} ${offer.modelName} [${offer.plateNumber}]`,
+      destLabel: dest.label,
+      seatsCount: offer.seatsCount,
+      doorsCount: offer.doorsCount,
+      carClass: offer.carClass,
+      vehicleKind: offer.vehicleKind,
+    });
+    setActiveHitchhikeOffer(null);
+    setHitchhikingWaiting(false);
+
+    charRef.current.mode = 'in_hitchhike';
+    charRef.current.x = liveCar.x;
+    charRef.current.y = liveCar.y;
+    charRef.current.waypoints = [];
+    activeDestMarkerRef.current = {
+      x: dest.walkPoint.x,
+      y: dest.walkPoint.y,
+      label: `👍 Autostop → ${dest.label}`,
+    };
+    setCharModeHud('in_hitchhike');
+
+    const synced = syncPlayerLocationState(saveRef.current, {
+      zone: 'auto',
+      x: liveCar.x,
+      y: liveCar.y,
+    });
+    onUpdateSaveRef.current(synced.nextState);
+    playLiveSfx('door');
+    playLiveSfx('engine');
+    showToast(
+      'ok',
+      `👍 Wsiadłeś na miejsce: ${getSeatDisplayName(chosenSeat)}! ${offer.driverName} podwozi Cię do: ${dest.label} (0 zł).`
+    );
+  };
+
+  const handleExitHitchhikeEarly = () => {
+    const ride = hitchhikeRideRef.current;
+    const ch = charRef.current;
+    const snapped = snapPointToNearestRoad(ch.x, ch.y);
+    if (ride) {
+      const tCar = trafficCarsRef.current.find((c) => c.id === ride.carId);
+      if (tCar) {
+        tCar.customAngle = undefined;
+        tCar.hitchhikeStopped = false;
+        tCar.stoppedByPlayerUntilMs = 0;
+        tCar.speed = 65;
+      }
+    }
+    hitchhikeRideRef.current = null;
+    setHitchhikeRideHud(null);
+    ch.x = snapped.walkPoint.x;
+    ch.y = snapped.walkPoint.y;
+    ch.mode = 'free_roam';
+    ch.waypoints = [];
+    keysRef.current = { up: false, down: false, left: false, right: false };
+    handbrakeRef.current = false;
+    activeDestMarkerRef.current = null;
+    setCharModeHud('free_roam');
+
+    const synced = syncPlayerLocationState(saveRef.current, {
+      zone: 'zewnatrz',
+      x: ch.x,
+      y: ch.y,
+    });
+    saveRef.current = synced.nextState;
+    lastSyncedLocTimeRef.current = performance.now();
+    onUpdateSaveRef.current(synced.nextState);
+    playLiveSfx('door');
+    showToast('ok', `👍 Wysiadłeś z autostopu na poboczu (${getCityStreetNameForPoint(ch.x, ch.y)}).`);
+  };
+
+  // =========================================================================
+  // MOVING TRAFFIC CAR STOPPING & STAGED CARJACKING / ROBBERY SYSTEM
+  // =========================================================================
+  const getTrafficCarAngle = (car: LiveTrafficCar): number =>
+    car.axis === 'ns'
+      ? car.lane === 0
+        ? -Math.PI / 2
+        : Math.PI / 2
+      : car.lane === 0
+        ? Math.PI
+        : 0;
+
+  const getDriverDoorSpotForTrafficCar = (car: LiveTrafficCar): Vec2 => {
+    const carAngle = getTrafficCarAngle(car);
+    // Left (-y) side of car in car local frame = driver door
+    const localX = 2;
+    const localY = -(car.width / 2 + 17);
+    return {
+      x: clamp(car.x + Math.cos(carAngle) * localX - Math.sin(carAngle) * localY, 24, WORLD_W - 24),
+      y: clamp(car.y + Math.sin(carAngle) * localX + Math.cos(carAngle) * localY, 24, WORLD_H - 24),
+    };
+  };
+
+  const triggerPolicePatrolAlertNear = (worldX: number, worldY: number) => {
+    const patrol = policePatrolRef.current;
+    if (!patrol.active) {
+      patrol.active = true;
+      patrol.axis = 'ew';
+      patrol.lane = 1;
+      patrol.x = Math.max(80, worldX - 520);
+      patrol.y = LANE_1_Y;
+      patrol.speed = 185;
+      patrol.nextSpawnInSec = 0;
+    } else {
+      patrol.speed = Math.max(patrol.speed, 185);
+    }
+  };
+
+  const handleStopTrafficCar = (car: LiveTrafficCar) => {
+    const liveCar = trafficCarsRef.current.find((c) => c.id === car.id);
+    if (!liveCar) return;
+    ensureTrafficCarVehicleIdentity(liveCar);
+    liveCar.stoppedByPlayerUntilMs = performance.now() + 10000;
+    liveCar.braking = true;
+    liveCar.speed = Math.min(liveCar.speed, 38);
+    playLiveSfx('horn');
+    showToast(
+      'ok',
+      `✋ Zatrzymałeś ${liveCar.brand} ${liveCar.modelName} [${liveCar.plateNumber}]. Wybierz działanie obok auta.`
+    );
+  };
+
+  const handleReleaseTrafficCar = (car: LiveTrafficCar) => {
+    const liveCar = trafficCarsRef.current.find((c) => c.id === car.id);
+    if (liveCar) {
+      liveCar.stoppedByPlayerUntilMs = 0;
+      liveCar.braking = false;
+    }
+    showToast('ok', `Odpuściłeś kierowcy (${car.brand || 'pojazd'}). Samochód rusza dalej.`);
+  };
+
+  const clearCarjackingCloseTimer = () => {
+    if (carjackingCloseTimerRef.current !== null) {
+      window.clearTimeout(carjackingCloseTimerRef.current);
+      carjackingCloseTimerRef.current = null;
+    }
+  };
+
+  const handleCloseCarjackingScene = () => {
+    clearCarjackingCloseTimer();
+    const cur = carjackingSceneRef.current;
+    if (cur) {
+      const targetCar = trafficCarsRef.current.find((c) => c.id === cur.carId);
+      if (targetCar && !cur.carSurrendered && !targetCar.abandonedForPlayer) {
+        targetCar.stoppedByPlayerUntilMs = 0;
+        targetCar.braking = false;
+      }
+    }
+    carjackingSceneRef.current = null;
+    setActiveCarjackingScene(null);
+  };
+
+  const applyCarjackingActionToScene = (
+    baseScene: ActiveCarjackingScene,
+    action: CarjackingAction
+  ) => {
+    const sNow = saveRef.current;
+    const hasBalaclava = Boolean(sNow.equippedGear?.balaclavaId);
+    const ev = evaluateDriverRobberyAction({
+      scene: baseScene,
+      action,
+      hasBalaclava,
+    });
+
+    const targetCar = trafficCarsRef.current.find((c) => c.id === baseScene.carId);
+    const locationLabel = getRoadZoneInfoAtPoint(baseScene.carX, baseScene.carY).roadName;
+    const wasDaylight = sNow.currentTimeMinutes >= 360 && sNow.currentTimeMinutes <= 1260;
+
+    let nextSaveState = sNow;
+    let saveMutated = false;
+
+    if (ev.cashGained > 0) {
+      const moneyRes = resolveCarjackingMoneyTaken(nextSaveState, {
+        driver: baseScene.driver,
+        cashAmount: ev.cashGained,
+        weaponName: baseScene.weapon.name,
+        witnessesCount: baseScene.witnessCount,
+        reportedImmediately: ev.callsPoliceImmediately || baseScene.witnessCallingPolice,
+        wasDaylight,
+        locationLabel,
+        stressDelta: ev.playerStressGain,
+      });
+      nextSaveState = moneyRes.nextState;
+      saveMutated = true;
+      playLiveSfx('cash');
+      showToast('ok', moneyRes.message);
+      if (moneyRes.reported) {
+        triggerPolicePatrolAlertNear(baseScene.carX, baseScene.carY);
+      }
+    }
+
+    if (ev.driverResists || (ev.driverFleesInCar && ev.callsPoliceImmediately)) {
+      const incRes = resolveCarjackingIncidentReport(nextSaveState, {
+        driver: baseScene.driver,
+        weaponName: baseScene.weapon.name,
+        witnessesCount: baseScene.witnessCount,
+        wasDaylight,
+        locationLabel,
+        driverResisted: ev.driverResists,
+        energyLoss: ev.playerEnergyLoss,
+        stressDelta: ev.playerStressGain,
+        reportedImmediately: ev.callsPoliceImmediately || baseScene.witnessCallingPolice,
+      });
+      nextSaveState = incRes.nextState;
+      saveMutated = true;
+      playLiveSfx('alarm');
+      const restitutionNote =
+        incRes.restitutionTotalPln > 0
+          ? ` Rozpoznano Cię — zadośćuczynienie + grzywna: -${formatPLN(incRes.restitutionTotalPln)}!`
+          : '';
+      if (ev.driverResists) {
+        showToast('err', `💥 ${ev.statusNote} (-${ev.playerEnergyLoss}% Energii)${restitutionNote}`);
+      } else {
+        showToast('err', `🚨 ${ev.statusNote}${restitutionNote}`);
+      }
+      if (incRes.reported) {
+        triggerPolicePatrolAlertNear(baseScene.carX, baseScene.carY);
+      }
+    } else if (ev.playerEnergyLoss > 0 || ev.playerStressGain > 0) {
+      nextSaveState = {
+        ...nextSaveState,
+        energy: clamp((nextSaveState.energy || 100) - ev.playerEnergyLoss, 5, 100),
+        stress: clamp((nextSaveState.stress || 0) + ev.playerStressGain, 0, 100),
+      };
+      saveMutated = true;
+    }
+
+    if (saveMutated) {
+      onUpdateSaveRef.current(nextSaveState);
+    }
+
+    if (ev.callsPoliceImmediately && !ev.driverResists && ev.cashGained <= 0) {
+      playLiveSfx('alarm');
+      triggerPolicePatrolAlertNear(baseScene.carX, baseScene.carY);
+    } else if (ev.driverExits) {
+      playLiveSfx('door');
+    } else if (ev.driverFleesInCar) {
+      playLiveSfx('engine');
+    }
+
+    if (targetCar) {
+      if (ev.driverFleesInCar || ev.driverResists) {
+        targetCar.fleeingAfterRobbery = true;
+        targetCar.stoppedByPlayerUntilMs = 0;
+        targetCar.braking = false;
+      } else if (ev.carSurrendered || ev.driverExits) {
+        targetCar.stoppedByPlayerUntilMs = performance.now() + 180000;
+        targetCar.speed = 0;
+      } else {
+        targetCar.stoppedByPlayerUntilMs = performance.now() + 60000;
+      }
+    }
+
+    const updatedScene: ActiveCarjackingScene = {
+      ...baseScene,
+      driver: {
+        ...baseScene.driver,
+        expression: ev.nextExpression,
+      },
+      phase: ev.nextPhase,
+      phaseTimerSec: 0,
+      moneyHandoverProgress: ev.nextPhase === 'handing_money' ? 0 : baseScene.moneyHandoverProgress,
+      cashFlyingAmount: ev.cashGained > 0 ? ev.cashGained : baseScene.cashFlyingAmount,
+      driverExitProgress: ev.driverExits ? 0 : baseScene.driverExitProgress,
+      driverHandsUp: ev.driverExits ? !ev.driverPulledOut : baseScene.driverHandsUp,
+      driverCallingPolice: baseScene.driverCallingPolice || ev.callsPoliceImmediately,
+      driverDialogue: ev.dialogue,
+      statusNote: ev.statusNote,
+      victimDecisionTag: ev.victimDecisionTag,
+      fearLevel: clamp(baseScene.fearLevel + ev.fearDelta, 0, 100),
+      weaponShown: baseScene.weaponShown || Boolean(ev.marksWeaponShown),
+      weaponPressed: baseScene.weaponPressed || Boolean(ev.marksWeaponPressed),
+      threatenedVerbally: baseScene.threatenedVerbally || Boolean(ev.marksThreatened),
+      intimidationStepCount:
+        baseScene.intimidationStepCount +
+        (ev.marksWeaponShown || ev.marksWeaponPressed || ev.marksThreatened ? 1 : 0),
+      driverPulledOut: baseScene.driverPulledOut || Boolean(ev.driverPulledOut),
+      moneyTaken: baseScene.moneyTaken || ev.cashGained > 0,
+      driverExited: baseScene.driverExited || ev.driverExits,
+      carSurrendered: baseScene.carSurrendered || ev.carSurrendered,
+      negotiationOfferedAmount:
+        ev.negotiationOffer !== null
+          ? ev.negotiationOffer
+          : action === 'accept_negotiation'
+            ? null
+            : baseScene.negotiationOfferedAmount,
+      personalityRevealed: baseScene.personalityRevealed || ev.revealPersonality,
+      resolvedEnded: Boolean(ev.closeAfterDelaySec !== null),
+    };
+
+    carjackingSceneRef.current = updatedScene;
+    setActiveCarjackingScene({ ...updatedScene });
+
+    clearCarjackingCloseTimer();
+    if (ev.closeAfterDelaySec !== null) {
+      carjackingCloseTimerRef.current = window.setTimeout(() => {
+        carjackingCloseTimerRef.current = null;
+        if (carjackingSceneRef.current?.carId === updatedScene.carId) {
+          carjackingSceneRef.current = null;
+          setActiveCarjackingScene(null);
+        }
+      }, Math.max(900, Math.round(ev.closeAfterDelaySec * 1000)));
+    }
+  };
+
+  const handleStartCarjacking = (car: LiveTrafficCar, initialAction?: CarjackingAction) => {
+    const sNow = saveRef.current;
+    const weapon = getPlayerRobberyWeapon(sNow);
+    if (!weapon) {
+      showToast('err', 'Potrzebujesz noża lub pistoletu (Militaria), aby przeprowadzić rozbój.');
+      return;
+    }
+    const liveCar = trafficCarsRef.current.find((c) => c.id === car.id);
+    if (!liveCar) return;
+    ensureTrafficCarVehicleIdentity(liveCar);
+    liveCar.stoppedByPlayerUntilMs = performance.now() + 65000;
+    liveCar.speed = 0;
+    liveCar.braking = true;
+
+    const driver = createDriverProfileForTrafficCar(liveCar);
+    const intro = getInitialDriverDialogue(driver, weapon);
+    const carAngle = getTrafficCarAngle(liveCar);
+
+    // Count nearby witnesses (pedestrians + other passing vehicles)
+    let witnessCount = 0;
+    let witnessAlertX = liveCar.x + 85;
+    let witnessAlertY = liveCar.y - 60;
+    for (const ped of pedestriansRef.current) {
+      const d = Math.hypot(ped.x - liveCar.x, ped.y - liveCar.y);
+      if (d < 280) {
+        witnessCount += 1;
+        if (witnessCount === 1) {
+          witnessAlertX = ped.x;
+          witnessAlertY = ped.y;
+        }
+      }
+    }
+    for (const otherCar of trafficCarsRef.current) {
+      if (otherCar.id === liveCar.id) continue;
+      if (Math.hypot(otherCar.x - liveCar.x, otherCar.y - liveCar.y) < 230) {
+        witnessCount += 1;
+      }
+    }
+    const witnessCallingPolice = witnessCount >= 2 && Math.random() < 0.45;
+
+    // Position player right next to the driver's door facing the car
+    const doorSpot = getDriverDoorSpotForTrafficCar(liveCar);
+    const ch = charRef.current;
+    ch.waypoints = [];
+    ch.mode = 'free_roam';
+    ch.isMoving = false;
+    ch.x = doorSpot.x;
+    ch.y = doorSpot.y;
+    ch.angle = Math.atan2(liveCar.y - ch.y, liveCar.x - ch.x);
+
+    const baseScene: ActiveCarjackingScene = {
+      carId: liveCar.id,
+      driver: {
+        ...driver,
+        expression: intro.expression,
+      },
+      weapon,
+      phase: initialAction ? 'confronting' : 'approaching',
+      phaseTimerSec: 0,
+      approachProgress: initialAction ? 1 : 0,
+      driverExitProgress: 0,
+      moneyHandoverProgress: 0,
+      cashFlyingAmount: 0,
+      driverFootX: liveCar.x,
+      driverFootY: liveCar.y,
+      driverFootAngle: carAngle - Math.PI / 2,
+      driverHandsUp: false,
+      driverCallingPolice: false,
+      driverDialogue: intro.dialogue,
+      statusNote: initialAction
+        ? ''
+        : `Zatrzymałeś ${driver.brand} ${driver.modelName} [${driver.plateNumber}]. Wybierz metodę zastraszenia.`,
+      witnessCount,
+      witnessCallingPolice,
+      witnessAlertX,
+      witnessAlertY,
+      moneyTaken: false,
+      driverExited: false,
+      carSurrendered: false,
+      negotiationOfferedAmount: null,
+      personalityRevealed: false,
+      resolvedEnded: false,
+      fearLevel: intro.initialFear,
+      weaponShown: false,
+      weaponPressed: false,
+      threatenedVerbally: false,
+      intimidationStepCount: 0,
+      driverPulledOut: false,
+      victimDecisionTag: intro.decisionTag,
+      carX: liveCar.x,
+      carY: liveCar.y,
+      carAngle,
+      carLength: liveCar.length,
+      carWidth: liveCar.width,
+    };
+
+    clearCarjackingCloseTimer();
+    carjackingSceneRef.current = baseScene;
+    setActiveCarjackingScene({ ...baseScene });
+
+    if (initialAction) {
+      applyCarjackingActionToScene(baseScene, initialAction);
+    } else {
+      playLiveSfx('horn');
+    }
+  };
+
+  const handleCarjackingAction = (action: CarjackingAction) => {
+    const cur = carjackingSceneRef.current;
+    if (!cur || cur.resolvedEnded) return;
+    applyCarjackingActionToScene(cur, action);
+  };
+
+  const handleEnterHijackedCar = (abandonedCarOverride?: LiveTrafficCar) => {
+    const curScene = carjackingSceneRef.current;
+    const targetCar = abandonedCarOverride
+      ? trafficCarsRef.current.find((c) => c.id === abandonedCarOverride.id) ?? abandonedCarOverride
+      : curScene
+        ? trafficCarsRef.current.find((c) => c.id === curScene.carId)
+        : null;
+
+    if (!targetCar && !curScene) return;
+
+    const sNow = saveRef.current;
+    const carAngle = targetCar ? getTrafficCarAngle(targetCar) : curScene?.carAngle ?? 0;
+    const carX = targetCar ? targetCar.x : curScene?.carX ?? charRef.current.x;
+    const carY = targetCar ? targetCar.y : curScene?.carY ?? charRef.current.y;
+
+    const driverProfile =
+      curScene?.driver ??
+      createDriverProfileForTrafficCar(ensureTrafficCarVehicleIdentity(targetCar!));
+    const weaponName = curScene?.weapon.name ?? getPlayerRobberyWeapon(sNow)?.name ?? 'Zastraszenie';
+    const witnessesCount = curScene?.witnessCount ?? 1;
+    const locationLabel = getRoadZoneInfoAtPoint(carX, carY).roadName;
+    const wasDaylight = sNow.currentTimeMinutes >= 360 && sNow.currentTimeMinutes <= 1260;
+
+    const stealRes = resolveCarjackingVehicleStolen(sNow, {
+      driver: driverProfile,
+      weaponName,
+      witnessesCount,
+      wasDaylight,
+      locationLabel,
+      parkX: carX,
+      parkY: carY,
+      parkAngle: carAngle,
+      stressDelta: 12,
+    });
+
+    // Remove hijacked traffic vehicle from road traffic list (it's now the player's driven vehicle!)
+    if (targetCar) {
+      trafficCarsRef.current = trafficCarsRef.current.filter((c) => c.id !== targetCar.id);
+    }
+
+    clearCarjackingCloseTimer();
+    carjackingSceneRef.current = null;
+    setActiveCarjackingScene(null);
+    nearbyTrafficCarRef.current = null;
+    nearbyTrafficCarIdRef.current = null;
+    setNearbyTrafficCar(null);
+
+    const stolenCar = stealRes.stolenCar;
+    const routeToDziupla = buildRoadDrivePath({ x: carX, y: carY }, DZIUPLA_DRIVE_IN_POS);
+    activeDriveRef.current = {
+      x: carX,
+      y: carY,
+      angle: carAngle,
+      speed: 0,
+      speedKmh: 0,
+      gear: 'D',
+      braking: false,
+      reversing: false,
+      steerInput: 0,
+      waypoints: routeToDziupla,
+      parkFinalPos: { x: DZIUPLA_DRIVE_IN_POS.x, y: DZIUPLA_DRIVE_IN_POS.y, angle: 0 },
+      walkExitPos: { ...DZIUPLA_WALK_EXIT_POS },
+      carId: stolenCar.id,
+      distAccumPx: 0,
+      destLabel: '🏚️ Dziupla Paserów',
+      autopilotTarget: null,
+    };
+    activeDestMarkerRef.current = {
+      x: DZIUPLA_DRIVE_IN_POS.x,
+      y: DZIUPLA_DRIVE_IN_POS.y,
+      label: '🏚️ Dziupla (Schowaj ∞ / Sprzedaj 40%+)',
+    };
+
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    charRef.current.mode = 'manual_drive';
+    charRef.current.x = carX;
+    charRef.current.y = carY;
+    charRef.current.waypoints = [];
+    setCharModeHud('manual_drive');
+
+    const synced = syncPlayerLocationState(stealRes.nextState, {
+      zone: 'auto',
+      x: carX,
+      y: carY,
+    });
+    onUpdateSaveRef.current(synced.nextState);
+
+    const adas = getCarAdasCapabilities(stolenCar);
+    emergencyPullOverRef.current = false;
+    setEmergencyPullOverActive(false);
+    setAdasAlertBanner(null);
+    const initialLights: 'off' | 'drl' | 'low' = adas.hasAutoLights ? 'low' : 'off';
+    headlightsModeRef.current = initialLights;
+    setHeadlightsMode(initialLights);
+
+    triggerPolicePatrolAlertNear(carX, carY);
+    playLiveSfx('engine');
+    showToast(
+      'ok',
+      `${stealRes.message} 🏚️ Jedź po mieście do Dziupli (trasa GPS zaznaczona!), aby schować auto bez limitu lub sprzedać za 40%+!`
+    );
+  };
+
+  const handleOpenDziuplaModal = () => {
+    if (activeDriveRef.current) {
+      activeDriveRef.current.speed = 0;
+      activeDriveRef.current.speedKmh = 0;
+      activeDriveRef.current.braking = true;
+    }
+    setOpenDziuplaDriveInModal(true);
+  };
+
+  const handleStoreDrivenCarInDziupla = (carId: string) => {
+    const res = storeCarInDziuplaUnlimited(saveRef.current, carId);
+    if (res.error) {
+      showToast('err', res.error);
+      return;
+    }
+    activeDriveRef.current = null;
+    activeDestMarkerRef.current = null;
+    charRef.current.x = DZIUPLA_WALK_EXIT_POS.x;
+    charRef.current.y = DZIUPLA_WALK_EXIT_POS.y;
+    charRef.current.mode = 'free_roam';
+    charRef.current.waypoints = [];
+    keysRef.current = { up: false, down: false, left: false, right: false };
+    handbrakeRef.current = false;
+    emergencyPullOverRef.current = false;
+    setEmergencyPullOverActive(false);
+    setCharModeHud('free_roam');
+
+    const synced = syncPlayerLocationState(res.nextState, {
+      zone: 'zewnatrz',
+      x: DZIUPLA_WALK_EXIT_POS.x,
+      y: DZIUPLA_WALK_EXIT_POS.y,
+    });
+    saveRef.current = synced.nextState;
+    lastSyncedLocTimeRef.current = performance.now();
+    onUpdateSave(synced.nextState);
+    playLiveSfx('door');
+    showToast('ok', res.message || '🏚️ Schowano auto w Dziupli (bez limitu).');
+  };
+
+  const handleSellDrivenCarInDziupla = (carId: string, channel: DziuplaSaleChannel) => {
+    const res = sellCarAtDziuplaFence(saveRef.current, carId, channel, 'active_drive');
+    if (res.error) {
+      showToast('err', res.error);
+      return;
+    }
+    activeDriveRef.current = null;
+    activeDestMarkerRef.current = null;
+    charRef.current.x = DZIUPLA_WALK_EXIT_POS.x;
+    charRef.current.y = DZIUPLA_WALK_EXIT_POS.y;
+    charRef.current.mode = 'free_roam';
+    charRef.current.waypoints = [];
+    keysRef.current = { up: false, down: false, left: false, right: false };
+    handbrakeRef.current = false;
+    emergencyPullOverRef.current = false;
+    setEmergencyPullOverActive(false);
+    setCharModeHud('free_roam');
+
+    const synced = syncPlayerLocationState(res.nextState, {
+      zone: 'zewnatrz',
+      x: DZIUPLA_WALK_EXIT_POS.x,
+      y: DZIUPLA_WALK_EXIT_POS.y,
+    });
+    saveRef.current = synced.nextState;
+    lastSyncedLocTimeRef.current = performance.now();
+    onUpdateSave(synced.nextState);
+    playLiveSfx('cash');
+    showToast('ok', res.message || '💵 Sprzedano auto w Dziupli!');
+  };
+
+  const handleSellStoredCarInDziupla = (carId: string, channel: DziuplaSaleChannel) => {
+    const res = sellCarAtDziuplaFence(saveRef.current, carId, channel, 'stored_dziupla');
+    if (res.error) {
+      showToast('err', res.error);
+      return;
+    }
+    onUpdateSave(res.nextState);
+    playLiveSfx('cash');
+    showToast('ok', res.message || '💵 Sprzedano auto z Dziupli!');
+  };
+
+  const handleDriveOutStoredCarFromDziupla = (carId: string) => {
+    const res = retrieveCarFromDziuplaToDrive(saveRef.current, carId);
+    if (res.error || !res.car) {
+      showToast('err', res.error || 'Nie udało się wyprowadzić pojazdu.');
+      return;
+    }
+    const car = res.car;
+    activeDriveRef.current = {
+      x: DZIUPLA_ROAD_EXIT_POS.x,
+      y: DZIUPLA_ROAD_EXIT_POS.y,
+      angle: DZIUPLA_ROAD_EXIT_POS.angle,
+      speed: 0,
+      speedKmh: 0,
+      gear: 'D',
+      braking: false,
+      reversing: false,
+      steerInput: 0,
+      waypoints: [],
+      parkFinalPos: { ...DZIUPLA_ROAD_EXIT_POS },
+      walkExitPos: { ...DZIUPLA_WALK_EXIT_POS },
+      carId: car.id,
+      distAccumPx: 0,
+      destLabel: '',
+      autopilotTarget: null,
+    };
+    activeDestMarkerRef.current = null;
+    charRef.current.x = DZIUPLA_ROAD_EXIT_POS.x;
+    charRef.current.y = DZIUPLA_ROAD_EXIT_POS.y;
+    charRef.current.mode = 'manual_drive';
+    charRef.current.waypoints = [];
+    setCharModeHud('manual_drive');
+
+    const adas = getCarAdasCapabilities(car);
+    const initialLights: 'off' | 'drl' | 'low' = adas.hasAutoLights ? 'low' : 'off';
+    headlightsModeRef.current = initialLights;
+    setHeadlightsMode(initialLights);
+
+    const synced = syncPlayerLocationState(res.nextState, {
+      zone: 'auto',
+      x: DZIUPLA_ROAD_EXIT_POS.x,
+      y: DZIUPLA_ROAD_EXIT_POS.y,
+    });
+    onUpdateSave(synced.nextState);
+    setOpenDziuplaDriveInModal(false);
+    playLiveSfx('engine');
+    showToast('ok', res.message || '🚗 Wyjechałeś skradzionym autem z Dziupli!');
+  };
+
+  // Public Transit (Autobus Linii 105): Wait, Board & Exit helpers
+  const exitBusAtStop = (stop: CityBusStop, customMessage?: string) => {
+    const ch = charRef.current;
+    ch.x = stop.walkPoint.x;
+    ch.y = stop.walkPoint.y;
+    ch.mode = 'free_roam';
+    ch.waypoints = [];
+    keysRef.current = { up: false, down: false, left: false, right: false };
+    handbrakeRef.current = false;
+    busRideRef.current = null;
+    setActiveBusRideHud(null);
+    setCharModeHud('free_roam');
+    const synced = syncPlayerLocationState(saveRef.current, {
+      zone: 'zewnatrz',
+      x: ch.x,
+      y: ch.y,
+    });
+    saveRef.current = synced.nextState;
+    lastSyncedLocTimeRef.current = performance.now();
+    onUpdateSaveRef.current(synced.nextState);
+    playLiveSfx('door');
+    showToast('ok', customMessage ?? `🚌 Wysiadłeś z autobusu Linii 105 na przystanku: ${stop.name}.`);
+  };
+
+  const handleWaitForBus = (stopId: string) => {
+    const buses = cityBusesRef.current;
+    let bestBus = buses[0];
+    let bestEta = 9999;
+    for (const b of buses) {
+      const eta = estimateBusEtaToStopSec(b, stopId);
+      if (eta < bestEta) {
+        bestEta = eta;
+        bestBus = b;
+      }
+    }
+    if (bestBus) {
+      warpBusToStop(bestBus, stopId);
+    }
+    // Advance game clock slightly (+4 min) for waiting at the stop
+    const curMin = saveRef.current.currentTimeMinutes ?? 480;
+    onUpdateSaveRef.current({
+      ...saveRef.current,
+      currentTimeMinutes: (curMin + 4) % 1440,
+    });
+    playLiveSfx('horn');
+    showToast('ok', '🚌 Autobus Linii 105 właśnie podjechał na przystanek! Drzwi otwarte — wsiadaj!');
+  };
+
+  const advanceIsoDateByMinutes = (isoDate: string, curMin: number, addMin: number) => {
+    const total = Math.max(0, Math.floor(curMin + addMin));
+    const dayRoll = Math.floor(total / 1440);
+    const nextMinutes = total % 1440;
+    if (dayRoll <= 0) {
+      return { nextDate: isoDate, nextMinutes };
+    }
+    const parts = isoDate.split('-').map((n) => Number(n));
+    const baseMs = Date.UTC(parts[0] || 2026, (parts[1] || 1) - 1, parts[2] || 1);
+    const d = new Date(baseMs + dayRoll * 86400000);
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
+    return { nextDate: `${y}-${m}-${day}`, nextMinutes };
+  };
+
+  const handleWaitAtRailwayStation = (minutes: number, message: string) => {
+    const sNow = saveRef.current;
+    const { nextDate, nextMinutes } = advanceIsoDateByMinutes(
+      sNow.currentDate,
+      sNow.currentTimeMinutes,
+      minutes
+    );
+    smoothClockRef.current.date = nextDate;
+    smoothClockRef.current.baseMin = nextMinutes;
+    smoothClockRef.current.smoothMin = nextMinutes;
+    onUpdateSaveRef.current({
+      ...sNow,
+      currentDate: nextDate,
+      currentTimeMinutes: nextMinutes,
+    });
+    playLiveSfx('horn');
+    showToast('ok', `🚆 ${message}`);
+  };
+
+  const handleTravelByTrain = (
+    quote: RailTicketQuote,
+    paymentMethod: 'cash' | 'bank'
+  ) => {
+    const sNow = saveRef.current;
+    if (isPlayerInPrison(sNow)) {
+      showToast('err', 'Nie możesz podróżować koleją PKP podczas odbywania kary.');
+      return;
+    }
+    const curCash = sNow.cashBalance ?? 0;
+    const curBank = typeof sNow.bankBalance === 'number' ? sNow.bankBalance : sNow.balance;
+    if (paymentMethod === 'cash' && curCash < quote.pricePln) {
+      showToast('err', 'Za mało gotówki na bilet kolejowy.');
+      return;
+    }
+    if (paymentMethod === 'bank' && curBank < quote.pricePln) {
+      showToast('err', 'Za mało środków na koncie bankowym na bilet kolejowy.');
+      return;
+    }
+
+    const totalTripMin = quote.waitMinutes + quote.durationMinutes;
+    const { nextDate, nextMinutes } = advanceIsoDateByMinutes(
+      sNow.currentDate,
+      sNow.currentTimeMinutes,
+      totalTripMin
+    );
+
+    // Move character smoothly to destination railway station entrance/platform
+    const ch = charRef.current;
+    ch.x = quote.toStation.walkPoint.x;
+    ch.y = quote.toStation.walkPoint.y;
+    ch.mode = 'free_roam';
+    ch.waypoints = [];
+    activeInteriorBuildingRef.current = null;
+    setActiveInteriorBuilding(null);
+    activeDestMarkerRef.current = null;
+    walkGpsWaypointsRef.current = [];
+    setCharModeHud('free_roam');
+    smoothClockRef.current.date = nextDate;
+    smoothClockRef.current.baseMin = nextMinutes;
+    smoothClockRef.current.smoothMin = nextMinutes;
+
+    const updatedMoneyState = {
+      ...sNow,
+      currentDate: nextDate,
+      currentTimeMinutes: nextMinutes,
+      cashBalance: paymentMethod === 'cash' ? curCash - quote.pricePln : curCash,
+      bankBalance: paymentMethod === 'bank' ? curBank - quote.pricePln : curBank,
+      balance: paymentMethod === 'bank' ? curBank - quote.pricePln : sNow.balance,
+    };
+
+    const synced = syncPlayerLocationState(updatedMoneyState, {
+      zone: 'zewnatrz',
+      x: ch.x,
+      y: ch.y,
+    });
+    onUpdateSaveRef.current(synced.nextState);
+    setOpenRailwayStationId(null);
+    playLiveSfx('horn');
+    showToast(
+      'ok',
+      `🚆 Dojechałeś pociągiem ${quote.trainNumber} na dworzec ${quote.toStation.city} (godz. ${formatClockMinutes(
+        nextMinutes
+      )}, bilet ${quote.pricePln} zł).`
+    );
+  };
+
+  const handleStartShopRobbery = (shop: {
+    id: string;
+    name: string;
+    serviceKey: string;
+  }) => {
+    const sNow = saveRef.current;
+    if (isPlayerInPrison(sNow)) {
+      showToast('err', 'Nie możesz napadać na sklepy podczas odbywania wyroku.');
+      return;
+    }
+    const nowAbsMin = Date.now() / 60000;
+    const lastRobbedAt = robbedShopsCooldownRef.current[shop.id] ?? -9999;
+    if (nowAbsMin - lastRobbedAt < 3) {
+      showToast(
+        'err',
+        `Kasa w ${shop.name} jest jeszcze pusta po poprzednim napadzie! Spróbuj w innym sklepie lub za chwilę.`
+      );
+      return;
+    }
+
+    const res = createShopRobberySession(sNow, {
+      shopId: shop.id,
+      shopName: shop.name,
+      serviceKey: shop.serviceKey,
+    });
+    if (!res.session || res.error) {
+      showToast(
+        'err',
+        res.error ??
+          'Potrzebujesz noża lub pistoletu (Sklep Militaria), aby przeprowadzić napad na sklep!'
+      );
+      return;
+    }
+
+    setOpenZabkaModal(false);
+    setOpenGasModal(false);
+    setActiveShopRobbery(res.session);
+  };
+
+  const handleShopRobberyAction = (action: ShopRobberyAction) => {
+    setActiveShopRobbery((prev) => {
+      if (!prev) return null;
+      const next = applyShopRobberyAction(prev, action);
+      if (next.stage === 'loot_collected' && next.cashTaken > 0) {
+        playLiveSfx('cash');
+      } else if (next.silentAlarmTriggered && !prev.silentAlarmTriggered) {
+        playLiveSfx('alarm');
+      }
+      return next;
+    });
+  };
+
+  const handleCompleteShopRobbery = () => {
+    const session = activeShopRobbery;
+    if (!session) return;
+    const sNow = saveRef.current;
+    const wasDaylight = sNow.currentTimeMinutes >= 360 && sNow.currentTimeMinutes <= 1260;
+
+    if (session.cashTaken > 0) {
+      robbedShopsCooldownRef.current[session.shopId] = Date.now() / 60000;
+    }
+
+    const res = commitShopRobberyToSave(sNow, session, wasDaylight);
+
+    // Run outside through the doorway if player is currently inside the robbed shop
+    const bldNow = activeInteriorBuildingRef.current;
+    const ch = charRef.current;
+    if (bldNow && (session.cashTaken > 0 || session.weaponShown || session.silentAlarmTriggered)) {
+      ch.x = bldNow.outsidePoint.x;
+      ch.y = bldNow.outsidePoint.y;
+      ch.mode = 'free_roam';
+      ch.waypoints = [];
+      activeInteriorBuildingRef.current = null;
+      setActiveInteriorBuilding(null);
+    }
+
+    const synced = syncPlayerLocationState(res.nextState, {
+      zone: 'zewnatrz',
+      x: ch.x,
+      y: ch.y,
+    });
+    onUpdateSaveRef.current(synced.nextState);
+    setActiveShopRobbery(null);
+
+    if (res.dispatchPoliceNow) {
+      triggerPolicePatrolAlertNear(ch.x, ch.y);
+      playLiveSfx('alarm');
+    } else if (session.cashTaken > 0) {
+      playLiveSfx('door');
+    }
+
+    showToast(session.cashTaken > 0 ? 'ok' : 'err', res.message);
+  };
+
+  const handleBoardBus = (
+    stop: CityBusStop,
+    ticketMode: BusBoardingMode,
+    destinationStopId: string | null
+  ) => {
+    if (isPlayerInPrison(saveRef.current)) {
+      showToast('err', 'Nie możesz korzystać z komunikacji miejskiej podczas wyroku.');
+      return;
+    }
+    const res = boardCityBusWithChoice(saveRef.current, ticketMode, stop.shortName);
+    if (res.error) {
+      showToast('err', res.error);
+      return;
+    }
+    onUpdateSaveRef.current(res.nextState);
+
+    // Find bus already stopped here, or pull the nearest bus right up to the stop
+    let bus = cityBusesRef.current.find((b) => b.atStopId === stop.id);
+    if (!bus) {
+      let best = cityBusesRef.current[0];
+      let bestEta = 9999;
+      for (const b of cityBusesRef.current) {
+        const eta = estimateBusEtaToStopSec(b, stop.id);
+        if (eta < bestEta) {
+          bestEta = eta;
+          best = b;
+        }
+      }
+      bus = best;
+      if (bus) warpBusToStop(bus, stop.id);
+    }
+    if (!bus) return;
+
+    // Close doors shortly after player boards so the bus gets moving smoothly
+    bus.dwellTimerSec = Math.min(bus.dwellTimerSec, 1.3);
+
+    // Rare ticket inspector (kanar) roll: ~12% chance during the ride!
+    const willHaveKanar = Math.random() < 0.12;
+    const kanarAt = willHaveKanar ? 4.2 + Math.random() * 6.5 : -1;
+
+    busRideRef.current = {
+      busId: bus.id,
+      ticketMode,
+      hasValidTicket: res.hasValidTicket,
+      targetStopId: destinationStopId,
+      requestNextStopExit: false,
+      kanarCheckedThisRide: false,
+      rideElapsedSec: 0,
+      kanarCheckAtSec: kanarAt,
+    };
+
+    const ch = charRef.current;
+    ch.mode = 'in_bus';
+    ch.x = bus.x;
+    ch.y = bus.y;
+    ch.waypoints = [];
+    activeDestMarkerRef.current = null;
+    setCharModeHud('in_bus');
+    setOpenBusStopModal(null);
+
+    const targetSpec = getBusStopById(destinationStopId);
+    setActiveBusRideHud({
+      busId: bus.id,
+      nextStopName: bus.nextStopName,
+      atStopName: stop.shortName,
+      ticketMode,
+      targetStopName: targetSpec?.shortName ?? null,
+      requestExit: false,
+    });
+    playLiveSfx('door');
+    if (res.message) showToast(res.hasValidTicket ? 'ok' : 'err', res.message);
+  };
+
+  const handleRequestBusExit = () => {
+    const ride = busRideRef.current;
+    const bus = ride ? cityBusesRef.current.find((b) => b.id === ride.busId) : undefined;
+    if (!ride || !bus) {
+      const ch = charRef.current;
+      const snapped = snapPointToNearestRoad(ch.x, ch.y);
+      ch.x = snapped.walkPoint.x;
+      ch.y = snapped.walkPoint.y;
+      ch.mode = 'free_roam';
+      ch.waypoints = [];
+      keysRef.current = { up: false, down: false, left: false, right: false };
+      handbrakeRef.current = false;
+      busRideRef.current = null;
+      setActiveBusRideHud(null);
+      setCharModeHud('free_roam');
+      const synced = syncPlayerLocationState(saveRef.current, {
+        zone: 'zewnatrz',
+        x: ch.x,
+        y: ch.y,
+      });
+      saveRef.current = synced.nextState;
+      lastSyncedLocTimeRef.current = performance.now();
+      onUpdateSaveRef.current(synced.nextState);
+      playLiveSfx('door');
+      showToast('ok', `🚌 Wysiadłeś z autobusu na najbliższym poboczu (${getCityStreetNameForPoint(ch.x, ch.y)}).`);
+      return;
+    }
+    if (bus.atStopId) {
+      const stop = getBusStopById(bus.atStopId);
+      if (stop) {
+        exitBusAtStop(stop);
+        return;
+      }
+    }
+    ride.requestNextStopExit = true;
+    setActiveBusRideHud((prev) => (prev ? { ...prev, requestExit: true } : prev));
+    showToast('ok', `🔔 Zasygnalizowano wysiadanie na najbliższym przystanku (${bus.nextStopName}).`);
+  };
+
+  // Mode buttons: Sit at Home / Go Outside
+  const handleSitAtHome = () => {
+    if (isPlayerHomeless(saveRef.current)) {
+      showToast(
+        'err',
+        '⚠️ Masz status BEZDOMNY — nie masz dostępu do domu! Wynajmij lub kup mieszkanie w Domy.pl, albo prześpij się w aucie lub hotelu.'
+      );
+      return;
+    }
+    if (charRef.current.mode === 'in_uber' || charRef.current.mode === 'waiting_uber' || charRef.current.mode === 'in_bus') return;
+    if (charRef.current.mode === 'manual_drive' || charRef.current.mode === 'auto_drive') {
+      handleExitOwnCar();
+    }
+    const ch = charRef.current;
+    if (ch.mode === 'seated') return;
+    const accessibleIds = getAccessibleHomeBuildingIds(saveRef.current);
+    const enteredNow = getHomeLayoutAtPoint(ch.x, ch.y);
+    const isCurrentlyInside = Boolean(enteredNow && accessibleIds.has(enteredNow.buildingId));
+    const targetHl = isCurrentlyInside && enteredNow ? enteredNow : getActiveHomeWorldLayout(saveRef.current);
+    const path: Vec2[] = [];
+    if (!isCurrentlyInside) {
+      const walkBack = buildPedestrianPath(
+        { x: ch.x, y: ch.y },
+        { ...targetHl.doorOutsidePos },
+        false
+      );
+      path.push(...walkBack, { x: targetHl.doorX, y: targetHl.doorY }, { ...targetHl.doorInsidePos }, { ...targetHl.hallwayPos });
+    } else if (ch.x > targetHl.partitionSegments[0].x) {
+      path.push(
+        { x: targetHl.partitionSegments[0].x + 2, y: getHomePartitionDoorY(targetHl) },
+        { ...targetHl.hallwayPos }
+      );
+    }
+    path.push({ ...targetHl.couchApproachPos }, { ...targetHl.couchSeatPos });
+    ch.mode = 'auto_to_couch';
+    ch.waypoints = path;
+    activeDestMarkerRef.current = null;
+    setCharModeHud('auto_to_couch');
+  };
+
+  const handleGoOutside = () => {
+    if (isPlayerInPrison(saveRef.current)) {
+      showToast('err', 'Odbywasz karę w więzieniu (SKAZANY) — wyjście z domu jest zablokowane.');
+      return;
+    }
+    if (charRef.current.mode === 'manual_drive' || charRef.current.mode === 'auto_drive') {
+      handleExitOwnCar();
+      return;
+    }
+    const ch = charRef.current;
+    const accessibleIds = getAccessibleHomeBuildingIds(saveRef.current);
+    const enteredNow = getHomeLayoutAtPoint(ch.x, ch.y);
+    const isCurrentlyInside = Boolean(enteredNow && accessibleIds.has(enteredNow.buildingId));
+    if (!isCurrentlyInside || !enteredNow) {
+      handleSitAtHome();
+      return;
+    }
+    const path: Vec2[] = [];
+    if (ch.mode === 'seated') path.push({ ...enteredNow.couchApproachPos });
+    if (ch.x > enteredNow.partitionSegments[0].x) {
+      path.push({ x: enteredNow.partitionSegments[0].x + 2, y: getHomePartitionDoorY(enteredNow) });
+    }
+    path.push(
+      { ...enteredNow.hallwayPos },
+      { ...enteredNow.doorInsidePos },
+      { x: enteredNow.doorX, y: enteredNow.doorY },
+      { ...enteredNow.doorOutsidePos }
+    );
+    ch.mode = 'auto_to_outside';
+    ch.waypoints = path;
+    activeDestMarkerRef.current = null;
+    setCharModeHud('auto_to_outside');
+  };
+
+  // Start a journey using chosen transport mode (Walk / Uber / Own Car)
+  const startJourney = (target: TravelTarget, chosenMode: TransportMode) => {
+    if (isPlayerInPrison(saveRef.current)) {
+      showToast('err', 'W trakcie wyroku więzienia nie możesz opuszczać domu.');
+      return;
+    }
+    if (target.id === 'home' && isPlayerHomeless(saveRef.current)) {
+      showToast(
+        'err',
+        '⚠️ Masz status BEZDOMNY — nie masz dostępu do domu! Wynajmij lub kup mieszkanie w Domy.pl, albo prześpij się w aucie lub hotelu.'
+      );
+      return;
+    }
+    if (target.id === 'parents_home' && !getAccessibleHomeBuildingIds(saveRef.current).has(PARENTS_HOME_ID)) {
+      showToast('err', '🚫 Dom Rodziców jest obecnie niedostępny.');
+      return;
+    }
+
+    const ch = charRef.current;
+    if (
+      ch.mode === 'in_uber' ||
+      ch.mode === 'waiting_uber' ||
+      ch.mode === 'in_bus' ||
+      ch.mode === 'in_hitchhike'
+    ) {
+      showToast('err', 'Poczekaj aż obecny przejazd dobiegnie końca lub wysiądź z pojazdu.');
+      return;
+    }
+    if (ch.mode === 'car_passenger') {
+      handleExitPassengerVehicle();
+    }
+
+    const enteredNow = getHomeLayoutAtPoint(ch.x, ch.y);
+    const isInside = Boolean(
+      enteredNow && getAccessibleHomeBuildingIds(saveRef.current).has(enteredNow.buildingId)
+    );
+    const startPoint: Vec2 = isInside && enteredNow ? { ...enteredNow.doorOutsidePos } : { x: ch.x, y: ch.y };
+    const dist = Math.hypot(target.walkPoint.x - startPoint.x, target.walkPoint.y - startPoint.y);
+
+    // 1) WALK MODE
+    if (chosenMode === 'walk') {
+      if (ch.mode === 'manual_drive' || ch.mode === 'auto_drive') {
+        handleExitOwnCar();
+      }
+      const path = buildPedestrianPath(
+        { x: ch.x, y: ch.y },
+        target.walkPoint,
+        isInside && enteredNow ? enteredNow : false
+      );
+      ch.mode = 'auto_walk';
+      ch.waypoints = path;
+      activeDestMarkerRef.current = { x: target.walkPoint.x, y: target.walkPoint.y, label: target.label };
+      setCharModeHud('auto_walk');
+      setNavOpen(false);
+      showToast('ok', `Idziesz pieszo do: ${target.label} (0 zł).`);
+      return;
+    }
+
+    // 2) UBER MODE
+    if (chosenMode === 'uber') {
+      if (ch.mode === 'manual_drive' || ch.mode === 'auto_drive') {
+        handleExitOwnCar();
+      }
+      const fare = calculateUberFare(dist);
+      const pay = payUberRide(saveRef.current, fare, uberPayMethod, target.label);
+      if (pay.error) {
+        showToast('err', pay.error);
+        return;
+      }
+      onUpdateSaveRef.current(pay.nextState);
+
+      const snappedPickup = snapPointToNearestRoad(startPoint.x, startPoint.y);
+      const pickupCurb: Vec2 = { ...snappedPickup.walkPoint };
+      const pickupRoadPos: Vec2 = { ...snappedPickup.curbPoint };
+
+      // Walk player to pickup curb first if indoors or away from curb
+      const walkToCurb = buildPedestrianPath(
+        { x: ch.x, y: ch.y },
+        pickupCurb,
+        isInside && enteredNow ? enteredNow : false
+      );
+      ch.mode = 'waiting_uber';
+      ch.waypoints = walkToCurb;
+
+      const spawnFromLeft = pickupCurb.x < WORLD_W / 2;
+      const spawnX = clamp(pickupCurb.x + (spawnFromLeft ? -280 : 280), -90, WORLD_W + 90);
+      const spawnY = pickupRoadPos.y;
+      const dropoffCurb: Vec2 = { ...target.curbPoint };
+      uberRef.current = {
+        active: true,
+        phase: 'pickup',
+        x: spawnX,
+        y: spawnY,
+        angle: spawnFromLeft ? 0 : Math.PI,
+        waypoints: buildRoadDrivePath({ x: spawnX, y: spawnY }, pickupRoadPos),
+        pickupCurb,
+        dropoffCurb,
+        finalWalkPos: { ...target.walkPoint },
+        timerSec: 0,
+        destLabel: target.label,
+      };
+      activeDestMarkerRef.current = { x: target.walkPoint.x, y: target.walkPoint.y, label: target.label };
+      setCharModeHud('waiting_uber');
+      setNavOpen(false);
+      playLiveSfx('horn');
+      showToast('ok', pay.message || `Uber już podjeżdża! Cel: ${target.label}.`);
+      return;
+    }
+
+    // 3) OWN VEHICLE MODE -> Drives directly inside the 2D city scenery with GPS route & Autopilot (manual takeover anytime!)
+    const car = activeOwnedCarRef.current;
+    if (!car) {
+      showToast('err', 'Brak własnego pojazdu w garażu.');
+      return;
+    }
+    const age = getExactAge(saveRef.current.birthDate, saveRef.current.currentDate).years;
+    if (age < 18) {
+      showToast('err', 'Jazda własnym samochodem jest dostępna od 18 roku życia.');
+      return;
+    }
+    const isCatCTruck = Boolean(car.isTruckCatC || car.config?.isTruckCatC);
+    if (isCatCTruck && !hasPlayerCatCLicense(saveRef.current)) {
+      showToast(
+        'err',
+        'Brak uprawnień! Aby prowadzić samochód ciężarowy powyżej 3,5 t (12 t DMC), zdaj prawo jazdy kategorii C w Ośrodku Szkolenia (Praca → Transport ciężarowy → Kursy) lub w MORD.'
+      );
+      return;
+    }
+    const workshopOrder = isCarInWorkshopQueue(saveRef.current, car.id);
+    if (workshopOrder && !car.hasReplacementCar) {
+      showToast(
+        'err',
+        `Auto stoi w serwisie (${workshopOrder.facilityName}) — pozostało ${formatServiceDuration(workshopOrder.remainingMinutes)}.`
+      );
+      return;
+    }
+    if ((car.fuelPct ?? 100) <= 0.5) {
+      showToast('err', 'Bak jest pusty! Zamów Ubera lub idź pieszo, albo zatankuj na Stacji Paliw.');
+      return;
+    }
+
+    const destPark =
+      target.id === 'home'
+        ? getActiveHomeWorldLayout(saveRef.current).drivewaySpot
+        : target.id === 'parents_home'
+          ? PARENTS_HOME_WORLD_LAYOUT.drivewaySpot
+          : target.carParkSpot;
+    const currentCarPos = activeDriveRef.current
+      ? { x: activeDriveRef.current.x, y: activeDriveRef.current.y, angle: activeDriveRef.current.angle }
+      : getOwnCarWorldPos(saveRef.current);
+    const roadWaypoints = buildRoadDrivePath(currentCarPos, destPark);
+
+    const intoxNow = saveRef.current.intoxicationLevel || 0;
+    const hasLicenseNow = Boolean(saveRef.current.hasDrivingLicense);
+
+    activeDriveRef.current = {
+      x: currentCarPos.x,
+      y: currentCarPos.y,
+      angle: currentCarPos.angle,
+      speed: activeDriveRef.current?.speed ?? 0,
+      speedKmh: activeDriveRef.current?.speedKmh ?? 0,
+      gear: 'D',
+      braking: false,
+      reversing: false,
+      steerInput: 0,
+      waypoints: roadWaypoints,
+      parkFinalPos: { ...destPark },
+      walkExitPos: { ...target.walkPoint },
+      carId: car.id,
+      distAccumPx: activeDriveRef.current?.distAccumPx ?? 0,
+      destLabel: target.label,
+      autopilotTarget: {
+        x: target.walkPoint.x,
+        y: target.walkPoint.y,
+        label: target.label,
+        parkSpot: { ...destPark },
+        walkExit: { ...target.walkPoint },
+      },
+    };
+    ch.x = currentCarPos.x;
+    ch.y = currentCarPos.y;
+    ch.mode = 'auto_drive';
+    ch.waypoints = [];
+    setCharModeHud('auto_drive');
+    activeDestMarkerRef.current = { x: target.walkPoint.x, y: target.walkPoint.y, label: target.label };
+    setNavOpen(false);
+    const adasAuto = getCarAdasCapabilities(car);
+    emergencyPullOverRef.current = false;
+    setEmergencyPullOverActive(false);
+    setAdasAlertBanner(null);
+    if (adasAuto.hasAutoLights) {
+      headlightsModeRef.current = 'low';
+      setHeadlightsMode('low');
+    }
+    const keepAutoCharge = saveRef.current.phoneChargeSource === 'auto' && Boolean(saveRef.current.phoneCharging);
+    onUpdateSaveRef.current({
+      ...saveRef.current,
+      activeDrive: null,
+      playerLocation: {
+        zone: 'auto',
+        x: Math.round(currentCarPos.x),
+        y: Math.round(currentCarPos.y),
+      },
+      phoneChargeSource: keepAutoCharge ? 'auto' : 'brak',
+      phoneCharging: keepAutoCharge,
+    });
+    playLiveSfx('engine');
+    if (intoxNow >= 20) {
+      showToast(
+        'err',
+        'UWAGA! Jedziesz po alkoholu przez miasto — bardzo wysokie ryzyko kontroli patrolu policji!'
+      );
+    } else if (!isCatCTruck && !hasLicenseNow) {
+      showToast(
+        'err',
+        '⚠️ Brak prawa jazdy Kat. B! Jedziesz z autopilotem GPS (50 km/h) — w każdej chwili możesz przejąć kierownicę.'
+      );
+    } else {
+      showToast(
+        'ok',
+        `🧭 Nawigacja GPS do: ${target.label}. Autopilot jedzie po Twojej scenerii — naciśnij gaz/skręt, aby przejąć ręcznie.`
+      );
+    }
+  };
+
+  const handleStartAutopilotToPoint = (target: AutopilotMapTarget) => {
+    const isPoi = target.id !== 'custom';
+    const snapped = snapPointToNearestRoad(target.x, target.y);
+    const parkSpot = isPoi
+      ? { x: target.x, y: target.y, angle: target.angle ?? snapped.carParkSpot.angle }
+      : snapped.carParkSpot;
+    const walkSpot = isPoi ? { x: target.x, y: target.y } : snapped.walkPoint;
+
+    const travelTarget: TravelTarget = {
+      id: target.id,
+      label: target.label,
+      walkPoint: walkSpot,
+      curbPoint: snapped.curbPoint,
+      carParkSpot: parkSpot,
+    };
+    setSelectedTarget(travelTarget);
+    autopilotExtraInPostRef.current = false;
+    setAutopilotExtraInPost(false);
+    autopilotExtraParcelIdRef.current = null;
+
+    if (activeDriveRef.current) {
+      const drv = activeDriveRef.current;
+      const path = buildRoadDrivePath({ x: drv.x, y: drv.y }, parkSpot);
+      drv.waypoints = path;
+      drv.parkFinalPos = { ...parkSpot };
+      drv.walkExitPos = { ...walkSpot };
+      walkGpsWaypointsRef.current = [];
+      drv.autopilotTarget = {
+        x: walkSpot.x,
+        y: walkSpot.y,
+        label: target.label,
+        parkSpot: { ...parkSpot },
+        walkExit: { ...walkSpot },
+      };
+      drv.destLabel = target.label;
+      activeDestMarkerRef.current = {
+        x: walkSpot.x,
+        y: walkSpot.y,
+        label: target.label,
+      };
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      charRef.current.mode = 'auto_drive';
+      setCharModeHud('auto_drive');
+      setWorldMapModalOpen(false);
+      setOpenInPostModal(false);
+      playLiveSfx('engine');
+      showToast(
+        'ok',
+        `🤖 Autopilot GPS jedzie pod adres: ${target.label}. Naciśnij gaz lub skręt, aby przejąć kierownicę.`
+      );
+      return;
+    }
+
+    setWorldMapModalOpen(false);
+    setOpenInPostModal(false);
+    startJourney(travelTarget, 'car');
+  };
+
+  // Finish or abort active dual-view highway drive
+  const handleFinishHighwayTrip = (finalSession: ActiveDrivingSession) => {
+    const ch = charRef.current;
+    ch.x = finalSession.walkPoint.x;
+    ch.y = finalSession.walkPoint.y;
+    ch.mode = 'free_roam';
+    ch.waypoints = [];
+    keysRef.current = { up: false, down: false, left: false, right: false };
+    handbrakeRef.current = false;
+    activeDriveRef.current = null;
+    activeDestMarkerRef.current = null;
+    setCharModeHud('free_roam');
+
+    if (finalSession.isChopShopEscape) {
+      const hState = getHideoutState(saveRef.current);
+      const hCap = getHideoutTotalCapacity(saveRef.current);
+      if (
+        finalSession.stolenEscapeCar &&
+        hState.ownedHideoutIds.length > 0 &&
+        hState.storedCars.length < hCap.carSlots
+      ) {
+        const nextPendingSave: SaveGame = {
+          ...saveRef.current,
+          activeDrive: null,
+        };
+        saveRef.current = nextPendingSave;
+        lastSyncedLocTimeRef.current = performance.now();
+        onUpdateSaveRef.current(nextPendingSave);
+        setPendingChopShopSession(finalSession);
+        playLiveSfx('door');
+        return;
+      }
+      const res = completeChopShopEscapeDrive(saveRef.current, finalSession, 'sell_fence');
+      saveRef.current = res.nextState;
+      lastSyncedLocTimeRef.current = performance.now();
+      onUpdateSaveRef.current(res.nextState);
+      playLiveSfx('cash');
+      showToast('ok', res.message);
+      return;
+    }
+
+    const wasChargingInCar = saveRef.current.phoneChargeSource === 'auto' && Boolean(saveRef.current.phoneCharging);
+    const nextState: SaveGame = {
+      ...saveRef.current,
+      activeDrive: null,
+      phoneCharging: false,
+      phoneChargeSource: 'brak',
+      playerLocation: {
+        zone: 'zewnatrz',
+        x: Math.round(finalSession.walkPoint.x),
+        y: Math.round(finalSession.walkPoint.y),
+      },
+      parkedVehiclePos: {
+        ...finalSession.carParkSpot,
+        locationId: finalSession.destinationId,
+      },
+    };
+    saveRef.current = nextState;
+    lastSyncedLocTimeRef.current = performance.now();
+    onUpdateSaveRef.current(nextState);
+    playLiveSfx('door');
+    showToast(
+      'ok',
+      `Dotarłeś na miejsce: ${finalSession.destinationLabel} (przejechano ${finalSession.drivenKm.toFixed(1)} km)${
+        wasChargingInCar ? ' · Odłączono ładowanie w aucie.' : '.'
+      }`
+    );
+  };
+
+  const handleChopShopPursuitCaught = (finalSession: ActiveDrivingSession, measuredSpeedKmh: number) => {
+    const ch = charRef.current;
+    ch.x = 520;
+    ch.y = 382;
+    ch.mode = 'free_roam';
+    ch.waypoints = [];
+    keysRef.current = { up: false, down: false, left: false, right: false };
+    handbrakeRef.current = false;
+    activeDriveRef.current = null;
+    activeDestMarkerRef.current = null;
+    setCharModeHud('free_roam');
+
+    const res = resolveChopShopPursuitArrest(saveRef.current, finalSession, measuredSpeedKmh);
+    saveRef.current = res.nextState;
+    lastSyncedLocTimeRef.current = performance.now();
+    onUpdateSaveRef.current(res.nextState);
+    playLiveSfx('alarm');
+    showToast('err', res.message);
+  };
+
+  const handleParkAndExitHighway = (finalSession: ActiveDrivingSession) => {
+    const ch = charRef.current;
+    const parkSpot = getOwnCarWorldPos(saveRef.current);
+    const exitPt = findSafeExitSpotNearCar(parkSpot.x, parkSpot.y, parkSpot.angle);
+    ch.x = exitPt.x;
+    ch.y = exitPt.y;
+    ch.mode = 'free_roam';
+    ch.waypoints = [];
+    keysRef.current = { up: false, down: false, left: false, right: false };
+    handbrakeRef.current = false;
+    activeDriveRef.current = null;
+    activeDestMarkerRef.current = null;
+    setCharModeHud('free_roam');
+
+    const wasChargingInCar = saveRef.current.phoneChargeSource === 'auto' && Boolean(saveRef.current.phoneCharging);
+    const nextState: SaveGame = {
+      ...saveRef.current,
+      activeDrive: null,
+      phoneCharging: false,
+      phoneChargeSource: 'brak',
+      playerLocation: {
+        zone: 'zewnatrz',
+        x: Math.round(ch.x),
+        y: Math.round(ch.y),
+      },
+    };
+    saveRef.current = nextState;
+    lastSyncedLocTimeRef.current = performance.now();
+    onUpdateSaveRef.current(nextState);
+    playLiveSfx('door');
+    showToast(
+      'ok',
+      finalSession.isChopShopEscape
+        ? `Porzuciłeś skradziony pojazd po ${finalSession.drivenKm.toFixed(1)} km przed dotarciem do Dziupli (0 zł).`
+        : `Zatrzymano podróż po ${finalSession.drivenKm.toFixed(1)} km. Auto zaparkowane bezpiecznie${
+            wasChargingInCar ? ' (ładowanie w aucie odłączone).' : '.'
+          }`
+    );
+  };
+
+  const handleRedirectHighwayToGasStation = () => {
+    const curDrive = saveRef.current.activeDrive;
+    const gasIds = new Set([
+      'gas_station',
+      'gas_station_south',
+      'gas_station_village',
+      'gas_station_east_city',
+      'highway_mop',
+      'highway_mop_east',
+    ]);
+    const chPos = charRef.current;
+    const resolvedGasLocs = getResolvedLiveLocations(saveRef.current);
+    const gasLoc =
+      resolvedGasLocs.filter((l) => gasIds.has(l.id)).sort(
+        (a, b) =>
+          Math.hypot(a.carParkSpot.x - chPos.x, a.carParkSpot.y - chPos.y) -
+          Math.hypot(b.carParkSpot.x - chPos.x, b.carParkSpot.y - chPos.y)
+      )[0] ?? resolvedGasLocs.find((l) => l.id === 'gas_station');
+    if (!curDrive || !gasLoc) return;
+    onUpdateSaveRef.current({
+      ...saveRef.current,
+      activeDrive: {
+        ...curDrive,
+        destinationId: gasLoc.id,
+        destinationLabel: gasLoc.name,
+        walkPoint: { ...gasLoc.walkPoint },
+        curbPoint: { ...gasLoc.curbPoint },
+        carParkSpot: { ...gasLoc.carParkSpot },
+        progressPct: Math.max(curDrive.progressPct, 74),
+      },
+    });
+    showToast('ok', `Wyznaczono zjazd na najbliższą stację: ${gasLoc.shortName}!`);
+  };
+
+  const handleHighwayPoliceStop = (message: string) => {
+    playLiveSfx('alarm');
+    showToast('err', message);
+    if (!saveRef.current.activeDrive) {
+      const ch = charRef.current;
+      ch.x = clamp(ch.x, 16, WORLD_W - 48);
+      ch.y = NORTH_SIDEWALK_Y;
+      ch.mode = 'free_roam';
+      ch.waypoints = [];
+      activeDestMarkerRef.current = null;
+      setCharModeHud('free_roam');
+    }
+  };
+
+  // Click on canvas: in Prison -> open inmate card / sleep in bunk / tap-walk; in City -> transport selector
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (mode !== 'fullscreen' || anyModalOpenRef.current) return;
+    const sNow = saveRef.current;
+    const inPrisonNow = isPlayerInPrison(sNow);
+    const legalNow = getLegalState(sNow);
+    if (inPrisonNow && !legalNow.prisonSentence) return; // Areszt Śledczy stays locked
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const cam = cameraRef.current;
+
+    if (inPrisonNow && legalNow.prisonSentence) {
+      const worldX = clamp((sx - rect.width / 2) / cam.scale + cam.x, 48, PRISON_WORLD_W - 48);
+      const worldY = clamp((sy - rect.height / 2) / cam.scale + cam.y, 48, PRISON_WORLD_H - 48);
+
+      // 1. Click directly on one of the 4 inmates -> open Inmate Interaction Card
+      for (const spec of PRISON_INMATES_CATALOG) {
+        if (Math.hypot(worldX - spec.pos.x, worldY - spec.pos.y) < 38) {
+          setSelectedInmateId(spec.id);
+          return;
+        }
+      }
+
+      // 2. Click on player's assigned cell bunk bed
+      const assignedCell = getPrisonCellAssignment(getPrisonState(sNow)).cell;
+      const bedPos = assignedCell.bedInteractPos;
+      if (Math.hypot(worldX - bedPos.x, worldY - bedPos.y) < 58) {
+        const ch = charRef.current;
+        if (Math.hypot(ch.x - bedPos.x, ch.y - bedPos.y) < 92) {
+          const res = sleepInPrisonCell(sNow, 8);
+          onUpdateSave(res.nextState);
+          playLiveSfx('success');
+          showToast('ok', res.message);
+        } else {
+          ch.mode = 'auto_walk';
+          ch.waypoints = [{ x: assignedCell.playerSpawnPos.x, y: assignedCell.playerSpawnPos.y }];
+          showToast('ok', `Idziesz do swojej pryczy w ${assignedCell.label}...`);
+        }
+        return;
+      }
+
+      // 3. Tap-to-walk on walkable prison floor
+      if (!isPrisonPositionBlocked(worldX, worldY, 12)) {
+        const ch = charRef.current;
+        ch.mode = 'auto_walk';
+        ch.waypoints = [{ x: worldX, y: worldY }];
+      }
+      return;
+    }
+
+    const worldX = clamp((sx - rect.width / 2) / cam.scale + cam.x, 16, WORLD_W - 48);
+    const worldY = clamp((sy - rect.height / 2) / cam.scale + cam.y, 48, WORLD_H - 48);
+
+    const ch = charRef.current;
+    const accessibleHomeIds = getAccessibleHomeBuildingIds(saveRef.current);
+    const enteredHomeNow = getHomeLayoutAtPoint(ch.x, ch.y);
+    const isPlayerIndoors = Boolean(enteredHomeNow && accessibleHomeIds.has(enteredHomeNow.buildingId));
+
+    // Indoor furniture & floor direct clicks for ANY entered residential building or Dom Rodziców
+    if (isPlayerIndoors && enteredHomeNow) {
+      const f = enteredHomeNow.fridgeRect;
+      if (worldX >= f.x - 10 && worldX <= f.x + f.w + 10 && worldY >= f.y - 10 && worldY <= f.y + f.h + 10) {
+        if (Math.hypot(ch.x - enteredHomeNow.fridgeHotspotPos.x, ch.y - enteredHomeNow.fridgeHotspotPos.y) < 105) {
+          setOpenFridgeModal(true);
+        } else {
+          ch.mode = 'auto_walk';
+          ch.waypoints = [{ ...enteredHomeNow.fridgeHotspotPos }];
+          showToast('ok', 'Podchodzisz do lodówki w kuchni...');
+        }
+        return;
+      }
+      const b = enteredHomeNow.bedRect;
+      if (worldX >= b.x - 10 && worldX <= b.x + b.w + 10 && worldY >= b.y - 10 && worldY <= b.y + b.h + 10) {
+        if (Math.hypot(ch.x - enteredHomeNow.bedHotspotPos.x, ch.y - enteredHomeNow.bedHotspotPos.y) < 105) {
+          setOpenBedSleepModal(true);
+        } else {
+          ch.mode = 'auto_walk';
+          ch.waypoints = [{ ...enteredHomeNow.bedHotspotPos }];
+          showToast('ok', 'Idziesz do sypialni przy łóżku...');
+        }
+        return;
+      }
+      const tRect = enteredHomeNow.coffeeTableRect;
+      if (
+        worldX >= tRect.x - 10 &&
+        worldX <= tRect.x + tRect.w + 10 &&
+        worldY >= tRect.y - 10 &&
+        worldY <= tRect.y + tRect.h + 10
+      ) {
+        if (Math.hypot(ch.x - enteredHomeNow.tableHotspotPos.x, ch.y - enteredHomeNow.tableHotspotPos.y) < 105) {
+          setOpenHomeTableModal(true);
+        } else {
+          ch.mode = 'auto_walk';
+          ch.waypoints = [{ ...enteredHomeNow.tableHotspotPos }];
+          showToast('ok', 'Podchodzisz do stołu w salonie...');
+        }
+        return;
+      }
+      const wRect = enteredHomeNow.wcRect;
+      if (
+        worldX >= wRect.x - 10 &&
+        worldX <= wRect.x + wRect.w + 10 &&
+        worldY >= wRect.y - 10 &&
+        worldY <= wRect.y + wRect.h + 10
+      ) {
+        if (Math.hypot(ch.x - enteredHomeNow.wcHotspotPos.x, ch.y - enteredHomeNow.wcHotspotPos.y) < 105) {
+          setOpenWcToiletModal({ locationLabel: enteredHomeNow.shortName });
+        } else {
+          ch.mode = 'auto_walk';
+          ch.waypoints = [{ ...enteredHomeNow.wcHotspotPos }];
+          showToast('ok', 'Podchodzisz do łazienki / toalety WC...');
+        }
+        return;
+      }
+      const hb = enteredHomeNow.bounds;
+      if (
+        worldX >= hb.x + 12 &&
+        worldX <= hb.x + hb.w - 12 &&
+        worldY >= hb.y + 12 &&
+        worldY <= hb.y + hb.h - 12 &&
+        !isPositionBlocked(worldX, worldY, 10, parkedCarsRef.current, false, accessibleHomeIds)
+      ) {
+        ch.mode = 'auto_walk';
+        ch.waypoints = [{ x: worldX, y: worldY }];
+        return;
+      }
+      // Clicked just outside the doorway while indoors -> walk smoothly out onto the sidewalk
+      if (Math.hypot(worldX - enteredHomeNow.doorX, worldY - enteredHomeNow.doorY) < 140) {
+        handleGoOutside();
+        return;
+      }
+    }
+
+    // Outside near ANY accessible residential building / Dom Rodziców -> clicking inside walks straight through its doorway!
+    const curEnteredBld = activeInteriorBuildingRef.current;
+    if (
+      !isPlayerIndoors &&
+      !curEnteredBld &&
+      ch.mode !== 'in_uber' &&
+      ch.mode !== 'in_bus' &&
+      ch.mode !== 'auto_drive' &&
+      ch.mode !== 'manual_drive'
+    ) {
+      const clickedHome = getHomeLayoutAtPoint(worldX, worldY);
+      if (clickedHome && Math.hypot(ch.x - clickedHome.doorX, ch.y - clickedHome.doorY) < 185) {
+        if (accessibleHomeIds.has(clickedHome.buildingId) && !isPlayerHomeless(saveRef.current)) {
+          ch.mode = 'auto_walk';
+          ch.waypoints = [
+            { x: clickedHome.doorX, y: clickedHome.doorY },
+            { ...clickedHome.doorInsidePos },
+            { ...clickedHome.hallwayPos },
+          ];
+          playLiveSfx('door');
+          return;
+        } else if (!clickedHome.isParentsHome && clickedHome.propertyId) {
+          const matchingBld = CITY_RESIDENTIAL_BUILDINGS.find((rb) => rb.id === clickedHome.buildingId) ?? null;
+          setSelectedResBuildingForModal(matchingBld);
+          setOpenRealEstateInitialSection('properties');
+          setOpenRealEstateModal(true);
+          return;
+        }
+      }
+    }
+
+    // Inside an enterable city building: tap floor to walk, tap clerk/counter to open service, tap WC to use restroom, tap outside to exit
+    if (curEnteredBld) {
+      const clickedBld = getEnterableBuildingAtPoint(worldX, worldY);
+      if (clickedBld && clickedBld.id === curEnteredBld.id) {
+        if (
+          curEnteredBld.hasWc &&
+          curEnteredBld.wcRect &&
+          worldX >= curEnteredBld.wcRect.x - 8 &&
+          worldX <= curEnteredBld.wcRect.x + curEnteredBld.wcRect.w + 8 &&
+          worldY >= curEnteredBld.wcRect.y - 8 &&
+          worldY <= curEnteredBld.wcRect.y + curEnteredBld.wcRect.h + 8
+        ) {
+          const wcStandPos = curEnteredBld.wcPos ?? {
+            x: curEnteredBld.wcRect.x + curEnteredBld.wcRect.w / 2,
+            y: curEnteredBld.wcRect.y + curEnteredBld.wcRect.h + 10,
+          };
+          if (Math.hypot(ch.x - wcStandPos.x, ch.y - wcStandPos.y) < 95) {
+            setOpenWcToiletModal({ locationLabel: curEnteredBld.name });
+          } else {
+            ch.mode = 'auto_walk';
+            ch.waypoints = [{ ...wcStandPos }];
+            showToast('ok', `Idziesz do toalety WC w: ${curEnteredBld.name}...`);
+          }
+          return;
+        }
+        if (Math.hypot(worldX - curEnteredBld.clerkPos.x, worldY - curEnteredBld.clerkPos.y) < 42) {
+          openInteriorBuildingService(curEnteredBld);
+        } else if (!isPositionBlocked(worldX, worldY, 10, parkedCarsRef.current, false, accessibleHomeIds)) {
+          ch.mode = 'auto_walk';
+          ch.waypoints = [{ x: worldX, y: worldY }];
+        }
+        return;
+      }
+      // Clicked outside while inside a building -> walk out through its doorway first
+      if (Math.hypot(worldX - curEnteredBld.doorX, worldY - curEnteredBld.doorY) < 120) {
+        stepOutOfBuilding(curEnteredBld);
+        return;
+      }
+    }
+
+    // Outside near an enterable building: clicking directly inside its room walks smoothly through the doorway!
+    if (
+      ch.mode === 'in_uber' ||
+      ch.mode === 'in_bus' ||
+      ch.mode === 'in_hitchhike' ||
+      ch.mode === 'car_passenger'
+    ) {
+      return;
+    }
+    const clickedEnterable = getEnterableBuildingAtPoint(worldX, worldY);
+    if (
+      clickedEnterable &&
+      !curEnteredBld &&
+      !isPlayerIndoors &&
+      ch.mode !== 'auto_drive' &&
+      ch.mode !== 'manual_drive' &&
+      Math.hypot(ch.x - clickedEnterable.doorX, ch.y - clickedEnterable.doorY) < 165
+    ) {
+      stepIntoBuilding(clickedEnterable);
+      return;
+    }
+
+    // Check if player clicked on a passing or stopped traffic car on the road (to stop & rob it)
+    if (
+      !curEnteredBld &&
+      !isPlayerIndoors &&
+      ch.mode !== 'auto_drive' &&
+      ch.mode !== 'manual_drive'
+    ) {
+      for (const tCar of trafficCarsRef.current) {
+        if (!tCar.abandonedForPlayer && !isCarjackableTrafficCar(tCar)) continue;
+        if (Math.hypot(worldX - tCar.x, worldY - tCar.y) < 48) {
+          ensureTrafficCarVehicleIdentity(tCar);
+          if (tCar.abandonedForPlayer) {
+            if (Math.hypot(ch.x - tCar.x, ch.y - tCar.y) < 135) {
+              handleEnterHijackedCar(tCar);
+            } else {
+              const doorSpot = getDriverDoorSpotForTrafficCar(tCar);
+              ch.mode = 'auto_walk';
+              ch.waypoints = [doorSpot];
+              showToast('ok', `Podchodzisz do przejętego ${tCar.brand} ${tCar.modelName}...`);
+            }
+            return;
+          }
+          if (Math.hypot(ch.x - tCar.x, ch.y - tCar.y) < 260) {
+            tCar.stoppedByPlayerUntilMs = performance.now() + 10500;
+            tCar.braking = true;
+            tCar.speed = Math.min(tCar.speed, 35);
+            const doorSpot = getDriverDoorSpotForTrafficCar(tCar);
+            ch.mode = 'auto_walk';
+            ch.waypoints = [doorSpot];
+            playLiveSfx('horn');
+            showToast(
+              'ok',
+              `✋ Zatrzymałeś ${tCar.brand} ${tCar.modelName} [${tCar.plateNumber}] — podchodzisz do drzwi kierowcy.`
+            );
+            return;
+          }
+        }
+      }
+    }
+
+    // Check if user clicked on any MZK Bus Stop shelter
+    for (const bStop of CITY_BUS_STOPS) {
+      if (Math.hypot(worldX - bStop.shelterPos.x, worldY - bStop.shelterPos.y) < 58) {
+        if (Math.hypot(ch.x - bStop.walkPoint.x, ch.y - bStop.walkPoint.y) < 130) {
+          setOpenBusStopModal(bStop);
+        } else {
+          setSelectedTarget({
+            id: 'custom',
+            label: `🚌 Przystanek: ${bStop.name}`,
+            walkPoint: bStop.walkPoint,
+            curbPoint: bStop.walkPoint,
+            carParkSpot: { x: bStop.roadStopPoint.x, y: bStop.roadStopPoint.y, angle: 0 },
+          });
+          setNavOpen(true);
+        }
+        return;
+      }
+    }
+
+    const dist = Math.hypot(worldX - ch.x, worldY - ch.y);
+    if (dist < 140) return; // short clicks ignored so accidental taps don't spam modal
+
+    // Check if user clicked on a named location / dealership
+    for (const loc of getResolvedLiveLocations(saveRef.current)) {
+      const r = loc.buildingRect;
+      if (worldX >= r.x - 16 && worldX <= r.x + r.w + 16 && worldY >= r.y - 30 && worldY <= r.y + r.h + 24) {
+        setSelectedTarget({
+          id: loc.id,
+          label: loc.name,
+          walkPoint: loc.walkPoint,
+          curbPoint: loc.curbPoint,
+          carParkSpot: loc.carParkSpot,
+        });
+        setNavOpen(true);
+        return;
+      }
+    }
+
+    // Check if user clicked on any distributed residential block / apartment / house / villa
+    for (const resB of CITY_RESIDENTIAL_BUILDINGS) {
+      const r = resB.rect;
+      if (worldX >= r.x - 12 && worldX <= r.x + r.w + 12 && worldY >= r.y - 16 && worldY <= r.y + r.h + 16) {
+        setSelectedTarget({
+          id: 'custom',
+          label: `${resB.shortName} (${resB.district})`,
+          walkPoint: resB.walkPoint,
+          curbPoint: resB.curbPoint,
+          carParkSpot: resB.carParkSpot,
+        });
+        setNavOpen(true);
+        return;
+      }
+    }
+
+    // Check if user clicked on any of the 10 purchasable commercial mBiznes plots
+    for (const plot of BUSINESS_PLOTS_CATALOG) {
+      const r = plot.rect;
+      if (worldX >= r.x - 16 && worldX <= r.x + r.w + 16 && worldY >= r.y - 20 && worldY <= r.y + r.h + 20) {
+        setSelectedTarget({
+          id: 'custom',
+          label: `🏢 ${plot.name} (${plot.district})`,
+          walkPoint: plot.walkPoint,
+          curbPoint: plot.curbPoint,
+          carParkSpot: plot.carParkSpot,
+        });
+        setNavOpen(true);
+        return;
+      }
+    }
+
+    // Snap any custom map click cleanly to the exact nearest road corridor across the entire world
+    const snapped = snapPointToNearestRoad(worldX, worldY);
+    setSelectedTarget({
+      id: 'custom',
+      label: snapped.label,
+      walkPoint: snapped.walkPoint,
+      curbPoint: snapped.curbPoint,
+      carParkSpot: snapped.carParkSpot,
+    });
+    setNavOpen(true);
+  };
+
+  const lastManualSteerMsRef = useRef<number>(0);
+  const exitActiveVehicleRef = useRef<() => void>(() => {});
+  exitActiveVehicleRef.current = () => {
+    const modeNow = charRef.current.mode;
+    if (modeNow === 'manual_drive' || modeNow === 'auto_drive') {
+      handleExitOwnCar();
+    } else if (modeNow === 'car_passenger') {
+      handleExitPassengerVehicle();
+    } else if (modeNow === 'in_hitchhike') {
+      handleExitHitchhikeEarly();
+    } else if (modeNow === 'in_bus') {
+      handleRequestBusExit();
+    }
+  };
+
+  // Keyboard arrow & WASD listeners (supports both physical e.code and e.key)
+  useEffect(() => {
+    const mapKey = (e: KeyboardEvent): DirKey | null => {
+      if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') return 'up';
+      if (e.code === 'ArrowDown' || e.code === 'KeyS' || e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') return 'down';
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') return 'left';
+      if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') return 'right';
+      return null;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (modeRef.current !== 'fullscreen' || anyModalOpenRef.current) return;
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || targetEl?.isContentEditable) return;
+
+      if (e.code === 'KeyI' || e.key === 'i' || e.key === 'I' || e.code === 'KeyB' || e.key === 'b' || e.key === 'B') {
+        e.preventDefault();
+        setOpenInventoryModal((prev) => !prev);
+        return;
+      }
+
+      if ((e.code === 'Space' || e.key === ' ') && (charRef.current.mode === 'manual_drive' || charRef.current.mode === 'auto_drive')) {
+        e.preventDefault();
+        handbrakeRef.current = true;
+        return;
+      }
+      if (
+        (e.code === 'KeyE' || e.key === 'e' || e.key === 'E') &&
+        (charRef.current.mode === 'manual_drive' ||
+          charRef.current.mode === 'auto_drive' ||
+          charRef.current.mode === 'car_passenger' ||
+          charRef.current.mode === 'in_hitchhike' ||
+          charRef.current.mode === 'in_bus')
+      ) {
+        e.preventDefault();
+        exitActiveVehicleRef.current();
+        return;
+      }
+      if ((e.code === 'KeyL' || e.key === 'l' || e.key === 'L') && (charRef.current.mode === 'manual_drive' || charRef.current.mode === 'auto_drive')) {
+        e.preventDefault();
+        const hasAuto = activeOwnedCarRef.current
+          ? getCarAdasCapabilities(activeOwnedCarRef.current).hasAutoLights
+          : false;
+        const order: Array<'off' | 'drl' | 'low'> = hasAuto ? ['drl', 'low'] : ['off', 'drl', 'low'];
+        const curIdx = order.indexOf(headlightsModeRef.current);
+        const nextMode = order[(curIdx === -1 ? 0 : curIdx + 1) % order.length];
+        headlightsModeRef.current = nextMode;
+        setHeadlightsMode(nextMode);
+        showToast(
+          'ok',
+          nextMode === 'low'
+            ? '💡 Światła mijania włączone.'
+            : nextMode === 'drl'
+              ? '🔆 Światła dzienne (DRL) włączone.'
+              : '🌑 Światła wyłączone!'
+        );
+        return;
+      }
+
+      const dir = mapKey(e);
+      if (dir) {
+        e.preventDefault();
+        keysRef.current[dir] = true;
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space' || e.key === ' ') {
+        handbrakeRef.current = false;
+      }
+      const dir = mapKey(e);
+      if (dir) keysRef.current[dir] = false;
+    };
+
+    const onBlur = () => {
+      keysRef.current = { up: false, down: false, left: false, right: false };
+      handbrakeRef.current = false;
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  // Sync in-scenery Car Radio Web Audio Engine (stops cleanly on exit or unmount)
+  const isDrivingModeAudio = charModeHud === 'manual_drive' || charModeHud === 'auto_drive';
+  useEffect(() => {
+    if (isDrivingModeAudio && mode === 'fullscreen' && radioStation !== 'off' && !radioMuted) {
+      carRadioAudio.setState({
+        station: radioStation,
+        trackIdx: 0,
+        volumePct: 55,
+        playing: true,
+      });
+    } else {
+      carRadioAudio.stopAll();
+    }
+    return () => {
+      carRadioAudio.stopAll();
+    };
+  }, [isDrivingModeAudio, mode, radioStation, radioMuted]);
+
+  // Main 60 FPS Canvas Simulation & Render Loop
+  useEffect(() => {
+    let rafId = 0;
+    let lastTs = performance.now();
+    let hudSyncAccum = 0;
+
+    // Seed 3 initial traffic cars along the 2400px avenue
+    const seeded: LiveTrafficCar[] = [];
+    for (const [lane, startX] of [
+      [1, 220],
+      [0, 1180],
+      [1, 1750],
+    ] as const) {
+      const c = spawnTrafficCar(lane, seeded);
+      if (c) {
+        c.x = startX;
+        seeded.push(c);
+      }
+    }
+    trafficCarsRef.current = seeded;
+
+    const updateSimulation = (
+      dt: number,
+      manualDt: number,
+      nowMs: number,
+      simNowSec: number,
+      hudSyncDt: number
+    ) => {
+      const ch = charRef.current;
+      const sNow = saveRef.current;
+      const inPrisonNow = isPlayerInPrison(sNow);
+      const legalNow = getLegalState(sNow);
+      const isPrisonWorldNow = inPrisonNow && Boolean(legalNow.prisonSentence);
+      const pausedForModal = anyModalOpenRef.current;
+
+      // ======================================================================
+      // MORD PRACTICAL MANEUVERING YARD (ŁUK & PLAC WORD) REAL-PHYSICS DRIVING SESSION
+      // ======================================================================
+      const lukSess = mordLukSessionRef.current;
+      if (lukSess) {
+        if (lukSess.stage === 'stage_passed') {
+          lukSess.speed = 0;
+          lukSess.braking = true;
+          if (nowMs - lukSess.stagePassedAtMs >= 2600) {
+            finishMordLukPracticalDrive(
+              true,
+              'Zadanie wykonane prawidłowo. Bezbłędna jazda po łuku (przód i tył) z obserwacją lusterek i otoczenia na placu manewrowym WORD.'
+            );
+          }
+          return;
+        }
+
+        if (lukSess.stage === 'luk_passed_ready') {
+          // Vehicle is stopped in Koperta A displaying „Zadanie wykonane prawidłowo. Zapraszam do dalszej części egzaminu”
+          lukSess.speed = 0;
+          lukSess.braking = true;
+          return;
+        }
+
+        if (!pausedForModal) {
+          const kLuk = keysRef.current;
+          const throttleIn = (kLuk.up ? 1 : 0) - (kLuk.down ? 1 : 0);
+          const steerIn = (kLuk.right ? 1 : 0) - (kLuk.left ? 1 : 0);
+
+          const maxFwd = 112; // ~28 km/h realistic yard pace
+          const maxRev = -76; // ~19 km/h reverse pace
+          const accelRate = 118;
+          const brakeDrag = 225;
+          const coastDrag = 92;
+
+          if (throttleIn > 0) {
+            if (lukSess.speed < 0) {
+              lukSess.speed = Math.min(0, lukSess.speed + brakeDrag * dt);
+              lukSess.braking = true;
+            } else {
+              lukSess.speed = Math.min(maxFwd, lukSess.speed + accelRate * dt);
+              lukSess.braking = false;
+            }
+          } else if (throttleIn < 0) {
+            if (lukSess.speed > 0) {
+              lukSess.speed = Math.max(0, lukSess.speed - brakeDrag * dt);
+              lukSess.braking = true;
+            } else {
+              lukSess.speed = Math.max(maxRev, lukSess.speed - accelRate * 0.82 * dt);
+              lukSess.braking = false;
+            }
+          } else {
+            lukSess.braking = false;
+            if (Math.abs(lukSess.speed) < 3) {
+              lukSess.speed = 0;
+            } else {
+              lukSess.speed -= Math.sign(lukSess.speed) * coastDrag * dt;
+            }
+          }
+
+          lukSess.reversing = lukSess.speed < -2;
+          if (Math.abs(lukSess.speed) > 2.5 && steerIn !== 0) {
+            // Realistic steering (reverses angular direction while backing up)
+            const speedFactor = Math.min(1, Math.abs(lukSess.speed) / 42);
+            const dirSign = lukSess.speed >= 0 ? 1 : -1;
+            lukSess.angle += steerIn * dirSign * 2.02 * speedFactor * dt;
+          }
+
+          const nextX = clamp(
+            lukSess.x + Math.cos(lukSess.angle) * lukSess.speed * dt,
+            MORD_YARD_RECT.x + 28,
+            MORD_YARD_RECT.x + MORD_YARD_RECT.w - 28
+          );
+          const nextY = clamp(
+            lukSess.y + Math.sin(lukSess.angle) * lukSess.speed * dt,
+            MORD_YARD_RECT.y + 28,
+            MORD_YARD_RECT.y + MORD_YARD_RECT.h - 28
+          );
+          lukSess.x = nextX;
+          lukSess.y = nextY;
+          ch.x = nextX;
+          ch.y = nextY;
+          ch.angle = lukSess.angle;
+          ch.isMoving = false;
+
+          if (lukSess.errorCooldownSec > 0) {
+            lukSess.errorCooldownSec = Math.max(0, lukSess.errorCooldownSec - dt);
+          }
+
+          const evalRes = evaluateMordLukCarPosition(lukSess.x, lukSess.y, lukSess.angle);
+          lukSess.touchedLine = evalRes.touchedLine;
+          lukSess.hitConeId = evalRes.hitConeId;
+
+          // Helper to trigger a repeatable error (grants Attempt 2 on Attempt 1, or fails on Attempt 2)
+          const triggerRepeatableYardMistake = (
+            bannerTextAttempt2: string,
+            warningLineAttempt2: string,
+            failReasonAttempt2: string
+          ): boolean => {
+            playLiveSfx('alarm');
+            if (lukSess.attempt === 1) {
+              lukSess.attempt = 2;
+              const spReset = MORD_LUK_GEOMETRY.startSpawn;
+              lukSess.x = spReset.x;
+              lukSess.y = spReset.y;
+              lukSess.angle = spReset.angle;
+              lukSess.speed = 0;
+              lukSess.stage = 'drive_forward';
+              lukSess.stoppedInEndSec = 0;
+              lukSess.stoppedInStartSec = 0;
+              lukSess.stoppedInExtraBoxSec = 0;
+              lukSess.errorCooldownSec = 1.5;
+              lukSess.examinerLine = warningLineAttempt2;
+              lukSess.stageBanner = bannerTextAttempt2;
+              lukSess.stageBannerUntilMs = nowMs + 4800;
+              showToast('err', `⚠️ ${lukSess.examiner.fullName}: ${warningLineAttempt2}`);
+              return false;
+            } else {
+              finishMordLukPracticalDrive(false, failReasonAttempt2);
+              return true;
+            }
+          };
+
+          // 1. CRITICAL NON-REPEATABLE ERROR: Knocking over a cone or stop-limit pole -> Immediate Fail (even on Attempt 1!)
+          if (evalRes.hitConeId) {
+            finishMordLukPracticalDrive(
+              false,
+              'Potrącenie pachołka lub tyczki na placu manewrowym WORD (błąd skutkujący natychmiastowym przerwaniem egzaminu bez prawa do drugiej próby).'
+            );
+            return;
+          }
+
+          // While on the curved lane (drive_forward or reverse_curve), check lane boundaries and mirror observation
+          if (lukSess.stage === 'drive_forward' || lukSess.stage === 'reverse_curve') {
+            // 2. CRITICAL NON-REPEATABLE ERROR: Driving completely outside the curved lane corridor -> Immediate Fail (even on Attempt 1!)
+            if (evalRes.leftLaneCompletely) {
+              finishMordLukPracticalDrive(
+                false,
+                'Całkowity wyjazd pojazdem poza wyznaczony pas ruchu na łuku (błąd krytyczny — przerwanie egzaminu bez drugiej próby).'
+              );
+              return;
+            }
+
+            // 3. REPEATABLE ERROR: Touching / driving onto the white lane boundary line
+            if (evalRes.touchedLine && lukSess.errorCooldownSec <= 0) {
+              const ended = triggerRepeatableYardMistake(
+                'DRUGA PRÓBA (2/2) — Najechanie na linię pasa ruchu! Ustawiono pojazd na starcie — wykonaj cały łuk od początku.',
+                lukSess.examiner.mistakeWarningLine,
+                'Powtórzone najechanie na linię wyznaczającą pas ruchu podczas drugiej próby na łuku.'
+              );
+              if (ended) return;
+            }
+          }
+
+          // Stage progression: Koperta A -> Forward to Koperta B -> Reverse smoothly to Koperta A
+          if (lukSess.stage === 'drive_forward') {
+            if (evalRes.inEndBox && Math.abs(lukSess.speed) < 10) {
+              lukSess.stoppedInEndSec += dt;
+              if (lukSess.stoppedInEndSec >= 0.25) {
+                playLiveSfx('success');
+                lukSess.stage = 'reverse_curve';
+                lukSess.stoppedInEndSec = 0;
+                lukSess.examinerLine =
+                  'Pojazd zatrzymany w Kopercie B. Teraz cofaj płynnie po łuku (↓ / S) pasem ruchu i zatrzymaj pojazd w wyznaczonym polu Koperty A — bez najeżdżania na linie i pachołki.';
+                lukSess.stageBanner =
+                  'KOPERTA B ZALICZONA · COFAJ PO ŁUKU DO KOPERTY A';
+                lukSess.stageBannerUntilMs = nowMs + 4500;
+              }
+            } else {
+              lukSess.stoppedInEndSec = 0;
+            }
+          } else if (lukSess.stage === 'reverse_curve') {
+            if (evalRes.inStartBox && Math.abs(lukSess.speed) < 10) {
+              lukSess.stoppedInStartSec += dt;
+              if (lukSess.stoppedInStartSec >= 0.25) {
+                playLiveSfx('success');
+                lukSess.stage = 'luk_passed_ready';
+                lukSess.speed = 0;
+                lukSess.braking = true;
+                lukSess.stagePassedAtMs = nowMs;
+                const exactPassMsg =
+                  'Zadanie wykonane prawidłowo. Zapraszam do dalszej części egzaminu';
+                lukSess.stageBanner = exactPassMsg;
+                lukSess.stageBannerUntilMs = nowMs + 60000;
+                lukSess.examinerLine = exactPassMsg;
+                showToast('ok', `✅ ${lukSess.examiner.fullName}: „${exactPassMsg}”`);
+                setMordLukHud({
+                  stage: 'luk_passed_ready',
+                  attempt: lukSess.attempt,
+                  speedKmh: 0,
+                  examinerName: lukSess.examiner.fullName,
+                  examinerLine: exactPassMsg,
+                  stageBanner: exactPassMsg,
+                  touchedLine: false,
+                  category: lukSess.booking.category,
+                  extraYardTask: lukSess.extraYardTask,
+                });
+                return;
+              }
+            } else {
+              lukSess.stoppedInStartSec = 0;
+            }
+          } else if (lukSess.stage === 'yard_extra_task') {
+            // Second drawn maneuvering-yard task for Category C or C+E (exclusively on the maneuvering yard!)
+            const tId = lukSess.extraYardTask;
+            const inTarget =
+              tId === 'yard_park_skew'
+                ? evalRes.inSkewParkBox
+                : tId === 'yard_hill_start'
+                ? evalRes.inHillStartBox
+                : evalRes.inRampDockBox;
+
+            if (inTarget && Math.abs(lukSess.speed) < 10) {
+              lukSess.stoppedInExtraBoxSec += dt;
+              if (lukSess.stoppedInExtraBoxSec >= 0.3) {
+                playLiveSfx('success');
+                lukSess.stage = 'stage_passed';
+                lukSess.speed = 0;
+                lukSess.braking = true;
+                lukSess.stagePassedAtMs = nowMs;
+                const exactPassMsg =
+                  'Zadanie wykonane prawidłowo. Zapraszam do dalszej części egzaminu';
+                lukSess.stageBanner = exactPassMsg;
+                lukSess.stageBannerUntilMs = nowMs + 4000;
+                lukSess.examinerLine = exactPassMsg;
+                setMordLukHud({
+                  stage: 'stage_passed',
+                  attempt: lukSess.attempt,
+                  speedKmh: 0,
+                  examinerName: lukSess.examiner.fullName,
+                  examinerLine: exactPassMsg,
+                  stageBanner: exactPassMsg,
+                  touchedLine: false,
+                  category: lukSess.booking.category,
+                  extraYardTask: lukSess.extraYardTask,
+                });
+                return;
+              }
+            } else {
+              lukSess.stoppedInExtraBoxSec = 0;
+            }
+          }
+
+          if (nowMs - lukSess.lastHudSyncMs > 90) {
+            lukSess.lastHudSyncMs = nowMs;
+            setMordLukHud({
+              stage: lukSess.stage === 'done' ? 'stage_passed' : lukSess.stage,
+              attempt: lukSess.attempt,
+              speedKmh: Math.round(Math.abs(lukSess.speed) * DRIVE_PX_TO_KMH),
+              examinerName: lukSess.examiner.fullName,
+              examinerLine: lukSess.examinerLine,
+              stageBanner:
+                lukSess.stageBanner && nowMs < lukSess.stageBannerUntilMs
+                  ? lukSess.stageBanner
+                  : null,
+              touchedLine: lukSess.touchedLine,
+              category: lukSess.booking.category,
+              extraYardTask: lukSess.extraYardTask,
+            });
+          }
+        }
+        return;
+      }
+
+      // Dynamic realistic cannabis intensity smoothing (gradual onset, variable peak, smooth comedown)
+      {
+        const dynCannabis = computeCannabisDynamicIntensity(sNow.substances);
+        const isSmokingCannabisNow =
+          smokingRef.current.activeUntilMs > nowMs && smokingRef.current.isCannabis;
+        const targetCi = isSmokingCannabisNow
+          ? Math.max(dynCannabis.intensity, 0.28)
+          : dynCannabis.intensity;
+        const curCi = cannabisSmoothIntensityRef.current;
+        const rampRate = targetCi > curCi ? 0.24 : 0.36;
+        const nextCi = curCi + (targetCi - curCi) * Math.min(1, dt * rampRate);
+        cannabisSmoothIntensityRef.current = nextCi < 0.004 && targetCi === 0 ? 0 : nextCi;
+
+        // Periodic organic character yawn & soft chuckle while high
+        const nowSecSim = simNowSec;
+        const expr = cannabisExprRef.current;
+        if (nextCi > 0.2) {
+          if (expr.type !== 'relaxed') {
+            if (nowSecSim - expr.startedAtSec >= expr.durationSec) {
+              expr.type = 'relaxed';
+              expr.nextTriggerSec = nowSecSim + 10 + Math.random() * 9;
+            }
+          } else if (nowSecSim >= expr.nextTriggerSec) {
+            const restNow = typeof sNow.restLevel === 'number' ? sNow.restLevel : 85;
+            const yawnChance = restNow < 60 ? 0.68 : 0.54;
+            const nextType: 'yawn' | 'chuckle' = Math.random() < yawnChance ? 'yawn' : 'chuckle';
+            expr.type = nextType;
+            expr.startedAtSec = nowSecSim;
+            expr.durationSec = nextType === 'yawn' ? 3.2 : 2.5;
+          }
+        } else {
+          expr.type = 'relaxed';
+          expr.nextTriggerSec = nowSecSim + 7;
+        }
+      }
+
+      // Single-parameter smooth amphetamine intensity controller [-1..1]
+      // (>0 stimulation, <0 comedown "zjazd", 0 sober — smooth gradual onset & fade)
+      {
+        const dynAmph = computeAmphetamineDynamicIntensity(sNow.substances);
+        const curA = amphetamineSmoothIntensityRef.current;
+        const targetA = dynAmph.intensity;
+        const rampRate = targetA > curA && targetA > 0 ? 0.34 : 0.28;
+        const nextA = curA + (targetA - curA) * Math.min(1, dt * rampRate);
+        amphetamineSmoothIntensityRef.current =
+          Math.abs(nextA) < 0.004 && targetA === 0 ? 0 : nextA;
+      }
+
+      if (!inPrisonNow && sNow.activeDrive?.isDriving && !sNow.activeDrive.isChopShopEscape) {
+        onUpdateSaveRef.current({ ...sNow, activeDrive: null });
+      }
+
+      // Enforce prison lock / transition between City and Zakład Karny 2D world
+      if (isPrisonWorldNow) {
+        const prisonAssignmentNow = getPrisonCellAssignment(getPrisonState(sNow));
+        const assignedCellNumNow = prisonAssignmentNow.cell.cellNumber;
+        if (!wasInPrisonWorldRef.current || lastAssignedPrisonCellRef.current !== assignedCellNumNow) {
+          wasInPrisonWorldRef.current = true;
+          lastAssignedPrisonCellRef.current = assignedCellNumNow;
+          ch.x = prisonAssignmentNow.cell.playerSpawnPos.x;
+          ch.y = prisonAssignmentNow.cell.playerSpawnPos.y;
+          ch.angle = Math.PI / 2;
+          ch.mode = 'free_roam';
+          ch.waypoints = [];
+          ch.isMoving = false;
+          activeDriveRef.current = null;
+          uberRef.current.active = false;
+          activeDestMarkerRef.current = null;
+        }
+      } else {
+        const releaseHomeLayout = getActiveHomeWorldLayout(sNow);
+        if (wasInPrisonWorldRef.current) {
+          wasInPrisonWorldRef.current = false;
+          ch.x = releaseHomeLayout.couchSeatPos.x;
+          ch.y = releaseHomeLayout.couchSeatPos.y;
+          ch.angle = Math.PI / 2;
+          ch.mode = 'seated';
+          ch.waypoints = [];
+          ch.isMoving = false;
+          selectedInmateIdRef.current = null;
+        }
+        if (inPrisonNow) {
+          // Pretrial detention (Areszt Śledczy) keeps house couch lock
+          if (!isPointInsideHomeLayout(ch.x, ch.y, releaseHomeLayout) || ch.mode !== 'seated') {
+            ch.x = releaseHomeLayout.couchSeatPos.x;
+            ch.y = releaseHomeLayout.couchSeatPos.y;
+            ch.angle = Math.PI / 2;
+            ch.mode = 'seated';
+            ch.waypoints = [];
+            ch.isMoving = false;
+            activeDriveRef.current = null;
+            uberRef.current.active = false;
+          }
+        }
+      }
+
+      const k = keysRef.current;
+      let moveX = pausedForModal ? 0 : (k.right ? 1 : 0) - (k.left ? 1 : 0);
+      let moveY = pausedForModal ? 0 : (k.down ? 1 : 0) - (k.up ? 1 : 0);
+
+      const accessibleHomeIdsTick = getAccessibleHomeBuildingIds(sNow);
+      const activeHomeLayoutTick = getActiveHomeWorldLayout(sNow);
+      const insideHomeForBikeCheck = getHomeLayoutAtPoint(ch.x, ch.y);
+      const isRidingBikeOutdoors =
+        !isPrisonWorldNow &&
+        !inPrisonNow &&
+        Boolean(sNow.isRidingBikeInLive) &&
+        (sNow.ownedBikes || []).length > 0 &&
+        !insideHomeForBikeCheck;
+      const subWalk = getSubstancesState(sNow);
+      const moodWalkInfo = getHappinessStageInfo(sNow.happiness, subWalk);
+      const baseSubstanceWalkMult =
+        subWalk.powderPhaseMinutesLeft > 0
+          ? subWalk.powderOverdoseActive
+            ? 1.55
+            : 1.48
+          : subWalk.cannabisPhaseMinutesLeft > 0
+            ? 0.78
+            : 1;
+      const walkSpeedMult = baseSubstanceWalkMult * moodWalkInfo.walkSpeedMultiplier;
+      const WALK_SPEED = isRidingBikeOutdoors ? 395 : Math.round(152 * walkSpeedMult);
+      const UBER_SPEED = 310;
+      const PLAYER_RADIUS = 12;
+
+      // ========================
+      // A0. CIRCULATING CITY BUSES (MZK LINIA 105) & PASSENGER RIDE / RARE KANAR
+      // ========================
+      if (!isPrisonWorldNow && !kanarModalOpenRef.current) {
+        const ride = busRideRef.current;
+        for (const bus of cityBusesRef.current) {
+          const stepRes = advanceCityBus(bus, dt);
+
+          if (ride && ride.busId === bus.id && ch.mode === 'in_bus') {
+            ch.x = bus.x;
+            ch.y = bus.y;
+            ch.angle = bus.angle;
+            ch.isMoving = !bus.doorsOpen;
+
+            // Check if player wants to exit at the stop we just arrived at
+            if (stepRes.arrivedStopId) {
+              const arrivedSpec = getBusStopById(stepRes.arrivedStopId);
+              if (
+                arrivedSpec &&
+                (ride.requestNextStopExit ||
+                  (ride.targetStopId && ride.targetStopId === stepRes.arrivedStopId))
+              ) {
+                exitBusAtStop(
+                  arrivedSpec,
+                  ride.targetStopId === stepRes.arrivedStopId
+                    ? `🚌 Dotarłeś autobusem Linii 105 na docelowy przystanek: ${arrivedSpec.name}!`
+                    : `🚌 Wysiadłeś z autobusu Linii 105 na przystanku: ${arrivedSpec.name}.`
+                );
+              }
+            } else if (!ride.kanarCheckedThisRide && ride.kanarCheckAtSec > 0 && !bus.doorsOpen) {
+              ride.rideElapsedSec += dt;
+              if (ride.rideElapsedSec >= ride.kanarCheckAtSec) {
+                ride.kanarCheckedThisRide = true;
+                if (ride.hasValidTicket) {
+                  playLiveSfx('success');
+                  showToast(
+                    'ok',
+                    '🎫 Kontrola biletów (Kanar): Twój bilet jest ważny! Kontroler życzy miłej podróży.'
+                  );
+                } else {
+                  playLiveSfx('alarm');
+                  setKanarInspectionModal({ stopName: bus.nextStopName });
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // ========================
+      // A. UBER STATE MACHINE
+      // ========================
+      const ub = uberRef.current;
+      if (ub.active) {
+        const nextWp = ub.waypoints[0];
+        if (ub.phase === 'pickup') {
+          if (nextWp) {
+            const dx = nextWp.x - ub.x;
+            const dy = nextWp.y - ub.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist <= 8) {
+              ub.x = nextWp.x;
+              ub.y = nextWp.y;
+              ub.waypoints.shift();
+            } else {
+              const step = Math.min(dist, UBER_SPEED * dt);
+              ub.x += (dx / dist) * step;
+              ub.y += (dy / dist) * step;
+              ub.angle = Math.atan2(dy, dx);
+            }
+          } else if (ch.waypoints.length === 0) {
+            // Arrived at pickup curb & player is ready -> board!
+            ub.phase = 'boarding';
+            ub.timerSec = 0.55;
+            ch.mode = 'in_uber';
+            ch.x = ub.x;
+            ch.y = ub.y;
+            playLiveSfx('door');
+          }
+        } else if (ub.phase === 'boarding') {
+          ub.timerSec -= dt;
+          ch.x = ub.x;
+          ch.y = ub.y;
+          if (ub.timerSec <= 0) {
+            ub.phase = 'driving';
+            ub.waypoints = buildRoadDrivePath({ x: ub.x, y: ub.y }, ub.dropoffCurb);
+            playLiveSfx('engine');
+          }
+        } else if (ub.phase === 'driving') {
+          if (nextWp) {
+            const dx = nextWp.x - ub.x;
+            const dy = nextWp.y - ub.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist <= 8) {
+              ub.x = nextWp.x;
+              ub.y = nextWp.y;
+              ub.waypoints.shift();
+            } else {
+              const step = Math.min(dist, UBER_SPEED * dt);
+              ub.x += (dx / dist) * step;
+              ub.y += (dy / dist) * step;
+              ub.angle = Math.atan2(dy, dx);
+            }
+            ch.x = ub.x;
+            ch.y = ub.y;
+          } else {
+            // Dropoff!
+            ub.phase = 'dropoff';
+            ub.timerSec = 0.45;
+            ch.x = ub.finalWalkPos.x;
+            ch.y = ub.finalWalkPos.y;
+            ch.mode = 'free_roam';
+            activeDestMarkerRef.current = null;
+            playLiveSfx('door');
+            showToast('ok', `Uber dowiózł Cię na miejsce: ${ub.destLabel}.`);
+          }
+        } else if (ub.phase === 'dropoff') {
+          ub.timerSec -= dt;
+          if (ub.timerSec <= 0) {
+            ub.phase = 'leaving';
+            const leaveEast = ub.y > (STREET_Y_TOP + STREET_Y_BOTTOM) / 2;
+            ub.waypoints = [
+              { x: ub.x, y: leaveEast ? LANE_1_Y : LANE_0_Y },
+              { x: leaveEast ? WORLD_W + 140 : -140, y: leaveEast ? LANE_1_Y : LANE_0_Y },
+            ];
+          }
+        } else if (ub.phase === 'leaving') {
+          if (nextWp) {
+            const dx = nextWp.x - ub.x;
+            const dy = nextWp.y - ub.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist <= 10) {
+              ub.waypoints.shift();
+            } else {
+              const step = Math.min(dist, UBER_SPEED * dt);
+              ub.x += (dx / dist) * step;
+              ub.y += (dy / dist) * step;
+              ub.angle = Math.atan2(dy, dx);
+            }
+          } else {
+            ub.active = false;
+          }
+        }
+      }
+
+      // ========================
+      // A2. HITCHHIKE (AUTOSTOP) RIDE STATE MACHINE
+      // ========================
+      const hhRide = hitchhikeRideRef.current;
+      if (hhRide && hhRide.active && ch.mode === 'in_hitchhike') {
+        const hhCar = trafficCarsRef.current.find((c) => c.id === hhRide.carId);
+        if (!hhCar) {
+          hitchhikeRideRef.current = null;
+          setHitchhikeRideHud(null);
+          ch.mode = 'free_roam';
+          setCharModeHud('free_roam');
+          activeDestMarkerRef.current = null;
+        } else {
+          const hhSpeed = hhRide.vehicleKind === 'semi_truck' ? 215 : 255;
+          const nextHhWp = hhRide.waypoints[0];
+          if (nextHhWp) {
+            const dx = nextHhWp.x - hhCar.x;
+            const dy = nextHhWp.y - hhCar.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist <= 9) {
+              hhCar.x = nextHhWp.x;
+              hhCar.y = nextHhWp.y;
+              hhRide.waypoints.shift();
+            } else {
+              const step = Math.min(dist, hhSpeed * dt);
+              hhCar.x += (dx / dist) * step;
+              hhCar.y += (dy / dist) * step;
+              hhCar.customAngle = Math.atan2(dy, dx);
+            }
+            hhCar.speed = hhSpeed;
+            hhCar.braking = false;
+            ch.x = hhCar.x;
+            ch.y = hhCar.y;
+          } else {
+            // Arrived at hitchhike destination!
+            hhCar.customAngle = undefined;
+            hhCar.hitchhikeStopped = false;
+            hhCar.stoppedByPlayerUntilMs = 0;
+            hhCar.speed = 65;
+            ch.x = hhRide.finalWalkPos.x;
+            ch.y = hhRide.finalWalkPos.y;
+            ch.mode = 'free_roam';
+            activeDestMarkerRef.current = null;
+            hitchhikeRideRef.current = null;
+            setHitchhikeRideHud(null);
+            setCharModeHud('free_roam');
+            playLiveSfx('door');
+            showToast(
+              'ok',
+              `👍 ${hhRide.driverName} wysadził Cię na miejscu: ${hhRide.destLabel}. Dzięki za wspólną jazdę!`
+            );
+          }
+        }
+      }
+
+      // ========================
+      // B. OWN VEHICLE DRIVING IN CITY SCENERY (CAR STEERING PHYSICS + GPS AUTOPILOT)
+      // ========================
+      const drv = activeDriveRef.current;
+      if (drv && (ch.mode === 'auto_drive' || ch.mode === 'manual_drive')) {
+        const gasPressed = !pausedForModal && k.up;
+        const brakeRevPressed = !pausedForModal && k.down;
+        const steerLeft = !pausedForModal && k.left;
+        const steerRight = !pausedForModal && k.right;
+        const handbrake = !pausedForModal && handbrakeRef.current;
+        const anyManualInput = gasPressed || brakeRevPressed || steerLeft || steerRight || handbrake;
+
+        const activeCarNow = activeOwnedCarRef.current;
+        const carAdas = activeCarNow ? getCarAdasCapabilities(activeCarNow) : null;
+        const carHp = activeCarNow?.config.hp ?? 180;
+        const activeStyleSpec = DRIVE_STYLE_SPECS[drivingStyleRef.current];
+        const fuelPowerMult =
+          activeCarNow?.fuelQuality === 'premium' ? FUEL_QUALITY_SPECS.premium.powerBoostMult : 1;
+        const baseTopForwardPx = clamp(440 + (carHp - 100) * 1.15, 420, 960) * fuelPowerMult; // up to ~240 km/h uncapped (+8% on VERVA 98)
+        const customLimNow = customSpeedLimitRef.current;
+        const limitMaxPx = customLimNow !== null ? clamp(customLimNow, 20, 260) / DRIVE_PX_TO_KMH : baseTopForwardPx;
+        const onPavedRoad = isPointOnPavedSurface(drv.x, drv.y);
+        const onDirtTrack = !onPavedRoad && isPointOnDirtTrack(drv.x, drv.y);
+        const surfaceTopCapPx = onPavedRoad
+          ? baseTopForwardPx
+          : onDirtTrack
+            ? Math.min(baseTopForwardPx, Math.max(210, baseTopForwardPx * 0.68))
+            : Math.min(baseTopForwardPx, 185); // smooth off-road grass/field cap (~46 km/h) so asphalt roads stay distinctly faster & consistent
+        const surfaceDragMult = onPavedRoad ? 1 : onDirtTrack ? 1.35 : 2.15;
+        const maxForwardPx = Math.min(surfaceTopCapPx, limitMaxPx);
+        const maxReversePx = -135; // ~34 km/h reverse
+        const driveWeatherNow = resolveLiveWeatherState({
+          isoDate: sNow.currentDate,
+          timeMinutes: sNow.currentTimeMinutes,
+          seasonOverride: seasonOverrideRef.current,
+          weatherOverride: weatherOverrideRef.current,
+        });
+        const accelRate =
+          clamp(240 + (carHp - 120) * 0.32, 230, 380) *
+          activeStyleSpec.accelMult *
+          fuelPowerMult *
+          (onPavedRoad ? 1 : onDirtTrack ? 0.84 : 0.65) *
+          (0.65 + 0.35 * driveWeatherNow.roadGripMult);
+        const restNow = typeof sNow.restLevel === 'number' ? sNow.restLevel : 92;
+
+        // Automatic Headlights Sensor (newer cars automatically turn on low beams in dusk/night/tunnels/rain/fog/snow)
+        if (carAdas?.hasAutoLights) {
+          const sensorDarkNow =
+            getDayNightLighting(sNow.currentTimeMinutes).phase !== 'day' ||
+            isPointInCityTunnel(drv.x, drv.y) ||
+            driveWeatherNow.requiresHeadlights;
+          if (
+            headlightsModeRef.current === 'off' ||
+            (sensorDarkNow && headlightsModeRef.current !== 'low')
+          ) {
+            headlightsModeRef.current = 'low';
+            setHeadlightsMode('low');
+          }
+        }
+
+        // ADAS: Driver Fatigue Alert & Automatic Emergency Shoulder Pull-Over (ONLY on newer cars that genuinely have them!)
+        if (carAdas?.hasEmergencyPullOver && restNow < 18 && !emergencyPullOverRef.current && Math.abs(drv.speed) > 15) {
+          emergencyPullOverRef.current = true;
+          setEmergencyPullOverActive(true);
+          setAdasAlertBanner({
+            text: '🚨 ASYSTENT AWARYJNY: Skrajne zmęczenie! Auto zjeżdża na pobocze i zatrzymuje się.',
+            tone: 'crit',
+          });
+          playLiveSfx('alarm');
+          showToast('err', '🚨 Skrajne zmęczenie! Nowoczesny system awaryjny przejął kontrolę i zjeżdża na pobocze.');
+        } else if (emergencyPullOverRef.current && restNow >= 25) {
+          emergencyPullOverRef.current = false;
+          setEmergencyPullOverActive(false);
+          setAdasAlertBanner(null);
+        } else if (
+          !emergencyPullOverRef.current &&
+          carAdas?.hasDriverAttentionAlert &&
+          restNow < 40 &&
+          Math.abs(drv.speed) > 35 &&
+          nowMs - lastAdasWarnMsRef.current > 18000
+        ) {
+          lastAdasWarnMsRef.current = nowMs;
+          setAdasAlertBanner({
+            text: '☕ ASYSTENT KONCENTRACJI: Wykryto wyraźne zmęczenie — zatrzymaj się na kawę lub sen!',
+            tone: 'warn',
+          });
+          showToast('err', '☕ Alert pojazdu: Wyraźne zmęczenie kierowcy! Zalecany odpoczynek.');
+        }
+
+        if (anyManualInput && ch.mode === 'auto_drive' && !emergencyPullOverRef.current) {
+          // Seamless manual takeover from GPS Autopilot (keeps destination marker so player can re-enable anytime)
+          ch.mode = 'manual_drive';
+          setCharModeHud('manual_drive');
+          if (autopilotExtraInPostRef.current) {
+            autopilotExtraInPostRef.current = false;
+            setAutopilotExtraInPost(false);
+            autopilotExtraParcelIdRef.current = null;
+            showToast('ok', 'Przejąłeś ręczne sterowanie — Autopilot EXTRA wyłączony.');
+          }
+        }
+
+        if (ch.mode === 'manual_drive') {
+          let targetSteer = (steerRight ? 1 : 0) - (steerLeft ? 1 : 0);
+          let brakingNow = false;
+          let aebTriggeredNow = false;
+
+          if (emergencyPullOverRef.current) {
+            // Smooth automatic pull-over toward the nearest safe road curb/shoulder (both horizontal & vertical roads)
+            ch.mode = 'manual_drive';
+            const snappedShoulder = snapPointToNearestRoad(drv.x, drv.y);
+            const isVerticalRoad = Math.abs(Math.sin(snappedShoulder.carParkSpot.angle)) > 0.7;
+            let desiredAngle: number;
+            if (isVerticalRoad) {
+              const pullHeading = Math.sin(drv.angle) >= 0 ? Math.PI / 2 : -Math.PI / 2;
+              const shoulderX = snappedShoulder.walkPoint.x;
+              const xOffset = clamp(shoulderX - drv.x, -45, 45);
+              desiredAngle =
+                pullHeading > 0
+                  ? Math.PI / 2 - clamp(xOffset * 0.015, -0.35, 0.35)
+                  : -Math.PI / 2 + clamp(xOffset * 0.015, -0.35, 0.35);
+            } else {
+              const pullHeading = Math.cos(drv.angle) >= 0 ? 0 : Math.PI;
+              const shoulderY = snappedShoulder.walkPoint.y;
+              const yOffset = clamp(shoulderY - drv.y, -45, 45);
+              desiredAngle =
+                pullHeading === 0
+                  ? clamp(yOffset * 0.015, -0.35, 0.35)
+                  : Math.PI - clamp(yOffset * 0.015, -0.35, 0.35);
+            }
+            let angDiff = desiredAngle - drv.angle;
+            while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+            while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+            drv.angle += angDiff * Math.min(1, manualDt * 3.8);
+            drv.steerInput = clamp(angDiff * 2, -0.8, 0.8);
+            brakingNow = Math.abs(drv.speed) > 4;
+            const decel = 155 * manualDt;
+            if (Math.abs(drv.speed) <= decel) drv.speed = 0;
+            else drv.speed -= Math.sign(drv.speed) * decel;
+          } else {
+            const steerFluidityRate = 15 - cannabisSmoothIntensityRef.current * 6.8;
+            drv.steerInput += (targetSteer - drv.steerInput) * Math.min(1, manualDt * steerFluidityRate);
+
+            // ADAS: Autonomous Emergency Braking (AEB) before traffic car or city bus (ONLY newer cars with AEB)
+            if (carAdas?.hasAebBraking && aebEnabledRef.current && drv.speed > 28) {
+              const fwdX = Math.cos(drv.angle);
+              const fwdY = Math.sin(drv.angle);
+              const detectRange = clamp(78 + drv.speed * 0.16, 85, 165);
+              let hazardDist = Infinity;
+              for (const tc of trafficCarsRef.current) {
+                const rx = tc.x - drv.x;
+                const ry = tc.y - drv.y;
+                const proj = rx * fwdX + ry * fwdY;
+                const lat = Math.abs(-rx * fwdY + ry * fwdX);
+                if (proj > 22 && proj < detectRange && lat < 28) {
+                  hazardDist = Math.min(hazardDist, proj);
+                }
+              }
+              for (const bus of cityBusesRef.current) {
+                const rx = bus.x - drv.x;
+                const ry = bus.y - drv.y;
+                const proj = rx * fwdX + ry * fwdY;
+                const lat = Math.abs(-rx * fwdY + ry * fwdX);
+                if (proj > 26 && proj < detectRange + 16 && lat < 33) {
+                  hazardDist = Math.min(hazardDist, proj);
+                }
+              }
+              if (hazardDist < detectRange) {
+                aebTriggeredNow = true;
+                brakingNow = true;
+                const hardBrake = (hazardDist < 72 ? 980 : 620) * manualDt;
+                drv.speed = Math.max(0, drv.speed - hardBrake);
+                if (nowMs - lastAebBrakeMsRef.current > 2600) {
+                  lastAebBrakeMsRef.current = nowMs;
+                  setAdasAlertBanner({
+                    text: '🛡️ AEB: Automatyczne hamowanie przed pojazdem!',
+                    tone: 'warn',
+                  });
+                }
+              }
+            }
+
+            if (!aebTriggeredNow) {
+              const wxBrake = driveWeatherNow.brakingMult;
+              if (handbrake) {
+                brakingNow = true;
+                const decel = 720 * activeStyleSpec.brakeMult * wxBrake * manualDt;
+                if (Math.abs(drv.speed) <= decel) drv.speed = 0;
+                else drv.speed -= Math.sign(drv.speed) * decel;
+              } else if (gasPressed) {
+                if (drv.speed < -6) {
+                  brakingNow = true;
+                  drv.speed = Math.min(0, drv.speed + 560 * activeStyleSpec.brakeMult * wxBrake * manualDt);
+                } else if (drv.speed > maxForwardPx + 4) {
+                  brakingNow = true;
+                  drv.speed = Math.max(maxForwardPx, drv.speed - 320 * activeStyleSpec.brakeMult * wxBrake * manualDt);
+                } else {
+                  drv.speed = Math.min(maxForwardPx, drv.speed + accelRate * manualDt);
+                }
+              } else if (brakeRevPressed) {
+                if (drv.speed > 10) {
+                  brakingNow = true;
+                  drv.speed = Math.max(0, drv.speed - 560 * activeStyleSpec.brakeMult * wxBrake * manualDt);
+                } else {
+                  drv.speed = Math.max(maxReversePx, drv.speed - 195 * activeStyleSpec.accelMult * manualDt);
+                }
+              } else {
+                // Natural rolling drag (or coasting down smoothly to speed limiter / off-road cap)
+                const coastBase =
+                  (activeStyleSpec.id === 'calm' ? 92 : activeStyleSpec.id === 'aggressive' ? 175 : 135) *
+                  surfaceDragMult;
+                const drag = drv.speed > maxForwardPx + 2 ? 260 * activeStyleSpec.brakeMult * manualDt : coastBase * manualDt;
+                if (Math.abs(drv.speed) <= drag) drv.speed = 0;
+                else drv.speed -= Math.sign(drv.speed) * drag;
+              }
+            }
+
+            if (Math.abs(targetSteer) > 0.05) {
+              lastManualSteerMsRef.current = nowMs;
+            }
+
+            // Steering angle changes responsively when rolling forward, reversing, or turning in place
+            const absSpeed = Math.abs(drv.speed);
+            if (absSpeed > 0.4) {
+              const steerDir = drv.speed >= 0 ? 1 : -1;
+              const speedTurnFactor = Math.max(0.65, Math.min(1, absSpeed / 32));
+              const highSpeedDamp = absSpeed > 320 ? 0.8 : 1;
+              const wxSteerGrip = 0.78 + 0.22 * driveWeatherNow.roadGripMult;
+              const intox = sNow.intoxicationLevel || 0;
+              const simPhaseMs = simNowSec * 1000;
+              const duiSway = intox >= 20 ? Math.sin(simPhaseMs / 240) * (intox / 135) : 0;
+              const styleJitter =
+                activeStyleSpec.id === 'nervous' && absSpeed > 140
+                  ? Math.sin(simPhaseMs / 95) * 0.12
+                  : activeStyleSpec.id === 'aggressive' && absSpeed > 240
+                    ? Math.sin(simPhaseMs / 135) * 0.07
+                    : 0;
+              drv.angle +=
+                (drv.steerInput + duiSway * 0.45 + styleJitter) *
+                steerDir *
+                3.2 *
+                activeStyleSpec.steerMult *
+                wxSteerGrip *
+                speedTurnFactor *
+                highSpeedDamp *
+                manualDt;
+
+              // ADAS: Active Lane Keeping Assist (LKA) yields for 1.3s after any manual steer so it never fights the player
+              if (
+                carAdas?.hasLaneAssist &&
+                laneAssistEnabledRef.current &&
+                Math.abs(targetSteer) < 0.08 &&
+                nowMs - lastManualSteerMsRef.current > 1300 &&
+                drv.speed > 55
+              ) {
+                const lkaTarget = getLaneAssistTarget(drv.x, drv.y, drv.angle);
+                if (lkaTarget) {
+                  let targetLkaAngle: number;
+                  if (lkaTarget.axis === 'ew') {
+                    const latErr = lkaTarget.laneCoord - drv.y;
+                    targetLkaAngle =
+                      lkaTarget.headingSign > 0
+                        ? clamp(latErr * 0.018, -0.22, 0.22)
+                        : Math.PI - clamp(latErr * 0.018, -0.22, 0.22);
+                  } else {
+                    const latErr = lkaTarget.laneCoord - drv.x;
+                    targetLkaAngle =
+                      lkaTarget.headingSign > 0
+                        ? Math.PI / 2 - clamp(latErr * 0.018, -0.22, 0.22)
+                        : -Math.PI / 2 + clamp(latErr * 0.018, -0.22, 0.22);
+                  }
+                  let lkaDiff = targetLkaAngle - drv.angle;
+                  while (lkaDiff > Math.PI) lkaDiff -= Math.PI * 2;
+                  while (lkaDiff < -Math.PI) lkaDiff += Math.PI * 2;
+                  drv.angle += lkaDiff * Math.min(1, manualDt * 3.8);
+                }
+              }
+            } else if (Math.abs(drv.steerInput) > 0.03) {
+              // Responsive stationary turn so steering keys/buttons orient the car cleanly even from standstill
+              drv.angle += drv.steerInput * 1.85 * activeStyleSpec.steerMult * manualDt;
+            }
+          }
+
+          const prevX = drv.x;
+          const prevY = drv.y;
+          const vx = Math.cos(drv.angle) * drv.speed * manualDt;
+          const vy = Math.sin(drv.angle) * drv.speed * manualDt;
+
+          const wasBlocked = isVehiclePositionBlocked(drv.x, drv.y, 20);
+          let blockedX = false;
+          let blockedY = false;
+          if (!isVehiclePositionBlocked(drv.x + vx, drv.y, 20) || wasBlocked) {
+            drv.x = clamp(drv.x + vx, 24, WORLD_W - 44);
+          } else {
+            blockedX = true;
+          }
+          if (!isVehiclePositionBlocked(drv.x, drv.y + vy, 20) || wasBlocked) {
+            drv.y = clamp(drv.y + vy, 48, WORLD_H - 44);
+          } else {
+            blockedY = true;
+          }
+          if (blockedX && blockedY) {
+            drv.speed *= 0.35;
+          } else if (blockedX || blockedY) {
+            drv.speed *= 0.88;
+          }
+
+          // Gentle NPC traffic & bus collision bump
+          const impactSpeedKmh = Math.abs(drv.speed) * DRIVE_PX_TO_KMH;
+          let hitVehicleHard = false;
+          for (const tc of trafficCarsRef.current) {
+            const d = Math.hypot(drv.x - tc.x, drv.y - tc.y);
+            if (d < 46 && d > 0.1) {
+              const push = (46 - d) * 0.55;
+              const nx = (drv.x - tc.x) / d;
+              const ny = (drv.y - tc.y) / d;
+              if (!isVehiclePositionBlocked(drv.x + nx * push, drv.y + ny * push, 22)) {
+                drv.x += nx * push;
+                drv.y += ny * push;
+              }
+              if (impactSpeedKmh > 55) hitVehicleHard = true;
+              drv.speed *= 0.35;
+              break;
+            }
+          }
+          for (const bus of cityBusesRef.current) {
+            const d = Math.hypot(drv.x - bus.x, drv.y - bus.y);
+            if (d < 62 && d > 0.1) {
+              const push = (62 - d) * 0.55;
+              const nx = (drv.x - bus.x) / d;
+              const ny = (drv.y - bus.y) / d;
+              if (!isVehiclePositionBlocked(drv.x + nx * push, drv.y + ny * push, 22)) {
+                drv.x += nx * push;
+                drv.y += ny * push;
+              }
+              if (impactSpeedKmh > 50) hitVehicleHard = true;
+              drv.speed *= 0.25;
+              break;
+            }
+          }
+
+          if (hitVehicleHard && nowMs - lastCrashToastMsRef.current > 3500) {
+            lastCrashToastMsRef.current = nowMs;
+            playLiveSfx('alarm');
+            const damagedCars = (saveRef.current.ownedCars || []).map((c) =>
+              c.id === drv.carId ? { ...c, techPct: Math.max(5, Math.round((c.techPct ?? 100) - 2)) } : c
+            );
+            onUpdateSaveRef.current({ ...saveRef.current, ownedCars: damagedCars });
+            showToast('err', '💥 Stłuczka w ruchu miejskim! Stan techniczny auta: -2%.');
+          }
+
+          const moved = Math.hypot(drv.x - prevX, drv.y - prevY);
+          drv.distAccumPx += moved;
+          drv.braking = brakingNow;
+          drv.reversing = drv.speed < -5;
+          drv.speedKmh = Math.round(Math.abs(drv.speed) * DRIVE_PX_TO_KMH);
+          drv.gear = drv.speed < -5 ? 'R' : drv.speed > 5 ? 'D' : 'P';
+
+          // Shoulder gravel damping if wheels touch the outer road shoulder (pobocze)
+          if (!isPointOnDrivableRoadOrLot(drv.x, drv.y, 4) && Math.abs(drv.speed) > 45) {
+            drv.speed *= Math.pow(0.92, manualDt * 8);
+          }
+
+          // Active Speed Cameras (Fotoradary) — trigger flash & fine when speeding past any camera
+          for (const cam of WORLD_SPEED_CAMERAS) {
+            const dCam = Math.hypot(drv.x - cam.x, drv.y - cam.y);
+            if (dCam <= cam.detectionRadiusPx && drv.speedKmh > cam.limitKmh + 5) {
+              const lastShotMs = speedCameraCooldownsRef.current[cam.id] ?? 0;
+              if (nowMs - lastShotMs > 45000) {
+                speedCameraCooldownsRef.current[cam.id] = nowMs;
+                const { finePLN } = calculateSpeedCameraFinePLN(drv.speedKmh, cam.limitKmh);
+                setSpeedCameraFlashUntilMs(Date.now() + 550);
+                playLiveSfx('alarm');
+                const nextBalance = Math.max(0, (saveRef.current.balance || 0) - finePLN);
+                onUpdateSaveRef.current({
+                  ...saveRef.current,
+                  balance: nextBalance,
+                });
+                const timeStr = formatGameTime(saveRef.current.currentTimeMinutes);
+                setFineHistory((prev) => [
+                  {
+                    id: `cam-${cam.id}-${Date.now()}`,
+                    timestamp: timeStr,
+                    source: 'fotoradar',
+                    locationLabel: cam.name,
+                    speedKmh: drv.speedKmh,
+                    limitKmh: cam.limitKmh,
+                    finePLN,
+                  },
+                  ...prev,
+                ]);
+                showToast(
+                  'err',
+                  `📸 FOTORADAR (${cam.name})! Zmierzono ${drv.speedKmh} km/h (limit ${cam.limitKmh} km/h) — Mandat -${finePLN} PLN!`
+                );
+              }
+            }
+          }
+
+          // Paid Highway Toll Booths (Bramki e-TOLL na A2 i A1)
+          for (const tb of WORLD_TOLL_BOOTHS) {
+            if (
+              drv.x >= tb.rect.x - 24 &&
+              drv.x <= tb.rect.x + tb.rect.w + 24 &&
+              drv.y >= tb.rect.y - 24 &&
+              drv.y <= tb.rect.y + tb.rect.h + 24
+            ) {
+              const tollKey = `toll-${tb.id}`;
+              const lastTollMs = speedCameraCooldownsRef.current[tollKey] ?? 0;
+              if (nowMs - lastTollMs > 60000) {
+                speedCameraCooldownsRef.current[tollKey] = nowMs;
+                const nextBalance = Math.max(0, (saveRef.current.balance || 0) - tb.feePln);
+                onUpdateSaveRef.current({
+                  ...saveRef.current,
+                  balance: nextBalance,
+                });
+                showToast(
+                  'ok',
+                  `🛣️ Bramka ${tb.name} (${tb.highway}): pobrano opłatę autostradową -${tb.feePln} PLN (e-TOLL).`
+                );
+              }
+            }
+          }
+
+          // Stationary Police Radar Checkpoints — Line-of-Sight warning & laser speed measurement
+          {
+            let nearestVisibleSpot: {
+              id: string;
+              label: string;
+              limitKmh: number;
+              distMeters: number;
+            } | null = null;
+            let bestDist = Infinity;
+
+            for (const spot of WORLD_POLICE_RADAR_SPOTS) {
+              const distToOfficer = Math.hypot(drv.x - spot.officerX, drv.y - spot.officerY);
+              if (distToOfficer <= spot.maxSightRangePx) {
+                // Check unobstructed line-of-sight (not blocked by buildings, dense forests, or tunnel walls)
+                const canSeePlayer = hasLineOfSightBetweenPoints(
+                  drv.x,
+                  drv.y,
+                  spot.officerX,
+                  spot.officerY
+                );
+                if (canSeePlayer) {
+                  if (distToOfficer < bestDist) {
+                    bestDist = distToOfficer;
+                    nearestVisibleSpot = {
+                      id: spot.id,
+                      label: spot.name,
+                      limitKmh: spot.limitKmh,
+                      distMeters: Math.max(10, Math.round(distToOfficer * 0.45)),
+                    };
+                  }
+
+                  // If speeding directly in the officer's laser beam within close measurement range
+                  if (distToOfficer <= 240 && drv.speedKmh > spot.limitKmh + 10) {
+                    const lastFineMs = policeRadarFineCooldownsRef.current[spot.id] ?? 0;
+                    if (nowMs - lastFineMs > 55000) {
+                      policeRadarFineCooldownsRef.current[spot.id] = nowMs;
+                      const { finePLN } = calculateSpeedCameraFinePLN(drv.speedKmh, spot.limitKmh);
+                      playLiveSfx('alarm');
+                      const nextBalance = Math.max(0, (saveRef.current.balance || 0) - finePLN);
+                      onUpdateSaveRef.current({
+                        ...saveRef.current,
+                        balance: nextBalance,
+                      });
+                      const timeStr = formatGameTime(saveRef.current.currentTimeMinutes);
+                      setFineHistory((prev) => [
+                        {
+                          id: `pol-${spot.id}-${Date.now()}`,
+                          timestamp: timeStr,
+                          source: 'policja_radar',
+                          locationLabel: spot.name,
+                          speedKmh: drv.speedKmh,
+                          limitKmh: spot.limitKmh,
+                          finePLN,
+                        },
+                        ...prev,
+                      ]);
+                      showToast(
+                        'err',
+                        `🚓 POMIAR PRĘDKOŚCI (${spot.name})! Policjant zmierzył ${drv.speedKmh} km/h (limit ${spot.limitKmh} km/h) — Mandat -${finePLN} PLN!`
+                      );
+                    }
+                  }
+                }
+              }
+            }
+
+            setVisiblePoliceRadarWarning((prev) => {
+              if (!nearestVisibleSpot && !prev) return null;
+              if (!nearestVisibleSpot || !prev) return nearestVisibleSpot;
+              if (
+                prev.id === nearestVisibleSpot.id &&
+                Math.abs(prev.distMeters - nearestVisibleSpot.distMeters) < 8
+              ) {
+                return prev;
+              }
+              return nearestVisibleSpot;
+            });
+          }
+
+          // Update GPS route progress if player drives near destination manually
+          if (drv.autopilotTarget) {
+            const distToTarget = Math.hypot(
+              drv.x - drv.autopilotTarget.parkSpot.x,
+              drv.y - drv.autopilotTarget.parkSpot.y
+            );
+            if (distToTarget < 64) {
+              drv.waypoints = [];
+              activeDestMarkerRef.current = null;
+              const reachedLabel = drv.autopilotTarget.label;
+              drv.autopilotTarget = null;
+              drv.destLabel = '';
+              showToast('ok', `📍 Dojechałeś do celu: ${reachedLabel}. Zaparkuj i wysiądź!`);
+            }
+          }
+
+          // Persist fuel/tech every 260px driven manually
+          if (drv.distAccumPx >= 260) {
+            const updated = consumeVehicleTripResources(
+              saveRef.current,
+              drv.carId,
+              drv.distAccumPx,
+              drivingStyleRef.current
+            );
+            drv.distAccumPx = 0;
+            onUpdateSaveRef.current(updated);
+            const curCar = (updated.ownedCars || []).find((c) => c.id === drv.carId);
+            if (curCar && (curCar.fuelPct ?? 100) <= 0.5) {
+              showToast('err', '⛽ Skończyło się paliwo! Auto stanęło na ulicy.');
+              handleExitOwnCar();
+            }
+          }
+          ch.x = drv.x;
+          ch.y = drv.y;
+          ch.angle = drv.angle;
+        } else if (ch.mode === 'auto_drive') {
+          const nextWp = drv.waypoints[0];
+          if (nextWp) {
+            const dx = nextWp.x - drv.x;
+            const dy = nextWp.y - drv.y;
+            const dist = Math.hypot(dx, dy);
+
+            // Yield gently if traffic car or bus is directly in front of autopilot (following distance adapts to style)
+            const fwdX = Math.cos(drv.angle);
+            const fwdY = Math.sin(drv.angle);
+            const aheadGap =
+              activeStyleSpec.id === 'calm'
+                ? 124
+                : activeStyleSpec.id === 'aggressive'
+                  ? 68
+                  : activeStyleSpec.id === 'nervous'
+                    ? 82
+                    : 96;
+            let blockedAhead = false;
+            for (const tc of trafficCarsRef.current) {
+              const rx = tc.x - drv.x;
+              const ry = tc.y - drv.y;
+              const proj = rx * fwdX + ry * fwdY;
+              const lat = Math.abs(-rx * fwdY + ry * fwdX);
+              if (proj > 12 && proj < aheadGap && lat < 30) {
+                blockedAhead = true;
+                break;
+              }
+            }
+            if (!blockedAhead) {
+              for (const bus of cityBusesRef.current) {
+                const rx = bus.x - drv.x;
+                const ry = bus.y - drv.y;
+                const proj = rx * fwdX + ry * fwdY;
+                const lat = Math.abs(-rx * fwdY + ry * fwdX);
+                if (proj > 12 && proj < aheadGap + 22 && lat < 36) {
+                  blockedAhead = true;
+                  break;
+                }
+              }
+            }
+
+            if (dist <= 14) {
+              drv.x = nextWp.x;
+              drv.y = nextWp.y;
+              drv.waypoints.shift();
+            } else {
+              const zoneAuto = getRoadZoneInfoAtPoint(drv.x, drv.y).speedLimitKmh;
+              const styleAutoKmh =
+                activeStyleSpec.id === 'calm'
+                  ? Math.min(zoneAuto, 50)
+                  : activeStyleSpec.id === 'nervous'
+                    ? Math.round(zoneAuto * 1.18)
+                    : activeStyleSpec.id === 'aggressive'
+                      ? Math.max(120, Math.round(zoneAuto * 1.38))
+                      : zoneAuto;
+              const autoCruiseMax =
+                customLimNow !== null
+                  ? maxForwardPx
+                  : Math.min(baseTopForwardPx, styleAutoKmh / DRIVE_PX_TO_KMH);
+              const cornerSlowFactor =
+                activeStyleSpec.id === 'calm' ? 95 : activeStyleSpec.id === 'aggressive' ? 175 : 130;
+              const targetAutoPx = blockedAhead
+                ? 0
+                : dist < 75 && drv.waypoints.length === 1
+                  ? Math.min(cornerSlowFactor, autoCruiseMax)
+                  : autoCruiseMax;
+              const speedDiff = targetAutoPx - drv.speed;
+              const rate =
+                speedDiff < 0
+                  ? 460 * activeStyleSpec.brakeMult
+                  : 235 * activeStyleSpec.accelMult;
+              drv.speed += clamp(speedDiff, -rate * dt, rate * dt);
+              drv.braking = blockedAhead || speedDiff < -25;
+              drv.reversing = false;
+
+              const targetAng = Math.atan2(dy, dx);
+              let diff = targetAng - drv.angle;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              drv.steerInput = clamp(diff * 2.2, -1, 1);
+              drv.angle += diff * Math.min(1, dt * (8.5 * activeStyleSpec.steerMult));
+
+              const step = Math.min(dist, Math.max(0, drv.speed) * dt);
+              drv.x += (dx / dist) * step;
+              drv.y += (dy / dist) * step;
+              drv.distAccumPx += step;
+            }
+            drv.speedKmh = Math.round(Math.abs(drv.speed) * DRIVE_PX_TO_KMH);
+            drv.gear = drv.speed > 5 ? 'D' : 'P';
+            ch.x = drv.x;
+            ch.y = drv.y;
+            ch.angle = drv.angle;
+
+            // Autopilot EXTRA: automated InPost parcel delivery & route continuation
+            if (autopilotExtraInPostRef.current) {
+              const inpostState = getInteractiveJobsState(saveRef.current).inpost;
+              const undelivered = inpostState.employed
+                ? (inpostState.activeParcels || []).filter((p) => !p.delivered)
+                : [];
+
+              let targetParcel: InPostParcelItem | null = null;
+              if (autopilotExtraParcelIdRef.current) {
+                const matched = undelivered.find((p) => p.id === autopilotExtraParcelIdRef.current);
+                if (matched) {
+                  const dP = Math.hypot(matched.x - drv.x, matched.y - drv.y);
+                  const dPark = Math.hypot(drv.parkFinalPos.x - drv.x, drv.parkFinalPos.y - drv.y);
+                  if (dP <= 70 || dPark <= 45 || drv.waypoints.length === 0) {
+                    targetParcel = matched;
+                  }
+                }
+              }
+              if (!targetParcel && undelivered.length > 0) {
+                const closeParcel = undelivered.find((p) => Math.hypot(p.x - drv.x, p.y - drv.y) <= 70);
+                if (closeParcel) {
+                  targetParcel = closeParcel;
+                }
+              }
+
+              if (targetParcel) {
+                const res = deliverInPostParcel(saveRef.current, targetParcel.id);
+                onUpdateSaveRef.current(res.nextState);
+                playLiveSfx('cash');
+
+                const remaining = (res.nextState.interactiveJobs?.inpost?.activeParcels || []).filter(
+                  (p) => !p.delivered
+                );
+                if (remaining.length > 0) {
+                  let nextParcel = remaining[0];
+                  let minD = Infinity;
+                  for (const rp of remaining) {
+                    const d = Math.hypot(rp.x - drv.x, rp.y - drv.y);
+                    if (d < minD) {
+                      minD = d;
+                      nextParcel = rp;
+                    }
+                  }
+                  const nextNorm = normalizeInPostParcelCoords(nextParcel);
+                  const nextIdx = (
+                    res.nextState.interactiveJobs?.inpost?.activeParcels || []
+                  ).findIndex((p) => p.id === nextParcel.id);
+                  const nextLabel = `📦 InPost #${nextIdx + 1} · ${nextNorm.locationLabel}`;
+                  const nextSnapped = snapPointToNearestRoad(nextNorm.x, nextNorm.y);
+                  const newPath = buildRoadDrivePath(
+                    { x: drv.x, y: drv.y },
+                    nextSnapped.carParkSpot
+                  );
+
+                  drv.waypoints =
+                    newPath.length > 0
+                      ? newPath
+                      : [{ x: nextSnapped.carParkSpot.x, y: nextSnapped.carParkSpot.y }];
+                  drv.parkFinalPos = { ...nextSnapped.carParkSpot };
+                  drv.walkExitPos = { ...nextSnapped.walkPoint };
+                  drv.autopilotTarget = {
+                    x: nextSnapped.walkPoint.x,
+                    y: nextSnapped.walkPoint.y,
+                    label: nextLabel,
+                    parkSpot: { ...nextSnapped.carParkSpot },
+                    walkExit: { ...nextSnapped.walkPoint },
+                  };
+                  drv.destLabel = nextLabel;
+                  activeDestMarkerRef.current = {
+                    x: nextSnapped.walkPoint.x,
+                    y: nextSnapped.walkPoint.y,
+                    label: nextLabel,
+                  };
+                  autopilotExtraParcelIdRef.current = nextParcel.id;
+                  ch.mode = 'auto_drive';
+                  setCharModeHud('auto_drive');
+
+                  showToast(
+                    'ok',
+                    `⚡ Autopilot EXTRA: Dostarczono paczkę ${targetParcel.code} (+${targetParcel.payoutPln} zł)! Nowa trasa -> ${nextNorm.locationLabel} (pozostało: ${remaining.length} szt.).`
+                  );
+                } else {
+                  autopilotExtraInPostRef.current = false;
+                  setAutopilotExtraInPost(false);
+                  autopilotExtraParcelIdRef.current = null;
+                  showToast(
+                    'ok',
+                    `🎉 Autopilot EXTRA: Dostarczono WSZYSTKIE paczki InPost! Zarobiono łącznie +${formatPLN(
+                      res.totalRoutePayoutPln
+                    )}. Odbierz wypłatę na sortowni lub w menu.`
+                  );
+                }
+              }
+            }
+
+            if (drv.distAccumPx >= 260) {
+              const updated = consumeVehicleTripResources(
+                saveRef.current,
+                drv.carId,
+                drv.distAccumPx,
+                drivingStyleRef.current
+              );
+              drv.distAccumPx = 0;
+              onUpdateSaveRef.current(updated);
+              const curCar = (updated.ownedCars || []).find((c) => c.id === drv.carId);
+              if (curCar && (curCar.fuelPct ?? 100) <= 0.5) {
+                showToast('err', '⛽ Skończyło się paliwo w trasie! Auto stanęło.');
+                handleExitOwnCar();
+              }
+            }
+          } else {
+            // Check if Autopilot EXTRA is active when waypoints finish
+            if (autopilotExtraInPostRef.current) {
+              const inpostState = getInteractiveJobsState(saveRef.current).inpost;
+              const undelivered = inpostState.employed
+                ? (inpostState.activeParcels || []).filter((p) => !p.delivered)
+                : [];
+              if (undelivered.length > 0) {
+                let targetParcel = undelivered[0];
+                let minD = Infinity;
+                for (const p of undelivered) {
+                  const d = Math.hypot(p.x - drv.x, p.y - drv.y);
+                  if (d < minD) {
+                    minD = d;
+                    targetParcel = p;
+                  }
+                }
+                const res = deliverInPostParcel(saveRef.current, targetParcel.id);
+                onUpdateSaveRef.current(res.nextState);
+                playLiveSfx('cash');
+
+                const remaining = (res.nextState.interactiveJobs?.inpost?.activeParcels || []).filter(
+                  (p) => !p.delivered
+                );
+                if (remaining.length > 0) {
+                  let nextParcel = remaining[0];
+                  let nextMinD = Infinity;
+                  for (const rp of remaining) {
+                    const d = Math.hypot(rp.x - drv.x, rp.y - drv.y);
+                    if (d < nextMinD) {
+                      nextMinD = d;
+                      nextParcel = rp;
+                    }
+                  }
+                  const nextNorm = normalizeInPostParcelCoords(nextParcel);
+                  const nextIdx = (
+                    res.nextState.interactiveJobs?.inpost?.activeParcels || []
+                  ).findIndex((p) => p.id === nextParcel.id);
+                  const nextLabel = `📦 InPost #${nextIdx + 1} · ${nextNorm.locationLabel}`;
+                  const nextSnapped = snapPointToNearestRoad(nextNorm.x, nextNorm.y);
+                  const newPath = buildRoadDrivePath(
+                    { x: drv.x, y: drv.y },
+                    nextSnapped.carParkSpot
+                  );
+
+                  drv.waypoints =
+                    newPath.length > 0
+                      ? newPath
+                      : [{ x: nextSnapped.carParkSpot.x, y: nextSnapped.carParkSpot.y }];
+                  drv.parkFinalPos = { ...nextSnapped.carParkSpot };
+                  drv.walkExitPos = { ...nextSnapped.walkPoint };
+                  drv.autopilotTarget = {
+                    x: nextSnapped.walkPoint.x,
+                    y: nextSnapped.walkPoint.y,
+                    label: nextLabel,
+                    parkSpot: { ...nextSnapped.carParkSpot },
+                    walkExit: { ...nextSnapped.walkPoint },
+                  };
+                  drv.destLabel = nextLabel;
+                  activeDestMarkerRef.current = {
+                    x: nextSnapped.walkPoint.x,
+                    y: nextSnapped.walkPoint.y,
+                    label: nextLabel,
+                  };
+                  autopilotExtraParcelIdRef.current = nextParcel.id;
+                  ch.mode = 'auto_drive';
+                  setCharModeHud('auto_drive');
+
+                  showToast(
+                    'ok',
+                    `⚡ Autopilot EXTRA: Dostarczono paczkę ${targetParcel.code} (+${targetParcel.payoutPln} zł)! Nowa trasa -> ${nextNorm.locationLabel} (pozostało: ${remaining.length} szt.).`
+                  );
+                  return;
+                } else {
+                  autopilotExtraInPostRef.current = false;
+                  setAutopilotExtraInPost(false);
+                  autopilotExtraParcelIdRef.current = null;
+                  showToast(
+                    'ok',
+                    `🎉 Autopilot EXTRA: Dostarczono WSZYSTKIE paczki InPost! Zarobiono łącznie +${formatPLN(
+                      res.totalRoutePayoutPln
+                    )}. Odbierz wypłatę na sortowni lub w menu.`
+                  );
+                }
+              } else {
+                autopilotExtraInPostRef.current = false;
+                setAutopilotExtraInPost(false);
+                autopilotExtraParcelIdRef.current = null;
+              }
+            }
+
+            // Arrived smoothly at GPS destination — park cleanly and stay ready to step out or keep driving
+            const parked = {
+              x: drv.parkFinalPos.x,
+              y: drv.parkFinalPos.y,
+              angle: drv.parkFinalPos.angle,
+            };
+            drv.x = parked.x;
+            drv.y = parked.y;
+            drv.angle = parked.angle;
+            drv.speed = 0;
+            drv.speedKmh = 0;
+            drv.gear = 'P';
+            drv.braking = false;
+            drv.reversing = false;
+            drv.steerInput = 0;
+            const arrivedLabel = drv.destLabel;
+            drv.destLabel = '';
+            drv.autopilotTarget = null;
+            activeDestMarkerRef.current = null;
+            ch.x = parked.x;
+            ch.y = parked.y;
+            ch.mode = 'manual_drive';
+            setCharModeHud('manual_drive');
+
+            let nextSave = consumeVehicleTripResources(
+              saveRef.current,
+              drv.carId,
+              drv.distAccumPx,
+              drivingStyleRef.current
+            );
+            drv.distAccumPx = 0;
+            nextSave = updateParkedVehiclePos(nextSave, parked);
+            onUpdateSaveRef.current(nextSave);
+            playLiveSfx('door');
+            showToast('ok', `📍 Zaparkowano pod celem: ${arrivedLabel}. Kliknij „Wysiądź” lub jedź dalej!`);
+          }
+        }
+      } else if (
+        ch.mode !== 'in_uber' &&
+        ch.mode !== 'in_bus' &&
+        ch.mode !== 'in_hitchhike' &&
+        ch.mode !== 'car_passenger'
+      ) {
+        // ========================
+        // C. PEDESTRIAN MOVEMENT
+        // ========================
+        if (moveX !== 0 || moveY !== 0) {
+          if (ch.mode === 'seated') {
+            const seatHl = getHomeLayoutAtPoint(ch.x, ch.y) ?? activeHomeLayoutTick;
+            ch.x = seatHl.couchApproachPos.x;
+            ch.y = seatHl.couchApproachPos.y;
+          }
+          if (ch.mode !== 'waiting_uber') {
+            ch.mode = 'free_roam';
+            ch.waypoints = [];
+            activeDestMarkerRef.current = null;
+          }
+
+          const len = Math.hypot(moveX, moveY);
+          const intoxWalk = sNow.intoxicationLevel || 0;
+          const walkSway = intoxWalk >= 30 ? Math.sin((simNowSec * 1000) / 210) * Math.min(0.45, intoxWalk / 170) : 0;
+          const baseDirX = moveX / len;
+          const baseDirY = moveY / len;
+          const vx = (baseDirX - baseDirY * walkSway) * WALK_SPEED * manualDt;
+          const vy = (baseDirY + baseDirX * walkSway) * WALK_SPEED * manualDt;
+
+          const tryX = ch.x + vx;
+          const tryY = ch.y + vy;
+          if (isPrisonWorldNow) {
+            if (!isPrisonPositionBlocked(tryX, ch.y, PLAYER_RADIUS)) {
+              ch.x = tryX;
+            }
+            if (!isPrisonPositionBlocked(ch.x, tryY, PLAYER_RADIUS)) {
+              ch.y = tryY;
+            }
+          } else {
+            const blockedByPrisonDoorX = inPrisonNow && !isPointInsideHomeLayout(tryX, ch.y, activeHomeLayoutTick);
+            if (
+              !blockedByPrisonDoorX &&
+              !isPositionBlocked(tryX, ch.y, PLAYER_RADIUS, parkedCarsRef.current, false, accessibleHomeIdsTick)
+            ) {
+              ch.x = tryX;
+            }
+            const blockedByPrisonDoorY = inPrisonNow && !isPointInsideHomeLayout(ch.x, tryY, activeHomeLayoutTick);
+            if (
+              !blockedByPrisonDoorY &&
+              !isPositionBlocked(ch.x, tryY, PLAYER_RADIUS, parkedCarsRef.current, false, accessibleHomeIdsTick)
+            ) {
+              ch.y = tryY;
+            }
+          }
+
+          const targetAngle = Math.atan2(vy, vx);
+          let diff = targetAngle - ch.angle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          const walkTurnRate = 14 - cannabisSmoothIntensityRef.current * 7.4;
+          ch.angle += diff * Math.min(1, manualDt * walkTurnRate);
+          ch.walkPhase += manualDt;
+          ch.isMoving = true;
+        } else if (
+          !pausedForModal &&
+          (ch.mode === 'auto_to_couch' ||
+            ch.mode === 'auto_to_outside' ||
+            ch.mode === 'auto_walk' ||
+            ch.mode === 'waiting_uber' ||
+            ch.mode === 'auto_to_car')
+        ) {
+          const nextWp = ch.waypoints[0];
+          if (!nextWp) {
+            if (ch.mode === 'auto_to_couch') {
+              const arrivedHl = getHomeLayoutAtPoint(ch.x, ch.y) ?? activeHomeLayoutTick;
+              ch.mode = 'seated';
+              ch.x = arrivedHl.couchSeatPos.x;
+              ch.y = arrivedHl.couchSeatPos.y;
+              ch.angle = Math.PI / 2;
+            } else if (ch.mode === 'auto_to_car') {
+              ch.mode = 'auto_drive';
+              const autoCar = activeOwnedCarRef.current;
+              const nextAutoLights: 'off' | 'drl' | 'low' =
+                autoCar && getCarAdasCapabilities(autoCar).hasAutoLights ? 'low' : 'off';
+              headlightsModeRef.current = nextAutoLights;
+              setHeadlightsMode(nextAutoLights);
+              playLiveSfx('engine');
+            } else if (ch.mode !== 'waiting_uber') {
+              ch.mode = 'free_roam';
+              activeDestMarkerRef.current = null;
+            }
+            ch.isMoving = false;
+          } else {
+            const dx = nextWp.x - ch.x;
+            const dy = nextWp.y - ch.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist <= 6) {
+              ch.x = nextWp.x;
+              ch.y = nextWp.y;
+              ch.waypoints.shift();
+            } else {
+              const stepDist = Math.min(dist, WALK_SPEED * dt);
+              const intoxWalk = sNow.intoxicationLevel || 0;
+              const walkSway =
+                intoxWalk >= 30 && ch.mode === 'auto_walk'
+                  ? Math.sin(nowMs / 210) * Math.min(0.4, intoxWalk / 180)
+                  : 0;
+              const ux = dx / dist;
+              const uy = dy / dist;
+              const nx = ch.x + (ux - uy * walkSway) * stepDist;
+              const ny = ch.y + (uy + ux * walkSway) * stepDist;
+              if (isPrisonWorldNow) {
+                let movedPrison = false;
+                if (!isPrisonPositionBlocked(nx, ch.y, PLAYER_RADIUS)) {
+                  ch.x = nx;
+                  movedPrison = true;
+                }
+                if (!isPrisonPositionBlocked(ch.x, ny, PLAYER_RADIUS)) {
+                  ch.y = ny;
+                  movedPrison = true;
+                }
+                if (!movedPrison) {
+                  ch.waypoints = [];
+                  ch.mode = 'free_roam';
+                }
+              } else {
+                const ignoreSofa = ch.mode === 'auto_to_couch' && ch.waypoints.length <= 1;
+                if (!isPositionBlocked(nx, ny, PLAYER_RADIUS, parkedCarsRef.current, ignoreSofa, accessibleHomeIdsTick)) {
+                  ch.x = nx;
+                  ch.y = ny;
+                } else {
+                  // Step smoothly around parked car without deadlocking long auto-walks
+                  ch.x = nx;
+                  ch.y = ny;
+                }
+              }
+              const targetAngle = Math.atan2(dy, dx);
+              let diff = targetAngle - ch.angle;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              const autoWalkTurnRate = 14 - cannabisSmoothIntensityRef.current * 7.4;
+              ch.angle += diff * Math.min(1, dt * autoWalkTurnRate);
+              ch.walkPhase += dt;
+              ch.isMoving = true;
+            }
+          }
+        } else {
+          ch.isMoving = false;
+        }
+      }
+
+      // Pleasant surface-aware footsteps synchronized with walking cadence
+      if (
+        ch.isMoving &&
+        ch.mode !== 'manual_drive' &&
+        ch.mode !== 'auto_drive' &&
+        ch.mode !== 'in_uber' &&
+        ch.mode !== 'in_bus' &&
+        ch.mode !== 'in_hitchhike' &&
+        ch.mode !== 'car_passenger'
+      ) {
+        const stepInterval = sNow.isRidingBikeInLive ? 0.52 : 0.33;
+        if (ch.walkPhase - lastFootstepPhaseRef.current >= stepInterval) {
+          lastFootstepPhaseRef.current = ch.walkPhase;
+          const insideNowForStep =
+            Boolean(enteredHomeLayoutRef.current) || Boolean(activeInteriorBuildingRef.current);
+          playFootstepSfx(ch.x, ch.y, insideNowForStep);
+        }
+      } else {
+        lastFootstepPhaseRef.current = ch.walkPhase;
+      }
+
+      // ========================
+      // D. DOOR SWING & INSIDE/OUTSIDE (ALL 18 PROPERTIES + DOM RODZICÓW)
+      // ========================
+      let nearDoorLayoutNow: HomeWorldLayout | null = null;
+      if (!isPrisonWorldNow) {
+        let bestDoorDist = 58;
+        for (const hl of getAllHomeLayouts()) {
+          const dDoor = Math.hypot(ch.x - hl.doorX, ch.y - hl.doorY);
+          if (dDoor < bestDoorDist) {
+            bestDoorDist = dDoor;
+            nearDoorLayoutNow = hl;
+          }
+        }
+        nearbyHomeDoorwayIdRef.current = nearDoorLayoutNow?.buildingId ?? null;
+        const shouldOpenDoor =
+          !inPrisonNow &&
+          ch.mode !== 'in_uber' &&
+          ch.mode !== 'in_bus' &&
+          ch.mode !== 'auto_drive' &&
+          ch.mode !== 'manual_drive' &&
+          Boolean(nearDoorLayoutNow && accessibleHomeIdsTick.has(nearDoorLayoutNow.buildingId));
+        const prevDoorOpen = ch.doorAngle > 0.35;
+        ch.doorAngle += ((shouldOpenDoor ? 1 : 0) - ch.doorAngle) * Math.min(1, dt * 10);
+        if (!prevDoorOpen && ch.doorAngle > 0.35) {
+          playLiveSfx('door_open');
+        } else if (prevDoorOpen && ch.doorAngle <= 0.35) {
+          playLiveSfx('door_close');
+        }
+      } else {
+        nearbyHomeDoorwayIdRef.current = null;
+      }
+
+      const rawEnteredHome =
+        !isPrisonWorldNow &&
+        ch.mode !== 'auto_drive' &&
+        ch.mode !== 'manual_drive' &&
+        ch.mode !== 'in_bus'
+          ? getHomeLayoutAtPoint(ch.x, ch.y)
+          : null;
+
+      if (
+        rawEnteredHome &&
+        (isPlayerHomeless(sNow) || !accessibleHomeIdsTick.has(rawEnteredHome.buildingId))
+      ) {
+        ch.x = rawEnteredHome.doorOutsidePos.x;
+        ch.y =
+          rawEnteredHome.doorOutsidePos.y +
+          (rawEnteredHome.doorSide === 'south' ? 10 : -10);
+        ch.waypoints = [];
+        ch.mode = 'free_roam';
+        setCharModeHud('free_roam');
+        setOpenBedSleepModal(false);
+        setOpenFridgeModal(false);
+        setOpenUnderBedModal(false);
+        setOpenHomeTableModal(false);
+        if (nowMs - lastHomelessDoorToastRef.current > 3500) {
+          lastHomelessDoorToastRef.current = nowMs;
+          showToast(
+            'err',
+            isPlayerHomeless(sNow)
+              ? '⚠️ Masz status BEZDOMNY — nie masz dostępu do domu! Wynajmij lub kup mieszkanie w Domy.pl, albo prześpij się w aucie lub hotelu.'
+              : rawEnteredHome.isParentsHome
+                ? '🚫 Rodzice nie wpuszczają Cię do środka (niskie zaufanie lub zakaz).'
+                : `🔒 ${rawEnteredHome.shortName} jest zamknięte — musisz je najpierw kupić lub wynająć.`
+          );
+        }
+      }
+
+      const validEnteredHome =
+        rawEnteredHome && !isPlayerHomeless(sNow) && accessibleHomeIdsTick.has(rawEnteredHome.buildingId)
+          ? rawEnteredHome
+          : null;
+      const isNowInside = Boolean(validEnteredHome);
+      if ((validEnteredHome?.buildingId ?? null) !== (enteredHomeLayoutRef.current?.buildingId ?? null)) {
+        enteredHomeLayoutRef.current = validEnteredHome;
+        setEnteredHomeLayoutState(validEnteredHome);
+      }
+      if (!isPrisonWorldNow && isNowInside !== wasInsideRef.current) {
+        wasInsideRef.current = isNowInside;
+        parkedCarsRef.current = rotateLiveParkedCars(
+          parkedCarsRef.current,
+          sNow.currentDate,
+          nowMs,
+          activeBreakInCar?.id ?? null,
+          sNow.currentTimeMinutes
+        );
+      }
+
+      // Real walkable city building interiors (Żabki, Kasyno, NBP, Sklepy, Szpital, Policja, Restauracje, itp.)
+      const enteredBldNow =
+        !isPrisonWorldNow &&
+        !isNowInside &&
+        ch.mode !== 'auto_drive' &&
+        ch.mode !== 'manual_drive' &&
+        ch.mode !== 'in_uber' &&
+        ch.mode !== 'in_bus' &&
+        ch.mode !== 'in_hitchhike' &&
+        ch.mode !== 'car_passenger'
+          ? getEnterableBuildingAtPoint(ch.x, ch.y)
+          : null;
+      if ((enteredBldNow?.id ?? null) !== (activeInteriorBuildingRef.current?.id ?? null)) {
+        playLiveSfx(enteredBldNow ? 'shop_bell' : 'door_close');
+        activeInteriorBuildingRef.current = enteredBldNow;
+        setActiveInteriorBuilding(enteredBldNow);
+      }
+
+      const mordRoomNow =
+        enteredBldNow?.id === 'mord_center' ? getMordInteriorRoomAtPoint(ch.x, ch.y) : null;
+      if ((mordRoomNow?.id ?? null) !== (activeMordRoomRef.current?.id ?? null)) {
+        activeMordRoomRef.current = mordRoomNow;
+        setActiveMordRoom(mordRoomNow);
+      }
+
+      const clinicRoomNow =
+        enteredBldNow?.id === 'clinic' ? getClinicInteriorRoomAtPoint(ch.x, ch.y) : null;
+      if ((clinicRoomNow?.id ?? null) !== (activeClinicRoomRef.current?.id ?? null)) {
+        activeClinicRoomRef.current = clinicRoomNow;
+        setActiveClinicRoom(clinicRoomNow);
+      }
+
+      const nearDoorBldNow =
+        !isPrisonWorldNow &&
+        !isNowInside &&
+        !enteredBldNow &&
+        ch.mode !== 'auto_drive' &&
+        ch.mode !== 'manual_drive' &&
+        ch.mode !== 'in_uber' &&
+        ch.mode !== 'in_bus' &&
+        ch.mode !== 'in_hitchhike' &&
+        ch.mode !== 'car_passenger'
+          ? getNearbyEnterableDoorway(ch.x, ch.y, 64)
+          : null;
+      if ((nearDoorBldNow?.id ?? null) !== (nearbyDoorwayBuildingRef.current?.id ?? null)) {
+        if (nearDoorBldNow) playLiveSfx('door_open');
+        nearbyDoorwayBuildingRef.current = nearDoorBldNow;
+        setNearbyDoorwayBuilding(nearDoorBldNow);
+      }
+
+      const isInsideAnyBuildingNow = isNowInside || Boolean(enteredBldNow);
+
+      // ========================
+      // E. POLICE PATROL (WANTED, DUI, DRUG DRIVING, STOLEN CAR, STRICT PEDESTRIAN SEARCH + ALLEY STEALTH!)
+      // ========================
+      const patrol = policePatrolRef.current;
+      const isDrivingNow = ch.mode === 'manual_drive' || ch.mode === 'auto_drive';
+      const hiddenAlleyNow =
+        !isDrivingNow &&
+        !isInsideAnyBuildingNow &&
+        !isPrisonWorldNow &&
+        ch.mode !== 'in_uber' &&
+        ch.mode !== 'in_bus' &&
+        ch.mode !== 'in_hitchhike' &&
+        ch.mode !== 'car_passenger'
+          ? getActiveHidingAlley(ch.x, ch.y)
+          : null;
+      const isHiddenInAlleyNow = Boolean(hiddenAlleyNow);
+      const distToRoadNow = getDistanceToNearestRoad(ch.x, ch.y);
+      const isFarFromRoadNow =
+        !isDrivingNow &&
+        !isInsideAnyBuildingNow &&
+        !isPrisonWorldNow &&
+        ch.mode !== 'in_uber' &&
+        ch.mode !== 'in_bus' &&
+        ch.mode !== 'in_hitchhike' &&
+        ch.mode !== 'car_passenger' &&
+        isPointFarFromRoad(ch.x, ch.y);
+      const subNow = getSubstancesState(sNow);
+      const isCannabisFarFromRoadNow = isFarFromRoadNow && subNow.cannabisPhaseMinutesLeft > 0;
+      const currentDriveKmh = activeDriveRef.current ? activeDriveRef.current.speedKmh : 0;
+      const roadZoneNow = getRoadZoneInfoAtPoint(
+        activeDriveRef.current?.x ?? ch.x,
+        activeDriveRef.current?.y ?? ch.y
+      );
+      const currentStreetName = roadZoneNow.roadName;
+      const isSpeedingInCity = isDrivingNow && currentDriveKmh >= roadZoneNow.speedLimitKmh + 5;
+      const lightingNow = getDayNightLighting(sNow.currentTimeMinutes);
+      const inCityTunnelNow =
+        isDrivingNow && activeDriveRef.current
+          ? isPointInCityTunnel(activeDriveRef.current.x, activeDriveRef.current.y)
+          : false;
+      inCityTunnelRef.current = inCityTunnelNow;
+      const lightsModeNow = headlightsModeRef.current;
+      const missingLightsContext: 'tunnel' | 'night' | 'day' | null = !isDrivingNow
+        ? null
+        : inCityTunnelNow && lightsModeNow !== 'low'
+          ? 'tunnel'
+          : lightingNow.phase !== 'day' && lightsModeNow !== 'low'
+            ? 'night'
+            : lightingNow.phase === 'day' && !inCityTunnelNow && lightsModeNow === 'off'
+              ? 'day'
+              : null;
+      const isMissingLights = missingLightsContext !== null && currentDriveKmh > 12;
+      const isMissingAc =
+        isDrivingNow &&
+        Boolean(
+          activeOwnedCarRef.current &&
+            !activeOwnedCarRef.current.isStolenUnregistered &&
+            !activeOwnedCarRef.current.acPolicyActive
+        );
+      const impairedDriveRisk = isDrivingNow
+        ? getDrivingImpairedPatrolCheckRisk(sNow, Math.max(50, currentDriveKmh))
+        : null;
+      const isDuiDriving =
+        Boolean(impairedDriveRisk) &&
+        impairedDriveRisk!.activeStopReason === 'dui' &&
+        impairedDriveRisk!.alcoholStopChance > 0;
+      const isDrugDriving =
+        Boolean(impairedDriveRisk) &&
+        impairedDriveRisk!.activeStopReason === 'drug_dui' &&
+        impairedDriveRisk!.drugStopChance > 0;
+      const isDuiCycling =
+        !isDrivingNow &&
+        !isInsideAnyBuildingNow &&
+        !isHiddenInAlleyNow &&
+        Boolean(sNow.isRidingBikeInLive) &&
+        (sNow.intoxicationLevel || 0) >= 20;
+      const osintMods = getPoliceSurveillanceModifiers(sNow);
+      const isDrivingStolen = isDrivingNow && Boolean(activeOwnedCarRef.current?.isStolenUnregistered);
+      const isUnlicensedCityDrive = isDrivingNow && !sNow.hasDrivingLicense;
+      const isWantedOutside =
+        !inPrisonNow && legalNow.status === 'POSZUKIWANY' && !isInsideAnyBuildingNow && !isHiddenInAlleyNow;
+      const pedSearch =
+        !isDrivingNow && !isInsideAnyBuildingNow && !isPrisonWorldNow && !isHiddenInAlleyNow && ch.mode !== 'in_uber' && ch.mode !== 'in_bus'
+          ? evaluatePedestrianPoliceSearch(sNow)
+          : { allowed: false, triggerCode: null, reasonLabel: '' };
+      const patrolThreatActive =
+        !isPrisonWorldNow &&
+        !isHiddenInAlleyNow &&
+        (isWantedOutside ||
+          isSpeedingInCity ||
+          isMissingLights ||
+          isMissingAc ||
+          isDuiDriving ||
+          isDrugDriving ||
+          isDuiCycling ||
+          isDrivingStolen ||
+          isUnlicensedCityDrive ||
+          pedSearch.allowed);
+
+      const isOutsideCityNow = roadZoneNow.zoneId !== 'city' && roadZoneNow.zoneId !== 'east_city';
+      const cityStopChanceMult = isOutsideCityNow ? 1 : 0.58;
+      const getNextPatrolDelaySec = (outsideCity: boolean, threatActive: boolean): number => {
+        if (!outsideCity) {
+          // Reduced police patrol frequency inside cities (Main City & Nowe Miasto)
+          if (isDuiDriving || isDrugDriving || isWantedOutside) {
+            return (15 + Math.random() * 12) * osintMods.patrolCooldownMultiplier;
+          }
+          return (28 + Math.random() * 20) * osintMods.patrolCooldownMultiplier;
+        }
+        if (!threatActive) {
+          // Occasional ambient patrol outside the city (~38-66s)
+          return (38 + Math.random() * 28) * osintMods.patrolCooldownMultiplier;
+        }
+        if (isDuiDriving || isDrugDriving || isWantedOutside) {
+          return (18 + Math.random() * 14) * osintMods.patrolCooldownMultiplier;
+        }
+        return (26 + Math.random() * 22) * osintMods.patrolCooldownMultiplier;
+      };
+
+      if (!wasOutsideCityRef.current && isOutsideCityNow && !patrol.active) {
+        patrol.nextSpawnInSec = Math.max(
+          patrol.nextSpawnInSec,
+          (patrolThreatActive ? 20 : 34) + Math.random() * 18
+        );
+      }
+      wasOutsideCityRef.current = isOutsideCityNow;
+
+      const canAmbientOutsidePatrolSpawn =
+        isOutsideCityNow &&
+        !isPrisonWorldNow &&
+        !isInsideAnyBuildingNow &&
+        !isHiddenInAlleyNow &&
+        !isFarFromRoadNow &&
+        !isCannabisFarFromRoadNow &&
+        ch.mode !== 'seated' &&
+        ch.mode !== 'in_uber' &&
+        ch.mode !== 'in_bus';
+
+      if (patrol.active) {
+        const dir = patrol.lane === 0 ? -1 : 1;
+        const distToPlayerPatrol = Math.hypot(patrol.x - ch.x, patrol.y - ch.y);
+        const onFastHighway =
+          patrol.y >= A2_Y_TOP - 30 ||
+          (patrol.x >= S7_X_LEFT - 20 && patrol.x <= S7_X_RIGHT + 20) ||
+          (patrol.x >= S5_RECT.x - 10 && patrol.x <= S5_RECT.x + S5_RECT.w + 10 && patrol.y >= S5_RECT.y) ||
+          (patrol.x >= S8_X_LEFT && patrol.x <= S8_X_RIGHT && patrol.y >= S8_Y_TOP - 30 && patrol.y <= S8_Y_BOTTOM + 30);
+        const baseCruise = onFastHighway ? 350 : isOutsideCityNow ? 210 : 168;
+        const targetSpeed =
+          patrolThreatActive && distToPlayerPatrol < 300
+            ? Math.max(124, baseCruise * 0.72)
+            : baseCruise;
+        patrol.speed += (targetSpeed - patrol.speed) * Math.min(1, dt * 4);
+        if (patrol.axis === 'ns') {
+          patrol.y += dir * patrol.speed * dt;
+        } else {
+          patrol.x += dir * patrol.speed * dt;
+        }
+
+        const triggerInteractiveDrivingStop = (
+          curDrv: ActiveCarDriveState,
+          reason: ActivePoliceStopContext['reason'],
+          extra?: {
+            speedKmh?: number;
+            speedLimitKmh?: number;
+            inBuiltUpArea?: boolean;
+            lightingContext?: 'day' | 'night' | 'tunnel';
+            locationLabel?: string;
+          }
+        ) => {
+          if (activePoliceStopRef.current) return;
+          const ownedCarNow = activeOwnedCarRef.current;
+          patrol.active = false;
+          patrol.cooldownUntilMs = nowMs + 35000;
+          patrol.nextSpawnInSec = getNextPatrolDelaySec(isOutsideCityNow, patrolThreatActive);
+          curDrv.speed = 0;
+          playLiveSfx('alarm');
+          const dayPhase = getDayNightLighting(sNow.currentTimeMinutes).phase;
+          setActivePoliceStop({
+            carId: curDrv.carId,
+            carLabel: ownedCarNow
+              ? `${ownedCarNow.config.brand} ${ownedCarNow.config.modelName}`
+              : 'Samochód osobowy',
+            carColor: ownedCarNow?.config.paintHex || '#38bdf8',
+            carHp: ownedCarNow?.config.hp ?? 180,
+            reason,
+            speedKmh: Math.round(extra?.speedKmh ?? Math.max(35, currentDriveKmh)),
+            speedLimitKmh: Math.round(extra?.speedLimitKmh ?? roadZoneNow.speedLimitKmh),
+            inBuiltUpArea: extra?.inBuiltUpArea ?? roadZoneNow.inBuiltUpArea,
+            lightingContext: extra?.lightingContext,
+            locationLabel: extra?.locationLabel ?? currentStreetName,
+            isNight: dayPhase === 'night' || dayPhase === 'dusk',
+            isHighway:
+              roadZoneNow.zoneId === 'highway_a2' ||
+              roadZoneNow.zoneId === 'expressway_s8' ||
+              roadZoneNow.zoneId === 'expressway_s7',
+            carX: curDrv.x,
+            carY: curDrv.y,
+            carAngle: curDrv.angle,
+          });
+        };
+
+        if (patrolThreatActive && nowMs >= patrol.cooldownUntilMs && !activePoliceStopRef.current) {
+          const dxP = Math.abs(patrol.x - ch.x);
+          const distP = Math.hypot(patrol.x - ch.x, patrol.y - ch.y);
+          const nextPassCooldownMs = isOutsideCityNow ? 15000 : 26000;
+
+          if (isDuiDriving && distP < 155 && activeDriveRef.current && impairedDriveRisk) {
+            patrol.cooldownUntilMs = nowMs + nextPassCooldownMs;
+            if (Math.random() < impairedDriveRisk.alcoholStopChance * (isOutsideCityNow ? 1 : 0.78)) {
+              triggerInteractiveDrivingStop(activeDriveRef.current, 'dui', {
+                speedKmh: Math.max(45, currentDriveKmh),
+                locationLabel: currentStreetName,
+              });
+            }
+          } else if (isDrugDriving && distP < 155 && activeDriveRef.current && impairedDriveRisk) {
+            patrol.cooldownUntilMs = nowMs + nextPassCooldownMs;
+            if (Math.random() < impairedDriveRisk.drugStopChance * (isOutsideCityNow ? 1 : 0.78)) {
+              triggerInteractiveDrivingStop(activeDriveRef.current, 'drug_dui', {
+                speedKmh: Math.max(45, currentDriveKmh),
+                locationLabel: currentStreetName,
+              });
+            }
+          } else if (isSpeedingInCity && distP < 170 && activeDriveRef.current) {
+            patrol.cooldownUntilMs = nowMs + nextPassCooldownMs;
+            const overSpeed = Math.max(1, currentDriveKmh - roadZoneNow.speedLimitKmh);
+            const speedStopChance = isOutsideCityNow
+              ? clamp(0.44 + overSpeed * 0.012, 0.44, 0.95)
+              : clamp(0.24 + overSpeed * 0.009, 0.24, 0.78);
+            if (Math.random() < speedStopChance) {
+              triggerInteractiveDrivingStop(activeDriveRef.current, 'speeding', {
+                speedKmh: currentDriveKmh,
+                speedLimitKmh: roadZoneNow.speedLimitKmh,
+                inBuiltUpArea: roadZoneNow.inBuiltUpArea,
+                locationLabel: `${roadZoneNow.roadName} (limit ${roadZoneNow.speedLimitKmh} km/h)`,
+              });
+            }
+          } else if (isMissingLights && missingLightsContext && distP < 165 && activeDriveRef.current) {
+            patrol.cooldownUntilMs = nowMs + nextPassCooldownMs;
+            const baseLightChance =
+              missingLightsContext === 'tunnel' ? 0.75 : missingLightsContext === 'night' ? 0.58 : 0.36;
+            if (Math.random() < baseLightChance * cityStopChanceMult) {
+              triggerInteractiveDrivingStop(activeDriveRef.current, 'no_lights', {
+                speedKmh: Math.max(30, currentDriveKmh),
+                lightingContext: missingLightsContext,
+                locationLabel:
+                  missingLightsContext === 'tunnel'
+                    ? 'Tunel Miejski (Bulwar Południowy)'
+                    : currentStreetName,
+              });
+            }
+          } else if (isDuiCycling && distP < 125) {
+            patrol.active = false;
+            patrol.cooldownUntilMs = nowMs + nextPassCooldownMs;
+            playLiveSfx('alarm');
+            const bikeDuiRes = triggerBikeDuiPoliceStop(saveRef.current, {
+              locationLabel: `${currentStreetName} / Ścieżka rowerowa`,
+            });
+            onUpdateSaveRef.current(bikeDuiRes.nextState);
+            showToast('err', bikeDuiRes.message);
+          } else if (isDrivingStolen && !isWantedOutside && distP < 140 && activeDriveRef.current) {
+            patrol.cooldownUntilMs = nowMs + nextPassCooldownMs;
+            if (Math.random() < (isOutsideCityNow ? 0.85 : 0.6)) {
+              triggerInteractiveDrivingStop(activeDriveRef.current, 'stolen', {
+                speedKmh: Math.max(40, currentDriveKmh),
+                locationLabel: currentStreetName,
+              });
+            }
+          } else if (isUnlicensedCityDrive && distP < 140 && activeDriveRef.current) {
+            patrol.cooldownUntilMs = nowMs + nextPassCooldownMs;
+            const unlicensedStopProb = isOutsideCityNow
+              ? 0.26 + osintMods.roadCheckBonusProb * 0.5
+              : 0.14 + osintMods.roadCheckBonusProb * 0.35;
+            if (Math.random() < unlicensedStopProb) {
+              triggerInteractiveDrivingStop(activeDriveRef.current, 'no_license', {
+                speedKmh: Math.max(40, currentDriveKmh),
+                locationLabel: currentStreetName,
+              });
+            }
+          } else if (isMissingAc && distP < 150 && activeDriveRef.current) {
+            patrol.cooldownUntilMs = nowMs + nextPassCooldownMs;
+            if (Math.random() < (isOutsideCityNow ? 0.3 : 0.15)) {
+              triggerInteractiveDrivingStop(activeDriveRef.current, 'no_ac', {
+                speedKmh: Math.max(35, currentDriveKmh),
+                locationLabel: currentStreetName,
+              });
+            }
+          } else if (
+            (isWantedOutside || pedSearch.allowed) &&
+            (isFarFromRoadNow
+              ? distP < (isCannabisFarFromRoadNow ? 132 : 148)
+              : (dxP < 92 && Math.abs(patrol.y - ch.y) < 120 && !isNowInside) || distP < 155)
+          ) {
+            patrol.cooldownUntilMs = nowMs + 14000;
+            const farSpotChance = isCannabisFarFromRoadNow
+              ? distToRoadNow >= 180
+                ? 0.02
+                : 0.04
+              : isFarFromRoadNow
+                ? 0.08
+                : 1.0;
+            if (farSpotChance >= 1.0 || Math.random() < farSpotChance) {
+              patrol.active = false;
+              patrol.nextSpawnInSec = getNextPatrolDelaySec(isOutsideCityNow, patrolThreatActive);
+              playLiveSfx('alarm');
+
+            if (
+              pedSearch.allowed &&
+              !(isWantedOutside && getTotalCarriedDrugGrams(subNow.backpack) <= 0)
+            ) {
+              const searchRes = executeStreetSubstancePoliceSearch(
+                saveRef.current,
+                pedSearch.reasonLabel
+              );
+              onUpdateSaveRef.current(searchRes.nextState);
+              setOpenCyganModal(false);
+              if (isPlayerInPrison(searchRes.nextState)) {
+                const arrestHome = getActiveHomeWorldLayout(searchRes.nextState);
+                activeDriveRef.current = null;
+                uberRef.current.active = false;
+                ch.x = arrestHome.couchSeatPos.x;
+                ch.y = arrestHome.couchSeatPos.y;
+                ch.angle = Math.PI / 2;
+                ch.mode = 'seated';
+                ch.waypoints = [];
+                ch.isMoving = false;
+                setActiveBreakInCar(null);
+                setNearbyCar(null);
+              }
+              showToast('err', searchRes.message);
+            } else {
+              const arrest = resolvePoliceArrest(saveRef.current, 'patrol');
+              onUpdateSaveRef.current(arrest.nextState);
+              const arrestHome = getActiveHomeWorldLayout(arrest.nextState);
+
+              activeDriveRef.current = null;
+              uberRef.current.active = false;
+              ch.x = arrestHome.couchSeatPos.x;
+              ch.y = arrestHome.couchSeatPos.y;
+              ch.angle = Math.PI / 2;
+              ch.mode = 'seated';
+              ch.waypoints = [];
+              ch.isMoving = false;
+              setActiveBreakInCar(null);
+              setNearbyCar(null);
+              showToast('err', arrest.message);
+            }
+            }
+          }
+        }
+
+        if (
+          patrol.x < -180 ||
+          patrol.x > WORLD_W + 180 ||
+          patrol.y < -180 ||
+          patrol.y > WORLD_H + 180 ||
+          (isOutsideCityNow && distToPlayerPatrol > 1600)
+        ) {
+          patrol.active = false;
+          patrol.nextSpawnInSec = getNextPatrolDelaySec(isOutsideCityNow, patrolThreatActive);
+        }
+      } else if (patrolThreatActive || canAmbientOutsidePatrolSpawn) {
+        patrol.nextSpawnInSec -= dt;
+        if (patrol.nextSpawnInSec <= 0) {
+          const lane: 0 | 1 = Math.random() < 0.5 ? 0 : 1;
+          patrol.active = true;
+          patrol.lane = lane;
+          // Patrol spawns along the exact corridor closest to the player across the whole 45x45 km world
+          if (Math.abs(ch.y - (A2_Y_TOP + 160)) <= 420) {
+            patrol.axis = 'ew';
+            patrol.y = lane === 0 ? A2_WB_LANES[1] : A2_EB_LANES[1];
+            patrol.x =
+              lane === 0
+                ? clamp(ch.x + 860, A2_X_LEFT + 200, A2_X_RIGHT)
+                : clamp(ch.x - 860, A2_X_LEFT, A2_X_RIGHT - 200);
+          } else if (Math.abs(ch.x - (A1_RECT.x + A1_RECT.w / 2)) <= 320) {
+            patrol.axis = 'ns';
+            patrol.x = lane === 0 ? A1_RECT.x + 188 : A1_RECT.x + 52;
+            patrol.y =
+              lane === 0
+                ? clamp(ch.y + 820, A1_RECT.y + 200, A1_RECT.y + A1_RECT.h - 200)
+                : clamp(ch.y - 820, A1_RECT.y + 200, A1_RECT.y + A1_RECT.h - 200);
+          } else if (
+            ch.x >= EAST_CITY_WEST_X - 180 &&
+            ch.x <= EAST_CITY_EAST_X + 200 &&
+            ch.y >= MC_DY &&
+            ch.y <= A2_Y_TOP + 400
+          ) {
+            const nearWestRing =
+              Math.abs(ch.x - (EAST_CITY_WEST_RING_RECT.x + 48)) < 140 &&
+              ch.y > 540 + MC_DY &&
+              ch.y < 1700 + MC_DY;
+            const nearArt1 =
+              Math.abs(ch.x - (EAST_CITY_ARTERIAL_1_RECT.x + 60)) < 170 && ch.y > 1920 + MC_DY;
+            const nearArt2 =
+              Math.abs(ch.x - (EAST_CITY_ARTERIAL_2_RECT.x + 60)) < 170 && ch.y > 1920 + MC_DY;
+            const nearArt3 =
+              Math.abs(ch.x - (EAST_CITY_ARTERIAL_3_RECT.x + 60)) < 170 && ch.y > 1920 + MC_DY;
+            if (nearArt1 || nearArt2 || nearArt3 || nearWestRing) {
+              const art = nearWestRing
+                ? EAST_CITY_WEST_RING_RECT
+                : nearArt1
+                  ? EAST_CITY_ARTERIAL_1_RECT
+                  : nearArt2
+                    ? EAST_CITY_ARTERIAL_2_RECT
+                    : EAST_CITY_ARTERIAL_3_RECT;
+              patrol.axis = 'ns';
+              patrol.x = nearWestRing
+                ? lane === 0
+                  ? art.x + 72
+                  : art.x + 24
+                : lane === 0
+                  ? art.x + 88
+                  : art.x + 32;
+              patrol.y =
+                lane === 0
+                  ? clamp(ch.y + 680, art.y + 180, art.y + art.h - 120)
+                  : clamp(ch.y - 680, art.y + 120, art.y + art.h - 180);
+            } else {
+              patrol.axis = 'ew';
+              patrol.y =
+                ch.y >= 1495 + MC_DY
+                  ? lane === 0
+                    ? FAR_SOUTH_LANE_0_Y
+                    : FAR_SOUTH_LANE_1_Y
+                  : ch.y >= 860 + MC_DY
+                    ? lane === 0
+                      ? SOUTH_LANE_0_Y
+                      : SOUTH_LANE_1_Y
+                    : lane === 0
+                      ? LANE_0_Y
+                      : LANE_1_Y;
+              patrol.x =
+                lane === 0
+                  ? clamp(ch.x + 660, EAST_CITY_WEST_X + 120, EAST_CITY_EAST_X)
+                  : clamp(ch.x - 660, EAST_CITY_WEST_X, EAST_CITY_EAST_X - 120);
+            }
+          } else if (
+            ch.x >= VILLAGE3_STREET_RECT.x - 100 &&
+            ch.x <= VILLAGE3_STREET_RECT.x + VILLAGE3_STREET_RECT.w + 100 &&
+            ch.y >= 1950 + MC_DY &&
+            ch.y < A2_Y_TOP - 380
+          ) {
+            patrol.axis = 'ew';
+            patrol.y = lane === 0 ? VILLAGE3_WB_LANE_Y : VILLAGE3_EB_LANE_Y;
+            patrol.x =
+              lane === 0
+                ? clamp(ch.x + 680, VILLAGE3_STREET_RECT.x + 120, VILLAGE3_STREET_RECT.x + VILLAGE3_STREET_RECT.w)
+                : clamp(ch.x - 680, VILLAGE3_STREET_RECT.x, VILLAGE3_STREET_RECT.x + VILLAGE3_STREET_RECT.w - 120);
+          } else if (
+            ch.x >= DK50_RECT.x - 180 &&
+            ch.x <= DK50_RECT.x + DK50_RECT.w + 180 &&
+            ch.y >= 640 + MC_DY &&
+            ch.y < A2_Y_TOP - 380
+          ) {
+            patrol.axis = 'ns';
+            patrol.x = lane === 0 ? DK50_NB_LANE_X : DK50_SB_LANE_X;
+            patrol.y =
+              lane === 0
+                ? clamp(ch.y + 720, DK50_RECT.y + 180, DK50_RECT.y + DK50_RECT.h - 120)
+                : clamp(ch.y - 720, DK50_RECT.y + 120, DK50_RECT.y + DK50_RECT.h - 180);
+          } else if (
+            ch.x >= DK92_RECT.x - 180 &&
+            ch.x <= DK92_RECT.x + DK92_RECT.w + 180 &&
+            ch.y > 820 + MC_DY &&
+            ch.y < A2_Y_TOP - 380
+          ) {
+            patrol.axis = 'ns';
+            patrol.x = lane === 0 ? DK92_NB_LANE_X : DK92_SB_LANE_X;
+            patrol.y =
+              lane === 0
+                ? clamp(ch.y + 720, DK92_RECT.y + 180, DK92_RECT.y + DK92_RECT.h - 120)
+                : clamp(ch.y - 720, DK92_RECT.y + 120, DK92_RECT.y + DK92_RECT.h - 180);
+          } else if (
+            ch.x >= S5_RECT.x - 100 &&
+            ch.x <= S5_RECT.x + S5_RECT.w + 100 &&
+            ch.y >= S5_RECT.y + 40 &&
+            ch.y < A2_Y_TOP - 380
+          ) {
+            patrol.axis = 'ns';
+            patrol.x = lane === 0 ? S5_NB_LANE_X : S5_SB_LANE_X;
+            patrol.y =
+              lane === 0
+                ? clamp(ch.y + 680, S5_RECT.y + 160, S5_RECT.y + S5_RECT.h - 120)
+                : clamp(ch.y - 680, S5_RECT.y + 120, S5_RECT.y + S5_RECT.h - 160);
+          } else if (
+            ch.x >= MC_DX - 100 &&
+            ch.x <= WEST_RING_RECT.x + WEST_RING_RECT.w + 90 &&
+            ch.y >= 1860 + MC_DY &&
+            ch.y < A2_Y_TOP - 380
+          ) {
+            patrol.axis = 'ns';
+            patrol.x = lane === 0 ? WEST_RING_RECT.x + 54 : WEST_RING_RECT.x + 20;
+            patrol.y =
+              lane === 0
+                ? clamp(ch.y + 680, WEST_RING_RECT.y + 160, WEST_RING_RECT.y + WEST_RING_RECT.h - 120)
+                : clamp(ch.y - 680, WEST_RING_RECT.y + 120, WEST_RING_RECT.y + WEST_RING_RECT.h - 160);
+          } else if (
+            ch.x >= S7_X_LEFT - 120 &&
+            ch.x <= S7_X_RIGHT + 120 &&
+            ch.y > S7_Y_TOP &&
+            ch.y < A2_Y_TOP - 380
+          ) {
+            patrol.axis = 'ns';
+            patrol.x = lane === 0 ? 6650 + MC_DX : 6550 + MC_DX;
+            patrol.y =
+              lane === 0
+                ? clamp(ch.y + 720, S7_Y_TOP + 200, S7_Y_BOTTOM)
+                : clamp(ch.y - 720, S7_Y_TOP, S7_Y_BOTTOM - 200);
+          } else if (ch.x >= 11820 + MC_DX && ch.x <= EAST_CITY_WEST_X && ch.y >= MC_DY && ch.y <= 920 + MC_DY) {
+            patrol.axis = 'ew';
+            patrol.y = lane === 0 ? VILLAGE2_WB_LANE_Y : VILLAGE2_EB_LANE_Y;
+            patrol.x =
+              lane === 0
+                ? clamp(ch.x + 680, 11820 + MC_DX + 120, VILLAGE2_STREET_RECT.x + VILLAGE2_STREET_RECT.w)
+                : clamp(ch.x - 680, 11820 + MC_DX, VILLAGE2_STREET_RECT.x + VILLAGE2_STREET_RECT.w - 120);
+          } else if (ch.x >= S8_X_LEFT - 120 && ch.x < 11820 + MC_DX && ch.y >= MC_DY && ch.y <= 920 + MC_DY) {
+            patrol.axis = 'ew';
+            patrol.y = lane === 0 ? VILLAGE_WB_LANE_Y : VILLAGE_EB_LANE_Y;
+            patrol.x =
+              lane === 0
+                ? clamp(ch.x + 680, 9320 + MC_DX, 11780 + MC_DX)
+                : clamp(ch.x - 680, 9320 + MC_DX, 11700 + MC_DX);
+          } else if (
+            ch.x >= S8_X_LEFT - 120 &&
+            ch.x <= S8_X_RIGHT + 120 &&
+            ch.y >= S8_Y_TOP - 300 &&
+            ch.y <= S8_Y_BOTTOM + 300
+          ) {
+            patrol.axis = 'ew';
+            patrol.y = lane === 0 ? S8_WB_LANE_1 : S8_EB_LANE_1;
+            patrol.x =
+              lane === 0
+                ? clamp(ch.x + 760, S8_X_LEFT + 120, S8_X_RIGHT)
+                : clamp(ch.x - 760, S8_X_LEFT, S8_X_RIGHT - 120);
+          } else if (
+            ch.x >= MC_DX - 100 &&
+            ch.x <= S7_X_LEFT + 120 &&
+            ch.y >= MC_DY &&
+            ch.y <= 2100 + MC_DY
+          ) {
+            patrol.axis = 'ew';
+            if (ch.y >= 1495 + MC_DY) {
+              patrol.y = lane === 0 ? FAR_SOUTH_LANE_0_Y : FAR_SOUTH_LANE_1_Y;
+            } else if (ch.y >= 860 + MC_DY) {
+              patrol.y = lane === 0 ? SOUTH_LANE_0_Y : SOUTH_LANE_1_Y;
+            } else {
+              patrol.y = lane === 0 ? LANE_0_Y : LANE_1_Y;
+            }
+            patrol.x =
+              lane === 0
+                ? clamp(ch.x + 620, 400 + MC_DX, S7_X_LEFT + 40)
+                : clamp(ch.x - 620, 20 + MC_DX, S7_X_LEFT - 300);
+          } else {
+            // Regional 45x45 km corridor spawn near player
+            const snapped = snapPointToNearestRoad(ch.x, ch.y);
+            patrol.axis = 'ew';
+            patrol.y = snapped.curbPoint.y + (lane === 0 ? -18 : 18);
+            patrol.x = clamp(snapped.curbPoint.x + (lane === 0 ? 640 : -640), 120, WORLD_W - 120);
+          }
+          const fastSpawn =
+            Math.abs(patrol.y - (A2_Y_TOP + 160)) <= 220 ||
+            Math.abs(patrol.x - (A1_RECT.x + A1_RECT.w / 2)) <= 220 ||
+            (patrol.axis === 'ns' && patrol.x < 10000 + MC_DX) ||
+            (patrol.x >= S8_X_LEFT && patrol.x <= S8_X_RIGHT && patrol.y >= S8_Y_TOP - 30 && patrol.y <= S8_Y_BOTTOM + 30);
+          patrol.speed = fastSpawn ? 340 : isOutsideCityNow ? 200 : 152;
+        }
+      } else {
+        patrol.nextSpawnInSec = Math.min(
+          patrol.nextSpawnInSec,
+          (isOutsideCityNow ? 34 : 24) * osintMods.patrolCooldownMultiplier
+        );
+      }
+
+      // ========================
+      // F. STREET & HIGHWAY TRAFFIC (HIGHER OUTSIDE CITY & A2 HIGHWAY, LOWER AT NIGHT)
+      // ========================
+      const trafficDensity = getTrafficDensityForTime(sNow.currentTimeMinutes, ch.x, ch.y);
+      nextTrafficSpawnRef.current -= dt;
+      if (nextTrafficSpawnRef.current <= 0) {
+        nextTrafficSpawnRef.current =
+          trafficDensity.spawnIntervalSec * (0.75 + Math.random() * 0.55);
+        if (trafficCarsRef.current.length < trafficDensity.maxCars) {
+          const lane: 0 | 1 = Math.random() < 0.5 ? 0 : 1;
+          const spawned = spawnTrafficCar(lane, trafficCarsRef.current, undefined, ch.x, ch.y);
+          if (spawned) trafficCarsRef.current.push(spawned);
+        }
+      }
+
+      const nextTraffic: LiveTrafficCar[] = [];
+      const activeCj = carjackingSceneRef.current;
+      const ownParkedPos =
+        !isDrivingNow && activeOwnedCarRef.current ? getOwnCarWorldPos(sNow) : null;
+
+      for (const car of trafficCarsRef.current) {
+        if (hitchhikeRideRef.current?.active && hitchhikeRideRef.current.carId === car.id) {
+          nextTraffic.push(car);
+          continue;
+        }
+        const dir = car.lane === 0 ? -1 : 1;
+        const isNs = car.axis === 'ns';
+        const roadId = car.roadId ?? 'main';
+        const isCarInActiveRobbery = Boolean(activeCj && activeCj.carId === car.id);
+        let mustStop = false;
+
+        if (car.abandonedForPlayer) {
+          mustStop = true;
+          car.speed = 0;
+        } else if (car.fleeingAfterRobbery) {
+          // Victim floored the gas after robbery attempt — do not yield to player
+          mustStop = false;
+        } else if (
+          isCarInActiveRobbery &&
+          activeCj &&
+          activeCj.phase !== 'driver_fleeing_car' &&
+          activeCj.phase !== 'driver_resisting'
+        ) {
+          mustStop = true;
+        } else {
+          // 1. Yield to pedestrian standing in front of car on road -> hold stopped so player can walk beside door!
+          if (
+            !isDrivingNow &&
+            ch.mode !== 'in_uber' &&
+            ch.mode !== 'in_bus' &&
+            ch.mode !== 'in_hitchhike' &&
+            ch.mode !== 'car_passenger'
+          ) {
+            if (isNs && ch.x > car.x - 42 && ch.x < car.x + 42) {
+              const forwardDist = (ch.y - car.y) * dir;
+              if (forwardDist > 12 && forwardDist < 125) {
+                mustStop = true;
+                if (isCarjackableTrafficCar(car)) {
+                  car.stoppedByPlayerUntilMs = Math.max(car.stoppedByPlayerUntilMs || 0, nowMs + 8500);
+                }
+              }
+            } else if (!isNs && ch.y > car.y - 42 && ch.y < car.y + 42) {
+              const forwardDist = (ch.x - car.x) * dir;
+              if (forwardDist > 12 && forwardDist < 125) {
+                mustStop = true;
+                if (isCarjackableTrafficCar(car)) {
+                  car.stoppedByPlayerUntilMs = Math.max(car.stoppedByPlayerUntilMs || 0, nowMs + 8500);
+                }
+              }
+            }
+          }
+
+          // 1b. Rare Roadside Hitchhike Roll (evaluate each passing vehicle ONCE while player waits with thumb out)
+          if (
+            hitchhikingWaitingRef.current &&
+            !activeHitchhikeOfferRef.current &&
+            ch.mode === 'free_roam' &&
+            !car.hitchhikeStopped &&
+            car.speed > 20 &&
+            !hitchhikeEvaluatedCarIdsRef.current.has(car.id)
+          ) {
+            const distToHitchhiker = Math.hypot(car.x - ch.x, car.y - ch.y);
+            if (distToHitchhiker < 225) {
+              if (hitchhikeEvaluatedCarIdsRef.current.size > 160) {
+                hitchhikeEvaluatedCarIdsRef.current.clear();
+              }
+              hitchhikeEvaluatedCarIdsRef.current.add(car.id);
+              const hhWeather = resolveLiveWeatherState({
+                isoDate: sNow.currentDate,
+                timeMinutes: sNow.currentTimeMinutes,
+                seasonOverride: seasonOverrideRef.current,
+                weatherOverride: weatherOverrideRef.current,
+              });
+              const { willStop } = evaluateHitchhikeStopChance(
+                car,
+                sNow.currentTimeMinutes,
+                hhWeather.requiresHeadlights
+              );
+              if (willStop) {
+                car.hitchhikeStopped = true;
+                car.stoppedByPlayerUntilMs = nowMs + 45000;
+                mustStop = true;
+                hitchhikingWaitingRef.current = false;
+                setHitchhikingWaiting(false);
+                const offer = createHitchhikeOffer(car, ch.x, ch.y, sNow);
+                setHitchhikeSelectedSeat(
+                  getFirstPassengerSeat({
+                    seatsCount: offer.seatsCount,
+                    doorsCount: offer.doorsCount,
+                    carClass: offer.carClass,
+                    vehicleKind: offer.vehicleKind,
+                  })
+                );
+                setActiveHitchhikeOffer(offer);
+                playLiveSfx('horn');
+                showToast(
+                  'ok',
+                  `👍 Zatrzymał się ${offer.brand} ${offer.modelName}! Wybierz miejsce i cel podróży.`
+                );
+              } else {
+                hitchhikeIgnoredCountRef.current += 1;
+                setHitchhikeIgnoredCount(hitchhikeIgnoredCountRef.current);
+              }
+            }
+          }
+
+          // 2. Yield to player's own car blocking the lane (roadblock carjacking)
+          if (!mustStop && ownParkedPos) {
+            const forwardDist = isNs ? (ownParkedPos.y - car.y) * dir : (ownParkedPos.x - car.x) * dir;
+            const lateralDist = isNs ? Math.abs(ownParkedPos.x - car.x) : Math.abs(ownParkedPos.y - car.y);
+            if (lateralDist < 42 && forwardDist > 18 && forwardDist < 130) {
+              mustStop = true;
+              if (isCarjackableTrafficCar(car)) {
+                car.stoppedByPlayerUntilMs = Math.max(car.stoppedByPlayerUntilMs || 0, nowMs + 8500);
+              }
+            }
+          }
+
+          // 3. Keep stopped if player recently halted this vehicle (and refresh while player stands beside it)
+          if (car.stoppedByPlayerUntilMs && car.stoppedByPlayerUntilMs > nowMs) {
+            mustStop = true;
+            if (
+              !isDrivingNow &&
+              ch.mode !== 'in_uber' &&
+              ch.mode !== 'in_bus' &&
+              ch.mode !== 'in_hitchhike' &&
+              car.speed < 28 &&
+              Math.hypot(car.x - ch.x, car.y - ch.y) < 135
+            ) {
+              car.stoppedByPlayerUntilMs = Math.max(car.stoppedByPlayerUntilMs, nowMs + 2800);
+            }
+          }
+
+          // 4. Yield to vehicle ahead in the same lane
+          if (!mustStop) {
+            for (const other of trafficCarsRef.current) {
+              if (
+                other.id === car.id ||
+                other.lane !== car.lane ||
+                (other.roadId ?? 'main') !== roadId
+              ) {
+                continue;
+              }
+              const forwardDist = isNs ? (other.y - car.y) * dir : (other.x - car.x) * dir;
+              const lateralDist = isNs ? Math.abs(other.x - car.x) : Math.abs(other.y - car.y);
+              if (lateralDist < 28 && forwardDist > 0 && forwardDist < 145) {
+                mustStop = true;
+                break;
+              }
+            }
+          }
+        }
+
+        const effectiveMaxSpeed = car.fleeingAfterRobbery ? car.maxSpeed * 1.48 : car.maxSpeed;
+        const brakeDecel = isCarInActiveRobbery ? 540 : 360;
+        const accelRate = car.fleeingAfterRobbery ? 310 : 185;
+
+        car.braking = mustStop && !car.abandonedForPlayer;
+        car.speed = mustStop
+          ? Math.max(0, car.speed - brakeDecel * dt)
+          : Math.min(effectiveMaxSpeed, car.speed + accelRate * dt);
+
+        if (car.hitchhikeStopped && (!car.stoppedByPlayerUntilMs || car.stoppedByPlayerUntilMs <= nowMs)) {
+          car.hitchhikeStopped = false;
+        }
+
+        const bounds = getTrafficRoadBounds(roadId);
+        const distFromPlayer = Math.hypot(car.x - ch.x, car.y - ch.y);
+        const cullDistance = trafficDensity.isNightQuiet ? 1750 : 2800;
+        const keepProtected =
+          isCarInActiveRobbery ||
+          Boolean(car.hitchhikeStopped) ||
+          Boolean(
+            passengerCarContextRef.current?.kind === 'traffic_car' &&
+              passengerCarContextRef.current.carId === car.id
+          ) ||
+          (Boolean(car.abandonedForPlayer) && distFromPlayer < 3600) ||
+          (Boolean(car.stoppedByPlayerUntilMs && car.stoppedByPlayerUntilMs > nowMs) && distFromPlayer < 900);
+        const withinPlayerWindow =
+          keepProtected ||
+          distFromPlayer < cullDistance ||
+          (nextTraffic.length < trafficDensity.maxCars && distFromPlayer < 3600);
+        // Pleasant stereo pass-by Doppler whoosh when street traffic passes close to the player
+        if (
+          !isInsideAnyBuildingNow &&
+          distFromPlayer < 290 &&
+          car.speed > 75 &&
+          nowMs - lastPassingWhooshGlobalMsRef.current > 420
+        ) {
+          const lastCarWhoosh = passingTrafficWhooshMapRef.current[car.id] ?? 0;
+          if (nowMs - lastCarWhoosh > 4500) {
+            passingTrafficWhooshMapRef.current[car.id] = nowMs;
+            lastPassingWhooshGlobalMsRef.current = nowMs;
+            const stereoPan = clamp((car.x - ch.x) / 260, -0.8, 0.8);
+            const isHeavy =
+              car.vehicleKind === 'semi_truck' ||
+              car.vehicleKind === 'bus' ||
+              car.vehicleKind === 'van';
+            playPassingTrafficWhooshSfx(stereoPan, clamp(car.speed / 280, 0.25, 1), isHeavy);
+          }
+        }
+
+        if (isNs) {
+          car.y += dir * car.speed * dt;
+          if (car.y > bounds.min && car.y < bounds.max && withinPlayerWindow) {
+            nextTraffic.push(car);
+          }
+        } else {
+          car.x += dir * car.speed * dt;
+          if (car.x > bounds.min && car.x < bounds.max && withinPlayerWindow) {
+            nextTraffic.push(car);
+          }
+        }
+      }
+      trafficCarsRef.current = nextTraffic;
+
+      // Advance active carjacking scene animations (approach, money handover, driver exiting & fleeing)
+      if (carjackingSceneRef.current) {
+        const cj = carjackingSceneRef.current;
+        const tCar = trafficCarsRef.current.find((c) => c.id === cj.carId);
+        if (tCar) {
+          cj.carX = tCar.x;
+          cj.carY = tCar.y;
+          cj.carAngle = getTrafficCarAngle(tCar);
+        }
+        cj.phaseTimerSec += dt;
+        let shouldSyncReact = false;
+
+        if (cj.phase === 'approaching') {
+          cj.approachProgress = Math.min(1, cj.approachProgress + dt * 2.4);
+          if (cj.approachProgress >= 1) {
+            cj.phase = 'confronting';
+            cj.phaseTimerSec = 0;
+            shouldSyncReact = true;
+          }
+        } else if (cj.phase === 'handing_money') {
+          cj.moneyHandoverProgress = Math.min(1, cj.moneyHandoverProgress + dt * 1.15);
+          if (cj.moneyHandoverProgress >= 1) {
+            cj.phase = cj.resolvedEnded ? 'driver_fleeing_car' : 'confronting';
+            cj.phaseTimerSec = 0;
+            shouldSyncReact = true;
+          }
+        } else if (cj.phase === 'driver_exiting') {
+          cj.driverExitProgress = Math.min(1, cj.driverExitProgress + dt * 1.05);
+          const exitDist = 14 + cj.driverExitProgress * 30;
+          const outAngle = cj.carAngle - Math.PI / 2;
+          cj.driverFootX = cj.carX + Math.cos(outAngle) * exitDist;
+          cj.driverFootY = cj.carY + Math.sin(outAngle) * exitDist;
+          cj.driverFootAngle = outAngle;
+          if (cj.driverExitProgress >= 1) {
+            if (tCar) {
+              tCar.abandonedForPlayer = true;
+              tCar.speed = 0;
+              tCar.braking = false;
+            }
+            cj.phase = 'driver_fleeing_foot';
+            cj.phaseTimerSec = 0;
+            shouldSyncReact = true;
+          }
+        } else if (cj.phase === 'driver_fleeing_foot') {
+          const fleeAngle = cj.carAngle - Math.PI / 2 + 0.35;
+          const fleeSpeed = cj.driverPulledOut ? 112 : 86;
+          cj.driverFootX += Math.cos(fleeAngle) * fleeSpeed * dt;
+          cj.driverFootY += Math.sin(fleeAngle) * fleeSpeed * dt;
+          cj.driverFootAngle = fleeAngle;
+          if (cj.phaseTimerSec >= 1.35) {
+            cj.phase = 'car_ready_to_enter';
+            cj.phaseTimerSec = 0;
+            shouldSyncReact = true;
+          }
+        }
+
+        if (shouldSyncReact) {
+          setActiveCarjackingScene({ ...cj });
+        }
+      }
+
+      // ========================
+      // F2. NPC CYCLISTS & LIVING PEDESTRIANS (HIGHER NIGHT WEIRDOS 18:30–05:30)
+      // ========================
+      if (!isPrisonWorldNow) {
+        nextCyclistSpawnRef.current -= dt;
+        if (nextCyclistSpawnRef.current <= 0) {
+          nextCyclistSpawnRef.current = 5.5 + Math.random() * 4.5;
+          if (cyclistsRef.current.length < 3) {
+            const spawnedCyc = spawnLiveCyclistNpc(cyclistsRef.current);
+            if (spawnedCyc) cyclistsRef.current.push(spawnedCyc);
+          }
+        }
+        const nextCyclists: LiveCyclistNpc[] = [];
+        for (const cyc of cyclistsRef.current) {
+          if (cyc.robbed) continue;
+          cyc.x += cyc.direction * cyc.speedPxPerSec * dt;
+          if (cyc.x > -150 && cyc.x < WORLD_W + 150) {
+            nextCyclists.push(cyc);
+          }
+        }
+        cyclistsRef.current = nextCyclists;
+
+        nextPedSpawnRef.current -= dt;
+        if (nextPedSpawnRef.current <= 0) {
+          nextPedSpawnRef.current = 1.8 + Math.random() * 2.0;
+          const spawnedPed = spawnLivePedestrianNpc(
+            pedestriansRef.current,
+            sNow.currentTimeMinutes,
+            ch.x
+          );
+          if (spawnedPed) pedestriansRef.current.push(spawnedPed);
+        }
+
+        const ownedCarForSpotters = activeOwnedCarRef.current;
+        const playerHasLuxuryCar =
+          ownedCarForSpotters !== null && isLuxuryPlayerCarForSpotters(ownedCarForSpotters);
+        const drvNowForSpotters = activeDriveRef.current;
+        const playerCarWorldPos = ownedCarForSpotters
+          ? drvNowForSpotters
+            ? { x: drvNowForSpotters.x, y: drvNowForSpotters.y }
+            : getOwnCarWorldPos(sNow)
+          : null;
+        const playerCarIsMoving = Boolean(
+          drvNowForSpotters && Math.abs(drvNowForSpotters.speed) >= 14
+        );
+        const playerCarShortLabel = ownedCarForSpotters
+          ? `${ownedCarForSpotters.config.brand} ${ownedCarForSpotters.config.modelName}`
+          : '';
+
+        const nextPeds: LivePedestrianNpc[] = [];
+        for (const ped of pedestriansRef.current) {
+          ped.erraticPhase += dt;
+
+          if (ped.kind === 'spotter') {
+            const prevPose = ped.photoPoseTimerSec ?? 0;
+            ped.photoFlashTimerSec = Math.max(0, (ped.photoFlashTimerSec ?? 0) - dt);
+            ped.photoPoseTimerSec = Math.max(0, prevPose - dt);
+            ped.photoCooldownSec = Math.max(0, (ped.photoCooldownSec ?? 0) - dt);
+
+            if ((ped.photoPoseTimerSec ?? 0) > 0) {
+              // Second rapid-shutter flash halfway through the photo burst
+              if (prevPose > 1.35 && (ped.photoPoseTimerSec ?? 0) <= 1.35) {
+                ped.photoFlashTimerSec = 0.42;
+              }
+              // Keep tracking the player's luxury car if that's what they are photographing
+              if (
+                playerHasLuxuryCar &&
+                playerCarWorldPos &&
+                ped.photoTargetLabel === playerCarShortLabel &&
+                Math.hypot(playerCarWorldPos.x - ped.x, playerCarWorldPos.y - ped.y) < 340
+              ) {
+                ped.photoTargetX = playerCarWorldPos.x;
+                ped.photoTargetY = playerCarWorldPos.y;
+                ped.photoTargetIsMoving = playerCarIsMoving;
+              }
+            } else {
+              // Walk along the city sidewalk and bounce inside city limits so spotters stay in the cities
+              ped.x += ped.direction * ped.speedPxPerSec * dt;
+              const inEastCity = ped.x >= EAST_CITY_WEST_X - 300;
+              if (inEastCity) {
+                if (ped.x < EAST_CITY_WEST_X + 80) {
+                  ped.x = EAST_CITY_WEST_X + 80;
+                  ped.direction = 1;
+                } else if (ped.x > EAST_CITY_EAST_X - 80) {
+                  ped.x = EAST_CITY_EAST_X - 80;
+                  ped.direction = -1;
+                }
+              } else {
+                if (ped.x < 110 + MC_DX) {
+                  ped.x = 110 + MC_DX;
+                  ped.direction = 1;
+                } else if (ped.x > 5440 + MC_DX) {
+                  ped.x = 5440 + MC_DX;
+                  ped.direction = -1;
+                }
+              }
+
+              // Periodically check for nearby standing or moving luxury cars to photograph
+              if ((ped.photoCooldownSec ?? 0) <= 0) {
+                let triggeredPhoto = false;
+
+                // 1. Check player's own luxury car (standing/parked OR driving by)
+                if (playerHasLuxuryCar && playerCarWorldPos) {
+                  const distToPlayerCar = Math.hypot(
+                    playerCarWorldPos.x - ped.x,
+                    playerCarWorldPos.y - ped.y
+                  );
+                  const maxSpotDist = playerCarIsMoving ? 295 : 255;
+                  if (distToPlayerCar <= maxSpotDist) {
+                    ped.photoTargetX = playerCarWorldPos.x;
+                    ped.photoTargetY = playerCarWorldPos.y;
+                    ped.photoTargetLabel = playerCarShortLabel;
+                    ped.photoTargetIsMoving = playerCarIsMoving;
+                    ped.photoPoseTimerSec = 2.6;
+                    ped.photoFlashTimerSec = 0.48;
+                    ped.photoCooldownSec = playerCarIsMoving
+                      ? 14.0 + Math.random() * 10.0
+                      : 18.0 + Math.random() * 14.0;
+                    ped.currentSpeech = formatSpotterPhotoComment(
+                      playerCarShortLabel,
+                      playerCarIsMoving
+                    );
+                    triggeredPhoto = true;
+
+                    if (Math.hypot(ch.x - ped.x, ch.y - ped.y) < 380) {
+                      playLiveSfx('lock_hit');
+                      if (nowMs - lastSpotterPlayerToastMsRef.current > 45_000) {
+                        lastSpotterPlayerToastMsRef.current = nowMs;
+                        showToast(
+                          'ok',
+                          playerCarIsMoving
+                            ? `📸 Spotter (${ped.name}) sfotografował Twoje ${playerCarShortLabel} w trakcie jazdy!`
+                            : `📸 Spotter (${ped.name}) robi sesję zdjęciową Twojemu zaparkowanemu ${playerCarShortLabel}!`
+                        );
+                      }
+                    }
+                  }
+                }
+
+                // 2. Check passing new sport traffic cars (300+ KM, 300k+ PLN) or eligible parked sport cars
+                if (!triggeredPhoto) {
+                  let bestTarget: {
+                    x: number;
+                    y: number;
+                    label: string;
+                    isMoving: boolean;
+                    dist: number;
+                  } | null = null;
+
+                  // Passing sport traffic cars only (no regular SUVs/sedans)
+                  for (const tc of trafficCarsRef.current) {
+                    if (tc.carClass !== 'sport') continue;
+                    const d = Math.hypot(tc.x - ped.x, tc.y - ped.y);
+                    if (d <= 220 && (!bestTarget || d < bestTarget.dist)) {
+                      bestTarget = {
+                        x: tc.x,
+                        y: tc.y,
+                        label: 'Nowy Supercar 300+ KM',
+                        isMoving: tc.speed > 10,
+                        dist: d,
+                      };
+                    }
+                  }
+
+                  // Standing/parked cars: must be new, sporty, >= 300 HP, and >= 300 000 PLN
+                  for (const pc of parkedCarsRef.current) {
+                    if (!isParkedCarEligibleForSpotters(pc)) continue;
+                    const d = Math.hypot(pc.x - ped.x, pc.y - ped.y);
+                    if (d <= 220 && (!bestTarget || d < bestTarget.dist || Math.random() < 0.45)) {
+                      bestTarget = {
+                        x: pc.x,
+                        y: pc.y,
+                        label: `${pc.brand} ${pc.modelName}`,
+                        isMoving: false,
+                        dist: d,
+                      };
+                    }
+                  }
+
+                  if (bestTarget) {
+                    ped.photoTargetX = bestTarget.x;
+                    ped.photoTargetY = bestTarget.y;
+                    ped.photoTargetLabel = bestTarget.label;
+                    ped.photoTargetIsMoving = bestTarget.isMoving;
+                    ped.photoPoseTimerSec = 2.4;
+                    ped.photoFlashTimerSec = 0.48;
+                    ped.photoCooldownSec = 16.0 + Math.random() * 14.0;
+                    ped.currentSpeech = formatSpotterPhotoComment(
+                      bestTarget.label,
+                      bestTarget.isMoving
+                    );
+                  } else {
+                    ped.photoCooldownSec = 2.5;
+                  }
+                }
+              }
+            }
+          } else {
+            ped.x += ped.direction * ped.speedPxPerSec * dt;
+            if (ped.kind === 'weirdo') {
+              ped.y = ped.baseY + Math.sin(ped.erraticPhase * 2.4) * 5;
+            }
+          }
+
+          if (ped.x > -120 && ped.x < WORLD_W + 120) {
+            nextPeds.push(ped);
+          }
+        }
+        pedestriansRef.current = nextPeds;
+      }
+
+      // ========================
+      // G. SYNC LIGHTWEIGHT HUD & AMBIENT AUDIO (~120ms)
+      // ========================
+      hudSyncAccum += hudSyncDt;
+      if (hudSyncAccum >= 0.12) {
+        hudSyncAccum = 0;
+        setCharacterLocation(isNowInside ? 'inside' : 'outside');
+        setCharModeHud(ch.mode);
+
+        // Update continuous ambient street traffic, engine purr, and coastal/mountain nature audio
+        let nearbyTrafficCount = 0;
+        let closestTrafficDist = 2000;
+        for (const tc of trafficCarsRef.current) {
+          const d = Math.hypot(tc.x - ch.x, tc.y - ch.y);
+          if (d < 1100) nearbyTrafficCount++;
+          if (d < closestTrafficDist) closestTrafficDist = d;
+        }
+        updateLiveAmbientAudio({
+          playerX: activeDriveRef.current?.x ?? ch.x,
+          playerY: activeDriveRef.current?.y ?? ch.y,
+          isInsideBuilding: isInsideAnyBuildingNow,
+          isDriving: isDrivingNow,
+          driveSpeedKmh: currentDriveKmh,
+          nearbyTrafficCount,
+          closestTrafficDist,
+          isDaytime: !lightingNow.isNight,
+        });
+
+        // Sync persisted playerLocation zone & auto-unplug charger when leaving building/home or exiting car/Uber
+        const liveZone: PlayerLocationZone = isPrisonWorldNow
+          ? 'wiezienie'
+          : (sNow.activeDrive?.isDriving && sNow.activeDrive.isChopShopEscape) ||
+              ch.mode === 'manual_drive' ||
+              ch.mode === 'auto_drive' ||
+              ch.mode === 'in_uber' ||
+              ch.mode === 'in_hitchhike' ||
+              ch.mode === 'car_passenger'
+            ? 'auto'
+            : isNowInside
+              ? 'dom'
+              : activeInteriorBuildingRef.current !== null || insideBuildingModalRef.current
+                ? 'budynek'
+                : 'zewnatrz';
+        const prevLoc = sNow.playerLocation;
+        const zoneChanged = prevLoc?.zone !== liveZone;
+        const posMovedFar =
+          !prevLoc ||
+          (Math.hypot((prevLoc.x ?? 0) - ch.x, (prevLoc.y ?? 0) - ch.y) > 45 &&
+            nowMs - lastSyncedLocTimeRef.current > 1600);
+        if (zoneChanged || posMovedFar) {
+          lastSyncedLocTimeRef.current = nowMs;
+          const syncedLoc = syncPlayerLocationState(sNow, {
+            zone: liveZone,
+            x: ch.x,
+            y: ch.y,
+          });
+          onUpdateSaveRef.current(syncedLoc.nextState);
+          if (syncedLoc.autoStartedCharging) {
+            showToast(
+              'ok',
+              liveZone === 'dom'
+                ? '🔌 Telefon automatycznie podłączono do ładowania w domu.'
+                : '🔌 Telefon automatycznie podłączono do ładowania w budynku.'
+            );
+          } else if (syncedLoc.interruptedCharging) {
+            showToast(
+              'ok',
+              liveZone === 'zewnatrz'
+                ? prevLoc?.zone === 'budynek'
+                  ? 'Opuszczono budynek — odłączono ładowarkę telefonu.'
+                  : prevLoc?.zone === 'auto'
+                    ? 'Wysiadłeś z pojazdu — odłączono ładowarkę telefonu.'
+                    : 'Opuszczono miejsce ładowania — odłączono ładowarkę telefonu.'
+                : 'Przerwano ładowanie telefonu.'
+            );
+          }
+        }
+
+        if (isPrisonWorldNow) {
+          let closestInmate: PrisonInmateId | null = null;
+          let closestInmateDist = 66;
+          for (const spec of PRISON_INMATES_CATALOG) {
+            const d = Math.hypot(ch.x - spec.pos.x, ch.y - spec.pos.y);
+            if (d < closestInmateDist) {
+              closestInmateDist = d;
+              closestInmate = spec.id;
+            }
+          }
+          nearbyInmateIdRef.current = closestInmate;
+          setNearbyInmateId((prev) => (prev === closestInmate ? prev : closestInmate));
+
+          const assignedBedPos = getPrisonCellAssignment(getPrisonState(sNow)).cell.bedInteractPos;
+          const nearCellBedNow = Math.hypot(ch.x - assignedBedPos.x, ch.y - assignedBedPos.y) < 88;
+          nearPrisonBedRef.current = nearCellBedNow;
+          setNearPrisonBed((prev) => (prev === nearCellBedNow ? prev : nearCellBedNow));
+
+          setActiveAlarmBanner(false);
+          setPoliceAlertActive(false);
+          nearbyCarIdRef.current = null;
+          setNearbyCar(null);
+          nearbyParkedBikeIdRef.current = null;
+          setNearbyParkedBike(null);
+          nearbyCyclistIdRef.current = null;
+          setNearbyCyclist(null);
+          nearbyDealerIdRef.current = null;
+          setNearbyDealership(null);
+          setNearbyService(null);
+          nearOwnCarRef.current = false;
+          setNearOwnCar(false);
+          setNearHomeBed(false);
+          setInCasinoCctvZone(false);
+          if (activeInteriorBuildingRef.current) {
+            activeInteriorBuildingRef.current = null;
+            setActiveInteriorBuilding(null);
+          }
+          if (nearbyDoorwayBuildingRef.current) {
+            nearbyDoorwayBuildingRef.current = null;
+            setNearbyDoorwayBuilding(null);
+          }
+        } else {
+          nearbyInmateIdRef.current = null;
+          setNearbyInmateId(null);
+          nearPrisonBedRef.current = false;
+          setNearPrisonBed(false);
+
+          // 1. Nearby break-in car
+          let closest: LiveParkedCar | null = null;
+          let closestDist = 66;
+          let anyAlarm = false;
+          for (const pCar of parkedCarsRef.current) {
+            if (pCar.alarmUntilMs > nowMs) anyAlarm = true;
+            if (pCar.looted || pCar.alarmUntilMs > nowMs) continue;
+            const dist = Math.hypot(ch.x - pCar.x, ch.y - pCar.y);
+            if (dist < closestDist) {
+              closestDist = dist;
+              closest = pCar;
+            }
+          }
+          setActiveAlarmBanner(anyAlarm);
+          setPoliceAlertActive(patrolThreatActive && patrol.active);
+          nearbyCarIdRef.current = closest?.id ?? null;
+          setNearbyCar((prev) => (prev?.id === closest?.id ? prev : closest));
+
+          // 1b. Nearby locked parked bike at sidewalk rack
+          let closestBike: LiveParkedBike | null = null;
+          let closestBikeDist = 64;
+          if (!isNowInside && ch.mode !== 'in_uber' && ch.mode !== 'auto_drive' && ch.mode !== 'manual_drive') {
+            for (const pBike of parkedBikesRef.current) {
+              if (pBike.stolen) continue;
+              const d = Math.hypot(ch.x - pBike.x, ch.y - pBike.y);
+              if (d < closestBikeDist) {
+                closestBikeDist = d;
+                closestBike = pBike;
+              }
+            }
+          }
+          nearbyParkedBikeIdRef.current = closestBike?.id ?? null;
+          setNearbyParkedBike((prev) => (prev?.id === closestBike?.id ? prev : closestBike));
+
+          // 1c. Nearby passing NPC cyclist
+          let closestCyc: LiveCyclistNpc | null = null;
+          let closestCycDist = 76;
+          if (!isNowInside && ch.mode !== 'in_uber' && ch.mode !== 'auto_drive' && ch.mode !== 'manual_drive') {
+            for (const cyc of cyclistsRef.current) {
+              if (cyc.robbed) continue;
+              const d = Math.hypot(ch.x - cyc.x, ch.y - cyc.y);
+              if (d < closestCycDist) {
+                closestCycDist = d;
+                closestCyc = cyc;
+              }
+            }
+          }
+          nearbyCyclistIdRef.current = closestCyc?.id ?? null;
+          setNearbyCyclist((prev) => (prev?.id === closestCyc?.id ? prev : closestCyc));
+
+          // 1d. Nearby traffic car on road (moving or stopped by player, or abandoned after robbery)
+          let closestTraffic: LiveTrafficCar | null = null;
+          let closestTrafficDist = 145;
+          if (
+            !isNowInside &&
+            !isPrisonWorldNow &&
+            ch.mode !== 'in_uber' &&
+            ch.mode !== 'in_bus' &&
+            ch.mode !== 'in_hitchhike' &&
+            ch.mode !== 'car_passenger' &&
+            ch.mode !== 'auto_drive' &&
+            ch.mode !== 'manual_drive' &&
+            !activeHitchhikeOfferRef.current
+          ) {
+            for (const tCar of trafficCarsRef.current) {
+              if (tCar.hitchhikeStopped) continue;
+              if (!tCar.abandonedForPlayer && !isCarjackableTrafficCar(tCar)) continue;
+              const d = Math.hypot(ch.x - tCar.x, ch.y - tCar.y);
+              if (d < closestTrafficDist) {
+                closestTrafficDist = d;
+                closestTraffic = tCar;
+              }
+            }
+          }
+          if (closestTraffic) {
+            ensureTrafficCarVehicleIdentity(closestTraffic);
+          }
+          nearbyTrafficCarRef.current = closestTraffic;
+          nearbyTrafficCarIdRef.current = closestTraffic?.id ?? null;
+          setNearbyTrafficCar((prev) => {
+            if (!closestTraffic) return prev ? null : prev;
+            const prevStopped = prev ? prev.speed <= 26 : false;
+            const nextStopped = closestTraffic.speed <= 26;
+            if (
+              prev &&
+              prev.id === closestTraffic.id &&
+              prevStopped === nextStopped &&
+              Boolean(prev.abandonedForPlayer) === Boolean(closestTraffic.abandonedForPlayer)
+            ) {
+              return prev;
+            }
+            return { ...closestTraffic };
+          });
+
+          // 2. Nearby dealership entrance
+          let foundDealer: LiveDealershipSpec | null = null;
+          if (ch.mode !== 'in_uber' && ch.mode !== 'auto_drive') {
+            for (const d of LIVE_DEALERSHIPS) {
+              if (Math.hypot(ch.x - d.entrance.x, ch.y - d.entrance.y) < 88) {
+                foundDealer = d;
+                break;
+              }
+            }
+          }
+          nearbyDealerIdRef.current = foundDealer?.id ?? null;
+          setNearbyDealership((prev) => (prev?.id === foundDealer?.id ? prev : foundDealer));
+
+          // 3. Nearby service building (Biuro Nieruchomości / ModaLab / 5× Żabka / Stacja / Sklepy / Szpital / Policja / Restauracje / Bankomat / NBP)
+          const inCctvZoneNow =
+            !isInsideAnyBuildingNow && isPointInCasinoCctvZone(ch.x, ch.y);
+          setInCasinoCctvZone((prev) => (prev === inCctvZoneNow ? prev : inCctvZoneNow));
+
+          let foundSvc:
+            | 'real_estate'
+            | 'amber_mall'
+            | 'clothing_shop'
+            | 'zabka'
+            | 'gas_station'
+            | 'highway_mop'
+            | 'bike_shop'
+            | 'militaria'
+            | 'gsm_shop'
+            | 'watch_shop'
+            | 'luxury_clothing_shop'
+            | 'nightclub'
+            | 'luxury_hotel'
+            | 'hospital'
+            | 'police_station'
+            | 'pharmacy'
+            | 'clinic'
+            | 'mops'
+            | 'shelter'
+            | 'restaurant_bistro'
+            | 'restaurant_pizzeria'
+            | 'restaurant_vip'
+            | 'village_inn'
+            | 'mega_gym'
+            | 'school_campus'
+            | 'auto_centrum_a2'
+            | 'inpost_depot'
+            | 'atm_bank'
+            | 'nbp_bank'
+            | null = null;
+          if (!enteredBldNow && ch.mode !== 'in_uber' && ch.mode !== 'auto_drive') {
+            const svcLocs = getResolvedLiveLocations(sNow).filter(
+              (l) => l.category === 'service' && l.id !== 'cygan_alley'
+            );
+            for (const loc of svcLocs) {
+              const isGasOrMop =
+                loc.id === 'gas_station' ||
+                loc.id === 'gas_station_south' ||
+                loc.id === 'gas_station_village' ||
+                loc.id === 'gas_station_east_city' ||
+                loc.id === 'highway_mop' ||
+                loc.id === 'highway_mop_east';
+              const threshold =
+                loc.id === 'auto_centrum_a2' || loc.id === 'inpost_depot'
+                  ? 250
+                  : isGasOrMop || loc.id === 'mega_gym' || loc.id === 'east_city_gym' || loc.id === 'school_campus'
+                    ? 185
+                    : loc.id === 'nbp_bank' ||
+                        loc.id === 'village_inn' ||
+                        loc.id === 'village_brzozowka_inn' ||
+                        loc.id === 'village_sloneczna_inn'
+                      ? 122
+                      : 108;
+              if (Math.hypot(ch.x - loc.walkPoint.x, ch.y - loc.walkPoint.y) < threshold) {
+                if (
+                  loc.id === 'zabka' ||
+                  loc.id === 'zabka_home' ||
+                  loc.id === 'zabka_osiedle' ||
+                  loc.id === 'zabka_bulwar' ||
+                  loc.id === 'zabka_wschod' ||
+                  loc.id === 'village_shop' ||
+                  loc.id === 'village_brzozowka_shop' ||
+                  loc.id === 'village_sloneczna_shop' ||
+                  loc.id === 'east_city_zabka'
+                ) {
+                  foundSvc = 'zabka';
+                  break;
+                }
+                if (
+                  loc.id === 'gas_station' ||
+                  loc.id === 'gas_station_south' ||
+                  loc.id === 'gas_station_village' ||
+                  loc.id === 'gas_station_east_city'
+                ) {
+                  foundSvc = 'gas_station';
+                  break;
+                }
+                if (loc.id === 'highway_mop' || loc.id === 'highway_mop_east') {
+                  foundSvc = 'highway_mop';
+                  break;
+                }
+                if (
+                  loc.id === 'village_inn' ||
+                  loc.id === 'village_brzozowka_inn' ||
+                  loc.id === 'village_sloneczna_inn'
+                ) {
+                  foundSvc = 'village_inn';
+                  break;
+                }
+                if (loc.id === 'east_city_mall') {
+                  foundSvc = 'amber_mall';
+                  break;
+                }
+                if (loc.id === 'east_city_bank') {
+                  foundSvc = 'atm_bank';
+                  break;
+                }
+                if (loc.id === 'east_city_restaurant') {
+                  foundSvc = 'restaurant_vip';
+                  break;
+                }
+                if (loc.id === 'east_city_gym') {
+                  foundSvc = 'mega_gym';
+                  break;
+                }
+                if (loc.id === 'east_city_club') {
+                  foundSvc = 'nightclub';
+                  break;
+                }
+                if (
+                  loc.id === 'real_estate' ||
+                  loc.id === 'clothing_shop' ||
+                  loc.id === 'bike_shop' ||
+                  loc.id === 'militaria' ||
+                  loc.id === 'gsm_shop' ||
+                  loc.id === 'watch_shop' ||
+                  loc.id === 'luxury_clothing_shop' ||
+                  loc.id === 'nightclub' ||
+                  loc.id === 'luxury_hotel' ||
+                  loc.id === 'hospital' ||
+                  loc.id === 'police_station' ||
+                  loc.id === 'pharmacy' ||
+                  loc.id === 'clinic' ||
+                  loc.id === 'mops' ||
+                  loc.id === 'shelter' ||
+                  loc.id === 'restaurant_bistro' ||
+                  loc.id === 'restaurant_pizzeria' ||
+                  loc.id === 'restaurant_vip' ||
+                  loc.id === 'mega_gym' ||
+                  loc.id === 'school_campus' ||
+                  loc.id === 'auto_centrum_a2' ||
+                  loc.id === 'inpost_depot' ||
+                  loc.id === 'atm_bank' ||
+                  loc.id === 'nbp_bank'
+                ) {
+                  foundSvc = loc.id;
+                  break;
+                }
+              }
+            }
+          }
+          setNearbyService((prev) => (prev === foundSvc ? prev : foundSvc));
+
+          // 3a2. Nearby undelivered InPost parcel delivery pin (works walking, biking, or driving!)
+          let foundParcel: InPostParcelItem | null = null;
+          if (!isNowInside && ch.mode !== 'in_uber' && ch.mode !== 'in_bus') {
+            const inpostNow = getInteractiveJobsState(saveRef.current).inpost;
+            const activeParcelsNow = inpostNow.employed ? inpostNow.activeParcels : [];
+            let bestParcelDist = 185;
+            for (const parcel of activeParcelsNow) {
+              if (parcel.delivered) continue;
+              const d = Math.hypot(ch.x - parcel.x, ch.y - parcel.y);
+              if (d < bestParcelDist) {
+                bestParcelDist = d;
+                foundParcel = parcel;
+              }
+            }
+          }
+          setNearbyInPostParcel((prev) => (prev?.id === foundParcel?.id ? prev : foundParcel));
+
+          // 3a3. Active Uber Driver ride GPS sync & proximity detection (pickup / dropoff)
+          const activeUberRideNow = saveRef.current.uberDriver?.activeRide ?? null;
+          if (activeUberRideNow) {
+            const syncKey = `${activeUberRideNow.id}:${activeUberRideNow.stage}`;
+            const curX = activeDriveRef.current ? activeDriveRef.current.x : ch.x;
+            const curY = activeDriveRef.current ? activeDriveRef.current.y : ch.y;
+            const targetX =
+              activeUberRideNow.stage === 'to_pickup'
+                ? activeUberRideNow.pickupX
+                : activeUberRideNow.dropoffX;
+            const targetY =
+              activeUberRideNow.stage === 'to_pickup'
+                ? activeUberRideNow.pickupY
+                : activeUberRideNow.dropoffY;
+            const targetLabel =
+              activeUberRideNow.stage === 'to_pickup'
+                ? `Odbiór Uber: ${activeUberRideNow.passengerName} (${activeUberRideNow.pickupName})`
+                : `Cel Uber: ${activeUberRideNow.dropoffName}`;
+
+            if (lastSyncedUberKeyRef.current !== syncKey) {
+              lastSyncedUberKeyRef.current = syncKey;
+              const roadWps = buildRoadDrivePath(
+                { x: curX, y: curY },
+                { x: targetX, y: targetY }
+              );
+              activeDestMarkerRef.current = {
+                x: targetX,
+                y: targetY,
+                label: targetLabel,
+              };
+              walkGpsWaypointsRef.current = roadWps;
+              if (activeDriveRef.current) {
+                activeDriveRef.current.waypoints = roadWps;
+                activeDriveRef.current.destLabel = targetLabel;
+              }
+            }
+
+            const distToTarget = Math.hypot(curX - targetX, curY - targetY);
+            const isNearTargetNow = !isNowInside && distToTarget < 190;
+            setNearUberTarget((prev) => (prev === isNearTargetNow ? prev : isNearTargetNow));
+          } else {
+            if (lastSyncedUberKeyRef.current !== null) {
+              lastSyncedUberKeyRef.current = null;
+            }
+            setNearUberTarget((prev) => (prev ? false : prev));
+          }
+
+          // 3b. Near Cygan dealer in the dark alley behind Żabka
+          const isNearCyganNow =
+            !isNowInside &&
+            !isDrivingMode &&
+            ch.mode !== 'in_uber' &&
+            Math.hypot(ch.x - CYGAN_NPC_POS.x, ch.y - CYGAN_NPC_POS.y) < 92;
+          nearCyganAlleyRef.current = isNearCyganNow;
+          setNearCyganAlley((prev) => (prev === isNearCyganNow ? prev : isNearCyganNow));
+
+          // 3c. Active Hiding Alley stealth detection
+          activeHidingAlleyIdRef.current = hiddenAlleyNow?.id ?? null;
+          setActiveHidingAlley((prev) => (prev?.id === hiddenAlleyNow?.id ? prev : hiddenAlleyNow));
+
+          // 3d. Nearby Residential Block / Apartment / House / Villa on map
+          let foundResB: CityResidentialBuilding | null = null;
+          if (!isNowInside && ch.mode !== 'in_uber' && ch.mode !== 'auto_drive') {
+            for (const b of CITY_RESIDENTIAL_BUILDINGS) {
+              if (Math.hypot(ch.x - b.walkPoint.x, ch.y - b.walkPoint.y) < 115) {
+                foundResB = b;
+                break;
+              }
+            }
+          }
+          nearbyResidentialBuildingIdRef.current = foundResB?.id ?? null;
+          setNearbyResidentialBuilding((prev) => (prev?.id === foundResB?.id ? prev : foundResB));
+
+          // 3d-2. Nearby Commercial mBiznes Plot (10 purchasable areas on the map)
+          let foundBizPlot: BusinessPlotSpec | null = null;
+          if (!isNowInside && ch.mode !== 'in_uber' && ch.mode !== 'auto_drive') {
+            for (const bp of BUSINESS_PLOTS_CATALOG) {
+              const r = bp.rect;
+              const inExpandedRect =
+                ch.x >= r.x - 65 && ch.x <= r.x + r.w + 65 && ch.y >= r.y - 65 && ch.y <= r.y + r.h + 65;
+              const nearWalk = Math.hypot(ch.x - bp.walkPoint.x, ch.y - bp.walkPoint.y) < 135;
+              if (inExpandedRect || nearWalk) {
+                foundBizPlot = bp;
+                break;
+              }
+            }
+          }
+          nearbyBusinessPlotIdRef.current = foundBizPlot?.id ?? null;
+          setNearbyBusinessPlot((prev) => (prev?.id === foundBizPlot?.id ? prev : foundBizPlot));
+
+          // 3d-3. Dziupla Drive-In Drop-Off Zone (works both while driving a car & walking on foot)
+          const dziuplaRefX = isDrivingNow && activeDriveRef.current ? activeDriveRef.current.x : ch.x;
+          const dziuplaRefY = isDrivingNow && activeDriveRef.current ? activeDriveRef.current.y : ch.y;
+          const distToDziuplaPx = Math.hypot(
+            dziuplaRefX - DZIUPLA_DRIVE_IN_POS.x,
+            dziuplaRefY - DZIUPLA_DRIVE_IN_POS.y
+          );
+          const isNearDziuplaNow =
+            !isNowInside &&
+            ch.mode !== 'in_uber' &&
+            ch.mode !== 'in_bus' &&
+            distToDziuplaPx < 148;
+          nearDziuplaZoneRef.current = isNearDziuplaNow;
+          setNearDziuplaZone((prev) => (prev === isNearDziuplaNow ? prev : isNearDziuplaNow));
+          const roundedDziuplaM = Math.max(0, Math.round(distToDziuplaPx / 4.2 / 5) * 5);
+          setDziuplaDistM((prev) => (prev === roundedDziuplaM ? prev : roundedDziuplaM));
+
+          // 3e. Nearby random street ATM kiosk
+          let foundAtm: LiveAtmKiosk | null = null;
+          if (!isNowInside && !isDrivingNow && ch.mode !== 'in_uber') {
+            for (const atm of mapAtmsRef.current) {
+              if (Math.hypot(ch.x - atm.x, ch.y - atm.y) < 76) {
+                foundAtm = atm;
+                break;
+              }
+            }
+          }
+          nearbyAtmKioskIdRef.current = foundAtm?.id ?? null;
+          setNearbyAtmKiosk((prev) => (prev?.id === foundAtm?.id ? prev : foundAtm));
+
+          // 3f. Nearby Friend Hangout Spot
+          let foundFriend: FriendHangoutSpotSpec | null = null;
+          if (!isNowInside && !isDrivingNow && ch.mode !== 'in_uber') {
+            for (const spot of FRIEND_HANGOUT_SPOTS) {
+              if (Math.hypot(ch.x - spot.x, ch.y - spot.y) < 88) {
+                foundFriend = spot;
+                break;
+              }
+            }
+          }
+          nearbyFriendSpotIdRef.current = foundFriend?.id ?? null;
+          setNearbyFriendSpot((prev) => (prev?.id === foundFriend?.id ? prev : foundFriend));
+
+          // 3g. Nearby pedestrian / night weirdo
+          let foundPed: LivePedestrianNpc | null = null;
+          if (!isNowInside && !isDrivingNow && ch.mode !== 'in_uber' && ch.mode !== 'in_bus') {
+            for (const ped of pedestriansRef.current) {
+              if (Math.hypot(ch.x - ped.x, ch.y - ped.y) < 70) {
+                foundPed = ped;
+                break;
+              }
+            }
+          }
+          nearbyPedestrianIdRef.current = foundPed?.id ?? null;
+          setNearbyPedestrian((prev) => (prev?.id === foundPed?.id ? prev : foundPed));
+
+          // 3h. Nearby MZK Bus Stop + Live Bus Ride HUD sync
+          let foundBusStop: CityBusStop | null = null;
+          if (!isNowInside && !isDrivingNow && ch.mode !== 'in_uber' && ch.mode !== 'in_bus') {
+            for (const bStop of CITY_BUS_STOPS) {
+              if (Math.hypot(ch.x - bStop.shelterPos.x, ch.y - bStop.shelterPos.y) < 92) {
+                foundBusStop = bStop;
+                break;
+              }
+            }
+          }
+          nearbyBusStopIdRef.current = foundBusStop?.id ?? null;
+          setNearbyBusStop((prev) => (prev?.id === foundBusStop?.id ? prev : foundBusStop));
+
+          // 3h-rail. Nearby PKP Railway Station (platform or entrance)
+          const foundRailStation =
+            !isNowInside && !isDrivingNow && ch.mode !== 'in_uber' && ch.mode !== 'in_bus'
+              ? getNearestRailwayStation(ch.x, ch.y, 440)
+              : null;
+          setNearbyRailwayStation((prev) =>
+            prev?.id === foundRailStation?.id ? prev : foundRailStation
+          );
+
+          if (ch.mode === 'in_bus' && busRideRef.current) {
+            const ride = busRideRef.current;
+            const myBus = cityBusesRef.current.find((b) => b.id === ride.busId);
+            if (myBus) {
+              const atSpec = getBusStopById(myBus.atStopId);
+              const targetSpec = getBusStopById(ride.targetStopId);
+              const nextHud = {
+                busId: myBus.id,
+                nextStopName: myBus.nextStopName,
+                atStopName: atSpec?.shortName ?? null,
+                ticketMode: ride.ticketMode,
+                targetStopName: targetSpec?.shortName ?? null,
+                requestExit: ride.requestNextStopExit,
+              };
+              setActiveBusRideHud((prev) =>
+                prev &&
+                prev.nextStopName === nextHud.nextStopName &&
+                prev.atStopName === nextHud.atStopName &&
+                prev.requestExit === nextHud.requestExit
+                  ? prev
+                  : nextHud
+              );
+            }
+          }
+
+          // 4. Near player's own parked vehicle + roadside hitchhiking eligibility
+          let isNearOwn = false;
+          if (
+            activeOwnedCarRef.current &&
+            ch.mode !== 'manual_drive' &&
+            ch.mode !== 'auto_drive' &&
+            ch.mode !== 'in_uber' &&
+            ch.mode !== 'in_hitchhike' &&
+            ch.mode !== 'car_passenger'
+          ) {
+            const ownPos = getOwnCarWorldPos(saveRef.current);
+            isNearOwn = Math.hypot(ch.x - ownPos.x, ch.y - ownPos.y) < 92;
+          }
+          nearOwnCarRef.current = isNearOwn;
+          setNearOwnCar((prev) => (prev === isNearOwn ? prev : isNearOwn));
+
+          const nearRoadHitchNow =
+            !isNowInside &&
+            !isInsideAnyBuildingNow &&
+            !isPrisonWorldNow &&
+            !isDrivingNow &&
+            !isRidingBikeOutdoors &&
+            ch.mode === 'free_roam' &&
+            distToRoadNow <= 175;
+          setNearRoadForHitchhike((prev) => (prev === nearRoadHitchNow ? prev : nearRoadHitchNow));
+          if (hitchhikingWaitingRef.current && (!nearRoadHitchNow || distToRoadNow > 220)) {
+            setHitchhikingWaiting(false);
+          }
+
+          // 5. Near home bedroom bed, kitchen fridge & living room coffee table inside ANY accessible residential layout
+          const isNearBedNow = Boolean(
+            validEnteredHome &&
+              Math.hypot(ch.x - validEnteredHome.bedHotspotPos.x, ch.y - validEnteredHome.bedHotspotPos.y) < 96
+          );
+          nearHomeBedRef.current = isNearBedNow;
+          setNearHomeBed((prev) => (prev === isNearBedNow ? prev : isNearBedNow));
+
+          const isNearFridgeNow = Boolean(
+            validEnteredHome &&
+              Math.hypot(ch.x - validEnteredHome.fridgeHotspotPos.x, ch.y - validEnteredHome.fridgeHotspotPos.y) < 94
+          );
+          nearHomeFridgeRef.current = isNearFridgeNow;
+          setNearHomeFridge((prev) => (prev === isNearFridgeNow ? prev : isNearFridgeNow));
+
+          const isNearTableNow = Boolean(
+            validEnteredHome &&
+              Math.hypot(ch.x - validEnteredHome.tableHotspotPos.x, ch.y - validEnteredHome.tableHotspotPos.y) < 92
+          );
+          nearHomeTableRef.current = isNearTableNow;
+          setNearHomeTable((prev) => (prev === isNearTableNow ? prev : isNearTableNow));
+
+          const isNearHomeWcNow = Boolean(
+            validEnteredHome &&
+              Math.hypot(ch.x - validEnteredHome.wcHotspotPos.x, ch.y - validEnteredHome.wcHotspotPos.y) < 95
+          );
+          nearHomeWcRef.current = isNearHomeWcNow;
+          setNearHomeWc((prev) => (prev === isNearHomeWcNow ? prev : isNearHomeWcNow));
+
+          const curBldForWc = activeInteriorBuildingRef.current;
+          const isNearBldWcNow = Boolean(
+            curBldForWc &&
+              curBldForWc.hasWc &&
+              curBldForWc.wcPos &&
+              Math.hypot(ch.x - curBldForWc.wcPos.x, ch.y - curBldForWc.wcPos.y) < 90
+          );
+          nearBuildingWcRef.current = isNearBldWcNow;
+          setNearBuildingWc((prev) => (prev === isNearBldWcNow ? prev : isNearBldWcNow));
+
+          // 6. Sync live in-scenery car cockpit telemetry (speed, gear, GPS, nearby patrol radar, dynamic speed zone)
+          if (activeDriveRef.current && (ch.mode === 'manual_drive' || ch.mode === 'auto_drive')) {
+            const dNow = activeDriveRef.current;
+            const dZone = getRoadZoneInfoAtPoint(dNow.x, dNow.y);
+            const patrolNearNow =
+              patrol.active && Math.hypot(patrol.x - dNow.x, patrol.y - dNow.y) < 420;
+            const nextDriveHud = {
+              speedKmh: dNow.speedKmh,
+              gear: dNow.gear,
+              isAutopilot: ch.mode === 'auto_drive',
+              destLabel: dNow.autopilotTarget?.label || dNow.destLabel || '',
+              patrolNearby: patrolNearNow,
+              streetName: dZone.roadName,
+              speedLimitKmh: dZone.speedLimitKmh,
+              roadBadge: dZone.badge,
+              inBuiltUpArea: dZone.inBuiltUpArea,
+              inTunnel: isPointInCityTunnel(dNow.x, dNow.y),
+            };
+            setDriveHud((prev) =>
+              prev.speedKmh === nextDriveHud.speedKmh &&
+              prev.gear === nextDriveHud.gear &&
+              prev.isAutopilot === nextDriveHud.isAutopilot &&
+              prev.destLabel === nextDriveHud.destLabel &&
+              prev.patrolNearby === nextDriveHud.patrolNearby &&
+              prev.streetName === nextDriveHud.streetName &&
+              prev.speedLimitKmh === nextDriveHud.speedLimitKmh &&
+              prev.roadBadge === nextDriveHud.roadBadge &&
+              prev.inTunnel === nextDriveHud.inTunnel
+                ? prev
+                : nextDriveHud
+            );
+          }
+        }
+      }
+    };
+
+    const renderScene = (
+      realNowMs: number,
+      simNowSec: number,
+      frameDt: number,
+      smoothTimeMinutes: number
+    ) => {
+      const canvas = canvasRef.current;
+      const container = containerRef.current;
+      if (!canvas || !container) return;
+
+      const cw = container.clientWidth;
+      const chH = container.clientHeight;
+      if (cw <= 0 || chH <= 0) return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const targetW = Math.round(cw * dpr);
+      const targetH = Math.round(chH * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const nowMs = realNowMs;
+      const nowSec = simNowSec;
+      const sNow = saveRef.current;
+      const lighting: DayNightLighting = getDayNightLighting(smoothTimeMinutes);
+      const player = charRef.current;
+      const isPip = modeRef.current === 'pip';
+      const inPrisonWorld = isPlayerInPrison(sNow) && Boolean(getLegalState(sNow).prisonSentence);
+
+      const bubbleObj = overheadBubbleRef.current;
+      const bubbleText = bubbleObj && bubbleObj.untilMs > nowMs ? bubbleObj.text : null;
+      const isSmokingNow = smokingRef.current.activeUntilMs > nowMs;
+
+      // Compute realistic, smooth cannabis & amphetamine visual parameters (zero abrupt snaps, zero HUD interference)
+      const cannabisCi = cannabisSmoothIntensityRef.current;
+      const amphIntensity = amphetamineSmoothIntensityRef.current;
+      const subVisLive = computeSubstanceVisuals(sNow.substances, sNow.currentDate);
+      const rawFocusPulse = Math.max(
+        0,
+        Math.sin(nowSec * 0.46) * Math.sin(nowSec * 0.19 + 1.05)
+      );
+      const cannabisFocusDrift = cannabisCi > 0.05 ? Math.pow(rawFocusPulse, 2.2) * cannabisCi : 0;
+      const cannabisTiltRad =
+        cannabisCi > 0.02
+          ? (Math.sin(nowSec * 0.36) * 0.014 + Math.sin(nowSec * 0.21 + 0.7) * 0.0055) * cannabisCi
+          : 0;
+      const exprState = cannabisExprRef.current;
+      const exprProg =
+        exprState.type !== 'relaxed' && exprState.durationSec > 0
+          ? clamp((nowSec - exprState.startedAtSec) / exprState.durationSec, 0, 1)
+          : 0;
+
+      const applyBaseSceneStyles = (nextFilter: string, nextTransform: string) => {
+        if (lastCanvasCssFilterRef.current !== nextFilter || canvas.style.filter !== nextFilter) {
+          lastCanvasCssFilterRef.current = nextFilter;
+          canvas.style.filter = nextFilter;
+        }
+        if (
+          lastCanvasCssTransformRef.current !== nextTransform ||
+          canvas.style.transform !== nextTransform
+        ) {
+          lastCanvasCssTransformRef.current = nextTransform;
+          canvas.style.transform = nextTransform;
+        }
+      };
+
+      const runAmphetaminePostLayer = () => {
+        const fxCanvas = amphetamineFxCanvasRef.current;
+        const hasActiveAmph = Math.abs(amphIntensity) > 0.008;
+
+        if (fxCanvas) {
+          const amphStyles = renderAmphetamineFxLayer({
+            sourceCanvas: canvas,
+            fxCanvas,
+            cw,
+            chH,
+            intensity: amphIntensity,
+            nowSec,
+            camVelX: sceneCamVelRef.current.vx,
+            camVelY: sceneCamVelRef.current.vy,
+            baseGrayscalePct:
+              amphIntensity < 0 ? Math.max(0, subVisLive.grayscalePct - Math.round(-amphIntensity * 38)) : subVisLive.grayscalePct,
+            reducedMotion: reducedMotionRef.current,
+          });
+          if (hasActiveAmph) {
+            applyBaseSceneStyles(amphStyles.canvasFilter, amphStyles.canvasTransform);
+            return;
+          }
+        }
+
+        // Fallback to cannabis or baseline sober filter when amphetamine intensity is 0
+        let nextFilter = '';
+        if (cannabisCi > 0.015) {
+          const parts: string[] = [];
+          if (subVisLive.grayscalePct > 0) {
+            parts.push(`grayscale(${subVisLive.grayscalePct}%)`);
+          }
+          const blurPx = (cannabisCi * 0.92 + cannabisFocusDrift * 0.82).toFixed(2);
+          const satPct = Math.max(
+            75,
+            Math.round(100 + cannabisCi * 20 - subVisLive.grayscalePct * 0.35)
+          );
+          const conPct = Math.round(100 + cannabisCi * 3.5);
+          const briPct = (100 + cannabisCi * 3.2).toFixed(1);
+          const sepPct = (cannabisCi * 5.5).toFixed(1);
+          parts.push(
+            `blur(${blurPx}px)`,
+            `saturate(${satPct}%)`,
+            `contrast(${conPct}%)`,
+            `brightness(${briPct}%)`,
+            `sepia(${sepPct}%)`
+          );
+          nextFilter = parts.join(' ');
+        } else if (subVisLive.cssFilter !== 'none') {
+          nextFilter = subVisLive.cssFilter;
+        }
+        applyBaseSceneStyles(nextFilter, '');
+      };
+
+      const updateCameraWithCannabisLag = (targetX: number, targetY: number) => {
+        const prevX = cameraRef.current.x;
+        const prevY = cameraRef.current.y;
+        const jumpDist = Math.hypot(targetX - prevX, targetY - prevY);
+        if (cannabisCi > 0.025 && jumpDist < 650) {
+          // Gentle follow lag + subtle slow ambient sway (no jerky or sudden motion)
+          const followRate = 16.5 - cannabisCi * 12.2;
+          const swayX = Math.sin(nowSec * 0.51) * 5.2 * cannabisCi;
+          const swayY = Math.cos(nowSec * 0.39) * 4.0 * cannabisCi;
+          const stepAlpha = Math.min(1, frameDt * followRate);
+          cameraRef.current.x = prevX + (targetX + swayX - prevX) * stepAlpha;
+          cameraRef.current.y = prevY + (targetY + swayY - prevY) * stepAlpha;
+        } else {
+          cameraRef.current.x = targetX;
+          cameraRef.current.y = targetY;
+        }
+
+        if (jumpDist < 650 && (cannabisCi > 0.025 || Math.abs(amphIntensity) > 0.01)) {
+          const instVx = (cameraRef.current.x - prevX) / Math.max(0.001, frameDt);
+          const instVy = (cameraRef.current.y - prevY) / Math.max(0.001, frameDt);
+          const velSmooth = Math.min(1, frameDt * 9);
+          sceneCamVelRef.current.vx += (instVx - sceneCamVelRef.current.vx) * velSmooth;
+          sceneCamVelRef.current.vy += (instVy - sceneCamVelRef.current.vy) * velSmooth;
+          cannabisCamVelRef.current.vx = sceneCamVelRef.current.vx;
+          cannabisCamVelRef.current.vy = sceneCamVelRef.current.vy;
+        } else {
+          sceneCamVelRef.current.vx = 0;
+          sceneCamVelRef.current.vy = 0;
+          cannabisCamVelRef.current.vx = 0;
+          cannabisCamVelRef.current.vy = 0;
+        }
+      };
+
+      const cannabisCanvasVisual =
+        cannabisCi > 0.02
+          ? {
+              intensity: cannabisCi,
+              focusDrift: cannabisFocusDrift,
+              cameraTiltRad: cannabisTiltRad,
+              camVelX: cannabisCamVelRef.current.vx,
+              camVelY: cannabisCamVelRef.current.vy,
+              wavePhase: nowSec * 1.15,
+            }
+          : undefined;
+
+      if (inPrisonWorld) {
+        const scale = isPip
+          ? Math.max(cw / 310, chH / 220)
+          : cw < 720
+            ? 0.82
+            : cw < 1200
+              ? 0.9
+              : 0.96;
+        prevRenderModeRef.current = modeRef.current;
+        updateCameraWithCannabisLag(player.x, player.y);
+        cameraRef.current.scale = scale;
+
+        renderPrisonWorldCanvas({
+          ctx,
+          cw,
+          chH,
+          dpr,
+          scale,
+          camX: cameraRef.current.x,
+          camY: cameraRef.current.y,
+          nowSec,
+          lighting,
+          player: {
+            x: player.x,
+            y: player.y,
+            angle: player.angle,
+            walkPhase: player.walkPhase,
+            isMoving: player.isMoving,
+            seated: false,
+            doorAngle: 0,
+            hiddenInVehicle: false,
+            smokingActive: isSmokingNow,
+            smokingIsVape: smokingRef.current.isVape,
+            smokingIsCannabis: smokingRef.current.isCannabis,
+            smokingDoseGrams: smokingRef.current.doseGrams,
+            overheadBubbleText: bubbleText,
+            cannabisIntensity: cannabisCi,
+            cannabisExpr: exprState.type,
+            cannabisExprProgress: exprProg,
+          },
+          prisonState: getPrisonState(sNow),
+          nearbyInmateId: nearbyInmateIdRef.current,
+          selectedInmateId: selectedInmateIdRef.current,
+          nearCellBed: nearPrisonBedRef.current,
+          cannabisVisual: cannabisCanvasVisual,
+          amphetamineIntensity: amphIntensity,
+        });
+        runAmphetaminePostLayer();
+        return;
+      }
+
+      // Smooth camera tracking with user-controllable Zoom across the 12800×5200 world
+      const isPlayerInCarNow =
+        player.mode === 'manual_drive' ||
+        player.mode === 'auto_drive' ||
+        player.mode === 'in_uber' ||
+        player.mode === 'in_bus' ||
+        player.mode === 'in_hitchhike' ||
+        player.mode === 'car_passenger';
+      const curDriveSpeed = activeDriveRef.current?.speedKmh ?? 0;
+      const lukSessCam = mordLukSessionRef.current;
+      let scale: number;
+      if (isPip) {
+        scale = Math.max(cw / 330, chH / 240);
+      } else if (lukSessCam) {
+        const baseScale = cw < 720 ? 0.78 : cw < 1200 ? 0.92 : 1.04;
+        scale = clamp(baseScale * mapZoomRef.current, 0.55, 1.35);
+      } else {
+        const baseScale = cw < 720 ? 0.78 : cw < 1200 ? 0.88 : 0.96;
+        const drivingZoomFactor =
+          isPlayerInCarNow && curDriveSpeed > 95 ? 0.68 : isPlayerInCarNow ? 0.82 : 1;
+        scale = clamp(baseScale * drivingZoomFactor * mapZoomRef.current, 0.24, 1.45);
+      }
+
+      const ridingBusNow =
+        player.mode === 'in_bus' && busRideRef.current
+          ? cityBusesRef.current.find((b) => b.id === busRideRef.current?.busId) ?? null
+          : null;
+
+      const focusX = lukSessCam
+        ? lukSessCam.x
+        : ridingBusNow
+          ? ridingBusNow.x
+          : player.mode === 'in_uber' && uberRef.current.active
+            ? uberRef.current.x
+            : activeDriveRef.current && (player.mode === 'auto_drive' || player.mode === 'manual_drive')
+              ? activeDriveRef.current.x
+              : player.x;
+      const focusY = lukSessCam
+        ? lukSessCam.y
+        : ridingBusNow
+          ? ridingBusNow.y
+          : player.mode === 'in_uber' && uberRef.current.active
+            ? uberRef.current.y
+            : activeDriveRef.current && (player.mode === 'auto_drive' || player.mode === 'manual_drive')
+              ? activeDriveRef.current.y
+              : player.y;
+
+      prevRenderModeRef.current = modeRef.current;
+      updateCameraWithCannabisLag(focusX, focusY);
+      cameraRef.current.scale = scale;
+
+      const ownedCar = activeOwnedCarRef.current;
+      const drv = activeDriveRef.current;
+      const ownPos = ownedCar ? (drv ? { x: drv.x, y: drv.y, angle: drv.angle } : getOwnCarWorldPos(sNow)) : null;
+
+      const activeBike =
+        (sNow.ownedBikes || []).find((b) => b.id === sNow.selectedBikeId) ??
+        (sNow.ownedBikes || [])[0] ??
+        null;
+      const renderAccessibleHomeIds = getAccessibleHomeBuildingIds(sNow);
+      const renderEnteredHomeLayoutRaw =
+        !inPrisonWorld &&
+        player.mode !== 'auto_drive' &&
+        player.mode !== 'manual_drive' &&
+        player.mode !== 'in_bus'
+          ? getHomeLayoutAtPoint(player.x, player.y)
+          : null;
+      const renderEnteredHomeLayout =
+        renderEnteredHomeLayoutRaw &&
+        !isPlayerHomeless(sNow) &&
+        renderAccessibleHomeIds.has(renderEnteredHomeLayoutRaw.buildingId)
+          ? renderEnteredHomeLayoutRaw
+          : null;
+      const activeBikeSpec = activeBike ? getBikeCatalogById(activeBike.modelId) : null;
+      const isRidingBikeNow =
+        Boolean(sNow.isRidingBikeInLive && activeBike) &&
+        !renderEnteredHomeLayout &&
+        player.mode !== 'seated';
+
+      const cyganAvailNow = getCyganAlleyAvailability(
+        sNow.currentDate,
+        sNow.currentTimeMinutes,
+        Boolean(sNow.equippedGear?.balaclavaId)
+      );
+
+      // Project nearby or active carjacked vehicle to screen coordinates for beside-vehicle UI
+      const anchorCar =
+        carjackingSceneRef.current
+          ? { x: carjackingSceneRef.current.carX, y: carjackingSceneRef.current.carY }
+          : nearbyTrafficCarRef.current
+            ? { x: nearbyTrafficCarRef.current.x, y: nearbyTrafficCarRef.current.y }
+            : null;
+      if (anchorCar && !inPrisonWorld) {
+        const sx = Math.round((anchorCar.x - cameraRef.current.x) * scale + cw / 2);
+        const sy = Math.round((anchorCar.y - cameraRef.current.y) * scale + chH / 2);
+        const prevPos = nearbyTrafficCarScreenPosRef.current;
+        if (
+          !prevPos ||
+          Math.abs(prevPos.x - sx) >= 3 ||
+          Math.abs(prevPos.y - sy) >= 3 ||
+          prevPos.cw !== Math.round(cw) ||
+          prevPos.ch !== Math.round(chH)
+        ) {
+          const nextPos = { x: sx, y: sy, cw: Math.round(cw), ch: Math.round(chH) };
+          nearbyTrafficCarScreenPosRef.current = nextPos;
+          setNearbyTrafficCarScreenPos(nextPos);
+        }
+      } else if (nearbyTrafficCarScreenPosRef.current !== null) {
+        nearbyTrafficCarScreenPosRef.current = null;
+        setNearbyTrafficCarScreenPos(null);
+      }
+
+      const renderWeatherNow = resolveLiveWeatherState({
+        isoDate: sNow.currentDate,
+        timeMinutes: smoothTimeMinutes,
+        seasonOverride: seasonOverrideRef.current,
+        weatherOverride: weatherOverrideRef.current,
+      });
+
+      renderLiveWorldCanvas({
+        ctx,
+        cw,
+        chH,
+        dpr,
+        scale,
+        camX: cameraRef.current.x,
+        camY: cameraRef.current.y,
+        nowSec,
+        nowMs,
+        lighting,
+        weather: renderWeatherNow,
+        propertyId: getRealEstateState(sNow).propertyId,
+        player: {
+          x: player.x,
+          y: player.y,
+          angle: player.angle,
+          walkPhase: player.walkPhase,
+          isMoving: player.isMoving,
+          seated: player.mode === 'seated',
+          doorAngle: player.doorAngle,
+          hiddenInVehicle:
+            player.mode === 'in_uber' ||
+            player.mode === 'in_bus' ||
+            player.mode === 'in_hitchhike' ||
+            player.mode === 'car_passenger' ||
+            player.mode === 'auto_drive' ||
+            player.mode === 'manual_drive',
+          ridingBike: isRidingBikeNow,
+          bikeColorHex: activeBikeSpec?.frameColor || '#10b981',
+          wearingBalaclava: Boolean(sNow.equippedGear?.balaclavaId),
+          wearingGloves: Boolean(sNow.equippedGear?.glovesId),
+          outfitShirtHex: getEquippedOutfit(sNow).topDownShirtHex,
+          smokingActive: isSmokingNow,
+          smokingIsVape: smokingRef.current.isVape,
+          smokingIsCannabis: smokingRef.current.isCannabis,
+          smokingDoseGrams: smokingRef.current.doseGrams,
+          overheadBubbleText:
+            bubbleText ?? (hitchhikingWaitingRef.current ? '👍 Łapię autostop...' : null),
+          cannabisIntensity: cannabisCi,
+          cannabisExpr: exprState.type,
+          cannabisExprProgress: exprProg,
+        },
+        parkedCars: parkedCarsRef.current,
+        nearbyBreakInCarId: nearbyCarIdRef.current,
+        nearbyDealershipId: nearbyDealerIdRef.current,
+        trafficCars: trafficCarsRef.current,
+        nearbyTrafficCarId: nearbyTrafficCarIdRef.current,
+        carjackingScene: carjackingSceneRef.current,
+        dziuplaStoredCount: (sNow.hideout?.storedCars || []).length,
+        nearDziuplaZone: nearDziuplaZoneRef.current,
+        showDziuplaBeacon: Boolean(
+          ownedCar?.isStolenUnregistered &&
+            (player.mode === 'manual_drive' || player.mode === 'auto_drive')
+        ),
+        policePatrol: {
+          ...policePatrolRef.current,
+          angle:
+            policePatrolRef.current.axis === 'ns'
+              ? policePatrolRef.current.lane === 0
+                ? -Math.PI / 2
+                : Math.PI / 2
+              : policePatrolRef.current.lane === 0
+                ? Math.PI
+                : 0,
+        },
+        uber: uberRef.current,
+        playerVehicle:
+          ownedCar && ownPos
+            ? {
+                x: ownPos.x,
+                y: ownPos.y,
+                angle: ownPos.angle,
+                paintHex: ownedCar.config.paintHex || '#2563eb',
+                carClass: getCarClassFromBody(ownedCar.config.bodyType),
+                windowTintPct: ownedCar.config.windowTintPct,
+                spoilerStyle: ownedCar.config.spoilerStyle,
+                label: `${ownedCar.config.brand} ${ownedCar.config.modelName}`,
+                plateNumber: ownedCar.plateNumber,
+                occupied:
+                  player.mode === 'auto_drive' ||
+                  player.mode === 'manual_drive' ||
+                  (player.mode === 'car_passenger' &&
+                    passengerCarContextRef.current?.kind === 'own_car'),
+                highlight: nearOwnCarRef.current,
+                braking: drv?.braking ?? false,
+                reversing: drv?.reversing ?? false,
+                steerInput: drv?.steerInput ?? 0,
+                headlightsMode:
+                  player.mode === 'auto_drive' || player.mode === 'manual_drive'
+                    ? headlightsModeRef.current
+                    : 'off',
+                hazardBlink: emergencyPullOverRef.current,
+              }
+            : null,
+        activeDestination: activeDestMarkerRef.current,
+        nearHomeFridge: nearHomeFridgeRef.current,
+        nearHomeBed: nearHomeBedRef.current,
+        tableCash: getTableCash(sNow),
+        nearHomeTable: nearHomeTableRef.current,
+        nearHomeWc: nearHomeWcRef.current,
+        nearBuildingWc: nearBuildingWcRef.current,
+        parkedBikes: parkedBikesRef.current,
+        nearbyParkedBikeId: nearbyParkedBikeIdRef.current,
+        cyclists: cyclistsRef.current,
+        nearbyCyclistId: nearbyCyclistIdRef.current,
+        homeSearchWarrantActive: Boolean(sNow.legal?.activeHomeSearchWarrant),
+        cyganPresent: cyganAvailNow.isPresent,
+        nearCyganAlley: nearCyganAlleyRef.current,
+        mapAtms: mapAtmsRef.current,
+        nearbyAtmKioskId: nearbyAtmKioskIdRef.current,
+        pedestrians: pedestriansRef.current,
+        nearbyPedestrianId: nearbyPedestrianIdRef.current,
+        nearbyFriendSpotId: nearbyFriendSpotIdRef.current,
+        activeDriveWaypoints: (() => {
+          if (activeDriveRef.current) {
+            return activeDriveRef.current.waypoints;
+          }
+          const dest = activeDestMarkerRef.current;
+          if (dest && Math.hypot(dest.x - player.x, dest.y - player.y) < 52) {
+            activeDestMarkerRef.current = null;
+            walkGpsWaypointsRef.current = [];
+            return [];
+          }
+          const wps = walkGpsWaypointsRef.current;
+          while (wps.length > 1 && Math.hypot(wps[0].x - player.x, wps[0].y - player.y) < 55) {
+            wps.shift();
+          }
+          return wps;
+        })(),
+        showMapDestinationBadges: true,
+        activeHidingAlleyId: activeHidingAlleyIdRef.current,
+        nearbyResidentialBuildingId: nearbyResidentialBuildingIdRef.current,
+        cityBuses: cityBusesRef.current,
+        nearbyBusStopId: nearbyBusStopIdRef.current,
+        playerBusId: busRideRef.current?.busId ?? null,
+        activeInteriorBuilding: activeInteriorBuildingRef.current,
+        nearbyDoorwayBuildingId: nearbyDoorwayBuildingRef.current?.id ?? null,
+        isInsideHome: Boolean(renderEnteredHomeLayout),
+        enteredHomeLayout: renderEnteredHomeLayout,
+        activeHomeKey: resolveActiveHomeKey(sNow),
+        accessibleHomeBuildingIds: renderAccessibleHomeIds,
+        nearbyHomeDoorwayId: nearbyHomeDoorwayIdRef.current,
+        isCasinoVipNight: isCasinoNightVipWindow(sNow.currentTimeMinutes),
+        businessState: sNow.business,
+        nearbyBusinessPlotId: nearbyBusinessPlotIdRef.current,
+        cannabisVisual: cannabisCanvasVisual,
+        amphetamineIntensity: amphIntensity,
+        inpostParcels: (() => {
+          const inp = getInteractiveJobsState(sNow).inpost;
+          return inp.employed ? inp.activeParcels : [];
+        })(),
+        uberDriverRide: sNow.uberDriver?.activeRide ?? null,
+        mordVisual: (() => {
+          const mState = getMordState(sNow);
+          const firstBk = mState.activeBookings[0] ?? null;
+          const lukNow = mordLukSessionRef.current;
+          return {
+            queueLabel: firstBk ? firstBk.queueNumber : null,
+            activeRoomId: activeMordRoomRef.current?.id ?? null,
+            examCar: lukNow
+              ? {
+                  x: lukNow.x,
+                  y: lukNow.y,
+                  angle: lukNow.angle,
+                  braking: lukNow.braking,
+                  reversing: lukNow.reversing,
+                  touchedLine: lukNow.touchedLine,
+                  hitConeId: lukNow.hitConeId,
+                  stage:
+                    lukNow.stage === 'drive_forward'
+                      ? 'drive_forward'
+                      : lukNow.stage === 'reverse_curve'
+                      ? 'reverse_curve'
+                      : lukNow.stage === 'luk_passed_ready'
+                      ? 'luk_passed_ready'
+                      : lukNow.stage === 'yard_extra_task'
+                      ? 'yard_extra_task'
+                      : 'done',
+                  activeYardTaskTarget:
+                    lukNow.stage === 'yard_extra_task'
+                      ? lukNow.extraYardTask === 'yard_park_skew'
+                        ? 'skew_park'
+                        : lukNow.extraYardTask === 'yard_hill_start'
+                        ? 'hill_start'
+                        : 'ramp_dock'
+                      : lukNow.stage === 'drive_forward'
+                      ? 'end'
+                      : 'start',
+                }
+              : null,
+          };
+        })(),
+        liveTrains: (() => {
+          const sm = smoothClockRef.current.smoothMin;
+          const wholeM = Math.floor(sm);
+          return getAllLiveTrainSnapshots(wholeM, sm - wholeM);
+        })(),
+        currentTimeMinutes: sNow.currentTimeMinutes,
+      });
+      runAmphetaminePostLayer();
+    };
+
+    const computeLiveSceneTimeScales = (
+      rawSpeed: number,
+      isMordExam: boolean,
+      isTimeSpeedLocked: boolean
+    ) => {
+      if (isTimeSpeedLocked) {
+        return {
+          rawClockSpeed: 1,
+          worldScale: 1,
+          manualScale: 1,
+        };
+      }
+      const safeSpeed = clampTimeSpeed(rawSpeed);
+      if (isMordExam) {
+        return {
+          rawClockSpeed: safeSpeed,
+          worldScale: 1,
+          manualScale: 1,
+        };
+      }
+      const worldScale =
+        safeSpeed <= 15
+          ? safeSpeed
+          : 15 + Math.pow(safeSpeed - 15, 0.58) * 1.45;
+      const manualScale = Math.min(2.5, worldScale);
+      return {
+        rawClockSpeed: safeSpeed,
+        worldScale,
+        manualScale,
+      };
+    };
+
+    const loop = (now: number) => {
+      const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+
+      const sNowLoop = saveRef.current;
+      const isMordExamLoop = Boolean(mordLukSessionRef.current);
+      const isDrivingOrPrisonLoop =
+        isPlayerInPrison(sNowLoop) ||
+        Boolean(sNowLoop.activeDrive?.isDriving) ||
+        charRef.current.mode === 'manual_drive' ||
+        charRef.current.mode === 'auto_drive';
+      const { rawClockSpeed, worldScale, manualScale } = computeLiveSceneTimeScales(
+        sNowLoop.timeSpeed,
+        isMordExamLoop,
+        isDrivingOrPrisonLoop
+      );
+
+      // Smoothly interpolate clock minutes at 60fps so day/dusk/night lighting & weather glide seamlessly
+      const clk = smoothClockRef.current;
+      if (clk.date !== sNowLoop.currentDate) {
+        clk.date = sNowLoop.currentDate;
+        clk.baseMin = sNowLoop.currentTimeMinutes;
+        clk.smoothMin = sNowLoop.currentTimeMinutes;
+        clk.tickStepMin = 1;
+      } else {
+        if (sNowLoop.currentTimeMinutes !== clk.baseMin) {
+          const baseDelta = sNowLoop.currentTimeMinutes - clk.baseMin;
+          clk.baseMin = sNowLoop.currentTimeMinutes;
+          if (baseDelta < 0 || baseDelta > 25 || Math.abs(sNowLoop.currentTimeMinutes - clk.smoothMin) > 25) {
+            clk.smoothMin = sNowLoop.currentTimeMinutes;
+            clk.tickStepMin = 1;
+          } else {
+            clk.tickStepMin = Math.max(1, baseDelta);
+          }
+        }
+        if (!anyModalOpenRef.current) {
+          clk.smoothMin += rawClockSpeed * rawDt;
+        }
+        if (clk.smoothMin < clk.baseMin) {
+          clk.smoothMin += (clk.baseMin - clk.smoothMin) * Math.min(1, rawDt * 12);
+        }
+        const maxAheadMin = clk.baseMin + Math.max(1, clk.tickStepMin) * 0.98;
+        if (clk.smoothMin > maxAheadMin) {
+          clk.smoothMin = maxAheadMin;
+        }
+      }
+
+      const MAX_SUBSTEP_DT = 0.035;
+      const totalWorldDt = rawDt * worldScale;
+      const totalManualDt = rawDt * manualScale;
+      const subSteps = Math.max(1, Math.min(24, Math.ceil(totalWorldDt / MAX_SUBSTEP_DT)));
+      const stepWorldDt = totalWorldDt / subSteps;
+      const stepManualDt = totalManualDt / subSteps;
+      const stepElapsedMs = (stepWorldDt * 1000);
+
+      for (let stepIdx = 0; stepIdx < subSteps; stepIdx++) {
+        simElapsedMsRef.current += stepElapsedMs;
+        const stepSimSec = simElapsedMsRef.current / 1000;
+        const isLastStep = stepIdx === subSteps - 1;
+        updateSimulation(stepWorldDt, stepManualDt, now, stepSimSec, isLastStep ? rawDt : 0);
+      }
+
+      renderScene(now, simElapsedMsRef.current / 1000, rawDt, clk.smoothMin);
+      rafId = window.requestAnimationFrame(loop);
+    };
+
+    rafId = window.requestAnimationFrame(loop);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      stopLiveAmbientAudio();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Break-in handlers (3 new realistic decisions: Abandon, Chop-Shop Escape Drive, Strip Car Parts)
+  const handleAbandonBreakInCar = (
+    car: LiveParkedCar,
+    meta: { witnessTimerExpired: boolean; witnessActive: boolean; elapsedSec: number }
+  ) => {
+    const wasDaylight = !getDayNightLighting(saveRef.current.currentTimeMinutes).isNight;
+    const res = resolveLiveBreakInAbandon(saveRef.current, car, {
+      ...meta,
+      wasDaylight,
+    });
+    onUpdateSave(res.nextState);
+    setActiveBreakInCar(null);
+    setNearbyCar(null);
+    showToast('ok', res.message);
+  };
+
+  const handleStartChopShopDrive = (
+    car: LiveParkedCar,
+    meta: { witnessReportedPlate: boolean; elapsedSec: number }
+  ) => {
+    const res = startChopShopEscapeDrive(saveRef.current, car, meta);
+    onUpdateSave(res.nextState);
+    parkedCarsRef.current = parkedCarsRef.current.filter((c) => c.id !== car.id);
+    setActiveBreakInCar(null);
+    setNearbyCar(null);
+    playLiveSfx('engine');
+    showToast(meta.witnessReportedPlate ? 'err' : 'ok', res.message);
+  };
+
+  const handleSchoolFriendCarDelivery = (
+    car: LiveParkedCar,
+    meta: { witnessTimerExpired: boolean; elapsedSec: number }
+  ) => {
+    const wasDaylight = !getDayNightLighting(saveRef.current.currentTimeMinutes).isNight;
+    const isFatigued = (saveRef.current.restLevel ?? 92) < 40;
+    const res = resolveLiveSchoolFriendCarDelivery(saveRef.current, car, {
+      witnessTimerExpired: meta.witnessTimerExpired,
+      wasDaylight,
+      fatiguePenalized: isFatigued,
+    });
+    onUpdateSave(res.nextState);
+    parkedCarsRef.current = parkedCarsRef.current.filter((c) => c.id !== car.id);
+    setActiveBreakInCar(null);
+    setNearbyCar(null);
+    playLiveSfx('cash');
+    showToast('ok', res.message);
+  };
+
+  const handleStripCarParts = (
+    car: LiveParkedCar,
+    meta: {
+      partsNames: string[];
+      partsCount: number;
+      payoutMode: 'cash' | 'inventory';
+      witnessTimerExpired: boolean;
+    }
+  ) => {
+    const wasDaylight = !getDayNightLighting(saveRef.current.currentTimeMinutes).isNight;
+    const isFatigued = (saveRef.current.restLevel ?? 92) < 40;
+    const res = resolveLiveBreakInStripParts(saveRef.current, car, {
+      ...meta,
+      wasDaylight,
+      fatiguePenalized: isFatigued,
+    });
+    onUpdateSave(res.nextState);
+    parkedCarsRef.current = parkedCarsRef.current.map((c) =>
+      c.id === car.id ? { ...c, looted: true } : c
+    );
+    setActiveBreakInCar(null);
+    setNearbyCar(null);
+    showToast('ok', res.message);
+  };
+
+  const handleFailedAlarm = (car: LiveParkedCar, wasDaylight: boolean) => {
+    const isFatigued = (saveRef.current.restLevel ?? 92) < 40;
+    const res = resolveLiveBreakInFailure(saveRef.current, car, wasDaylight, isFatigued);
+    onUpdateSave(res.nextState);
+    const alarmUntil = performance.now() + 14000;
+    parkedCarsRef.current = parkedCarsRef.current.map((c) =>
+      c.id === car.id ? { ...c, alarmUntilMs: alarmUntil } : c
+    );
+    setNearbyCar(null);
+    showToast('err', res.message);
+  };
+
+  const setPadDir = (dir: DirKey, active: boolean) => {
+    keysRef.current[dir] = active;
+  };
+
+  const currentLighting = getDayNightLighting(save.currentTimeMinutes);
+  const legalState = getLegalState(save);
+  const inPrison = isPlayerInPrison(save);
+  const pretrialDetention = legalState.pretrialDetention;
+  const prisonSentence = legalState.prisonSentence;
+  const activeProperty = getPropertyById(getRealEstateState(save).propertyId);
+  const activeHomeLayoutUi = getActiveHomeWorldLayout(save);
+  const currentResidenceLabel = enteredHomeLayoutState
+    ? enteredHomeLayoutState.shortName
+    : activeHomeLayoutUi.isParentsHome
+      ? '🏡 Dom Rodziców'
+      : activeProperty.shortName;
+  const intoxLevel = typeof save.intoxicationLevel === 'number' ? save.intoxicationLevel : 0;
+  const intoxBadge = getIntoxicationBadge(intoxLevel);
+  const stressBadge = getStressBadge(save.stress);
+  const subState = getSubstancesState(save);
+  const substanceVisuals = computeSubstanceVisuals(subState, save.currentDate);
+  const activeSubstanceBadge = getActiveSubstanceHudBadge(subState);
+  const happinessBadge = getHappinessBadge(getHappinessValue(save), subState);
+  const cyganAvailability = getCyganAlleyAvailability(
+    save.currentDate,
+    save.currentTimeMinutes,
+    Boolean(save.equippedGear?.balaclavaId)
+  );
+  const backpackCount = getBackpackCount(save);
+  const isDrivingMode = charModeHud === 'manual_drive' || charModeHud === 'auto_drive';
+  const isTimeSpeedLockedHud =
+    inPrison ||
+    Boolean(save.legal?.activeHeavyArrestProcedure);
+
+  useEffect(() => {
+    onDrivingModeChange?.(isDrivingMode);
+    return () => {
+      onDrivingModeChange?.(false);
+    };
+  }, [isDrivingMode, onDrivingModeChange]);
+
+  useEffect(() => {
+    const isDriving = isDrivingMode || Boolean(save.activeDrive?.isDriving);
+    if (isDriving && clampTimeSpeed(save.timeSpeed) > 5) {
+      if (onSetTimeSpeed) {
+        onSetTimeSpeed(5);
+      } else {
+        onUpdateSave({
+          ...save,
+          timeSpeed: 5,
+        });
+      }
+    } else if (isTimeSpeedLockedHud && clampTimeSpeed(save.timeSpeed) !== 1) {
+      if (onSetTimeSpeed) {
+        onSetTimeSpeed(1);
+      } else {
+        onUpdateSave({
+          ...save,
+          timeSpeed: 1,
+        });
+      }
+    }
+  }, [isTimeSpeedLockedHud, isDrivingMode, save.activeDrive?.isDriving, save.timeSpeed, onSetTimeSpeed]);
+
+  // Live Electronic Monitoring (Bransoletka SDE) curfew compliance check
+  const activeSde = save.legal?.electronicMonitoringSde?.active
+    ? save.legal.electronicMonitoringSde
+    : null;
+  const activePrisonPass =
+    save.prison?.activePass?.status === 'active' ? save.prison.activePass : null;
+  const isInsideOwnHomeNow =
+    characterLocation === 'inside' || save.playerLocation?.zone === 'dom';
+
+  useEffect(() => {
+    if (!activeSde || inPrison || save.legal?.activeHeavyArrestProcedure) return;
+    const locLabel = isInsideOwnHomeNow
+      ? 'Dom / Mieszkanie'
+      : activeInteriorBuilding?.name ||
+        (isDrivingMode ? 'W samochodzie na mieście' : 'Poza miejscem zamieszkania (Miasto)');
+    const res = evaluateSdeCurfewCompliance(saveRef.current, isInsideOwnHomeNow, locLabel);
+    if (res.violationTriggered) {
+      onUpdateSaveRef.current(res.nextState);
+      playLiveSfx('alarm');
+      if (res.alertMessage) {
+        showToast('err', res.alertMessage);
+      }
+    }
+  }, [
+    activeSde?.active,
+    inPrison,
+    isInsideOwnHomeNow,
+    isDrivingMode,
+    activeInteriorBuilding?.name,
+    save.currentDate,
+    Math.floor(save.currentTimeMinutes / 10),
+    save.legal?.activeHeavyArrestProcedure,
+  ]);
+
+  const isInUberMode = charModeHud === 'in_uber' || charModeHud === 'waiting_uber';
+  const resolveLiveHidingPlace = (): SubstanceUseHidingPlace => {
+    if (
+      isDrivingMode ||
+      charModeHud === 'car_passenger' ||
+      charModeHud === 'in_hitchhike' ||
+      activeDriveRef.current !== null ||
+      charRef.current.mode === 'manual_drive' ||
+      charRef.current.mode === 'auto_drive' ||
+      nearOwnCar ||
+      save.playerLocation?.zone === 'auto' ||
+      Boolean(save.activeDrive?.isDriving)
+    ) {
+      return 'parked_car';
+    }
+    if (
+      (activeInteriorBuilding && activeInteriorBuilding.hasWc) ||
+      nearBuildingWc ||
+      nearHomeWc ||
+      Boolean(openWcToiletModal)
+    ) {
+      return 'wc_toilet';
+    }
+    if (characterLocation === 'inside' || save.playerLocation?.zone === 'dom') return 'apartment';
+    if (isPointInAnyHidingAlley(charRef.current.x, charRef.current.y) || nearCyganAlley) {
+      return 'zabka_alley';
+    }
+    if (isPointFarFromRoad(charRef.current.x, charRef.current.y)) {
+      return 'far_from_road';
+    }
+    return 'open_street';
+  };
+  const ageYears = getExactAge(save.birthDate, save.currentDate).years;
+  const activeDrivingBan = getActiveDrivingBan(save);
+  const bankBal = typeof save.bankBalance === 'number' ? save.bankBalance : save.balance;
+  const cashBal = save.cashBalance ?? 0;
+  const restLevel = Math.round(typeof save.restLevel === 'number' ? save.restLevel : 92);
+  const anxietyLevel = Math.round(typeof save.anxietyLevel === 'number' ? save.anxietyLevel : 0);
+  const nightSleepAllowed = isNightCarSleepWindow(save.currentTimeMinutes);
+
+  const activeSession = save.activeDrive?.isDriving ? save.activeDrive : null;
+  const activeSessionCar = activeSession
+    ? activeSession.stolenEscapeCar ??
+      usableOwnedCars.find((c) => c.id === activeSession.carId) ??
+      activeOwnedCar
+    : null;
+  // Separate highway view is reserved strictly for out-of-town chop-shop escapes; regular city driving runs in Live 2D scenery!
+  const isHighwayDriving = Boolean(
+    activeSession && activeSession.isChopShopEscape && activeSessionCar && !inPrison
+  );
+
+  const PhaseIcon =
+    currentLighting.phase === 'night'
+      ? Moon
+      : currentLighting.phase === 'day'
+        ? Sun
+        : Sunset;
+
+  // Estimate Uber fare for currently selected navigation target
+  const targetDistancePx = useMemo(() => {
+    if (!selectedTarget) return 450;
+    return Math.hypot(
+      selectedTarget.walkPoint.x - charRef.current.x,
+      selectedTarget.walkPoint.y - charRef.current.y
+    );
+  }, [selectedTarget]);
+  const estimatedUberFare = calculateUberFare(targetDistancePx);
+
+  // Floating Picture-in-Picture (PiP) mode
+  if (mode === 'pip') {
+    const pipStyle: React.CSSProperties | undefined = pipPos
+      ? { left: `${pipPos.x}px`, top: `${pipPos.y}px` }
+      : undefined;
+    const pipPosClasses = pipPos ? 'fixed z-40' : 'fixed bottom-4 left-3 z-40';
+
+    if (pipMinimized) {
+      return (
+        <div
+          key="pip-pill"
+          style={pipStyle}
+          onPointerDown={handlePipPointerDown}
+          onPointerMove={handlePipPointerMove}
+          onPointerUp={(e) => handlePipPointerUp(e, () => setPipMinimized(false))}
+          onPointerCancel={(e) => handlePipPointerUp(e, () => {})}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setPipMinimized(false);
+            }
+          }}
+          title="Rozwiń podgląd na żywo"
+          className={`${pipPosClasses} pip-enter touch-none select-none inline-flex items-center gap-2 rounded-full border px-3 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-md transition-transform duration-150 ${
+            pipDragging ? 'cursor-grabbing scale-[1.03]' : 'cursor-pointer hover:bg-slate-800/95'
+          } ${
+            policeAlertActive
+              ? 'border-orange-500 bg-orange-950/95 ring-2 ring-red-500/60 shadow-[0_0_20px_rgba(249,115,22,0.5)]'
+              : 'border-slate-700/80 bg-slate-900/90'
+          }`}
+        >
+          <Eye className={`w-3.5 h-3.5 shrink-0 ${policeAlertActive ? 'text-orange-400 animate-pulse' : 'text-emerald-400'}`} />
+          <span className="whitespace-nowrap">
+            {policeAlertActive
+              ? 'PATROL! Podgląd'
+              : isHighwayDriving && activeSession
+                ? `Jazda ${Math.round(activeSession.progressPct)}%`
+                : 'Podgląd na żywo'}
+          </span>
+          <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse shrink-0" />
+        </div>
+      );
+    }
+
+    const shortLocation = inPrison
+      ? pretrialDetention
+        ? 'Areszt'
+        : 'Więzienie'
+      : isHighwayDriving && activeSession
+        ? `Trasa ${Math.round(activeSession.progressPct)}%`
+        : isInUberMode
+          ? 'W Uberze'
+          : isDrivingMode
+            ? 'W aucie'
+            : characterLocation === 'inside'
+              ? 'W domu'
+              : 'Na zewnątrz';
+
+    return (
+      <div
+        key="pip-window"
+        ref={containerRef}
+        style={pipStyle}
+        onPointerDown={handlePipPointerDown}
+        onPointerMove={handlePipPointerMove}
+        onPointerUp={(e) =>
+          handlePipPointerUp(e, () => {
+            if (onExpandToLive) onExpandToLive();
+          })
+        }
+        onPointerCancel={(e) => handlePipPointerUp(e, () => {})}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (onExpandToLive) onExpandToLive();
+          }
+        }}
+        aria-label="Podgląd na żywo — kliknij, aby otworzyć pełny ekran"
+        title="Kliknij, aby przejść do pełnego widoku Na żywo · Przeciągnij, aby przesunąć"
+        className={`${pipPosClasses} pip-enter group touch-none select-none w-[150px] h-[110px] sm:w-[190px] sm:h-[135px] rounded-2xl overflow-hidden bg-slate-950 shadow-xl transition-[transform,box-shadow] duration-200 ${
+          pipDragging
+            ? 'cursor-grabbing scale-[1.03] shadow-2xl'
+            : 'cursor-pointer hover:scale-[1.015]'
+        } ${
+          policeAlertActive
+            ? 'border-2 border-orange-500 shadow-[0_0_24px_rgba(239,68,68,0.55)]'
+            : 'border border-slate-700/80'
+        }`}
+      >
+        <canvas ref={canvasRef} className="block w-full h-full pointer-events-none" />
+        <canvas
+          ref={amphetamineFxCanvasRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 block w-full h-full"
+        />
+
+        {policeAlertActive && (
+          <div className="pointer-events-none absolute inset-0 rounded-2xl border-2 border-red-500/90 shadow-[inset_0_0_18px_rgba(249,115,22,0.65)] animate-pulse" />
+        )}
+
+        <div className="pointer-events-none absolute top-1.5 left-1.5 right-8 flex items-center">
+          <div className="inline-flex items-center gap-1 rounded-lg bg-slate-950/75 backdrop-blur-xs border border-white/10 px-1.5 py-0.5 max-w-full">
+            <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse shrink-0" />
+            <span className="text-[9px] font-bold tracking-wide text-white whitespace-nowrap shrink-0">
+              NA ŻYWO
+            </span>
+            <span className="text-[9px] text-slate-400 shrink-0" aria-hidden="true">
+              ·
+            </span>
+            <span className="text-[9px] font-medium text-slate-200 truncate">{shortLocation}</span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          data-pip-control="true"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            setPipMinimized(true);
+          }}
+          aria-label="Zminimalizuj podgląd na żywo"
+          title="Zminimalizuj okno"
+          className="absolute top-1.5 right-1.5 z-10 flex h-5 w-5 sm:h-6 sm:w-6 items-center justify-center rounded-lg border border-white/15 bg-slate-950/75 text-slate-200 hover:bg-slate-800 hover:text-white transition-colors cursor-pointer"
+        >
+          <Minus className="w-3 h-3" />
+        </button>
+
+        {policeAlertActive ? (
+          <div className="pointer-events-none absolute inset-x-1.5 bottom-1.5 flex items-center justify-center gap-1 rounded-lg bg-orange-600/90 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white shadow">
+            <Siren className="w-3 h-3 shrink-0 animate-pulse" />
+            <span className="truncate">PATROL POLICJI!</span>
+          </div>
+        ) : !isHighwayDriving ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/75 via-slate-950/20 to-transparent px-2 py-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+            <p className="text-[9px] font-medium text-slate-200 text-center truncate">
+              Kliknij, aby powiększyć
+            </p>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  // (Highway driving unified into LiveSceneView)
+
+  const homeOrdersSummary = getOnlineOrderStatusSummary(save);
+
+  return (
+    <div
+      key="fullscreen-scene"
+      className="relative flex flex-col w-full h-[calc(100vh-3.5rem)] overflow-hidden bg-[#141d26] select-none"
+    >
+      {/* ZONE 1: Fixed Top Sub-Header Bar (Left: Weather/Zoom + Clock + Wrapped Telemetry; Right: Docked GPS Minimap; Bottom: Time Speed) */}
+      <div className="shrink-0 relative z-30 bg-[#18232e] border-b border-[#273646] px-2 sm:px-4 py-1.5 space-y-1.5">
+        <div className="flex items-start justify-between gap-2 min-w-0">
+          {/* Left Column: Row 1 (Weather, Zoom/Home, Sound & Clock) + Row 2 (Wrapped Telemetry) */}
+          <div className="flex-1 min-w-0 space-y-1">
+            {/* Row 1: Unified Day & Weather Chip Left, Contextual Controls, Sound & Live Clock Right */}
+            <div className="flex items-center justify-between gap-1.5 min-w-0">
+              <div className="flex items-center gap-1 min-w-0 flex-1">
+                {/* Combined Weekday + Weather Chip */}
+                <div className="relative shrink-0">
+                  {!inPrison ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWeatherMenuOpen((prev) => !prev);
+                        setScheduleMenuOpen(false);
+                      }}
+                      title={`Pora roku: ${currentWeather.seasonLabel} · Pogoda: ${currentWeather.conditionLabel} (${currentWeather.temperatureC}°C) · Widoczność: ${currentWeather.visibilityLabel}`}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 h-7 text-[10.5px] sm:text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        weatherMenuOpen
+                          ? 'border-sky-400/80 bg-[#223446] text-white'
+                          : 'border-[#334659] bg-[#202d3b] hover:bg-[#273646] text-slate-100'
+                      }`}
+                    >
+                      <span>{currentWeather.conditionEmoji}</span>
+                      <span className="capitalize">{formatWeekdayPL(save.currentDate)}</span>
+                      <span className="text-[#4a6075]" aria-hidden="true">
+                        |
+                      </span>
+                      <span>{currentWeather.seasonEmoji}</span>
+                      <span className="font-mono tabular-nums text-sky-200 font-bold">
+                        {currentWeather.temperatureC}°C
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="inline-flex items-center rounded-lg border border-[#334659] bg-[#202d3b] px-2 h-7 text-[11px] sm:text-xs font-semibold text-slate-100 capitalize whitespace-nowrap">
+                      {formatWeekdayPL(save.currentDate)}
+                    </div>
+                  )}
+
+                  {weatherMenuOpen && !inPrison && (
+                    <div className="absolute left-0 top-8 z-50 w-[274px] rounded-xl border border-[#334659] bg-[#16212c]/98 p-2.5 text-slate-100 shadow-2xl backdrop-blur-md">
+                      <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-[#273646]">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-extrabold text-white flex items-center gap-1">
+                            <span>{currentWeather.seasonEmoji}</span>
+                            <span>{currentWeather.seasonLabel}</span>
+                            <span className="text-slate-500">·</span>
+                            <span>
+                              {currentWeather.conditionEmoji} {currentWeather.conditionLabel}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-0.5">
+                            {currentWeather.temperatureC}°C · Widoczność: {currentWeather.visibilityLabel} · Przyczepność:{' '}
+                            {Math.round(currentWeather.roadGripMult * 100)}%
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setWeatherMenuOpen(false)}
+                          className="rounded-md p-1 text-slate-400 hover:bg-[#233242] hover:text-white cursor-pointer"
+                          aria-label="Zamknij panel pogody"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="mb-2">
+                        <div className="text-[9px] uppercase tracking-wider font-bold text-slate-400 mb-1">
+                          Pora roku
+                        </div>
+                        <div className="grid grid-cols-5 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setSeasonOverride('auto')}
+                            className={`rounded-md px-1.5 py-1 text-[10px] font-bold cursor-pointer border transition ${
+                              seasonOverride === 'auto'
+                                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                                : 'border-[#2b3b4c] bg-[#1d2936] text-slate-300 hover:border-slate-500'
+                            }`}
+                          >
+                            Auto
+                          </button>
+                          {(['spring', 'summer', 'autumn', 'winter'] as SeasonId[]).map((sid) => {
+                            const sp = SEASON_PALETTES[sid];
+                            return (
+                              <button
+                                key={sid}
+                                type="button"
+                                onClick={() => setSeasonOverride(sid)}
+                                className={`rounded-md px-1 py-1 text-[10px] font-bold cursor-pointer border transition truncate ${
+                                  seasonOverride === sid
+                                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
+                                    : 'border-[#2b3b4c] bg-[#1d2936] text-slate-300 hover:border-slate-500'
+                                }`}
+                                title={sp.label}
+                              >
+                                {sp.emoji} {sp.label.slice(0, 3)}.
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-[9px] uppercase tracking-wider font-bold text-slate-400 mb-1">
+                          Pogoda i widoczność
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setWeatherOverride('auto')}
+                            className={`rounded-md px-2 py-1 text-[10px] font-bold text-left cursor-pointer border transition ${
+                              weatherOverride === 'auto'
+                                ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                                : 'border-[#2b3b4c] bg-[#1d2936] text-slate-300 hover:border-slate-500'
+                            }`}
+                          >
+                            🗓️ Auto (kalendarz)
+                          </button>
+                          {(
+                            ['clear', 'cloudy', 'rain', 'heavy_rain', 'fog', 'dense_fog', 'snow'] as WeatherConditionId[]
+                          ).map((wid) => {
+                            const wm = WEATHER_CONDITION_META[wid];
+                            return (
+                              <button
+                                key={wid}
+                                type="button"
+                                onClick={() => setWeatherOverride(wid)}
+                                className={`rounded-md px-2 py-1 text-[10px] font-bold text-left cursor-pointer border transition truncate ${
+                                  weatherOverride === wid
+                                    ? 'border-amber-400 bg-amber-500/20 text-amber-100'
+                                    : 'border-[#2b3b4c] bg-[#1d2936] text-slate-300 hover:border-slate-500'
+                                }`}
+                              >
+                                {wm.emoji} {wm.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Compact Zoom + Contextual Home Actions */}
+                {!inPrison && (
+                  <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    <div className="shrink-0 inline-flex items-center rounded-lg border border-[#304254] bg-[#202d3b] px-0.5 h-7 text-[10px] font-bold text-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => setMapZoom((z) => clamp(Math.round((z - 0.15) * 100) / 100, 0.28, 1.45))}
+                        title="Oddal mapę"
+                        className="px-1 sm:px-1.5 h-full rounded hover:bg-[#2b3c4e] cursor-pointer"
+                      >
+                        −
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMapZoom(1)}
+                        title="Resetuj powiększenie"
+                        className="px-0.5 sm:px-1 font-mono text-[10px] text-sky-300 hover:text-white cursor-pointer tabular-nums"
+                      >
+                        {Math.round(mapZoom * 100)}%
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMapZoom((z) => clamp(Math.round((z + 0.15) * 100) / 100, 0.28, 1.45))}
+                        title="Przybliż mapę"
+                        className="px-1 sm:px-1.5 h-full rounded hover:bg-[#2b3c4e] cursor-pointer"
+                      >
+                        +
+                      </button>
+                    </div>
+
+                    {characterLocation === 'inside' && !isDrivingMode && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setOpenFridgeModal(true)}
+                          className={`shrink-0 inline-flex items-center gap-1 rounded-lg border h-7 px-2 text-[10px] font-bold cursor-pointer whitespace-nowrap ${
+                            nearHomeFridge
+                              ? 'border-cyan-400 bg-cyan-600 hover:bg-cyan-500 text-white'
+                              : 'border-cyan-500/40 bg-[#202d3b] hover:bg-[#273646] text-cyan-200'
+                          }`}
+                        >
+                          <Refrigerator className="w-3 h-3 shrink-0" />
+                          <span>Lodówka ({getFridgeCount(save)})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOpenBedSleepModal(true)}
+                          className={`shrink-0 inline-flex items-center gap-1 rounded-lg border h-7 px-2 text-[10px] font-bold cursor-pointer whitespace-nowrap ${
+                            nearHomeBed || restLevel < 40
+                              ? 'border-indigo-400 bg-indigo-600 hover:bg-indigo-500 text-white'
+                              : 'border-indigo-500/40 bg-[#202d3b] hover:bg-[#273646] text-indigo-200'
+                          }`}
+                        >
+                          <BedDouble className="w-3 h-3 shrink-0" />
+                          <span>Sen</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOpenHomeTableModal(true)}
+                          className={`shrink-0 inline-flex items-center gap-1 rounded-lg border h-7 px-2 text-[10px] font-bold cursor-pointer whitespace-nowrap ${
+                            nearHomeTable || getTableCash(save) > 0
+                              ? 'border-amber-400 bg-amber-600 hover:bg-amber-500 text-white'
+                              : 'border-amber-500/40 bg-[#202d3b] hover:bg-[#273646] text-amber-200'
+                          }`}
+                        >
+                          <Banknote className="w-3 h-3 shrink-0" />
+                          <span>Stół{getTableCash(save) > 0 ? ` (${formatPLN(getTableCash(save))})` : ''}</span>
+                        </button>
+                        {(() => {
+                          const maxCapNow = getActivePhoneMaxChargeCap(save);
+                          const batteryPctNow = Math.max(
+                            0,
+                            Math.min(maxCapNow, Math.round(save.phoneBatteryPct ?? maxCapNow))
+                          );
+                          const isChargingHomeNow =
+                            getEffectivePhoneChargeSource(save) === 'dom' && batteryPctNow < maxCapNow;
+                          return (
+                            <button
+                              type="button"
+                              disabled={batteryPctNow >= maxCapNow && !isChargingHomeNow}
+                              onClick={() => handleToggleBuildingPhoneCharging('dom')}
+                              className={`shrink-0 inline-flex items-center gap-1 rounded-lg border h-7 px-2 text-[10px] font-bold cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                                isChargingHomeNow
+                                  ? 'border-emerald-400 bg-emerald-600 hover:bg-emerald-500 text-white'
+                                  : 'border-emerald-500/40 bg-[#202d3b] hover:bg-[#273646] text-emerald-200'
+                              }`}
+                            >
+                              {isChargingHomeNow ? (
+                                <BatteryCharging className="w-3 h-3 shrink-0" />
+                              ) : (
+                                <Plug className="w-3 h-3 shrink-0" />
+                              )}
+                              <span>{isChargingHomeNow ? `Ładuje (${batteryPctNow}%)` : 'Ładuj tel.'}</span>
+                            </button>
+                          );
+                        })()}
+                        {(homeOrdersSummary.readyAtHome.length > 0 || homeOrdersSummary.inTransit.length > 0) && (
+                          <button
+                            type="button"
+                            onClick={() => setOpenHomeDeliveryModal(true)}
+                            className={`shrink-0 inline-flex items-center gap-1 rounded-lg border h-7 px-2 text-[10px] font-bold cursor-pointer whitespace-nowrap ${
+                              homeOrdersSummary.readyAtHome.length > 0
+                                ? 'border-amber-400 bg-amber-500 hover:bg-amber-400 text-slate-950'
+                                : 'border-amber-500/40 bg-[#202d3b] hover:bg-[#273646] text-amber-200'
+                            }`}
+                          >
+                            <Package className="w-3 h-3 shrink-0" />
+                            <span>
+                              {homeOrdersSummary.readyAtHome.length > 0
+                                ? `Paczki (${homeOrdersSummary.readyAtHome.length})`
+                                : `W drodze (${homeOrdersSummary.inTransit.length})`}
+                            </span>
+                          </button>
+                        )}
+                        {getPlayerHomeGym(save).ownedIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setOpenHomeGymModal(true)}
+                            className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-amber-500/45 bg-[#202d3b] hover:bg-amber-600 hover:text-white text-amber-200 h-7 px-2 text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                          >
+                            <Dumbbell className="w-3 h-3 shrink-0" />
+                            <span>Siłownia</span>
+                          </button>
+                        )}
+                        {(Boolean(getBestPlayerComputer(save)) ||
+                          getPlayerPowerBankMaxCapacityPct(getPlayerElectronics(save).ownedIds) > 0) && (
+                          <button
+                            type="button"
+                            onClick={() => setOpenHomeComputerModal(true)}
+                            className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-sky-500/45 bg-[#202d3b] hover:bg-sky-600 hover:text-white text-sky-200 h-7 px-2 text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                          >
+                            <Laptop className="w-3 h-3 shrink-0" />
+                            <span>{getBestPlayerComputer(save) ? 'Komputer' : 'Powerbank'}</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Sound Toggle + Bold Tabular Live Clock (Positioned Cleanly Left of Docked Minimap) */}
+              <div className="shrink-0 flex items-center gap-1.5">
+                {!inPrison && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextMuted = toggleLiveAudioMuted();
+                      setLiveSfxMuted(nextMuted);
+                      if (!nextMuted) {
+                        playLiveSfx('door_open');
+                      }
+                    }}
+                    title={
+                      liveSfxMuted
+                        ? 'Włącz odgłosy kroków, drzwi, ruchu ulicznego i natury'
+                        : 'Wycisz odgłosy kroków, drzwi i ruchu ulicznego'
+                    }
+                    aria-label={liveSfxMuted ? 'Włącz dźwięki otoczenia' : 'Wycisz dźwięki otoczenia'}
+                    className="inline-flex items-center justify-center rounded-lg p-1 text-slate-300 hover:bg-[#243343] hover:text-white transition-colors cursor-pointer"
+                  >
+                    {liveSfxMuted ? (
+                      <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-500" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-300" />
+                    )}
+                  </button>
+                )}
+                <span className="inline-flex items-center gap-1 font-mono text-xs sm:text-sm font-bold tabular-nums text-slate-100">
+                  <PhaseIcon
+                    className={`w-3.5 h-3.5 shrink-0 hidden sm:inline ${
+                      currentLighting.isNight
+                        ? 'text-sky-400'
+                        : currentLighting.phase === 'day'
+                          ? 'text-amber-400'
+                          : 'text-orange-400'
+                    }`}
+                  />
+                  {formatGameTime(save.currentTimeMinutes)}
+                </span>
+              </div>
+            </div>
+
+            {/* Row 2: Wrapped Status Telemetry Strip (Never Collides With Top-Right Minimap) */}
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] sm:text-xs font-medium text-slate-200 leading-tight py-0.5">
+          <span className="inline-flex items-center gap-1 shrink-0 font-semibold text-slate-100">
+            <span>
+              {inPrison
+                ? '⛓️'
+                : isDrivingMode
+                  ? '🚗'
+                  : isInUberMode
+                    ? '🚕'
+                    : characterLocation === 'inside'
+                      ? '🏠'
+                      : '🏙️'}
+            </span>
+            <span className="truncate max-w-[130px]">
+              {inPrison
+                ? pretrialDetention
+                  ? 'Areszt'
+                  : 'Zakład Karny'
+                : isInUberMode
+                  ? 'Uber'
+                  : isDrivingMode
+                    ? 'W aucie'
+                    : activeInteriorBuilding
+                      ? activeInteriorBuilding.name
+                      : characterLocation === 'inside'
+                        ? currentResidenceLabel
+                        : 'Miasto'}
+            </span>
+          </span>
+
+          <span
+            className="inline-flex items-center gap-1 shrink-0"
+            title="Poziom energii i wypoczęcia"
+          >
+            <Zap className="w-3.5 h-3.5 text-amber-400 shrink-0 fill-amber-400/30" />
+            <span className="text-slate-300">Energia</span>
+            <span
+              className={`font-mono tabular-nums font-bold ${
+                restLevel < 35
+                  ? 'text-rose-400 animate-pulse'
+                  : restLevel < 65
+                    ? 'text-amber-400'
+                    : 'text-emerald-400'
+              }`}
+            >
+              {restLevel}%
+            </span>
+          </span>
+
+          <span
+            className={`inline-flex items-center gap-1 shrink-0 font-semibold ${
+              intoxBadge.status === 'blackout'
+                ? 'text-rose-400 animate-pulse'
+                : intoxBadge.status === 'drunk'
+                  ? 'text-rose-300'
+                  : intoxBadge.status === 'tipsy'
+                    ? 'text-orange-300'
+                    : intoxBadge.status === 'buzz'
+                      ? 'text-amber-300'
+                      : 'text-slate-200'
+            }`}
+            title="Stan trzeźwości"
+          >
+            <span>🍺</span>
+            <span>{intoxBadge.label}</span>
+          </span>
+
+          <span className="inline-flex items-center gap-1 shrink-0" title="Poziom stresu">
+            <span>🧠</span>
+            <span className="text-slate-300">Stres</span>
+            <span
+              className={`font-mono tabular-nums font-bold ${
+                stressBadge.status === 'panic'
+                  ? 'text-rose-400 animate-pulse'
+                  : stressBadge.status === 'stressed'
+                    ? 'text-amber-400'
+                    : stressBadge.status === 'tense'
+                      ? 'text-yellow-300'
+                      : 'text-slate-100'
+              }`}
+            >
+              {stressBadge.level}%
+            </span>
+          </span>
+
+          <span
+            className="inline-flex items-center gap-1 shrink-0"
+            title={`${happinessBadge.emoji} ${happinessBadge.label} (${happinessBadge.value}%)`}
+          >
+            <span>{happinessBadge.emoji}</span>
+            <span className="text-slate-300">Humor</span>
+            <span className="font-mono tabular-nums font-bold text-amber-400">
+              {happinessBadge.value}%
+            </span>
+          </span>
+
+          {anxietyLevel > 0 && (
+            <span
+              className={`inline-flex items-center gap-1 shrink-0 font-bold ${
+                anxietyLevel >= 60 ? 'text-rose-400 animate-pulse' : 'text-violet-300'
+              }`}
+              title="Poziom lęków"
+            >
+              Lęki {anxietyLevel}%
+            </span>
+          )}
+
+          {activeSubstanceBadge && (
+            <span
+              title={activeSubstanceBadge.detail}
+              className={`shrink-0 font-extrabold ${
+                activeSubstanceBadge.tone === 'red'
+                  ? 'text-rose-400 animate-pulse'
+                  : activeSubstanceBadge.tone === 'amber'
+                    ? 'text-amber-300'
+                    : 'text-slate-200'
+              }`}
+            >
+              {activeSubstanceBadge.label}
+            </span>
+          )}
+
+          {!activeSubstanceBadge && substanceVisuals.grayscalePct > 0 && (
+            <span className="shrink-0 font-bold text-slate-300">
+              🌫️ {substanceVisuals.grayscalePct}%
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setHideTheftPrompts((v) => !v)}
+            className={`ml-auto shrink-0 inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer transition-colors ${
+              hideTheftPrompts ? 'text-amber-300 hover:text-amber-200' : 'text-slate-400 hover:text-slate-200'
+            }`}
+            title="Ukryj lub pokaż podpowiedzi kradzieży"
+          >
+            {hideTheftPrompts ? '👁️‍🗨️ Kradzieże: OFF' : '👁️ Kradzieże: ON'}
+          </button>
+        </div>
+          </div>
+
+          {/* Right Column: Docked Tactical Mini-Map GPS */}
+          {!inPrison && !mordLukHud && !worldMapModalOpen && !navOpen && (
+            <div className="shrink-0 flex items-center">
+              <GpsMinimapHud
+                sizeClassName="w-[80px] h-[80px] sm:w-[96px] sm:h-[96px]"
+                onOpenFullMap={() => setWorldMapModalOpen(true)}
+                getSnapshot={() => {
+                  const drv = activeDriveRef.current;
+                  const ch = charRef.current;
+                  const inVehicleNow = Boolean(drv);
+                  const inpostJob = getInteractiveJobsState(saveRef.current).inpost;
+                  const inpostParcels =
+                    inpostJob.employed && inpostJob.activeParcels.length > 0
+                      ? inpostJob.activeParcels
+                          .filter((p) => !p.delivered)
+                          .map((p) => ({
+                            id: p.id,
+                            x: p.x,
+                            y: p.y,
+                            label: p.locationLabel,
+                          }))
+                      : [];
+                  return {
+                    x: drv ? drv.x : ch.x,
+                    y: drv ? drv.y : ch.y,
+                    angle: drv ? drv.angle : ch.angle,
+                    inVehicle: inVehicleNow,
+                    speedKmh: drv ? drv.speedKmh : 0,
+                    routeWaypoints: drv ? drv.waypoints : walkGpsWaypointsRef.current,
+                    destination: activeDestMarkerRef.current,
+                    inpostParcels,
+                  };
+                }}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Slim Time-Speed Capsule Track (hidden & locked to 1x during prison) */}
+        {!mordLukHud && !isTimeSpeedLockedHud && (
+          <div
+            className={`grid ${isDrivingMode || Boolean(save.activeDrive?.isDriving) ? 'grid-cols-5 sm:grid-cols-5' : 'grid-cols-8'} items-center gap-0.5 w-full rounded-full border border-[#2a3948] bg-[#101821] p-0.5`}
+            role="group"
+            aria-label="Prędkość czasu w grze"
+          >
+            {TIME_SPEED_PRESETS.filter((spd) => (!isDrivingMode && !Boolean(save.activeDrive?.isDriving)) || spd <= 5).map((spd) => {
+              const currentSpd = clampTimeSpeed(save.timeSpeed);
+              const isActive = currentSpd === spd;
+              return (
+                <button
+                  key={spd}
+                  type="button"
+                  onClick={() => {
+                    const isDriving = isDrivingMode || Boolean(save.activeDrive?.isDriving);
+                    const targetSpd = isDriving ? Math.min(5, spd) : spd;
+                    if (onSetTimeSpeed) {
+                      onSetTimeSpeed(targetSpd);
+                    } else {
+                      onUpdateSave({
+                        ...save,
+                        timeSpeed: clampTimeSpeed(targetSpd),
+                      });
+                    }
+                  }}
+                  title={`Ustaw prędkość czasu: ${formatTimeSpeedLabel(spd)}`}
+                  className={`rounded-full py-1 font-mono text-[10.5px] font-semibold tabular-nums leading-none text-center transition-all cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'bg-[#3c4d60] border border-[#8da2b8]/75 text-white font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                      : 'border border-transparent text-slate-400 hover:text-slate-100 hover:bg-[#1a2531]'
+                  }`}
+                >
+                  {formatTimeSpeedLabel(spd)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {!mordLukHud && isTimeSpeedLockedHud && (
+          <div className="flex items-center justify-center gap-1.5 w-full rounded-full border border-slate-700/70 bg-[#101821]/90 px-3 py-1 text-[10px] font-medium text-slate-400">
+            <span className="font-mono font-bold text-amber-300">⏱️ 1x</span>
+            <span>
+              {inPrison
+                ? 'Przyspieszanie czasu wyłączone podczas odbywania kary w więzieniu'
+                : 'Przyspieszanie czasu wyłączone podczas jazdy samochodem'}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* ZONE 2: Unobstructed Full-Bleed Map Viewport Stage */}
+      <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden bg-[#101821]">
+        {/* Top-Down 2D Canvas + Visual Effects Layer */}
+        <div className="relative w-full h-full overflow-hidden">
+          <canvas
+            ref={canvasRef}
+            onClick={handleCanvasClick}
+            className={`block w-full h-full cursor-crosshair ${
+              intoxLevel >= 55
+                ? 'intox-wave-strong'
+                : intoxLevel >= 30
+                  ? 'intox-wave-mild'
+                  : ''
+            }`}
+          />
+          <canvas
+            ref={amphetamineFxCanvasRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 block w-full h-full"
+          />
+        </div>
+
+        {/* Floating Top-Left Pill: HARMONOGRAM DNIA (AUTO) + Interactive Auto-Praca Panel */}
+        {!inPrison && !mordLukHud && (
+          <div className="pointer-events-none absolute top-2.5 left-2.5 z-25 flex flex-col items-start">
+            <button
+              type="button"
+              onClick={() => {
+                setScheduleMenuOpen((v) => !v);
+                setWeatherMenuOpen(false);
+              }}
+              className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] sm:text-[11px] font-bold tracking-wide uppercase transition-colors cursor-pointer ${
+                autoWorkRunning ? 'text-emerald-300' : 'text-slate-200 hover:text-white'
+              }`}
+            >
+              <Calendar className={`w-3.5 h-3.5 shrink-0 ${autoWorkRunning ? 'text-emerald-400' : 'text-sky-400'}`} />
+              <span>
+                {autoWorkRunning && autoWorkProgress
+                  ? `AUTO-PRACA • ${autoWorkProgress.actionLabel}`
+                  : 'HARMONOGRAM DNIA (AUTO)'}
+              </span>
+            </button>
+
+            <AutoWorkSchedulePanel
+              save={save}
+              saveRef={saveRef}
+              isOpen={scheduleMenuOpen}
+              onClose={() => setScheduleMenuOpen(false)}
+              onUpdateSave={onUpdateSave}
+              onSetTimeSpeed={onSetTimeSpeed}
+              autoWorkRunning={autoWorkRunning}
+              onAutoWorkRunningChange={handleAutoWorkRunningChange}
+              onLiveProgressChange={setAutoWorkProgress}
+            />
+          </div>
+        )}
+
+        {/* Contextual Floating Alerts, Popovers (Speed Limit / Drive Style) & Toasts — Full Top-Right Width Now Free */}
+        <div className="pointer-events-none absolute top-14 left-2.5 right-2.5 sm:max-w-[380px] z-25 flex flex-col items-start gap-1.5">
+          {/* Speed Limit Picker Popover */}
+          {isDrivingMode && activeOwnedCar && speedLimitMenuOpen && (
+            <div className="pointer-events-auto w-[min(86vw,310px)] rounded-xl border border-[#35495e] bg-[#16212c]/96 p-3 shadow-2xl space-y-2.5 backdrop-blur-md">
+              <div className="flex items-center justify-between text-[11px] font-bold text-white">
+                <span>🎛️ Prędkość jazdy / Ogranicznik (km/h)</span>
+                <button
+                  type="button"
+                  onClick={() => setSpeedLimitMenuOpen(false)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {[30, 50, 70, 90, 120, 140, 180].map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => {
+                      setCustomSpeedLimitKmh(v);
+                      setSpeedLimitInput(String(v));
+                      setSpeedLimitMenuOpen(false);
+                    }}
+                    className={`rounded-lg px-2 py-1 text-[10px] font-mono font-bold cursor-pointer ${
+                      customSpeedLimitKmh === v
+                        ? 'bg-sky-600 text-white'
+                        : 'bg-[#212f3d] text-slate-300 hover:bg-[#2b3c4e]'
+                    }`}
+                  >
+                    {v}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomSpeedLimitKmh(null);
+                    setSpeedLimitMenuOpen(false);
+                  }}
+                  className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                    customSpeedLimitKmh === null
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-[#212f3d] text-amber-200 hover:bg-[#2b3c4e]'
+                  }`}
+                >
+                  Bez limitu
+                </button>
+              </div>
+              <input
+                type="range"
+                min={20}
+                max={260}
+                step={5}
+                value={customSpeedLimitKmh ?? 140}
+                onChange={(e) => {
+                  const v = clamp(Number(e.target.value), 20, 260);
+                  setCustomSpeedLimitKmh(v);
+                  setSpeedLimitInput(String(v));
+                }}
+                className="w-full accent-sky-500 cursor-pointer"
+                aria-label="Suwak prędkości jazdy km/h"
+              />
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextV = clamp((customSpeedLimitKmh ?? 60) - 10, 20, 260);
+                    setCustomSpeedLimitKmh(nextV);
+                    setSpeedLimitInput(String(nextV));
+                  }}
+                  className="rounded-lg bg-[#212f3d] hover:bg-[#2b3c4e] px-2 py-1 text-[10px] font-mono font-bold text-slate-200 cursor-pointer"
+                >
+                  -10
+                </button>
+                <input
+                  type="number"
+                  min={20}
+                  max={260}
+                  value={speedLimitInput}
+                  onChange={(e) => setSpeedLimitInput(e.target.value)}
+                  className="w-20 rounded-lg border border-[#32465a] bg-[#101821] px-2 py-1 text-xs font-mono text-white text-center"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextV = clamp((customSpeedLimitKmh ?? 50) + 10, 20, 260);
+                    setCustomSpeedLimitKmh(nextV);
+                    setSpeedLimitInput(String(nextV));
+                  }}
+                  className="rounded-lg bg-[#212f3d] hover:bg-[#2b3c4e] px-2 py-1 text-[10px] font-mono font-bold text-slate-200 cursor-pointer"
+                >
+                  +10
+                </button>
+                <span className="text-[10px] text-slate-400">km/h</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const parsed = Number(speedLimitInput);
+                    if (Number.isFinite(parsed)) {
+                      const clamped = clamp(Math.round(parsed), 20, 260);
+                      setCustomSpeedLimitKmh(clamped);
+                      setSpeedLimitInput(String(clamped));
+                    }
+                    setSpeedLimitMenuOpen(false);
+                  }}
+                  className="ml-auto rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[10px] font-bold text-white cursor-pointer"
+                >
+                  Ustaw
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Driving Style Picker Popover */}
+          {isDrivingMode && activeOwnedCar && driveStyleMenuOpen && (
+            <div className="pointer-events-auto w-[min(86vw,310px)] rounded-xl border border-[#35495e] bg-[#16212c]/96 p-3 shadow-2xl space-y-2 backdrop-blur-md">
+              <div className="flex items-center justify-between text-[11px] font-bold text-white">
+                <span>🚘 Wybierz sposób jazdy</span>
+                <button
+                  type="button"
+                  onClick={() => setDriveStyleMenuOpen(false)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['calm', 'normal', 'nervous', 'aggressive'] as EditableDriveStyle[]).map((styleId) => {
+                  const spec = DRIVE_STYLE_SPECS[styleId];
+                  const active = drivingStyle === styleId;
+                  return (
+                    <button
+                      key={styleId}
+                      type="button"
+                      onClick={() => {
+                        setDrivingStyle(styleId);
+                        drivingStyleRef.current = styleId;
+                        setDriveStyleMenuOpen(false);
+                        showToast('ok', `${spec.icon} Styl jazdy: ${spec.label} (${spec.shortDesc})`);
+                      }}
+                      className={`rounded-lg border p-2 text-left transition-colors cursor-pointer ${
+                        active
+                          ? styleId === 'calm'
+                            ? 'border-emerald-400 bg-emerald-600/30 text-white'
+                            : styleId === 'nervous'
+                              ? 'border-amber-400 bg-amber-600/30 text-white'
+                              : styleId === 'aggressive'
+                                ? 'border-rose-400 bg-rose-600/35 text-white'
+                                : 'border-sky-400 bg-sky-600/30 text-white'
+                          : 'border-[#2c3d4f] bg-[#1d2a37] text-slate-300 hover:bg-[#243445]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span>
+                          {spec.icon} {spec.label}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[9px] leading-tight text-slate-300/90">
+                        {spec.shortDesc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Driving Safety / Radar / Lights Alerts */}
+          {isDrivingMode && activeOwnedCar && (() => {
+            const isDarkOutside = currentLighting.phase !== 'day';
+            const lightsMissingViolation =
+              (driveHud.inTunnel && headlightsMode !== 'low') ||
+              (isDarkOutside && headlightsMode !== 'low') ||
+              (!driveHud.inTunnel && !isDarkOutside && headlightsMode === 'off');
+            return (
+              <>
+                {driveHud.inTunnel && (
+                  <div
+                    className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-bold shadow-lg border backdrop-blur-sm ${
+                      headlightsMode === 'low'
+                        ? 'bg-sky-950/90 border-sky-500/60 text-sky-100'
+                        : 'bg-rose-950/95 border-rose-500/80 text-rose-100 animate-pulse'
+                    }`}
+                  >
+                    <Lightbulb className="w-3 h-3 shrink-0" />
+                    <span>
+                      {headlightsMode === 'low'
+                        ? '🚇 Tunel Miejski — światła mijania OK'
+                        : '🚇 WJECHAŁEŚ DO TUNELU! Włącz światła MIJANIA (200 zł / 6 pkt)!'}
+                    </span>
+                  </div>
+                )}
+
+                {!driveHud.inTunnel && lightsMissingViolation && (
+                  <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg bg-amber-950/92 border border-amber-500/70 px-2.5 py-1 text-[10px] font-bold text-amber-100 shadow-lg backdrop-blur-sm">
+                    <Lightbulb className="w-3 h-3 text-amber-300 shrink-0" />
+                    <span>
+                      {isDarkOutside
+                        ? '🌙 Zmierzch/Noc bez świateł mijania — mandat 300 zł + 6 pkt!'
+                        : '☀️ Dzień bez świateł (DRL/mijania) — mandat 100 zł + 2 pkt!'}
+                    </span>
+                  </div>
+                )}
+
+                {(emergencyPullOverActive || adasAlertBanner) && (
+                  <div
+                    className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-bold shadow-lg border ${
+                      emergencyPullOverActive || adasAlertBanner?.tone === 'crit'
+                        ? 'bg-rose-950/95 border-rose-500 text-rose-100 animate-pulse'
+                        : 'bg-amber-950/92 border-amber-400/70 text-amber-100'
+                    }`}
+                  >
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>
+                      {adasAlertBanner?.text ??
+                        '🚨 Zjazd awaryjny na pobocze — odpocznij lub wypij kawę z Plecaka!'}
+                    </span>
+                    {!emergencyPullOverActive && (
+                      <button
+                        type="button"
+                        onClick={() => setAdasAlertBanner(null)}
+                        className="ml-1 text-slate-300 hover:text-white cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {visiblePoliceRadarWarning && (
+                  <div className="pointer-events-auto flex items-center gap-1.5 rounded-lg bg-rose-950/95 border-2 border-rose-500 px-2.5 py-1 text-[11px] font-black text-white shadow-xl animate-pulse">
+                    <Siren className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span>
+                      ⚠️ UWAGA! POLICJA – POMIAR PRĘDKOŚCI ({visiblePoliceRadarWarning.label} ·{' '}
+                      {visiblePoliceRadarWarning.distMeters} m · limit {visiblePoliceRadarWarning.limitKmh} km/h)
+                    </span>
+                  </div>
+                )}
+
+                {driveHud.patrolNearby && (
+                  <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg bg-rose-950/92 border border-rose-500/70 px-2.5 py-1 text-[10px] font-bold text-rose-100 shadow-lg">
+                    <Siren className="w-3 h-3 text-rose-400 shrink-0" />
+                    <span>
+                      Patrol policji ({driveHud.streetName}) — limit {driveHud.speedLimitKmh} km/h!
+                    </span>
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          {activeAlarmBanner && (
+            <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg bg-rose-950/92 border border-rose-500/60 px-2.5 py-1 text-[10px] font-semibold text-rose-200 animate-pulse">
+              <ShieldAlert className="w-3 h-3 text-rose-400 shrink-0" />
+              <span>ALARM! Odejdź od auta lub wróć do domu!</span>
+            </div>
+          )}
+
+          {!inPrison && legalState.status === 'POSZUKIWANY' && characterLocation === 'outside' && (
+            <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg bg-orange-950/92 border border-orange-500/60 px-2.5 py-1 text-[10px] font-semibold text-orange-200">
+              <Siren className="w-3 h-3 text-orange-400 shrink-0 animate-pulse" />
+              <span>POSZUKIWANY! Patrol policji może Cię zatrzymać!</span>
+            </div>
+          )}
+
+          {activeHidingAlley && !inPrison && (
+            <div className="pointer-events-auto inline-flex items-center gap-1 rounded-lg border border-emerald-400/70 bg-emerald-950/92 px-2.5 py-1 text-[10px] font-bold text-emerald-200 shadow">
+              <span>🛡️ UKRYTY ({activeHidingAlley.name})</span>
+            </div>
+          )}
+
+          {inCasinoCctvZone && !inPrison && (
+            <div className="pointer-events-auto inline-flex items-center gap-1 rounded-lg border border-rose-500/85 bg-rose-950/92 px-2.5 py-1 text-[10px] font-black text-rose-100 shadow">
+              <Eye className="w-3 h-3 text-rose-400 shrink-0 animate-pulse" />
+              <span>
+                {isCasinoNightVipWindow(save.currentTimeMinutes)
+                  ? '📹 KASYNO ROYAL · 12 CCTV · NOCNE VIP (00:00–03:00)'
+                  : '📹 KASYNO ROYAL · 12 CCTV (VIP: 00:00–03:00)'}
+              </span>
+            </div>
+          )}
+
+          {!navOpen && !inPrison && (toast || happinessNotice) && (
+            <div className="flex flex-col items-start gap-1.5 max-w-[min(86vw,310px)]">
+              {toast && (
+                <div
+                  className={`pointer-events-auto flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-medium shadow-xl backdrop-blur ${
+                    toast.type === 'ok'
+                      ? 'border-emerald-500/50 bg-[#122e27]/95 text-emerald-100'
+                      : 'border-rose-500/50 bg-[#3a161e]/95 text-rose-100'
+                  }`}
+                >
+                  <span className="leading-snug">{toast.text}</span>
+                  <button
+                    type="button"
+                    onClick={() => setToast(null)}
+                    aria-label="Zamknij powiadomienie"
+                    className="shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+              {happinessNotice && (
+                <button
+                  type="button"
+                  onClick={() => onDismissHappinessNotice?.()}
+                  className={`pointer-events-auto w-full text-left rounded-xl border px-3 py-2 shadow-xl backdrop-blur cursor-pointer ${
+                    happinessNotice.tone === 'synthetic'
+                      ? 'border-fuchsia-400/70 bg-fuchsia-950/92 text-fuchsia-100'
+                      : happinessNotice.tone === 'positive'
+                        ? 'border-emerald-400/70 bg-[#122e27]/95 text-emerald-100'
+                        : 'border-rose-400/70 bg-[#3a161e]/95 text-rose-100'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
+                    <span>
+                      {happinessNotice.stageEmoji}{' '}
+                      {happinessNotice.delta >= 0
+                        ? `+${happinessNotice.delta}%`
+                        : `${happinessNotice.delta}%`}{' '}
+                      Szczęścia
+                    </span>
+                    <span className="font-mono text-[10px] tabular-nums opacity-90">
+                      {happinessNotice.newValue}% · {happinessNotice.stageLabel}
+                    </span>
+                  </div>
+                  <p className="text-[10px] opacity-90 mt-0.5 leading-snug">
+                    {happinessNotice.reason}
+                  </p>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+      {/* Pre-Trial Detention (Areszt Śledczy) OR Zakład Karny Behavior & Inmates Panel */}
+      {inPrison && pretrialDetention ? (
+        <PretrialDetentionCard
+          save={save}
+          pretrial={pretrialDetention}
+          onUpdateSave={onUpdateSave}
+          onAdvanceTime={onAdvanceTime}
+          onOpenMSad={onOpenMSad}
+          onToast={showToast}
+        />
+      ) : inPrison && prisonSentence ? (
+        <PrisonPanel
+          save={save}
+          prisonSentence={prisonSentence}
+          onUpdateSave={onUpdateSave}
+          onAdvanceTime={onAdvanceTime}
+          onSelectInmate={(id) => setSelectedInmateId(id)}
+          onToast={showToast}
+          activeTab={prisonTab}
+          onChangeTab={setPrisonTab}
+        />
+      ) : null}
+
+      {/* Active Prison Pass HUD Banner (Przepustka więzienna — powrót terminowy) */}
+      {!inPrison && activePrisonPass && !save.legal?.activeHeavyArrestProcedure && (
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-25 w-[min(94vw,470px)] rounded-2xl border border-amber-400/70 bg-slate-950/92 backdrop-blur px-3.5 py-2.5 text-white shadow-2xl flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-extrabold text-amber-300 flex items-center gap-1.5">
+              <span>🪪 PRZEPUSTKA WIĘZIENNA</span>
+              <span className="font-mono text-amber-100">
+                · Pozostało: {formatLegalRemainingTime(activePrisonPass.returnDeadlineTotalMinutes ?? 0)}
+              </span>
+            </p>
+            <p className="text-[10px] text-slate-300 truncate">
+              Termin powrotu: <strong>{activePrisonPass.returnDeadlineDate}</strong> · Niepowrót = +30 dni (art. 242 § 2 KK)
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const res = returnFromPrisonPass(save);
+              onUpdateSave(res.nextState);
+              playLiveSfx('success');
+              showToast('ok', res.message);
+            }}
+            className="shrink-0 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 px-3 py-1.5 text-[11px] font-black cursor-pointer"
+          >
+            🏛️ Wróć do Zakładu Karnego
+          </button>
+        </div>
+      )}
+
+      {/* Active Electronic Monitoring (Bransoletka SDE) Live Curfew HUD */}
+      {!inPrison && activeSde && !save.legal?.activeHeavyArrestProcedure && (() => {
+        const minDay = ((Math.floor(save.currentTimeMinutes) % 1440) + 1440) % 1440;
+        const hourNow = minDay / 60;
+        const inAllowedHours =
+          hourNow >= activeSde.allowedStartHour && hourNow < activeSde.allowedEndHour;
+        const breachingCurfew = !inAllowedHours && !isInsideOwnHomeNow;
+        const sh = String(activeSde.allowedStartHour).padStart(2, '0');
+        const eh = String(activeSde.allowedEndHour).padStart(2, '0');
+
+        return (
+          <div
+            className={`absolute ${
+              activePrisonPass ? 'top-28' : 'top-14'
+            } left-1/2 -translate-x-1/2 z-25 w-[min(94vw,470px)] rounded-2xl border backdrop-blur px-3.5 py-2 text-white shadow-2xl space-y-1 ${
+              breachingCurfew
+                ? 'border-rose-500 bg-rose-950/95 animate-pulse'
+                : 'border-cyan-400/60 bg-slate-950/90'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className={`font-extrabold ${breachingCurfew ? 'text-rose-200' : 'text-cyan-300'}`}>
+                📡 DOZÓR ELEKTRONICZNY (SDE) · Wyjścia {sh}:00–{eh}:00
+              </span>
+              <span className="font-mono text-[10.5px] font-bold text-slate-200 shrink-0">
+                {formatLegalRemainingTime(activeSde.remainingMinutes)} · Naruszenia: {activeSde.violationsCount}/2
+              </span>
+            </div>
+            <p className={`text-[10px] leading-snug ${breachingCurfew ? 'text-rose-100 font-bold' : 'text-slate-300'}`}>
+              {breachingCurfew
+                ? '🚨 POZA DOMEM W GODZINACH DOZORU! Natychmiast wróć do swojego mieszkania, inaczej Sąd Penitencjarny uchyli bransoletkę i skieruje Cię do więzienia!'
+                : isInsideOwnHomeNow
+                  ? '✅ Sygnał stacjonarny prawidłowy — przebywasz w miejscu zamieszkania.'
+                  : `✅ Przebywasz poza domem w dozwolonych godzinach (${sh}:00–${eh}:00). Pamiętaj wrócić przed ${eh}:00.`}
+            </p>
+          </div>
+        );
+      })()}
+
+      {/* Fallback Feedback Stack when Navigation or Prison panel occupies top space */}
+      {(navOpen || inPrison) && (toast || happinessNotice) && (
+        <div
+          className={`pointer-events-none absolute left-3 z-35 flex flex-col items-start gap-1.5 max-w-[min(82vw,310px)] ${
+            isDrivingMode ? 'bottom-[194px]' : 'bottom-[128px] sm:bottom-5'
+          }`}
+        >
+          {toast && (
+            <div
+              className={`pointer-events-auto flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-medium shadow-xl backdrop-blur ${
+                toast.type === 'ok'
+                  ? 'border-emerald-500/50 bg-emerald-950/92 text-emerald-100'
+                  : 'border-rose-500/50 bg-rose-950/92 text-rose-100'
+              }`}
+            >
+              <span className="leading-snug">{toast.text}</span>
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                aria-label="Zamknij powiadomienie"
+                className="shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+          {happinessNotice && (
+            <button
+              type="button"
+              onClick={() => onDismissHappinessNotice?.()}
+              className={`pointer-events-auto w-full text-left rounded-xl border px-3 py-2 shadow-xl backdrop-blur cursor-pointer ${
+                happinessNotice.tone === 'synthetic'
+                  ? 'border-fuchsia-400/70 bg-fuchsia-950/92 text-fuchsia-100'
+                  : happinessNotice.tone === 'positive'
+                    ? 'border-emerald-400/70 bg-emerald-950/92 text-emerald-100'
+                    : 'border-rose-400/70 bg-rose-950/92 text-rose-100'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
+                <span>
+                  {happinessNotice.stageEmoji}{' '}
+                  {happinessNotice.delta >= 0
+                    ? `+${happinessNotice.delta}%`
+                    : `${happinessNotice.delta}%`}{' '}
+                  Szczęścia
+                </span>
+                <span className="font-mono text-[10px] tabular-nums opacity-90">
+                  {happinessNotice.newValue}%
+                </span>
+              </div>
+              <p className="text-[10px] opacity-90 mt-0.5 leading-snug">
+                {happinessNotice.reason}
+              </p>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* NAVIGATION & 3-MODE TRANSPORT PANEL (PIESZO / UBER / WŁASNY POJAZD) */}
+      {navOpen && !inPrison && (
+        <div className="fixed top-[78px] right-3 z-[60] w-[min(94vw,380px)] max-h-[calc(100vh-11rem)] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md p-4 text-slate-900 dark:text-slate-100 shadow-2xl space-y-3.5">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+            <div className="flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-sky-500 dark:text-sky-400" />
+              <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                Nawigacja i środek transportu
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNavOpen(false)}
+              className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Quick Destination Picker */}
+          <div className="space-y-1.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Wybierz cel podróży (lub kliknij na mapie)
+            </p>
+            <div className="grid grid-cols-2 gap-1.5">
+              {getResolvedLiveLocations(save).map((loc: LiveLocationSpec) => {
+                const active = selectedTarget?.id === loc.id;
+                const dealerApps = (save.carLoanApplications || []).filter(
+                  (a) => a.dealershipId === loc.id
+                );
+                const hasApprovedLoan = dealerApps.some((a) => a.status === 'approved');
+                const hasPendingLoan = !hasApprovedLoan && dealerApps.some((a) => a.status === 'pending');
+                return (
+                  <button
+                    key={loc.id}
+                    type="button"
+                    onClick={() =>
+                      setSelectedTarget({
+                        id: loc.id,
+                        label: loc.name,
+                        walkPoint: loc.walkPoint,
+                        curbPoint: loc.curbPoint,
+                        carParkSpot: loc.carParkSpot,
+                      })
+                    }
+                    className={`rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold transition-colors truncate cursor-pointer flex items-center justify-between gap-1 ${
+                      active
+                        ? 'border-sky-500 bg-sky-50 dark:bg-sky-500/20 text-sky-900 dark:text-white'
+                        : hasApprovedLoan
+                          ? 'border-emerald-500/70 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200 hover:border-emerald-400'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <span className="truncate">
+                      {loc.category === 'home'
+                        ? '🏠 '
+                        : loc.id === 'real_estate'
+                          ? '🏢 '
+                          : loc.id === 'zabka' ||
+                              loc.id === 'zabka_home' ||
+                              loc.id === 'zabka_osiedle' ||
+                              loc.id === 'zabka_bulwar' ||
+                              loc.id === 'zabka_wschod'
+                            ? '🛒 '
+                            : loc.id === 'gas_station'
+                              ? '⛽ '
+                              : loc.id === 'casino_royal'
+                                ? '🎰 '
+                                : loc.id === 'nbp_bank'
+                                  ? '🏛️ '
+                                  : loc.id === 'hospital'
+                                    ? '🏥 '
+                                    : loc.id === 'police_station'
+                                      ? '🚔 '
+                                      : loc.id === 'pharmacy'
+                                        ? '💊 '
+                                        : loc.id === 'clinic'
+                                          ? '🩺 '
+                                          : loc.id === 'mops'
+                                            ? '🏛️ '
+                                            : loc.id === 'shelter'
+                                              ? '🛏️ '
+                                              : loc.id === 'restaurant_bistro' ||
+                                          loc.id === 'restaurant_pizzeria' ||
+                                          loc.id === 'restaurant_vip' ||
+                                          loc.id === 'cafe_bulwar'
+                                        ? '🍽️ '
+                                        : loc.category === 'dealership'
+                                          ? '🚘 '
+                                          : ''}
+                      {loc.shortName}
+                    </span>
+                    {hasApprovedLoan && (
+                      <span className="shrink-0 rounded bg-emerald-500 px-1 py-0.5 text-[9px] font-bold text-slate-950">
+                        Odbiór
+                      </span>
+                    )}
+                    {hasPendingLoan && (
+                      <span className="shrink-0 text-[9px] font-bold text-sky-400">mBank</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 10 Purchasable Commercial Business Plots (mBiznes) Quick GPS Picker */}
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                  🏢 10 Obszarów Firmowych mBiznes (Kup i otwórz biznes)
+                </p>
+                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                  {save.business?.ownedPlots.length || 0}/10
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {BUSINESS_PLOTS_CATALOG.map((bp) => {
+                  const owned = save.business?.ownedPlots.find((o) => o.plotId === bp.id);
+                  const ind = owned?.industryId ? getBusinessIndustryById(owned.industryId) : null;
+                  const targetLabel = `🏢 ${bp.name} (${bp.district})`;
+                  const active = selectedTarget?.label === targetLabel;
+                  return (
+                    <button
+                      key={bp.id}
+                      type="button"
+                      onClick={() =>
+                        setSelectedTarget({
+                          id: 'custom',
+                          label: targetLabel,
+                          walkPoint: bp.walkPoint,
+                          curbPoint: bp.curbPoint,
+                          carParkSpot: bp.carParkSpot,
+                        })
+                      }
+                      className={`rounded-lg border px-2 py-1.5 text-left text-[11px] font-semibold transition-colors truncate cursor-pointer flex items-center justify-between gap-1 ${
+                        active
+                          ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/20 text-emerald-950 dark:text-white'
+                          : owned
+                            ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 text-slate-700 dark:text-slate-300 hover:border-amber-500/60'
+                      }`}
+                    >
+                      <span className="truncate">
+                        {ind ? `${ind.emoji} ` : '🏗️ '}
+                        {bp.shortName}
+                      </span>
+                      <span className="shrink-0 font-mono text-[9px] opacity-85">
+                        {owned ? 'TWÓJ' : `${Math.round(bp.price / 1000)}k`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Out-of-Town Hideout quick button */}
+            <button
+              type="button"
+              onClick={() => {
+                setNavOpen(false);
+                setOpenHideoutModal(true);
+              }}
+              className="w-full rounded-xl border border-amber-500/50 bg-amber-50 dark:bg-amber-950/35 hover:bg-amber-100 dark:hover:bg-amber-950/55 px-3 py-2 text-left text-[11px] font-bold text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2 cursor-pointer transition-colors"
+            >
+              <span>🏚️ Wyjazd do Dziupli poza miastem</span>
+              <span className="font-mono text-[10px] opacity-85">
+                {getHideoutState(save).ownedHideoutIds.length > 0
+                  ? `${getHideoutState(save).storedCars.length}/${getHideoutTotalCapacity(save).carSlots} aut · ${formatPLN(getHideoutState(save).storedCash)}`
+                  : 'Kup dziuplę'}
+              </span>
+            </button>
+          </div>
+
+          {/* 3-Way Transport Mode Switch */}
+          <div className="space-y-2">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Środek transportu
+            </p>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setTransportMode('walk')}
+                className={`rounded-xl border p-2 text-center transition-colors cursor-pointer ${
+                  transportMode === 'walk'
+                    ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/20 text-emerald-950 dark:text-white'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
+              >
+                <Footprints className="w-4 h-4 mx-auto mb-1 text-emerald-500 dark:text-emerald-400" />
+                <span className="block text-[11px] font-bold">Pieszo</span>
+                <span className="block text-[10px] font-mono text-emerald-700 dark:text-emerald-300">
+                  0 zł
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTransportMode('uber')}
+                className={`rounded-xl border p-2 text-center transition-colors cursor-pointer ${
+                  transportMode === 'uber'
+                    ? 'border-sky-500 bg-sky-50 dark:bg-sky-500/20 text-sky-950 dark:text-white'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
+              >
+                <Car className="w-4 h-4 mx-auto mb-1 text-sky-500 dark:text-sky-400" />
+                <span className="block text-[11px] font-bold">Uber</span>
+                <span className="block text-[10px] font-mono text-sky-700 dark:text-sky-300 tabular-nums">
+                  {estimatedUberFare} zł
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!hasOwnedCars}
+                onClick={() => setTransportMode('car')}
+                title={!hasOwnedCars ? 'Brak własnego pojazdu' : 'Jedź własnym autem'}
+                className={`rounded-xl border p-2 text-center transition-colors ${
+                  !hasOwnedCars
+                    ? 'border-slate-200 dark:border-slate-800/60 bg-slate-100 dark:bg-slate-900/40 text-slate-400 dark:text-slate-500 cursor-not-allowed opacity-60'
+                    : transportMode === 'car'
+                      ? 'border-amber-500 bg-amber-50 dark:bg-amber-500/20 text-amber-950 dark:text-white cursor-pointer'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer'
+                }`}
+              >
+                <Car className="w-4 h-4 mx-auto mb-1 text-amber-500 dark:text-amber-400" />
+                <span className="block text-[11px] font-bold">Własne auto</span>
+                <span className="block text-[9px] text-slate-500 dark:text-slate-400 truncate">
+                  {hasOwnedCars ? `${usableOwnedCars.length} w garażu` : 'Brak pojazdu'}
+                </span>
+              </button>
+            </div>
+
+            {!hasOwnedCars && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Opcja „Własne auto” jest nieaktywna — <strong>Brak własnego pojazdu</strong>. Kup auto w jednym z 6 salonów na mapie!
+              </p>
+            )}
+          </div>
+
+          {/* Uber Payment Method Picker */}
+          {transportMode === 'uber' && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 p-2.5 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-600 dark:text-slate-400">Szacowana cena kursu:</span>
+                <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                  {formatPLN(estimatedUberFare)}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setUberPayMethod('bank')}
+                  className={`inline-flex items-center justify-center gap-1 rounded-lg border py-1.5 font-semibold cursor-pointer ${
+                    uberPayMethod === 'bank'
+                      ? 'border-sky-500 bg-sky-50 dark:bg-sky-500/20 text-sky-900 dark:text-white'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  BLIK (Bank)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUberPayMethod('cash')}
+                  className={`inline-flex items-center justify-center gap-1 rounded-lg border py-1.5 font-semibold cursor-pointer ${
+                    uberPayMethod === 'cash'
+                      ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/20 text-emerald-900 dark:text-white'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <Banknote className="w-3.5 h-3.5" />
+                  Gotówka
+                </button>
+              </div>
+              <VehicleSeatPicker
+                selectedSeat={uberSelectedSeat}
+                onSelectSeat={(seat) => {
+                  if (seat !== 'driver') setUberSelectedSeat(seat);
+                }}
+                seatsCount={5}
+                doorsCount={5}
+                carClass="sedan"
+                allowDriverSeat={false}
+                driverLabel="Kierowca Ubera"
+                compact
+                accentTone="emerald"
+              />
+            </div>
+          )}
+
+          {/* Own Vehicle Picker (if owning >= 1 car) */}
+          {transportMode === 'car' && hasOwnedCars && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 p-2.5 space-y-2">
+              {ageYears < 18 && (
+                <div className="rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-400 dark:border-amber-500/40 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  Prowadzenie auta wymaga 18 lat (masz {ageYears}).
+                </div>
+              )}
+              {activeDrivingBan && (
+                <div className="rounded-lg bg-red-50 dark:bg-red-950/60 border border-red-500 px-2.5 py-1.5 text-[11px] text-red-900 dark:text-red-200 space-y-0.5">
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-red-600 dark:text-red-400" />
+                    <span>🚫 AKTYWNY SĄDOWY ZAKAZ PROWADZENIA POJAZDÓW ({activeDrivingBan.caseNumber})</span>
+                  </div>
+                  <p className="text-[10px] text-red-800 dark:text-red-200/90">
+                    Złamanie zakazu i jazda po alkoholu skutkuje <strong>OBOWIĄZKOWYM WIĘZIENIEM (6 mies. – 3 lata)</strong> bez możliwości zawieszenia!
+                  </p>
+                </div>
+              )}
+              {!save.hasDrivingLicense && !activeDrivingBan && (
+                <div className="rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-400 dark:border-amber-500/45 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200 space-y-0.5">
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span>⚠️ Brak prawa jazdy Kat. B — wysokie ryzyko kontroli i stresu</span>
+                  </div>
+                  <p className="text-[10px] text-amber-800/90 dark:text-amber-200/80">
+                    Możesz wsiąść i jechać, ale rośnie stres za kierownicą. Ustaw w trasie preset{' '}
+                    <strong>🐢 Spokojna 50</strong>, aby ograniczyć szansę zatrzymania o ~75%!
+                  </p>
+                </div>
+              )}
+              {intoxLevel >= 20 && (
+                <div className="rounded-lg bg-rose-50 dark:bg-rose-500/20 border border-rose-400 dark:border-rose-500/50 px-2.5 py-1.5 text-[11px] text-rose-900 dark:text-rose-200 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-500 dark:text-rose-400" />
+                  <span>
+                    🚨 <strong>Jazda po alkoholu!</strong> Kontrola alkomatem grozi rekwiracją auta, artykułem w „Newsy”, zakazem sądowym{activeDrivingBan ? ' oraz OBOWIĄZKOWYM WIĘZIENIEM!' : ' i grzywną 5–15 tys. zł!'}
+                  </span>
+                </div>
+              )}
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Wybierz pojazd z garażu
+              </p>
+              <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                {usableOwnedCars.map((c) => {
+                  const selected = activeOwnedCar?.id === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => onUpdateSave(selectActiveVehicle(save, c.id))}
+                      className={`w-full rounded-lg border px-2.5 py-1.5 text-left flex items-center justify-between gap-2 text-[11px] cursor-pointer ${
+                        selected
+                          ? 'border-amber-500 bg-amber-50 dark:bg-amber-500/15 text-amber-950 dark:text-white'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <span className="font-semibold truncate">
+                        {c.config.brand} {c.config.modelName}
+                        {c.isStolenUnregistered ? ' ⚠' : ''}
+                      </span>
+                      <span className="font-mono tabular-nums text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
+                        ⛽{Math.round(c.fuelPct ?? 100)}% · 🔧{Math.round(c.techPct ?? 100)}%
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="pt-1 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <span>Sposób jazdy i prędkość</span>
+                  <span className="font-mono text-sky-600 dark:text-sky-300">
+                    {customSpeedLimitKmh === null ? 'Bez limitu' : `${customSpeedLimitKmh} km/h`}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {(['calm', 'normal', 'nervous', 'aggressive'] as EditableDriveStyle[]).map((sid) => {
+                    const spec = DRIVE_STYLE_SPECS[sid];
+                    const active = drivingStyle === sid;
+                    return (
+                      <button
+                        key={sid}
+                        type="button"
+                        onClick={() => setDrivingStyle(sid)}
+                        className={`rounded-lg border px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate ${
+                          active
+                            ? 'border-sky-500 bg-sky-500/20 text-sky-900 dark:text-white'
+                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {spec.icon} {spec.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {[50, 80, 110, 140].map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => {
+                        setCustomSpeedLimitKmh(v);
+                        setSpeedLimitInput(String(v));
+                      }}
+                      className={`rounded px-2 py-0.5 text-[10px] font-mono font-bold cursor-pointer ${
+                        customSpeedLimitKmh === v
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {v} km/h
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setCustomSpeedLimitKmh(null)}
+                    className={`rounded px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                      customSpeedLimitKmh === null
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    Auto
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Primary Confirm Journey CTA */}
+          <button
+            type="button"
+            disabled={!selectedTarget || (transportMode === 'car' && (!hasOwnedCars || ageYears < 18))}
+            onClick={() => {
+              if (selectedTarget) startJourney(selectedTarget, transportMode);
+            }}
+            className="w-full min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-500 text-white text-xs font-bold transition-colors cursor-pointer"
+          >
+            {!selectedTarget
+              ? 'Wybierz cel podróży'
+              : transportMode === 'uber'
+                ? `🚕 Zamów Ubera (${estimatedUberFare} zł) → ${selectedTarget.label}`
+                : transportMode === 'car'
+                  ? `🚗 Jedź własnym autem → ${selectedTarget.label}`
+                  : `🚶 Idź pieszo (0 zł) → ${selectedTarget.label}`}
+          </button>
+        </div>
+      )}
+
+      {/* PRISON PROXIMITY ACTION BARS (INMATES & CELL BED) */}
+      {inPrison && prisonSentence && !anyModalOpenRef.current && (nearbyInmateId || nearPrisonBed) && (
+        <div className="absolute bottom-24 sm:bottom-5 left-1/2 -translate-x-1/2 z-20 flex flex-col gap-2 w-[min(92vw,340px)]">
+          {nearbyInmateId && (() => {
+            const spec = getPrisonInmateSpec(nearbyInmateId);
+            const rel = getPrisonState(save).inmates[nearbyInmateId]?.relation ?? 0;
+            return (
+              <button
+                type="button"
+                onClick={() => setSelectedInmateId(nearbyInmateId)}
+                className="w-full min-h-[46px] rounded-2xl border border-sky-400/60 bg-slate-950/92 hover:bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <MessageSquare className="w-4 h-4 text-sky-400 shrink-0" />
+                <span className="truncate">
+                  Interakcja: {spec.name} ({rel > 0 ? `+${rel}` : rel})
+                </span>
+              </button>
+            );
+          })()}
+
+          {nearPrisonBed && (
+            <button
+              type="button"
+              onClick={() => {
+                const res = sleepInPrisonCell(save, 8);
+                onUpdateSave(res.nextState);
+                playLiveSfx('success');
+                showToast('ok', res.message);
+              }}
+              className="w-full min-h-[44px] rounded-2xl border border-indigo-400/60 bg-indigo-950/92 hover:bg-indigo-900 px-4 py-2 text-xs font-bold text-indigo-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <BedDouble className="w-4 h-4 text-indigo-300 shrink-0" />
+              <span>Prześpij noc na pryczy (8h · +50% wypoczęcia)</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Stolen Car Navigation Strip to Dziupla (while driving a road-hijacked / stolen vehicle) */}
+      {!inPrison &&
+        !anyModalOpenRef.current &&
+        isDrivingMode &&
+        activeOwnedCar?.isStolenUnregistered && (
+          <div className="pointer-events-auto absolute top-[62px] left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 rounded-xl border border-amber-400/75 bg-slate-950/92 px-2.5 py-1.5 text-[11px] font-bold text-amber-100 shadow-xl backdrop-blur max-w-[94vw]">
+            <span className="truncate">
+              {nearDziuplaZone
+                ? '🏚️ Wjechałeś do Dziupli! Schowaj auto (∞) lub sprzedaj za 40%+'
+                : `🏚️ Jedź skradzionym autem do Dziupli · ${dziuplaDistM} m`}
+            </span>
+            {nearDziuplaZone ? (
+              <button
+                type="button"
+                onClick={handleOpenDziuplaModal}
+                className="shrink-0 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 px-2.5 py-1 text-[10.5px] font-extrabold cursor-pointer"
+              >
+                Otwórz Dziuple
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  const drv = activeDriveRef.current;
+                  if (!drv) return;
+                  drv.waypoints = buildRoadDrivePath({ x: drv.x, y: drv.y }, DZIUPLA_DRIVE_IN_POS);
+                  activeDestMarkerRef.current = {
+                    x: DZIUPLA_DRIVE_IN_POS.x,
+                    y: DZIUPLA_DRIVE_IN_POS.y,
+                    label: '🏚️ Dziupla (Schowaj ∞ / Sprzedaj 40%+)',
+                  };
+                  showToast('ok', '📍 Wyznaczono trasę GPS na mapie do Dziupli w Porcie Przemysłowym!');
+                }}
+                className="shrink-0 rounded-lg border border-amber-400/50 bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 px-2 py-0.5 text-[10px] font-bold cursor-pointer"
+              >
+                📍 Trasa GPS
+              </button>
+            )}
+          </div>
+        )}
+
+      {/* CONTEXTUAL PROXIMITY ACTION BARS */}
+      {!inPrison && !anyModalOpenRef.current && (
+        <div
+          className={`absolute left-1/2 -translate-x-1/2 z-20 flex flex-col gap-1.5 w-[min(88vw,310px)] ${
+            isDrivingMode ? 'bottom-[194px] sm:bottom-[200px]' : 'bottom-[128px] sm:bottom-5'
+          }`}
+        >
+          {/* 00. Dziupla Drive-In & Walk-In Bar */}
+          {nearDziuplaZone && (
+            <button
+              type="button"
+              onClick={handleOpenDziuplaModal}
+              className="w-full min-h-[44px] rounded-2xl border-2 border-amber-400 bg-gradient-to-r from-amber-600/95 to-orange-600/95 hover:from-amber-500 hover:to-orange-500 px-3.5 py-2 text-xs sm:text-sm font-extrabold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🏚️</span>
+              <span className="truncate">
+                {isDrivingMode && activeOwnedCar
+                  ? `Dziupla · Schowaj (∞) / Sprzedaj 40%+ (${activeOwnedCar.config.brand})`
+                  : `Wejdź do Dziupli (Magazyn: ${(save.hideout?.storedCars || []).length} · ∞)`}
+              </span>
+            </button>
+          )}
+          {/* 0a-inpost. Nearby InPost Delivery Pin Drop-Off & Route Completion Payout */}
+          {nearbyInPostParcel && (
+            <button
+              type="button"
+              onClick={() => {
+                const res = deliverInPostParcel(save, nearbyInPostParcel.id);
+                onUpdateSave(res.nextState);
+                setNearbyInPostParcel(null);
+                if (res.allDelivered) {
+                  showToast(
+                    'ok',
+                    `🎉 Dostarczono ostatnią paczkę (${nearbyInPostParcel.code})! Odbierz wypłatę ${formatPLN(res.totalRoutePayoutPln)} (przelew lub gotówka).`
+                  );
+                } else {
+                  showToast(
+                    'ok',
+                    `📦 Dostarczono paczkę ${nearbyInPostParcel.code} (+${nearbyInPostParcel.payoutPln} zł do puli)! Pozostało: ${res.remainingCount} szt.`
+                  );
+                }
+              }}
+              className="w-full min-h-[46px] rounded-2xl border-2 border-yellow-400 bg-slate-950/95 hover:bg-yellow-950/80 px-4 py-2.5 text-sm font-black text-yellow-200 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2 animate-pulse"
+            >
+              <span>
+                📦 Dostarcz paczkę {nearbyInPostParcel.code} ({nearbyInPostParcel.locationLabel}) · +
+                {nearbyInPostParcel.payoutPln} zł
+              </span>
+            </button>
+          )}
+
+          {/* Active Uber Driver Ride Proximity & Live Course Bar */}
+          {save.uberDriver?.activeRide && (() => {
+            const ride = save.uberDriver.activeRide;
+            const isPickup = ride.stage === 'to_pickup';
+            return (
+              <div className="space-y-1.5">
+                {nearUberTarget && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const curPos = activeDriveRef.current
+                        ? { x: activeDriveRef.current.x, y: activeDriveRef.current.y }
+                        : { x: charRef.current.x, y: charRef.current.y };
+                      if (isPickup) {
+                        const res = pickupUberPassenger(save, curPos);
+                        onUpdateSave(res.nextSave);
+                        showToast('ok', res.message);
+                      } else {
+                        const res = completeUberDriverRide(save);
+                        onUpdateSave(res.nextSave);
+                        showToast(
+                          res.record?.dirtyCarPenaltyApplied ? 'err' : 'ok',
+                          res.message
+                        );
+                      }
+                    }}
+                    className={`w-full min-h-[46px] rounded-2xl border-2 px-4 py-2.5 text-sm font-black shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2 animate-pulse ${
+                      isPickup
+                        ? 'border-sky-400 bg-slate-950/95 hover:bg-sky-950/80 text-sky-200'
+                        : 'border-emerald-400 bg-slate-950/95 hover:bg-emerald-950/80 text-emerald-200'
+                    }`}
+                  >
+                    <span>
+                      {isPickup
+                        ? `🙋 Odbierz pasażera Uber: ${ride.passengerName} → ${ride.dropoffName}`
+                        : `🏁 Zakończ kurs Uber (${ride.passengerName}) i odbierz +${
+                            ride.estimatedFarePln + ride.expectedTipPln
+                          } zł`}
+                    </span>
+                  </button>
+                )}
+
+                <div className="w-full rounded-xl border border-white/25 bg-[#09090b]/95 px-3 py-2 text-[11px] font-bold text-white shadow-lg flex items-center justify-between gap-2">
+                  <div className="min-w-0 truncate">
+                    <span className="px-1.5 py-0.5 rounded bg-white text-black font-black text-[10px] mr-1.5">
+                      UBER
+                    </span>
+                    <span className="text-zinc-200">
+                      {isPickup
+                        ? `Jedź po pasażera: ${ride.passengerName} (${ride.pickupName})`
+                        : `W trasie z ${ride.passengerName} → ${ride.dropoffName}`}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-emerald-400 font-black">
+                      +{ride.estimatedFarePln + ride.expectedTipPln} zł
+                    </span>
+                    {!nearUberTarget && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const curPos = activeDriveRef.current
+                            ? { x: activeDriveRef.current.x, y: activeDriveRef.current.y }
+                            : { x: charRef.current.x, y: charRef.current.y };
+                          if (isPickup) {
+                            const res = pickupUberPassenger(save, curPos);
+                            onUpdateSave(res.nextSave);
+                            showToast('ok', res.message);
+                          } else {
+                            const res = completeUberDriverRide(save);
+                            onUpdateSave(res.nextSave);
+                            showToast(
+                              res.record?.dirtyCarPenaltyApplied ? 'err' : 'ok',
+                              res.message
+                            );
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded bg-emerald-500 hover:bg-emerald-400 text-black font-black text-[10px] cursor-pointer"
+                      >
+                        {isPickup ? 'Odbierz' : 'Zakończ kurs'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {isDrivingMode && (() => {
+                  const maxCapNow = getActivePhoneMaxChargeCap(save);
+                  const batteryPctNow = Math.max(
+                    0,
+                    Math.min(maxCapNow, Math.round(save.phoneBatteryPct ?? maxCapNow))
+                  );
+                  const isChargingNow =
+                    getEffectivePhoneChargeSource(save) === 'auto' && batteryPctNow < maxCapNow;
+                  const isFullNow = batteryPctNow >= maxCapNow;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleBuildingPhoneCharging('auto')}
+                      className={`w-full rounded-xl border px-3 py-1.5 text-[11px] font-black shadow-lg cursor-pointer flex items-center justify-between gap-2 transition-all ${
+                        isChargingNow
+                          ? 'border-emerald-400/90 bg-emerald-950/95 hover:bg-emerald-900/95 text-emerald-200'
+                          : isFullNow
+                            ? 'border-white/20 bg-zinc-900/90 text-zinc-300'
+                            : 'border-amber-400/80 bg-zinc-950/95 hover:bg-amber-950/80 text-amber-200'
+                      }`}
+                    >
+                      <span className="truncate">
+                        {isChargingNow
+                          ? `⚡ Ładowanie telefonu (USB w aucie) · ${batteryPctNow}%`
+                          : isFullNow
+                            ? `🔋 Telefon naładowany (${batteryPctNow}%)`
+                            : `🔌 Podłącz ładowarkę telefonu w aucie (${batteryPctNow}%)`}
+                      </span>
+                      <span className="shrink-0 px-1.5 py-0.5 rounded bg-white/10 text-[10px]">
+                        {isChargingNow ? 'Odłącz' : isFullNow ? 'OK' : 'Ładuj'}
+                      </span>
+                    </button>
+                  );
+                })()}
+              </div>
+            );
+          })()}
+
+          {(() => {
+            const inpostState = getInteractiveJobsState(save).inpost;
+            const activeParcels = inpostState.employed ? inpostState.activeParcels : [];
+            if (activeParcels.length === 0) return null;
+            const undeliveredParcels = activeParcels.filter((p) => !p.delivered);
+            const remaining = undeliveredParcels.length;
+            const totalSum = activeParcels.reduce((s, p) => s + p.payoutPln, 0);
+            if (remaining === 0) {
+              return (
+                <div className="rounded-2xl border-2 border-emerald-400 bg-slate-950/95 p-3 text-white shadow-2xl space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs font-black text-emerald-300">
+                    <span>🎉 Wszystkie {activeParcels.length} paczki InPost rozwiezione!</span>
+                    <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-emerald-200">
+                      +{formatPLN(totalSum)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = claimInPostRoutePayout(save, 'bank');
+                        onUpdateSave(res.nextState);
+                        showToast('ok', res.message);
+                      }}
+                      className="rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 py-2 text-xs font-black text-slate-950 cursor-pointer"
+                    >
+                      🏦 Przelew na konto
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = claimInPostRoutePayout(save, 'cash');
+                        onUpdateSave(res.nextState);
+                        showToast('ok', res.message);
+                      }}
+                      className="rounded-xl bg-yellow-400 hover:bg-yellow-300 px-3 py-2 text-xs font-black text-slate-950 cursor-pointer"
+                    >
+                      💵 Odbierz gotówką
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+            const curPx = activeDriveRef.current ? activeDriveRef.current.x : charRef.current.x;
+            const curPy = activeDriveRef.current ? activeDriveRef.current.y : charRef.current.y;
+            let nearestParcel = undeliveredParcels[0];
+            let nearestDist = Infinity;
+            for (const p of undeliveredParcels) {
+              const d = Math.hypot(p.x - curPx, p.y - curPy);
+              if (d < nearestDist) {
+                nearestDist = d;
+                nearestParcel = p;
+              }
+            }
+            const nearestIdx = activeParcels.findIndex((p) => p.id === nearestParcel.id);
+            return (
+              <div className="w-full rounded-xl border border-yellow-400/60 bg-slate-950/92 px-2.5 py-1.5 text-[11px] font-bold text-yellow-200 shadow-lg flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOpenInPostModal(true)}
+                  className="min-w-0 flex-1 text-left hover:text-yellow-100 cursor-pointer truncate"
+                >
+                  <span className="font-black">
+                    📦 {activeParcels.length - remaining}/{activeParcels.length}
+                  </span>
+                  <span className="ml-1.5 text-slate-200">· {nearestParcel.locationLabel}</span>
+                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setWorldMapModalOpen(true)}
+                    className="rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 px-1.5 py-0.5 text-[10px] font-bold text-sky-200 cursor-pointer"
+                  >
+                    🗺️ Mapa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleStartAutopilotToPoint({
+                        id: 'custom',
+                        label: `📦 InPost #${nearestIdx + 1} · ${nearestParcel.locationLabel}`,
+                        x: nearestParcel.x,
+                        y: nearestParcel.y,
+                        angle: 0,
+                      })
+                    }
+                    className="rounded bg-slate-800 hover:bg-slate-700 border border-yellow-400/50 px-2 py-0.5 text-[10px] font-bold text-yellow-300 cursor-pointer"
+                  >
+                    🤖 Cel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleAutopilotExtraInPost()}
+                    className={`rounded px-2.5 py-0.5 text-[10px] font-black cursor-pointer transition-all flex items-center gap-1 ${
+                      autopilotExtraInPost
+                        ? 'bg-amber-300 text-slate-950 border border-amber-200 shadow-md shadow-amber-400/40 animate-pulse'
+                        : 'bg-yellow-400 hover:bg-yellow-300 text-slate-950 shadow'
+                    }`}
+                    title="Autopilot EXTRA: Samochód automatycznie wyznacza trasy, jedzie pod adresy i sam dostarcza paczki!"
+                  >
+                    <span>⚡</span>
+                    <span>{autopilotExtraInPost ? 'EXTRA: WŁ' : 'Autopilot EXTRA'}</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* 0. Active Walkable Building Interior Bar */}
+          {activeInteriorBuilding && !isDrivingMode && !mordLukHud && (
+            <div className="rounded-xl border border-emerald-400/75 bg-slate-950/92 backdrop-blur px-2.5 py-2 text-white shadow-xl space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-bold text-emerald-300 truncate">
+                  🏢 {activeInteriorBuilding.name}
+                </span>
+                <span className="text-[9px] font-semibold text-slate-300 shrink-0">
+                  {activeInteriorBuilding.id === 'mord_center' && activeMordRoom
+                    ? activeMordRoom.shortLabel
+                    : activeInteriorBuilding.id === 'clinic' && activeClinicRoom
+                      ? activeClinicRoom.shortLabel
+                      : activeInteriorBuilding.clerkLabel}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openInteriorBuildingService(activeInteriorBuilding)}
+                  className="flex-1 min-h-[34px] rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1.5 text-[11px] font-bold text-white shadow cursor-pointer inline-flex items-center justify-center gap-1"
+                >
+                  <span className="truncate">
+                    {activeInteriorBuilding.id === 'mord_center' && activeMordRoom
+                      ? `Otwórz: ${activeMordRoom.shortLabel}`
+                      : activeInteriorBuilding.id === 'clinic' && activeClinicRoom
+                        ? `Otwórz: ${activeClinicRoom.shortLabel}`
+                        : activeInteriorBuilding.actionLabel}
+                  </span>
+                </button>
+                {(activeInteriorBuilding.id === 'zabka' ||
+                  activeInteriorBuilding.id.includes('zabka')) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenZabkaJobModal({
+                        storeId: activeInteriorBuilding.id,
+                        storeName: activeInteriorBuilding.name,
+                      })
+                    }
+                    className="min-h-[34px] rounded-lg border border-amber-400/70 bg-amber-500/20 hover:bg-amber-500/35 px-2.5 py-1.5 text-[11px] font-black text-amber-200 shadow cursor-pointer inline-flex items-center justify-center gap-1"
+                  >
+                    <span>
+                      {getInteractiveJobsState(save).zabka.employed
+                        ? '💼 Praca w Żabce / Szef'
+                        : '💼 Zapytaj o pracę'}
+                    </span>
+                  </button>
+                )}
+                {isRobbableShopBuilding(activeInteriorBuilding) && (() => {
+                  const robWeapon = getPlayerRobberyWeapon(save);
+                  return (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleStartShopRobbery({
+                          id: activeInteriorBuilding.id,
+                          name: activeInteriorBuilding.name,
+                          serviceKey: activeInteriorBuilding.serviceKey,
+                        })
+                      }
+                      className={`min-h-[34px] rounded-lg border px-2.5 py-1.5 text-[11px] font-black shadow cursor-pointer inline-flex items-center justify-center gap-1 ${
+                        robWeapon
+                          ? 'border-rose-400/80 bg-rose-700 hover:bg-rose-600 text-white'
+                          : 'border-rose-500/40 bg-rose-950/70 hover:bg-rose-900/70 text-rose-200'
+                      }`}
+                    >
+                      <span>
+                        {robWeapon
+                          ? `${robWeapon.icon} Napadnij na sklep (Kasa)`
+                          : '🔒 Napad na sklep (kup broń)'}
+                      </span>
+                    </button>
+                  );
+                })()}
+                {(() => {
+                  const maxCapNow = getActivePhoneMaxChargeCap(save);
+                  const batteryPctNow = Math.max(
+                    0,
+                    Math.min(maxCapNow, Math.round(save.phoneBatteryPct ?? maxCapNow))
+                  );
+                  const isChargingBldNow =
+                    getEffectivePhoneChargeSource(save) === 'budynek' && batteryPctNow < maxCapNow;
+                  return (
+                    <button
+                      type="button"
+                      disabled={batteryPctNow >= maxCapNow && !isChargingBldNow}
+                      onClick={() => handleToggleBuildingPhoneCharging('budynek')}
+                      title={
+                        isChargingBldNow
+                          ? 'Odłącz ładowarkę w budynku'
+                          : batteryPctNow >= maxCapNow
+                            ? maxCapNow < 100
+                              ? `Limit baterii ${maxCapNow}% (wymiana w Serwisie GSM)`
+                              : 'Bateria telefonu pełna (100%)'
+                            : `Podłącz telefon do gniazdka w budynku (${activeInteriorBuilding.name})`
+                      }
+                      className={`shrink-0 min-h-[34px] rounded-lg border px-2.5 py-1.5 text-[11px] font-bold shadow cursor-pointer inline-flex items-center justify-center gap-1 disabled:opacity-60 transition-colors ${
+                        isChargingBldNow
+                          ? 'border-emerald-400 bg-emerald-600 hover:bg-emerald-500 text-white'
+                          : 'border-emerald-500/60 bg-slate-900 hover:bg-slate-800 text-emerald-300'
+                      }`}
+                    >
+                      {isChargingBldNow ? (
+                        <BatteryCharging className="w-3.5 h-3.5 shrink-0 animate-pulse" />
+                      ) : (
+                        <Plug className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>{isChargingBldNow ? `Ładuje (${batteryPctNow}%)` : 'Ładuj tel.'}</span>
+                    </button>
+                  );
+                })()}
+                {activeInteriorBuilding.hasWc && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setOpenWcToiletModal({ locationLabel: activeInteriorBuilding.name })}
+                      title={`Otwórz kabinę toalety WC w budynku (${activeInteriorBuilding.name}) — 0% ryzyka policji`}
+                      className={`shrink-0 min-h-[34px] rounded-lg border px-2.5 py-1.5 text-[11px] font-bold shadow cursor-pointer inline-flex items-center justify-center gap-1 transition-colors ${
+                        nearBuildingWc
+                          ? 'border-sky-300 bg-sky-600 hover:bg-sky-500 text-white animate-pulse'
+                          : 'border-sky-500/70 bg-sky-950/90 hover:bg-sky-900 text-sky-200'
+                      }`}
+                    >
+                      <span>🚻 Toaleta WC (0% ryzyka)</span>
+                    </button>
+                    {subState.backpack.cannabisGrams >= 0.2 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUseSubstanceInWc('cannabis', 0.5, activeInteriorBuilding.name)
+                        }
+                        title="Bezpiecznie zapal susz konopny w toalecie WC (0% ryzyka policji)"
+                        className="shrink-0 min-h-[34px] rounded-lg border border-emerald-400/75 bg-emerald-950/90 hover:bg-emerald-800 px-2.5 py-1.5 text-[11px] font-bold text-emerald-200 shadow cursor-pointer inline-flex items-center justify-center gap-1"
+                      >
+                        <span>🌿 Susz w WC (0% policji)</span>
+                      </button>
+                    )}
+                    {subState.backpack.whitePowderGrams >= 0.2 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUseSubstanceInWc('white_powder', 0.5, activeInteriorBuilding.name)
+                        }
+                        title="Bezpiecznie zażyj biały proszek w toalecie WC (0% ryzyka policji)"
+                        className="shrink-0 min-h-[34px] rounded-lg border border-sky-400/75 bg-sky-950/90 hover:bg-sky-800 px-2.5 py-1.5 text-[11px] font-bold text-sky-100 shadow cursor-pointer inline-flex items-center justify-center gap-1"
+                      >
+                        <span>❄️ Proszek w WC (0% policji)</span>
+                      </button>
+                    )}
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => stepOutOfBuilding(activeInteriorBuilding)}
+                  className="shrink-0 min-h-[34px] rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-2.5 py-1.5 text-[11px] font-bold text-slate-200 cursor-pointer inline-flex items-center justify-center gap-1"
+                  title="Wyjdź na ulicę"
+                >
+                  <DoorOpen className="w-3 h-3 text-slate-300 shrink-0" />
+                  <span>Wyjdź</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 0b. Physical Doorway Entry Prompt (walk straight through open doors or tap) */}
+          {!activeInteriorBuilding && nearbyDoorwayBuilding && !isDrivingMode && (
+            <button
+              type="button"
+              onClick={() => stepIntoBuilding(nearbyDoorwayBuilding)}
+              className="w-full min-h-[34px] rounded-xl border border-sky-400/80 bg-slate-950/92 hover:bg-sky-950 px-3 py-1.5 text-[11px] font-bold text-sky-100 shadow-xl cursor-pointer inline-flex items-center justify-center gap-1.5"
+            >
+              <DoorOpen className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <span className="truncate">
+                Wejdź: {nearbyDoorwayBuilding.name}
+              </span>
+            </button>
+          )}
+
+          {/* 1. Dealership Entrance Bar + Dealership WC Restroom */}
+          {nearbyDealership && (() => {
+            const hasApprovedHere = (save.carLoanApplications || []).some(
+              (a) => a.dealershipId === nearbyDealership.id && a.status === 'approved'
+            );
+            return (
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => setOpenDealershipModal(nearbyDealership)}
+                  className={`w-full min-h-[46px] rounded-2xl border px-4 py-2.5 text-sm font-bold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2 ${
+                    hasApprovedHere
+                      ? 'border-emerald-400 bg-emerald-950/95 hover:bg-emerald-900'
+                      : 'border-amber-400/60 bg-slate-950/92 hover:bg-slate-900'
+                  }`}
+                >
+                  <Car className={`w-4 h-4 shrink-0 ${hasApprovedHere ? 'text-emerald-400' : 'text-amber-400'}`} />
+                  <span>
+                    {hasApprovedHere
+                      ? `Decyzja mBank OK — ustal raty i odbierz (${nearbyDealership.brand})`
+                      : `🚘 Wejdź do salonu ${nearbyDealership.brand}`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenWcToiletModal({ locationLabel: `Salon ${nearbyDealership.brand}` })
+                  }
+                  className="w-full min-h-[36px] rounded-xl border border-sky-400/70 bg-sky-950/92 hover:bg-sky-900 px-3 py-1.5 text-xs font-bold text-sky-100 shadow-xl cursor-pointer inline-flex items-center justify-center gap-1.5"
+                >
+                  <span>🚻 Toaleta WC w salonie {nearbyDealership.brand} (Bezpieczne zażycie · 0% ryzyka policji)</span>
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* 2. Biuro Nieruchomości Bar */}
+          {nearbyService === 'real_estate' && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpenRealEstateInitialSection('properties');
+                setOpenRealEstateModal(true);
+              }}
+              className="w-full min-h-[46px] rounded-2xl border border-emerald-400/60 bg-slate-950/92 hover:bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <Building2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>🏠 Biuro Nieruchomości „Domy.pl” (Mieszkania, Wille i Hotele)</span>
+            </button>
+          )}
+
+          {/* 2a2. Galeria Handlowa Amber Mall Bar (Nowe Miasto) */}
+          {nearbyService === 'amber_mall' && (
+            <button
+              type="button"
+              onClick={() => setOpenAmberMallModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-sky-400/70 bg-slate-950/92 hover:bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <ShoppingBag className="w-4 h-4 text-sky-400 shrink-0" />
+              <span>🛍️ Wejdź do Galerii Amber Mall (Elektronika, Siłownia & Moda)</span>
+            </button>
+          )}
+
+          {/* 2b. Sklep Odzieżowy Bar */}
+          {nearbyService === 'clothing_shop' && (
+            <button
+              type="button"
+              onClick={() => setOpenClothingShopModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-amber-400/60 bg-slate-950/92 hover:bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <ShoppingBag className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>👕 Wejdź do Sklepu Odzieżowego</span>
+            </button>
+          )}
+
+          {/* 3. Żabka Shop Bar */}
+          {nearbyService === 'zabka' && (
+            <button
+              type="button"
+              onClick={() => setOpenZabkaModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-emerald-400/60 bg-emerald-950/92 hover:bg-emerald-900 px-4 py-2.5 text-sm font-bold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <ShoppingBag className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>🛒 Wejdź do Żabki</span>
+            </button>
+          )}
+
+          {/* 3b. Cygan Alley Bar (Back of Żabka) */}
+          {nearCyganAlley && (
+            <button
+              type="button"
+              onClick={() => setOpenCyganModal(true)}
+              className={`w-full min-h-[46px] rounded-2xl border px-4 py-2.5 text-sm font-bold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2 ${
+                cyganAvailability.isPresent
+                  ? 'border-purple-400/70 bg-slate-950/95 hover:bg-purple-950/90'
+                  : 'border-slate-600/70 bg-slate-950/90 hover:bg-slate-900'
+              }`}
+            >
+              <span>🕶️</span>
+              <span>
+                {cyganAvailability.isPresent
+                  ? 'Rozmawiaj z Cyganem (Zaułek za Żabką)'
+                  : 'Zaułek za Żabką (Cygan nieobecny — wraca po 18:00)'}
+              </span>
+            </button>
+          )}
+
+          {/* 4. Gas Station / MOP A2 Bar */}
+          {(nearbyService === 'gas_station' || nearbyService === 'highway_mop') && (
+            <button
+              type="button"
+              onClick={() => setOpenGasModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-rose-400/60 bg-slate-950/92 hover:bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <Fuel className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>
+                {nearbyService === 'highway_mop'
+                  ? '⛽ MOP Autostrady A2 ORLEN — Paliwo & Sklep 24/7'
+                  : '⛽ Stacja Paliw ORLEN — Paliwo i Alkohole 24/7'}
+              </span>
+            </button>
+          )}
+
+          {/* 4b. Sklep Rowerowy Bar */}
+          {nearbyService === 'bike_shop' && (
+            <button
+              type="button"
+              onClick={() => setOpenBikeShopModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-sky-400/60 bg-slate-950/92 hover:bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🚲 Sklep Rowerowy i Skup Rowerów</span>
+            </button>
+          )}
+
+          {/* 4c. Sklep Militaria Bar */}
+          {nearbyService === 'militaria' && (
+            <button
+              type="button"
+              onClick={() => setOpenMilitariaModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-lime-400/60 bg-slate-950/92 hover:bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🪖 Sklep Militaria 24 — Samoobrona i Sprzęt</span>
+            </button>
+          )}
+
+          {/* 4c-2. Sklep i Serwis GSM Bar */}
+          {nearbyService === 'gsm_shop' && (
+            <button
+              type="button"
+              onClick={() => setOpenGsmShopModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-sky-400/70 bg-slate-950/92 hover:bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>📱 Wejdź do Sklepu i Serwisu GSM</span>
+            </button>
+          )}
+
+          {/* 4c-3. Salon Zegarków „Chrono Lux” Bar */}
+          {nearbyService === 'watch_shop' && (
+            <button
+              type="button"
+              onClick={() => setOpenWatchShopModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-yellow-400/75 bg-slate-950/95 hover:bg-slate-900 px-4 py-2.5 text-sm font-bold text-yellow-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <Watch className="w-4 h-4 text-yellow-400 shrink-0" />
+              <span>⌚ Wejdź do Salonu Zegarków „Chrono Lux”</span>
+            </button>
+          )}
+
+          {/* 4c-4. Prestiżowy Butik „Atelier Prestige” Bar */}
+          {nearbyService === 'luxury_clothing_shop' && (
+            <button
+              type="button"
+              onClick={() => setOpenLuxuryClothingShopModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-amber-400/80 bg-[#1a0b12]/95 hover:bg-[#2a121d] px-4 py-2.5 text-sm font-bold text-amber-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <Crown className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>👑 Wejdź do Butiku „Atelier Prestige”</span>
+            </button>
+          )}
+
+          {/* 4c-5. Klub Nocny „Mirage & Onyx VIP” Bar */}
+          {nearbyService === 'nightclub' && (
+            <button
+              type="button"
+              onClick={() => setOpenNightclubModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-pink-500/80 bg-[#190826]/95 hover:bg-[#2a0e3f] px-4 py-2.5 text-sm font-bold text-pink-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>💃 Wejdź do Klubu Nocnego (PULS · ONYX · MIRAGE 100K)</span>
+            </button>
+          )}
+
+          {/* 4c-6. Hotel 7★ „Imperial Sovereign Palace” Bar */}
+          {nearbyService === 'luxury_hotel' && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedResBuildingForModal(null);
+                setOpenRealEstateInitialSection('hotels');
+                setOpenRealEstateModal(true);
+              }}
+              className="w-full min-h-[46px] rounded-2xl border border-yellow-400/85 bg-[#1c1406]/95 hover:bg-[#2d200a] px-4 py-2.5 text-sm font-bold text-yellow-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <Crown className="w-4 h-4 text-yellow-400 shrink-0" />
+              <span>🏨 Wejdź do Recepcji Hoteli VIP (do 250 000 zł / noc)</span>
+            </button>
+          )}
+
+          {/* 4c-7. Szpital Miejski & SOR 24/7 */}
+          {nearbyService === 'hospital' && (
+            <button
+              type="button"
+              onClick={() => setOpenHospitalModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-rose-400/85 bg-rose-950/95 hover:bg-rose-900 px-4 py-2.5 text-sm font-bold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🏥 Wejdź do Szpitala Miejskiego & SOR 24/7 (Leczenie / Detoks)</span>
+            </button>
+          )}
+
+          {/* 4c-8. Komenda Miejska Policji */}
+          {nearbyService === 'police_station' && (
+            <button
+              type="button"
+              onClick={() => setOpenPoliceStationModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-sky-400/85 bg-slate-950/95 hover:bg-sky-950 px-4 py-2.5 text-sm font-bold text-sky-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🚔 Wejdź do Komendy Miejskiej Policji (Mandaty / Status)</span>
+            </button>
+          )}
+
+          {/* 4c-8b. Apteka, Przychodnia, MOPS i Schronisko */}
+          {nearbyService === 'pharmacy' && (
+            <button
+              type="button"
+              onClick={() => setOpenPharmacyModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-emerald-400/85 bg-slate-950/95 hover:bg-emerald-950 px-4 py-2.5 text-sm font-bold text-emerald-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>💊 Otwórz okienko Apteki „Zdrowie 24h” (Leki & e-Recepty)</span>
+            </button>
+          )}
+          {nearbyService === 'clinic' && (
+            <button
+              type="button"
+              onClick={() => setOpenClinicModalRoom('reception')}
+              className="w-full min-h-[46px] rounded-2xl border border-teal-400/85 bg-slate-950/95 hover:bg-teal-950 px-4 py-2.5 text-sm font-bold text-teal-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🩺 Wejdź do Przychodni & Psychiatry (Wizyty i Konsultacje)</span>
+            </button>
+          )}
+          {nearbyService === 'mops' && (
+            <button
+              type="button"
+              onClick={() => setOpenMopsModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-amber-400/85 bg-slate-950/95 hover:bg-amber-950 px-4 py-2.5 text-sm font-bold text-amber-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🏛️ Otwórz stanowisko MOPS (Wnioski i Pomoc Społeczna)</span>
+            </button>
+          )}
+          {nearbyService === 'shelter' && (
+            <button
+              type="button"
+              onClick={() => setOpenShelterModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border border-orange-400/85 bg-slate-950/95 hover:bg-orange-950 px-4 py-2.5 text-sm font-bold text-orange-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🛏️ Otwórz dyżurkę Schroniska „Przystań” (Nocleg i Posiłek)</span>
+            </button>
+          )}
+
+          {/* 4c-9. Restauracje Miejskie & Karczma Wiejska */}
+          {(nearbyService === 'restaurant_bistro' ||
+            nearbyService === 'restaurant_pizzeria' ||
+            nearbyService === 'restaurant_vip' ||
+            nearbyService === 'village_inn') && (
+            <button
+              type="button"
+              onClick={() => setOpenRestaurantModal(nearbyService)}
+              className="w-full min-h-[46px] rounded-2xl border border-amber-400/85 bg-slate-950/95 hover:bg-amber-950/80 px-4 py-2.5 text-sm font-bold text-amber-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>
+                {nearbyService === 'restaurant_bistro'
+                  ? '🍲 Wejdź do Bistro „Smak Osiedla” (Obiady Domowe)'
+                  : nearbyService === 'restaurant_pizzeria'
+                    ? '🍕 Wejdź do Pizzerii „Bella Napoli”'
+                    : nearbyService === 'village_inn'
+                      ? '🍖 Wejdź do Karczmy Wiejskiej „Pod Dębem”'
+                      : '🍽️ Wejdź do Restauracji Fine Dining „La Perla 5★”'}
+              </span>
+            </button>
+          )}
+
+          {/* 4c-9b. Ogromna Siłownia Titan Mega Gym 24/7 */}
+          {nearbyService === 'mega_gym' && (
+            <button
+              type="button"
+              onClick={() => setOpenMegaGymModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border-2 border-cyan-400/85 bg-gradient-to-r from-slate-950 via-cyan-950/95 to-slate-950 hover:from-cyan-950 hover:to-slate-900 px-4 py-2.5 text-sm font-black text-cyan-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🏋️ Wejdź do Titan Mega Gym 24/7 — Arena Fitness & SPA</span>
+            </button>
+          )}
+
+          {/* 4c-9c. Kampus Szkolny (Klasy, Harmonogram 5x45 min, Znajomi, Kontynuacja 18+) */}
+          {nearbyService === 'school_campus' && (
+            <button
+              type="button"
+              onClick={() => setOpenSchoolModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border-2 border-amber-400/85 bg-gradient-to-r from-slate-950 via-amber-950/95 to-slate-950 hover:from-amber-950 hover:to-slate-900 px-4 py-2.5 text-sm font-black text-amber-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🏫 Wejdź do Szkoły — Klasy, Lekcje (5×45 min) i Znajomi</span>
+            </button>
+          )}
+
+          {/* 4c-9d. Centrum Auto A2 — ASO, Mechanik, Studio Tuningu & Gwarancje */}
+          {nearbyService === 'auto_centrum_a2' && (
+            <button
+              type="button"
+              onClick={() =>
+                setOpenAutoCentrumModal({
+                  tab: 'mechanic',
+                  facility: 'aso_centrum',
+                  carId: activeOwnedCar?.id,
+                })
+              }
+              className="w-full min-h-[46px] rounded-2xl border-2 border-amber-400/90 bg-gradient-to-r from-slate-950 via-amber-950/90 to-slate-950 hover:from-amber-950 hover:to-slate-900 px-4 py-2.5 text-sm font-black text-amber-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🔧 Wejdź do Centrum Auto A2 — Mechanik, Studio Tuningu & Gwarancje ASO</span>
+            </button>
+          )}
+
+          {/* 4c-9e. InPost Centrum Logistyczne (Poza miastem · S8) */}
+          {nearbyService === 'inpost_depot' && (
+            <button
+              type="button"
+              onClick={() => setOpenInPostModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border-2 border-yellow-400 bg-gradient-to-r from-slate-950 via-yellow-950/90 to-slate-950 hover:from-yellow-950 hover:to-slate-900 px-4 py-2.5 text-sm font-black text-yellow-200 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>📦 InPost · Siedziba i Sortownia Paczek (Praca Kuriera · 5–8 zł/paczka)</span>
+            </button>
+          )}
+
+          {/* 4c-10. Distributed Residential Block / Apartment / House / Villa on Map */}
+          {nearbyResidentialBuilding && (() => {
+            const accessibleNow = getAccessibleHomeBuildingIds(save);
+            const isOwnResBuilding = accessibleNow.has(nearbyResidentialBuilding.id) && !isPlayerHomeless(save);
+            const resLayout = getHomeLayoutForBuildingId(nearbyResidentialBuilding.id);
+            if (isOwnResBuilding && resLayout) {
+              return (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ch = charRef.current;
+                      ch.mode = 'auto_walk';
+                      ch.waypoints = [
+                        { x: resLayout.doorX, y: resLayout.doorY },
+                        { ...resLayout.doorInsidePos },
+                        { ...resLayout.hallwayPos },
+                      ];
+                      playLiveSfx('door');
+                    }}
+                    className="min-h-[46px] rounded-2xl border border-sky-400/80 bg-slate-950/95 hover:bg-sky-950/90 px-3 py-2 text-xs sm:text-sm font-bold text-sky-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-1.5"
+                  >
+                    <DoorOpen className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span className="truncate">Wejdź: {nearbyResidentialBuilding.shortName}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedResBuildingForModal(nearbyResidentialBuilding);
+                      setOpenRealEstateInitialSection('properties');
+                      setOpenRealEstateModal(true);
+                    }}
+                    className="min-h-[46px] rounded-2xl border border-emerald-400/75 bg-slate-950/95 hover:bg-emerald-950/80 px-3 py-2 text-xs sm:text-sm font-bold text-emerald-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Home className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="truncate">Zarządzaj / Obejrzyj</span>
+                  </button>
+                </div>
+              );
+            }
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedResBuildingForModal(nearbyResidentialBuilding);
+                  setOpenRealEstateInitialSection('properties');
+                  setOpenRealEstateModal(true);
+                }}
+                className="w-full min-h-[46px] rounded-2xl border border-emerald-400/80 bg-slate-950/95 hover:bg-emerald-950/80 px-4 py-2.5 text-sm font-bold text-emerald-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <span className="truncate">
+                  {nearbyResidentialBuilding.shortName} · {nearbyResidentialBuilding.address} — Kup / Wynajmij / Obejrzyj
+                </span>
+              </button>
+            );
+          })()}
+
+          {/* 4c-10b. Nearby Commercial mBiznes Plot (10 Areas with Ready Buildings) */}
+          {nearbyBusinessPlot && (() => {
+            const owned = save.business?.ownedPlots.find((p) => p.plotId === nearbyBusinessPlot.id);
+            const activeInd = owned?.industryId ? getBusinessIndustryById(owned.industryId) : null;
+            return (
+              <button
+                type="button"
+                onClick={() => setOpenBusinessPlotModal(nearbyBusinessPlot)}
+                className="w-full min-h-[46px] rounded-2xl border-2 border-emerald-400/90 bg-emerald-950/95 hover:bg-emerald-900 px-4 py-2.5 text-sm font-bold text-emerald-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <span>
+                  {owned
+                    ? activeInd
+                      ? `${activeInd.emoji} ${owned.customUnitName || nearbyBusinessPlot.shortName} — Zarządzaj firmą`
+                      : `🏢 ${nearbyBusinessPlot.name} — Wybierz branżę i uruchom`
+                    : `🏗️ ${nearbyBusinessPlot.name} — Kup teren z budynkiem (${formatPLN(nearbyBusinessPlot.price)})`}
+                </span>
+              </button>
+            );
+          })()}
+
+          {/* 4c-11. mBank Branch Advisor (mBiznes Personal Signing) + Street ATM Kiosk */}
+          {nearbyService === 'atm_bank' && (
+            <button
+              type="button"
+              onClick={() => setOpenMBankBranchModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border-2 border-emerald-400/90 bg-slate-950/95 hover:bg-emerald-950 px-4 py-2.5 text-sm font-bold text-emerald-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>
+                {save.business?.status === 'pending_branch_signing'
+                  ? `🏢 Oddział mBank — Podpisz 7 dokumentów mBiznes osobiście`
+                  : save.business?.status === 'active'
+                    ? `🏢 Oddział mBank — Okienko Doradcy mBiznes (${save.business.companyName})`
+                    : `🏢 Oddział mBank — Stwórz mBiznes (Załóż firmę u Doradcy)`}
+              </span>
+            </button>
+          )}
+          {(nearbyAtmKiosk || nearbyService === 'atm_bank') && (
+            <button
+              type="button"
+              onClick={() => {
+                if (nearbyAtmKiosk) setOpenAtmKiosk(nearbyAtmKiosk);
+                else setOpenGenericAtm(true);
+              }}
+              className="w-full min-h-[46px] rounded-2xl border border-sky-400/85 bg-sky-950/95 hover:bg-sky-900 px-4 py-2.5 text-sm font-bold text-sky-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>
+                🏧 Użyj Bankomatu ({nearbyAtmKiosk ? nearbyAtmKiosk.name : 'mBank 24/7'})
+              </span>
+            </button>
+          )}
+
+          {/* 4c-11a. Narodowy Bank Polski (NBP) — Unlimited 0% Deposits */}
+          {nearbyService === 'nbp_bank' && (
+            <button
+              type="button"
+              onClick={() => setOpenNbpModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border-2 border-amber-400/90 bg-gradient-to-r from-blue-950 via-slate-950 to-amber-950/95 hover:from-blue-900 hover:to-amber-900 px-4 py-2.5 text-sm font-black text-amber-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🏛️ Wejdź do Narodowego Banku Polskiego (NBP — Wpłaty bez limitu 0%)</span>
+            </button>
+          )}
+
+          {/* 4c-11b. City Bus Stop (Przystanek MZK Linia 105) */}
+          {nearbyBusStop && charModeHud !== 'in_bus' && (
+            <button
+              type="button"
+              onClick={() => setOpenBusStopModal(nearbyBusStop)}
+              className="w-full min-h-[46px] rounded-2xl border-2 border-amber-400/90 bg-sky-950/95 hover:bg-sky-900 px-4 py-2.5 text-sm font-bold text-amber-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>
+                🚌 Przystanek 105: {nearbyBusStop.shortName} — Biletomat (2 zł / 100 zł) & Autobus
+              </span>
+            </button>
+          )}
+
+          {/* 4c-11b-rail. Nearby PKP Railway Station (Dworzec Kolejowy + Rozkład Jazdy) */}
+          {nearbyRailwayStation && !activeInteriorBuilding && charModeHud !== 'in_bus' && (() => {
+            const nextTrain = getStationTimetable(
+              nearbyRailwayStation.id,
+              save.currentTimeMinutes,
+              4
+            ).find((r) => r.isPassenger);
+            return (
+              <button
+                type="button"
+                onClick={() => setOpenRailwayStationId(nearbyRailwayStation.id)}
+                className="w-full min-h-[46px] rounded-2xl border-2 border-sky-400/90 bg-[#0b1f47]/95 hover:bg-[#102c63] px-4 py-2.5 text-sm font-extrabold text-sky-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <span>
+                  🚆 Dworzec PKP {nearbyRailwayStation.city} ·{' '}
+                  {nextTrain
+                    ? nextTrain.status === 'NA PERONIE'
+                      ? `${nextTrain.trainNumber} NA PERONIE!`
+                      : `Najbliższy: ${nextTrain.trainNumber} o ${nextTrain.arrivalTimeStr} (za ${nextTrain.etaMinutes} min)`
+                    : 'Rozkład jazdy i bilety'}
+                </span>
+              </button>
+            );
+          })()}
+
+          {/* 4c-11c. Active City Bus Ride HUD Bar */}
+          {activeBusRideHud && charModeHud === 'in_bus' && (
+            <div className="w-full rounded-2xl border-2 border-amber-400/85 bg-slate-950/95 backdrop-blur px-3.5 py-2.5 text-white shadow-2xl space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <div className="font-black text-amber-300 truncate">
+                    🚌 Autobus MZK Linia 105{' '}
+                    {activeBusRideHud.atStopName
+                      ? `· STOI: ${activeBusRideHud.atStopName}`
+                      : `→ ${activeBusRideHud.nextStopName}`}
+                  </div>
+                  <div className="text-[11px] text-slate-300 truncate">
+                    {activeBusRideHud.targetStopName
+                      ? `Cel: ${activeBusRideHud.targetStopName}`
+                      : activeBusRideHud.requestExit
+                        ? '🔔 Zasygnalizowano: wysiadasz na najbliższym przystanku!'
+                        : 'Jedziesz pętlą po całym mieście'}
+                  </div>
+                </div>
+                <span
+                  className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-black ${
+                    activeBusRideHud.ticketMode === 'monthly_pass'
+                      ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40'
+                      : activeBusRideHud.ticketMode === 'single_ticket'
+                        ? 'bg-sky-500/25 text-sky-300 border border-sky-500/40'
+                        : 'bg-rose-500/25 text-rose-300 border border-rose-500/50'
+                  }`}
+                >
+                  {activeBusRideHud.ticketMode === 'monthly_pass'
+                    ? '💳 Karta Miejska'
+                    : activeBusRideHud.ticketMode === 'single_ticket'
+                      ? '🎫 Bilet ważny'
+                      : '🕶️ NA GAPĘ'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleRequestBusExit}
+                className="w-full py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black cursor-pointer transition-all"
+              >
+                {activeBusRideHud.atStopName
+                  ? `🛑 Wysiądź teraz (${activeBusRideHud.atStopName})`
+                  : activeBusRideHud.requestExit
+                    ? `🔔 Wysiadasz na przystanku: ${activeBusRideHud.nextStopName}...`
+                    : `🛑 Wysiądź na najbliższym przystanku (${activeBusRideHud.nextStopName})`}
+              </button>
+            </div>
+          )}
+
+          {/* 4c-11d. Active Uber Passenger Ride HUD Bar with USB Phone Charging */}
+          {charModeHud === 'in_uber' && (() => {
+            const maxCapNow = getActivePhoneMaxChargeCap(save);
+            const batteryPctNow = Math.max(
+              0,
+              Math.min(maxCapNow, Math.round(save.phoneBatteryPct ?? maxCapNow))
+            );
+            const isChargingNow =
+              getEffectivePhoneChargeSource(save) === 'auto' && batteryPctNow < maxCapNow;
+            const isFullNow = batteryPctNow >= maxCapNow;
+            const destLabel = uberRef.current.destLabel || 'Cel podróży';
+            return (
+              <div className="w-full rounded-2xl border-2 border-emerald-400/85 bg-zinc-950/95 backdrop-blur px-3.5 py-2.5 text-white shadow-2xl space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-black text-white truncate flex items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded bg-white text-black font-black text-[10px] shrink-0">
+                        UBER
+                      </span>
+                      <span className="truncate">Przejazd → {destLabel}</span>
+                    </div>
+                    <div className="text-[11px] text-zinc-300 truncate mt-0.5">
+                      💺 {getSeatDisplayName(uberSelectedSeat)} ·{' '}
+                      {isChargingNow
+                        ? '⚡ Kabel USB podłączony do gniazda w Uberze'
+                        : 'Dostępne gniazdo USB do ładowania telefonu'}
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-black font-mono ${
+                      isChargingNow
+                        ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/50 animate-pulse'
+                        : batteryPctNow <= 20
+                          ? 'bg-rose-500/25 text-rose-300 border border-rose-400/50'
+                          : 'bg-white/10 text-zinc-200 border border-white/15'
+                    }`}
+                  >
+                    {isChargingNow ? `⚡ ${batteryPctNow}%` : `🔋 ${batteryPctNow}%`}
+                  </span>
+                </div>
+                <VehicleSeatPicker
+                  selectedSeat={uberSelectedSeat}
+                  onSelectSeat={handleSwitchSeatWhileInVehicle}
+                  seatsCount={5}
+                  doorsCount={5}
+                  carClass="sedan"
+                  allowDriverSeat={false}
+                  driverLabel="Kierowca Ubera"
+                  compact
+                  accentTone="emerald"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleToggleBuildingPhoneCharging('auto')}
+                  className={`w-full py-2 px-3 rounded-xl text-xs font-black cursor-pointer transition-all flex items-center justify-center gap-1.5 ${
+                    isChargingNow
+                      ? 'bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400 text-emerald-200'
+                      : isFullNow
+                        ? 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-white/15'
+                        : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg'
+                  }`}
+                >
+                  <span>
+                    {isChargingNow
+                      ? `⚡ Ładowanie w Uberze (${batteryPctNow}/${maxCapNow}%) · Odłącz ładowarkę`
+                      : isFullNow
+                        ? `✅ Bateria naładowana (${batteryPctNow}%)`
+                        : `🔌 Podłącz ładowarkę telefonu w Uberze (${batteryPctNow}%)`}
+                  </span>
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* 4c-11e. Roadside Hitchhiking (Autostop — Rare Vehicle Stops) */}
+          {!inPrison &&
+            !isDrivingMode &&
+            charModeHud === 'free_roam' &&
+            nearRoadForHitchhike &&
+            !activeHitchhikeOffer && (
+              <div className="w-full">
+                {!hitchhikingWaiting ? (
+                  <button
+                    type="button"
+                    onClick={handleToggleHitchhiking}
+                    className="w-full min-h-[42px] rounded-2xl border border-emerald-400/70 bg-emerald-950/92 hover:bg-emerald-900 px-4 py-2 text-xs font-black text-emerald-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+                  >
+                    <span>👍 Łap autostop przy drodze (0 zł · Rzadko się zatrzymują)</span>
+                  </button>
+                ) : (
+                  <div className="w-full rounded-2xl border-2 border-emerald-400/85 bg-emerald-950/95 backdrop-blur px-3.5 py-2.5 text-white shadow-2xl space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-black text-emerald-300 flex items-center gap-1.5">
+                          <span className="animate-bounce">👍</span>
+                          <span>Łapiesz autostop na poboczu...</span>
+                        </div>
+                        <div className="text-[11px] text-emerald-100/80 mt-0.5">
+                          Minęło bez zatrzymania: <strong>{hitchhikeIgnoredCount}</strong>{' '}
+                          (kierowcy rzadko zabierają autostopowiczów)
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleToggleHitchhiking}
+                        className="shrink-0 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+                      >
+                        🛑 Przestań
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+          {/* 4c-11f. Rare Stopped Hitchhike Vehicle Offer + Destination & Seat Selection */}
+          {!inPrison && activeHitchhikeOffer && (
+            <div className="w-full rounded-2xl border-2 border-emerald-400 bg-slate-950/95 backdrop-blur-md p-3 text-white shadow-2xl space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-500 text-slate-950 text-[10px] font-black uppercase">
+                      👍 Zatrzymał się autostop!
+                    </span>
+                    <span className="font-mono text-[10px] rounded bg-white text-slate-950 px-1.5 py-0.5 font-black">
+                      {activeHitchhikeOffer.plateNumber}
+                    </span>
+                  </div>
+                  <div className="text-sm font-black text-white mt-1 truncate">
+                    🚗 {activeHitchhikeOffer.brand} {activeHitchhikeOffer.modelName}
+                  </div>
+                  <div className="text-[11px] text-emerald-200 mt-0.5">
+                    {activeHitchhikeOffer.driverName} ({activeHitchhikeOffer.driverRole}):{' '}
+                    <span className="italic text-slate-200">{activeHitchhikeOffer.greeting}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRejectHitchhikeOffer}
+                  className="shrink-0 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-2 py-1 text-[11px] font-bold text-slate-300 cursor-pointer"
+                >
+                  Odrzuć
+                </button>
+              </div>
+
+              <VehicleSeatPicker
+                selectedSeat={hitchhikeSelectedSeat}
+                onSelectSeat={(seat) => {
+                  if (seat !== 'driver') setHitchhikeSelectedSeat(seat);
+                }}
+                seatsCount={activeHitchhikeOffer.seatsCount}
+                doorsCount={activeHitchhikeOffer.doorsCount}
+                carClass={activeHitchhikeOffer.carClass}
+                vehicleKind={activeHitchhikeOffer.vehicleKind}
+                allowDriverSeat={false}
+                driverLabel={activeHitchhikeOffer.driverName}
+                compact
+                accentTone="emerald"
+              />
+
+              <div className="space-y-1">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                  📍 Wybierz kierunek podróży (0 zł):
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {activeHitchhikeOffer.destinations.map((dest) => (
+                    <button
+                      key={dest.id}
+                      type="button"
+                      onClick={() => handleAcceptHitchhikeDestination(dest)}
+                      className="rounded-xl border border-emerald-500/50 bg-emerald-950/60 hover:bg-emerald-900/80 px-2.5 py-2 text-left cursor-pointer transition-all"
+                    >
+                      <div className="text-xs font-black text-white truncate">
+                        → {dest.label}
+                      </div>
+                      <div className="text-[10px] text-emerald-300 font-mono mt-0.5">
+                        0 zł · ok. {dest.distanceKm} km (~{dest.etaSec} s)
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 4c-11g. Active Hitchhike Passenger Ride HUD */}
+          {charModeHud === 'in_hitchhike' && hitchhikeRideHud && (() => {
+            const maxCapNow = getActivePhoneMaxChargeCap(save);
+            const batteryPctNow = Math.max(
+              0,
+              Math.min(maxCapNow, Math.round(save.phoneBatteryPct ?? maxCapNow))
+            );
+            const isChargingNow =
+              getEffectivePhoneChargeSource(save) === 'auto' && batteryPctNow < maxCapNow;
+            return (
+              <div className="w-full rounded-2xl border-2 border-emerald-400/90 bg-slate-950/95 backdrop-blur px-3.5 py-2.5 text-white shadow-2xl space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-black text-emerald-300 truncate flex items-center gap-1.5">
+                      <span>👍 AUTOSTOP → {hitchhikeRideHud.destLabel}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-300 truncate mt-0.5">
+                      {hitchhikeRideHud.carLabel} · Kierowca: {hitchhikeRideHud.driverName} ·{' '}
+                      💺 {getSeatDisplayName(hitchhikeSelectedSeat)}
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-md bg-emerald-500/20 border border-emerald-400/50 px-2 py-0.5 text-[10px] font-black text-emerald-200">
+                    0 zł
+                  </span>
+                </div>
+
+                <VehicleSeatPicker
+                  selectedSeat={hitchhikeSelectedSeat}
+                  onSelectSeat={handleSwitchSeatWhileInVehicle}
+                  seatsCount={hitchhikeRideHud.seatsCount}
+                  doorsCount={hitchhikeRideHud.doorsCount}
+                  carClass={hitchhikeRideHud.carClass}
+                  vehicleKind={hitchhikeRideHud.vehicleKind}
+                  allowDriverSeat={false}
+                  driverLabel={hitchhikeRideHud.driverName}
+                  compact
+                  accentTone="emerald"
+                />
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleBuildingPhoneCharging('auto')}
+                    className={`py-2 px-2.5 rounded-xl text-[11px] font-black cursor-pointer transition-all ${
+                      isChargingNow
+                        ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200'
+                        : 'bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-200'
+                    }`}
+                  >
+                    {isChargingNow ? `⚡ USB (${batteryPctNow}%)` : `🔌 Ładuj tel. (${batteryPctNow}%)`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExitHitchhikeEarly}
+                    className="py-2 px-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-black cursor-pointer"
+                  >
+                    🛑 Wysiądź na poboczu
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* 4c-11h. Seated Inside Vehicle as Passenger (Own Car or Traffic Car) */}
+          {charModeHud === 'car_passenger' && passengerCarContext && (() => {
+            const maxCapNow = getActivePhoneMaxChargeCap(save);
+            const batteryPctNow = Math.max(
+              0,
+              Math.min(maxCapNow, Math.round(save.phoneBatteryPct ?? maxCapNow))
+            );
+            const isChargingNow =
+              getEffectivePhoneChargeSource(save) === 'auto' && batteryPctNow < maxCapNow;
+            const isOwn = passengerCarContext.kind === 'own_car';
+
+            return (
+              <div className="w-full rounded-2xl border-2 border-sky-400/85 bg-slate-950/95 backdrop-blur px-3.5 py-2.5 text-white shadow-2xl space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-black text-sky-300 truncate flex items-center gap-1.5">
+                      <span>💺 Pasażer: {passengerCarContext.brand} {passengerCarContext.modelName}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-300 truncate mt-0.5">
+                      Miejsce: <strong className="text-white">{getSeatDisplayName(currentSeatId)}</strong> ·{' '}
+                      <span className="font-mono">{passengerCarContext.plateNumber}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleExitPassengerVehicle}
+                    className="shrink-0 rounded-xl bg-rose-600 hover:bg-rose-500 px-3 py-1.5 text-[11px] font-black text-white cursor-pointer"
+                  >
+                    🚪 Wysiądź
+                  </button>
+                </div>
+
+                <VehicleSeatPicker
+                  selectedSeat={currentSeatId}
+                  onSelectSeat={handleSwitchSeatWhileInVehicle}
+                  seatsCount={passengerCarContext.seatsCount}
+                  doorsCount={passengerCarContext.doorsCount}
+                  carClass={passengerCarContext.carClass}
+                  vehicleKind={passengerCarContext.vehicleKind}
+                  allowDriverSeat={passengerCarContext.canTakeDriverSeat}
+                  driverLabel={isOwn ? 'Kierowca (Ty)' : 'Właściciel auta'}
+                  compact
+                  accentTone="sky"
+                />
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleBuildingPhoneCharging('auto')}
+                    className={`py-1.5 px-2.5 rounded-xl text-[11px] font-bold cursor-pointer ${
+                      isChargingNow
+                        ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200'
+                        : 'bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-200'
+                    }`}
+                  >
+                    {isChargingNow ? `⚡ USB (${batteryPctNow}%)` : `🔌 Ładuj tel. (${batteryPctNow}%)`}
+                  </button>
+                  {isOwn && activeOwnedCar ? (
+                    <button
+                      type="button"
+                      disabled={!nightSleepAllowed}
+                      onClick={() => setOpenCarSleepModal(true)}
+                      className={`py-1.5 px-2.5 rounded-xl text-[11px] font-bold ${
+                        nightSleepAllowed
+                          ? 'bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer'
+                          : 'bg-slate-900 border border-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      🌙 Śpij w aucie
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleExitPassengerVehicle}
+                      className="py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-[11px] font-bold text-slate-200 cursor-pointer"
+                    >
+                      🚪 Opuść pojazd
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* 4c-12. Friend Hangout Spot */}
+          {nearbyFriendSpot && (
+            <button
+              type="button"
+              onClick={() => setOpenFriendSpot(nearbyFriendSpot)}
+              className="w-full min-h-[46px] rounded-2xl border border-emerald-400/85 bg-emerald-950/95 hover:bg-emerald-900 px-4 py-2.5 text-sm font-bold text-emerald-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>👥 Spotkaj się ze znajomymi ({nearbyFriendSpot.shortName})</span>
+            </button>
+          )}
+
+          {/* 4c-13. Night Weirdo or Car Spotter Quick Interaction */}
+          {nearbyPedestrian && nearbyPedestrian.kind === 'weirdo' && (
+            <button
+              type="button"
+              onClick={() => {
+                const line =
+                  nearbyPedestrian.speechLines[
+                    Math.floor(Math.random() * nearbyPedestrian.speechLines.length)
+                  ] ?? nearbyPedestrian.currentSpeech ?? '„Ciemna noc kryje wiele tajemnic...”';
+                showToast('ok', `🌙 ${nearbyPedestrian.name}: ${line}`);
+              }}
+              className="w-full min-h-[42px] rounded-2xl border border-purple-400/75 bg-purple-950/90 hover:bg-purple-900 px-4 py-2 text-xs font-bold text-purple-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🌙 Zagadaj dziwnego przechodnia ({nearbyPedestrian.name})</span>
+            </button>
+          )}
+          {nearbyPedestrian && nearbyPedestrian.kind === 'spotter' && (
+            <button
+              type="button"
+              onClick={() => {
+                const myCar = activeOwnedCarRef.current;
+                if (myCar && isLuxuryPlayerCarForSpotters(myCar)) {
+                  const carName = `${myCar.config.brand} ${myCar.config.modelName}`;
+                  nearbyPedestrian.photoPoseTimerSec = 2.8;
+                  nearbyPedestrian.photoFlashTimerSec = 0.48;
+                  const ownPosNow = getOwnCarWorldPos(saveRef.current);
+                  nearbyPedestrian.photoTargetX = ownPosNow.x;
+                  nearbyPedestrian.photoTargetY = ownPosNow.y;
+                  nearbyPedestrian.photoTargetLabel = carName;
+                  nearbyPedestrian.photoTargetIsMoving = false;
+                  nearbyPedestrian.currentSpeech = formatSpotterPhotoComment(carName, false);
+                  playLiveSfx('lock_hit');
+                  showToast(
+                    'ok',
+                    `📸 ${nearbyPedestrian.name}: „Twoje ${carName} to absolutny sztos! Właśnie zrobiłem mu serię zdjęć na swój profil!”`
+                  );
+                } else {
+                  showToast(
+                    'ok',
+                    `📸 ${nearbyPedestrian.name}: „Robię zdjęcia tylko nowym autom sportowym o mocy min. 300 KM i wartości od 300 000 PLN!”`
+                  );
+                }
+              }}
+              className="w-full min-h-[42px] rounded-2xl border border-amber-400/75 bg-slate-950/92 hover:bg-slate-900 px-4 py-2 text-xs font-bold text-amber-200 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>📸 Zagadaj spottera samochodowego ({nearbyPedestrian.name})</span>
+            </button>
+          )}
+
+          {/* 4d. Stealth Bike Lock-Cutting Bar */}
+          {!hideTheftPrompts && nearbyParkedBike && !isDrivingMode && (
+            <div className="rounded-2xl border border-amber-500/60 bg-slate-950/92 backdrop-blur px-4 py-3 text-white shadow-2xl space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-white truncate">🚲 {nearbyParkedBike.name}</span>
+                <span className="text-amber-300 font-mono shrink-0">
+                  Zapięcie: {nearbyParkedBike.lockDifficulty} · ~{formatPLN(nearbyParkedBike.price)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setBikeCutProgress(0);
+                  setActiveBikeTheftTarget(nearbyParkedBike);
+                }}
+                className="w-full min-h-[42px] rounded-xl bg-amber-600 hover:bg-amber-500 px-4 py-2 text-xs font-bold text-white cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <span>✂️ Przetnij zapięcie (Cicha kradzież roweru)</span>
+              </button>
+            </div>
+          )}
+
+          {/* 4e. Cyclist Robbery Bar */}
+          {!hideTheftPrompts && nearbyCyclist && !isDrivingMode && (
+            <div className="rounded-2xl border border-rose-500/60 bg-rose-950/92 backdrop-blur px-4 py-3 text-white shadow-2xl space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-white truncate">🚴 {nearbyCyclist.bikeName}</span>
+                <span className="text-rose-200 font-mono shrink-0">
+                  Wartość: ~{formatPLN(nearbyCyclist.bikePrice)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveCyclistRobberyTarget(nearbyCyclist)}
+                className="w-full min-h-[42px] rounded-xl bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-bold text-white cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <span>🚨 Kradzież roweru z rozbojem (na rowerzyście)</span>
+              </button>
+            </div>
+          )}
+
+          {/* 5. Board Own Parked Car directly in city scenery + Seat Picker + GPS Nav + Night Car Sleep */}
+          {nearOwnCar && activeOwnedCar && !isDrivingMode && charModeHud !== 'car_passenger' && (
+            <div className="flex flex-col gap-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleBoardOwnCarManual}
+                  className="w-full min-h-[40px] rounded-xl border border-sky-400/60 bg-sky-950/92 hover:bg-sky-900 px-3 py-2 text-xs font-bold text-white shadow-2xl cursor-pointer inline-flex items-center justify-center gap-1.5"
+                >
+                  <Car className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span className="truncate">
+                    Wsiądź i jedź ({activeOwnedCar.config.brand} {activeOwnedCar.config.modelName})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOwnCarSeatPickerOpen((v) => !v)}
+                  className={`w-full min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold shadow-2xl cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                    ownCarSeatPickerOpen
+                      ? 'border-emerald-400 bg-emerald-950/95 text-emerald-100'
+                      : 'border-indigo-400/60 bg-slate-950/92 hover:bg-slate-900 text-indigo-200'
+                  }`}
+                >
+                  <span>💺 Usiądź jako pasażer / Wybierz fotel</span>
+                </button>
+              </div>
+
+              {ownCarSeatPickerOpen && (() => {
+                const metrics = getOwnedCarSeatMetrics(activeOwnedCar);
+                return (
+                  <VehicleSeatPicker
+                    selectedSeat={currentSeatId}
+                    onSelectSeat={handleBoardOwnCarAsPassenger}
+                    seatsCount={metrics.seatsCount}
+                    doorsCount={metrics.doorsCount}
+                    carClass={getCarClassFromBody(activeOwnedCar.config.bodyType)}
+                    allowDriverSeat={true}
+                    driverLabel="Kierowca"
+                    compact
+                    accentTone="sky"
+                  />
+                );
+              })()}
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const resolvedLocs = getResolvedLiveLocations(save);
+                    const defaultLoc =
+                      resolvedLocs.find((l) => l.id === 'dealer_audi') ?? resolvedLocs[0];
+                    setSelectedTarget({
+                      id: defaultLoc.id,
+                      label: defaultLoc.name,
+                      walkPoint: defaultLoc.walkPoint,
+                      curbPoint: defaultLoc.curbPoint,
+                      carParkSpot: defaultLoc.carParkSpot,
+                    });
+                    setTransportMode('car');
+                    setNavOpen(true);
+                  }}
+                  className="min-h-[34px] rounded-xl border border-slate-700 bg-slate-950/92 hover:bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 cursor-pointer inline-flex items-center justify-center gap-1"
+                >
+                  <Navigation className="w-3.5 h-3.5 shrink-0" />
+                  <span>Nawiguj GPS</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!nightSleepAllowed}
+                  onClick={() => setOpenCarSleepModal(true)}
+                  title={
+                    nightSleepAllowed
+                      ? 'Prześpij się w aucie (23:00–05:00)'
+                      : 'Spanie w aucie dostępne wyłącznie między 23:00 a 05:00'
+                  }
+                  className={`min-h-[34px] rounded-xl border px-2.5 py-1.5 text-[11px] font-bold inline-flex items-center justify-center gap-1 ${
+                    nightSleepAllowed
+                      ? 'border-indigo-400/60 bg-indigo-950/92 hover:bg-indigo-900 text-indigo-100 cursor-pointer'
+                      : 'border-slate-800 bg-slate-950/75 text-slate-500 opacity-65 cursor-not-allowed'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5" />
+                  <span>Śpij w aucie</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenCarStashModal(true)}
+                className="w-full min-h-[34px] rounded-xl border border-emerald-400/60 bg-emerald-950/92 hover:bg-emerald-900 px-3 py-1.5 text-[11px] font-bold text-emerald-100 cursor-pointer inline-flex items-center justify-center gap-1.5"
+              >
+                <Banknote className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <span>
+                  Schowek w aucie ({formatPLN(getCarStashedCash(activeOwnedCar))} / 100 000 zł)
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* 5b. Apartment Bedroom Bed & Under-Bed Stash Bar */}
+          {characterLocation === 'inside' && nearHomeBed && !isDrivingMode && (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setOpenBedSleepModal(true)}
+                className="min-h-[44px] rounded-2xl border border-indigo-400/60 bg-indigo-950/92 hover:bg-indigo-900 px-3 py-2 text-xs font-bold text-indigo-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-1.5"
+              >
+                <BedDouble className="w-4 h-4 text-indigo-300 shrink-0" />
+                <span>🛏️ Połóż się spać</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpenUnderBedModal(true)}
+                className="min-h-[44px] rounded-2xl border border-emerald-400/60 bg-emerald-950/92 hover:bg-emerald-900 px-3 py-2 text-xs font-bold text-emerald-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-1.5"
+              >
+                <Banknote className="w-4 h-4 text-emerald-300 shrink-0" />
+                <span>🛏️💵 Schowek pod łóżkiem</span>
+              </button>
+            </div>
+          )}
+
+          {/* 5c. Apartment Kitchen Fridge Bar */}
+          {characterLocation === 'inside' && nearHomeFridge && !isDrivingMode && (
+            <button
+              type="button"
+              onClick={() => setOpenFridgeModal(true)}
+              className="w-full min-h-[44px] rounded-2xl border border-cyan-400/60 bg-cyan-950/92 hover:bg-cyan-900 px-4 py-2 text-xs font-bold text-cyan-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <Refrigerator className="w-4 h-4 text-cyan-300 shrink-0" />
+              <span>🧊 Otwórz Lodówkę ({getFridgeCount(save)}/60)</span>
+            </button>
+          )}
+
+          {/* 5d. Apartment Living Room Coffee Table Cash Bar */}
+          {characterLocation === 'inside' && nearHomeTable && !isDrivingMode && (
+            <button
+              type="button"
+              onClick={() => setOpenHomeTableModal(true)}
+              className="w-full min-h-[44px] rounded-2xl border border-amber-400/65 bg-amber-950/92 hover:bg-amber-900 px-4 py-2 text-xs font-bold text-amber-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <Banknote className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>
+                💵 Stół w salonie ({getTableCash(save) > 0 ? formatPLN(getTableCash(save)) : 'połóż gotówkę'})
+              </span>
+            </button>
+          )}
+
+          {/* 5e. Apartment Bathroom WC Toilet Bar (Safe 0% Police Risk Substance Use) */}
+          {characterLocation === 'inside' && nearHomeWc && !isDrivingMode && (
+            <div className="rounded-2xl border border-sky-400/75 bg-slate-950/95 p-2.5 shadow-2xl space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleUseWcToilet(
+                      (enteredHomeLayoutState ?? getActiveHomeWorldLayout(save)).shortName
+                    )
+                  }
+                  className="flex-1 min-h-[38px] rounded-xl border border-sky-400/70 bg-sky-900/90 hover:bg-sky-800 px-3 py-1.5 text-xs font-bold text-sky-100 cursor-pointer inline-flex items-center justify-center gap-1.5"
+                >
+                  <span>🚽 Skorzystaj z WC i umyj ręce (+4% Wypoczęcia)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenWcToiletModal({
+                      locationLabel: (enteredHomeLayoutState ?? getActiveHomeWorldLayout(save))
+                        .shortName,
+                    })
+                  }
+                  className="min-h-[38px] rounded-xl border border-emerald-400/75 bg-emerald-950/90 hover:bg-emerald-900 px-3 py-1.5 text-xs font-bold text-emerald-200 cursor-pointer inline-flex items-center justify-center gap-1.5"
+                >
+                  <span>🚻 Kabina WC (Zażycie 0% ryzyka policji)</span>
+                </button>
+              </div>
+              {(subState.backpack.cannabisGrams >= 0.2 ||
+                subState.backpack.whitePowderGrams >= 0.2) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {subState.backpack.cannabisGrams >= 0.2 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUseSubstanceInWc(
+                          'cannabis',
+                          0.5,
+                          (enteredHomeLayoutState ?? getActiveHomeWorldLayout(save)).shortName
+                        )
+                      }
+                      className="flex-1 min-h-[34px] rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                    >
+                      🌿 Zapal susz w WC (−0,5g · 0% ryzyka policji)
+                    </button>
+                  )}
+                  {subState.backpack.whitePowderGrams >= 0.2 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUseSubstanceInWc(
+                          'white_powder',
+                          0.5,
+                          (enteredHomeLayoutState ?? getActiveHomeWorldLayout(save)).shortName
+                        )
+                      }
+                      className="flex-1 min-h-[34px] rounded-lg bg-sky-600 hover:bg-sky-500 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                    >
+                      ❄️ Zażyj biały proszek w WC (−0,5g · 0% ryzyka policji)
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 6. Break-In Parked Car Bar */}
+          {!hideTheftPrompts && nearbyCar && !isDrivingMode && (
+            <div
+              className={`rounded-2xl border backdrop-blur px-4 py-3 text-white shadow-2xl ${
+                nearbyCar.isCasinoVipCar
+                  ? 'border-amber-400/90 bg-gradient-to-b from-amber-950/95 via-slate-950/95 to-rose-950/95'
+                  : 'border-emerald-500/50 bg-slate-950/90'
+              }`}
+            >
+              {nearbyCar.isCasinoVipCar && (
+                <div className="mb-1.5 flex items-center justify-between gap-2 rounded-lg bg-rose-500/20 border border-rose-500/50 px-2.5 py-1 text-[10px] font-black text-rose-200">
+                  <span>💎 HIPERAUTO VIP KASYNA (00:00–03:00)</span>
+                  <span className="shrink-0 text-amber-300">
+                    📹 {nearbyCar.cameraCount ?? 12} KAMER CCTV
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-300 mb-2">
+                <span className="font-semibold text-white truncate">{nearbyCar.carLabel}</span>
+                <span className="shrink-0 text-slate-400">
+                  {nearbyCar.isCasinoVipCar
+                    ? `~${formatPLN(nearbyCar.marketValue)} · `
+                    : `${nearbyCar.classLabel} · `}
+                  <strong
+                    className={
+                      nearbyCar.difficulty === 'Łatwy'
+                        ? 'text-emerald-400'
+                        : nearbyCar.difficulty === 'Średni'
+                          ? 'text-amber-400'
+                          : 'text-rose-400'
+                    }
+                  >
+                    {nearbyCar.difficulty}
+                  </strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveBreakInCar(nearbyCar)}
+                className={`w-full min-h-[44px] rounded-xl active:scale-[0.99] px-4 py-2.5 text-sm font-semibold text-white transition-all cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap ${
+                  nearbyCar.isCasinoVipCar
+                    ? 'bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500'
+                    : 'bg-emerald-600 hover:bg-emerald-500'
+                }`}
+              >
+                <Unlock className="w-4 h-4 shrink-0" />
+                {nearbyCar.isCasinoVipCar
+                  ? 'Włam się do VIP hiperauta (Ekstremalne wykrycie!)'
+                  : 'Włam się do auta'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+        {/* Key Fob Widget ONLY when outside near own car (hidden while driving) */}
+        {activeOwnedCar && !isDrivingMode && nearOwnCar && (
+          <InteractiveKeyFobWidget
+            car={activeOwnedCar}
+            fobState={keyFobState}
+            onLock={() => {
+              playKeyFobChirpAudio(true);
+              setKeyFobState((prev) => ({
+                ...prev,
+                isLocked: true,
+                hazardFlashUntilMs: performance.now() + 900,
+              }));
+            }}
+            onUnlock={() => {
+              playKeyFobChirpAudio(false);
+              setKeyFobState((prev) => ({
+                ...prev,
+                isLocked: false,
+                hazardFlashUntilMs: performance.now() + 650,
+              }));
+            }}
+            onToggleTrunk={() => {
+              playKeyFobChirpAudio(false);
+              setKeyFobState((prev) => ({
+                ...prev,
+                trunkOpen: !prev.trunkOpen,
+              }));
+            }}
+            onTriggerHornAndLocate={() => {
+              playCarHornAudio();
+            }}
+          />
+        )}
+        {/* TRANSLUCENT FLOATING DRIVING HUD OVER BOTTOM OF LIVE MAP CANVAS */}
+        {!mordLukHud && isDrivingMode && activeOwnedCar && (() => {
+          const curRadio =
+            RADIO_STATIONS.find((r) => r.id === radioStation) ??
+            RADIO_STATIONS[RADIO_STATIONS.length - 1];
+          const adas = getCarAdasCapabilities(activeOwnedCar);
+          const isDarkOutside = currentLighting.phase !== 'day';
+          const lightsMissingViolation =
+            (driveHud.inTunnel && headlightsMode !== 'low') ||
+            (isDarkOutside && headlightsMode !== 'low') ||
+            (!driveHud.inTunnel && !isDarkOutside && headlightsMode === 'off');
+          const curDriveSpec = DRIVE_STYLE_SPECS[drivingStyle];
+          const maxCapNow = getActivePhoneMaxChargeCap(save);
+          const batteryPctNow = Math.max(
+            0,
+            Math.min(maxCapNow, Math.round(save.phoneBatteryPct ?? maxCapNow))
+          );
+          const isCarChargingNow =
+            getEffectivePhoneChargeSource(save) === 'auto' && batteryPctNow < maxCapNow;
+
+          return (
+            <div className="pointer-events-none absolute inset-x-1.5 sm:inset-x-3 bottom-0 z-30 flex justify-center">
+              <div className="pointer-events-auto w-full max-w-[920px]">
+                <DrivingBottomCockpitDock
+                  car={activeOwnedCar}
+                  driveSystem={brandSystem}
+                  activeModeId={activeModeId}
+                  onSelectMode={setActiveModeId}
+                  gearbox={gearbox}
+                  onSelectGearbox={setGearbox}
+                  gearNum={1}
+                  engineRunning={engineRunning}
+                  onToggleEngine={() => setEngineRunning((v) => !v)}
+                  exhaustFlapsOpen={exhaustFlapsOpen}
+                  onToggleExhaustFlaps={() => setExhaustFlapsOpen((v) => !v)}
+                  popsBangsActive={false}
+                  speedKmh={driveHud.speedKmh}
+                  rpm={driveHud.speedKmh * 35 + 850}
+                  fuelPct={activeOwnedCar.fuelPct ?? 100}
+                  engineTempC={90}
+                  techPct={activeOwnedCar.techPct ?? 100}
+                  roadBadge={driveHud.roadBadge}
+                  speedLimitKmh={driveHud.speedLimitKmh}
+                  onOpenSpeedLimit={() => {
+                    setSpeedLimitMenuOpen((o) => !o);
+                    setDriveStyleMenuOpen(false);
+                  }}
+                  headlightsMode={headlightsMode}
+                  hasAutoLights={adas.hasAutoLights}
+                  lightsMissingViolation={lightsMissingViolation}
+                  onCycleHeadlights={() => {
+                    const order: Array<'off' | 'drl' | 'low'> = adas.hasAutoLights
+                      ? ['drl', 'low']
+                      : ['off', 'drl', 'low'];
+                    const curIdx = order.indexOf(headlightsMode);
+                    const nextMode = order[(curIdx === -1 ? 0 : curIdx + 1) % order.length];
+                    headlightsModeRef.current = nextMode;
+                    setHeadlightsMode(nextMode);
+                  }}
+                  backpackCount={backpackCount}
+                  onOpenBackpack={() => setOpenInventoryModal(true)}
+                  onOpenGps={handleToggleCityAutopilot}
+                  onOpenDestinationModal={() => {
+                    setTransportMode('car');
+                    setNavOpen(true);
+                  }}
+                  isAutopilotActive={driveHud.isAutopilot}
+                  destLabel={driveHud.destLabel}
+                  radioLabel={radioStation === 'off' ? 'Radio' : curRadio.label}
+                  radioActive={radioStation !== 'off'}
+                  radioMuted={radioMuted}
+                  onCycleRadio={handleCycleCarRadio}
+                  onToggleRadioMute={() => setRadioMuted((m) => !m)}
+                  isCarCharging={isCarChargingNow}
+                  phoneBatteryPct={batteryPctNow}
+                  phoneMaxChargeCap={maxCapNow}
+                  onToggleCarCharge={() => {
+                    const nextCharging = !isCarChargingNow;
+                    onUpdateSave(setPhoneChargingState(save, nextCharging));
+                    showToast(
+                      'ok',
+                      nextCharging
+                        ? 'Podłączono telefon do ładowarki samochodowej 12V/USB.'
+                        : 'Odłączono ładowanie telefonu w aucie.'
+                    );
+                  }}
+                  onOpenInfotainment={() => setInfotainmentOpen(true)}
+                  onSetTouchControl={(dir, active) => setPadDir(dir, active)}
+                  onExitCar={handleExitOwnCar}
+                  carToolsExtra={
+                    <>
+                      {/* Driving Style Picker Trigger */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDriveStyleMenuOpen((o) => !o);
+                          setSpeedLimitMenuOpen(false);
+                        }}
+                        className="h-7 inline-flex items-center gap-1 rounded-lg border border-white/15 bg-slate-900/80 hover:bg-slate-800 px-2 text-[10px] font-bold text-slate-100 cursor-pointer whitespace-nowrap"
+                      >
+                        <span>{curDriveSpec.icon}</span>
+                        <span>Styl: {curDriveSpec.label}</span>
+                      </button>
+
+                      {/* Custom Speed Limit Picker Trigger */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSpeedLimitMenuOpen((o) => !o);
+                          setDriveStyleMenuOpen(false);
+                        }}
+                        className="h-7 inline-flex items-center gap-1 rounded-lg border border-white/15 bg-slate-900/80 hover:bg-slate-800 px-2 text-[10px] font-mono font-bold text-amber-300 cursor-pointer whitespace-nowrap"
+                      >
+                        <Gauge className="w-3 h-3 shrink-0" />
+                        <span>
+                          {customSpeedLimitKmh === null ? 'Limit: Auto' : `Limit: ${customSpeedLimitKmh}`}
+                        </span>
+                      </button>
+
+                      {/* InPost Courier Autopilot EXTRA Toggle Button */}
+                      {(() => {
+                        const inpost = getInteractiveJobsState(save).inpost;
+                        const undeliveredCount = inpost.employed
+                          ? (inpost.activeParcels || []).filter((p) => !p.delivered).length
+                          : 0;
+                        if (undeliveredCount === 0) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAutopilotExtraInPost()}
+                            className={`h-7 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10px] font-black cursor-pointer whitespace-nowrap transition-all ${
+                              autopilotExtraInPost
+                                ? 'border-yellow-200 bg-amber-300 text-slate-950 shadow-md shadow-amber-400/40 animate-pulse'
+                                : 'border-yellow-400/60 bg-yellow-400/20 text-yellow-200 hover:bg-yellow-400 hover:text-slate-950'
+                            }`}
+                            title="Autopilot EXTRA: Samochód automatycznie rozwozi paczki InPost od adresu do adresu!"
+                          >
+                            <span>⚡</span>
+                            <span>{autopilotExtraInPost ? 'EXTRA: WŁ' : 'Autopilot EXTRA'}</span>
+                            <span className="opacity-75">({undeliveredCount})</span>
+                          </button>
+                        );
+                      })()}
+
+                      {/* Car Stash (Schowek) when stopped */}
+                      {driveHud.speedKmh < 5 && (
+                        <button
+                          type="button"
+                          onClick={() => setOpenCarStashModal(true)}
+                          className="h-7 inline-flex items-center gap-1 rounded-lg border border-emerald-400/50 bg-emerald-950/80 hover:bg-emerald-900/80 px-2 text-[10px] font-bold text-emerald-200 cursor-pointer whitespace-nowrap"
+                        >
+                          <Banknote className="w-3 h-3 shrink-0" />
+                          <span>Schowek</span>
+                        </button>
+                      )}
+
+                      {/* ADAS toggles */}
+                      {adas.hasLaneAssist && (
+                        <button
+                          type="button"
+                          onClick={() => setLaneAssistEnabled((v) => !v)}
+                          className={`h-7 rounded-lg border px-2 text-[10px] font-bold cursor-pointer ${
+                            laneAssistEnabled
+                              ? 'border-emerald-400/60 bg-emerald-700/75 text-emerald-100'
+                              : 'border-white/15 bg-slate-900/80 text-slate-400'
+                          }`}
+                        >
+                          LKA {laneAssistEnabled ? 'ON' : 'OFF'}
+                        </button>
+                      )}
+                      {adas.hasAebBraking && (
+                        <button
+                          type="button"
+                          onClick={() => setAebEnabled((v) => !v)}
+                          className={`h-7 rounded-lg border px-2 text-[10px] font-bold cursor-pointer ${
+                            aebEnabled
+                              ? 'border-sky-400/60 bg-sky-700/75 text-sky-100'
+                              : 'border-white/15 bg-slate-900/80 text-slate-400'
+                          }`}
+                        >
+                          AEB {aebEnabled ? 'ON' : 'OFF'}
+                        </button>
+                      )}
+
+                      {!inPrison && (
+                        <SceneryQuickInventory
+                          save={save}
+                          onUpdateSave={onUpdateSave}
+                          onOpenFullInventory={() => setOpenInventoryModal(true)}
+                          onToast={showToast}
+                          inVehicle
+                          inlineTopBar
+                        />
+                      )}
+
+                      {(activeOwnedCar.isTruckCatC || activeOwnedCar.config?.isTruckCatC)
+                        ? !hasPlayerCatCLicense(save) && (
+                            <span className="text-[10px] font-bold text-rose-400">Brak Kat. C!</span>
+                          )
+                        : !save.hasDrivingLicense && (
+                            <span className="text-[10px] font-bold text-amber-300">Brak Kat. B</span>
+                          )}
+                      {!activeOwnedCar.acPolicyActive && !activeOwnedCar.isStolenUnregistered && (
+                        <span className="text-[10px] font-bold text-rose-400">Brak AC!</span>
+                      )}
+                      {activeOwnedCar.isStolenUnregistered && (
+                        <span className="text-[10px] font-bold text-rose-300">KRADZIONE</span>
+                      )}
+                    </>
+                  }
+                />
+              </div>
+            </div>
+          );
+        })()}
+        {/* FALLBACK VEHICLE EXIT BAR WHEN CONTEXT OR CAR DATA IS MISSING */}
+        {!mordLukHud &&
+          ((isDrivingMode && !activeOwnedCar) ||
+            (charModeHud === 'car_passenger' && !passengerCarContext) ||
+            (charModeHud === 'in_bus' && !activeBusRideHud) ||
+            (charModeHud === 'in_hitchhike' && !hitchhikeRideHud)) && (
+            <div className="pointer-events-none absolute inset-x-3 bottom-3 z-30 flex justify-center">
+              <button
+                type="button"
+                onClick={() => exitActiveVehicleRef.current()}
+                className="pointer-events-auto inline-flex items-center gap-2 rounded-2xl border-2 border-rose-400/85 bg-rose-700/95 hover:bg-rose-600 px-5 py-2.5 text-sm font-black text-white shadow-2xl cursor-pointer transition-all"
+              >
+                <DoorOpen className="w-4 h-4" />
+                <span>Wysiądź z pojazdu [E]</span>
+              </button>
+            </div>
+          )}
+        {/* FLOATING INVERTED-T WALKING D-PAD OVER BOTTOM-LEFT OF LIVE MAP */}
+        {!mordLukHud && !isDrivingMode && (
+          <div
+            className="pointer-events-auto absolute bottom-3 left-3 z-25 grid grid-cols-3 gap-1.5 select-none touch-none"
+            role="group"
+            aria-label="Sterowanie postacią"
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            <div aria-hidden="true" />
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                setPadDir('up', true);
+              }}
+              onPointerUp={() => setPadDir('up', false)}
+              onPointerLeave={() => setPadDir('up', false)}
+              onPointerCancel={() => setPadDir('up', false)}
+              onContextMenu={(e) => e.preventDefault()}
+              aria-label="Idź w górę"
+              className="h-12 w-12 sm:h-13 sm:w-13 rounded-2xl bg-[#222b38]/92 hover:bg-[#2a3647]/95 active:bg-sky-600/90 border border-white/12 shadow-[0_6px_16px_rgba(0,0,0,0.45)] flex items-center justify-center text-white touch-none select-none cursor-pointer transition-transform active:scale-95"
+            >
+              <ChevronUp className="w-6 h-6 stroke-[2.5]" />
+            </button>
+            <div aria-hidden="true" />
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                setPadDir('left', true);
+              }}
+              onPointerUp={() => setPadDir('left', false)}
+              onPointerLeave={() => setPadDir('left', false)}
+              onPointerCancel={() => setPadDir('left', false)}
+              onContextMenu={(e) => e.preventDefault()}
+              aria-label="Idź w lewo"
+              className="h-12 w-12 sm:h-13 sm:w-13 rounded-2xl bg-[#222b38]/92 hover:bg-[#2a3647]/95 active:bg-sky-600/90 border border-white/12 shadow-[0_6px_16px_rgba(0,0,0,0.45)] flex items-center justify-center text-white touch-none select-none cursor-pointer transition-transform active:scale-95"
+            >
+              <ChevronLeft className="w-6 h-6 stroke-[2.5]" />
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                setPadDir('down', true);
+              }}
+              onPointerUp={() => setPadDir('down', false)}
+              onPointerLeave={() => setPadDir('down', false)}
+              onPointerCancel={() => setPadDir('down', false)}
+              onContextMenu={(e) => e.preventDefault()}
+              aria-label="Idź w dół"
+              className="h-12 w-12 sm:h-13 sm:w-13 rounded-2xl bg-[#222b38]/92 hover:bg-[#2a3647]/95 active:bg-sky-600/90 border border-white/12 shadow-[0_6px_16px_rgba(0,0,0,0.45)] flex items-center justify-center text-white touch-none select-none cursor-pointer transition-transform active:scale-95"
+            >
+              <ChevronDown className="w-6 h-6 stroke-[2.5]" />
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                setPadDir('right', true);
+              }}
+              onPointerUp={() => setPadDir('right', false)}
+              onPointerLeave={() => setPadDir('right', false)}
+              onPointerCancel={() => setPadDir('right', false)}
+              onContextMenu={(e) => e.preventDefault()}
+              aria-label="Idź w prawo"
+              className="h-12 w-12 sm:h-13 sm:w-13 rounded-2xl bg-[#222b38]/92 hover:bg-[#2a3647]/95 active:bg-sky-600/90 border border-white/12 shadow-[0_6px_16px_rgba(0,0,0,0.45)] flex items-center justify-center text-white touch-none select-none cursor-pointer transition-transform active:scale-95"
+            >
+              <ChevronRight className="w-6 h-6 stroke-[2.5]" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {infotainmentOpen && activeOwnedCar && (
+        <InfotainmentScreenModal
+          car={activeOwnedCar}
+          driveSystem={brandSystem}
+          activeModeId={activeModeId}
+          onSelectMode={setActiveModeId}
+          exhaustFlapsOpen={exhaustFlapsOpen}
+          onToggleExhaustFlaps={() => setExhaustFlapsOpen((v) => !v)}
+          ambientHex={
+            brandSystem.modes.find((m) => m.id === activeModeId)?.accentHex || '#38bdf8'
+          }
+          speedKmh={driveHud.speedKmh}
+          rpm={driveHud.speedKmh * 35 + 850}
+          engineTempC={90}
+          fuelPct={activeOwnedCar.fuelPct ?? 100}
+          destinationLabel={driveHud.destLabel || 'Miasto'}
+          onClose={() => setInfotainmentOpen(false)}
+        />
+      )}
+
+
+      {/* MODALS */}
+      {selectedInmateId && inPrison && prisonSentence && (
+        <PrisonInmateModal
+          save={save}
+          inmateId={selectedInmateId}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setSelectedInmateId(null)}
+          onToast={showToast}
+        />
+      )}
+
+      {activeBreakInCar && (
+        <LiveBreakInModal
+          car={activeBreakInCar}
+          lighting={currentLighting}
+          restLevel={restLevel}
+          hasBalaclava={Boolean(save.equippedGear?.balaclavaId)}
+          hasGloves={Boolean(save.equippedGear?.glovesId)}
+          isNightChopShopWindow={isChopShopNightWindow(save.currentTimeMinutes)}
+          schoolFriendCrewUnlocked={getSchoolFriendCarCrewState(save).unlocked}
+          suitcaseTier={getPlayerRelaySuitcaseTier(save)}
+          onAbandonCar={handleAbandonBreakInCar}
+          onStartChopShopDrive={handleStartChopShopDrive}
+          onSchoolFriendDelivery={handleSchoolFriendCarDelivery}
+          onStripCarParts={handleStripCarParts}
+          onFailedAlarm={handleFailedAlarm}
+          onCancel={() => setActiveBreakInCar(null)}
+        />
+      )}
+
+      {openBedSleepModal && (
+        <HomeBedSleepModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenBedSleepModal(false)}
+          onToast={showToast}
+        />
+      )}
+
+      {openFridgeModal && (
+        <HomeFridgeModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenFridgeModal(false)}
+          onToast={showToast}
+        />
+      )}
+
+      {openUnderBedModal && (
+        <UnderBedCashModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenUnderBedModal(false)}
+          onToast={showToast}
+        />
+      )}
+
+      {openCarStashModal && activeOwnedCar && (
+        <CarCashStashModal
+          save={save}
+          car={activeOwnedCar}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenCarStashModal(false)}
+          onToast={showToast}
+        />
+      )}
+
+      {openHomeTableModal && (
+        <HomeTableCashModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenHomeTableModal(false)}
+          onToast={showToast}
+        />
+      )}
+
+      {/* Beside-Vehicle Quick Traffic Stop / Robbery Options (anchored directly next to stopped/passing car) */}
+      {!inPrison &&
+        !isDrivingMode &&
+        !activeCarjackingScene &&
+        !anyModalOpenRef.current &&
+        nearbyTrafficCar &&
+        nearbyTrafficCarScreenPos && (() => {
+          const robberyWeapon = getPlayerRobberyWeapon(save);
+          const isGun = robberyWeapon?.kind === 'firearm';
+          const isCarStopped = nearbyTrafficCar.speed <= 26;
+          const isAbandoned = Boolean(nearbyTrafficCar.abandonedForPlayer);
+          const carTitle = nearbyTrafficCar.brand
+            ? `${nearbyTrafficCar.brand} ${nearbyTrafficCar.modelName || ''}`.trim()
+            : 'Samochód na drodze';
+          const cardW = isCarStopped && robberyWeapon ? 276 : 230;
+          const cardH = isCarStopped && robberyWeapon ? 116 : 62;
+          const preferRight = nearbyTrafficCarScreenPos.x + 48 + cardW < nearbyTrafficCarScreenPos.cw - 12;
+          const rawLeft = preferRight
+            ? nearbyTrafficCarScreenPos.x + 44
+            : nearbyTrafficCarScreenPos.x - cardW - 44;
+          const clampedLeft = Math.max(10, Math.min(nearbyTrafficCarScreenPos.cw - cardW - 10, rawLeft));
+          const clampedTop = Math.max(
+            62,
+            Math.min(nearbyTrafficCarScreenPos.ch - cardH - 86, nearbyTrafficCarScreenPos.y - cardH / 2)
+          );
+
+          return (
+            <div
+              className="pointer-events-auto absolute z-30 transition-[left,top] duration-75"
+              style={{ left: clampedLeft, top: clampedTop, width: cardW }}
+            >
+              {isAbandoned ? (
+                <div className="rounded-xl border border-emerald-400/70 bg-slate-950/92 backdrop-blur-md p-2 shadow-2xl space-y-1.5">
+                  <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                    <span className="font-bold text-emerald-300 truncate">🔑 {carTitle}</span>
+                    {nearbyTrafficCar.plateNumber && (
+                      <span className="rounded bg-white text-slate-950 px-1 font-mono text-[9px] font-black shrink-0">
+                        {nearbyTrafficCar.plateNumber}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleEnterHijackedCar(nearbyTrafficCar)}
+                    className="w-full min-h-[30px] rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 text-[11px] font-black cursor-pointer"
+                  >
+                    Wsiądź i jedź przejętym autem
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAbandonedCarSeatPickerId((prev) =>
+                        prev === nearbyTrafficCar.id ? null : nearbyTrafficCar.id
+                      )
+                    }
+                    className="w-full min-h-[26px] rounded-lg border border-sky-400/50 bg-slate-900 hover:bg-slate-800 text-sky-200 px-2 py-1 text-[10px] font-bold cursor-pointer"
+                  >
+                    💺 Wybierz siedzenie (pasażer / kierowca)
+                  </button>
+                  {abandonedCarSeatPickerId === nearbyTrafficCar.id && (() => {
+                    const m = getTrafficCarSeatMetrics(nearbyTrafficCar);
+                    return (
+                      <VehicleSeatPicker
+                        selectedSeat="front_right"
+                        onSelectSeat={(seat) => handleBoardTrafficCarAsPassenger(nearbyTrafficCar, seat)}
+                        seatsCount={m.seatsCount}
+                        doorsCount={m.doorsCount}
+                        carClass={nearbyTrafficCar.carClass}
+                        vehicleKind={nearbyTrafficCar.vehicleKind}
+                        allowDriverSeat={true}
+                        driverLabel="Kierowca"
+                        compact
+                        accentTone="emerald"
+                      />
+                    );
+                  })()}
+                </div>
+              ) : !isCarStopped ? (
+                <div className="rounded-xl border border-amber-400/60 bg-slate-950/90 backdrop-blur-md p-2 shadow-2xl space-y-1.5">
+                  <div className="flex items-center justify-between gap-1.5 text-[10px] text-slate-200">
+                    <span className="font-bold truncate">🚗 {carTitle}</span>
+                    <span className="text-amber-300 font-mono text-[9px] shrink-0">W ruchu</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleStopTrafficCar(nearbyTrafficCar)}
+                    className="w-full min-h-[28px] rounded-lg bg-amber-600 hover:bg-amber-500 text-white px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                  >
+                    ✋ Zatrzymaj pojazd
+                  </button>
+                </div>
+              ) : robberyWeapon ? (
+                <div className="rounded-xl border border-rose-500/65 bg-slate-950/92 backdrop-blur-md p-2 shadow-2xl space-y-1.5">
+                  <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                    <span className="font-bold text-white truncate">
+                      {robberyWeapon.icon} {carTitle}
+                    </span>
+                    {nearbyTrafficCar.plateNumber && (
+                      <span className="rounded bg-white text-slate-950 px-1 font-mono text-[9px] font-black shrink-0">
+                        {nearbyTrafficCar.plateNumber}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleStartCarjacking(nearbyTrafficCar, 'show_weapon')}
+                      className="min-h-[27px] rounded-lg border border-amber-500/55 bg-amber-950/85 hover:bg-amber-900 text-amber-100 px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate"
+                    >
+                      {isGun ? '🔫 Pokaż pistolet' : '🔪 Pokaż nóż'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleStartCarjacking(nearbyTrafficCar, 'press_weapon')}
+                      className="min-h-[27px] rounded-lg border border-rose-500/65 bg-rose-950/90 hover:bg-rose-900 text-rose-100 px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate"
+                    >
+                      {isGun ? '🎯 Wyceluj pistolet' : '🩸 Przyłóż nóż'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleStartCarjacking(nearbyTrafficCar, 'threaten_verbally')}
+                      className="min-h-[27px] rounded-lg border border-orange-500/55 bg-orange-950/85 hover:bg-orange-900 text-orange-100 px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate"
+                    >
+                      🗣️ Zacznij grozić
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleReleaseTrafficCar(nearbyTrafficCar)}
+                      className="min-h-[27px] rounded-lg border border-slate-700 bg-slate-900/90 hover:bg-slate-800 text-slate-300 px-1.5 py-1 text-[10px] font-semibold cursor-pointer truncate"
+                    >
+                      ✋ Odpuść
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-slate-700/80 bg-slate-950/92 backdrop-blur-md p-2 shadow-xl text-[10px] text-slate-300 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-bold text-white">🚗 {carTitle}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleReleaseTrafficCar(nearbyTrafficCar)}
+                      className="rounded bg-slate-800 hover:bg-slate-700 px-1.5 py-0.5 text-[9px] text-slate-200 font-semibold shrink-0 cursor-pointer"
+                    >
+                      Odpuść
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAbandonedCarSeatPickerId((prev) =>
+                        prev === nearbyTrafficCar.id ? null : nearbyTrafficCar.id
+                      )
+                    }
+                    className="w-full min-h-[26px] rounded-lg border border-sky-400/50 bg-sky-950/80 hover:bg-sky-900 text-sky-100 px-2 py-1 text-[10px] font-bold cursor-pointer"
+                  >
+                    💺 Usiądź jako pasażer (Wybierz fotel)
+                  </button>
+                  {abandonedCarSeatPickerId === nearbyTrafficCar.id && (() => {
+                    const m = getTrafficCarSeatMetrics(nearbyTrafficCar);
+                    return (
+                      <VehicleSeatPicker
+                        selectedSeat="front_right"
+                        onSelectSeat={(seat) => handleBoardTrafficCarAsPassenger(nearbyTrafficCar, seat)}
+                        seatsCount={m.seatsCount}
+                        doorsCount={m.doorsCount}
+                        carClass={nearbyTrafficCar.carClass}
+                        vehicleKind={nearbyTrafficCar.vehicleKind}
+                        allowDriverSeat={false}
+                        driverLabel="Kierowca"
+                        compact
+                        accentTone="sky"
+                      />
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+      {/* Active Staged Carjacking / Driver Robbery Panel (positioned right beside the stopped vehicle) */}
+      {!inPrison && activeCarjackingScene && (() => {
+        const panelW = 372;
+        const panelH = 385;
+        const hasAnchor =
+          nearbyTrafficCarScreenPos && nearbyTrafficCarScreenPos.cw >= 640;
+        let stylePos: React.CSSProperties | undefined;
+        if (hasAnchor && nearbyTrafficCarScreenPos) {
+          const preferRight =
+            nearbyTrafficCarScreenPos.x + 54 + panelW < nearbyTrafficCarScreenPos.cw - 12;
+          const rawLeft = preferRight
+            ? nearbyTrafficCarScreenPos.x + 50
+            : nearbyTrafficCarScreenPos.x - panelW - 50;
+          const left = Math.max(12, Math.min(nearbyTrafficCarScreenPos.cw - panelW - 12, rawLeft));
+          const top = Math.max(
+            58,
+            Math.min(nearbyTrafficCarScreenPos.ch - panelH - 18, nearbyTrafficCarScreenPos.y - panelH / 2)
+          );
+          stylePos = { left, top, width: panelW };
+        }
+
+        return (
+          <div
+            className={
+              stylePos
+                ? 'pointer-events-none absolute z-40'
+                : 'pointer-events-none absolute inset-x-2 bottom-3 z-40 flex justify-center'
+            }
+            style={stylePos}
+          >
+            <CarjackingPanel
+              scene={activeCarjackingScene}
+              hasBalaclava={Boolean(save.equippedGear?.balaclavaId)}
+              onAction={handleCarjackingAction}
+              onEnterHijackedCar={() => handleEnterHijackedCar()}
+              onClose={handleCloseCarjackingScene}
+            />
+          </div>
+        );
+      })()}
+
+      {!inPrison && !isDrivingMode && (
+        <SceneryQuickInventory
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onOpenFullInventory={() => setOpenInventoryModal(true)}
+          onToast={showToast}
+          inVehicle={false}
+        />
+      )}
+
+      {openInventoryModal && (
+        <InventoryModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenInventoryModal(false)}
+          onToast={showToast}
+          hidingPlace={resolveLiveHidingPlace()}
+        />
+      )}
+
+      {openCarSleepModal && activeOwnedCar && (
+        <NightCarSleepModal
+          save={save}
+          car={activeOwnedCar}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenCarSleepModal(false)}
+          onToast={showToast}
+          onAfterOutcome={() => setOpenCarSleepModal(false)}
+        />
+      )}
+
+      {openDealershipModal && (
+        <LiveDealershipModal
+          dealership={openDealershipModal}
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenDealershipModal(null)}
+          onCarPurchased={(msg) => showToast('ok', msg)}
+        />
+      )}
+
+      {openRealEstateModal && (
+        <RealEstatePanel
+          save={save}
+          onUpdateSave={onUpdateSave}
+          initialSection={openRealEstateInitialSection}
+          highlightPropertyIds={selectedResBuildingForModal?.propertyIds}
+          buildingBannerTitle={
+            selectedResBuildingForModal
+              ? `${selectedResBuildingForModal.shortName} (${selectedResBuildingForModal.district})`
+              : undefined
+          }
+          onHotelBooked={(info) => {
+            setOpenRealEstateModal(false);
+            setSelectedResBuildingForModal(null);
+            setActiveVenueOverlay({
+              kind: 'hotel',
+              title: info.hotelName,
+              subtitle: info.subtitle,
+              costPaid: info.costPaid,
+              characterName: save.playerName || 'Gracz',
+            });
+          }}
+          onNavigateToLive={() => {
+            setOpenRealEstateModal(false);
+            setSelectedResBuildingForModal(null);
+          }}
+          onClose={() => {
+            setOpenRealEstateModal(false);
+            setSelectedResBuildingForModal(null);
+          }}
+        />
+      )}
+
+      {openHideoutModal && (
+        <HideoutView
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenHideoutModal(false)}
+        />
+      )}
+
+      {openDziuplaDriveInModal && (
+        <DziuplaDriveInModal
+          save={save}
+          drivenCar={isDrivingMode ? activeOwnedCar : null}
+          onStoreDrivenCar={handleStoreDrivenCarInDziupla}
+          onSellDrivenCar={handleSellDrivenCarInDziupla}
+          onSellStoredCar={handleSellStoredCarInDziupla}
+          onDriveOutStoredCar={handleDriveOutStoredCarFromDziupla}
+          onClose={() => setOpenDziuplaDriveInModal(false)}
+        />
+      )}
+
+      {/* Post-Escape Chop Shop Choice Modal (Store in Owned Hideout vs Sell to Fence) */}
+      {pendingChopShopSession && (() => {
+        const car = pendingChopShopSession.stolenEscapeCar;
+        const hState = getHideoutState(save);
+        const hCap = getHideoutTotalCapacity(save);
+        const payout =
+          pendingChopShopSession.chopShopPayout ||
+          Math.max(400, Math.round((pendingChopShopSession.chopShopMarketValue || car?.currentValue || 16000) * 0.75));
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/75 dark:bg-slate-950/88 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-2xl border border-amber-500/50 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-5 shadow-2xl space-y-4">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                  Ucieczka zakończona sukcesem · Poza miastem
+                </span>
+                <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white mt-1">
+                  Co robisz ze skradzionym autem?
+                </h3>
+                {car && (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {car.config.brand} {car.config.modelName} ({car.year}) · Wartość rynkowa: {formatPLN(car.currentValue)}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = completeChopShopEscapeDrive(save, pendingChopShopSession, 'store_in_hideout');
+                    onUpdateSave(res.nextState);
+                    setPendingChopShopSession(null);
+                    playLiveSfx('door');
+                    showToast('ok', res.message);
+                  }}
+                  className="w-full rounded-xl bg-amber-600 hover:bg-amber-500 text-white px-4 py-3 text-left cursor-pointer transition-colors"
+                >
+                  <span className="block text-xs font-bold">
+                    🏚️ Schowaj w swojej Dziupli poza miastem ({hState.storedCars.length}/{hCap.carSlots} aut)
+                  </span>
+                  <span className="block text-[11px] opacity-90 mt-0.5">
+                    Ukryj pojazd w własnym garażu poza miastem — możesz go później sprzedać lub wyprowadzić.
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = completeChopShopEscapeDrive(save, pendingChopShopSession, 'sell_fence');
+                    onUpdateSave(res.nextState);
+                    setPendingChopShopSession(null);
+                    playLiveSfx('cash');
+                    showToast('ok', res.message);
+                  }}
+                  className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-3 text-left cursor-pointer transition-colors"
+                >
+                  <span className="block text-xs font-bold">
+                    💵 Sprzedaj od razu paserowi (+{formatPLN(payout)})
+                  </span>
+                  <span className="block text-[11px] opacity-90 mt-0.5">
+                    Natychmiastowa wypłata 75% wartości w czystej gotówce do portfela.
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Interactive Żabka Store Job Modal (All 7 Żabka locations) */}
+      {openZabkaJobModal && (
+        <ZabkaJobModal
+          storeId={openZabkaJobModal.storeId}
+          storeName={openZabkaJobModal.storeName}
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenZabkaJobModal(null)}
+          onToast={showToast}
+        />
+      )}
+
+      {/* Interactive InPost Parcel Courier Depot Modal */}
+      {openInPostModal && (
+        <InPostCourierModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenInPostModal(false)}
+          onToast={showToast}
+          onNavigateToParcel={(parcel, parcelIdx, startAutopilot) => {
+            const norm = normalizeInPostParcelCoords(parcel);
+            const label = `📦 InPost #${parcelIdx + 1} · ${norm.locationLabel}`;
+            if (startAutopilot) {
+              handleStartAutopilotToPoint({
+                id: 'custom',
+                label,
+                x: norm.x,
+                y: norm.y,
+                angle: 0,
+              });
+              return;
+            }
+            const snapped = snapPointToNearestRoad(norm.x, norm.y);
+            setSelectedTarget({
+              id: 'custom',
+              label,
+              walkPoint: snapped.walkPoint,
+              curbPoint: snapped.curbPoint,
+              carParkSpot: snapped.carParkSpot,
+            });
+            if (activeDriveRef.current) {
+              const drv = activeDriveRef.current;
+              const path = buildRoadDrivePath({ x: drv.x, y: drv.y }, snapped.carParkSpot);
+              drv.waypoints = path;
+              drv.parkFinalPos = { ...snapped.carParkSpot };
+              drv.walkExitPos = { ...snapped.walkPoint };
+              walkGpsWaypointsRef.current = [];
+              drv.autopilotTarget = {
+                x: snapped.walkPoint.x,
+                y: snapped.walkPoint.y,
+                label,
+                parkSpot: { ...snapped.carParkSpot },
+                walkExit: { ...snapped.walkPoint },
+              };
+              drv.destLabel = label;
+            } else {
+              walkGpsWaypointsRef.current = buildRoadDrivePath(
+                { x: charRef.current.x, y: charRef.current.y },
+                snapped.walkPoint
+              );
+            }
+            activeDestMarkerRef.current = {
+              x: snapped.walkPoint.x,
+              y: snapped.walkPoint.y,
+              label,
+            };
+            setOpenInPostModal(false);
+            showToast('ok', `🧭 Wyznaczono trasę GPS pod adres: ${norm.locationLabel}.`);
+          }}
+          onStartAutopilotExtra={() => handleToggleAutopilotExtraInPost(true)}
+          isAutopilotExtraActive={autopilotExtraInPost}
+        />
+      )}
+
+      {/* MORD Live Practical Maneuvering Yard (Łuk & Plac WORD) HUD + Touch Steering/Pedals */}
+      {mordLukHud && (
+        <>
+          {/* Top-Center Exam Telemetry Banner (mirrors section removed to uncover yard scenery) */}
+          <div className="pointer-events-auto fixed top-14 left-1/2 -translate-x-1/2 z-[65] w-[94vw] max-w-2xl space-y-2">
+            <div className="rounded-2xl bg-[#0d3b8e]/95 text-white border-2 border-[#facc15] shadow-2xl px-3.5 py-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-black text-[#facc15] tracking-wide uppercase">
+                  EGZAMIN PRAKTYCZNY WORD · KAT. {mordLukHud.category} · WYŁĄCZNIE PLAC MANEWROWY
+                </span>
+                <div className="flex items-center gap-2 font-mono font-bold shrink-0">
+                  <span
+                    className={`px-2 py-0.5 rounded-md ${
+                      mordLukHud.attempt === 2
+                        ? 'bg-amber-400 text-slate-950 font-black'
+                        : 'bg-blue-900/80 text-blue-100'
+                    }`}
+                  >
+                    Próba {mordLukHud.attempt}/2
+                  </span>
+                  <span>·</span>
+                  <span>{mordLukHud.speedKmh} km/h</span>
+                </div>
+              </div>
+              <p className="text-xs font-semibold text-blue-50 leading-snug">
+                <strong className="text-[#facc15]">{mordLukHud.examinerName}:</strong>{' '}
+                „{mordLukHud.examinerLine}”
+              </p>
+
+              <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-blue-200">
+                <span>
+                  Sterowanie: strzałki / WASD lub pedały poniżej · Zadanie:{' '}
+                  <strong className="text-white">
+                    {mordLukHud.stage === 'drive_forward'
+                      ? 'Jazda po łuku przodem do Koperty B'
+                      : mordLukHud.stage === 'reverse_curve'
+                      ? 'Cofanie po łuku do Koperty A'
+                      : mordLukHud.stage === 'yard_extra_task' && mordLukHud.extraYardTask
+                      ? MORD_YARD_TASK_DEFINITIONS[mordLukHud.extraYardTask].shortLabel
+                      : 'Zadanie na łuku wykonane prawidłowo'}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    finishMordLukPracticalDrive(
+                      false,
+                      'Kandydat przerwał egzamin praktyczny na placu manewrowym.'
+                    )
+                  }
+                  className="rounded-lg bg-rose-600/90 hover:bg-rose-500 px-2.5 py-1 text-[10px] font-bold text-white cursor-pointer shrink-0"
+                >
+                  Przerwij egzamin
+                </button>
+              </div>
+            </div>
+
+            {mordLukHud.stageBanner && (
+              <div
+                className={`rounded-xl px-4 py-3 text-center text-xs sm:text-sm font-black shadow-xl border-2 space-y-2 ${
+                  mordLukHud.stage === 'stage_passed' || mordLukHud.stage === 'luk_passed_ready'
+                    ? 'bg-emerald-600 text-white border-emerald-200'
+                    : 'bg-amber-500 text-slate-950 border-white'
+                }`}
+              >
+                <p>„{mordLukHud.stageBanner}”</p>
+                {mordLukHud.stage === 'luk_passed_ready' && (
+                  <div className="pt-1 flex justify-center">
+                    {mordLukHud.category === 'B' || !mordLukHud.extraYardTask ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          finishMordLukPracticalDrive(
+                            true,
+                            'Zadanie wykonane prawidłowo. Zapraszam do dalszej części egzaminu — pozytywnie zaliczono jazdę po łuku (przodem i tyłem) na placu manewrowym WORD.'
+                          )
+                        }
+                        className="rounded-xl bg-white text-emerald-900 hover:bg-emerald-50 px-4 py-2 text-xs font-black shadow-md cursor-pointer"
+                      >
+                        Zakończ egzamin na placu i odbierz pozytywny protokół →
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sess = mordLukSessionRef.current;
+                          if (!sess || !sess.extraYardTask) return;
+                          const def = MORD_YARD_TASK_DEFINITIONS[sess.extraYardTask];
+                          sess.stage = 'yard_extra_task';
+                          sess.examinerLine = `Wylosowane zadanie nr 2 na placu manewrowym (kat. ${sess.booking.category}): ${def.title}. Podjedź pojazdem na wyznaczone stanowisko (${def.targetZoneLabel}) i zatrzymaj się w jego obrysie.`;
+                          sess.stageBanner = `ZADANIE 2 NA PLACU: ${def.shortLabel.toUpperCase()}`;
+                          sess.stageBannerUntilMs = performance.now() + 5000;
+                          setMordLukHud((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  stage: 'yard_extra_task',
+                                  examinerLine: sess.examinerLine,
+                                  stageBanner: sess.stageBanner,
+                                }
+                              : prev
+                          );
+                        }}
+                        className="rounded-xl bg-white text-emerald-900 hover:bg-emerald-50 px-4 py-2 text-xs font-black shadow-md cursor-pointer"
+                      >
+                        Przejdź do kolejnego wylosowanego zadania na placu manewrowym →
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Real-Physics Steering & Pedal Controls for MORD "L" Exam Car */}
+          <div className="pointer-events-auto fixed bottom-4 inset-x-4 z-[65] flex items-end justify-between gap-4">
+            {/* Left: Steering Left / Right */}
+            <div className="flex items-center gap-2 touch-none">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  setPadDir('left', true);
+                }}
+                onPointerUp={() => setPadDir('left', false)}
+                onPointerLeave={() => setPadDir('left', false)}
+                onPointerCancel={() => setPadDir('left', false)}
+                className="h-14 w-16 rounded-2xl bg-slate-900/90 border-2 border-white/30 text-white font-black text-lg flex items-center justify-center active:bg-blue-600 cursor-pointer touch-none shadow-xl"
+                aria-label="Skręć w lewo"
+              >
+                ◀
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  setPadDir('right', true);
+                }}
+                onPointerUp={() => setPadDir('right', false)}
+                onPointerLeave={() => setPadDir('right', false)}
+                onPointerCancel={() => setPadDir('right', false)}
+                className="h-14 w-16 rounded-2xl bg-slate-900/90 border-2 border-white/30 text-white font-black text-lg flex items-center justify-center active:bg-blue-600 cursor-pointer touch-none shadow-xl"
+                aria-label="Skręć w prawo"
+              >
+                ▶
+              </button>
+            </div>
+
+            {/* Right: Reverse/Brake & Gas/Forward */}
+            <div className="flex items-center gap-2 touch-none">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  setPadDir('down', true);
+                }}
+                onPointerUp={() => setPadDir('down', false)}
+                onPointerLeave={() => setPadDir('down', false)}
+                onPointerCancel={() => setPadDir('down', false)}
+                className="h-14 px-4 rounded-2xl bg-rose-700/90 border-2 border-rose-300/60 text-white font-black text-xs flex flex-col items-center justify-center active:bg-rose-600 cursor-pointer touch-none shadow-xl"
+              >
+                <span>HAMULEC</span>
+                <span className="text-[10px] font-mono opacity-85">WSTECZNY (↓)</span>
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  setPadDir('up', true);
+                }}
+                onPointerUp={() => setPadDir('up', false)}
+                onPointerLeave={() => setPadDir('up', false)}
+                onPointerCancel={() => setPadDir('up', false)}
+                className="h-14 px-5 rounded-2xl bg-emerald-700/90 border-2 border-emerald-300/60 text-white font-black text-xs flex flex-col items-center justify-center active:bg-emerald-600 cursor-pointer touch-none shadow-xl"
+              >
+                <span>GAZ</span>
+                <span className="text-[10px] font-mono opacity-85">PRZÓD (↑)</span>
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* MORD 4-Room Facility Modal */}
+      {openMordFacilityRoom && (
+        <MordFacilityModal
+          save={save}
+          initialRoom={openMordFacilityRoom}
+          onClose={() => setOpenMordFacilityRoom(null)}
+          onUpdateSave={onUpdateSave}
+          onStartPracticalExam={(bk) => {
+            setOpenMordFacilityRoom(null);
+            setActiveMordPracticalBooking(bk);
+          }}
+          onOpenMordPhoneApp={onOpenMordApp}
+        />
+      )}
+
+      {/* MORD Practical Exam Step 1: Examiner Greeting + Vehicle Inspection */}
+      {activeMordPracticalBooking && (
+        <MordPracticalVehicleCheckModal
+          save={save}
+          booking={activeMordPracticalBooking}
+          onProceedToManeuveringYard={(examiner) =>
+            startMordLukPracticalDrive(activeMordPracticalBooking, examiner)
+          }
+          onFailVehicleCheck={(examiner, reason) => {
+            const bk = activeMordPracticalBooking;
+            setActiveMordPracticalBooking(null);
+            const res = finalizeMordPracticalExam(save, {
+              bookingId: bk.id,
+              passed: false,
+              examinerName: examiner.fullName,
+              reasonNote: reason,
+            });
+            onUpdateSave(res.nextState);
+            playLiveSfx('alarm');
+            setMordPracticalResultModal({
+              passed: false,
+              examiner,
+              reasonNote: reason,
+              date: save.currentDate,
+              timeMinutes: save.currentTimeMinutes,
+              category: bk.category,
+            });
+          }}
+          onCancel={() => setActiveMordPracticalBooking(null)}
+        />
+      )}
+
+      {/* MORD Official Practical Exam Final Result Modal */}
+      {mordPracticalResultModal && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/85 backdrop-blur-xs p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white text-slate-900 shadow-2xl border-2 border-[#0d3b8e] overflow-hidden">
+            <div
+              className={`px-5 py-4 text-white border-b-4 border-[#facc15] ${
+                mordPracticalResultModal.passed ? 'bg-emerald-700' : 'bg-rose-700'
+              }`}
+            >
+              <p className="text-[10px] font-bold uppercase tracking-widest opacity-90">
+                Protokół Egzaminu Państwowego MORD · Kategoria {mordPracticalResultModal.category}
+              </p>
+              <h3 className="text-lg font-black mt-1 leading-tight">
+                {mordPracticalResultModal.passed
+                  ? 'GRATULACJE! EGZAMIN PAŃSTWOWY ZDANY POZYTYWNIE'
+                  : 'EGZAMIN PRAKTYCZNY ZAKOŃCZONY WYNIKIEM NEGATYWNYM'}
+              </h3>
+            </div>
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                <div>
+                  <span className="text-[10px] text-slate-500 block">Data i godzina</span>
+                  <span className="font-mono font-bold text-slate-900">
+                    {mordPracticalResultModal.date} · {formatGameTime(mordPracticalResultModal.timeMinutes)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">Egzaminator</span>
+                  <span className="font-bold text-slate-900">
+                    {mordPracticalResultModal.examiner.fullName}
+                  </span>
+                </div>
+                <div className="col-span-2">
+                  <span className="text-[10px] text-slate-500 block">Komentarz egzaminatora</span>
+                  <span className="text-slate-800 italic">
+                    „{mordPracticalResultModal.passed
+                      ? mordPracticalResultModal.examiner.passLine
+                      : mordPracticalResultModal.examiner.failLine}”
+                  </span>
+                </div>
+              </div>
+
+              {mordPracticalResultModal.passed ? (
+                <div className="rounded-xl bg-blue-50 border border-blue-200 p-3.5 text-xs text-slate-800 space-y-1">
+                  <p className="font-black text-[#0d3b8e]">
+                    Wydanie Prawa Jazdy kategorii {mordPracticalResultModal.category} — 30 minut
+                  </p>
+                  <p className="leading-relaxed">
+                    Uruchomiono <strong>30-minutowy licznik czasu w grze</strong>. Po jego upływie dokument prawa jazdy kategorii B wygeneruje się automatycznie ze statusem <strong>„DOKUMENT GOTOWY DO ODBIORU”</strong>, otrzymasz powiadomienie w aplikacji MORD, a uprawnienia pojawią się w <strong>mObywatelu</strong> oraz w Biurze MORD!
+                  </p>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-rose-900">
+                  <strong>Powód:</strong> {mordPracticalResultModal.reasonNote} Możesz zapisać się na kolejny termin egzaminu praktycznego w aplikacji <strong>MORD</strong> (5–50 dni).
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setMordPracticalResultModal(null)}
+                className="w-full min-h-[44px] rounded-xl bg-[#0d3b8e] hover:bg-[#092b69] text-white text-xs font-black cursor-pointer"
+              >
+                Zamknij protokół egzaminacyjny
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full Żabka Cart & Checkout Modal (Zakupy -> Ekwipunek) */}
+      {openZabkaModal && (() => {
+        const cartEntries = Object.entries(zabkaCart)
+          .filter(([, q]) => q > 0)
+          .map(([itemId, quantity]) => ({ itemId, quantity }));
+        const cartItemsCount = cartEntries.reduce((s, e) => s + e.quantity, 0);
+        const cartTotal = cartEntries.reduce((s, e) => {
+          const spec = ZABKA_ITEMS.find((i) => i.id === e.itemId);
+          return s + (spec ? spec.price * e.quantity : 0);
+        }, 0);
+        const projectedCap = backpackCount + cartItemsCount;
+        const filteredZabka =
+          zabkaCategory === 'all'
+            ? ZABKA_ITEMS
+            : ZABKA_ITEMS.filter((i) => i.category === zabkaCategory);
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-2xl border border-emerald-500/40 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-4 shadow-2xl space-y-3">
+              {/* Header */}
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5 shrink-0">
+                <div>
+                  <h3 className="font-display font-bold text-base text-emerald-700 dark:text-emerald-400">
+                    🛒 Sklep Żabka 24h — Koszyk i Kasa
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Bank: <strong className="text-slate-900 dark:text-slate-200">{formatPLN(bankBal)}</strong> · Portfel:{' '}
+                    <strong className="text-slate-900 dark:text-slate-200">{formatPLN(cashBal)}</strong> · Plecak:{' '}
+                    <strong className={projectedCap > MAX_BACKPACK_CAPACITY ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-300'}>
+                      {backpackCount}
+                      {cartItemsCount > 0 ? `+${cartItemsCount}` : ''}/{MAX_BACKPACK_CAPACITY} szt.
+                    </strong>
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleStartShopRobbery({
+                        id: activeInteriorBuilding?.id ?? 'zabka',
+                        name: activeInteriorBuilding?.name ?? 'Żabka 24h',
+                        serviceKey: 'zabka',
+                      })
+                    }
+                    className="rounded-lg border border-rose-500/70 bg-rose-700 hover:bg-rose-600 px-2.5 py-1.5 text-[11px] font-black text-white shadow cursor-pointer"
+                  >
+                    🔫 Napadnij na kasę
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpenZabkaModal(false)}
+                    className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Category Filter Tabs */}
+              <div className="flex flex-wrap gap-1.5 shrink-0">
+                {INVENTORY_CATEGORIES.filter((cat) => cat.id !== 'medicine').map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setZabkaCategory(cat.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1 ${
+                      zabkaCategory === cat.id
+                        ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <span>{cat.icon}</span>
+                    <span>{cat.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Product List with + / - Cart Steppers */}
+              <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                {filteredZabka.map((item) => {
+                  const adultLocked = item.requiresAdult && ageYears < 18;
+                  const qtyInCart = zabkaCart[item.id] || 0;
+                  const canAddMore = !adultLocked && projectedCap < MAX_BACKPACK_CAPACITY;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`rounded-xl border p-3 flex items-center justify-between gap-2.5 ${
+                        adultLocked
+                          ? 'border-slate-200/70 dark:border-slate-800/60 bg-slate-100/70 dark:bg-slate-900/40 opacity-60'
+                          : qtyInCart > 0
+                            ? 'border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/25'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-base leading-none">{item.icon}</span>
+                          <p className="text-xs font-bold text-slate-900 dark:text-white">{item.name}</p>
+                          <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                            {formatPLN(item.price)}
+                          </span>
+                          {item.requiresAdult && (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                                adultLocked
+                                  ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/40'
+                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/40'
+                              }`}
+                            >
+                              18+
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300/90 mt-0.5">
+                          {item.effectSummary}
+                        </p>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">{item.description}</p>
+                      </div>
+
+                      {adultLocked ? (
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-50 dark:bg-rose-950/60 px-2.5 py-1.5 text-[10px] font-bold text-rose-700 dark:text-rose-300 shrink-0">
+                          <Lock className="w-3 h-3" />
+                          Od 18 lat
+                        </span>
+                      ) : (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={qtyInCart <= 0}
+                            onClick={() =>
+                              setZabkaCart((prev) => ({
+                                ...prev,
+                                [item.id]: Math.max(0, (prev[item.id] || 0) - 1),
+                              }))
+                            }
+                            aria-label={`Usuń ${item.name} z koszyka`}
+                            className="w-8 h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center font-bold text-slate-900 dark:text-white cursor-pointer"
+                          >
+                            −
+                          </button>
+                          <span className="min-w-[24px] text-center font-mono text-xs font-bold text-slate-900 dark:text-white tabular-nums">
+                            {qtyInCart}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!canAddMore}
+                            onClick={() =>
+                              setZabkaCart((prev) => ({
+                                ...prev,
+                                [item.id]: (prev[item.id] || 0) + 1,
+                              }))
+                            }
+                            aria-label={`Dodaj ${item.name} do koszyka`}
+                            className="w-8 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-500 disabled:cursor-not-allowed flex items-center justify-center font-bold text-white cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Checkout Footer */}
+              <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2.5 shrink-0">
+                <div className="flex items-center justify-between text-xs gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <span className="text-slate-500 dark:text-slate-400">Płatność:</span>
+                    <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setShopPayMethod('bank')}
+                        className={`px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                          shopPayMethod === 'bank' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        Karta / BLIK
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShopPayMethod('cash')}
+                        className={`px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                          shopPayMethod === 'cash' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        Gotówka
+                      </button>
+                    </div>
+                  </div>
+
+                  {cartItemsCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setZabkaCart({})}
+                      className="text-[11px] text-slate-500 dark:text-slate-400 hover:text-rose-500 underline cursor-pointer"
+                    >
+                      Wyczyść koszyk
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={cartItemsCount === 0}
+                  onClick={() => {
+                    const res = checkoutZabkaCart(save, cartEntries, shopPayMethod);
+                    if (res.error) {
+                      playLiveSfx('lock_miss');
+                      showToast('err', res.error);
+                    } else {
+                      onUpdateSave(res.nextState);
+                      playLiveSfx('cash');
+                      setZabkaCart({});
+                      showToast('ok', res.message || 'Zakupy trafiły do Ekwipunku!');
+                    }
+                  }}
+                  className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-500 disabled:cursor-not-allowed px-4 py-2.5 text-xs font-bold text-white cursor-pointer"
+                >
+                  {cartItemsCount === 0
+                    ? 'Dodaj produkty do koszyka (+)'
+                    : `💳 Zatwierdź koszyk przy kasie (${cartItemsCount} szt. · ${formatPLN(cartTotal)})`}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 🕶️ DILER / CYGAN Z TYŁU ŻABKI MODAL (TYLKO GOTÓWKA FIZYCZNA) */}
+      {openCyganModal && (() => {
+        const selectedSpec = STREET_SUBSTANCES[cyganSelectedId];
+        const totalCost = calculateDealerPrice(cyganSelectedId, cyganGrams);
+        const canAfford = cashBal >= totalCost;
+        const hasBalaclava = Boolean(save.equippedGear?.balaclavaId);
+        const carriedCannabis = subState.backpack.cannabisGrams;
+        const carriedPowder = subState.backpack.whitePowderGrams;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/70 dark:bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl border border-purple-500/50 bg-slate-950 text-slate-100 p-4 shadow-2xl space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 shrink-0">
+                <div>
+                  <h3 className="font-display font-bold text-base text-purple-300 flex items-center gap-2">
+                    <span>🕶️</span>
+                    <span>Cygan — Zaułek za Żabką</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Portfel (gotówka): <strong className="text-emerald-400 font-mono">{formatPLN(cashBal)}</strong> · Towar przy sobie:{' '}
+                    <strong className="text-purple-300 font-mono">{formatGramsPL(getTotalCarriedDrugGrams(subState.backpack))}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpenCyganModal(false)}
+                  className="w-8 h-8 rounded-lg hover:bg-slate-800 flex items-center justify-center cursor-pointer text-slate-300"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Risk & Surveillance Meter + Cash-only Policy */}
+              <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3 space-y-2 shrink-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-amber-300">
+                    💵 Płatność WYŁĄCZNIE gotówką z portfela
+                  </span>
+                  <span className="rounded-lg border border-emerald-500/50 bg-emerald-950/70 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                    🛡️ Zakup i posiadanie bez kontroli
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-300 leading-snug">
+                  Zero terminali, zero BLIK-a, zero logów w mBanku. {cyganAvailability.witnessNote}
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] pt-0.5">
+                  <span className={hasBalaclava ? 'text-emerald-400 font-bold' : 'text-slate-300 font-medium'}>
+                    {hasBalaclava
+                      ? '🥷 Kominiarka założona — pełna dyskrecja w zaułku'
+                      : '🕶️ Cichy zaułek — dyskretny odbiór bez patroli na mieście'}
+                  </span>
+                  <span className="text-slate-400">{cyganAvailability.statusLabel}</span>
+                </div>
+              </div>
+
+              {/* Body */}
+              <div className="overflow-y-auto pr-1 space-y-3">
+                {!cyganAvailability.isPresent ? (
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-950/40 p-3 text-xs text-amber-100 space-y-1">
+                    <p className="font-bold">🕶️ Cygana nie ma teraz w zaułku.</p>
+                    <p className="text-[11px] text-amber-200/85">
+                      Najczęściej pojawia się po zmroku między <strong>18:00 a 04:00</strong>. W dzień wpada tu tylko sporadycznie.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {/* Product Selector */}
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['cannabis', 'white_powder'] as StreetSubstanceId[]).map((pid) => {
+                        const item = STREET_SUBSTANCES[pid];
+                        const active = cyganSelectedId === pid;
+                        return (
+                          <button
+                            key={pid}
+                            type="button"
+                            onClick={() => {
+                              setCyganSelectedId(pid);
+                              setCyganGrams(1);
+                            }}
+                            className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer space-y-1 ${
+                              active
+                                ? 'border-purple-400 bg-purple-950/60'
+                                : 'border-slate-800 bg-slate-900/75 hover:border-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-bold text-white">
+                                {item.icon} {item.shortName}
+                              </span>
+                              <span className="font-mono text-[11px] font-black text-emerald-400">
+                                {item.unitPricePln} zł/g
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-400 leading-snug">{item.tagline}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Quantity Presets + Stepper */}
+                    <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-white">
+                          {selectedSpec.icon} {selectedSpec.name}
+                        </span>
+                        <span className="font-mono text-sm font-black text-emerald-400 tabular-nums">
+                          {formatPLN(totalCost)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-snug">
+                        {selectedSpec.description}
+                      </p>
+
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {selectedSpec.presets.map((p) => {
+                          const active = cyganGrams === p.grams;
+                          return (
+                            <button
+                              key={p.grams}
+                              type="button"
+                              onClick={() => setCyganGrams(p.grams)}
+                              className={`rounded-lg border px-2 py-1.5 text-center cursor-pointer transition-colors ${
+                                active
+                                  ? 'border-purple-400 bg-purple-600 text-white'
+                                  : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-slate-500'
+                              }`}
+                            >
+                              <div className="font-mono text-xs font-black">{p.grams}g</div>
+                              <div className="font-mono text-[10px] opacity-85">{p.pricePln} zł</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 pt-1">
+                        <span className="text-[11px] text-slate-400">Własna ilość (1–25g):</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={cyganGrams <= 1}
+                            onClick={() => setCyganGrams((g) => Math.max(1, g - 1))}
+                            className="w-9 h-9 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 disabled:opacity-40 font-bold text-white cursor-pointer"
+                          >
+                            −
+                          </button>
+                          <span className="min-w-[42px] text-center font-mono text-sm font-black text-white tabular-nums">
+                            {cyganGrams}g
+                          </span>
+                          <button
+                            type="button"
+                            disabled={cyganGrams >= 25}
+                            onClick={() => setCyganGrams((g) => Math.min(25, g + 1))}
+                            className="w-9 h-9 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 disabled:opacity-40 font-bold text-white cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={!canAfford}
+                        onClick={() => {
+                          const res = buySubstanceFromCygan(save, cyganSelectedId, cyganGrams);
+                          if (res.error) {
+                            playLiveSfx('lock_miss');
+                            showToast('err', res.error);
+                            return;
+                          }
+                          onUpdateSave(res.nextState);
+                          playLiveSfx(res.caughtByPolice ? 'alarm' : 'cash');
+                          showToast(res.caughtByPolice ? 'err' : 'ok', res.message || 'Kupiono towar.');
+                        }}
+                        className="w-full min-h-[44px] rounded-xl bg-purple-600 hover:bg-purple-500 disabled:bg-slate-800 disabled:text-slate-500 text-xs font-extrabold text-white cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {canAfford
+                          ? `💵 Zapłać gotówką ${formatPLN(totalCost)} i odbierz ${cyganGrams}g`
+                          : `Za mało gotówki w portfelu (brakuje ${formatPLN(totalCost - cashBal)})`}
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {/* Quick Hidden Use in Dark Alley */}
+                {(carriedCannabis >= 0.2 || carriedPowder >= 0.2) && (() => {
+                  const alleyCannabisDose =
+                    carriedCannabis >= 0.2
+                      ? roundGrams(Math.min(carriedCannabis, Math.max(0.2, cyganUseCannabisGrams || 0.5)))
+                      : 0.5;
+                  const alleyPowderDose =
+                    carriedPowder >= 0.2
+                      ? roundGrams(Math.min(carriedPowder, Math.max(0.2, cyganUsePowderGrams || 0.5)))
+                      : 0.5;
+                  return (
+                    <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/35 p-3 space-y-2.5">
+                      <p className="text-[11px] font-bold text-emerald-300">
+                        🕶️ Jesteś w ukryciu w ciemnym zaułku za Żabką — wybierz dawkę i skorzystaj:
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {carriedCannabis >= 0.2 && (
+                          <div className="rounded-lg border border-emerald-500/30 bg-slate-950/60 p-2 space-y-1.5">
+                            <div className="flex items-center justify-between text-[10px]">
+                              <span className="font-semibold text-emerald-200">🌿 Susz (masz {formatGramsPL(carriedCannabis)})</span>
+                              <span className="font-mono font-bold text-emerald-400">{formatGramsPL(alleyCannabisDose)}</span>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {[0.5, 1, 2, 3].map((p) => (
+                                <button
+                                  key={p}
+                                  type="button"
+                                  disabled={carriedCannabis < p}
+                                  onClick={() => setCyganUseCannabisGrams(p)}
+                                  className={`px-1.5 py-0.5 rounded border text-[10px] font-bold cursor-pointer disabled:opacity-35 ${
+                                    Math.abs(alleyCannabisDose - p) < 0.05
+                                      ? 'border-emerald-400 bg-emerald-600 text-white'
+                                      : 'border-slate-700 bg-slate-900 text-slate-300'
+                                  }`}
+                                >
+                                  {formatGramsPL(p)}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => setCyganUseCannabisGrams(carriedCannabis)}
+                                className={`px-1.5 py-0.5 rounded border text-[10px] font-bold cursor-pointer ${
+                                  Math.abs(alleyCannabisDose - carriedCannabis) < 0.05
+                                    ? 'border-emerald-400 bg-emerald-600 text-white'
+                                    : 'border-slate-700 bg-slate-900 text-slate-300'
+                                }`}
+                              >
+                                Max
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = useStreetSubstance(
+                                  save,
+                                  'cannabis',
+                                  alleyCannabisDose,
+                                  'zabka_alley',
+                                  false
+                                );
+                                if (res.error) {
+                                  showToast('err', res.error);
+                                  return;
+                                }
+                                onUpdateSave(res.nextState);
+                                window.dispatchEvent(
+                                  new CustomEvent<InventoryUsedEventDetail>('mylifelab:item-used', {
+                                    detail: {
+                                      text:
+                                        alleyCannabisDose >= 3.0
+                                          ? `🌿 Potężny buch (${formatGramsPL(alleyCannabisDose)})...`
+                                          : alleyCannabisDose >= 1.5
+                                            ? `🌿 Mocne uderzenie (${formatGramsPL(alleyCannabisDose)})...`
+                                            : '🌿 Błogi spokój...',
+                                      isTobacco: true,
+                                      isVape: false,
+                                      isAlcohol: false,
+                                      isCannabis: true,
+                                      smokeDurationMs: Math.min(34000, Math.round(18000 + alleyCannabisDose * 4500)),
+                                      doseGrams: alleyCannabisDose,
+                                      itemId: 'cannabis',
+                                    },
+                                  })
+                                );
+                                playLiveSfx('cash');
+                                showToast('ok', res.message || 'Zapalono w zaułku.');
+                              }}
+                              className="w-full min-h-[36px] rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 text-[11px] font-bold text-white cursor-pointer"
+                            >
+                              🌿 Zapal w zaułku (−{formatGramsPL(alleyCannabisDose)})
+                            </button>
+                          </div>
+                        )}
+                        {carriedPowder >= 0.2 && (
+                          <div className="rounded-lg border border-sky-500/30 bg-slate-950/60 p-2 space-y-1.5">
+                            <div className="flex items-center justify-between text-[10px]">
+                              <span className="font-semibold text-sky-200">❄️ Proszek (masz {formatGramsPL(carriedPowder)})</span>
+                              <span className="font-mono font-bold text-sky-400">{formatGramsPL(alleyPowderDose)}</span>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {[0.2, 0.5, 1, 2].map((p) => (
+                                <button
+                                  key={p}
+                                  type="button"
+                                  disabled={carriedPowder < p}
+                                  onClick={() => setCyganUsePowderGrams(p)}
+                                  className={`px-1.5 py-0.5 rounded border text-[10px] font-bold cursor-pointer disabled:opacity-35 ${
+                                    Math.abs(alleyPowderDose - p) < 0.05
+                                      ? 'border-sky-400 bg-sky-600 text-white'
+                                      : 'border-slate-700 bg-slate-900 text-slate-300'
+                                  }`}
+                                >
+                                  {formatGramsPL(p)}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => setCyganUsePowderGrams(carriedPowder)}
+                                className={`px-1.5 py-0.5 rounded border text-[10px] font-bold cursor-pointer ${
+                                  Math.abs(alleyPowderDose - carriedPowder) < 0.05
+                                    ? 'border-sky-400 bg-sky-600 text-white'
+                                    : 'border-slate-700 bg-slate-900 text-slate-300'
+                                }`}
+                              >
+                                Max
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = useStreetSubstance(
+                                  save,
+                                  'white_powder',
+                                  alleyPowderDose,
+                                  'zabka_alley',
+                                  false
+                                );
+                                if (res.error) {
+                                  showToast('err', res.error);
+                                  return;
+                                }
+                                onUpdateSave(res.nextState);
+                                window.dispatchEvent(
+                                  new CustomEvent<InventoryUsedEventDetail>('mylifelab:item-used', {
+                                    detail: {
+                                      text: res.isOverdose
+                                        ? '⚡ ZA DUŻA DAWKA!'
+                                        : `❄️ Pobudzenie (${formatGramsPL(alleyPowderDose)})!`,
+                                      isTobacco: false,
+                                      isVape: false,
+                                      isAlcohol: false,
+                                      doseGrams: alleyPowderDose,
+                                      itemId: 'white_powder',
+                                    },
+                                  })
+                                );
+                                playLiveSfx('cash');
+                                showToast('ok', res.message || 'Zażyto w zaułku.');
+                              }}
+                              className="w-full min-h-[36px] rounded-lg bg-sky-600 hover:bg-sky-500 px-3 text-[11px] font-bold text-white cursor-pointer"
+                            >
+                              ❄️ Zażyj w zaułku (−{formatGramsPL(alleyPowderDose)})
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Gas Station Refuel & 24/7 Alcohol Shelf Modal */}
+      {openGasModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl border border-rose-500/40 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-4 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5 shrink-0">
+              <div>
+                <h3 className="font-display font-bold text-base text-rose-600 dark:text-rose-400">
+                  ⛽ Stacja Paliw ORLEN — Dystrybutor i Sklep 24/7
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Bank: {formatPLN(bankBal)} · Portfel: {formatPLN(cashBal)} · Plecak: {backpackCount}/{MAX_BACKPACK_CAPACITY}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleStartShopRobbery({
+                      id: 'gas_station_orlen',
+                      name: 'Stacja Paliw ORLEN 24/7',
+                      serviceKey: 'gas_station',
+                    })
+                  }
+                  className="rounded-lg border border-rose-500/70 bg-rose-700 hover:bg-rose-600 px-2.5 py-1.5 text-[11px] font-black text-white shadow cursor-pointer"
+                >
+                  🔫 Napadnij na kasę
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpenGasModal(false)}
+                  className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Section Tabs: Tankowanie vs Alkohole 24/7 */}
+            <div className="grid grid-cols-2 gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setGasModalTab('fuel')}
+                className={`rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer ${
+                  gasModalTab === 'fuel'
+                    ? 'border-rose-500 bg-rose-600 text-white'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                ⛽ Tankowanie pojazdu
+              </button>
+              <button
+                type="button"
+                onClick={() => setGasModalTab('alcohol')}
+                className={`rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer ${
+                  gasModalTab === 'alcohol'
+                    ? 'border-amber-500 bg-amber-600 text-white'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                🍺 Alkohole (24/7)
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between text-xs shrink-0">
+              <span className="text-slate-500 dark:text-slate-400">Płatność przy kasie stacji:</span>
+              <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShopPayMethod('bank')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                    shopPayMethod === 'bank' ? 'bg-rose-600 text-white' : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Karta / BLIK
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShopPayMethod('cash')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                    shopPayMethod === 'cash' ? 'bg-rose-600 text-white' : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Gotówka
+                </button>
+              </div>
+            </div>
+
+            {gasModalTab === 'fuel' ? (
+              !hasOwnedCars ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                  Nie posiadasz własnego samochodu do zatankowania. Przełącz na zakładkę „🍺 Alkohole (24/7)”, aby zrobić zakupy w sklepie stacji.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {/* Standard EFECTA 95 vs Premium VERVA 98 selector */}
+                  <div className="grid grid-cols-2 gap-2 shrink-0">
+                    {(['standard', 'premium'] as const).map((fq) => {
+                      const spec = FUEL_QUALITY_SPECS[fq];
+                      const active = selectedFuelQuality === fq;
+                      return (
+                        <button
+                          key={fq}
+                          type="button"
+                          onClick={() => setSelectedFuelQuality(fq)}
+                          className={`rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                            active
+                              ? fq === 'premium'
+                                ? 'border-amber-500 bg-amber-500/15 text-amber-900 dark:text-amber-200 ring-1 ring-amber-500/40'
+                                : 'border-rose-500 bg-rose-500/15 text-rose-900 dark:text-rose-200 ring-1 ring-rose-500/40'
+                              : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-bold">
+                              {fq === 'premium' ? '⚡ VERVA 98 Premium' : '⛽ EFECTA 95 Standard'}
+                            </span>
+                            <span className="text-[11px] font-mono font-bold">
+                              {spec.pricePerLiter.toFixed(2).replace('.', ',')} zł/L
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                            {spec.description}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-2 max-h-60 overflow-y-auto">
+                    {usableOwnedCars.map((c) => {
+                      const fuel = Math.round(c.fuelPct ?? 100);
+                      const isCarPremium = c.fuelQuality === 'premium';
+                      const missing = Math.max(0, 100 - fuel);
+                      const chosenSpec = FUEL_QUALITY_SPECS[selectedFuelQuality];
+                      const canUpgradeFullToPremium =
+                        missing < 1 && selectedFuelQuality === 'premium' && !isCarPremium;
+                      const estCost = canUpgradeFullToPremium
+                        ? Math.round(5 * chosenSpec.pricePerLiter)
+                        : missing < 1
+                          ? 0
+                          : Math.max(
+                              15,
+                              Math.round(Math.max(1, Math.round(missing * 0.55)) * chosenSpec.pricePerLiter)
+                            );
+                      const btnDisabled = fuel >= 100 && !canUpgradeFullToPremium;
+                      return (
+                        <div
+                          key={c.id}
+                          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 p-3 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                {c.config.brand} {c.config.modelName}
+                              </p>
+                              {isCarPremium ? (
+                                <span className="rounded bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-300">
+                                  ⚡ VERVA 98
+                                </span>
+                              ) : (
+                                <span className="rounded bg-slate-200 dark:bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-slate-600 dark:text-slate-400">
+                                  EFECTA 95
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                              Paliwo: {fuel}% · Czystość: {Math.round(c.cleanlinessPct ?? 100)}% {isCarPremium ? '· -28% spalania' : ''}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {(c.cleanlinessPct ?? 100) < 99 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = washUberCar(save, c.id, shopPayMethod);
+                                  if (!res.ok) {
+                                    showToast('err', res.message);
+                                  } else {
+                                    onUpdateSave(res.nextSave);
+                                    playLiveSfx('cash');
+                                    showToast('ok', res.message);
+                                  }
+                                }}
+                                className="rounded-lg px-2.5 py-1.5 text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white cursor-pointer shrink-0"
+                                title="Myjnia automatyczna + odkurzanie wnętrza (45 zł)"
+                              >
+                                🧼 Myjnia ({UBER_COSTS.carWashPln} zł)
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={btnDisabled}
+                              onClick={() => {
+                                const res = refuelOwnedCar(save, c.id, shopPayMethod, selectedFuelQuality);
+                                if (res.error) {
+                                  showToast('err', res.error);
+                                } else {
+                                  onUpdateSave(res.nextState);
+                                  playLiveSfx('cash');
+                                  showToast('ok', res.message || 'Zatankowano do pełna!');
+                                }
+                              }}
+                              className={`rounded-lg px-3 py-1.5 text-xs font-bold shrink-0 ${
+                                btnDisabled
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 cursor-default'
+                                  : selectedFuelQuality === 'premium'
+                                    ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                                    : 'bg-rose-600 hover:bg-rose-500 text-white cursor-pointer'
+                              }`}
+                            >
+                              {btnDisabled
+                                ? isCarPremium
+                                  ? 'Pełny bak (VERVA 98)'
+                                  : 'Pełny bak'
+                                : canUpgradeFullToPremium
+                                  ? `Ulepsz do VERVA 98 (~${estCost} zł)`
+                                  : `${selectedFuelQuality === 'premium' ? '⚡ VERVA 98' : '⛽ Do pełna'} (~${estCost} zł)`}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )
+            ) : (
+              <div className="space-y-2 overflow-y-auto pr-1">
+                {GAS_STATION_ALCOHOL_ITEMS.map((item) => {
+                  const adultLocked = ageYears < 18;
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 p-3 flex items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-base">{item.icon}</span>
+                          <span className="text-xs font-bold text-slate-900 dark:text-white">{item.name}</span>
+                          <span className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400">
+                            {formatPLN(item.price)}
+                          </span>
+                          <span className="rounded bg-amber-500/15 border border-amber-500/40 px-1.5 py-0.5 text-[9px] font-bold text-amber-700 dark:text-amber-300">
+                            18+
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                          {item.effectSummary}
+                        </p>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">{item.description}</p>
+                      </div>
+
+                      {adultLocked ? (
+                        <span className="rounded-lg border border-rose-500/40 bg-rose-50 dark:bg-rose-950/60 px-2.5 py-1.5 text-[10px] font-bold text-rose-700 dark:text-rose-300 shrink-0">
+                          🔒 Od 18 lat
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = buyGasStationAlcoholItem(save, item.id, shopPayMethod);
+                            if (res.error) {
+                              showToast('err', res.error);
+                            } else {
+                              onUpdateSave(res.nextState);
+                              playLiveSfx('cash');
+                              showToast('ok', res.message || `Kupiono ${item.name} do Ekwipunku!`);
+                            }
+                          }}
+                          className="rounded-xl bg-amber-600 hover:bg-amber-500 px-3 py-2 text-xs font-bold text-white shrink-0 cursor-pointer"
+                        >
+                          Kup do Ekwipunku
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 🪖 SKLEP MILITARIA 24 MODAL */}
+      {openMilitariaModal && (() => {
+        const filteredMilitaria =
+          militariaDept === 'all'
+            ? MILITARIA_ITEMS
+            : MILITARIA_ITEMS.filter((i) =>
+                militariaDept === 'defense'
+                  ? i.militariaSlot === 'knife' || i.militariaSlot === 'gas_pistol'
+                  : militariaDept === 'disguise'
+                    ? i.militariaSlot === 'balaclava'
+                    : militariaDept === 'gloves'
+                      ? i.militariaSlot === 'gloves'
+                      : i.militariaSlot === 'ammo'
+              );
+        const equipped = save.equippedGear ?? {
+          glovesId: null,
+          balaclavaId: null,
+          weaponId: null,
+        };
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/65 dark:bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-2xl border border-lime-500/45 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-4 shadow-2xl space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5 shrink-0">
+                <div>
+                  <h3 className="font-display font-bold text-base text-lime-700 dark:text-lime-400">
+                    🪖 Sklep Militaria 24 — Samoobrona, Taktyka i Sprzęt
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Bank: <strong>{formatPLN(bankBal)}</strong> · Gotówka: <strong>{formatPLN(cashBal)}</strong> · Plecak:{' '}
+                    <strong>{backpackCount}/{MAX_BACKPACK_CAPACITY}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpenMilitariaModal(false)}
+                  className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Payment Method + Traceability Advisory */}
+              <div className="rounded-xl border border-amber-500/35 bg-amber-50/80 dark:bg-amber-950/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+                <div className="space-y-0.5">
+                  <p className="font-bold text-amber-900 dark:text-amber-200">
+                    {shopPayMethod === 'cash'
+                      ? '💵 Płatność gotówką — brak śladu w historii mBanku!'
+                      : '⚠️ Płatność Kartą / BLIK zostawia ślad dowodowy w historii mBanku!'}
+                  </p>
+                  <p className="text-[10px] text-amber-800/90 dark:text-amber-300/80">
+                    Policja sprawdza bilingi bankowe po rozbojach i włamaniach. Kupno kominiarki, noża czy pistoletu gazowego gotówką chroni przed namierzeniem.
+                  </p>
+                </div>
+                <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 p-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShopPayMethod('cash')}
+                    className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                      shopPayMethod === 'cash' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    💵 Gotówka
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShopPayMethod('bank')}
+                    className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                      shopPayMethod === 'bank' ? 'bg-amber-600 text-white' : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    💳 Karta / BLIK
+                  </button>
+                </div>
+              </div>
+
+              {/* Department Filter */}
+              <div className="flex flex-wrap gap-1.5 shrink-0">
+                {[
+                  { id: 'all' as const, label: 'Wszystkie działy' },
+                  { id: 'defense' as const, label: '🔪 Noże i Pistolety gazowe' },
+                  { id: 'disguise' as const, label: '🥷 Kominiarki i Maskowanie' },
+                  { id: 'gloves' as const, label: '🧤 Rękawiczki' },
+                  { id: 'tools' as const, label: '🔫 Wkłady i Amunicja' },
+                ].map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => setMilitariaDept(d.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                      militariaDept === d.id
+                        ? 'border-lime-500 bg-lime-50 dark:bg-lime-500/20 text-lime-800 dark:text-lime-200'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Items List */}
+              <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                {filteredMilitaria.map((item) => {
+                  const invEntry = (save.backpack || []).find((e) => e.itemId === item.id && e.quantity > 0);
+                  const ownedQty = invEntry?.quantity ?? 0;
+                  const isEquipped =
+                    equipped.glovesId === item.id ||
+                    equipped.balaclavaId === item.id ||
+                    equipped.weaponId === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 p-3 flex items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-base">{item.icon}</span>
+                          <span className="text-xs font-bold text-slate-900 dark:text-white">{item.name}</span>
+                          <span className="font-mono text-xs font-bold text-lime-700 dark:text-lime-400">
+                            {formatPLN(item.price)}
+                          </span>
+                          {ownedQty > 0 && (
+                            <span className="rounded bg-emerald-500/15 border border-emerald-500/40 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-300">
+                              W plecaku: {ownedQty} szt.
+                            </span>
+                          )}
+                          {isEquipped && (
+                            <span className="rounded bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 dark:text-amber-200">
+                              ⚡ ZAŁOŻONO
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] font-semibold text-lime-700 dark:text-lime-300 mt-0.5">
+                          {item.effectSummary}
+                        </p>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">{item.description}</p>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 shrink-0">
+                        {ownedQty > 0 && item.militariaSlot && item.militariaSlot !== 'ammo' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = toggleEquipMilitariaItem(save, item.id);
+                              if (!res.error) {
+                                onUpdateSave(res.nextState);
+                                showToast('ok', res.message || '');
+                              }
+                            }}
+                            className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                              isEquipped
+                                ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                                : 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200'
+                            }`}
+                          >
+                            {isEquipped ? 'Zdejmij' : 'Załóż'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = buyMilitariaItem(save, item.id, shopPayMethod);
+                            if (res.error) {
+                              showToast('err', res.error);
+                            } else {
+                              onUpdateSave(res.nextState);
+                              playLiveSfx('cash');
+                              showToast('ok', res.message || `Kupiono ${item.name}!`);
+                            }
+                          }}
+                          className="rounded-xl bg-lime-600 hover:bg-lime-500 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+                        >
+                          Kup ({formatPLN(item.price)})
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 📱 SKLEP I SERWIS GSM MODAL */}
+      {openGsmShopModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/70 dark:bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div className="w-full max-w-3xl h-[min(88vh,740px)] rounded-2xl border border-sky-500/45 bg-white dark:bg-slate-950 shadow-2xl overflow-hidden flex flex-col">
+            <GsmShopPanel
+              save={save}
+              onUpdateSave={onUpdateSave}
+              variant="storefront"
+              onClose={() => setOpenGsmShopModal(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* 🛍️ GALERIA AMBER MALL, SKLEP ODZIEŻOWY MODALAB & BUTIK ATELIER PRESTIGE */}
+      <AmberMallModal
+        isOpen={openAmberMallModal}
+        mode="amber_mall"
+        save={save}
+        onUpdateSave={onUpdateSave}
+        onClose={() => setOpenAmberMallModal(false)}
+      />
+      <AmberMallModal
+        isOpen={openClothingShopModal}
+        mode="standard_clothing"
+        save={save}
+        onUpdateSave={onUpdateSave}
+        onClose={() => setOpenClothingShopModal(false)}
+      />
+      <AmberMallModal
+        isOpen={openLuxuryClothingShopModal}
+        mode="prestige_clothing"
+        save={save}
+        onUpdateSave={onUpdateSave}
+        onClose={() => setOpenLuxuryClothingShopModal(false)}
+      />
+
+      {/* 📦 ODBIÓR ZAMÓWIEŃ ONLINE, DOMOWA SIŁOWNIA & STANOWISKO KOMPUTEROWE */}
+      <HomeDeliveryPickupModal
+        isOpen={openHomeDeliveryModal}
+        save={save}
+        onUpdateSave={onUpdateSave}
+        onClose={() => setOpenHomeDeliveryModal(false)}
+      />
+      <HomeGymModal
+        isOpen={openHomeGymModal}
+        save={save}
+        onUpdateSave={onUpdateSave}
+        onClose={() => setOpenHomeGymModal(false)}
+      />
+      <HomeComputerDeskModal
+        isOpen={openHomeComputerModal}
+        save={save}
+        onUpdateSave={onUpdateSave}
+        onClose={() => setOpenHomeComputerModal(false)}
+      />
+
+      {/* ⌚ SALON ZEGARKÓW „CHRONO LUX” MODAL */}
+      {openWatchShopModal && (() => {
+        const ownedWatches = getOwnedWatchIds(save);
+        const equippedWatch = getEquippedWatch(save);
+        const totalPrestige = getPlayerTotalPrestige(save);
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/75 dark:bg-slate-950/88 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-yellow-500/50 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-4 shadow-2xl space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5 shrink-0">
+                <div>
+                  <h3 className="font-display font-bold text-base text-amber-600 dark:text-yellow-400">
+                    ⌚ Salon Zegarków „Chrono Lux”
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    mBank: <strong>{formatPLN(bankBal)}</strong> · Gotówka:{' '}
+                    <strong>{formatPLN(cashBal)}</strong> · Kolekcja:{' '}
+                    <strong>{ownedWatches.length}/{WATCH_SHOP_CATALOG.length}</strong> · Twój prestiż:{' '}
+                    <strong className="text-amber-600 dark:text-yellow-400">+{totalPrestige}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpenWatchShopModal(false)}
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+                  aria-label="Zamknij Salon Zegarków"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Payment method switch */}
+              <div className="grid grid-cols-2 gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShopPayMethod('cash')}
+                  className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                    shopPayMethod === 'cash'
+                      ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <Banknote className="w-4 h-4" />
+                  <span>Gotówka (portfel)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShopPayMethod('bank')}
+                  className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                    shopPayMethod === 'bank'
+                      ? 'border-sky-500 bg-sky-50 dark:bg-sky-500/15 text-sky-800 dark:text-sky-200'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <CreditCard className="w-4 h-4" />
+                  <span>BLIK / mBank</span>
+                </button>
+              </div>
+
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 shrink-0">
+                Od tanich zegarków codziennych (120 zł) po manufakturowe dzieła ze złota 18k i diamentów VVS1. Zegarek widać na Twojej postaci w zakładce <strong>👤 JA</strong>.
+              </p>
+
+              <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+                {WATCH_SHOP_CATALOG.map((watch) => {
+                  const isOwned = ownedWatches.includes(watch.id);
+                  const isEquipped = equippedWatch?.id === watch.id;
+                  return (
+                    <div
+                      key={watch.id}
+                      className={`rounded-xl border p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                        isEquipped
+                          ? 'border-yellow-500 bg-yellow-50/70 dark:bg-yellow-500/10'
+                          : watch.hasDiamonds
+                            ? 'border-amber-400/50 bg-amber-50/30 dark:bg-amber-950/20'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div
+                          className="w-12 h-12 rounded-full border-4 shrink-0 flex items-center justify-center text-base shadow-md relative"
+                          style={{ backgroundColor: watch.dialHex, borderColor: watch.caseHex }}
+                          title={watch.materialLabel}
+                        >
+                          <span className="drop-shadow">{watch.icon}</span>
+                          {watch.hasDiamonds && (
+                            <span className="absolute -top-1 -right-1 text-xs">💎</span>
+                          )}
+                        </div>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
+                              {watch.name}
+                            </p>
+                            <span className="rounded bg-slate-200/80 dark:bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700 dark:text-slate-300">
+                              {watch.brandTierLabel}
+                            </span>
+                          </div>
+                          <p className="text-[11px] font-medium text-amber-700 dark:text-yellow-300">
+                            {watch.materialLabel} · {watch.effectSummary}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {watch.description}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+                        <span className="font-mono text-xs font-bold tabular-nums text-slate-900 dark:text-white">
+                          {formatPLN(watch.price)}
+                        </span>
+                        {isEquipped ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = equipWatch(save, null);
+                              onUpdateSave(res.nextState);
+                              showToast('ok', res.message || 'Zdjęto zegarek.');
+                            }}
+                            className="min-h-[34px] rounded-xl border border-emerald-500/60 bg-emerald-500/10 hover:bg-rose-500/10 hover:border-rose-500/60 px-3 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:text-rose-600 dark:hover:text-rose-300 cursor-pointer"
+                          >
+                            ✓ Na nadgarstku (Zdejmij)
+                          </button>
+                        ) : isOwned ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = equipWatch(save, watch.id);
+                              if (res.error) {
+                                showToast('err', res.error);
+                              } else {
+                                onUpdateSave(res.nextState);
+                                playLiveSfx('success');
+                                showToast('ok', res.message || `Założono: ${watch.shortName}`);
+                              }
+                            }}
+                            className="min-h-[36px] rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-950 px-3.5 py-1.5 text-xs font-bold cursor-pointer"
+                          >
+                            Załóż
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = buyWatchFromWatchShop(save, watch.id, shopPayMethod);
+                              if (res.error) {
+                                showToast('err', res.error);
+                              } else {
+                                onUpdateSave(res.nextState);
+                                playLiveSfx('cash');
+                                showToast('ok', res.message || `Kupiono: ${watch.shortName}`);
+                              }
+                            }}
+                            className="min-h-[36px] rounded-xl bg-amber-600 hover:bg-amber-500 px-3.5 py-1.5 text-xs font-bold text-white cursor-pointer"
+                          >
+                            Kup ({formatPLN(watch.price)})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+
+
+      {/* 🚲 SKLEP ROWEROWY & SKUP ROWERÓW (PASER) MODAL */}
+      {openBikeShopModal && (() => {
+        const ownedBikes = save.ownedBikes || [];
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/65 dark:bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-2xl border border-sky-500/45 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-4 shadow-2xl space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5 shrink-0">
+                <div>
+                  <h3 className="font-display font-bold text-base text-sky-600 dark:text-sky-400">
+                    🚲 Sklep Rowerowy, Rowerownia i Skup Rowerów
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Bank: <strong>{formatPLN(bankBal)}</strong> · Gotówka: <strong>{formatPLN(cashBal)}</strong> · Twoje rowery:{' '}
+                    <strong>{ownedBikes.length} szt.</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpenBikeShopModal(false)}
+                  className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Tabs */}
+              <div className="grid grid-cols-3 gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setBikeShopTab('salon')}
+                  className={`rounded-xl border px-2.5 py-2 text-xs font-bold cursor-pointer ${
+                    bikeShopTab === 'salon'
+                      ? 'border-sky-500 bg-sky-600 text-white'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  🛒 Salon ({BIKE_CATALOG.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBikeShopTab('my_bikes')}
+                  className={`rounded-xl border px-2.5 py-2 text-xs font-bold cursor-pointer ${
+                    bikeShopTab === 'my_bikes'
+                      ? 'border-emerald-500 bg-emerald-600 text-white'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  🚲 Moje rowery ({ownedBikes.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBikeShopTab('fence')}
+                  className={`rounded-xl border px-2.5 py-2 text-xs font-bold cursor-pointer ${
+                    bikeShopTab === 'fence'
+                      ? 'border-amber-500 bg-amber-600 text-white'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  🕶️ Skup / Paser ({ownedBikes.length})
+                </button>
+              </div>
+
+              {bikeShopTab === 'salon' && (
+                <>
+                  <div className="flex items-center justify-between text-xs shrink-0">
+                    <span className="text-slate-500 dark:text-slate-400">Płatność w salonie:</span>
+                    <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setShopPayMethod('bank')}
+                        className={`px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                          shopPayMethod === 'bank' ? 'bg-sky-600 text-white' : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        Karta / BLIK
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShopPayMethod('cash')}
+                        className={`px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                          shopPayMethod === 'cash' ? 'bg-sky-600 text-white' : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        Gotówka
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                    {BIKE_CATALOG.map((bike) => (
+                      <div
+                        key={bike.id}
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 p-3 flex items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className="inline-block w-3 h-3 rounded-full border border-white/40"
+                              style={{ backgroundColor: bike.frameColor }}
+                            />
+                            <span className="text-xs font-bold text-slate-900 dark:text-white">{bike.name}</span>
+                            <span className="font-mono text-xs font-bold text-sky-600 dark:text-sky-400">
+                              {formatPLN(bike.price)}
+                            </span>
+                            <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                              {bike.categoryLabel}
+                            </span>
+                          </div>
+                          <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                            Prędkość: {bike.speedKmh} km/h · Dojazd do pracy: -20% zużycia energii (0 zł)
+                          </p>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400">{bike.description}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = buyBikeInShop(save, bike.id, shopPayMethod);
+                            if (res.error) {
+                              showToast('err', res.error);
+                            } else {
+                              onUpdateSave(res.nextState);
+                              playLiveSfx('cash');
+                              showToast('ok', res.message || `Kupiono ${bike.name}!`);
+                            }
+                          }}
+                          className="rounded-xl bg-sky-600 hover:bg-sky-500 px-3 py-2 text-xs font-bold text-white shrink-0 cursor-pointer"
+                        >
+                          Kup rower
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {bikeShopTab === 'my_bikes' && (
+                <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                  {ownedBikes.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 py-8 text-center">
+                      Twoja rowerownia jest pusta. Kup rower w zakładce Salon lub zdobądź go na mieście.
+                    </p>
+                  ) : (
+                    ownedBikes.map((b) => {
+                      const isSelected = (save.selectedBikeId ?? ownedBikes[0]?.id) === b.id;
+                      return (
+                        <div
+                          key={b.id}
+                          className={`rounded-xl border p-3 flex items-center justify-between gap-2.5 ${
+                            isSelected
+                              ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/30'
+                              : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-bold text-slate-900 dark:text-white">{b.name}</span>
+                              {b.isStolen && (
+                                <span className="rounded bg-rose-500/20 border border-rose-500/40 px-1.5 py-0.5 text-[9px] font-bold text-rose-700 dark:text-rose-300">
+                                  ⚠ KRADZIONY
+                                </span>
+                              )}
+                              {isSelected && (
+                                <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-300">
+                                  ✓ AKTYWNY ROWER
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Wartość rynkowa: {formatPLN(b.price)} · Prędkość: {b.speedKmh} km/h
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {!isSelected && (
+                              <button
+                                type="button"
+                                onClick={() => onUpdateSave(selectActiveBike(save, b.id))}
+                                className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-bold cursor-pointer"
+                              >
+                                Wybierz
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = selectActiveBike(save, b.id);
+                                const rideRes = toggleRideBikeInLive(next, true);
+                                if (!rideRes.error) {
+                                  onUpdateSave(rideRes.nextState);
+                                  setOpenBikeShopModal(false);
+                                  showToast('ok', rideRes.message || 'Wsiadłeś na rower!');
+                                }
+                              }}
+                              className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+                            >
+                              🚲 Jedź teraz
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {bikeShopTab === 'fence' && (
+                <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 p-2.5 text-[11px] text-amber-900 dark:text-amber-200">
+                    🕶️ <strong>Skup bez pytań (Paser na zapleczu):</strong> Paser odkupuje Twoje lub kradzione rowery za{' '}
+                    <strong>~45% wartości katalogowej</strong> wyłącznie w gotówce do portfela (bez śladu w mBanku).
+                  </div>
+                  {ownedBikes.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
+                      Nie posiadasz obecnie żadnych rowerów na sprzedaż.
+                    </p>
+                  ) : (
+                    ownedBikes.map((b) => {
+                      const payout = Math.max(150, b.fenceValue || Math.round(b.price * 0.45));
+                      return (
+                        <div
+                          key={b.id}
+                          className="rounded-xl border border-amber-500/40 bg-slate-50 dark:bg-slate-900/80 p-3 flex items-center justify-between gap-2.5"
+                        >
+                          <div>
+                            <p className="text-xs font-bold text-slate-900 dark:text-white">{b.name}</p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Wartość rynkowa: {formatPLN(b.price)} → Wypłata pasera:{' '}
+                              <strong className="text-emerald-600 dark:text-emerald-400">{formatPLN(payout)} gotówką</strong>
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = sellStolenBikeToFence(save, b.id);
+                              if (res.error) {
+                                showToast('err', res.error);
+                              } else {
+                                onUpdateSave(res.nextState);
+                                playLiveSfx('cash');
+                                showToast('ok', res.message || `Sprzedano paserowi za ${formatPLN(payout)}!`);
+                              }
+                            }}
+                            className="rounded-xl bg-amber-600 hover:bg-amber-500 px-3 py-2 text-xs font-bold text-white shrink-0 cursor-pointer"
+                          >
+                            💵 Sprzedaj ({formatPLN(payout)})
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ✂️ STEALTH PARKED BIKE LOCK-CUTTING MODAL */}
+      {activeBikeTheftTarget && (() => {
+        const equipped = save.equippedGear ?? {
+          glovesId: null,
+          balaclavaId: null,
+          weaponId: null,
+        };
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/70 dark:bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-2xl border border-amber-500/50 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-4 shadow-2xl space-y-3.5">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
+                <div>
+                  <h3 className="font-display font-bold text-base text-amber-600 dark:text-amber-400">
+                    ✂️ Cicha kradzież roweru ze stojaka
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Cel: <strong>{activeBikeTheftTarget.name}</strong> ({formatPLN(activeBikeTheftTarget.price)})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveBikeTheftTarget(null)}
+                  className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 p-3 space-y-1.5 text-xs">
+                <div className="flex justify-between">
+                  <span>Trudność zapięcia U-Lock:</span>
+                  <strong className="text-amber-600 dark:text-amber-400">{activeBikeTheftTarget.lockDifficulty}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>Maskowanie twarzy (Kominiarka):</span>
+                  <strong className={equipped.balaclavaId ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}>
+                    {equipped.balaclavaId ? '🥷 Założona (-80% ryzyka kamer)' : '⚠️ Brak (twarz widoczna!)'}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>Ochrona przed odciskami (Rękawiczki):</span>
+                  <strong className={equipped.glovesId ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-500'}>
+                    {equipped.glovesId ? '🧤 Założone (brak śladów)' : '⚠️ Gołe dłonie'}
+                  </strong>
+                </div>
+              </div>
+
+              {/* Cutting Progress Bar */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs font-bold">
+                  <span>Postęp cięcia zapięcia U-Lock:</span>
+                  <span className="font-mono">{bikeCutProgress}%</span>
+                </div>
+                <div className="h-3 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-amber-500 to-emerald-500 transition-all duration-150"
+                    style={{ width: `${bikeCutProgress}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextPct = Math.min(100, bikeCutProgress + 34);
+                    setBikeCutProgress(nextPct);
+                    playLiveSfx('lock_hit');
+                    if (nextPct >= 100) {
+                      const wasDaylight = !currentLighting.isNight;
+                      const res = resolveStealthBikeTheft(save, activeBikeTheftTarget, wasDaylight, 'keep');
+                      if (res.error) {
+                        showToast('err', res.error);
+                      } else {
+                        onUpdateSave(res.nextState);
+                        parkedBikesRef.current = parkedBikesRef.current.map((b) =>
+                          b.id === activeBikeTheftTarget.id ? { ...b, stolen: true } : b
+                        );
+                        setActiveBikeTheftTarget(null);
+                        setNearbyParkedBike(null);
+                        showToast(res.caughtOrIdentified ? 'err' : 'ok', res.message || '');
+                      }
+                    }
+                  }}
+                  className="min-h-[42px] rounded-xl bg-amber-600 hover:bg-amber-500 px-3 py-2 text-xs font-bold text-white cursor-pointer"
+                >
+                  {bikeCutProgress < 68
+                    ? `✂️ Naciskaj nożyce (${bikeCutProgress}%)`
+                    : '🚲 Przetnij i zabierz rower'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const wasDaylight = !currentLighting.isNight;
+                    const res = resolveStealthBikeTheft(save, activeBikeTheftTarget, wasDaylight, 'fence');
+                    if (res.error) {
+                      showToast('err', res.error);
+                    } else {
+                      onUpdateSave(res.nextState);
+                      parkedBikesRef.current = parkedBikesRef.current.map((b) =>
+                        b.id === activeBikeTheftTarget.id ? { ...b, stolen: true } : b
+                      );
+                      setActiveBikeTheftTarget(null);
+                      setNearbyParkedBike(null);
+                      showToast(res.caughtOrIdentified ? 'err' : 'ok', res.message || '');
+                    }
+                  }}
+                  className="min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-xs font-bold text-white cursor-pointer"
+                >
+                  💵 Przetnij i od razu sprzedaj paserowi (45%)
+                </button>
+
+                {getHideoutState(save).ownedHideoutIds.length > 0 &&
+                  getHideoutState(save).storedBikes.length < getHideoutTotalCapacity(save).bikeSlots && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const wasDaylight = !currentLighting.isNight;
+                        const res = resolveStealthBikeTheft(save, activeBikeTheftTarget, wasDaylight, 'hideout');
+                        if (res.error) {
+                          showToast('err', res.error);
+                        } else {
+                          onUpdateSave(res.nextState);
+                          parkedBikesRef.current = parkedBikesRef.current.map((b) =>
+                            b.id === activeBikeTheftTarget.id ? { ...b, stolen: true } : b
+                          );
+                          setActiveBikeTheftTarget(null);
+                          setNearbyParkedBike(null);
+                          showToast(res.caughtOrIdentified ? 'err' : 'ok', res.message || '');
+                        }
+                      }}
+                      className="col-span-2 min-h-[40px] rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-xs font-bold text-white cursor-pointer"
+                    >
+                      🏚️ Przetnij i schowaj w Dziupli poza miastem ({getHideoutState(save).storedBikes.length}/{getHideoutTotalCapacity(save).bikeSlots})
+                    </button>
+                  )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 🚨 CYCLIST ROBBERY MODAL (KRADZIEŻ ROWERU Z ROZBOJEM) */}
+      {activeCyclistRobberyTarget && (() => {
+        const equipped = save.equippedGear ?? {
+          glovesId: null,
+          balaclavaId: null,
+          weaponId: null,
+        };
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/75 dark:bg-slate-950/88 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-2xl border border-rose-500/60 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-4 shadow-2xl space-y-3.5">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
+                <div>
+                  <h3 className="font-display font-bold text-base text-rose-600 dark:text-rose-400">
+                    🚨 Kradzież roweru z rozbojem (Art. 280 KK)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Przejeżdżający rowerzysta: <strong>{activeCyclistRobberyTarget.bikeName}</strong> (~{formatPLN(activeCyclistRobberyTarget.bikePrice)})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveCyclistRobberyTarget(null)}
+                  className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 p-3 space-y-1.5 text-xs">
+                <div className="flex justify-between">
+                  <span>Założona broń / zastraszenie:</span>
+                  <strong className={equipped.weaponId ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}>
+                    {equipped.weaponId
+                      ? '🔪/🔫 Wyposażona broń z Militariów (85–95% szans)'
+                      : '✊ Brak broni (wymagany nóż lub pistolet gazowy!)'}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>Maskowanie twarzy (Kominiarka):</span>
+                  <strong className={equipped.balaclavaId ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}>
+                    {equipped.balaclavaId ? '🥷 Założona (ofiara nie rozpozna twarzy)' : '🚨 BRAK — ~95% ryzyka rozpoznania!'}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>Rękawiczki:</span>
+                  <strong className={equipped.glovesId ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-500'}>
+                    {equipped.glovesId ? '🧤 Założone (brak odcisków)' : '⚠️ Brak rękawiczek'}
+                  </strong>
+                </div>
+              </div>
+
+              {!equipped.balaclavaId && (
+                <div className="rounded-xl border border-rose-500/40 bg-rose-50 dark:bg-rose-950/40 p-2.5 text-[11px] text-rose-800 dark:text-rose-200">
+                  ⚠️ <strong>Uwaga!</strong> Nie masz założonej kominiarki! Rowerzysta i świadkowie zapamiętają Twój rysopis i niemal natychmiast otrzymasz status <strong>● POSZUKIWANY</strong> z zarzutem rozboju w mSĄD!
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const wasDaylight = !currentLighting.isNight;
+                    const res = resolveCyclistRobbery(save, activeCyclistRobberyTarget, wasDaylight, 'keep');
+                    onUpdateSave(res.nextState);
+                    cyclistsRef.current = cyclistsRef.current.filter(
+                      (c) => c.id !== activeCyclistRobberyTarget.id
+                    );
+                    setActiveCyclistRobberyTarget(null);
+                    setNearbyCyclist(null);
+                    showToast(res.success && !res.wantedTriggered ? 'ok' : 'err', res.message || '');
+                  }}
+                  className="min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 px-3 py-2 text-xs font-bold text-white cursor-pointer"
+                >
+                  🚨 Zastrasz i zabierz rower
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const wasDaylight = !currentLighting.isNight;
+                    const res = resolveCyclistRobbery(save, activeCyclistRobberyTarget, wasDaylight, 'fence');
+                    onUpdateSave(res.nextState);
+                    cyclistsRef.current = cyclistsRef.current.filter(
+                      (c) => c.id !== activeCyclistRobberyTarget.id
+                    );
+                    setActiveCyclistRobberyTarget(null);
+                    setNearbyCyclist(null);
+                    showToast(res.success && !res.wantedTriggered ? 'ok' : 'err', res.message || '');
+                  }}
+                  className="min-h-[44px] rounded-xl bg-amber-600 hover:bg-amber-500 px-3 py-2 text-xs font-bold text-white cursor-pointer"
+                >
+                  💵 Zabierz i sprzedaj paserowi (45%)
+                </button>
+                {getHideoutState(save).ownedHideoutIds.length > 0 &&
+                  getHideoutState(save).storedBikes.length < getHideoutTotalCapacity(save).bikeSlots && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const wasDaylight = !currentLighting.isNight;
+                        const res = resolveCyclistRobbery(save, activeCyclistRobberyTarget, wasDaylight, 'hideout');
+                        if (res.error) {
+                          showToast('err', res.error);
+                          return;
+                        }
+                        onUpdateSave(res.nextState);
+                        cyclistsRef.current = cyclistsRef.current.filter(
+                          (c) => c.id !== activeCyclistRobberyTarget.id
+                        );
+                        setActiveCyclistRobberyTarget(null);
+                        setNearbyCyclist(null);
+                        showToast(res.success && !res.wantedTriggered ? 'ok' : 'err', res.message || '');
+                      }}
+                      className="col-span-2 min-h-[40px] rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-xs font-bold text-white cursor-pointer"
+                    >
+                      🏚️ Zastrasz i schowaj rower w Dziupli poza miastem ({getHideoutState(save).storedBikes.length}/{getHideoutTotalCapacity(save).bikeSlots})
+                    </button>
+                  )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 💃 KLUBY NOCNE & LOŻE VIP MODAL (OD KLUBU STUDENCKIEGO PO PAKIET KRÓL NOCY ZA 100 000 ZŁ) */}
+      {openNightclubModal && (() => {
+        const activeClub =
+          NIGHTCLUBS_CATALOG.find((c) => c.id === selectedNightclubId) ?? NIGHTCLUBS_CATALOG[0];
+        const selectedBal = clubPayMethod === 'cash' ? cashBal : bankBal;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-pink-500/50 bg-[#0d0718] text-slate-100 p-4 sm:p-5 shadow-2xl space-y-3.5">
+              <div className="flex items-center justify-between border-b border-pink-500/25 pb-3 shrink-0">
+                <div>
+                  <h3 className="font-display font-bold text-base sm:text-lg text-pink-300 flex items-center gap-2">
+                    <span>💃 Kluby Nocne & Loże VIP (18+)</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-300">
+                    Bank: <strong className="font-mono text-white">{formatPLN(bankBal)}</strong> · Gotówka:{' '}
+                    <strong className="font-mono text-emerald-400">{formatPLN(cashBal)}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpenNightclubModal(false)}
+                  className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer text-slate-300"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Payment Method Selector */}
+              <div className="grid grid-cols-2 gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setClubPayMethod('bank')}
+                  className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                    clubPayMethod === 'bank'
+                      ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                      : 'border-white/10 bg-white/5 text-slate-400'
+                  }`}
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>BLIK / mBank</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClubPayMethod('cash')}
+                  className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                    clubPayMethod === 'cash'
+                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                      : 'border-white/10 bg-white/5 text-slate-400'
+                  }`}
+                >
+                  <Banknote className="w-3.5 h-3.5" />
+                  <span>Gotówka</span>
+                </button>
+              </div>
+
+              {/* 4 Nightclubs Selector Tabs */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0">
+                {NIGHTCLUBS_CATALOG.map((club) => {
+                  const isSelected = club.id === activeClub.id;
+                  return (
+                    <button
+                      key={club.id}
+                      type="button"
+                      onClick={() => setSelectedNightclubId(club.id)}
+                      className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'border-pink-400 bg-pink-500/20 text-white shadow-md'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-bold truncate">
+                          {club.icon} {club.shortName}
+                        </span>
+                      </div>
+                      <span className="block text-[10px] text-pink-300 font-mono mt-0.5">
+                        Wstęp: {formatPLN(club.entryFee)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Selected Club Banner & Packages */}
+              <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+                <div className="rounded-xl border border-pink-500/30 bg-white/5 p-3.5 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="font-display font-bold text-sm text-white">
+                      {activeClub.icon} {activeClub.name}
+                    </h4>
+                    <span className="rounded-md bg-pink-500/25 border border-pink-400/40 px-2 py-0.5 text-[10px] font-bold text-pink-200">
+                      {activeClub.tierLabel} · Wstęp {formatPLN(activeClub.entryFee)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-semibold text-amber-300">{activeClub.vibeLabel}</p>
+                  <p className="text-xs text-slate-300">{activeClub.subtitle}</p>
+                </div>
+
+                <div className="space-y-2.5">
+                  {activeClub.packages.map((pkg) => {
+                    const totalCost = activeClub.entryFee + pkg.price;
+                    const canAfford = ageYears >= 18 && selectedBal >= totalCost;
+                    return (
+                      <div
+                        key={pkg.id}
+                        className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          totalCost >= 50000
+                            ? 'border-amber-400/70 bg-amber-500/10'
+                            : 'border-white/15 bg-white/5'
+                        }`}
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-base">{pkg.icon}</span>
+                            <span className="text-xs sm:text-sm font-bold text-white">{pkg.name}</span>
+                            {totalCost >= 50000 && (
+                              <span className="rounded bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-black uppercase">
+                                👑 KRÓL NOCY VIP
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-300">{pkg.description}</p>
+                          <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] font-bold">
+                            <span className="rounded bg-emerald-500/20 text-emerald-300 px-2 py-0.5">
+                              🧘 Stres {pkg.stressDelta}%
+                            </span>
+                            <span className="rounded bg-amber-500/20 text-amber-300 px-2 py-0.5">
+                              ✨ Szczęście +{pkg.happinessDelta}%
+                            </span>
+                            <span className="rounded bg-purple-500/20 text-purple-300 px-2 py-0.5">
+                              🍸 Alkohol +{pkg.intoxDelta}%
+                            </span>
+                            <span className="rounded bg-slate-800 text-slate-300 px-2 py-0.5">
+                              ⏱️ Czas zabawy: {Math.round(pkg.durationMinutes / 60 * 10) / 10}h
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+                          <div className="text-right">
+                            <span className="block font-mono text-sm font-black text-amber-300 tabular-nums">
+                              {formatPLN(totalCost)}
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              (w tym wstęp {formatPLN(activeClub.entryFee)})
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!canAfford}
+                            onClick={() => {
+                              const res = partyAtNightclub(save, activeClub.id, pkg.id, clubPayMethod);
+                              if (res.error) {
+                                showToast('err', res.error);
+                              } else {
+                                onUpdateSave(res.nextState);
+                                playLiveSfx('cash');
+                                showToast('ok', res.message || `Bawiłeś się w ${activeClub.shortName}!`);
+                                setOpenNightclubModal(false);
+                                setActiveVenueOverlay({
+                                  kind: 'nightclub',
+                                  title: `${activeClub.shortName} — ${pkg.name}`,
+                                  subtitle: `Stres ${pkg.stressDelta}%, Szczęście +${pkg.happinessDelta}%`,
+                                  costPaid: totalCost,
+                                  characterName: save.playerName || 'Gracz',
+                                });
+                              }
+                            }}
+                            className={`min-h-[38px] rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
+                              canAfford
+                                ? 'bg-pink-600 hover:bg-pink-500 text-white cursor-pointer shadow-lg'
+                                : 'bg-white/10 text-slate-500 cursor-not-allowed'
+                            }`}
+                          >
+                            {ageYears < 18 ? 'Wymagane 18 lat' : `🥂 Zamów i baw się (${formatPLN(totalCost)})`}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Hospital Modal */}
+      {openHospitalModal && (
+        <HospitalModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onToast={showToast}
+          onClose={() => setOpenHospitalModal(false)}
+        />
+      )}
+
+      {/* Police Station Modal */}
+      {openPoliceStationModal && (
+        <PoliceStationModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onToast={showToast}
+          onClose={() => setOpenPoliceStationModal(false)}
+        />
+      )}
+
+      {/* Apteka, Przychodnia, MOPS, Schronisko Modals */}
+      {openPharmacyModal && (
+        <PharmacyModal
+          save={save}
+          onUpdateSave={(updater) => {
+            const next = updater(saveRef.current);
+            saveRef.current = next;
+            onUpdateSave(next);
+          }}
+          onToast={showToast}
+          onClose={() => setOpenPharmacyModal(false)}
+        />
+      )}
+      {openClinicModalRoom && (
+        <ClinicModal
+          save={save}
+          onUpdateSave={(updater) => {
+            const next = updater(saveRef.current);
+            saveRef.current = next;
+            onUpdateSave(next);
+          }}
+          onToast={showToast}
+          initialRoom={openClinicModalRoom}
+          onClose={() => setOpenClinicModalRoom(null)}
+        />
+      )}
+      {openMopsModal && (
+        <MopsModal
+          save={save}
+          onUpdateSave={(updater) => {
+            const next = updater(saveRef.current);
+            saveRef.current = next;
+            onUpdateSave(next);
+          }}
+          onToast={showToast}
+          onClose={() => setOpenMopsModal(false)}
+        />
+      )}
+      {openShelterModal && (
+        <ShelterModal
+          save={save}
+          onUpdateSave={(updater) => {
+            const next = updater(saveRef.current);
+            saveRef.current = next;
+            onUpdateSave(next);
+          }}
+          onToast={showToast}
+          onClose={() => setOpenShelterModal(false)}
+        />
+      )}
+
+      {/* Narodowy Bank Polski (NBP) Modal */}
+      {openNbpModal && (
+        <NbpBankModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onToast={showToast}
+          onClose={() => setOpenNbpModal(false)}
+        />
+      )}
+
+      {/* Oddział mBank — Doradca Firmowy mBiznes (7-Document Personal Signing & Directory) */}
+      {openMBankBranchModal && (
+        <LiveMBankBranchModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onToast={showToast}
+          onClose={() => setOpenMBankBranchModal(false)}
+          onNavigateToPlot={(plotId) => {
+            const plot = getBusinessPlotById(plotId);
+            setSelectedTarget({
+              id: 'custom',
+              label: `🏢 ${plot.name} (${plot.district})`,
+              walkPoint: plot.walkPoint,
+              curbPoint: plot.curbPoint,
+              carParkSpot: plot.carParkSpot,
+            });
+            setNavOpen(true);
+          }}
+        />
+      )}
+
+      {/* Commercial Plot Purchase & Business Management Modal (10 Map Plots) */}
+      {openBusinessPlotModal && (
+        <LiveBusinessPlotModal
+          plot={openBusinessPlotModal}
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onToast={showToast}
+          onClose={() => setOpenBusinessPlotModal(null)}
+          onNavigateToMBankBranch={() => {
+            const bankLoc = getResolvedLiveLocations(save).find((l) => l.id === 'atm_bank');
+            if (bankLoc) {
+              setSelectedTarget({
+                id: bankLoc.id,
+                label: bankLoc.name,
+                walkPoint: bankLoc.walkPoint,
+                curbPoint: bankLoc.curbPoint,
+                carParkSpot: bankLoc.carParkSpot,
+              });
+              setNavOpen(true);
+            }
+          }}
+        />
+      )}
+
+      {/* City Restaurants & Karczma Modal */}
+      {openRestaurantModal && (
+        <RestaurantModal
+          kind={openRestaurantModal}
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onToast={showToast}
+          onClose={() => setOpenRestaurantModal(null)}
+        />
+      )}
+
+      {/* Titan Mega Gym 24/7 — Arena Fitness & SPA Modal */}
+      {openMegaGymModal && (
+        <MegaGymModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onToast={showToast}
+          onClose={() => setOpenMegaGymModal(false)}
+        />
+      )}
+
+      {/* Interactive School Campus Modal (Classrooms, 5x45 min Lessons, Friends, 18+ Continuation) */}
+      {openSchoolModal && (
+        <SchoolInteriorModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenSchoolModal(false)}
+        />
+      )}
+
+      {/* Centrum Auto A2 — Mechanik, Studio Tuningu & Gwarancje ASO */}
+      {openAutoCentrumModal && (
+        <AutoCentrumModal
+          isOpen={Boolean(openAutoCentrumModal)}
+          save={save}
+          onUpdateSave={onUpdateSave}
+          initialCarId={openAutoCentrumModal.carId ?? activeOwnedCar?.id}
+          initialTab={openAutoCentrumModal.tab}
+          initialFacility={openAutoCentrumModal.facility}
+          onClose={() => setOpenAutoCentrumModal(null)}
+        />
+      )}
+
+      {/* Friend Hangout Modal */}
+      {openFriendSpot && (
+        <FriendHangoutModal
+          spot={openFriendSpot}
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onToast={showToast}
+          onClose={() => setOpenFriendSpot(null)}
+        />
+      )}
+
+      {/* Interactive Street ATM Terminal Modal */}
+      {(openAtmKiosk || openGenericAtm) && (
+        <InteractiveAtmTerminalModal
+          save={save}
+          onUpdate={onUpdateSave}
+          kiosk={openAtmKiosk}
+          onClose={() => {
+            setOpenAtmKiosk(null);
+            setOpenGenericAtm(false);
+          }}
+        />
+      )}
+
+      {/* Immersive Hotel / Nightclub Stay Scene Overlay */}
+      {activeVenueOverlay && (
+        <VenueStaySceneOverlay
+          scene={activeVenueOverlay}
+          onClose={() => setActiveVenueOverlay(null)}
+        />
+      )}
+
+      {/* MZK Bus Stop & Ticket Machine Modal */}
+      {openBusStopModal && (
+        <BusStopModal
+          stop={openBusStopModal}
+          save={save}
+          getBuses={() => cityBusesRef.current}
+          onUpdateSave={onUpdateSave}
+          onToast={showToast}
+          onWaitForBus={handleWaitForBus}
+          onBoardBus={handleBoardBus}
+          onClose={() => setOpenBusStopModal(null)}
+        />
+      )}
+
+      {/* Rare Kanar Ticket Inspection Modal (when riding na gapę) */}
+      {kanarInspectionModal && (
+        <KanarInspectionModal
+          save={save}
+          stopName={kanarInspectionModal.stopName}
+          onUpdateSave={onUpdateSave}
+          onToast={showToast}
+          onResolved={(escapedAndExited) => {
+            setKanarInspectionModal(null);
+            if (escapedAndExited && busRideRef.current) {
+              const bus = cityBusesRef.current.find((b) => b.id === busRideRef.current?.busId);
+              const nearestStop =
+                (bus ? getBusStopById(bus.nextStopId) : null) ?? CITY_BUS_STOPS[0];
+              if (nearestStop) {
+                exitBusAtStop(
+                  nearestStop,
+                  `🏃 Uciekłeś kanarowi i wyskoczyłeś na przystanku: ${nearestStop.name}!`
+                );
+              }
+            }
+          }}
+        />
+      )}
+      {/* Interactive Animated Police Traffic Stop Modal */}
+      {activePoliceStop && (
+        <PoliceStopModal
+          save={save}
+          car={(save.ownedCars || []).find((c) => c.id === activePoliceStop.carId) ?? null}
+          stopCtx={activePoliceStop}
+          onComplete={(result) => {
+            const ctx = activePoliceStop;
+            setActivePoliceStop(null);
+            policePatrolRef.current.active = false;
+            policePatrolRef.current.cooldownUntilMs = performance.now() + 35000;
+            const nextWithPark = result.shouldExitCar
+              ? result.nextState
+              : updateParkedVehiclePos(result.nextState, {
+                  x: ctx.carX,
+                  y: ctx.carY,
+                  angle: ctx.carAngle,
+                });
+            onUpdateSave(nextWithPark);
+            if (result.shouldExitCar) {
+              const exitPt = findSafeExitSpotNearCar(ctx.carX, ctx.carY, ctx.carAngle);
+              activeDriveRef.current = null;
+              activeDestMarkerRef.current = null;
+              handbrakeRef.current = false;
+              carRadioAudio.stopAll();
+              if (isPlayerInPrison(result.nextState)) {
+                const jailReturnHl = getActiveHomeWorldLayout(result.nextState);
+                charRef.current.x = jailReturnHl.couchSeatPos.x;
+                charRef.current.y = jailReturnHl.couchSeatPos.y;
+                charRef.current.angle = Math.PI / 2;
+                charRef.current.mode = 'seated';
+                charRef.current.waypoints = [];
+                charRef.current.isMoving = false;
+                setCharModeHud('seated');
+              } else {
+                charRef.current.x = exitPt.x;
+                charRef.current.y = exitPt.y;
+                charRef.current.mode = 'free_roam';
+                setCharModeHud('free_roam');
+              }
+            } else if (activeDriveRef.current) {
+              activeDriveRef.current.speed = 0;
+            }
+            showToast(result.severity === 'ok' ? 'ok' : 'err', result.message);
+          }}
+        />
+      )}
+
+      {/* Quick Building-Interior Phone Charging Control when inside any Building Service Modal */}
+      {insideBuildingModal &&
+        !isPlayerInPrison(save) &&
+        !worldMapModalOpen &&
+        !activePoliceStop &&
+        !kanarInspectionModal &&
+        !activeCarjackingScene &&
+        !activeBreakInCar &&
+        !activeBikeTheftTarget &&
+        !activeCyclistRobberyTarget &&
+        (() => {
+          const maxCapNow = getActivePhoneMaxChargeCap(save);
+          const batteryPctNow = Math.max(
+            0,
+            Math.min(maxCapNow, Math.round(save.phoneBatteryPct ?? maxCapNow))
+          );
+          const targetZone: 'dom' | 'budynek' | 'auto' = isDrivingMode
+            ? 'auto'
+            : characterLocation === 'inside'
+              ? 'dom'
+              : 'budynek';
+          const effectiveSourceNow = getEffectivePhoneChargeSource(save);
+          const isChargingNow =
+            (effectiveSourceNow === 'dom' ||
+              effectiveSourceNow === 'budynek' ||
+              effectiveSourceNow === 'auto') &&
+            batteryPctNow < maxCapNow;
+          return (
+            <button
+              type="button"
+              disabled={batteryPctNow >= maxCapNow && !isChargingNow}
+              onClick={() => handleToggleBuildingPhoneCharging(targetZone)}
+              title={
+                isChargingNow
+                  ? 'Odłącz ładowarkę telefonu'
+                  : batteryPctNow >= maxCapNow
+                    ? maxCapNow < 100
+                      ? `Bateria zablokowana na ${maxCapNow}% (Serwis GSM)`
+                      : 'Bateria telefonu pełna (100%)'
+                    : 'Podłącz ładowarkę do gniazdka w budynku'
+              }
+              className={`fixed bottom-3 left-3 z-[136] inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold shadow-xl backdrop-blur cursor-pointer transition-colors disabled:opacity-65 ${
+                isChargingNow
+                  ? 'border-emerald-400 bg-emerald-600/95 hover:bg-emerald-500 text-white'
+                  : 'border-emerald-500/60 bg-slate-950/92 hover:bg-slate-900 text-emerald-300'
+              }`}
+            >
+              {isChargingNow ? (
+                <BatteryCharging className="w-4 h-4 shrink-0 animate-pulse" />
+              ) : (
+                <Plug className="w-4 h-4 shrink-0" />
+              )}
+              <span>
+                {isChargingNow
+                  ? `Ładuje telefon · ${batteryPctNow}%`
+                  : `Ładuj telefon (${batteryPctNow}%)`}
+              </span>
+            </button>
+          );
+        })()}
+
+      {/* Speed Camera Flash Overlay */}
+      {speedCameraFlashUntilMs > Date.now() && (
+        <div className="pointer-events-none fixed inset-0 z-[115] bg-white/75 animate-ping" />
+      )}
+
+      {/* Interactive Fullscreen World Map & GPS Navigation Modal */}
+      <WorldMapGpsModal
+        isOpen={worldMapModalOpen}
+        onClose={() => setWorldMapModalOpen(false)}
+        playerX={activeDriveRef.current ? activeDriveRef.current.x : charRef.current.x}
+        playerY={activeDriveRef.current ? activeDriveRef.current.y : charRef.current.y}
+        inVehicle={isDrivingMode}
+        save={save}
+        activeDestinationId={selectedTarget?.id ?? null}
+        activeCustomDestination={
+          selectedTarget?.id === 'custom'
+            ? {
+                x: selectedTarget.walkPoint.x,
+                y: selectedTarget.walkPoint.y,
+                label: selectedTarget.label,
+              }
+            : null
+        }
+        onSelectDestination={(loc) => {
+          setSelectedTarget({
+            id: loc.id,
+            label: loc.name,
+            walkPoint: loc.walkPoint,
+            curbPoint: loc.curbPoint,
+            carParkSpot: loc.carParkSpot,
+          });
+          if (activeDriveRef.current) {
+            const drv = activeDriveRef.current;
+            const path = buildRoadDrivePath(
+              { x: drv.x, y: drv.y },
+              { x: loc.carParkSpot.x, y: loc.carParkSpot.y }
+            );
+            drv.waypoints = path;
+            drv.parkFinalPos = { ...loc.carParkSpot };
+            drv.walkExitPos = { ...loc.walkPoint };
+            walkGpsWaypointsRef.current = [];
+            drv.autopilotTarget = {
+              x: loc.carParkSpot.x,
+              y: loc.carParkSpot.y,
+              label: loc.name,
+              parkSpot: loc.carParkSpot,
+              walkExit: loc.walkPoint,
+            };
+            drv.destLabel = loc.name;
+            activeDestMarkerRef.current = {
+              x: loc.carParkSpot.x,
+              y: loc.carParkSpot.y,
+              label: loc.name,
+            };
+            showToast('ok', `🧭 Wyznaczono trasę GPS do: ${loc.name}. Jedź wzdłuż niebieskiej linii!`);
+          } else {
+            const ch = charRef.current;
+            walkGpsWaypointsRef.current = buildRoadDrivePath(
+              { x: ch.x, y: ch.y },
+              { x: loc.walkPoint.x, y: loc.walkPoint.y }
+            );
+            activeDestMarkerRef.current = {
+              x: loc.walkPoint.x,
+              y: loc.walkPoint.y,
+              label: loc.name,
+            };
+            showToast('ok', `🧭 Wyznaczono trasę GPS do: ${loc.name}.`);
+          }
+        }}
+        onSelectCustomDestination={(dest) => {
+          const snapped = snapPointToNearestRoad(dest.x, dest.y);
+          setSelectedTarget({
+            id: 'custom',
+            label: dest.label,
+            walkPoint: { x: dest.x, y: dest.y },
+            curbPoint: snapped.curbPoint,
+            carParkSpot: snapped.carParkSpot,
+          });
+          if (activeDriveRef.current) {
+            const drv = activeDriveRef.current;
+            const path = buildRoadDrivePath(
+              { x: drv.x, y: drv.y },
+              snapped.carParkSpot
+            );
+            drv.waypoints = path;
+            drv.parkFinalPos = { ...snapped.carParkSpot };
+            drv.walkExitPos = { ...snapped.walkPoint };
+            walkGpsWaypointsRef.current = [];
+            drv.autopilotTarget = {
+              x: dest.x,
+              y: dest.y,
+              label: dest.label,
+              parkSpot: { ...snapped.carParkSpot },
+              walkExit: { ...snapped.walkPoint },
+            };
+            drv.destLabel = dest.label;
+            activeDestMarkerRef.current = {
+              x: dest.x,
+              y: dest.y,
+              label: dest.label,
+            };
+            showToast('ok', `🧭 Wyznaczono trasę GPS: ${dest.label}.`);
+          } else {
+            const ch = charRef.current;
+            walkGpsWaypointsRef.current = buildRoadDrivePath(
+              { x: ch.x, y: ch.y },
+              { x: dest.x, y: dest.y }
+            );
+            activeDestMarkerRef.current = {
+              x: dest.x,
+              y: dest.y,
+              label: dest.label,
+            };
+            showToast('ok', `🧭 Ustawiono cel GPS: ${dest.label}.`);
+          }
+        }}
+        onStartAutopilotToDestination={handleStartAutopilotToPoint}
+        onClearDestination={() => {
+          setSelectedTarget(null);
+          activeDestMarkerRef.current = null;
+          walkGpsWaypointsRef.current = [];
+          if (activeDriveRef.current) {
+            activeDriveRef.current.waypoints = [];
+            activeDriveRef.current.autopilotTarget = null;
+            activeDriveRef.current.destLabel = '';
+          }
+        }}
+        fineHistory={fineHistory}
+        onStartAutopilotExtraInPost={() => handleToggleAutopilotExtraInPost(true)}
+        isAutopilotExtraActive={autopilotExtraInPost}
+      />
+
+      {/* Interactive WC Restroom Cabin Modal (Safe 0% Police Risk Cannabis & White Powder Consumption) */}
+      {openWcToiletModal && (() => {
+        const carriedCannabisWc = roundGrams(subState.backpack.cannabisGrams);
+        const carriedPowderWc = roundGrams(subState.backpack.whitePowderGrams);
+        const wcCannabisDose = roundGrams(
+          Math.min(Math.max(0.2, carriedCannabisWc), Math.max(0.2, wcUseCannabisGrams))
+        );
+        const wcPowderDose = roundGrams(
+          Math.min(Math.max(0.2, carriedPowderWc), Math.max(0.2, wcUsePowderGrams))
+        );
+
+        return (
+          <div className="fixed inset-0 z-[120] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
+            <div className="w-full max-w-lg rounded-2xl border border-sky-500/60 bg-slate-900 text-white shadow-2xl overflow-hidden">
+              <div className="flex items-center justify-between gap-3 border-b border-slate-800 bg-slate-950/90 px-4 py-3.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-lg">🚻</span>
+                    <h3 className="font-display text-base font-bold text-white truncate">
+                      Kabina Toalety WC · {openWcToiletModal.locationLabel}
+                    </h3>
+                  </div>
+                  <p className="text-[11px] text-emerald-400 font-semibold mt-0.5">
+                    🔒 Drzwi zamknięte od środka · 100% prywatności · 0% ryzyka problemu z policją
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpenWcToiletModal(null)}
+                  className="w-8 h-8 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-300 cursor-pointer shrink-0"
+                  aria-label="Zamknij toaletę WC"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 space-y-3.5 max-h-[80vh] overflow-y-auto">
+                {/* 1. Standard WC & Washbasin Action */}
+                <div className="rounded-xl border border-sky-500/40 bg-sky-950/35 p-3 flex flex-wrap items-center justify-between gap-2.5">
+                  <div>
+                    <p className="text-xs font-bold text-sky-200">
+                      🚽 Toaleta WC i Umywalka
+                    </p>
+                    <p className="text-[11px] text-slate-300">
+                      Skorzystaj z toalety i odśwież się przy umywalce (+4% Wypoczęcia, +3% Szczęścia, -4% Lęku).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleUseWcToilet(openWcToiletModal.locationLabel)}
+                    className="min-h-[38px] rounded-xl bg-sky-600 hover:bg-sky-500 px-3.5 py-2 text-xs font-bold text-white shadow cursor-pointer shrink-0"
+                  >
+                    🚽 Skorzystaj z WC i umyj ręce
+                  </button>
+                </div>
+
+                {/* 2. Safe Substance Consumption inside WC Stall (0% Police Risk) */}
+                <div className="rounded-xl border border-emerald-500/40 bg-slate-950/75 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
+                        🛡️ Bezpieczne zażycie w kabinie WC (0% ryzyka policji)
+                      </p>
+                      <p className="text-[11px] text-slate-300 mt-0.5">
+                        W zamkniętej toalecie WC nikt Cię nie widzi i nikt nie wezwie patrolu — pełny brak problemów z policją.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Cannabis in WC */}
+                  <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/25 p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-emerald-200">
+                        🌿 Susz konopny (w plecaku: {formatGramsPL(carriedCannabisWc)})
+                      </span>
+                      <span className="font-mono font-bold text-emerald-400">
+                        Dawka: {formatGramsPL(carriedCannabisWc >= 0.2 ? wcCannabisDose : 0)}
+                      </span>
+                    </div>
+                    {carriedCannabisWc >= 0.2 ? (
+                      <>
+                        <div className="flex flex-wrap gap-1">
+                          {[0.2, 0.5, 1, 1.5, 2, 3].map((p) => (
+                            <button
+                              key={p}
+                              type="button"
+                              disabled={carriedCannabisWc < p}
+                              onClick={() => setWcUseCannabisGrams(p)}
+                              className={`px-2 py-1 rounded border text-[10px] font-bold cursor-pointer disabled:opacity-35 ${
+                                Math.abs(wcCannabisDose - p) < 0.05
+                                  ? 'border-emerald-400 bg-emerald-600 text-white'
+                                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-emerald-500'
+                              }`}
+                            >
+                              {formatGramsPL(p)}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => setWcUseCannabisGrams(carriedCannabisWc)}
+                            className={`px-2 py-1 rounded border text-[10px] font-bold cursor-pointer ${
+                              Math.abs(wcCannabisDose - carriedCannabisWc) < 0.05
+                                ? 'border-emerald-400 bg-emerald-600 text-white'
+                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-emerald-500'
+                            }`}
+                          >
+                            Max ({formatGramsPL(carriedCannabisWc)})
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUseSubstanceInWc(
+                              'cannabis',
+                              wcCannabisDose,
+                              openWcToiletModal.locationLabel
+                            )
+                          }
+                          className="w-full min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-xs font-bold text-white shadow cursor-pointer"
+                        >
+                          🌿 Zapal susz konopny w toalecie WC (−{formatGramsPL(wcCannabisDose)} · 0% ryzyka policji)
+                        </button>
+                      </>
+                    ) : (
+                      <p className="text-[11px] text-slate-400">
+                        Brak suszu konopnego w plecaku (min. 0,2 g — kupisz w zaułku za Żabką lub weźmiesz ze schowka pod łóżkiem).
+                      </p>
+                    )}
+                  </div>
+
+                  {/* White Powder in WC */}
+                  <div className="rounded-xl border border-sky-500/35 bg-sky-950/25 p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-sky-200">
+                        ❄️ Biały proszek (w plecaku: {formatGramsPL(carriedPowderWc)})
+                      </span>
+                      <span className="font-mono font-bold text-sky-400">
+                        Dawka: {formatGramsPL(carriedPowderWc >= 0.2 ? wcPowderDose : 0)}
+                      </span>
+                    </div>
+                    {carriedPowderWc >= 0.2 ? (
+                      <>
+                        <div className="flex flex-wrap gap-1">
+                          {[0.2, 0.5, 1, 2, 3].map((p) => (
+                            <button
+                              key={p}
+                              type="button"
+                              disabled={carriedPowderWc < p}
+                              onClick={() => setWcUsePowderGrams(p)}
+                              className={`px-2 py-1 rounded border text-[10px] font-bold cursor-pointer disabled:opacity-35 ${
+                                Math.abs(wcPowderDose - p) < 0.05
+                                  ? 'border-sky-400 bg-sky-600 text-white'
+                                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-sky-500'
+                              }`}
+                            >
+                              {formatGramsPL(p)}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => setWcUsePowderGrams(carriedPowderWc)}
+                            className={`px-2 py-1 rounded border text-[10px] font-bold cursor-pointer ${
+                              Math.abs(wcPowderDose - carriedPowderWc) < 0.05
+                                ? 'border-sky-400 bg-sky-600 text-white'
+                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-sky-500'
+                            }`}
+                          >
+                            Max ({formatGramsPL(carriedPowderWc)})
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUseSubstanceInWc(
+                              'white_powder',
+                              wcPowderDose,
+                              openWcToiletModal.locationLabel
+                            )
+                          }
+                          className="w-full min-h-[38px] rounded-xl bg-sky-600 hover:bg-sky-500 px-3 py-2 text-xs font-bold text-white shadow cursor-pointer"
+                        >
+                          ❄️ Zażyj biały proszek w toalecie WC (−{formatGramsPL(wcPowderDose)} · 0% ryzyka policji)
+                        </button>
+                      </>
+                    ) : (
+                      <p className="text-[11px] text-slate-400">
+                        Brak białego proszku w plecaku (min. 0,2 g — kupisz w zaułku za Żabką lub weźmiesz ze schowka pod łóżkiem).
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* PKP Railway Station Timetable, Ticket Office & Live Train Tracker Modal */}
+      {openRailwayStationId && (
+        <RailwayStationModal
+          stationId={openRailwayStationId}
+          currentTimeMinutes={save.currentTimeMinutes}
+          cash={save.cashBalance ?? 0}
+          bankBalance={
+            typeof save.bankBalance === 'number' ? save.bankBalance : save.balance
+          }
+          onClose={() => setOpenRailwayStationId(null)}
+          onTravelByTrain={handleTravelByTrain}
+          onWaitMinutes={handleWaitAtRailwayStation}
+        />
+      )}
+
+      {/* Interactive Armed Robbery Modal for Żabkas & Small Shops */}
+      {activeShopRobbery && (
+        <ShopRobberyModal
+          session={activeShopRobbery}
+          onAction={handleShopRobberyAction}
+          onCompleteAndExit={handleCompleteShopRobbery}
+        />
+      )}
+    </div>
+  );
+};

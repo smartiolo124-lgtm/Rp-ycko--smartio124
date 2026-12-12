@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <rect width="200" height="200" fill="#ffffff"/>
+  <g fill="none" stroke="#000000" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="100" cy="100" r="74"/>
+    <!-- Upper V -->
+    <polyline points="72,33 100,92 128,33"/>
+    <!-- Horizontal gap bar under V / above W -->
+    <line x1="91" y1="106" x2="109" y2="106" stroke-width="8"/>
+    <!-- Lower W -->
+    <polyline points="42,57 81,150 100,109 119,150 158,57"/>
+  </g>
+</svg>

@@ -1,0 +1,2123 @@
+export type SlotId = 1 | 2 | 3;
+
+export type ActiveTab =
+  | 'me'
+  | 'live'
+  | 'overview'
+  | 'inventory'
+  | 'garage'
+  | 'hideout'
+  | 'parents'
+  | 'work'
+  | 'trucking'
+  | 'trading'
+  | 'loans'
+  | 'casino'
+  | 'atm'
+  | 'slots';
+
+export type OutfitId =
+  | 'basic_tshirt'
+  | 'tracksuit_black'
+  | 'streetwear_bomber'
+  | 'leather_jacket'
+  | 'suit_business'
+  | 'luxury_designer'
+  | 'prestige_silk_polo'
+  | 'prestige_cashmere_blazer'
+  | 'prestige_monogram_streetwear'
+  | 'prestige_bespoke_tuxedo'
+  | 'prestige_fur_shearling_vip'
+  | 'prestige_royal_diamond_gala';
+
+export interface OutfitSpec {
+  id: OutfitId;
+  name: string;
+  shortName: string;
+  price: number;
+  icon: string;
+  shopTier?: 'standard' | 'prestige';
+  styleTag: string;
+  effectSummary: string;
+  description: string;
+  nightStealthBonus: number;
+  courtBonus: number;
+  jobInterviewBonus: number;
+  stressReliefBonus: number;
+  prestigeBonus: number;
+  topDownShirtHex: string;
+}
+
+export type ModularClothingSlot = 'top' | 'bottom' | 'shoes';
+
+export type ModularClothingTier = 'used' | 'budget' | 'branded' | 'premium' | 'luxury';
+
+export interface ModularWardrobeState {
+  ownedTopIds: string[];
+  ownedBottomIds: string[];
+  ownedShoeIds: string[];
+  equippedTopId: string;
+  equippedBottomId: string;
+  equippedShoeId: string;
+}
+
+export interface PlayerElectronicsState {
+  ownedIds: string[];
+  /** Stored portable powerbank charge in battery-percent equivalents (0 .. maxCapacityPct, e.g. 100, 200, 300) */
+  powerBankChargePct: number;
+  /** Last in-game date ISO or minute marker for remote PC/laptop task cooldown tracking */
+  lastRemoteGigDate?: string | null;
+  remoteGigsToday?: number;
+}
+
+export interface PlayerHomeGymState {
+  ownedIds: string[];
+  totalHomeWorkouts: number;
+  lastWorkoutDate?: string | null;
+  workoutsToday?: number;
+}
+
+export type OnlineOrderItemKind = 'clothing' | 'electronics' | 'home_gym';
+
+export interface OnlineOrderItem {
+  kind: OnlineOrderItemKind;
+  itemId: string;
+  name: string;
+  price: number;
+}
+
+export interface OnlineOrderRecord {
+  id: string;
+  storeName: string;
+  storeKey: string;
+  items: OnlineOrderItem[];
+  totalPaid: number;
+  deliveryFee: number;
+  orderedDate: string;
+  orderedTotalMinutes: number;
+  deliverAtTotalMinutes: number;
+  pickedUp: boolean;
+}
+
+export interface BrowserForumComment {
+  id: string;
+  threadId: string;
+  author: string;
+  text: string;
+  date: string;
+}
+
+export type WatchId =
+  | 'watch_sport_digital'
+  | 'watch_minimal_leather'
+  | 'watch_steel_chrono'
+  | 'watch_diver_ceramic'
+  | 'watch_bicolor_steel_gold'
+  | 'watch_solid_gold_18k'
+  | 'watch_rose_gold_chrono'
+  | 'watch_gold_diamond_bezel'
+  | 'watch_tourbillon_imperial';
+
+export interface WatchSpec {
+  id: WatchId;
+  name: string;
+  shortName: string;
+  brandTierLabel: string;
+  materialLabel: string;
+  price: number;
+  icon: string;
+  effectSummary: string;
+  description: string;
+  prestigeBonus: number;
+  jobInterviewBonus: number;
+  courtBonus: number;
+  stressReliefBonus: number;
+  caseHex: string;
+  dialHex: string;
+  strapHex: string;
+  hasDiamonds?: boolean;
+}
+
+export type AtmTypeId = 'bank' | 'network' | 'express';
+export type AtmMachineId = AtmTypeId;
+
+export interface AtmMachineSpec {
+  id: AtmTypeId;
+  name: string;
+  subtitle: string;
+  feeRate: number; // e.g. 0, 0.025, 0.08
+  feeLabel: string;
+  dailyLimit: number;
+  description: string;
+}
+
+export interface AtmDailyUsage {
+  date: string; // YYYY-MM-DD (resets automatically when game date changes at 00:00)
+  bank: number;
+  network: number;
+  express: number;
+  depositBank?: number;
+  depositNetwork?: number;
+  depositExpress?: number;
+}
+
+export type LegalStatus =
+  | 'NIEPOSZUKIWANY'
+  | 'GRZYWNA_DO_ZAPLATY'
+  | 'PODEJRZANY'
+  | 'POSZUKIWANY'
+  | 'SKAZANY';
+
+export type CaseProceedingStatus =
+  | 'NIEWYKRYTA'
+  | 'W_TRAKCIE_DOCHODZENIA'
+  | 'PODEJRZANY'
+  | 'ZATRZYMANY'
+  | 'OSKARZONY'
+  | 'WINNY'
+  | 'NIEWINNY'
+  | 'UMORZONA';
+
+export type JudgeStyle = 'lagodny' | 'umiarkowany' | 'surowy';
+
+export interface JudgeProfile {
+  id: string;
+  name: string;
+  title: string;
+  style: JudgeStyle;
+  styleLabel: string;
+  description: string;
+}
+
+export type HeavyCrimeKind =
+  | 'drug_transport'
+  | 'smuggling'
+  | 'large_illegal_possession'
+  | 'violent_crime'
+  | 'armed_robbery';
+
+export type HeavyArrestStep = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+export interface HeavyArrestProcedureState {
+  id: string;
+  caseNumber: string;
+  protocolNumber: string;
+  crimeKind: HeavyCrimeKind;
+  crimeTitle: string;
+  charges: string[];
+  seizedEvidence: string[];
+  confiscatedCash: number;
+  basePrisonDays: number;
+  baseFineAmount: number;
+  victimDamagesPln: number;
+  severity: CourtCaseSeverity;
+  evidenceStrength: CourtEvidenceStrength;
+  currentStep: HeavyArrestStep;
+  startedDate: string;
+  interrogationCompleted: boolean;
+  selectedPlea?: CourtDefensePlea;
+  ownVersionText?: string;
+  indicatedWitnesses?: string[];
+  presentedEvidence?: string[];
+  lawyerRequested?: boolean;
+  prosecutorName: string;
+  prosecutorMotionForDetention: boolean;
+  prosecutorMotionGrounds: string[];
+  judgeProfile: JudgeProfile;
+  detentionDecision?: 'applied' | 'refused_preventive_measures';
+  detentionDaysApplied?: number;
+  preventiveMeasuresApplied?: string[];
+  smugglingBaronId?: SmugglingBaronId;
+  smugglingBaronAlias?: string;
+  smugglingCargoKg?: number;
+}
+
+export interface PreventiveMeasureRecord {
+  id: string;
+  caseNumber: string;
+  measures: Array<'dozor_policji' | 'poreczenie_majatkowe' | 'zakaz_opuszczania_kraju'>;
+  bailAmountPaid?: number;
+  appliedDate: string;
+  active: boolean;
+}
+
+export interface CriminalCaseRegistryEntry {
+  id: string;
+  caseNumber: string;
+  title: string;
+  crimeCategory: string;
+  startedDate: string;
+  updatedDate: string;
+  proceedingStatus: CaseProceedingStatus;
+  perpetratorKnown: boolean;
+  evidenceSummary: string[];
+  protocolNumber?: string;
+  prosecutorName?: string;
+  judgeName?: string;
+  judgeStyle?: JudgeStyle;
+  verdictSummary?: string;
+  timeline: Array<{
+    date: string;
+    stage: string;
+    status: CaseProceedingStatus;
+    detail: string;
+  }>;
+}
+
+export type PrisonRegimeType = 'zamkniety' | 'polotwarty';
+
+export interface PrisonPassRecord {
+  id: string;
+  requestedDate: string;
+  durationDays: number;
+  justification: string;
+  regimeAtRequest: PrisonRegimeType;
+  behaviorAtRequest: number;
+  escapeRisk: 'niskie' | 'umiarkowane' | 'wysokie';
+  status: 'active' | 'returned_on_time' | 'violated_overdue' | 'rejected';
+  decisionReason: string;
+  returnDeadlineTotalMinutes?: number;
+  returnDeadlineDate?: string;
+  pausedPrisonRemainingMinutes?: number;
+  pausedPrisonSentence?: PrisonSentence;
+}
+
+export interface SdeViolationRecord {
+  id: string;
+  date: string;
+  timeLabel: string;
+  locationLabel: string;
+  description: string;
+  reportedToCourt: boolean;
+  consequence: 'warning' | 'revoked_to_prison';
+}
+
+export interface ElectronicMonitoringSdeState {
+  active: boolean;
+  caseNumber: string;
+  reason: string;
+  grantedDate: string;
+  totalMinutes: number;
+  remainingMinutes: number;
+  allowedStartHour: number;
+  allowedEndHour: number;
+  scheduleLabel: string;
+  residenceLabel: string;
+  householdConsentConfirmed: boolean;
+  technicalConditionsMet: boolean;
+  violationsCount: number;
+  violations: SdeViolationRecord[];
+  lastViolationTotalMin?: number;
+}
+
+export interface PoliceInvestigation {
+  id: string;
+  crimeLabel: string;
+  startedDate: string;
+  totalMinutes: number; // 12–48h in game minutes (720..2880)
+  remainingMinutes: number;
+  identificationChance: number; // 0.05..0.95
+  wasDaylight: boolean;
+  alarmTriggered: boolean;
+  severity: 'break_in' | 'car_theft';
+  estimatedFine: number;
+  estimatedPrisonDays: number;
+  proceedingStatus?: CaseProceedingStatus;
+  perpetratorIdentified?: boolean;
+  hasWitnesses?: boolean;
+  hasCctvFootage?: boolean;
+  hasFingerprints?: boolean;
+  caseRegistryId?: string;
+  isFailedVehicleTheft?: boolean;
+  vehicleLabel?: string;
+  vehicleValuePln?: number;
+}
+
+export interface CourtFine {
+  id: string;
+  reason: string;
+  amount: number;
+  issuedDate: string;
+  dueDate: string;
+  paid: boolean;
+  paidDate?: string;
+  paymentMethod?: 'bank' | 'cash' | 'arrest_converted';
+  authority?: string;
+  ticketNumber?: string;
+  penaltyPoints?: number;
+  location?: string;
+  installmentsCount?: number;
+  installmentAmount?: number;
+  installmentsPaid?: number;
+  nextInstallmentDueDate?: string;
+  vehicleRestitutionPln?: number;
+  finePenaltyPln?: number;
+}
+
+export type PrisonAppealMode = 'self' | 'lawyer';
+
+export type PrisonAppealStatus = 'pending' | 'accepted_reduced' | 'accepted_released' | 'rejected';
+
+export interface PrisonAppealRecord {
+  mode: PrisonAppealMode;
+  filedDate: string;
+  costPaid: number;
+  successChance: number;
+  reviewTotalMinutes: number;
+  reviewRemainingMinutes: number;
+  status: PrisonAppealStatus;
+  resolvedDate?: string;
+  reductionPct?: number;
+  outcomeSummary?: string;
+}
+
+export interface PrisonSentence {
+  reason: string;
+  startedDate: string;
+  totalMinutes: number;
+  remainingMinutes: number;
+  postReleaseFineAmount?: number;
+  caseNumber?: string;
+  defensePlea?: CourtDefensePlea;
+  emotionalStance?: CourtEmotionalStance;
+  voluntarySurrender?: boolean;
+  wasFirstOffender?: boolean;
+  severity?: CourtCaseSeverity;
+  appeal?: PrisonAppealRecord | null;
+  regime?: PrisonRegimeType;
+  judgeName?: string;
+  judgeStyle?: JudgeStyle;
+}
+
+export interface PretrialDetention {
+  reason: string;
+  startedDate: string;
+  totalMinutes: number; // 3–14 days in minutes
+  remainingMinutes: number;
+  baseVerdictDays: number;
+  baseVerdictFine: number;
+  lawyerHired: boolean;
+  lawyerFee: number;
+  smugglingBaronId?: SmugglingBaronId;
+  smugglingBaronAlias?: string;
+  smugglingCargoKg?: number;
+  cooperatedWithPolice?: boolean;
+  caseNumber?: string;
+  protocolNumber?: string;
+  prosecutorName?: string;
+  judgeProfile?: JudgeProfile;
+  detentionGrounds?: string[];
+  releaseMotionSubmitted?: boolean;
+  releaseMotionResult?: 'pending' | 'granted' | 'rejected';
+  releaseMotionNote?: string;
+  periodReviewCount?: number;
+}
+
+export interface LegalNotification {
+  id: string;
+  text: string;
+  tone: 'info' | 'warning' | 'danger' | 'success';
+  date: string;
+}
+
+export type VerdictTabStatus = 'new' | 'in_progress' | 'completed';
+
+export type CourtDefensePlea = 'guilty' | 'not_guilty' | 'refuse_testimony' | 'own_version';
+
+export type CourtEmotionalStance = 'remorseful' | 'crying' | 'sad' | 'cold';
+
+export type CourtEvidenceStrength = 'strong' | 'weak';
+
+export type CourtCaseStatus = 'awaiting_plea' | 'under_review';
+
+export type CourtCaseSeverity =
+  | 'break_in'
+  | 'car_theft'
+  | 'dui'
+  | 'unpaid_fines'
+  | 'no_license'
+  | 'bike_robbery'
+  | 'financial_crime'
+  | 'drug_possession_small'
+  | 'drug_possession_large';
+
+export interface CourtCaseRecord {
+  id: string;
+  caseNumber: string;
+  charges: string[];
+  summary: string;
+  evidenceItems: string[];
+  evidenceStrength: CourtEvidenceStrength;
+  severity: CourtCaseSeverity;
+  filedDate: string;
+  basePrisonDays: number;
+  baseFineAmount: number;
+  lawyerHired?: boolean;
+  voluntarySurrender?: boolean;
+  pleaDealBonusPct?: number;
+  status: CourtCaseStatus;
+  selectedPlea?: CourtDefensePlea;
+  selectedStance?: CourtEmotionalStance;
+  reviewTotalMinutes?: number;
+  reviewRemainingMinutes?: number;
+  // Expanded RP defense & judicial metadata
+  proceedingStatus?: CaseProceedingStatus;
+  ownVersionText?: string;
+  indicatedWitnesses?: string[];
+  presentedEvidence?: string[];
+  victimDamagesPln?: number;
+  judgeProfile?: JudgeProfile;
+  prosecutorName?: string;
+  detentionProtocolNumber?: string;
+  // DUI / Judicial Driving Ban metadata
+  isFirstDuiNoPrison?: boolean;
+  duiPromile?: number;
+  duiBanMonths?: number;
+  duiCarLabel?: string;
+  duiEquivalentValueFine?: number;
+  duiOffenseLabel?: string;
+}
+
+export interface SuspendedSentenceRecord {
+  id: string;
+  verdictId: string;
+  caseNumber: string;
+  reason: string;
+  prisonDaysToServe: number;
+  suspendedMonthsLabel: string;
+  probationTotalMinutes: number;
+  probationRemainingMinutes: number;
+  startedDate: string;
+  fineAmount?: number;
+}
+
+export interface LegalVerdictRecord {
+  id: string;
+  caseNumber: string;
+  reason: string;
+  courtName: string;
+  issuedDate: string;
+  completedDate?: string;
+  prisonDays: number;
+  fineAmount?: number;
+  status: VerdictTabStatus;
+  isConviction: boolean;
+  outcomeType?: 'conviction' | 'dismissed' | 'acquitted' | 'fine_only' | 'suspended' | 'parole' | 'sde_electronic';
+  defensePlea?: CourtDefensePlea;
+  emotionalStance?: CourtEmotionalStance;
+  probationDays?: number;
+  probationLabel?: string;
+  suspendedId?: string;
+  revoked?: boolean;
+  appealNote?: string;
+  proceedingStatus?: CaseProceedingStatus;
+  judgeName?: string;
+  judgeStyle?: JudgeStyle;
+  ownVersionText?: string;
+  indicatedWitnesses?: string[];
+  presentedEvidence?: string[];
+  mitigatingFactors?: string[];
+  aggravatingFactors?: string[];
+}
+
+export type HomeSearchWarrantPhase = 'warrant_presented' | 'completed';
+
+export type HomeSearchWarrantTriggerBasis =
+  | 'high_suspicion'
+  | 'recent_similar_conviction'
+  | 'both';
+
+export interface HomeSearchSeizedItem {
+  id: string;
+  category: 'relay_suitcase' | 'militaria_gear' | 'stolen_parts' | 'stolen_car' | 'under_bed_cash';
+  label: string;
+  locationFound: string;
+  evidenceWeight: 'high' | 'medium';
+  estimatedValue?: number;
+}
+
+export interface HomeSearchWarrantRecord {
+  id: string;
+  warrantNumber: string;
+  courtName: string;
+  issuedDate: string;
+  crimeLabel: string;
+  severity: 'break_in' | 'car_theft';
+  estimatedFine: number;
+  estimatedPrisonDays: number;
+  triggerBasis: HomeSearchWarrantTriggerBasis;
+  triggerReasons: string[];
+  phase: HomeSearchWarrantPhase;
+  roomsChecked?: string[];
+  seizedItems?: HomeSearchSeizedItem[];
+  foundEvidence?: boolean;
+  hideoutRemainedSafe?: boolean;
+  resultingCaseNumber?: string;
+  outcomeSummary?: string;
+}
+
+export interface DrivingBanRecord {
+  active: boolean;
+  issuedDate: string;
+  untilDate: string | null; // null if lifetime
+  lifetime: boolean;
+  months: number;
+  reason: string;
+  caseNumber: string;
+  promile?: number;
+}
+
+export interface PlayerNewsArticle {
+  id: string;
+  date: string;
+  category: 'police_dui' | 'court' | 'general';
+  source: string;
+  title: string;
+  body: string;
+  promile?: number;
+  carLabel?: string;
+  urgent?: boolean;
+}
+
+export interface DriverRobberyCrimeRecord {
+  id: string;
+  date: string;
+  driverName?: string;
+  carLabel?: string;
+  plateNumber: string;
+  moneyStolen?: number;
+  reportedToPolice: boolean;
+  type?: string;
+  victimName?: string;
+  vehicleLabel?: string;
+  vehicleValue?: number;
+  cashStolen?: number;
+  weaponUsed?: string;
+  witnessesCount?: number;
+  wantedLevelAfter?: number;
+  locationLabel?: string;
+}
+
+export interface StolenVehicleCrimeRecord {
+  id: string;
+  date: string;
+  brand: string;
+  modelName: string;
+  plateNumber: string;
+  estimatedValue: number;
+  driverName: string;
+  storedInHideout: boolean;
+  carId?: string;
+  victimName?: string;
+  method?: string;
+}
+
+export interface LegalState {
+  status: LegalStatus;
+  wantedByPolice: boolean;
+  wantedReason: string | null;
+  wantedSeverity: 'break_in' | 'car_theft' | null;
+  wantedEstimatedFine: number;
+  wantedEstimatedPrisonDays: number;
+  wantedLevel?: number;
+  wantedPlates?: string[];
+  activeInvestigation: PoliceInvestigation | null;
+  activeHomeSearchWarrant?: HomeSearchWarrantRecord | null;
+  lastHomeSearchWarrantDate?: string | null;
+  homeSearchHistoryCount?: number;
+  pretrialDetention: PretrialDetention | null;
+  courtFines: CourtFine[];
+  prisonSentence: PrisonSentence | null;
+  verdicts?: LegalVerdictRecord[];
+  pendingCourtCases?: CourtCaseRecord[];
+  suspendedSentences?: SuspendedSentenceRecord[];
+  drivingBan?: DrivingBanRecord | null;
+  duiArrestsCount?: number;
+  speedingRecidivismDates?: string[]; // Daty mandatów za prędkość +31 km/h i więcej (okno recydywy 2 lata)
+  licenseSuspensionUntilDate?: string | null; // Administracyjne zatrzymanie prawa jazdy na 3 mies. (>50 km/h w zabudowanym)
+  licenseSuspensionReason?: string | null;
+  lastLegalNotice: LegalNotification | null;
+  // Expanded RP Police, Prosecutor, Court & Penitentiary State
+  activeHeavyArrestProcedure?: HeavyArrestProcedureState | null;
+  preventiveMeasures?: PreventiveMeasureRecord[];
+  caseRegistry?: CriminalCaseRegistryEntry[];
+  electronicMonitoringSde?: ElectronicMonitoringSdeState | null;
+}
+
+export type PrisonBehaviorId = 'normal' | 'friendly' | 'serious' | 'angry';
+
+export type PrisonInmateId = 'kosa' | 'mlody' | 'borys' | 'cichy';
+
+export interface PrisonInmateState {
+  id: PrisonInmateId;
+  relation: number; // -100 .. +100
+  cooldownUntilTotalMin: number; // total elapsed game minutes
+  perkUsedCount: number;
+}
+
+export interface PrisonDailyLogEntry {
+  id: string;
+  date: string;
+  text: string;
+  tone: 'positive' | 'neutral' | 'warning' | 'negative';
+}
+
+export interface PrisonState {
+  behavior: PrisonBehaviorId;
+  inmates: Record<PrisonInmateId, PrisonInmateState>;
+  dailyLogs: PrisonDailyLogEntry[];
+  kosaContactUnlocked: boolean;
+  lastFatigueAutoAngryMin?: number;
+  goodBehavior?: number; // 0..100 (starts at 50)
+  disciplinaryInfractions?: number;
+  lastWorkDate?: string;
+  lastResocDate?: string;
+  lastParoleDeniedDate?: string;
+  regime?: PrisonRegimeType;
+  activePass?: PrisonPassRecord | null;
+  passHistory?: PrisonPassRecord[];
+  lastPassGrantedDate?: string | null;
+  passDaysUsedThisYear?: number;
+  passYearTracker?: number;
+  assignedCellNumber?: 1 | 2 | 3 | 4;
+  lastGuardCheckDate?: string;
+}
+
+export type PropertyId =
+  | 'dirty_old_block'
+  | 'prl_block_2room'
+  | 'studio_block'
+  | 'flat_2room'
+  | 'modern_block_3room'
+  | 'apt_center'
+  | 'apt_marina'
+  | 'loft_industrial'
+  | 'townhouse_row'
+  | 'house_suburb'
+  | 'house_garden'
+  | 'house_modern_barn'
+  | 'villa_pool'
+  | 'penthouse_sky'
+  | 'penthouse_marina'
+  | 'villa_konstancin'
+  | 'villa_hyper_cliff'
+  | 'palace_royal'
+  | 'cottage_gryfow_mtn'
+  | 'chalet_zakopane_vip'
+  | 'flat_stary_torun'
+  | 'apt_katowice_south'
+  | 'farm_zlotopolice'
+  | 'cottage_sosnowa'
+  | 'villa_ustka_sea'
+  | 'house_hel_peninsula';
+
+export type HotelId =
+  | 'hotel_transit'
+  | 'hotel_business'
+  | 'hotel_spa_resort'
+  | 'hotel_presidential'
+  | 'hotel_penthouse_100k'
+  | 'hotel_diamond_250k';
+
+export type NightclubId =
+  | 'club_puls'
+  | 'club_underground'
+  | 'club_onyx_vip'
+  | 'club_mirage_100k';
+
+export interface RealEstateState {
+  propertyId: PropertyId;
+  mode: 'rent' | 'owned';
+  ownedPropertyIds: PropertyId[];
+  evictionWarnings: number;
+  extraGarageSlots: number;
+}
+
+export type HideoutId =
+  | 'shed_forest'
+  | 'barn_suburbs'
+  | 'warehouse_outskirts'
+  | 'bunker_hangar';
+
+export interface HideoutSpec {
+  id: HideoutId;
+  tier: 1 | 2 | 3 | 4;
+  name: string;
+  shortName: string;
+  locationLabel: string;
+  subtitle: string;
+  buyPrice: number;
+  carSlots: number; // Capacity for stolen/hidden cars
+  bikeSlots: number; // Capacity for stolen/hidden bikes
+  cashLimit: number; // Capacity for stashed cash vault
+  features: string[];
+  accentHex: string;
+}
+
+export interface HideoutState {
+  ownedHideoutIds: HideoutId[];
+  activeHideoutId: HideoutId | null;
+  storedCash: number;
+  storedCars: import('./cars').OwnedCar[];
+  storedBikes: OwnedBike[];
+}
+
+export interface LiveVehiclePosition {
+  x: number;
+  y: number;
+  angle: number;
+  locationId?: string;
+}
+
+export type ConsumableItemId = 'energol' | 'coffee' | 'espresso';
+
+export type InventoryCategory = 'alcohol' | 'drinks' | 'food' | 'stimulants' | 'militaria' | 'medicine';
+
+export type MilitariaSlot = 'gloves' | 'balaclava' | 'knife' | 'gas_pistol' | 'ammo';
+
+export interface EquippedMilitariaGear {
+  glovesId: string | null;
+  balaclavaId: string | null;
+  weaponId: string | null;
+}
+
+export interface MilitariaPurchaseRecord {
+  id: string;
+  itemId: string;
+  itemName: string;
+  slot: MilitariaSlot;
+  paymentMethod: 'cash' | 'bank';
+  date: string;
+  price: number;
+}
+
+export type BikeModelId =
+  | 'bike_city_classic'
+  | 'bike_trekking_cross'
+  | 'bike_mtb_hardtail'
+  | 'bike_road_aero'
+  | 'bike_ebike_city'
+  | 'bike_enduro_full'
+  | 'bike_emtb_carbon_pro';
+
+export interface BikeSpec {
+  id: BikeModelId;
+  name: string;
+  categoryLabel: string;
+  price: number;
+  speedKmh: number;
+  isElectric: boolean;
+  workRestCostPct: number;
+  frameColor: string;
+  accentColor: string;
+  description: string;
+}
+
+export interface OwnedBike {
+  id: string;
+  modelId: BikeModelId;
+  name: string;
+  categoryLabel: string;
+  price: number;
+  fenceValue: number;
+  speedKmh: number;
+  isElectric: boolean;
+  workRestCostPct: number;
+  frameColor: string;
+  accentColor: string;
+  acquiredDate: string;
+  isStolen: boolean;
+}
+
+export interface InventoryItems {
+  energol: number;
+  coffee: number;
+  espresso: number;
+}
+
+export interface BackpackItemStack {
+  itemId: string;
+  quantity: number;
+  packUnitsLeft?: number;
+  purchasedPaymentMethod?: 'cash' | 'bank';
+}
+
+export interface DailyEnergolUsage {
+  date: string;
+  count: number;
+}
+
+export type DriveStyle = 'calm' | 'normal' | 'nervous' | 'aggressive' | 'sport';
+export type EditableDriveStyle = 'calm' | 'normal' | 'nervous' | 'aggressive';
+export type DrivingCameraMode = 'topdown' | 'cockpit';
+
+export interface ActiveDrivingSession {
+  isDriving: boolean;
+  carId: string;
+  originLabel: string;
+  destinationId: string;
+  destinationLabel: string;
+  walkPoint: { x: number; y: number };
+  curbPoint: { x: number; y: number };
+  carParkSpot: { x: number; y: number; angle: number };
+  progressPct: number; // 0..100
+  totalDistanceKm: number;
+  drivenKm: number;
+  speedKmh: number;
+  targetCruiseSpeedKmh?: number; // 30..140 km/h ACC cruise control target
+  autopilot: boolean;
+  driveStyle: DriveStyle;
+  cameraMode: DrivingCameraMode;
+  // Chop-shop escape drive (Opcja 2: Odjedź i pojedź do Dziupli)
+  isChopShopEscape?: boolean;
+  stolenEscapeCar?: import('./cars').OwnedCar;
+  chopShopPayout?: number; // exact 75% of marketValue in cash
+  chopShopMarketValue?: number;
+  chopShopWasNightWindow?: boolean; // true for 22:00 - 05:00 (+35%), false for 06:00 - 21:59 (-35%)
+  witnessReportedPlate?: boolean;
+  pursuitActive?: boolean;
+  pursuitPoliceDistanceM?: number;
+  pursuitEscapedOnce?: boolean;
+}
+
+export interface DrivingControlLogEntry {
+  id: string;
+  date: string;
+  reason: 'no_license' | 'dui' | 'stolen' | 'speeding' | 'no_lights' | 'no_ac' | 'chop_shop_pursuit';
+  carLabel: string;
+  speedKmh: number;
+  fineAmount: number;
+  towed: boolean;
+  sentToCourt: boolean;
+}
+
+export interface StrippedCarPartsPackage {
+  id: string;
+  carLabel: string;
+  carYear: number;
+  partsNames: string[];
+  partsCount: number;
+  cashValue: number;
+  marketValuePct: number;
+  acquiredDate: string;
+}
+
+export interface PolicePursuitLogEntry {
+  id: string;
+  date: string;
+  carLabel: string;
+  wasNightWindow: boolean;
+  outcome: 'escaped_to_chop_shop' | 'caught';
+  payoutOrConfiscatedCash: number;
+}
+
+export type CarSleepTerrainId = 'roadside' | 'forest' | 'gas_station' | 'alley' | 'garage';
+
+export type TransactionCategory =
+  | 'allowance'
+  | 'salary'
+  | 'family_loan'
+  | 'bank_loan'
+  | 'trading'
+  | 'casino'
+  | 'living'
+  | 'education'
+  | 'car'
+  | 'phone'
+  | 'atm'
+  | 'business'
+  | 'event';
+
+export interface BankTransaction {
+  id: string;
+  date: string; // YYYY-MM-DD
+  title: string;
+  counterparty: string;
+  category: TransactionCategory;
+  amount: number; // positive = income, negative = expense
+  balanceAfter: number;
+  flaggedSuspicious?: boolean;
+  suspicionReason?: string;
+}
+
+export interface FamilyLoan {
+  id: string;
+  lender: 'Mama' | 'Tata' | 'Rodzice';
+  principal: number;
+  remaining: number;
+  reason: string;
+  borrowedDate: string; // YYYY-MM-DD
+  dueDate: string; // YYYY-MM-DD
+  overdue: boolean;
+  repaid: boolean;
+}
+
+export type BlikRequestContactGroup = 'rodzice' | 'znajomi';
+
+export interface BlikRequestRecord {
+  id: string;
+  senderName: string;
+  contactGroup: BlikRequestContactGroup;
+  amount: number;
+  remaining: number;
+  reason: string;
+  date: string; // YYYY-MM-DD
+  status: 'approved' | 'rejected' | 'repaid';
+}
+
+export type BankLoanProductId =
+  | 'overdraft'
+  | 'cash_standard'
+  | 'consumer_plus'
+  | 'payday_fast'
+  | 'auto_cash'
+  | 'private_lender'
+  | 'consolidation'
+  | 'business_vip'
+  | 'mortgage_flex';
+
+export interface LoanProduct {
+  id: BankLoanProductId;
+  name: string;
+  lender: string;
+  description: string;
+  minAmount: number;
+  maxAmount: number;
+  apr: number; // RRSO %
+  termOptions: number[]; // months
+  minCreditScore: number;
+  requiresFullTimeJob: boolean;
+  riskNote: string;
+}
+
+export interface BankLoan {
+  id: string;
+  productId: BankLoanProductId;
+  name: string;
+  lender: string;
+  principal: number;
+  apr: number;
+  monthlyInstallment: number;
+  totalMonths: number;
+  remainingMonths: number;
+  remainingBalance: number;
+  startDate: string;
+  nextDueDate: string;
+  missedPayments: number;
+  penaltyAccrued: number;
+  status: 'active' | 'overdue' | 'collection' | 'paid';
+}
+
+export type CarLoanApplicationStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'completed'
+  | 'cancelled';
+
+export interface CarLoanCreditSnapshot {
+  creditScore: number;
+  hasLegalJob: boolean;
+  jobTitle?: string | null;
+  activeBankLoansCount: number;
+  hasOverdueOrCollection: boolean;
+  legalStatus: LegalStatus;
+  bankAccountBlocked: boolean;
+}
+
+export interface CarLoanApplication {
+  id: string;
+  dealershipId: string;
+  brand: string;
+  modelId: string;
+  modelName: string;
+  carPrice: number;
+  submittedDate: string;
+  waitDays: number; // 1..7 (max 7 days)
+  decisionDate: string;
+  status: CarLoanApplicationStatus;
+  approvedApr?: number;
+  decisionDateActual?: string;
+  decisionReasons?: string[];
+  creditSnapshot?: CarLoanCreditSnapshot;
+  parkSpot?: LiveVehiclePosition;
+}
+
+export type SmugglingBaronId = 'el_toro' | 'korsarz' | 'waz' | 'szejk';
+
+export type SmugglingCarTier = 'small' | 'medium' | 'van';
+
+export interface SmugglingChatMessage {
+  id: string;
+  sender: 'stranger' | 'baron' | 'player' | 'system';
+  text: string;
+  date: string;
+  offeredAmount?: number;
+}
+
+export interface SmugglingOffer {
+  id: string;
+  baronId: SmugglingBaronId;
+  baronAlias: string;
+  country: string;
+  routeLabel: string;
+  distanceKm: number;
+  cargoLabel: string;
+  cargoKg: number;
+  requiredTier: SmugglingCarTier;
+  initialOfferPln: number;
+  currentOfferPln: number;
+  maxWillingPln: number;
+  negotiationRounds: number;
+  status: 'unread' | 'negotiating' | 'agreed' | 'in_progress' | 'rejected' | 'completed' | 'busted';
+  createdDate: string;
+  messages: SmugglingChatMessage[];
+}
+
+export interface SmugglingRouteLogEntry {
+  stage: number;
+  title: string;
+  detail: string;
+  tone: 'info' | 'positive' | 'warning' | 'danger';
+}
+
+export interface SmugglingActiveRun {
+  offerId: string;
+  baronId: SmugglingBaronId;
+  baronAlias: string;
+  country: string;
+  routeLabel: string;
+  cargoLabel: string;
+  cargoKg: number;
+  agreedPayoutPln: number;
+  carId: string;
+  carLabel: string;
+  carTier: SmugglingCarTier;
+  stage: 1 | 2 | 3 | 4;
+  detectionRiskPct: number;
+  stressDeltaTotal: number;
+  log: SmugglingRouteLogEntry[];
+  resolvedOutcome: 'success' | 'busted' | null;
+  resolvedSummary?: string;
+}
+
+export interface SmugglingState {
+  offers: SmugglingOffer[];
+  blockedBaronIds: SmugglingBaronId[];
+  completedRunsCount: number;
+  caughtRunsCount: number;
+  totalCashEarned: number;
+  activeRun: SmugglingActiveRun | null;
+  firstOfferEligibleDate?: string;
+}
+
+export interface ImpoundedCarRecord {
+  id: string;
+  car: import('./cars').OwnedCar;
+  impoundedDate: string;
+  reason: string;
+  releaseFee: number;
+}
+
+export type StreetSubstanceId = 'cannabis' | 'white_powder';
+
+export type SubstanceUseHidingPlace =
+  | 'apartment'
+  | 'wc_toilet'
+  | 'zabka_alley'
+  | 'parked_car'
+  | 'far_from_road'
+  | 'open_street';
+
+export interface StreetSubstanceInventory {
+  cannabisGrams: number;
+  whitePowderGrams: number;
+}
+
+export interface StreetSubstanceState {
+  backpack: StreetSubstanceInventory;
+  underBedStash: StreetSubstanceInventory;
+  cannabisPhaseMinutesLeft: number;
+  cannabisEuphoriaActive: boolean;
+  cannabisSessionGrams?: number;
+  cannabisLastDoseMinutesAgo?: number;
+  powderPhaseMinutesLeft: number;
+  powderOverdoseActive: boolean;
+  powderComedownMinutesLeft: number;
+  powderRecentSessionGrams: number;
+  powderLastDoseMinutesAgo: number;
+  firstPowderUseDate: string | null;
+  monthsSinceFirstPowderUse: number;
+  powderTotalGramsUsed: number;
+  powderUsageMonthsCount: number;
+  powderTolerance: number; // 0..100
+  lastPowderUseDate: string | null;
+  abstinenceDays: number;
+  sceneryGrayscalePct: number; // 0..65
+  sceneryContrastPct: number; // 84..145
+  scenerySaturatePct: number; // 45..155
+  wokeUpGroggyAndSad: boolean;
+  wokeUpGroggyDate: string | null;
+  alleyDealsCount: number;
+  lastAlleyDealDate: string | null;
+}
+
+export type AssetCategory = 'ETF' | 'Obligacje' | 'Akcje' | 'Krypto';
+
+export interface PricePoint {
+  date: string;
+  price: number;
+}
+
+export interface MarketAsset {
+  symbol: string;
+  name: string;
+  category: AssetCategory;
+  description: string;
+  currentPrice: number;
+  previousPrice: number;
+  dailyVolatility: number; // e.g., 0.008 for ETF, 0.045 for crypto
+  annualDrift: number; // e.g., 0.08 = +8%/yr
+  juniorAllowed: boolean; // allowed before 18
+  history: PricePoint[];
+}
+
+export interface PortfolioHolding {
+  symbol: string;
+  quantity: number;
+  avgCost: number;
+}
+
+export interface JobOffer {
+  id: string;
+  title: string;
+  employer: string;
+  category: 'dorywcza' | 'etat';
+  minAge: number;
+  minKnowledge: number;
+  minCreditScore?: number;
+  grossMonthly: number;
+  energyCost: number;
+  stressGain: number;
+  knowledgeGain: number;
+  shiftStartMinutes: number; // minutes from 00:00 (e.g., 480 = 08:00)
+  shiftHours: number; // duration of a single shift in hours (e.g., 8)
+  workDays: number[]; // JS getUTCDay() 0=Sun..6=Sat
+  workDaysLabel: string; // e.g. 'Pn–Pt', 'Pn–Sob', 'Sob–Nd'
+  description: string;
+}
+
+export interface WorkShiftOverlayEvent {
+  id: string;
+  jobId: string;
+  jobTitle: string;
+  employer: string;
+  category: 'dorywcza' | 'etat';
+  date: string;
+  startMinutes: number;
+  endMinutes: number;
+  shiftHours: number;
+  payNet: number;
+  accruedTotalAfterShift: number;
+  accruedShiftsCount: number;
+  monthEndDate: string;
+  monthEndPayoutSent: number;
+  wasTired: boolean;
+  wasSeverelyTired: boolean;
+  restBeforeShift: number;
+  restAfterShift: number;
+  energyBeforeShift: number;
+  anxietyBefore: number;
+  anxietyAfter: number;
+  anxietyGain: number;
+  stressBefore: number;
+  stressAfter: number;
+  stressGain: number;
+  commuteLabel: string;
+}
+
+export interface ParentMoneyOffer {
+  type: 'loan' | 'gift' | 'car_showroom' | 'car_used' | 'family_car_loan' | 'help_parents';
+  amount: number;
+  reason: string;
+  dueDays: number;
+  carModelId?: string;
+  listingId?: string;
+  carLabel?: string;
+  dueDate?: string;
+  accepted?: boolean;
+  declined?: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'player' | 'parent';
+  senderName: string;
+  text: string;
+  date: string;
+  offer?: ParentMoneyOffer;
+}
+
+export interface LifeEventItem {
+  id: string;
+  date: string;
+  title: string;
+  description: string;
+  tone: 'positive' | 'neutral' | 'warning' | 'negative';
+  amount?: number;
+}
+
+export interface TimeSummary {
+  fromDate: string;
+  toDate: string;
+  daysAdvanced: number;
+  reasonLabel: string;
+  netCashChange: number;
+  highlights: string[];
+}
+
+export type StartingProfileId = 'custom' | 'saver' | 'allowance' | 'tech';
+
+export type EducationBackgroundId =
+  | 'podstawowe'
+  | 'zawodowa'
+  | 'technikum'
+  | 'liceum'
+  | 'studia_lic'
+  | 'studia_mgr';
+
+export type FamilyRelationId =
+  | 'brak_kontaktu'
+  | 'toksyczne'
+  | 'chlodne'
+  | 'normalne'
+  | 'bliskie'
+  | 'wzorowe';
+
+export type ParentsWealthId =
+  | 'zaden'
+  | 'niski'
+  | 'sredni'
+  | 'wysoki'
+  | 'bardzo_wysoki'
+  | 'milionerzy';
+
+export type FriendsRelationId =
+  | 'brak'
+  | 'zazdrosni'
+  | 'obojetni'
+  | 'wspierajacy'
+  | 'pelni_podziwu';
+
+export interface CharacterStartPreferences {
+  education: EducationBackgroundId;
+  familyRelation: FamilyRelationId;
+  parentsWealth: ParentsWealthId;
+  friendsRelation: FriendsRelationId;
+}
+
+export interface EducationBackgroundOption {
+  id: EducationBackgroundId;
+  label: string;
+  shortLabel: string;
+  subtitle: string;
+  minAge: number;
+  knowledgeBase: number;
+  gradesBase: number;
+  bikBonus: number;
+  salaryBonusPct: number;
+  isSchoolInProgressAt17: boolean;
+}
+
+export interface FamilyRelationOption {
+  id: FamilyRelationId;
+  label: string;
+  shortLabel: string;
+  subtitle: string;
+  trustBase: number;
+  stressDelta: number;
+  happinessDelta: number;
+  allowanceMult: number;
+  loanLimitMult: number;
+  allowsParentSupport: boolean;
+}
+
+export interface ParentsWealthOption {
+  id: ParentsWealthId;
+  label: string;
+  shortLabel: string;
+  subtitle: string;
+  startingCashBase: number;
+  allowanceBase: number;
+  maxFamilyLoanBase: number;
+}
+
+export interface FriendsRelationOption {
+  id: FriendsRelationId;
+  label: string;
+  shortLabel: string;
+  subtitle: string;
+  hangoutHappinessMult: number;
+  hangoutStressDelta: number;
+  blikAllowed: boolean;
+  initialFollowers: number;
+  happinessDelta: number;
+}
+
+export interface StartingProfile {
+  id: StartingProfileId;
+  name: string;
+  subtitle: string;
+  startingCash: number;
+  baseAllowance: number;
+  startingKnowledge: number;
+  startingTrust: number;
+  startingGrades: number;
+}
+
+export interface PhoneCallRecord {
+  id: string;
+  contactId: string;
+  contactName: string;
+  phoneNumber: string;
+  role: 'parent' | 'olx_seller' | 'dealer' | 'bank_advisor' | 'emergency_112' | 'random_number' | 'school_friend' | 'rental_agency';
+  date: string;
+  summary: string;
+  listingId?: string;
+  rentalContractId?: string;
+  isIncoming?: boolean;
+}
+
+export interface AiThreadMessage {
+  id: string;
+  sender: 'player' | 'ai';
+  senderName: string;
+  text: string;
+  date: string;
+  negotiatedPrice?: number;
+  actionBillContractId?: string;
+}
+
+export interface AiContactThread {
+  id: string;
+  contactName: string;
+  phoneNumber: string;
+  role: 'olx_seller' | 'dealer' | 'bank_advisor' | 'emergency_112' | 'random_number' | 'school_friend' | 'rental_agency';
+  listingId?: string;
+  rentalContractId?: string;
+  unread?: boolean;
+  messages: AiThreadMessage[];
+}
+
+export interface GalleryPhoto {
+  id: string;
+  title: string;
+  date: string;
+  scenery: string;
+  dataUrl: string;
+}
+
+export interface PhoneNote {
+  id: string;
+  title: string;
+  content: string;
+  updatedDate: string;
+}
+
+export type PhoneChargeSource = 'dom' | 'budynek' | 'auto' | 'brak';
+
+export interface OwnedPhoneRecord {
+  phoneId: string;
+  colorId: import('./phones').PhoneColorId;
+  insuranceTier: import('./phones').PhoneInsuranceTier;
+  batteryHealthPct: number; // 50-100
+  maxChargeCapPct: number; // 100 while health >= 80; 72-85 when degraded
+  screenBurnIn: boolean;
+  screenBurnInSeverity: number; // 0-100
+  usageMinutes: number;
+  carChargeMinutes: number;
+  zeroDrainCount: number;
+  purchaseDate: string;
+  purchasePricePaid: number;
+  standardClaimRejectedBattery?: boolean;
+  standardClaimRejectedScreen?: boolean;
+  lastClaimRejectionReason?: string | null;
+}
+export type PlayerLocationZone = 'dom' | 'budynek' | 'zewnatrz' | 'auto' | 'wiezienie';
+
+export interface PlayerLocationState {
+  zone: PlayerLocationZone;
+  label?: string;
+  x: number;
+  y: number;
+}
+
+export type InstagramMotifId =
+  | 'fast_cars'
+  | 'cash'
+  | 'luxury'
+  | 'gambling_trading'
+  | 'nightlife'
+  | 'masked_dark'
+  | 'fitness_chill';
+
+export type InstagramDetailId =
+  | 'luxury_interior'
+  | 'speed_200'
+  | 'visible_plates'
+  | 'night_drift_spot'
+  | 'luxury_ebike'
+  | 'cash_wads'
+  | 'cash_bag'
+  | 'balance_screen'
+  | 'designer_shopping'
+  | 'club_party'
+  | 'masked_balaclava'
+  | 'gym_physique';
+
+export type InstagramFaceVisibility = 'face_visible' | 'face_hidden';
+export type InstagramTimeOfDay = 'day' | 'night';
+export type InstagramPostSource = 'external_upload' | 'game_gallery' | 'game_snapshot';
+
+export interface InstagramComment {
+  id: string;
+  authorHandle: string;
+  authorLabel: string;
+  text: string;
+  tone: 'hype' | 'suspicious' | 'police_warning' | 'envy';
+  likes: number;
+}
+
+export interface InstagramPost {
+  id: string;
+  imageDataUrl: string;
+  source: InstagramPostSource;
+  motifs: InstagramMotifId[];
+  details: InstagramDetailId[];
+  faceVisibility: InstagramFaceVisibility;
+  timeOfDay: InstagramTimeOfDay;
+  locationTag: string;
+  caption: string;
+  hashtags: string[];
+  likesCount: number;
+  likedByMe: boolean;
+  comments: InstagramComment[];
+  createdDate: string;
+  createdTimeMinutes: number;
+  osintRiskDelta: number;
+  osintFlagSummary?: string;
+}
+
+export interface InstagramState {
+  handle: string;
+  bio: string;
+  avatarMode: 'character' | 'custom';
+  customAvatarDataUrl: string | null;
+  followersCount: number;
+  policeSurveillanceLevel: number; // 0..100
+  osintNotes: string[];
+  posts: InstagramPost[];
+}
+
+export type HappinessStageId =
+  | 'depressive'
+  | 'sad'
+  | 'moderate'
+  | 'neutral'
+  | 'improved'
+  | 'smiling'
+  | 'joy'
+  | 'fulfilled'
+  | 'euphoria';
+
+export type StartingHappinessMood = 'random' | 'depressive' | 'sad' | 'moderate';
+
+export interface HappinessHistoryEntry {
+  id: string;
+  date: string;
+  delta: number;
+  newValue: number;
+  stageLabel: string;
+  stageEmoji: string;
+  reason: string;
+  synthetic?: boolean;
+}
+
+export interface HappinessNotice {
+  id: string;
+  delta: number;
+  newValue: number;
+  stageEmoji: string;
+  stageLabel: string;
+  reason: string;
+  date: string;
+  tone: 'positive' | 'negative' | 'synthetic';
+}
+
+export interface CasinoBetRecord {
+  id: string;
+  gameTitle: string;
+  stake: number;
+  payout: number;
+  net: number;
+  detail: string;
+  date: string;
+  timeMinutes: number;
+  isWin: boolean;
+}
+
+export interface SaveGame {
+  slotId: SlotId;
+  version: number;
+  lastSavedAt: string; // ISO timestamp
+  createdAt: string;
+  playerName: string;
+  profileId: StartingProfileId;
+  startPreferences?: CharacterStartPreferences;
+  iban: string;
+  pesel: string; // Unikalny, stały 11-cyfrowy numer PESEL przypisany do profilu gracza
+
+  // Calendar & Age
+  birthDate: string; // YYYY-MM-DD
+  currentDate: string; // YYYY-MM-DD
+  currentTimeMinutes: number; // 0-1439 (minutes since 00:00)
+  timeSpeed: number; // 1-10 simulation speed multiplier
+
+  // Finances (strictly separated: bankBalance in mBank, cashBalance in header wallet, casinoBalance in Total Casino)
+  balance: number; // Mirror of bankBalance for backwards compatibility
+  bankBalance: number; // Electronic funds on bank account (mBank)
+  cashBalance: number; // Physical cash in player's wallet (top-right header)
+  cash?: number;
+  driverRobberyHistory?: DriverRobberyCrimeRecord[];
+  stolenVehicleRecords?: StolenVehicleCrimeRecord[];
+  casinoBalance?: number; // Dedicated Total Casino account balance
+  underBedCash?: number; // Physical cash stashed under the bedroom bed at home (max 40 000 PLN)
+  tableCash?: number; // Physical cash placed openly on the living room table at home (unlimited)
+  atmDailyUsage: AtmDailyUsage; // Daily ATM withdrawal totals (reset at 00:00)
+  savingsBalance: number;
+  baseAllowance: number;
+  housing: 'parents' | 'rent';
+  creditScore: number; // BIK 300-850
+  transactions: BankTransaction[];
+
+  // Financial & Police Investigation Tracking
+  suspiciousBankDepositCount?: number;
+  monthlyCashDepositsTotal?: number;
+  monthlyCashDepositsMonth?: string;
+  bankAccountBlockedUntilDate?: string | null;
+  bankAccountBlockReason?: string | null;
+  nbpNoDocDepositsRecentCount?: number;
+  nbpNoDocDepositsRecentTotal?: number;
+  nbpNoDocLastDepositDate?: string | null;
+  nbpAmlSuspicionLevel?: number; // 0..100
+  militariaPurchaseHistory?: MilitariaPurchaseRecord[];
+
+  // Character stats
+  energy: number; // 0-100
+  stress: number; // 0-100
+  happiness?: number; // 0-100 (Szczęście / Samopoczucie)
+  happinessStageLabel?: string;
+  startingHappinessMood?: StartingHappinessMood;
+  happinessHistory?: HappinessHistoryEntry[];
+  lastHappinessNotice?: HappinessNotice | null;
+  idleDaysCount?: number;
+  lastMeaningfulActivityDate?: string;
+  instagramFollowerMilestonesClaimed?: number[];
+  knowledge: number; // 0-100
+  trust: number; // 0-100 (Parents trust)
+  grades: number; // 1.0 - 6.0
+  inSchool: boolean;
+  schoolYear: number; // 1 to 4 (Liceum)
+  graduatedHighSchool: boolean;
+  schoolActionCountToday: number;
+  schoolSchedule?: SchoolDailyScheduleState;
+
+  // Work
+  currentJobId: string | null;
+  monthsWorkedTotal: number;
+  monthsWorkedCurrentJob: number;
+  workCommuteMode?: 'walk' | 'bike';
+  lastWorkedShiftDate?: string | null;
+  accruedWorkPayNet?: number; // Naliczona wypłata netto za zmiany w bieżącym miesiącu (wysyłana pod koniec miesiąca)
+  accruedWorkShiftsCount?: number;
+  accruedWorkJobId?: string | null;
+  lastSalaryPaidMonth?: string | null; // YYYY-MM ostatniego wypłaconego miesiąca
+  anxietyLevel?: number; // 0-100 (🧠 Lęki — rośnie gdy idziesz zmęczony do pracy)
+  interactiveJobs?: import('./interactiveJobs').InteractiveJobsState;
+  mord?: import('./mordSystem').MordState;
+  bankAml?: import('./bankAmlSystem').BankAmlState;
+  adulthoodHousing?: import('./adulthoodHousing').AdulthoodHousingState;
+  trucking?: import('./truckingTypes').TruckingState;
+  uberDriver?: import('./uberDriverSystem').UberDriverState;
+  automotivePortals?: import('./automotiveWebPortals').AutomotivePortalsState;
+  healthAndWelfare?: import('./healthWelfare').HealthAndWelfareState;
+
+  // Loans
+  familyLoans: FamilyLoan[];
+  bankLoans: BankLoan[];
+  blikRequests?: BlikRequestRecord[];
+  carLoanApplications?: CarLoanApplication[];
+  familyLoansRepaidOnTime: number;
+
+  // Trading
+  market: MarketAsset[];
+  holdings: Record<string, PortfolioHolding>;
+  realizedPnL: number;
+
+  // Casino stats & bet history
+  casinoWagered: number;
+  casinoWon: number;
+  casinoRounds: number;
+  casinoHistory?: CasinoBetRecord[];
+
+  // Smartphone & Lifestyle
+  activePhoneId: string;
+  ownedPhoneIds: string[];
+  ownedPhones?: OwnedPhoneRecord[];
+  phoneScale?: import('./phones').PhoneDisplayScale;
+  phoneWallpaper?: string;
+  phoneBatteryPct?: number; // 0-100 persisted smartphone battery %
+  phoneCharging?: boolean; // true while charger is plugged in
+  phoneChargeSource?: PhoneChargeSource; // 'dom' | 'budynek' | 'auto' | 'brak'
+  playerLocation?: PlayerLocationState;
+  carsCatalogVersion?: number;
+  ownedCars: import('./cars').OwnedCar[];
+  mechanicOrders?: MechanicServiceOrder[];
+  ownedBikes?: OwnedBike[];
+  selectedBikeId?: string | null;
+  isRidingBikeInLive?: boolean;
+  olxListings: import('./cars').OlxCarListing[];
+  savedModelConfigs?: Record<string, import('./cars').SavedModelDraftConfig>;
+  callHistory: PhoneCallRecord[];
+  aiThreads: Record<string, AiContactThread>;
+  phoneNotes: PhoneNote[];
+  galleryPhotos: GalleryPhoto[];
+
+  // Family Messages & Support Tracking
+  chatHistory: ChatMessage[];
+  lastParentGiftDate?: string;
+  lastParentCarGiftDate?: string;
+  lastParentCheckinTrustDate?: string;
+
+  // Illegal Work ("Kradzież na walizkę"), Drug Smuggling & Criminal Record
+  hasRelaySuitcasePro?: boolean;
+  relaySuitcaseTier?: 'none' | 'budget_old' | 'mid_range' | 'universal_all';
+  stolenCarsCount?: number;
+  illegalEarningsTotal?: number;
+  criminalRecordCount?: number;
+  criminalStressExperience?: number;
+  jailMonthsServed?: number;
+  lastJailReleaseDate?: string | null;
+  smuggling?: SmugglingState;
+  impoundedCars?: ImpoundedCarRecord[];
+
+  // Dynamic Legal Status (NIEPOSZUKIWANY / PODEJRZANY / POSZUKIWANY / SKAZANY)
+  legal: LegalState;
+  hasDrivingLicense?: boolean;
+  drivingLicenseDate?: string;
+  unlicensedStopsCount?: number;
+  drivingControlHistory?: DrivingControlLogEntry[];
+
+  // Real Estate (Domy.pl), Out-of-Town Hideouts (Dziuple), Active Vehicle & Live City State
+  realEstate: RealEstateState;
+  hideout?: HideoutState;
+  selectedCarId: string | null;
+  parkedVehiclePos: LiveVehiclePosition | null;
+  intoxicationLevel: number; // 0-100 (20-54: Wstawiony, 55+: Pijany)
+
+  // Rest / Fatigue, Inventory Backpack & Active Driving Session
+  restLevel: number; // 0-100 (⚡ Wypoczęcie; <40 triggers fatigue penalties & microsleep)
+  fitnessLevel?: number; // 0-100 (💪 Kondycja / Siła)
+  gymMembershipUntilDate?: string | null; // YYYY-MM-DD (karnet na Ogromną Siłownię)
+  prison?: PrisonState;
+  inventory: InventoryItems;
+  backpack: BackpackItemStack[];
+  strippedPartsInventory?: StrippedCarPartsPackage[];
+  chopShopDeliveriesCount?: number;
+  chopShopEarningsTotal?: number;
+  strippedPartsTotalEarned?: number;
+  pursuitHistory?: PolicePursuitLogEntry[];
+  fridgeItems?: BackpackItemStack[];
+  underBedGear?: BackpackItemStack[];
+  equippedGear?: EquippedMilitariaGear;
+  ownedOutfitIds?: OutfitId[];
+  equippedOutfitId?: OutfitId;
+  ownedWatchIds?: WatchId[];
+  equippedWatchId?: WatchId | null;
+  outfitDisguiseUsedInvestigationId?: string | null;
+  hydrationSoberMinutes?: number;
+  dailyEnergolUsage: DailyEnergolUsage;
+  recentCrimeInStolenOrLoot: boolean;
+  activeDrive: ActiveDrivingSession | null;
+
+  // Street substances (Cygan behind Żabka), tolerance & visual filters
+  substances?: StreetSubstanceState;
+
+  // Addiction bar (0-100) & category breakdown (casino, alcohol, nicotine, substances)
+  addictionLevel?: number;
+  addiction?: AddictionState;
+
+  // Media articles (Newsy app) & reputation impact
+  newsArticles?: PlayerNewsArticle[];
+
+  // Instagram social profile & OSINT surveillance
+  instagram?: InstagramState;
+
+  // Offshore Bitcoin & Crypto Laundering Card (BitCard / Pralnia Krypto)
+  cryptoCard?: CryptoCardState;
+
+  // One-time migration flag for clearing active judicial driving ban & case
+  judicialBanClearedV1?: boolean;
+
+  // School friend car theft & hideout delivery crew (Kacper "Kapi")
+  schoolFriendCarCrew?: SchoolFriendCarCrewState;
+
+  // Public Transit (Autobus miejski Linia 105, bilety po 2 zł, Karta Miejska 100 zł/mies.)
+  busTransit?: BusTransitState;
+
+  // Narodowy Bank Polski (NBP) large-deposit (>100 000 zł) compliance & verification queue
+  nbpPendingDeposits?: NbpPendingDeposit[];
+
+  // mBank mBiznes — player's own registered company & purchasable commercial plots on the map
+  business?: MBiznesState;
+
+  // Modular 3-slot wardrobe (tops/hoodies, bottoms/pants, shoes — replaces legacy preset outfits)
+  modularWardrobe?: ModularWardrobeState;
+
+  // Personal electronics (powerbanks, laptops, desktop PCs, desk accessories)
+  electronics?: PlayerElectronicsState;
+
+  // Home gym equipment (pull-up bar, dumbbells, bench, power rack, treadmill, infrared recovery)
+  homeGym?: PlayerHomeGymState;
+
+  // Online shopping orders awaiting home pickup or already delivered
+  onlineOrders?: OnlineOrderRecord[];
+
+  // Interactive phone browser forum comments & liked post IDs
+  forumComments?: BrowserForumComment[];
+  forumLikedIds?: string[];
+
+  // Events & Last Skip Summary
+  events: LifeEventItem[];
+  lastSummary: TimeSummary | null;
+}
+
+export type NbpSourceOfFundsId =
+  | 'salary_savings'
+  | 'trading_investments'
+  | 'asset_sale'
+  | 'casino_winnings'
+  | 'family_gift'
+  | 'cash_business';
+
+export type NbpDepositDecisionStatus =
+  | 'pending'
+  | 'approved'
+  | 'approved_by_bank_error'
+  | 'tax_office'
+  | 'police';
+
+export interface NbpPendingDeposit {
+  id: string;
+  amount: number;
+  declaredSource: NbpSourceOfFundsId;
+  declaredSourceLabel: string;
+  sourceDetails: string;
+  signatureName: string;
+  submittedDate: string;
+  submittedTimeMinutes: number;
+  totalMinutes: number;
+  remainingMinutes: number;
+  hasDiscrepancies: boolean;
+  discrepancyReasons: string[];
+  discrepancySeverity: 'none' | 'moderate' | 'severe';
+  status: NbpDepositDecisionStatus;
+  resolvedDate?: string;
+  decisionTitle?: string;
+  decisionSummary?: string;
+  creditedAmount?: number;
+  taxPenaltyAmount?: number;
+}
+
+export interface BusTransitState {
+  singleTickets: number;
+  monthlyPassExpiresDate: string | null; // YYYY-MM-DD (valid for 30 days)
+  totalBusRides: number;
+  fareDodgedRides: number;
+  kanarFinesCount: number;
+}
+
+export interface SchoolDailyScheduleState {
+  date: string; // YYYY-MM-DD
+  completedLessonIds: string[]; // up to 5 lessons/day
+  skippedLessonIds: string[]; // max 1 skipped lesson/day
+  friendTalkedIds: string[];
+  borrowedNotesBonus: boolean;
+  totalLessonsCompleted: number;
+  continuingAfter18: boolean;
+}
+
+export interface SchoolFriendCarCrewState {
+  unlocked: boolean;
+  active: boolean;
+  triggeredDate?: string;
+  triggeredCarLabel?: string;
+  unreadOffer?: boolean;
+  carsDeliveredCount: number;
+  totalEarnedPln: number;
+}
+
+export type CryptoCardTierId = 'standard_virtual' | 'anon_titanium' | 'offshore_vip';
+
+export type CryptoLaunderMethodId =
+  | 'bitomat_p2p'
+  | 'monero_mixer'
+  | 'nft_arbitrage'
+  | 'offshore_shell';
+
+export interface CryptoWashHistoryItem {
+  id: string;
+  date: string;
+  methodLabel: string;
+  sourceLabel: string;
+  grossCashPln: number;
+  feePln: number;
+  netCleanPln: number;
+  destination: 'crypto_card' | 'mbank';
+}
+
+export interface CryptoCardState {
+  activeTierId: CryptoCardTierId;
+  unlockedTiers: CryptoCardTierId[];
+  cardNumberMasked: string;
+  walletAddress: string;
+  cryptoBalancePln: number;
+  totalLaunderedPln: number;
+  dailyLaunderedDate: string;
+  dailyLaunderedPln: number;
+  history: CryptoWashHistoryItem[];
+}
+
+export type BusinessIndustryId =
+  | 'cattle_farm'
+  | 'zabka_franchise'
+  | 'auto_mechanic'
+  | 'bakery_cafe'
+  | 'restaurant_bistro'
+  | 'car_wash_detailing'
+  | 'it_software_house'
+  | 'transport_logistics'
+  | 'barber_beauty'
+  | 'building_materials'
+  | 'orchard_agrotourism'
+  | 'fitness_studio';
+
+export type BusinessLegalForm = 'jdg' | 'sp_zoo';
+
+export type BusinessTaxForm = 'skala_12' | 'liniowy_19' | 'ryczalt_8_5';
+
+export type BusinessDocumentId =
+  | 'ceidg_krs'
+  | 'mbiznes_account_contract'
+  | 'nip_vat_tax'
+  | 'zus_registration'
+  | 'aml_kyc_rodo'
+  | 'ebanking_mandate'
+  | 'signature_card_activity';
+
+export type BusinessPlotId =
+  | 'plot_lipowa_farm'
+  | 'plot_brzozowka_estate'
+  | 'plot_city_west_osiedle'
+  | 'plot_dk92_commercial'
+  | 'plot_sloneczna_lake'
+  | 'plot_city_east_s7_gate'
+  | 'plot_city_s5_industrial'
+  | 'plot_city_s5_east_hub'
+  | 'plot_a2_logistics'
+  | 'plot_east_city_plaza';
+
+export interface SignedBusinessDocument {
+  docId: BusinessDocumentId;
+  signedAtDate: string;
+  signatureText: string;
+}
+
+export type BusinessAuthorityId =
+  | 'us_pit_cit'
+  | 'us_vat'
+  | 'zus'
+  | 'gmina_property'
+  | 'bdo_waste'
+  | 'zaiks_license'
+  | 'sanepid'
+  | 'pip'
+  | 'kas_fiscal'
+  | 'psp_fire'
+  | 'wios_eco'
+  | 'uokik_trade'
+  | 'itd_vet'
+  | 'straz_pinb';
+
+export interface BusinessObligationItem {
+  id: string;
+  category: 'tax' | 'fine';
+  authorityId: BusinessAuthorityId;
+  authorityName: string;
+  authorityShort: string;
+  emoji: string;
+  title: string;
+  description: string;
+  plotId?: BusinessPlotId;
+  plotName?: string;
+  issuedDate: string;
+  dueDate: string;
+  amount: number;
+  interestAccrued: number;
+  status: 'unpaid' | 'paid' | 'cancelled' | 'enforced';
+  appealed?: boolean;
+  appealNote?: string;
+  forcesPlotClosure?: boolean;
+}
+
+export interface BusinessInspectionLogItem {
+  id: string;
+  date: string;
+  authorityId: BusinessAuthorityId;
+  authorityName: string;
+  emoji: string;
+  plotId: BusinessPlotId;
+  plotName: string;
+  outcome: 'passed' | 'warning' | 'fine' | 'closure';
+  summary: string;
+  fineAmount: number;
+}
+
+export interface OwnedBusinessPlot {
+  plotId: BusinessPlotId;
+  purchasedDate: string;
+  purchasePrice: number;
+  industryId: BusinessIndustryId | null; // null until player equips/launches a specific activity
+  customUnitName?: string;
+  level: number; // 1..5 building & equipment upgrade tier
+  employees: number; // 0..5 hired workers
+  isOpen: boolean;
+  reputation: number; // 0..100 local client reputation
+  lastOwnerShiftDate?: string;
+  ownerShiftsToday?: number;
+  totalRevenueEarned: number;
+  totalNetProfitEarned: number;
+  // Compliance & Inspection condition meters (0..100, default 88)
+  hygieneScore?: number; // Sanepid / HACCP / Czystość
+  bhpFireScore?: number; // PIP / BHP / PSP Straż Pożarna
+  taxDocsScore?: number; // Kasa fiskalna / KAS / BDO / UOKiK / Legalizacje
+  closedByAuthorityReason?: string | null; // Sealed by Sanepid / PSP / WIOŚ until remediated
+  closedByAuthorityId?: BusinessAuthorityId | null;
+  lastInspectionDate?: string;
+}
+
+export interface MBiznesLedgerItem {
+  id: string;
+  date: string;
+  title: string;
+  amount: number; // positive = revenue/deposit, negative = cost/tax/fine/withdrawal
+  balanceAfter: number;
+  kind: 'revenue' | 'cost' | 'tax_zus' | 'fine' | 'transfer' | 'investment';
+}
+
+export interface MBiznesState {
+  status: 'none' | 'pending_branch_signing' | 'active';
+  applicationRef: string;
+  companyName: string;
+  legalForm: BusinessLegalForm;
+  taxForm: BusinessTaxForm;
+  primaryIndustryId: BusinessIndustryId;
+  activityDescription: string;
+  appliedDate: string;
+  activatedDate?: string;
+  nip: string;
+  regon: string;
+  businessIban: string;
+  signedDocuments: Partial<Record<BusinessDocumentId, SignedBusinessDocument>>;
+  businessBalance: number; // Separate mBiznes Konto Firmowe balance in mBank
+  monthlyAccruedRevenue: number;
+  monthlyAccruedCosts: number;
+  totalRevenueAllTime: number;
+  totalNetProfitAllTime: number;
+  ownedPlots: OwnedBusinessPlot[];
+  ledger: MBiznesLedgerItem[];
+  obligations?: BusinessObligationItem[];
+  inspectionHistory?: BusinessInspectionLogItem[];
+  totalTaxesPaidAllTime?: number;
+  totalFinesPaidAllTime?: number;
+  autoPayTaxes?: boolean;
+}
+
+export type MechanicFacilityType = 'independent_mechanic' | 'aso_centrum';
+
+export interface MechanicTuningPatch {
+  windowTintPct?: import('./cars').CarWindowTintPct;
+  spoilerStyle?: import('./cars').CarSpoilerStyle;
+  exhaustStyle?: import('./cars').CarExhaustStyle;
+  chipTuningStage?: 0 | 1 | 2 | 3;
+  aeroBodyKit?: boolean;
+  isLowered?: boolean;
+  paintHex?: string;
+  paintName?: string;
+  isMattePaint?: boolean;
+  wheelStyle?: import('./cars').CarWheelSpokeStyle;
+  wheelHex?: string;
+  wheelSizeInch?: number;
+  caliperHex?: string;
+  blackPack?: boolean;
+}
+
+export interface MechanicServiceOrder {
+  id: string;
+  carId: string;
+  carLabel: string;
+  facilityType: MechanicFacilityType;
+  facilityName: string;
+  kind: 'repair' | 'tuning' | 'mixed' | 'custom_build';
+  repairFaultIds: string[];
+  repairFullOverhaul: boolean;
+  tuningModIds: string[];
+  tuningPatch?: MechanicTuningPatch;
+  queueAheadCount: number;
+  queueWaitMinutes: number;
+  workDurationMinutes: number;
+  totalMinutes: number;
+  remainingMinutes: number;
+  startedDate: string;
+  startedTimeMinutes: number;
+  isExpressPriority: boolean;
+  costPaid: number;
+  originalCost: number;
+  coveredByWarranty?: boolean;
+  coveredByAcTier?: boolean;
+  courtesyCarGranted?: boolean;
+  status: 'queued' | 'in_progress' | 'completed';
+  summaryText: string;
+  completedDate?: string;
+}
+
+export type AddictionSourceKey = 'casino' | 'alcohol' | 'nicotine' | 'substances' | 'recovery';
+
+export interface AddictionState {
+  level: number; // 0..100
+  casinoPoints: number;
+  alcoholPoints: number;
+  nicotinePoints: number;
+  substancesPoints: number;
+  recentCasinoRoundsWindow: number;
+  recentAlcoholDrinksWindow: number;
+  recentNicotineUsesWindow: number;
+  recentSubstanceUsesWindow: number;
+  lastActivityDate: string | null;
+  lastSource: AddictionSourceKey | null;
+}
+
+export interface SaveSlotsStore {
+  activeSlotId: SlotId | null;
+  slots: Record<SlotId, SaveGame | null>;
+}

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 300" width="500" height="300">
+  <rect width="500" height="300" fill="#ffffff"/>
+  <!-- Maserati Trident -->
+  <g fill="#0c121c">
+    <!-- Center spear -->
+    <path d="M250,42 L266,82 L256,77 L258,138 L242,138 L244,77 L234,82 Z"/>
+    <!-- Left prong -->
+    <path d="M198,68 L224,86 L214,88 L226,132 L244,132 L244,142 L214,142 L200,86 Z"/>
+    <!-- Right prong -->
+    <path d="M302,68 L276,86 L286,88 L274,132 L256,132 L256,142 L286,142 L300,86 Z"/>
+    <!-- Trident horizontal bands & base -->
+    <rect x="212" y="147" width="76" height="6" rx="2"/>
+    <rect x="216" y="157" width="68" height="6" rx="2"/>
+    <path d="M236,167 H264 L259,182 H241 Z"/>
+    <rect x="242" y="186" width="16" height="8" rx="1"/>
+  </g>
+  <!-- Maserati script wordmark -->
+  <text x="250" y="242" font-family="Georgia, 'Times New Roman', serif" font-size="48" font-style="italic" font-weight="700" letter-spacing="4" fill="#0c121c" text-anchor="middle">Maserati</text>
+</svg>

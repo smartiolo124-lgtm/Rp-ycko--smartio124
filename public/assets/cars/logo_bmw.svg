@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <rect width="200" height="200" fill="#ffffff"/>
+  <circle cx="100" cy="100" r="76" fill="#000000"/>
+  <circle cx="100" cy="100" r="71" fill="none" stroke="#ffffff" stroke-width="2.5"/>
+  <circle cx="100" cy="100" r="46" fill="#ffffff"/>
+  <!-- Top-left black quarter -->
+  <path d="M100,100 L100,56 A44,44 0 0,0 56,100 Z" fill="#000000"/>
+  <!-- Bottom-right black quarter -->
+  <path d="M100,100 L144,100 A44,44 0 0,1 100,144 Z" fill="#000000"/>
+  <circle cx="100" cy="100" r="44" fill="none" stroke="#ffffff" stroke-width="2"/>
+  <line x1="100" y1="54" x2="100" y2="146" stroke="#ffffff" stroke-width="2"/>
+  <line x1="54" y1="100" x2="146" y2="100" stroke="#ffffff" stroke-width="2"/>
+  <g fill="#ffffff" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="23" text-anchor="middle" dominant-baseline="central">
+    <text x="58" y="65" transform="rotate(-44 58 65)">B</text>
+    <text x="100" y="42">M</text>
+    <text x="142" y="65" transform="rotate(44 142 65)">W</text>
+  </g>
+</svg>

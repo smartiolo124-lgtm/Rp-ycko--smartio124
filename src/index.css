@@ -1,0 +1,227 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Light Mode default palette: #F1F5F9 bg, #FFFFFF cards, #E2E8F0 borders, #0F172A text, #475569 muted */
+:root {
+  --color-slate-50: #f1f5f9;
+  --color-slate-200: #e2e8f0;
+  --color-slate-600: #475569;
+  --color-slate-900: #0f172a;
+}
+
+/* Dark Mode default slate-navy palette: #141d26 shell, #18232e cards, #2a3948 borders */
+.dark:not(.theme-emerald):not(.theme-gray):not(.theme-dark),
+.theme-slate {
+  --color-slate-950: #101821;
+  --color-slate-900: #141d26;
+  --color-slate-800: #1e2a36;
+  --color-slate-700: #2b3b4c;
+  --color-slate-600: #41556a;
+  --color-slate-500: #647a91;
+  --color-slate-400: #94a8bc;
+  --color-slate-300: #c4d2e0;
+  --color-slate-200: #dfe7f0;
+  --color-slate-100: #f1f5f9;
+  --color-slate-50: #f8fafc;
+}
+
+/* Deep Emerald Private-Banking dark palette override via clean CSS tokens */
+.theme-emerald {
+  --color-slate-950: #06120e;
+  --color-slate-900: #0c1d17;
+  --color-slate-800: #163027;
+  --color-slate-700: #234539;
+  --color-slate-600: #3d6355;
+  --color-slate-500: #6b8e80;
+  --color-slate-400: #93b2a6;
+  --color-slate-300: #bfd4cc;
+  --color-slate-200: #dce9e4;
+  --color-slate-100: #eef5f2;
+  --color-slate-50: #f6faf8;
+}
+
+/* Gray theme palette override */
+.theme-gray {
+  --color-slate-950: #121417;
+  --color-slate-900: #1c1f24;
+  --color-slate-800: #2b3038;
+  --color-slate-700: #3f4652;
+  --color-slate-600: #57606f;
+  --color-slate-500: #828c9b;
+  --color-slate-400: #a4adba;
+  --color-slate-300: #cbd2db;
+  --color-slate-200: #e2e6ec;
+  --color-slate-100: #f1f3f7;
+  --color-slate-50: #f8f9fb;
+}
+
+/* Pure Black with High-Contrast White text theme */
+.theme-dark {
+  --color-slate-950: #000000;
+  --color-slate-900: #000000;
+  --color-slate-800: #090a0f;
+  --color-slate-700: #14171f;
+  --color-slate-600: #262c38;
+  --color-slate-500: #525c6e;
+  --color-slate-400: #94a3b8;
+  --color-slate-300: #cbd5e1;
+  --color-slate-200: #e2e8f0;
+  --color-slate-100: #ffffff;
+  --color-slate-50: #ffffff;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #f1f5f9;
+    color: #0f172a;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  .dark body {
+    background-color: var(--color-slate-950);
+    color: var(--color-slate-100);
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars for ledger tables and chat */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #334155;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+@keyframes pip-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.pip-enter {
+  animation: pip-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes intox-wave-mild {
+  0%, 100% {
+    transform: scale(1.015) translate3d(0, 0, 0) rotate(0deg);
+    filter: blur(0.4px);
+  }
+  50% {
+    transform: scale(1.022) translate3d(3px, -2px, 0) rotate(0.45deg);
+    filter: blur(0.9px);
+  }
+}
+
+@keyframes intox-wave-strong {
+  0%, 100% {
+    transform: scale(1.03) translate3d(-4px, 2px, 0) rotate(-0.8deg);
+    filter: blur(1.2px) saturate(1.15);
+  }
+  33% {
+    transform: scale(1.04) translate3d(5px, -3px, 0) rotate(0.95deg);
+    filter: blur(1.9px) saturate(1.25);
+  }
+  66% {
+    transform: scale(1.025) translate3d(-2px, -4px, 0) rotate(-0.4deg);
+    filter: blur(1.4px) saturate(1.1);
+  }
+}
+
+.intox-wave-mild {
+  animation: intox-wave-mild 2.8s ease-in-out infinite;
+}
+
+.intox-wave-strong {
+  animation: intox-wave-strong 1.9s ease-in-out infinite;
+}
+
+@keyframes powder-overdose-sway {
+  0%, 100% {
+    transform: scale(1.02) translate3d(-3px, 0, 0) rotate(-0.35deg);
+  }
+  50% {
+    transform: scale(1.03) translate3d(3px, -1px, 0) rotate(0.35deg);
+  }
+}
+
+.powder-overdose-sway {
+  animation: powder-overdose-sway 2.4s ease-in-out infinite;
+  will-change: transform, filter;
+}
+
+@keyframes cannabis-heavy-melt {
+  0%, 100% {
+    transform: scale(1.012) translate3d(-1.5px, 0.8px, 0) rotate(-0.16deg);
+  }
+  50% {
+    transform: scale(1.018) translate3d(1.5px, -1px, 0) rotate(0.18deg);
+  }
+}
+
+@keyframes cannabis-very-heavy-melt {
+  0%, 100% {
+    transform: scale(1.018) translate3d(-2.2px, 1.2px, 0) rotate(-0.26deg);
+  }
+  33% {
+    transform: scale(1.026) translate3d(2.6px, -1.6px, 0) rotate(0.3deg);
+  }
+  66% {
+    transform: scale(1.02) translate3d(-1.2px, -1.8px, 0) rotate(-0.12deg);
+  }
+}
+
+.cannabis-heavy-melt {
+  animation: cannabis-heavy-melt 6.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.cannabis-very-heavy-melt {
+  animation: cannabis-very-heavy-melt 5.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pip-enter,
+  .intox-wave-mild,
+  .intox-wave-strong,
+  .powder-overdose-sway,
+  .cannabis-heavy-melt,
+  .cannabis-very-heavy-melt {
+    animation: none;
+    filter: none;
+    transform: none;
+  }
+}
+

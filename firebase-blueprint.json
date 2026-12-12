@@ -1,0 +1,275 @@
+{
+  "entities": {
+    "DriverApplication": {
+      "title": "DriverApplication",
+      "description": "Uber Drive driver onboarding registration record owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Authenticated Firebase user UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicationNumber": {
+          "type": "string",
+          "description": "Human-readable driver onboarding reference code.",
+          "minLength": 9,
+          "maxLength": 16,
+          "pattern": "^UD-[0-9]{6}$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Overall onboarding verification status.",
+          "enum": ["pending_review", "action_required", "approved"]
+        },
+        "firstName": {
+          "type": "string",
+          "description": "Driver first name.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "lastName": {
+          "type": "string",
+          "description": "Driver last name.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Driver contact email address.",
+          "minLength": 5,
+          "maxLength": 120,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "phone": {
+          "type": "string",
+          "description": "Polish mobile phone number.",
+          "minLength": 9,
+          "maxLength": 20,
+          "pattern": "^(\\+48\\s?)?[0-9\\s\\-]{9,15}$"
+        },
+        "city": {
+          "type": "string",
+          "description": "Primary operating city.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "cooperationType": {
+          "type": "string",
+          "description": "Selected cooperation model (sole proprietorship or fleet partner).",
+          "enum": ["jdg", "fleet_partner"]
+        },
+        "partnerCode": {
+          "type": "string",
+          "description": "Fleet partner code or company name (empty when cooperationType is jdg).",
+          "maxLength": 80
+        },
+        "nip": {
+          "type": "string",
+          "description": "Optional Polish tax ID (NIP) for JDG cooperation.",
+          "maxLength": 15
+        },
+        "vehicleMake": {
+          "type": "string",
+          "description": "Vehicle brand/manufacturer.",
+          "minLength": 2,
+          "maxLength": 50
+        },
+        "vehicleModel": {
+          "type": "string",
+          "description": "Vehicle model name.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "vehicleYear": {
+          "type": "integer",
+          "description": "Vehicle production year."
+        },
+        "vehiclePlate": {
+          "type": "string",
+          "description": "Vehicle registration plate number.",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\s\\-]{4,16}$"
+        },
+        "vehicleColor": {
+          "type": "string",
+          "description": "Exterior vehicle color.",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "acceptedTerms": {
+          "type": "boolean",
+          "description": "Driver accepted Uber Drive terms of service."
+        },
+        "acceptedRodo": {
+          "type": "boolean",
+          "description": "Driver accepted GDPR/RODO processing notice."
+        },
+        "reviewNote": {
+          "type": "string",
+          "description": "Summary verification note displayed on the status dashboard.",
+          "maxLength": 300
+        },
+        "estimatedReviewWindow": {
+          "type": "string",
+          "description": "Expected verification turnaround label (e.g. 24-48h).",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the driver submitted the application."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
+        }
+      },
+      "required": [
+        "uid",
+        "applicationNumber",
+        "status",
+        "firstName",
+        "lastName",
+        "email",
+        "phone",
+        "city",
+        "cooperationType",
+        "partnerCode",
+        "nip",
+        "vehicleMake",
+        "vehicleModel",
+        "vehicleYear",
+        "vehiclePlate",
+        "vehicleColor",
+        "acceptedTerms",
+        "acceptedRodo",
+        "reviewNote",
+        "estimatedReviewWindow",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DriverDocument": {
+      "title": "DriverDocument",
+      "description": "Metadata and verification status for an individual uploaded onboarding document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner user UID matching parent driverApplication.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "docKey": {
+          "type": "string",
+          "description": "Canonical document slot identifier.",
+          "enum": [
+            "profile_photo",
+            "driving_license_front",
+            "driving_license_back",
+            "criminal_record_krk",
+            "medical_psych_exam",
+            "registration_taxi_oc"
+          ]
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Uploaded file name.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Allowed document MIME type.",
+          "enum": ["application/pdf", "image/jpeg", "image/png"]
+        },
+        "fileSizeBytes": {
+          "type": "integer",
+          "description": "Original file size in bytes (1 to 15 MB)."
+        },
+        "sourceKind": {
+          "type": "string",
+          "description": "Whether uploaded from user device or attached from in-game archive.",
+          "enum": ["upload", "game_archive"]
+        },
+        "previewDataUrl": {
+          "type": "string",
+          "description": "Optional compressed thumbnail data URL (<85KB) or empty string.",
+          "maxLength": 85000
+        },
+        "status": {
+          "type": "string",
+          "description": "Per-document verification status.",
+          "enum": ["pending", "approved", "needs_fix"]
+        },
+        "rejectionReason": {
+          "type": "string",
+          "description": "Reason why document needs correction, or empty string.",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial upload."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest document update."
+        }
+      },
+      "required": [
+        "uid",
+        "docKey",
+        "fileName",
+        "mimeType",
+        "fileSizeBytes",
+        "sourceKind",
+        "previewDataUrl",
+        "status",
+        "rejectionReason",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Optional Firestore admin lookup record for reviewer overrides.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        }
+      },
+      "required": ["uid", "role"]
+    }
+  },
+  "firestore": {
+    "/driverApplications/{uid}": {
+      "schema": { "$ref": "#/entities/DriverApplication" },
+      "description": "Private per-driver onboarding application containing PII, cooperation details, vehicle data, and verification status."
+    },
+    "/driverApplications/{uid}/documents/{docKey}": {
+      "schema": { "$ref": "#/entities/DriverDocument" },
+      "description": "Per-document verification metadata and status belonging to the parent driver application."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Restricted admin role markers used exclusively for RBAC lookups."
+    }
+  }
+}

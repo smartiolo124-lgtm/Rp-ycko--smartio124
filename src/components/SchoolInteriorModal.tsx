@@ -1,0 +1,861 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  BookOpen,
+  Car,
+  CheckCircle2,
+  Clock,
+  FastForward,
+  GraduationCap,
+  MapPin,
+  MessageSquare,
+  NotebookPen,
+  Play,
+  SkipForward,
+  UserCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import { formatGameTime, getExactAge, getFriendsRelationOption } from '../game/catalog';
+import {
+  completeSchoolLesson,
+  interactWithSchoolFriend,
+  skipSchoolLesson,
+  toggleContinueSchoolAfter18,
+} from '../game/engine';
+import {
+  getClassmateDialogue,
+  getDailySchoolSchedule,
+  getNormalizedSchoolSchedule,
+  LESSON_DURATION_MINUTES,
+  MAX_DAILY_LESSONS,
+  MAX_DAILY_SKIPPED_LESSONS,
+  SCHOOL_CLASSMATES,
+  SCHOOL_ROOMS,
+  SchoolLessonSlot,
+  SchoolRoomId,
+} from '../game/school';
+import { SaveGame } from '../game/types';
+
+interface SchoolInteriorModalProps {
+  save: SaveGame;
+  onUpdateSave: (next: SaveGame) => void;
+  onClose: () => void;
+}
+
+type SchoolModalTab = 'schedule' | 'friends' | 'secretariat';
+
+export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
+  save,
+  onUpdateSave,
+  onClose,
+}) => {
+  const [activeTab, setActiveTab] = useState<SchoolModalTab>('schedule');
+  const [currentRoomId, setCurrentRoomId] = useState<SchoolRoomId>('hallway');
+  const [activeLesson, setActiveLesson] = useState<SchoolLessonSlot | null>(null);
+  const [lessonElapsedMin, setLessonElapsedMin] = useState<number>(0);
+  const [lessonApproach, setLessonApproach] = useState<'active' | 'notes' | 'calm'>('active');
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [activeDialogue, setActiveDialogue] = useState<{ name: string; text: string } | null>(null);
+
+  const age = getExactAge(save.birthDate, save.currentDate);
+  const isAdult = age.years >= 18;
+  const friendsRelOpt = getFriendsRelationOption(save.startPreferences?.friendsRelation);
+
+  const schedule = useMemo(() => getDailySchoolSchedule(save.currentDate), [save.currentDate]);
+  const schedState = useMemo(() => getNormalizedSchoolSchedule(save), [save]);
+
+  const completedCount = schedState.completedLessonIds.length;
+  const skippedCount = schedState.skippedLessonIds.length;
+  const remainingSkips = Math.max(0, MAX_DAILY_SKIPPED_LESSONS - skippedCount);
+  const totalProcessedToday = completedCount + skippedCount;
+
+  const currentRoom = useMemo(
+    () => SCHOOL_ROOMS.find((r) => r.id === currentRoomId) || SCHOOL_ROOMS[0],
+    [currentRoomId]
+  );
+
+  // Room's scheduled lesson today (if viewing a classroom)
+  const roomLesson = useMemo(
+    () => schedule.find((l) => l.roomId === currentRoomId) || null,
+    [schedule, currentRoomId]
+  );
+
+  const topCar = useMemo(
+    () => [...(save.ownedCars || [])].sort((a, b) => (b.currentValue || 0) - (a.currentValue || 0))[0] || null,
+    [save.ownedCars]
+  );
+
+  // Live 45-minute animated classroom lesson ticker (~9 seconds real-time = 45 lesson minutes, or instant finish button)
+  useEffect(() => {
+    if (!activeLesson) return;
+    if (lessonElapsedMin >= LESSON_DURATION_MINUTES) {
+      const res = completeSchoolLesson(save, activeLesson.id, lessonApproach);
+      setActiveLesson(null);
+      setLessonElapsedMin(0);
+      if (res.error) {
+        setFeedback({ type: 'err', text: res.error });
+      } else {
+        onUpdateSave(res.nextState);
+        setFeedback({ type: 'ok', text: res.message });
+      }
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      setLessonElapsedMin((prev) => Math.min(LESSON_DURATION_MINUTES, prev + 1));
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [activeLesson, lessonElapsedMin, lessonApproach, onUpdateSave, save]);
+
+  const handleStartLesson = (slot: SchoolLessonSlot) => {
+    if (!save.inSchool) {
+      setActiveTab('secretariat');
+      setCurrentRoomId('secretariat');
+      setFeedback({
+        type: 'err',
+        text: 'Nie jesteś obecnie zapisany do szkoły. Włącz kontynuację nauki (18+) w Sekretariacie, aby wejść na lekcję.',
+      });
+      return;
+    }
+    if (activeLesson) return;
+    setCurrentRoomId(slot.roomId);
+    setActiveTab('schedule');
+    setLessonElapsedMin(0);
+    setActiveLesson(slot);
+    setFeedback(null);
+  };
+
+  const handleFinishLessonNow = () => {
+    if (!activeLesson) return;
+    const res = completeSchoolLesson(save, activeLesson.id, lessonApproach);
+    setActiveLesson(null);
+    setLessonElapsedMin(0);
+    if (res.error) {
+      setFeedback({ type: 'err', text: res.error });
+    } else {
+      onUpdateSave(res.nextState);
+      setFeedback({ type: 'ok', text: res.message });
+    }
+  };
+
+  const handleSkipLesson = (slot: SchoolLessonSlot) => {
+    if (activeLesson) return;
+    const res = skipSchoolLesson(save, slot.id);
+    if (res.error) {
+      setFeedback({ type: 'err', text: res.error });
+      return;
+    }
+    onUpdateSave(res.nextState);
+    setFeedback({ type: 'ok', text: res.message });
+  };
+
+  const handleToggleEnrollment = (enroll: boolean) => {
+    if (activeLesson) return;
+    const res = toggleContinueSchoolAfter18(save, enroll);
+    if (res.error) {
+      setFeedback({ type: 'err', text: res.error });
+      return;
+    }
+    onUpdateSave(res.nextState);
+    setFeedback({ type: 'ok', text: res.message });
+  };
+
+  const handleFriendAction = (friendId: string, action: 'chat' | 'notes' | 'car_flex') => {
+    const res = interactWithSchoolFriend(save, friendId, action);
+    if (res.error) {
+      setFeedback({ type: 'err', text: res.error });
+      return;
+    }
+    const mate = SCHOOL_CLASSMATES.find((m) => m.id === friendId);
+    onUpdateSave(res.nextState);
+    setFeedback({ type: 'ok', text: res.message });
+    if (mate) {
+      setActiveDialogue({ name: `${mate.name} (${mate.nickname})`, text: res.dialogue });
+    }
+  };
+
+  const displayedBoardLines = activeLesson
+    ? activeLesson.boardLines
+    : roomLesson
+      ? roomLesson.boardLines
+      : [
+          'Harmonogram dnia: 5 lekcji × 45 minut (08:00 – 12:30)',
+          'Dozwolone maksymalnie 1 pominięcie lekcji dziennie',
+          'Kontynuacja nauki po 18-tce dostępna w Sekretariacie',
+        ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3 sm:p-5">
+      <div className="relative flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900 text-slate-100 shadow-2xl">
+        {/* Top Academic Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-950/90 px-5 py-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-300">
+              <GraduationCap className="h-6 w-6" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display text-lg sm:text-xl font-bold text-white truncate">
+                Liceum & Kampus Akademicki — Wnętrze Szkoły
+              </h2>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="h-3.5 w-3.5 text-amber-400" />
+                  Aleja Parkowa (Wschód) · Duży Parking Szkolny
+                </span>
+                <span className="font-mono tabular-nums text-slate-300">
+                  Godzina: {formatGameTime(save.currentTimeMinutes)}
+                </span>
+                <span className="font-mono tabular-nums text-emerald-300">
+                  Średnia: {save.grades.toFixed(2)} / 6.00
+                </span>
+                <span className="font-mono tabular-nums text-sky-300">
+                  Plan dziś: {totalProcessedToday}/{MAX_DAILY_LESSONS}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {!save.inSchool && isAdult && (
+              <button
+                type="button"
+                onClick={() => handleToggleEnrollment(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <UserCheck className="h-4 w-4" />
+                Kontynuuj szkołę (18+)
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={Boolean(activeLesson)}
+              className="rounded-lg border border-slate-700 bg-slate-800/80 p-2 text-slate-300 hover:bg-slate-700 hover:text-white disabled:opacity-40 cursor-pointer"
+              title={activeLesson ? 'Dokończ trwającą lekcję (45 min)' : 'Wyjdź ze szkoły'}
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-5 py-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('schedule')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                activeTab === 'schedule'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Klasy & Plan lekcji (5 × 45 min)
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('friends')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                activeTab === 'friends'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              Znajomi ze szkoły ({SCHOOL_CLASSMATES.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('secretariat');
+                setCurrentRoomId('secretariat');
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                activeTab === 'secretariat'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              <UserCheck className="h-3.5 w-3.5" />
+              Sekretariat & Kontynuacja 18+
+            </button>
+          </div>
+
+          <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-slate-400">
+            <span>Energia: <strong className="text-slate-100">{save.energy}/100</strong></span>
+            <span>Wiedza: <strong className="text-slate-100">{save.knowledge}/100</strong></span>
+            <span>
+              Pominięcia dziś:{' '}
+              <strong className={remainingSkips > 0 ? 'text-amber-300' : 'text-rose-400'}>
+                {skippedCount}/{MAX_DAILY_SKIPPED_LESSONS}
+              </strong>
+            </span>
+          </div>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {feedback && (
+            <div
+              className={`rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium ${
+                feedback.type === 'ok'
+                  ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-200'
+                  : 'border-rose-500/40 bg-rose-950/50 text-rose-200'
+              }`}
+            >
+              {feedback.text}
+            </div>
+          )}
+
+          {activeDialogue && (
+            <div className="rounded-xl border border-sky-500/35 bg-sky-950/40 px-4 py-3 flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-bold text-sky-300">{activeDialogue.name}</p>
+                <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">{activeDialogue.text}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveDialogue(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* TAB 1: INTERACTIVE CLASSROOMS + 5x45 MIN LESSON SCHEDULE */}
+          {activeTab === 'schedule' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Left 7 cols: Interactive Room Floorplan & Classroom Visual */}
+              <div className="lg:col-span-7 space-y-4">
+                {/* Interactive School Floorplan Switcher */}
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Plan szkoły — kliknij salę, aby wejść
+                    </p>
+                    <span className="text-xs text-amber-300 font-medium">{currentRoom.floorLabel}</span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {SCHOOL_ROOMS.map((room) => {
+                      const isCurrent = room.id === currentRoomId;
+                      const slotInRoom = schedule.find((s) => s.roomId === room.id);
+                      const isDone = slotInRoom && schedState.completedLessonIds.includes(slotInRoom.id);
+                      const isSkipped = slotInRoom && schedState.skippedLessonIds.includes(slotInRoom.id);
+                      return (
+                        <button
+                          key={room.id}
+                          type="button"
+                          disabled={Boolean(activeLesson) && activeLesson?.roomId !== room.id}
+                          onClick={() => setCurrentRoomId(room.id)}
+                          className={`rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer disabled:opacity-45 ${
+                            isCurrent
+                              ? 'border-amber-400 bg-amber-500/15 text-white'
+                              : 'border-slate-800 bg-slate-900/90 text-slate-300 hover:border-slate-600'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-mono text-[11px] font-bold text-amber-300">{room.code}</span>
+                            {isDone && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />}
+                            {isSkipped && <SkipForward className="h-3.5 w-3.5 text-amber-400" />}
+                          </div>
+                          <p className="mt-0.5 text-xs font-semibold truncate">{room.subject}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Live Interactive Room / Classroom Scene */}
+                <div className="rounded-xl border border-slate-700/80 bg-gradient-to-b from-slate-800/80 to-slate-950 p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-base sm:text-lg font-bold text-white">
+                        {activeLesson ? `${activeLesson.roomLabel} · ${activeLesson.subject}` : currentRoom.name}
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Prowadzący: <strong className="text-slate-200">{activeLesson ? activeLesson.teacherName : currentRoom.teacherName}</strong>
+                      </p>
+                    </div>
+                    {schedState.borrowedNotesBonus && (
+                      <span className="rounded-md border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+                        Notatki aktywne (+2 Wiedzy, +0.08 oceny)
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Green School Chalkboard / Notice Board */}
+                  <div className="rounded-xl border-4 border-amber-800/90 bg-[#14452f] p-4 shadow-inner space-y-2">
+                    <div className="flex items-center justify-between gap-2 border-b border-emerald-200/20 pb-1.5">
+                      <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-emerald-200/90">
+                        {activeLesson
+                          ? `LEKCJA ${activeLesson.periodNumber}/5 · ${activeLesson.startTimeLabel}–${activeLesson.endTimeLabel} (45 MIN)`
+                          : currentRoom.boardTitle}
+                      </span>
+                      <span className="font-mono text-[11px] text-amber-200/90 tabular-nums">
+                        {activeLesson ? `${lessonElapsedMin} / ${LESSON_DURATION_MINUTES} min` : save.currentDate}
+                      </span>
+                    </div>
+                    <p className="font-display text-sm sm:text-base font-bold text-white">
+                      {activeLesson
+                        ? `Temat: ${activeLesson.topic}`
+                        : roomLesson
+                          ? `Dzisiejszy temat: ${roomLesson.topic}`
+                          : currentRoom.description}
+                    </p>
+                    <ul className="space-y-1 text-xs font-mono text-emerald-100/90">
+                      {displayedBoardLines.map((line, idx) => (
+                        <li key={idx} className="flex items-start gap-2">
+                          <span className="text-amber-300 select-none">›</span>
+                          <span>{line}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {/* Active 45-Minute Lesson Interactive Bar */}
+                  {activeLesson ? (
+                    <div className="rounded-xl border border-amber-500/45 bg-amber-950/30 p-4 space-y-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Clock className="h-4 w-4 text-amber-400 animate-pulse" />
+                          <span className="text-sm font-bold text-amber-200">
+                            Trwa lekcja: {activeLesson.subject}
+                          </span>
+                        </div>
+                        <span className="font-mono text-sm font-bold tabular-nums text-white">
+                          {lessonElapsedMin} / {LESSON_DURATION_MINUTES} min
+                        </span>
+                      </div>
+
+                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-amber-400 transition-all duration-150"
+                          style={{ width: `${Math.min(100, (lessonElapsedMin / LESSON_DURATION_MINUTES) * 100)}%` }}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                          Twoje zaangażowanie podczas lekcji:
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          {[
+                            { id: 'active' as const, label: 'Zgłoś się przy tablicy', meta: '+5 Wiedzy · +0.18 oceny · -9 En.' },
+                            { id: 'notes' as const, label: 'Rób dokładne notatki', meta: '+4 Wiedzy · +0.14 oceny · -7 En.' },
+                            { id: 'calm' as const, label: 'Słuchaj spokojnie', meta: '+3 Wiedzy · +0.08 oceny · -5 En.' },
+                          ].map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setLessonApproach(opt.id)}
+                              className={`rounded-lg border p-2.5 text-left transition-colors cursor-pointer ${
+                                lessonApproach === opt.id
+                                  ? 'border-amber-400 bg-amber-500/20 text-white'
+                                  : 'border-slate-700 bg-slate-900/80 text-slate-300 hover:border-slate-500'
+                              }`}
+                            >
+                              <p className="text-xs font-semibold">{opt.label}</p>
+                              <p className="mt-0.5 text-[11px] font-mono text-slate-400">{opt.meta}</p>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={handleFinishLessonNow}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white transition-colors cursor-pointer"
+                        >
+                          <FastForward className="h-3.5 w-3.5" />
+                          Zakończ dzwonkiem teraz (+45 min)
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    /* Interactive Classroom Desks / Hallway Lockers Visual */
+                    <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3.5 space-y-3">
+                      {currentRoomId === 'hallway' ? (
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between text-xs text-slate-400">
+                            <span>Szafki uczniowskie i korytarz główny</span>
+                            <span>Kliknij znajomego, aby zagadać</span>
+                          </div>
+                          <div className="grid grid-cols-6 sm:grid-cols-10 gap-1.5">
+                            {Array.from({ length: 10 }).map((_, i) => (
+                              <div
+                                key={i}
+                                className="h-12 rounded-md border border-blue-400/40 bg-blue-900/50 flex flex-col items-center justify-between py-1"
+                              >
+                                <span className="h-1 w-4 rounded-full bg-blue-300/60" />
+                                <span className="font-mono text-[10px] text-blue-200">{101 + i}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ) : currentRoomId === 'secretariat' ? (
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-semibold text-white">Okienko Sekretariatu — Pani Barbara</p>
+                            <p className="text-xs text-slate-400">
+                              {save.inSchool
+                                ? 'Twój status ucznia jest aktywny. Masz pełny dostęp do wszystkich 5 lekcji dziennie.'
+                                : 'Możesz w dowolnym momencie zapisać się na kontynuację szkoły po 18-tce.'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('secretariat')}
+                            className="rounded-lg bg-amber-500 hover:bg-amber-400 px-3.5 py-2 text-xs font-bold text-slate-950 whitespace-nowrap cursor-pointer"
+                          >
+                            Otwórz sprawy 18+
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between text-xs text-slate-400">
+                            <span>Układ ławek w sali ({currentRoom.code})</span>
+                            <span>Twoje miejsce: 1. rząd przy oknie</span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2">
+                            {['Ławka 1 · Ty + Kuba', 'Ławka 2 · Zuzia', 'Ławka 3 · Mikołaj', 'Ławka 4 · Karolina', 'Ławka 5 · Uczniowie', 'Ławka 6 · Uczniowie'].map(
+                              (desk, i) => (
+                                <div
+                                  key={desk}
+                                  className={`rounded-lg border px-2.5 py-2 text-xs ${
+                                    i === 0
+                                      ? 'border-amber-500/50 bg-amber-950/40 text-amber-200 font-semibold'
+                                      : 'border-slate-700/80 bg-slate-800/70 text-slate-300'
+                                  }`}
+                                >
+                                  {desk}
+                                </div>
+                              )
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Quick interact with classmates in corridor/classroom */}
+                      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800">
+                        <span className="text-[11px] text-slate-400">Znajomi na przerwie:</span>
+                        {SCHOOL_CLASSMATES.map((mate) => (
+                          <button
+                            key={mate.id}
+                            type="button"
+                            onClick={() => handleFriendAction(mate.id, 'chat')}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-xs text-slate-200 cursor-pointer"
+                          >
+                            <span
+                              className="h-2.5 w-2.5 rounded-full"
+                              style={{ backgroundColor: mate.shirtHex }}
+                            />
+                            {mate.name.split(' ')[0]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Right 5 cols: Harmonogram Zajęć (up to 5 lessons x 45 min, max 1 skip) */}
+              <div className="lg:col-span-5 rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white">
+                      Harmonogram zajęć (do {MAX_DAILY_LESSONS} lekcji)
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Każda lekcja trwa <strong className="text-slate-200">45 minut</strong>. Możesz pominąć maks.{' '}
+                      <strong className="text-amber-300">1 lekcję</strong> dziennie.
+                    </p>
+                  </div>
+                  <span className="font-mono text-xs font-bold tabular-nums text-emerald-300 shrink-0">
+                    {completedCount}/{MAX_DAILY_LESSONS} zal.
+                  </span>
+                </div>
+
+                {!save.inSchool && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-950/40 p-3 space-y-2">
+                    <p className="text-xs text-amber-200">
+                      Ukończyłeś 18 lat i nie jesteś obecnie zapisany na zajęcia. Chcesz kontynuować szkołę?
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleEnrollment(true)}
+                      className="w-full rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 cursor-pointer"
+                    >
+                      Zapisz się na kontynuację szkoły (18+)
+                    </button>
+                  </div>
+                )}
+
+                <div className="space-y-2.5">
+                  {schedule.map((slot) => {
+                    const isCompleted = schedState.completedLessonIds.includes(slot.id);
+                    const isSkipped = schedState.skippedLessonIds.includes(slot.id);
+                    const isRunning = activeLesson?.id === slot.id;
+                    const isPending = !isCompleted && !isSkipped;
+
+                    return (
+                      <div
+                        key={slot.id}
+                        className={`rounded-xl border p-3 space-y-2 transition-colors ${
+                          isRunning
+                            ? 'border-amber-400 bg-amber-950/35'
+                            : isCompleted
+                              ? 'border-emerald-800/60 bg-emerald-950/20'
+                              : isSkipped
+                                ? 'border-slate-800 bg-slate-900/50 opacity-75'
+                                : 'border-slate-800 bg-slate-900/90 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-slate-400">
+                              <span className="font-bold text-amber-300">Lekcja {slot.periodNumber}</span>
+                              <span>{slot.startTimeLabel}–{slot.endTimeLabel}</span>
+                              <span>· 45 min</span>
+                              <span>· {slot.roomLabel}</span>
+                            </div>
+                            <p className="mt-0.5 text-sm font-semibold text-white truncate">{slot.subject}</p>
+                            <p className="text-xs text-slate-400 truncate">{slot.topic}</p>
+                          </div>
+
+                          <span
+                            className={`shrink-0 text-[11px] font-semibold ${
+                              isRunning
+                                ? 'text-amber-300'
+                                : isCompleted
+                                  ? 'text-emerald-400'
+                                  : isSkipped
+                                    ? 'text-slate-400'
+                                    : 'text-sky-300'
+                            }`}
+                          >
+                            {isRunning
+                              ? 'W trakcie'
+                              : isCompleted
+                                ? 'Ukończona'
+                                : isSkipped
+                                  ? 'Pominięta'
+                                  : 'Oczekuje'}
+                          </span>
+                        </div>
+
+                        {isPending && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={Boolean(activeLesson) || !save.inSchool}
+                              onClick={() => handleStartLesson(slot)}
+                              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-3 py-1.5 text-xs font-semibold text-white transition-colors cursor-pointer"
+                            >
+                              <Play className="h-3.5 w-3.5" />
+                              Rozpocznij (45 min)
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(activeLesson) || !save.inSchool || remainingSkips <= 0}
+                              onClick={() => handleSkipLesson(slot)}
+                              title={
+                                remainingSkips > 0
+                                  ? 'Pomiń tę lekcję (maks. 1 dziennie)'
+                                  : 'Wykorzystałeś już dzisiejsze pominięcie (1/1)'
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-35 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap cursor-pointer"
+                            >
+                              <SkipForward className="h-3.5 w-3.5 text-amber-400" />
+                              Pomiń ({remainingSkips}/1)
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: SCHOOL CLASSMATES & FRIENDS */}
+          {activeTab === 'friends' && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base font-bold text-white">Znajomi ze szkoły</h3>
+                  <p className="text-xs text-slate-400">
+                    Twoje relacje ze znajomymi: <strong className="text-amber-300">{friendsRelOpt.label}</strong>. Możesz pogadać na przerwie, pożyczyć notatki przed lekcją albo pokazać auto na szkolnym parkingu.
+                  </p>
+                </div>
+                <span className="text-xs font-mono text-slate-300">
+                  {topCar ? `Na parkingu: ${topCar.config.brand} ${topCar.config.modelName} (${topCar.config.hp} KM)` : 'Brak własnego auta na parkingu'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {SCHOOL_CLASSMATES.map((mate) => {
+                  const mateRoom = SCHOOL_ROOMS.find((r) => r.id === mate.roomId);
+                  const greeting = getClassmateDialogue(
+                    mate,
+                    save.startPreferences?.friendsRelation,
+                    'greeting',
+                    topCar ? `${topCar.config.brand} ${topCar.config.modelName}` : null,
+                    topCar?.config?.hp
+                  );
+                  return (
+                    <div
+                      key={mate.id}
+                      className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white shadow-inner"
+                          style={{ backgroundColor: mate.shirtHex }}
+                        >
+                          {mate.name
+                            .split(' ')
+                            .map((p) => p[0])
+                            .join('')}
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="font-semibold text-sm text-white">
+                            {mate.name} <span className="text-amber-300">„{mate.nickname}”</span>
+                          </h4>
+                          <p className="text-xs text-slate-400">
+                            {mate.role} · Lokalizacja: {mateRoom?.code || 'HOL'}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-300 italic">{greeting}</p>
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-slate-400 leading-relaxed">{mate.bio}</p>
+
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleFriendAction(mate.id, 'chat')}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-100 cursor-pointer"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5 text-sky-400" />
+                          Pogadaj na przerwie
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleFriendAction(mate.id, 'notes')}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-100 cursor-pointer"
+                        >
+                          <NotebookPen className="h-3.5 w-3.5 text-emerald-400" />
+                          Pożycz notatki
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleFriendAction(mate.id, 'car_flex')}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-100 cursor-pointer"
+                        >
+                          <Car className="h-3.5 w-3.5 text-amber-400" />
+                          Pokaż auto na parkingu
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: SECRETARIAT & POST-18 SCHOOL CONTINUATION */}
+          {activeTab === 'secretariat' && (
+            <div className="max-w-3xl mx-auto rounded-xl border border-slate-800 bg-slate-950/75 p-5 sm:p-6 space-y-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-amber-400">
+                    Sekretariat Kampusu · Pani Barbara
+                  </p>
+                  <h3 className="mt-1 font-display text-xl font-bold text-white">
+                    Kontynuacja szkoły po ukończeniu 18 lat
+                  </h3>
+                  <p className="mt-1 text-xs sm:text-sm text-slate-400 leading-relaxed">
+                    Jeśli masz już 18 lat (lub więcej) i chcesz nadal chodzić na lekcje, rozwijać wiedzę, utrzymywać średnią ocen i spotykać znajomych ze szkoły — możesz w dowolnej chwili zapisać się na kontynuację nauki.
+                  </p>
+                </div>
+                <GraduationCap className="h-8 w-8 shrink-0 text-amber-400" />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="rounded-lg border border-slate-800 bg-slate-900 p-3.5">
+                  <p className="text-xs text-slate-400">Status ucznia</p>
+                  <p className={`mt-1 text-sm font-bold ${save.inSchool ? 'text-emerald-400' : 'text-slate-300'}`}>
+                    {save.inSchool
+                      ? isAdult
+                        ? 'Aktywny (Kontynuacja 18+)'
+                        : `Uczeń · ${save.schoolYear}. klasa`
+                      : 'Poza szkołą'}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-900 p-3.5">
+                  <p className="text-xs text-slate-400">Ukończone lekcje (łącznie)</p>
+                  <p className="mt-1 font-mono text-base font-bold tabular-nums text-white">
+                    {schedState.totalLessonsCompleted}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-900 p-3.5">
+                  <p className="text-xs text-slate-400">Średnia ocen / Wiedza</p>
+                  <p className="mt-1 font-mono text-base font-bold tabular-nums text-white">
+                    {save.grades.toFixed(2)} · {save.knowledge}/100
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
+                <div className="text-xs text-slate-400">
+                  {isAdult
+                    ? 'Jako osoba pełnoletnia (18+) sam decydujesz, czy kontynuujesz zajęcia w szkole.'
+                    : `Masz ${age.years} lat — nauka szkolna jest obecnie aktywna. Po 18-tce będziesz mógł ją dowolnie kontynuować.`}
+                </div>
+
+                {isAdult && (
+                  <div className="flex flex-wrap gap-2">
+                    {!save.inSchool ? (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleEnrollment(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-bold text-white cursor-pointer"
+                      >
+                        <UserCheck className="h-4 w-4" />
+                        Zapisz się i kontynuuj szkołę (18+)
+                      </button>
+                    ) : (
+                      <>
+                        {!schedState.continuingAfter18 && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleEnrollment(true)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-bold text-white cursor-pointer"
+                          >
+                            <UserCheck className="h-4 w-4" />
+                            Potwierdź kontynuację po 18-tce
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleToggleEnrollment(false)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/50 hover:bg-rose-900/60 px-4 py-2.5 text-xs font-semibold text-rose-200 cursor-pointer"
+                        >
+                          Wypisz się ze szkoły
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

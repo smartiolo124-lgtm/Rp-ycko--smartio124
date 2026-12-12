@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 200" width="360" height="200">
+  <rect width="360" height="200" fill="#ffffff"/>
+  <!-- Modern flat interlaced Renault diamond -->
+  <g fill="none" stroke="#000000" stroke-width="8.5" stroke-linejoin="miter" stroke-miterlimit="6">
+    <polygon points="88,28 124,100 88,172 52,100"/>
+    <polyline points="88,46 113,100 88,154"/>
+    <polyline points="88,46 63,100 88,154"/>
+  </g>
+  <!-- Clean gaps matching the Nouvel'R open diamond aesthetic -->
+  <line x1="88" y1="22" x2="88" y2="52" stroke="#ffffff" stroke-width="5.5"/>
+  <line x1="88" y1="148" x2="88" y2="178" stroke="#ffffff" stroke-width="5.5"/>
+  <text x="150" y="114" fill="#000000" font-family="Arial, Helvetica, sans-serif" font-weight="800" font-size="36" letter-spacing="4">RENAULT</text>
+</svg>

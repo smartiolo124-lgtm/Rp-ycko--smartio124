@@ -1,0 +1,327 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedEmail() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedEmail() && (
+        request.auth.token.email == 'smartiolo124@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidDocKey(docKey) {
+      return docKey in [
+        'profile_photo',
+        'driving_license_front',
+        'driving_license_back',
+        'criminal_record_krk',
+        'medical_psych_exam',
+        'registration_taxi_oc'
+      ];
+    }
+
+    // =========================================================================
+    // Validation Blueprint: DriverApplication
+    // =========================================================================
+    function isValidDriverApplication(data, expectedUid) {
+      return data.keys().hasAll([
+        'uid',
+        'applicationNumber',
+        'status',
+        'firstName',
+        'lastName',
+        'email',
+        'phone',
+        'city',
+        'cooperationType',
+        'partnerCode',
+        'nip',
+        'vehicleMake',
+        'vehicleModel',
+        'vehicleYear',
+        'vehiclePlate',
+        'vehicleColor',
+        'acceptedTerms',
+        'acceptedRodo',
+        'reviewNote',
+        'estimatedReviewWindow',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'uid',
+        'applicationNumber',
+        'status',
+        'firstName',
+        'lastName',
+        'email',
+        'phone',
+        'city',
+        'cooperationType',
+        'partnerCode',
+        'nip',
+        'vehicleMake',
+        'vehicleModel',
+        'vehicleYear',
+        'vehiclePlate',
+        'vehicleColor',
+        'acceptedTerms',
+        'acceptedRodo',
+        'reviewNote',
+        'estimatedReviewWindow',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.uid is string
+      && data.uid.size() >= 1 && data.uid.size() <= 128
+      && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.uid == expectedUid
+      && data.applicationNumber is string
+      && data.applicationNumber.size() >= 9 && data.applicationNumber.size() <= 16
+      && data.applicationNumber.matches('^UD-[0-9]{6}$')
+      && data.status in ['pending_review', 'action_required', 'approved']
+      && data.firstName is string && data.firstName.size() >= 2 && data.firstName.size() <= 60
+      && data.lastName is string && data.lastName.size() >= 2 && data.lastName.size() <= 60
+      && data.email is string && data.email.size() >= 5 && data.email.size() <= 120
+      && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+      && data.phone is string && data.phone.size() >= 9 && data.phone.size() <= 20
+      && data.phone.matches('^(\\+48\\s?)?[0-9\\s\\-]{9,15}$')
+      && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+      && data.cooperationType in ['jdg', 'fleet_partner']
+      && data.partnerCode is string && data.partnerCode.size() <= 80
+      && (data.cooperationType == 'jdg' || data.partnerCode.size() >= 2)
+      && data.nip is string && data.nip.size() <= 15
+      && data.vehicleMake is string && data.vehicleMake.size() >= 2 && data.vehicleMake.size() <= 50
+      && data.vehicleModel is string && data.vehicleModel.size() >= 1 && data.vehicleModel.size() <= 60
+      && data.vehicleYear is int && data.vehicleYear >= 2005 && data.vehicleYear <= 2030
+      && data.vehiclePlate is string && data.vehiclePlate.size() >= 4 && data.vehiclePlate.size() <= 16
+      && data.vehiclePlate.matches('^[A-Z0-9\\s\\-]{4,16}$')
+      && data.vehicleColor is string && data.vehicleColor.size() >= 2 && data.vehicleColor.size() <= 40
+      && data.acceptedTerms is bool && data.acceptedTerms == true
+      && data.acceptedRodo is bool && data.acceptedRodo == true
+      && data.reviewNote is string && data.reviewNote.size() <= 300
+      && data.estimatedReviewWindow is string && data.estimatedReviewWindow.size() >= 1 && data.estimatedReviewWindow.size() <= 40
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Validation Blueprint: DriverDocument
+    // =========================================================================
+    function isValidDriverDocument(data, expectedUid, expectedDocKey) {
+      return data.keys().hasAll([
+        'uid',
+        'docKey',
+        'fileName',
+        'mimeType',
+        'fileSizeBytes',
+        'sourceKind',
+        'previewDataUrl',
+        'status',
+        'rejectionReason',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'uid',
+        'docKey',
+        'fileName',
+        'mimeType',
+        'fileSizeBytes',
+        'sourceKind',
+        'previewDataUrl',
+        'status',
+        'rejectionReason',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.uid is string
+      && data.uid.size() >= 1 && data.uid.size() <= 128
+      && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.uid == expectedUid
+      && data.docKey is string
+      && isValidDocKey(data.docKey)
+      && data.docKey == expectedDocKey
+      && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+      && data.mimeType in ['application/pdf', 'image/jpeg', 'image/png']
+      && data.fileSizeBytes is int && data.fileSizeBytes >= 1 && data.fileSizeBytes <= 15728640
+      && data.sourceKind in ['upload', 'game_archive']
+      && data.previewDataUrl is string && data.previewDataUrl.size() <= 85000
+      && data.status in ['pending', 'approved', 'needs_fix']
+      && data.rejectionReason is string && data.rejectionReason.size() <= 240
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection: /admins/{adminUid}
+    // =========================================================================
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && isOwner(adminUid);
+      allow list, create, update, delete: if false;
+    }
+
+    // =========================================================================
+    // Collection: /driverApplications/{uid}
+    // =========================================================================
+    match /driverApplications/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedEmail()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidDriverApplication(incoming(), uid)
+        && incoming().status == 'pending_review'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedEmail()
+        && isValidId(uid)
+        && isValidDriverApplication(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().applicationNumber == existing().applicationNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(uid)
+            && existing().status != 'approved'
+            && (
+              // Action 1: Owner updates editable profile/vehicle/cooperation fields before approval
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'firstName',
+                'lastName',
+                'phone',
+                'city',
+                'cooperationType',
+                'partnerCode',
+                'nip',
+                'vehicleMake',
+                'vehicleModel',
+                'vehicleYear',
+                'vehiclePlate',
+                'vehicleColor',
+                'updatedAt'
+              ]) ||
+              // Action 2: Verification progress sync (pending_review <-> action_required -> approved)
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'reviewNote',
+                'updatedAt'
+              ])
+            )
+          )
+        );
+
+      allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
+
+      // =======================================================================
+      // Subcollection: /driverApplications/{uid}/documents/{docKey}
+      // =======================================================================
+      match /documents/{docKey} {
+        allow get: if isValidId(uid)
+          && isValidId(docKey)
+          && isValidDocKey(docKey)
+          && (isOwner(uid) || isAdmin())
+          && get(/databases/$(database)/documents/driverApplications/$(uid)).data.uid == uid;
+
+        allow list: if isVerifiedEmail()
+          && isValidId(uid)
+          && (
+            isAdmin() ||
+            (isOwner(uid) && resource.data.uid == request.auth.uid)
+          );
+
+        allow create: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(docKey)
+          && isValidDocKey(docKey)
+          && isOwner(uid)
+          && isValidDriverDocument(incoming(), uid, docKey)
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/driverApplications/$(uid))
+          && getAfter(/databases/$(database)/documents/driverApplications/$(uid)).data.uid == request.auth.uid;
+
+        allow update: if isVerifiedEmail()
+          && isValidId(uid)
+          && isValidId(docKey)
+          && isValidDocKey(docKey)
+          && isValidDriverDocument(incoming(), uid, docKey)
+          && incoming().uid == existing().uid
+          && incoming().docKey == existing().docKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && get(/databases/$(database)/documents/driverApplications/$(uid)).data.uid == uid
+          && (
+            isAdmin() ||
+            (
+              isOwner(uid)
+              && get(/databases/$(database)/documents/driverApplications/$(uid)).data.status != 'approved'
+              && (
+                // Action 1: Owner re-uploads a corrected document (resets status to pending)
+                (
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'fileName',
+                    'mimeType',
+                    'fileSizeBytes',
+                    'sourceKind',
+                    'previewDataUrl',
+                    'status',
+                    'rejectionReason',
+                    'updatedAt'
+                  ])
+                  && incoming().status == 'pending'
+                  && incoming().rejectionReason == ''
+                ) ||
+                // Action 2: In-game verification stage sync before final application lock
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status',
+                  'rejectionReason',
+                  'updatedAt'
+                ])
+              )
+            )
+          );
+
+        allow delete: if isValidId(uid)
+          && isValidId(docKey)
+          && isValidDocKey(docKey)
+          && (isOwner(uid) || isAdmin());
+      }
+    }
+  }
+}
