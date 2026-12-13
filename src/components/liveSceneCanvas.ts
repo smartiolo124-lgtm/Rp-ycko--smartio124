@@ -471,6 +471,9 @@ export interface DrawablePlayerVehicle {
   steerInput?: number;
   headlightsMode?: 'off' | 'drl' | 'low';
   hazardBlink?: boolean;
+  hazardBlinkSolid?: boolean;
+  blinkerDir?: 'left' | 'right' | null;
+  trunkOpen?: boolean;
   windowTintPct?: number;
   spoilerStyle?: 'none' | 'lip' | 'sport' | 'gt_wing';
   motoCategory?: MotoVehicleCategory;
@@ -522,6 +525,7 @@ export function drawTopDownCar(
     blinkerDir?: 'left' | 'right' | null;
     blinkerOn?: boolean;
     hazardBlink?: boolean;
+    trunkOpen?: boolean;
     windowTintPct?: number;
     spoilerStyle?: 'none' | 'lip' | 'sport' | 'gt_wing';
   }
@@ -548,6 +552,7 @@ export function drawTopDownCar(
     blinkerDir,
     blinkerOn,
     hazardBlink,
+    trunkOpen = false,
     windowTintPct = 0,
     spoilerStyle = 'none',
   } = params;
@@ -721,27 +726,44 @@ export function drawTopDownCar(
     ctx.fill();
   }
 
+  // Open trunk / tailgate indicator (when unlocked/popped via key fob)
+  if (trunkOpen) {
+    ctx.save();
+    ctx.fillStyle = '#090d16';
+    drawRoundedRect(ctx, -hl - 3, -hw + 5, 11, width - 10, 2.5);
+    ctx.fill();
+    ctx.fillStyle = paintHex;
+    ctx.strokeStyle = 'rgba(15,23,42,0.75)';
+    ctx.lineWidth = 1;
+    drawRoundedRect(ctx, -hl - 7, -hw + 4.5, 9, width - 9, 2.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.72)';
+    ctx.fillRect(-hl + 1, -4, 3, 8);
+    ctx.restore();
+  }
+
   // Turn signals / Hazard blinkers (Kierunkowskazy / Światła awaryjne)
   if (hazardBlink && blinkerOn) {
     for (const sideYFront of [-hw + 1.5, hw - 5.5]) {
       ctx.fillStyle = '#f59e0b';
-      ctx.fillRect(hl - 3.5, sideYFront, 4, 4);
-      ctx.fillRect(-hl - 0.5, sideYFront, 4, 4);
-      ctx.fillStyle = 'rgba(245, 158, 11, 0.5)';
+      ctx.fillRect(hl - 3.5, sideYFront, 4.5, 4.5);
+      ctx.fillRect(-hl - 0.5, sideYFront, 4.5, 4.5);
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.58)';
       ctx.beginPath();
-      ctx.arc(hl, sideYFront + 2, 7.5, 0, Math.PI * 2);
-      ctx.arc(-hl, sideYFront + 2, 7.5, 0, Math.PI * 2);
+      ctx.arc(hl, sideYFront + 2.2, 8.5, 0, Math.PI * 2);
+      ctx.arc(-hl, sideYFront + 2.2, 8.5, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (blinkerOn && blinkerDir) {
     const sideYFront = blinkerDir === 'left' ? -hw + 1.5 : hw - 5.5;
     ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(hl - 3.5, sideYFront, 4, 4);
-    ctx.fillRect(-hl - 0.5, sideYFront, 4, 4);
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.45)';
+    ctx.fillRect(hl - 3.5, sideYFront, 4.5, 4.5);
+    ctx.fillRect(-hl - 0.5, sideYFront, 4.5, 4.5);
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.52)';
     ctx.beginPath();
-    ctx.arc(hl, sideYFront + 2, 7, 0, Math.PI * 2);
-    ctx.arc(-hl, sideYFront + 2, 7, 0, Math.PI * 2);
+    ctx.arc(hl, sideYFront + 2.2, 8, 0, Math.PI * 2);
+    ctx.arc(-hl, sideYFront + 2.2, 8, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -800,6 +822,8 @@ export function drawTopDownMotoVehicle(
     braking?: boolean;
     steerInput?: number;
     plateNumber?: string;
+    hazardBlink?: boolean;
+    blinkerOn?: boolean;
   }
 ) {
   const {
@@ -815,6 +839,8 @@ export function drawTopDownMotoVehicle(
     braking = false,
     steerInput = 0,
     plateNumber,
+    hazardBlink = false,
+    blinkerOn = false,
   } = params;
   const wheelTurn = Math.max(-0.48, Math.min(0.48, steerInput * 0.42));
 
@@ -956,6 +982,18 @@ export function drawTopDownMotoVehicle(
       ctx.fillStyle = '#f8fafc';
       ctx.fillRect(-hl - 1, -4, 2.5, 8);
     }
+    if (hazardBlink && blinkerOn) {
+      for (const sideY of [-hw + 4, hw - 7]) {
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(hl - 3, sideY, 3, 3);
+        ctx.fillRect(-hl, sideY, 3, 3);
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.55)';
+        ctx.beginPath();
+        ctx.arc(hl - 1, sideY + 1.5, 6, 0, Math.PI * 2);
+        ctx.arc(-hl + 1, sideY + 1.5, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     ctx.restore();
     return;
   }
@@ -1027,6 +1065,18 @@ export function drawTopDownMotoVehicle(
   if (plateNumber) {
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(-hl - 1, -3.5, 2, 7);
+  }
+  if (hazardBlink && blinkerOn) {
+    for (const sideY of [-8.5, 5.5]) {
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(hl - 7, sideY, 3, 3);
+      ctx.fillRect(-hl + 1, sideY, 3, 3);
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.55)';
+      ctx.beginPath();
+      ctx.arc(hl - 5.5, sideY + 1.5, 6, 0, Math.PI * 2);
+      ctx.arc(-hl + 2.5, sideY + 1.5, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
 }
@@ -11312,8 +11362,8 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
   // 12 High-Security 4K CCTV Cameras sweeping Casino Royal & VIP Night Parking
   drawCasinoCctvCameras(ctx, nowSec, isCasinoVipNight);
 
-  // Parents' Family Car parked on the right stall outside Dom Rodziców
-  if (parentsVehicle?.hasCar) {
+  // Parents' Family Car parked on the right stall outside Dom Rodziców (hidden when loaned out)
+  if (parentsVehicle?.hasCar && !parentsVehicle.isLoanedToPlayer) {
     drawTopDownCar(ctx, {
       x: PARENTS_CAR_PARKING_SPOT.x,
       y: PARENTS_CAR_PARKING_SPOT.y,
@@ -11364,6 +11414,9 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
   if (playerVehicle) {
     const pvHeadlightsMode =
       playerVehicle.headlightsMode ?? (lighting.headlightsOn ? 'low' : 'off');
+    const pvBlinkerOn = playerVehicle.hazardBlinkSolid
+      ? true
+      : Math.floor(nowSec * 3.8) % 2 === 0;
     if (playerVehicle.motoCategory) {
       drawTopDownMotoVehicle(ctx, {
         x: playerVehicle.x,
@@ -11378,6 +11431,8 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         braking: Boolean(playerVehicle.braking),
         steerInput: playerVehicle.steerInput ?? 0,
         plateNumber: playerVehicle.plateNumber,
+        hazardBlink: Boolean(playerVehicle.hazardBlink),
+        blinkerOn: pvBlinkerOn,
       });
     } else {
       drawTopDownCar(ctx, {
@@ -11396,8 +11451,10 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         highlight: playerVehicle.highlight || playerVehicle.occupied,
         highlightColor: playerVehicle.occupied ? 'rgba(56, 189, 248, 0.9)' : 'rgba(250, 204, 21, 0.85)',
         plateNumber: playerVehicle.plateNumber,
+        blinkerDir: playerVehicle.blinkerDir ?? null,
         hazardBlink: Boolean(playerVehicle.hazardBlink),
-        blinkerOn: Math.floor(nowSec * 3.8) % 2 === 0,
+        blinkerOn: pvBlinkerOn,
+        trunkOpen: Boolean(playerVehicle.trunkOpen),
         windowTintPct: playerVehicle.windowTintPct,
         spoilerStyle: playerVehicle.spoilerStyle,
       });

@@ -1514,6 +1514,23 @@ export const Car2DViewer: React.FC<Car2DViewerProps> = ({
     setActiveSheetUrl(null);
   }, [config.modelId]);
 
+  useEffect(() => {
+    setForceGeminiStudio(false);
+    setGeminiNotice(null);
+  }, [
+    cameraPreset,
+    scenery,
+    config.paintId,
+    config.paintHex,
+    config.colorHue,
+    config.isMattePaint,
+    config.wheelFinishId,
+    config.wheelHex,
+    config.wheelStyle,
+    config.interiorId,
+    config.blackPack,
+  ]);
+
   // Background Wikimedia Commons prefetch for remaining 5 angles of the active model
   useEffect(() => {
     if (!config.brand || !config.modelName || hasMultiViewSheet) return;

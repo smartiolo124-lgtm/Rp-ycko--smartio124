@@ -372,8 +372,12 @@ import {
 } from '../game/shopRobberySystem';
 import { GpsMinimapHud } from './GpsMinimapHud';
 import { CarKeyFobHud } from './CarKeyFobHud';
-import { resolveActivePlayerKeyVehicle, normalizeCarKeySettings } from '../game/carKeys';
-import type { CarKeyHudSettings, CarKeyProfile } from '../game/carKeys';
+import {
+  resolveActivePlayerKeyVehicle,
+  normalizeCarKeySettings,
+  updateActiveVehicleKeyInSave,
+  ensureCarKeyProfile,
+} from '../game/carKeys';
 import {
   getPrisonCellAssignment,
   getPrisonInmateSpec,
@@ -426,7 +430,6 @@ import { ActivePoliceStopContext, PoliceStopModal } from './PoliceStopModal';
 import {
   DrivingBottomCockpitDock,
   estimateRealisticGearAndRpm,
-  InteractiveKeyFobWidget,
   InfotainmentScreenModal,
   GearboxPosition,
   getBrandDriveModeSystem,
@@ -1194,15 +1197,32 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       exhaustFlapsOpenRef.current = false;
     }
   }, [activeOwnedCar?.id, brandSystem.defaultModeId, brandSystem.hasExhaustFlaps]);
-  const [keyFobState, setKeyFobState] = useState<{
-    isLocked: boolean;
-    trunkOpen: boolean;
-    hazardFlashUntilMs: number;
+  const keyFobBlinkerPulseRef = useRef<{
+    startedAtMs: number;
+    untilMs: number;
+    pattern: 'lock' | 'unlock' | 'trunk';
+  }>({ startedAtMs: 0, untilMs: 0, pattern: 'lock' });
+  const triggerKeyFobBlinkerPulse = (pattern: 'lock' | 'unlock' | 'trunk') => {
+    const now = performance.now();
+    keyFobBlinkerPulseRef.current = {
+      startedAtMs: now,
+      untilMs: now + (pattern === 'lock' ? 920 : pattern === 'unlock' ? 760 : 520),
+      pattern,
+    };
+  };
+  const keylessProximityRef = useRef<{
+    carId: string | null;
+    wasInsideRange: boolean;
+    manualLockSuppressUntilLeave: boolean;
+    lastAutoMs: number;
   }>({
-    isLocked: false,
-    trunkOpen: false,
-    hazardFlashUntilMs: 0,
+    carId: null,
+    wasInsideRange: false,
+    manualLockSuppressUntilLeave: false,
+    lastAutoMs: 0,
   });
+  const [keylessHudTransition, setKeylessHudTransition] = useState<'idle' | 'locking' | 'unlocking'>('idle');
+  const keylessTransitionTimerRef = useRef<number | null>(null);
 
   const [aebEnabled, setAebEnabled] = useState<boolean>(true);
   const aebEnabledRef = useRef<boolean>(true);
@@ -4278,6 +4298,15 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       showToast('err', 'Brak własnego pojazdu w garażu.');
       return;
     }
+    const alreadyInsideOwnCar =
+      charRef.current.mode === 'manual_drive' ||
+      charRef.current.mode === 'auto_drive' ||
+      (charRef.current.mode === 'car_passenger' &&
+        passengerCarContextRef.current?.kind === 'own_car');
+    if (car.keyProfile?.isLocked && !alreadyInsideOwnCar) {
+      showToast('err', '🔒 Pojazd jest zamknięty! Otwórz drzwi pilotem lub kluczykiem.');
+      return;
+    }
     const age = getExactAge(saveRef.current.birthDate, saveRef.current.currentDate).years;
     if (age < 18) {
       showToast('err', 'Jazda własnym samochodem jest dostępna od 18 roku życia.');
@@ -6139,7 +6168,20 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             const damagedCars = (saveRef.current.ownedCars || []).map((c) =>
               c.id === drv.carId ? { ...c, techPct: Math.max(5, Math.round((c.techPct ?? 100) - 2)) } : c
             );
-            onUpdateSaveRef.current({ ...saveRef.current, ownedCars: damagedCars });
+            const damagedCar = damagedCars.find((c) => c.id === drv.carId);
+            const nextParentsVeh =
+              damagedCar?.isFamilyLoaner && saveRef.current.parentsVehicle?.hasCar
+                ? { ...saveRef.current.parentsVehicle, techPct: damagedCar.techPct }
+                : saveRef.current.parentsVehicle;
+            onUpdateSaveRef.current({
+              ...saveRef.current,
+              ownedCars: damagedCars,
+              parentsVehicle: nextParentsVeh,
+              startPreferences:
+                nextParentsVeh && saveRef.current.startPreferences
+                  ? { ...saveRef.current.startPreferences, parentsVehicle: nextParentsVeh }
+                  : saveRef.current.startPreferences,
+            });
             showToast('err', '💥 Stłuczka w ruchu miejskim! Stan techniczny auta: -2%.');
           }
 
@@ -8721,7 +8763,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             }
           }
 
-          // 4. Near player's own parked vehicle + roadside hitchhiking eligibility
+          // 4. Near player's own parked vehicle + Keyless Go proximity auto-unlock / auto-lock
           let isNearOwn = false;
           if (
             activeOwnedCarRef.current &&
@@ -8732,7 +8774,84 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             ch.mode !== 'car_passenger'
           ) {
             const ownPos = getOwnCarWorldPos(saveRef.current);
-            isNearOwn = Math.hypot(ch.x - ownPos.x, ch.y - ownPos.y) < 92;
+            const distToOwnCar = Math.hypot(ch.x - ownPos.x, ch.y - ownPos.y);
+            isNearOwn = distToOwnCar < 92;
+
+            // Real Keyless Go proximity detection (only outdoors on foot and only if car actually has Keyless & legal key)
+            if (ch.mode === 'free_roam' && !isNowInside && !isPrisonWorldNow && !isInsideAnyBuildingNow) {
+              const curCar = ensureCarKeyProfile(activeOwnedCarRef.current);
+              const kp = curCar.keyProfile;
+              const prox = keylessProximityRef.current;
+              const keyCfg = normalizeCarKeySettings(saveRef.current.carKeySettings);
+              if (kp && kp.hasKeyless && kp.hasLegalKey) {
+                const unlockRange = keyCfg.keylessRangePx;
+                const lockRange = unlockRange + 28;
+                if (prox.carId !== curCar.id) {
+                  prox.carId = curCar.id;
+                  prox.wasInsideRange = distToOwnCar <= unlockRange;
+                  prox.manualLockSuppressUntilLeave = false;
+                } else {
+                  const nowKeyMs = performance.now();
+                  if (!prox.wasInsideRange && distToOwnCar <= unlockRange) {
+                    prox.wasInsideRange = true;
+                    if (
+                      keyCfg.keylessAutoUnlock &&
+                      kp.isLocked &&
+                      !prox.manualLockSuppressUntilLeave &&
+                      nowKeyMs - prox.lastAutoMs > 1200
+                    ) {
+                      prox.lastAutoMs = nowKeyMs;
+                      if (keyCfg.lockSoundEnabled) playKeyFobChirpAudio(false);
+                      if (keyCfg.blinkerAnimationEnabled) triggerKeyFobBlinkerPulse('unlock');
+                      if (keylessTransitionTimerRef.current) {
+                        window.clearTimeout(keylessTransitionTimerRef.current);
+                      }
+                      setKeylessHudTransition('unlocking');
+                      keylessTransitionTimerRef.current = window.setTimeout(() => {
+                        setKeylessHudTransition('idle');
+                      }, 340);
+                      const unlockedProfile = { ...kp, isLocked: false, hazardLightsOn: false };
+                      const nextSave = updateActiveVehicleKeyInSave(
+                        saveRef.current,
+                        curCar,
+                        unlockedProfile
+                      );
+                      saveRef.current = nextSave;
+                      onUpdateSaveRef.current(nextSave);
+                      showToast('ok', '⚡ Keyless Go: Automatycznie odblokowano pojazd');
+                    }
+                  } else if (prox.wasInsideRange && distToOwnCar > lockRange) {
+                    prox.wasInsideRange = false;
+                    prox.manualLockSuppressUntilLeave = false;
+                    if (
+                      keyCfg.keylessAutoLock &&
+                      !kp.isLocked &&
+                      nowKeyMs - prox.lastAutoMs > 1200
+                    ) {
+                      prox.lastAutoMs = nowKeyMs;
+                      if (keyCfg.lockSoundEnabled) playKeyFobChirpAudio(true);
+                      if (keyCfg.blinkerAnimationEnabled) triggerKeyFobBlinkerPulse('lock');
+                      if (keylessTransitionTimerRef.current) {
+                        window.clearTimeout(keylessTransitionTimerRef.current);
+                      }
+                      setKeylessHudTransition('locking');
+                      keylessTransitionTimerRef.current = window.setTimeout(() => {
+                        setKeylessHudTransition('idle');
+                      }, 340);
+                      const lockedProfile = { ...kp, isLocked: true, hazardLightsOn: false };
+                      const nextSave = updateActiveVehicleKeyInSave(
+                        saveRef.current,
+                        curCar,
+                        lockedProfile
+                      );
+                      saveRef.current = nextSave;
+                      onUpdateSaveRef.current(nextSave);
+                      showToast('ok', '⚡ Keyless Go: Automatycznie zamknięto pojazd');
+                    }
+                  }
+                }
+              }
+            }
           }
           nearOwnCarRef.current = isNearOwn;
           setNearOwnCar((prev) => (prev === isNearOwn ? prev : isNearOwn));
@@ -9312,32 +9431,56 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         uber: uberRef.current,
         playerVehicle:
           ownedCar && ownPos
-            ? {
-                x: ownPos.x,
-                y: ownPos.y,
-                angle: ownPos.angle,
-                paintHex: ownedCar.config.paintHex || '#2563eb',
-                carClass: getCarClassFromBody(ownedCar.config.bodyType),
-                windowTintPct: ownedCar.config.windowTintPct,
-                spoilerStyle: ownedCar.config.spoilerStyle,
-                motoCategory: ownedCar.motoSpec?.motoCategory,
-                label: `${ownedCar.config.brand} ${ownedCar.config.modelName}`,
-                plateNumber: ownedCar.plateNumber,
-                occupied:
-                  player.mode === 'auto_drive' ||
-                  player.mode === 'manual_drive' ||
-                  (player.mode === 'car_passenger' &&
-                    passengerCarContextRef.current?.kind === 'own_car'),
-                highlight: nearOwnCarRef.current,
-                braking: drv?.braking ?? false,
-                reversing: drv?.reversing ?? false,
-                steerInput: drv?.steerInput ?? 0,
-                headlightsMode:
-                  player.mode === 'auto_drive' || player.mode === 'manual_drive'
-                    ? headlightsModeRef.current
-                    : 'off',
-                hazardBlink: emergencyPullOverRef.current,
-              }
+            ? (() => {
+                const keyCfgNow = normalizeCarKeySettings(sNow.carKeySettings);
+                const pulse = keyFobBlinkerPulseRef.current;
+                const nowPulseMs = performance.now();
+                let keyPulseActive = false;
+                if (keyCfgNow.blinkerAnimationEnabled && nowPulseMs < pulse.untilMs) {
+                  const dtPulse = nowPulseMs - pulse.startedAtMs;
+                  if (pulse.pattern === 'lock') {
+                    keyPulseActive =
+                      (dtPulse >= 0 && dtPulse <= 170) || (dtPulse >= 330 && dtPulse <= 520);
+                  } else if (pulse.pattern === 'unlock') {
+                    keyPulseActive =
+                      (dtPulse >= 0 && dtPulse <= 280) || (dtPulse >= 420 && dtPulse <= 620);
+                  } else {
+                    keyPulseActive = dtPulse >= 0 && dtPulse <= 260;
+                  }
+                }
+                const continuousHazard = Boolean(
+                  emergencyPullOverRef.current ||
+                    (keyCfgNow.blinkerAnimationEnabled && ownedCar.keyProfile?.hazardLightsOn)
+                );
+                return {
+                  x: ownPos.x,
+                  y: ownPos.y,
+                  angle: ownPos.angle,
+                  paintHex: ownedCar.config.paintHex || '#2563eb',
+                  carClass: getCarClassFromBody(ownedCar.config.bodyType),
+                  windowTintPct: ownedCar.config.windowTintPct,
+                  spoilerStyle: ownedCar.config.spoilerStyle,
+                  motoCategory: ownedCar.motoSpec?.motoCategory,
+                  label: `${ownedCar.config.brand} ${ownedCar.config.modelName}`,
+                  plateNumber: ownedCar.plateNumber,
+                  occupied:
+                    player.mode === 'auto_drive' ||
+                    player.mode === 'manual_drive' ||
+                    (player.mode === 'car_passenger' &&
+                      passengerCarContextRef.current?.kind === 'own_car'),
+                  highlight: nearOwnCarRef.current,
+                  braking: drv?.braking ?? false,
+                  reversing: drv?.reversing ?? false,
+                  steerInput: drv?.steerInput ?? 0,
+                  headlightsMode:
+                    player.mode === 'auto_drive' || player.mode === 'manual_drive'
+                      ? headlightsModeRef.current
+                      : 'off',
+                  hazardBlink: continuousHazard || keyPulseActive,
+                  hazardBlinkSolid: !continuousHazard && keyPulseActive,
+                  trunkOpen: Boolean(ownedCar.keyProfile?.trunkOpen),
+                };
+              })()
             : null,
         parentsVehicle: sNow.parentsVehicle ?? sNow.startPreferences?.parentsVehicle ?? null,
         activeDestination: activeDestMarkerRef.current,
@@ -10912,13 +11055,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         >
           {/* Speed Limit Picker Popover */}
           {isDrivingMode && activeOwnedCar && speedLimitMenuOpen && (
-            <div className="pointer-events-auto w-[min(86vw,310px)] rounded-xl border border-[#35495e] bg-[#16212c]/96 p-3 shadow-2xl space-y-2.5 backdrop-blur-md">
+            <div className="pointer-events-auto w-[min(86vw,310px)] rounded-xl border border-white/[0.12] bg-[#11151d]/96 p-3 shadow-[0_14px_36px_rgba(0,0,0,0.68)] space-y-2.5 backdrop-blur-xl">
               <div className="flex items-center justify-between text-[11px] font-bold text-white">
-                <span>🎛️ Prędkość jazdy / Ogranicznik (km/h)</span>
+                <span>Prędkość jazdy / Ogranicznik (km/h)</span>
                 <button
                   type="button"
                   onClick={() => setSpeedLimitMenuOpen(false)}
-                  className="text-slate-400 hover:text-white cursor-pointer"
+                  className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-white/[0.1] bg-[#181e29] text-slate-300 hover:bg-[#232b3b] hover:text-white cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -10933,10 +11076,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       setSpeedLimitInput(String(v));
                       setSpeedLimitMenuOpen(false);
                     }}
-                    className={`rounded-lg px-2 py-1 text-[10px] font-mono font-bold cursor-pointer ${
+                    className={`h-7 rounded-md border px-2 text-[10.5px] font-mono font-bold cursor-pointer transition-all ${
                       customSpeedLimitKmh === v
-                        ? 'bg-sky-600 text-white'
-                        : 'bg-[#212f3d] text-slate-300 hover:bg-[#2b3c4e]'
+                        ? 'border-blue-400/75 bg-blue-600 text-white'
+                        : 'border-white/[0.09] bg-[#181e29] text-slate-200 hover:bg-[#222a38]'
                     }`}
                   >
                     {v}
@@ -10948,13 +11091,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     setCustomSpeedLimitKmh(null);
                     setSpeedLimitMenuOpen(false);
                   }}
-                  className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                  className={`h-7 rounded-md border px-2 text-[10.5px] font-bold cursor-pointer transition-all ${
                     customSpeedLimitKmh === null
-                      ? 'bg-amber-600 text-white'
-                      : 'bg-[#212f3d] text-amber-200 hover:bg-[#2b3c4e]'
+                      ? 'border-amber-300/80 bg-amber-500 text-slate-950'
+                      : 'border-amber-400/25 bg-[#1b1f29] text-amber-200 hover:bg-[#252b38]'
                   }`}
                 >
-                  Bez limitu
+                  AUTO
                 </button>
               </div>
               <input
@@ -10968,7 +11111,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   setCustomSpeedLimitKmh(v);
                   setSpeedLimitInput(String(v));
                 }}
-                className="w-full accent-sky-500 cursor-pointer"
+                className="w-full accent-blue-500 cursor-pointer"
                 aria-label="Suwak prędkości jazdy km/h"
               />
               <div className="flex items-center gap-1.5">
@@ -10979,7 +11122,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     setCustomSpeedLimitKmh(nextV);
                     setSpeedLimitInput(String(nextV));
                   }}
-                  className="rounded-lg bg-[#212f3d] hover:bg-[#2b3c4e] px-2 py-1 text-[10px] font-mono font-bold text-slate-200 cursor-pointer"
+                  className="h-7 rounded-md border border-white/[0.1] bg-[#181e29] hover:bg-[#222a38] px-2 text-[10px] font-mono font-bold text-slate-200 cursor-pointer"
                 >
                   -10
                 </button>
@@ -10989,7 +11132,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   max={260}
                   value={speedLimitInput}
                   onChange={(e) => setSpeedLimitInput(e.target.value)}
-                  className="w-20 rounded-lg border border-[#32465a] bg-[#101821] px-2 py-1 text-xs font-mono text-white text-center"
+                  className="w-20 h-7 rounded-md border border-white/[0.12] bg-[#0b0e14] px-2 text-xs font-mono text-white text-center"
                 />
                 <button
                   type="button"
@@ -10998,7 +11141,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     setCustomSpeedLimitKmh(nextV);
                     setSpeedLimitInput(String(nextV));
                   }}
-                  className="rounded-lg bg-[#212f3d] hover:bg-[#2b3c4e] px-2 py-1 text-[10px] font-mono font-bold text-slate-200 cursor-pointer"
+                  className="h-7 rounded-md border border-white/[0.1] bg-[#181e29] hover:bg-[#222a38] px-2 text-[10px] font-mono font-bold text-slate-200 cursor-pointer"
                 >
                   +10
                 </button>
@@ -11014,7 +11157,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     }
                     setSpeedLimitMenuOpen(false);
                   }}
-                  className="ml-auto rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[10px] font-bold text-white cursor-pointer"
+                  className="ml-auto h-7 rounded-md border border-emerald-400/50 bg-emerald-600 hover:bg-emerald-500 px-2.5 text-[10px] font-bold text-white cursor-pointer"
                 >
                   Ustaw
                 </button>
@@ -11024,13 +11167,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
           {/* Driving Style Picker Popover */}
           {isDrivingMode && activeOwnedCar && driveStyleMenuOpen && (
-            <div className="pointer-events-auto w-[min(86vw,310px)] rounded-xl border border-[#35495e] bg-[#16212c]/96 p-3 shadow-2xl space-y-2 backdrop-blur-md">
+            <div className="pointer-events-auto w-[min(86vw,310px)] rounded-xl border border-white/[0.12] bg-[#11151d]/96 p-3 shadow-[0_14px_36px_rgba(0,0,0,0.68)] space-y-2 backdrop-blur-xl">
               <div className="flex items-center justify-between text-[11px] font-bold text-white">
-                <span>🚘 Wybierz sposób jazdy</span>
+                <span>Wybierz sposób jazdy</span>
                 <button
                   type="button"
                   onClick={() => setDriveStyleMenuOpen(false)}
-                  className="text-slate-400 hover:text-white cursor-pointer"
+                  className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-white/[0.1] bg-[#181e29] text-slate-300 hover:bg-[#232b3b] hover:text-white cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -11049,16 +11192,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         setDriveStyleMenuOpen(false);
                         showToast('ok', `${spec.icon} Styl jazdy: ${spec.label} (${spec.shortDesc})`);
                       }}
-                      className={`rounded-lg border p-2 text-left transition-colors cursor-pointer ${
+                      className={`rounded-lg border p-2 text-left transition-all cursor-pointer active:scale-[0.98] ${
                         active
                           ? styleId === 'calm'
-                            ? 'border-emerald-400 bg-emerald-600/30 text-white'
+                            ? 'border-emerald-400/70 bg-[#10251c] text-white'
                             : styleId === 'nervous'
-                              ? 'border-amber-400 bg-amber-600/30 text-white'
+                              ? 'border-amber-400/70 bg-[#261d10] text-white'
                               : styleId === 'aggressive'
-                                ? 'border-rose-400 bg-rose-600/35 text-white'
-                                : 'border-sky-400 bg-sky-600/30 text-white'
-                          : 'border-[#2c3d4f] bg-[#1d2a37] text-slate-300 hover:bg-[#243445]'
+                                ? 'border-rose-400/70 bg-[#2a1219] text-white'
+                                : 'border-blue-400/70 bg-[#142238] text-white'
+                          : 'border-white/[0.1] bg-[#181e29] text-slate-200 hover:bg-[#222a38]'
                       }`}
                     >
                       <div className="flex items-center justify-between text-[11px] font-bold">
@@ -13350,7 +13493,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 <button
                   type="button"
                   disabled={!nightSleepAllowed}
-                  onClick={() => setOpenCarSleepModal(true)}
+                  onClick={() => {
+                    if (activeOwnedCar.keyProfile?.isLocked) {
+                      showToast('err', '🔒 Pojazd jest zamknięty! Otwórz drzwi pilotem lub kluczykiem.');
+                      return;
+                    }
+                    setOpenCarSleepModal(true);
+                  }}
                   title={
                     nightSleepAllowed
                       ? 'Prześpij się w aucie (23:00–05:00)'
@@ -13368,7 +13517,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setOpenCarStashModal(true)}
+                onClick={() => {
+                  if (activeOwnedCar.keyProfile?.isLocked && !activeOwnedCar.keyProfile?.trunkOpen) {
+                    showToast('err', '🔒 Pojazd jest zamknięty! Odblokuj auto lub otwórz bagażnik kluczykiem.');
+                    return;
+                  }
+                  setOpenCarStashModal(true);
+                }}
                 className="w-full min-h-[34px] rounded-xl border border-emerald-400/60 bg-emerald-950/92 hover:bg-emerald-900 px-3 py-1.5 text-[11px] font-bold text-emerald-100 cursor-pointer inline-flex items-center justify-center gap-1.5"
               >
                 <Banknote className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
@@ -13548,39 +13703,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         </div>
       )}
 
-        {/* Key Fob Widget ONLY when outside near own car (hidden while driving) */}
-        {activeOwnedCar && !isDrivingMode && nearOwnCar && (
-          <InteractiveKeyFobWidget
-            car={activeOwnedCar}
-            fobState={keyFobState}
-            onLock={() => {
-              playKeyFobChirpAudio(true);
-              setKeyFobState((prev) => ({
-                ...prev,
-                isLocked: true,
-                hazardFlashUntilMs: performance.now() + 900,
-              }));
-            }}
-            onUnlock={() => {
-              playKeyFobChirpAudio(false);
-              setKeyFobState((prev) => ({
-                ...prev,
-                isLocked: false,
-                hazardFlashUntilMs: performance.now() + 650,
-              }));
-            }}
-            onToggleTrunk={() => {
-              playKeyFobChirpAudio(false);
-              setKeyFobState((prev) => ({
-                ...prev,
-                trunkOpen: !prev.trunkOpen,
-              }));
-            }}
-            onTriggerHornAndLocate={() => {
-              playCarHornAudio();
-            }}
-          />
-        )}
+        {/* Key Fob Widget is rendered once via CarKeyFobHud below */}
         {/* TRANSLUCENT FLOATING DRIVING HUD OVER BOTTOM OF LIVE MAP CANVAS */}
         {!mordLukHud && isDrivingMode && activeOwnedCar && (() => {
           const curRadio =
@@ -13705,10 +13828,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         type="button"
                         onClick={handleCycleWipers}
                         title="Przełącz tryb wycieraczek (Auto / Wolne / Szybkie / Off)"
-                        className={`h-8 inline-flex items-center gap-1.5 rounded-xl px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.98] ring-1 ${
+                        className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.97] ${
                           wiperMode !== 'off'
-                            ? 'ring-sky-400/50 bg-sky-500/20 hover:bg-sky-500/30 text-sky-100'
-                            : 'ring-white/12 bg-white/[0.06] hover:bg-white/[0.12] text-slate-300'
+                            ? 'border-sky-400/50 bg-[#152234] hover:bg-[#1b2c44] text-sky-100'
+                            : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-200'
                         }`}
                       >
                         <Droplets className="w-3.5 h-3.5 shrink-0" />
@@ -13731,7 +13854,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                           setDriveStyleMenuOpen((o) => !o);
                           setSpeedLimitMenuOpen(false);
                         }}
-                        className="h-8 inline-flex items-center gap-1.5 rounded-xl ring-1 ring-white/12 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 text-[10.5px] font-bold text-slate-100 cursor-pointer whitespace-nowrap transition-all active:scale-[0.98]"
+                        className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2.5 text-[10.5px] font-bold text-slate-100 cursor-pointer whitespace-nowrap transition-all active:scale-[0.97]"
                       >
                         <span>{curDriveSpec.icon}</span>
                         <span>Styl: {curDriveSpec.label}</span>
@@ -13744,11 +13867,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                           setSpeedLimitMenuOpen((o) => !o);
                           setDriveStyleMenuOpen(false);
                         }}
-                        className="h-8 inline-flex items-center gap-1.5 rounded-xl ring-1 ring-white/12 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 text-[10.5px] font-mono font-bold text-amber-300 tabular-nums cursor-pointer whitespace-nowrap transition-all active:scale-[0.98]"
+                        className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2.5 text-[10.5px] font-mono font-bold text-amber-300 tabular-nums cursor-pointer whitespace-nowrap transition-all active:scale-[0.97]"
                       >
                         <Gauge className="w-3.5 h-3.5 shrink-0" />
                         <span>
-                          {customSpeedLimitKmh === null ? 'Limit: Auto' : `Limit: ${customSpeedLimitKmh}`}
+                          {customSpeedLimitKmh === null ? 'Limit: AUTO' : `Limit: ${customSpeedLimitKmh}`}
                         </span>
                       </button>
 
@@ -13763,10 +13886,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleToggleAutopilotExtraInPost()}
-                            className={`h-8 inline-flex items-center gap-1.5 rounded-xl px-2.5 text-[10.5px] font-black cursor-pointer whitespace-nowrap transition-all active:scale-[0.98] ring-1 ${
+                            className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-black cursor-pointer whitespace-nowrap transition-all active:scale-[0.97] ${
                               autopilotExtraInPost
-                                ? 'ring-yellow-200 bg-amber-300 text-slate-950 shadow-md shadow-amber-400/35'
-                                : 'ring-yellow-400/55 bg-yellow-400/18 text-yellow-200 hover:bg-yellow-400 hover:text-slate-950'
+                                ? 'border-amber-200 bg-amber-400 text-slate-950 shadow-md shadow-amber-400/35'
+                                : 'border-amber-400/50 bg-[#231f13] text-amber-200 hover:bg-amber-400 hover:text-slate-950'
                             }`}
                             title="Autopilot EXTRA: Samochód automatycznie rozwozi paczki InPost od adresu do adresu!"
                           >
@@ -13782,7 +13905,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setOpenCarStashModal(true)}
-                          className="h-8 inline-flex items-center gap-1.5 rounded-xl ring-1 ring-emerald-400/45 bg-emerald-500/18 hover:bg-emerald-500/30 px-2.5 text-[10.5px] font-bold text-emerald-200 cursor-pointer whitespace-nowrap transition-all active:scale-[0.98]"
+                          className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/45 bg-[#10251c] hover:bg-[#153125] px-2.5 text-[10.5px] font-bold text-emerald-200 cursor-pointer whitespace-nowrap transition-all active:scale-[0.97]"
                         >
                           <Banknote className="w-3.5 h-3.5 shrink-0" />
                           <span>Schowek</span>
@@ -13794,10 +13917,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setLaneAssistEnabled((v) => !v)}
-                          className={`h-8 rounded-xl px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.98] ring-1 ${
+                          className={`h-8 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.97] ${
                             laneAssistEnabled
-                              ? 'ring-emerald-400/55 bg-emerald-600/75 text-emerald-50'
-                              : 'ring-white/12 bg-white/[0.06] text-slate-400 hover:text-slate-200'
+                              ? 'border-emerald-400/55 bg-[#10251c] text-emerald-100'
+                              : 'border-white/[0.11] bg-[#181e29] text-slate-400 hover:text-slate-200'
                           }`}
                         >
                           LKA {laneAssistEnabled ? 'ON' : 'OFF'}
@@ -13807,10 +13930,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setAebEnabled((v) => !v)}
-                          className={`h-8 rounded-xl px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.98] ring-1 ${
+                          className={`h-8 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.97] ${
                             aebEnabled
-                              ? 'ring-sky-400/55 bg-sky-600/75 text-sky-50'
-                              : 'ring-white/12 bg-white/[0.06] text-slate-400 hover:text-slate-200'
+                              ? 'border-sky-400/55 bg-[#152234] text-sky-100'
+                              : 'border-white/[0.11] bg-[#181e29] text-slate-400 hover:text-slate-200'
                           }`}
                         >
                           AEB {aebEnabled ? 'ON' : 'OFF'}
@@ -13858,7 +13981,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               <button
                 type="button"
                 onClick={() => exitActiveVehicleRef.current()}
-                className="pointer-events-auto inline-flex items-center gap-2 rounded-2xl ring-1 ring-rose-300/60 bg-rose-600/90 hover:bg-rose-500 backdrop-blur-xl px-5 py-2.5 text-sm font-extrabold text-white shadow-2xl cursor-pointer transition-all active:scale-[0.98]"
+                className="pointer-events-auto inline-flex items-center gap-2 rounded-xl border border-orange-300/45 bg-gradient-to-b from-orange-500 to-orange-600 hover:from-orange-400 hover:to-orange-500 backdrop-blur-xl px-5 py-2.5 text-sm font-extrabold text-white shadow-2xl cursor-pointer transition-all active:scale-[0.97]"
               >
                 <DoorOpen className="w-4 h-4" />
                 <span>Wysiądź z pojazdu [E]</span>
@@ -14027,7 +14150,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         />
       )}
 
-      {/* Active Car Key Fob HUD Widget */}
+      {/* Active Car Key Fob HUD Widget (cars, vans, trucks, rentals, borrowed, stolen) */}
       {!inPrison && (() => {
         const activeKeyCar = resolveActivePlayerKeyVehicle(save);
         const carKeySettings = normalizeCarKeySettings(save.carKeySettings);
@@ -14043,35 +14166,43 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               });
             }}
             onUpdateCarKey={(updatedKeyProfile) => {
-              if (save.activeDrive?.isDriving && save.activeDrive.stolenEscapeCar && save.activeDrive.stolenEscapeCar.id === activeKeyCar.id) {
-                onUpdateSave({
-                  ...save,
-                  activeDrive: {
-                    ...save.activeDrive,
-                    stolenEscapeCar: {
-                      ...save.activeDrive.stolenEscapeCar,
-                      keyProfile: updatedKeyProfile,
-                    },
-                  },
-                });
-              } else {
-                const updatedOwnedCars = (save.ownedCars || []).map((c) =>
-                  c.id === activeKeyCar.id ? { ...c, keyProfile: updatedKeyProfile } : c
-                );
-                onUpdateSave({
-                  ...save,
-                  ownedCars: updatedOwnedCars,
-                });
-              }
+              onUpdateSave(
+                updateActiveVehicleKeyInSave(saveRef.current, activeKeyCar, updatedKeyProfile)
+              );
             }}
             onOpenTrunkModal={() => {
-              setOpenCarStashModal(true);
+              if (activeOwnedCar && activeKeyCar.id === activeOwnedCar.id) {
+                setOpenCarStashModal(true);
+              }
             }}
             onDenyLockBoarding={(reason) => {
               showToast('err', reason);
             }}
+            onKeyActionVisual={(action, carId, isManual) => {
+              if (action === 'lock') {
+                if (isManual) {
+                  keylessProximityRef.current.manualLockSuppressUntilLeave = true;
+                }
+                if (carKeySettings.blinkerAnimationEnabled) {
+                  triggerKeyFobBlinkerPulse('lock');
+                }
+              } else if (action === 'unlock') {
+                if (isManual) {
+                  keylessProximityRef.current.manualLockSuppressUntilLeave = false;
+                }
+                if (carKeySettings.blinkerAnimationEnabled) {
+                  triggerKeyFobBlinkerPulse('unlock');
+                }
+              } else if (action === 'trunk') {
+                if (carKeySettings.blinkerAnimationEnabled) {
+                  triggerKeyFobBlinkerPulse('trunk');
+                }
+              }
+              void carId;
+            }}
+            externalTransition={keylessHudTransition}
             isDriving={Boolean(save.activeDrive?.isDriving) || isDrivingMode}
-            nearCar={true}
+            nearCar={nearOwnCar}
           />
         );
       })()}

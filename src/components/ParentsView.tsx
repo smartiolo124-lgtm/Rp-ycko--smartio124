@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Check, Send, X } from 'lucide-react';
+import { AlertCircle, Car, Check, Send, X } from 'lucide-react';
 import {
   ASSETS_IMAGES,
   formatPLN,
@@ -13,11 +13,13 @@ import {
 } from '../game/catalog';
 import {
   appendTransaction,
+  borrowFamilyCar,
   getMaxFamilyLoanLimit,
   getTotalBankDebt,
   getTotalFamilyDebt,
   repayFamilyLoan,
   requestFamilyLoan,
+  returnFamilyCarEarly,
 } from '../game/engine';
 import { getAdulthoodHousingState, LIVING_STATUS_LABELS } from '../game/adulthoodHousing';
 import { ChatMessage, ParentMoneyOffer, SaveGame } from '../game/types';
@@ -49,6 +51,8 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
+  const chatInFlightRef = useRef(false);
+  const lastChatKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -88,8 +92,16 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
 
   const sendChatMessage = async (textOverride?: string) => {
     const text = (textOverride ?? inputMsg).trim();
-    if (!text || sending) return;
+    if (!text || sending || chatInFlightRef.current) return;
 
+    const dedupeKey = `${activeParent}|${save.currentDate}|${text.toLowerCase()}`;
+    if (lastChatKeyRef.current === dedupeKey) {
+      setChatError('Wysłano już przed chwilą tę samą wiadomość.');
+      return;
+    }
+
+    chatInFlightRef.current = true;
+    lastChatKeyRef.current = dedupeKey;
     setChatError(null);
     setInputMsg('');
 
@@ -200,7 +212,9 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : 'Błąd połączenia z AI.';
       setChatError(errMsg);
+      lastChatKeyRef.current = null;
     } finally {
+      chatInFlightRef.current = false;
       setSending(false);
     }
   };
@@ -310,30 +324,94 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
                 {ah.currentAddress} · {ah.livingStatus === 'parents' ? 'Mieszkacie razem (ul. Słoneczna 12)' : 'Dom Rodziców: ul. Słoneczna 12'}
               </p>
             </div>
-            <div className="col-span-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <p className="text-slate-500 dark:text-slate-400">Pojazd rodziców przed domem</p>
-              {save.parentsVehicle?.hasCar ? (
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="h-3.5 w-3.5 rounded-full border border-slate-300 dark:border-slate-600 shrink-0"
-                      style={{ backgroundColor: save.parentsVehicle.paintHex }}
-                    />
-                    <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
-                      {save.parentsVehicle.label}
-                    </span>
-                  </div>
-                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
-                    ~{formatPLN(save.parentsVehicle.estimatedValuePln)}
+            <div className="col-span-2 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-slate-500 dark:text-slate-400">Pojazd rodziców</p>
+                {save.parentsVehicle?.hasCar && (
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                      (save.ownedCars || []).some((c) => c.isFamilyLoaner)
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                        : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    }`}
+                  >
+                    {(save.ownedCars || []).some((c) => c.isFamilyLoaner) ? 'Pożyczony przez Ciebie' : 'W garażu rodziców'}
                   </span>
-                </div>
+                )}
+              </div>
+              {save.parentsVehicle?.hasCar ? (
+                (() => {
+                  const pv = save.parentsVehicle;
+                  const activeLoaner = (save.ownedCars || []).find((c) => c.isFamilyLoaner);
+                  const liveMileage = activeLoaner ? activeLoaner.mileageKm : (pv.mileageKm ?? 0);
+                  const liveFuel = activeLoaner ? (activeLoaner.fuelPct ?? 100) : (pv.fuelPct ?? 84);
+                  const liveTech = activeLoaner ? (activeLoaner.techPct ?? 100) : (pv.techPct ?? 95);
+                  return (
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="h-3.5 w-3.5 rounded-full border border-slate-300 dark:border-slate-600 shrink-0"
+                            style={{ backgroundColor: pv.paintHex }}
+                          />
+                          <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {pv.label}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                          ~{formatPLN(pv.estimatedValuePln)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                        <span className="truncate">Silnik: {pv.engineLabel || '—'} ({pv.hp ?? '—'} KM)</span>
+                        <span className="truncate">Skrzynia: {pv.gearbox || '—'}</span>
+                        <span className="truncate">Napęd: {pv.drive || '—'} · {pv.paintName}</span>
+                        <span className="font-mono tabular-nums truncate">Przebieg: {Math.round(liveMileage).toLocaleString('pl-PL')} km</span>
+                        <span className="font-mono tabular-nums">Paliwo: {Math.round(liveFuel)}%</span>
+                        <span className="font-mono tabular-nums">Stan tech.: {Math.round(liveTech)}%</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/60">
+                        <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                          {pv.plateNumber ? `Tablice: ${pv.plateNumber}` : `ID: ${pv.vehicleId || pv.id}`}
+                        </span>
+                        {activeLoaner ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = returnFamilyCarEarly(save);
+                              setLoanNotice({ type: res.ok ? 'ok' : 'err', text: res.feedback });
+                              if (res.ok) onUpdateSave(res.nextState);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer shrink-0"
+                          >
+                            <Car className="h-3.5 w-3.5" />
+                            Zwróć auto
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = borrowFamilyCar(save, 'Rodzice');
+                              setLoanNotice({ type: res.ok ? 'ok' : 'err', text: res.feedback });
+                              if (res.ok) onUpdateSave(res.nextState);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-500 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer shrink-0"
+                          >
+                            <Car className="h-3.5 w-3.5" />
+                            Pożycz samochód
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()
               ) : (
                 <p className="mt-0.5 font-medium text-slate-700 dark:text-slate-300">
-                  {save.parentsVehicle?.label || 'Brak samochodu (rodzina korzysta z komunikacji miejskiej)'}
+                  Rodzice nie posiadają obecnie samochodu, który można pożyczyć.
                 </p>
               )}
               {save.parentsVehicle?.note && (
-                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {save.parentsVehicle.note}
                 </p>
               )}

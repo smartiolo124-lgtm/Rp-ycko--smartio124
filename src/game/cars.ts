@@ -502,6 +502,7 @@ export interface OwnedCar {
   stashedCash?: number;
   // Borrowed family car metadata
   isFamilyLoaner?: boolean;
+  parentsVehicleId?: string;
   familyLoanerDueDate?: string;
   familyLoanerLender?: 'Mama' | 'Tata' | 'Rodzice';
   // Rented vehicle metadata

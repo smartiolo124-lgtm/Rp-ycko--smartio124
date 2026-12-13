@@ -329,6 +329,7 @@ export interface OwnedTruck {
   payloadKg?: number;
   exteriorImage?: string;
   linkedOwnedCarId?: string;
+  keyProfile?: import('./carKeys').CarKeyProfile;
 }
 
 export interface OwnedTrailer {

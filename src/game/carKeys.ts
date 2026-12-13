@@ -1,4 +1,5 @@
 import type { OwnedCar } from './cars';
+import type { OwnedTruck } from './truckingTypes';
 import type { SaveGame } from './types';
 
 export type CarKeyType =
@@ -21,7 +22,7 @@ export interface CarKeyProfile {
   keyId: string;
   brandLabel: string;
   keyType: CarKeyType;
-  spriteUrl: string | null; // null only for classic logo-free mechanical blade fallback
+  spriteUrl: string | null; // null or mechanical SVG fallback for logo-free mechanical blade keys
   universalVariantIndex?: 1 | 2 | 3 | 4 | 5;
   hasCentralLock: boolean;
   hasRemoteFob: boolean;
@@ -83,6 +84,36 @@ export const UNIVERSAL_OLDER_KEY_SPRITES: Record<1 | 2 | 3 | 4 | 5, string> = {
   4: '/assets/keys/key_old_4.png', // 2-button older remote with red LED (no trunk button)
   5: '/assets/keys/key_old_5.png', // Chrome-framed rectangular 3-button smart fob
 };
+
+/**
+ * Clean transparent-background SVG for older logo-free mechanical keys (no frame, no box).
+ */
+export const MECHANICAL_KEY_SVG_URI =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 128" fill="none">
+      <defs>
+        <linearGradient id="blade" x1="28" y1="54" x2="38" y2="122" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#e2e8f0"/>
+          <stop offset="50%" stop-color="#94a3b8"/>
+          <stop offset="100%" stop-color="#cbd5e1"/>
+        </linearGradient>
+        <linearGradient id="head" x1="16" y1="8" x2="48" y2="58" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#334155"/>
+          <stop offset="100%" stop-color="#0f172a"/>
+        </linearGradient>
+      </defs>
+      <path d="M28 54h8v55l-3 11h-2l-3-6v-8h3v-5h-3v-7h4v-5h-4v-9h3v-6h-3V54z" fill="url(#blade)" stroke="#475569" stroke-width="1.2"/>
+      <rect x="31" y="58" width="2" height="52" rx="1" fill="#64748b" opacity="0.55"/>
+      <rect x="14" y="10" width="36" height="46" rx="11" fill="url(#head)" stroke="#475569" stroke-width="2"/>
+      <rect x="24" y="16" width="16" height="6" rx="3" fill="#020617" stroke="#64748b" stroke-width="1.2"/>
+      <path d="M21 31c0-2.5 2-4.5 4.5-4.5h13c2.5 0 4.5 2 4.5 4.5v13c0 2.5-2 4.5-4.5 4.5h-13c-2.5 0-4.5-2-4.5-4.5V31z" fill="#1e293b" stroke="#475569" stroke-width="1.2"/>
+    </svg>`
+  );
+
+export function getCarKeyDisplayGraphicUrl(profile: Pick<CarKeyProfile, 'spriteUrl'>): string {
+  return profile.spriteUrl || MECHANICAL_KEY_SVG_URI;
+}
 
 export function normalizeBrandKeySlug(brand: string | undefined | null): string | null {
   const b = (brand || '').trim().toLowerCase();
@@ -170,7 +201,7 @@ export interface AssignCarKeyOptions {
 
 /**
  * Assigns and permanently binds a realistic CarKeyProfile to an OwnedCar.
- * If `car.keyProfile` already exists and is valid, returns it untouched so keys never re-roll.
+ * Never alters an already persisted CarKeyProfile.
  */
 export function buildCarKeyProfile(
   car: OwnedCar,
@@ -180,6 +211,7 @@ export function buildCarKeyProfile(
   const brandSlug = normalizeBrandKeySlug(brand);
   const modernSprite = brandSlug ? MODERN_BRAND_KEY_SPRITES[brandSlug] : null;
   const year = typeof car.year === 'number' && Number.isFinite(car.year) ? car.year : 2020;
+  const equipList = car.equipment || [];
   const equipText = normalizeEquipmentText(car);
   const motoCategory = car.motoSpec?.motoCategory;
   const isMoto = Boolean(car.motoSpec);
@@ -210,7 +242,7 @@ export function buildCarKeyProfile(
     provenance !== 'stolen_relay_clone' &&
     !car.isStolenUnregistered;
 
-  // Motorcycles / e-scooters handling
+  // Motorcycles / e-scooters / quads
   if (isMoto) {
     const isEscooter = motoCategory === 'escooter';
     const isModernSmartMoto =
@@ -250,19 +282,23 @@ export function buildCarKeyProfile(
 
   // Equipment detection (strict: older cars only get features they actually have!)
   const explicitlyHasKeyless =
-    /keyless|bezkluczyk|hands-free|kessy|comfort access|por_keyless/i.test(equipText) ||
+    /keyless|bezkluczyk|hands-free|kessy|comfort access|por_keyless|smart key/i.test(equipText) ||
     Boolean(car.config?.extraIds?.some((id) => /keyless/i.test(id)));
   const explicitlyHasPowerTailgate =
-    /klapa baga|elektryczna klapa|elektrycznie otwierana klapa/i.test(equipText) ||
+    /klapa baga|elektryczna klapa|elektrycznie (otwierana|sterowana) klapa/i.test(equipText) ||
     Boolean(car.config?.extraIds?.some((id) => /tailgate|klapa/i.test(id)));
   const explicitlyHasCentralRemote =
-    /centralny zamek z pilotem|pilot|alarm|keyless|bezkluczyk/i.test(equipText);
-  const explicitlyHasCentralLock =
-    explicitlyHasCentralRemote ||
-    /centralny zamek/i.test(equipText) ||
-    year >= 2002 ||
+    /centralny zamek z pilotem|pilot|alarm|keyless|bezkluczyk|smart key/i.test(equipText);
+  const explicitlyListedCentralLock =
+    explicitlyHasCentralRemote || /centralny zamek/i.test(equipText);
+
+  // Respect actual equipment array on older OLX vehicles (<=2003); never force remote lock on bare 90s/early-00s cars
+  const hasExplicitOlxEquip = car.source === 'olx' && equipList.length > 0;
+  const hasCentralLock =
+    explicitlyListedCentralLock ||
     car.source === 'showroom' ||
-    Boolean(car.isRental);
+    Boolean(car.isRental) ||
+    (hasExplicitOlxEquip ? year >= 2004 : year >= 2002);
 
   const isExoticLuxuryBrand =
     brandSlug === 'ferrari' ||
@@ -271,7 +307,7 @@ export function buildCarKeyProfile(
     brandSlug === 'porsche' ||
     brandSlug === 'rolls-royce';
 
-  // Pick universal variant 1..5 ONCE (either random on assignment or stable per car ID on migration)
+  // Roll one of 5 universal keys ONCE on assignment (stable fallback for legacy saves without keyProfile)
   const pickOnce = <T,>(choices: T[]): T => {
     if (options.randomRoll) {
       return choices[Math.floor(Math.random() * choices.length)];
@@ -284,18 +320,15 @@ export function buildCarKeyProfile(
   if (provenance === 'stolen_hotwired') {
     const fallbackVariant: 1 | 2 | 3 | 4 | 5 =
       year <= 2001 ? 4 : pickOnce<1 | 2 | 3 | 4 | 5>([1, 3, 4]);
+    const useMech = year <= 1999 && !hasCentralLock;
     return {
       keyId: `key_${car.id}`,
       brandLabel: brand,
-      keyType: year <= 1999 && !explicitlyHasCentralLock ? 'mechanical_key' : 'classic_key_fob',
-      spriteUrl:
-        year <= 1999 && !explicitlyHasCentralLock
-          ? null
-          : UNIVERSAL_OLDER_KEY_SPRITES[fallbackVariant],
-      universalVariantIndex:
-        year <= 1999 && !explicitlyHasCentralLock ? undefined : fallbackVariant,
-      hasCentralLock: explicitlyHasCentralLock,
-      hasRemoteFob: false, // hotwired without cloned fob -> only manual door lock when next to car
+      keyType: useMech ? 'mechanical_key' : 'classic_key_fob',
+      spriteUrl: useMech ? null : UNIVERSAL_OLDER_KEY_SPRITES[fallbackVariant],
+      universalVariantIndex: useMech ? undefined : fallbackVariant,
+      hasCentralLock,
+      hasRemoteFob: false, // hotwired without cloned fob -> manual door lock only when standing right next to vehicle
       hasKeyless: false,
       hasTrunkRelease: false,
       hasHazardLocate: true,
@@ -309,15 +342,14 @@ export function buildCarKeyProfile(
     };
   }
 
-  // Older cars without central lock (typically 90s / base tier 1)
-  const isBase90sNoCentral =
+  // Older cars without central locking (typically 90s / base early-00s cars without central lock equipment)
+  const isOlderNoCentral =
     car.source === 'olx' &&
-    year <= 2002 &&
-    !explicitlyHasCentralLock &&
-    !explicitlyHasCentralRemote &&
+    year <= 2003 &&
+    !hasCentralLock &&
     !isExoticLuxuryBrand;
 
-  if (isBase90sNoCentral) {
+  if (isOlderNoCentral) {
     return {
       keyId: `key_${car.id}`,
       brandLabel: brand,
@@ -334,36 +366,54 @@ export function buildCarKeyProfile(
       provenance,
       hasLegalKey,
       assignedDate: car.acquiredDate || '2026-09-01',
-      label: 'Zwykły klucz mechaniczny (bez pilota)',
+      label: 'Zwykły klucz mechaniczny (bez centralnego zamka)',
     };
   }
 
+  const isTruckOrCargoVan = Boolean(
+    car.isTruckCatC ||
+      car.config?.isTruckCatC ||
+      ((car.isDeliveryVan || car.config?.isDeliveryVan) && !car.isPassengerVariant && !car.config?.isPassengerVariant)
+  );
+  const isHeavyTruck = Boolean(car.isTruckCatC || car.config?.isTruckCatC);
+
   // Decide Modern Brand Key vs 5 Older Universal Keys (STRICTLY by brand + year + equipment, never model count!)
-  const isTruckOrVan = Boolean(car.isTruckCatC || car.isDeliveryVan || car.config?.isTruckCatC || car.config?.isDeliveryVan);
   const qualifiesForModernBrandFob = Boolean(
     modernSprite &&
       (car.source === 'showroom' ||
-        car.isRental ||
+        (car.isRental && year >= 2016) ||
         year >= 2016 ||
-        (year >= 2012 && (explicitlyHasKeyless || isExoticLuxuryBrand || (car.tier ?? 1) >= 4)))
+        (year >= 2012 && (explicitlyHasKeyless || isExoticLuxuryBrand)))
   );
 
-  // Older used Audis/BMWs/Mercs/VWs/Toyotas/Renaults/Kias (<2012, or 2012-2015 basic used) get one of the 5 logo-free older keys!
+  // Older used Audis/BMWs/Mercs/VWs/Toyotas/Renaults/Kias (<2016 without Keyless/exotic) get one of the 5 logo-free older keys!
   if (qualifiesForModernBrandFob && modernSprite) {
+    const trimLvl = car.config?.trimLevel ?? 1;
+    const isHighSegmentNew =
+      car.source === 'showroom' &&
+      !isTruckOrCargoVan &&
+      (trimLvl >= 2 || (car.purchasePrice || 0) >= 165000);
+    const isModernRentalKeyless =
+      Boolean(car.isRental) &&
+      !isTruckOrCargoVan &&
+      year >= 2020 &&
+      ((car.config?.hp ?? 100) >= 180 || isExoticLuxuryBrand || explicitlyHasKeyless);
+    const isModernFlagshipTruckKeyless =
+      isHeavyTruck &&
+      year >= 2023 &&
+      (brandSlug === 'man' || brandSlug === 'mercedes-benz' || brandSlug === 'renault');
+
     const hasKeyless =
       hasLegalKey &&
-      provenance !== 'stolen_hijacked_key' &&
       (explicitlyHasKeyless ||
-        (!isTruckOrVan &&
-          (year >= 2020 ||
-            isExoticLuxuryBrand ||
-            (car.source === 'showroom' && (car.config?.trimLevel ?? 1) >= 2))) ||
-        (isTruckOrVan && year >= 2023 && (brandSlug === 'man' || brandSlug === 'maxus' || brandSlug === 'mercedes-benz')));
+        (!isTruckOrCargoVan && isExoticLuxuryBrand && year >= 2016) ||
+        isHighSegmentNew ||
+        isModernRentalKeyless ||
+        isModernFlagshipTruckKeyless);
 
     const hasTrunkRelease =
-      !car.isTruckCatC &&
-      !car.config?.isTruckCatC &&
-      (explicitlyHasPowerTailgate || !isTruckOrVan || Boolean(car.isPassengerVariant));
+      !isHeavyTruck &&
+      (explicitlyHasPowerTailgate || !isTruckOrCargoVan);
 
     const suffix =
       provenance === 'stolen_relay_clone'
@@ -379,7 +429,7 @@ export function buildCarKeyProfile(
       spriteUrl: modernSprite,
       hasCentralLock: true,
       hasRemoteFob: true,
-      hasKeyless: provenance === 'stolen_relay_clone' ? false : hasKeyless,
+      hasKeyless,
       hasTrunkRelease,
       hasHazardLocate: true,
       isLocked: options.initialLocked ?? false,
@@ -392,38 +442,39 @@ export function buildCarKeyProfile(
     };
   }
 
-  // Otherwise assign one of the 5 universal keys (no manufacturer logos!)
+  // Otherwise assign one of the 5 universal older keys (zero manufacturer logos!)
   let pool: Array<1 | 2 | 3 | 4 | 5>;
-  if (year <= 2001) {
-    // 90s and early 2000s with central lock: mostly 2-button red-LED fob (4) or older flip key (3)
+  if (year <= 1999) {
+    // 1990s with central lock / alarm: classic 2-button red-LED fob (4) or early compact flip (3)
     pool = explicitlyHasCentralRemote ? [4, 3, 4] : [4];
   } else if (year <= 2010) {
-    // 2002-2010: classic flip keys + oval/rectangular universal remotes
-    pool = isTruckOrVan ? [1, 3, 4] : [1, 2, 3, 4, 5];
+    // 2000–2010: all 5 logo-free older fobs (vans/trucks stick to rugged 1/3/4)
+    pool = isTruckOrCargoVan ? [1, 3, 4] : [1, 2, 3, 4, 5];
   } else {
     // 2011+ for brands without one of the 14 modern PNGs (Skoda, Ford, Volvo, Opel, Mazda, Scania, DAF, etc.)
-    pool = isTruckOrVan ? [1, 3, 5] : [2, 5, 1, 3];
+    pool = isTruckOrCargoVan ? [1, 3, 5] : [1, 2, 3, 5];
   }
 
   const chosenVariant = pickOnce(pool);
   const isTwoButtonOld = chosenVariant === 4;
   const hasTrunkRelease =
     !isTwoButtonOld &&
-    !car.isTruckCatC &&
-    !car.config?.isTruckCatC &&
-    (year >= 2004 || explicitlyHasPowerTailgate || !isTruckOrVan);
+    !isHeavyTruck &&
+    (explicitlyHasPowerTailgate || (!isTruckOrCargoVan && year >= 2001));
 
-  // Keyless on universal-key cars ONLY if explicitly equipped or modern >= 2019 brand-without-PNG
+  // Keyless on universal-key cars ONLY when explicitly equipped (or >=2021 upper-trim showroom brand without custom PNG)
   const hasKeyless =
     hasLegalKey &&
-    provenance !== 'stolen_hijacked_key' &&
     !isTwoButtonOld &&
     (explicitlyHasKeyless ||
-      (!isTruckOrVan && year >= 2020 && (car.source === 'showroom' || (car.tier ?? 1) >= 4)));
+      (!isTruckOrCargoVan &&
+        car.source === 'showroom' &&
+        year >= 2021 &&
+        ((car.config?.trimLevel ?? 1) >= 2 || (car.purchasePrice || 0) >= 180000)));
 
   const eraLabel =
-    year <= 2001
-      ? 'Klasyczny pilot centralnego zamka'
+    year <= 1999
+      ? 'Klasyczny pilot centralnego zamka (lata 90.)'
       : year <= 2010
         ? 'Pilot uniwersalny (2000–2010)'
         : 'Uniwersalny pilot z zamkiem centralnym';
@@ -436,7 +487,7 @@ export function buildCarKeyProfile(
     universalVariantIndex: chosenVariant,
     hasCentralLock: true,
     hasRemoteFob: true,
-    hasKeyless: provenance === 'stolen_relay_clone' ? false : hasKeyless,
+    hasKeyless,
     hasTrunkRelease,
     hasHazardLocate: true,
     isLocked: options.initialLocked ?? false,
@@ -467,7 +518,6 @@ export function ensureCarKeyProfile(
     typeof existing.keyId === 'string' &&
     typeof existing.keyType === 'string'
   ) {
-    // Normalize boolean flags safely without mutating the assigned sprite / variant
     return {
       ...car,
       keyProfile: {
@@ -485,10 +535,101 @@ export function ensureCarKeyProfile(
 }
 
 /**
- * Determines which vehicle the player currently holds active keys/access to.
+ * Wraps an OwnedTruck as an OwnedCar-compatible representation for key profile generation and HUD interaction.
  */
-export function resolveActivePlayerKeyVehicle(save: SaveGame): OwnedCar | null {
-  const inPrison = Boolean(save.legal?.prisonSentence && save.legal.prisonSentence.remainingMinutes > 0);
+export function buildOwnedCarWrapperFromTruck(truck: OwnedTruck): OwnedCar & { _backingTruckUid?: string } {
+  const wrapper: OwnedCar & { _backingTruckUid?: string } = {
+    id: `truck_key_${truck.uid}`,
+    _backingTruckUid: truck.uid,
+    config: {
+      brand: truck.brand,
+      modelId: truck.specId,
+      modelName: truck.model,
+      photoUrl: truck.exteriorImage,
+      bodyType: 'suv',
+      trimLevel: truck.isUsedPurchase ? 1 : 2,
+      trimName: truck.bodyTypeLabel || 'Ciężarowy',
+      engineId: truck.specId,
+      engineLabel: truck.engineLabel || `${truck.horsepower ?? 450} KM`,
+      drive: 'RWD',
+      hp: truck.horsepower ?? 450,
+      paintId: 'truck_paint',
+      paintHex: '#1e293b',
+      paintMetalness: 0.4,
+      paintRoughness: 0.35,
+      wheelId: 'truck_wheel',
+      wheelHex: '#cbd5e1',
+      wheelStyle: 'classic',
+      blackPack: false,
+      caliperId: 'silver',
+      caliperHex: '#94a3b8',
+      interiorId: 'dark',
+      interiorHex: '#1e293b',
+      interiorAccentHex: '#475569',
+      isTruckCatC: true,
+    },
+    year: truck.year,
+    mileageKm: truck.mileageKm,
+    purchasePrice: truck.purchasePrice,
+    currentValue: Math.round(truck.purchasePrice * 0.85),
+    monthlyUpkeep: truck.monthlyInsurance,
+    acquiredDate: truck.purchaseDate,
+    source: truck.isUsedPurchase ? 'olx' : 'showroom',
+    scenery: 'garage',
+    plateNumber: truck.plate,
+    fuelPct: Math.round((truck.fuelLiters / Math.max(1, truck.fuelTankLiters)) * 100),
+    techPct: truck.conditionPct,
+    isTruckCatC: true,
+    requiredLicenseCategory: 'C',
+    hasTrailer: truck.hasTrailer,
+    truckBodyTypeLabel: truck.bodyTypeLabel,
+    linkedTruckUid: truck.uid,
+    keyProfile: truck.keyProfile,
+  };
+  return wrapper;
+}
+
+export function ensureTruckKeyProfile(
+  truck: OwnedTruck,
+  options: AssignCarKeyOptions = {}
+): OwnedTruck {
+  const existing = truck.keyProfile;
+  if (
+    existing &&
+    typeof existing.keyId === 'string' &&
+    typeof existing.keyType === 'string'
+  ) {
+    return {
+      ...truck,
+      keyProfile: {
+        ...existing,
+        isLocked: Boolean(existing.isLocked),
+        trunkOpen: false,
+        hazardLightsOn: Boolean(existing.hazardLightsOn),
+      },
+    };
+  }
+  const wrapper = buildOwnedCarWrapperFromTruck(truck);
+  const profile = buildCarKeyProfile(wrapper, {
+    provenanceOverride: truck.purchaseType === 'leased' ? 'company' : 'owner',
+    ...options,
+  });
+  return {
+    ...truck,
+    keyProfile: profile,
+  };
+}
+
+/**
+ * Determines which vehicle (OwnedCar, Rental, Borrowed, Stolen Escape Car, or Active Heavy Truck)
+ * the player currently holds active keys/access to.
+ */
+export function resolveActivePlayerKeyVehicle(
+  save: SaveGame
+): (OwnedCar & { _backingTruckUid?: string }) | null {
+  const inPrison = Boolean(
+    save.legal?.prisonSentence && save.legal.prisonSentence.remainingMinutes > 0
+  );
   if (inPrison) return null;
 
   if (save.activeDrive?.isDriving && save.activeDrive.stolenEscapeCar) {
@@ -500,9 +641,103 @@ export function resolveActivePlayerKeyVehicle(save: SaveGame): OwnedCar | null {
   const usable = (save.ownedCars || []).filter(
     (c) => !c.confiscatedByPolice && c.activeP2PRental?.status !== 'active'
   );
-  if (usable.length === 0) return null;
-  const target = usable.find((c) => c.id === save.selectedCarId) ?? usable[0];
-  return ensureCarKeyProfile(target);
+
+  // If the player is actively driving a freight order in a trucking rig (and it's not linked to an OwnedCar), prefer the truck's key!
+  const trucking = save.trucking;
+  const activeOrderTruck =
+    trucking?.activeOrder?.isDrivingNow && trucking.activeOrder.truckUid
+      ? trucking.ownedTrucks.find((t) => t.uid === trucking.activeOrder!.truckUid) ?? null
+      : null;
+  if (activeOrderTruck) {
+    if (activeOrderTruck.linkedOwnedCarId) {
+      const linkedCar = usable.find((c) => c.id === activeOrderTruck.linkedOwnedCarId);
+      if (linkedCar) return ensureCarKeyProfile(linkedCar);
+    }
+    return buildOwnedCarWrapperFromTruck(ensureTruckKeyProfile(activeOrderTruck));
+  }
+
+  if (usable.length > 0) {
+    const target = usable.find((c) => c.id === save.selectedCarId) ?? usable[0];
+    return ensureCarKeyProfile(target);
+  }
+
+  // Fallback: if player has no passenger cars/vans, check active OwnedTruck in transport fleet
+  if (trucking && Array.isArray(trucking.ownedTrucks) && trucking.ownedTrucks.length > 0) {
+    const activeTruck =
+      trucking.ownedTrucks.find((t) => t.uid === trucking.activeTruckUid && !t.assignedDriverId) ??
+      trucking.ownedTrucks.find((t) => !t.assignedDriverId) ??
+      trucking.ownedTrucks[0];
+    if (activeTruck) {
+      if (activeTruck.linkedOwnedCarId) {
+        const linkedCar = (save.ownedCars || []).find(
+          (c) => c.id === activeTruck.linkedOwnedCarId && !c.confiscatedByPolice
+        );
+        if (linkedCar) return ensureCarKeyProfile(linkedCar);
+      }
+      return buildOwnedCarWrapperFromTruck(ensureTruckKeyProfile(activeTruck));
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Persists updated CarKeyProfile back into the matching vehicle in SaveGame
+ * (OwnedCar, chop-shop escape car, or OwnedTruck).
+ */
+export function updateActiveVehicleKeyInSave(
+  save: SaveGame,
+  vehicle: OwnedCar & { _backingTruckUid?: string },
+  updatedKeyProfile: CarKeyProfile
+): SaveGame {
+  if (
+    save.activeDrive?.isDriving &&
+    save.activeDrive.stolenEscapeCar &&
+    save.activeDrive.stolenEscapeCar.id === vehicle.id
+  ) {
+    return {
+      ...save,
+      activeDrive: {
+        ...save.activeDrive,
+        stolenEscapeCar: {
+          ...save.activeDrive.stolenEscapeCar,
+          keyProfile: updatedKeyProfile,
+        },
+      },
+    };
+  }
+
+  if (vehicle._backingTruckUid && save.trucking) {
+    return {
+      ...save,
+      trucking: {
+        ...save.trucking,
+        ownedTrucks: save.trucking.ownedTrucks.map((tr) =>
+          tr.uid === vehicle._backingTruckUid
+            ? { ...tr, keyProfile: updatedKeyProfile }
+            : tr
+        ),
+      },
+    };
+  }
+
+  const nextOwnedCars = (save.ownedCars || []).map((c) =>
+    c.id === vehicle.id ? { ...c, keyProfile: updatedKeyProfile } : c
+  );
+  const updatedCar = nextOwnedCars.find((c) => c.id === vehicle.id);
+  const nextParentsVehicle =
+    updatedCar?.isFamilyLoaner && save.parentsVehicle?.hasCar
+      ? { ...save.parentsVehicle, keyProfile: updatedKeyProfile }
+      : save.parentsVehicle;
+
+  return {
+    ...save,
+    ownedCars: nextOwnedCars,
+    parentsVehicle: nextParentsVehicle,
+    startPreferences: nextParentsVehicle && save.startPreferences
+      ? { ...save.startPreferences, parentsVehicle: nextParentsVehicle }
+      : save.startPreferences,
+  };
 }
 
 export function getCarKeyProvenanceBadgeText(profile: CarKeyProfile): string | null {

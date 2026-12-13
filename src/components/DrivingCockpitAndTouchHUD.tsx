@@ -1933,10 +1933,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
       type="button"
       onClick={() => onOpenSpeedLimit?.()}
       title="Kliknij, aby ustawić ogranicznik prędkości"
-      className={`h-8 rounded-xl px-2 sm:px-2.5 inline-flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer shrink-0 whitespace-nowrap ring-1 ${
+      className={`h-8 rounded-lg px-2 sm:px-2.5 inline-flex items-center gap-1.5 border shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all active:scale-[0.97] cursor-pointer shrink-0 whitespace-nowrap ${
         isSpeedingNow
-          ? 'ring-rose-400/75 bg-rose-950/75 text-rose-100'
-          : 'ring-white/12 bg-white/[0.06] hover:bg-white/[0.12] text-slate-100'
+          ? 'border-rose-400/75 bg-[#2a1219] text-rose-100'
+          : 'border-white/[0.11] bg-[#181e29] hover:bg-[#212938] text-slate-100'
       }`}
     >
       <span className="text-[10px] font-bold tracking-wide uppercase">
@@ -1949,8 +1949,8 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   );
 
   const toolsDrawerNode = toolsDrawerOpen ? (
-    <div className="rounded-2xl border border-white/15 bg-slate-950/92 p-2.5 shadow-2xl space-y-2 backdrop-blur-xl">
-      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10">
+    <div className="rounded-xl border border-white/[0.12] bg-[#11151d]/95 p-2.5 shadow-[0_14px_36px_rgba(0,0,0,0.68)] space-y-2 backdrop-blur-xl">
+      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.08]">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-[11px] font-bold text-white truncate">
             {car.config.brand} {car.config.modelName}
@@ -1963,7 +1963,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
         <button
           type="button"
           onClick={() => setToolsDrawerOpen(false)}
-          className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer transition-colors"
+          className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-white/[0.1] bg-[#181e29] text-slate-300 hover:bg-[#232b3b] hover:text-white cursor-pointer transition-colors"
           aria-label="Zamknij opcje auta"
         >
           <X className="w-3.5 h-3.5" />
@@ -1971,18 +1971,18 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
       </div>
 
       {cockpitCompactBar && driveSystem.hasDriveModes && (
-        <div className="flex items-center justify-between gap-1.5 pb-1.5 border-b border-white/10">
-          <div className="inline-flex items-center gap-0.5 rounded-xl bg-white/[0.05] ring-1 ring-white/10 p-0.5 overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="flex items-center justify-between gap-1.5 pb-1.5 border-b border-white/[0.08]">
+          <div className="inline-flex items-center gap-0.5 rounded-lg bg-[#0b0e14] border border-white/[0.11] p-0.5 overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {driveSystem.modes.map((m) => {
               const active = m.id === currentModeId;
-              const activeBg = m.style === 'normal' ? '#0ea5e9' : m.accentHex;
+              const activeBg = m.style === 'normal' ? '#2563eb' : m.accentHex;
               return (
                 <button
                   key={m.id}
                   type="button"
                   onClick={() => onSelectMode(m.id)}
-                  className={`h-7 rounded-lg px-2.5 text-[10.5px] font-bold whitespace-nowrap transition-all cursor-pointer ${
-                    active ? 'text-white shadow-sm' : 'text-slate-300 hover:text-white hover:bg-white/10'
+                  className={`h-7 rounded-md px-2.5 text-[10.5px] font-bold whitespace-nowrap transition-all cursor-pointer ${
+                    active ? 'text-white shadow-sm' : 'text-slate-300 hover:text-white hover:bg-[#19202c]'
                   }`}
                   style={
                     active
@@ -2007,14 +2007,14 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           <button
             type="button"
             onClick={onToggleEngine}
-            className={`h-8 inline-flex items-center gap-1.5 rounded-xl px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all ring-1 ${
+            className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
               engineRunning
-                ? 'ring-emerald-400/50 bg-emerald-950/70 text-emerald-200 hover:bg-emerald-900/75'
-                : 'ring-rose-400/75 bg-rose-950/80 text-rose-200 animate-pulse'
+                ? 'border-emerald-400/50 bg-[#10251c] text-emerald-200 hover:bg-[#153125]'
+                : 'border-rose-400/75 bg-[#2a1219] text-rose-200 animate-pulse'
             }`}
           >
             <Power className="w-3.5 h-3.5 shrink-0" />
-            <span>{engineRunning ? 'Start / Stop' : 'Uruchom'}</span>
+            <span>{engineRunning ? 'Stacyjka: ON' : 'Uruchom'}</span>
           </button>
         )}
 
@@ -2022,10 +2022,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           <button
             type="button"
             onClick={onToggleExhaustFlaps}
-            className={`h-8 inline-flex items-center gap-1.5 rounded-xl px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all ring-1 ${
+            className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
               exhaustFlapsOpen
-                ? 'ring-orange-400 bg-orange-600/85 text-white'
-                : 'ring-white/12 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.12]'
+                ? 'border-orange-400/75 bg-orange-600 text-white'
+                : 'border-white/[0.11] bg-[#181e29] text-slate-200 hover:bg-[#222a38]'
             }`}
           >
             <Flame className={`w-3.5 h-3.5 shrink-0 ${popsBangsActive ? 'text-yellow-200' : ''}`} />
@@ -2037,7 +2037,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           <button
             type="button"
             onClick={onOpenInfotainment}
-            className="h-8 inline-flex items-center gap-1.5 rounded-xl ring-1 ring-sky-400/45 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 text-[10.5px] font-bold text-sky-200 whitespace-nowrap cursor-pointer transition-all"
+            className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-sky-400/45 bg-[#162030] hover:bg-[#1d2b40] px-2.5 text-[10.5px] font-bold text-sky-200 whitespace-nowrap cursor-pointer transition-all active:scale-[0.97]"
           >
             <Monitor className="w-3.5 h-3.5 shrink-0" />
             <span>Ekran</span>
@@ -2048,10 +2048,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           <button
             type="button"
             onClick={onToggleRadioMute}
-            className={`h-8 inline-flex items-center gap-1.5 rounded-xl px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all ring-1 ${
+            className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
               radioMuted
-                ? 'ring-rose-400/55 bg-rose-950/75 text-rose-200'
-                : 'ring-sky-400/45 bg-white/[0.06] text-sky-200 hover:bg-white/[0.12]'
+                ? 'border-rose-400/55 bg-[#2a1219] text-rose-200'
+                : 'border-sky-400/45 bg-[#162030] text-sky-200 hover:bg-[#1d2b40]'
             }`}
           >
             {radioMuted ? (
@@ -2068,10 +2068,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             type="button"
             onClick={onToggleEngineAudio}
             title={engineAudioMuted ? 'Włącz dźwięk silnika' : 'Wycisz dźwięk silnika'}
-            className={`h-8 inline-flex items-center gap-1.5 rounded-xl px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all ring-1 ${
+            className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
               engineAudioMuted
-                ? 'ring-rose-400/55 bg-rose-950/75 text-rose-200'
-                : 'ring-emerald-400/45 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/70'
+                ? 'border-rose-400/55 bg-[#2a1219] text-rose-200'
+                : 'border-emerald-400/45 bg-[#10251c] text-emerald-200 hover:bg-[#153125]'
             }`}
           >
             {engineAudioMuted ? (
@@ -2088,15 +2088,15 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             <button
               type="button"
               onClick={() => onCycleRadio?.()}
-              className="h-8 inline-flex items-center gap-1.5 rounded-xl ring-1 ring-white/12 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 text-[10.5px] font-bold text-slate-200 whitespace-nowrap cursor-pointer"
+              className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2.5 text-[10.5px] font-bold text-slate-200 whitespace-nowrap cursor-pointer transition-all active:scale-[0.97]"
             >
-              <Radio className="w-3.5 h-3.5 shrink-0 text-sky-300" />
+              <Radio className="w-3.5 h-3.5 shrink-0 text-sky-400" />
               <span>{radioActive ? radioLabel : 'Radio'}</span>
             </button>
             <button
               type="button"
               onClick={() => onOpenBackpack?.()}
-              className="h-8 inline-flex items-center gap-1.5 rounded-xl ring-1 ring-white/12 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 text-[10.5px] font-bold text-slate-200 whitespace-nowrap cursor-pointer"
+              className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2.5 text-[10.5px] font-bold text-slate-200 whitespace-nowrap cursor-pointer transition-all active:scale-[0.97]"
             >
               <Backpack className="w-3.5 h-3.5 shrink-0 text-amber-400" />
               <span>Plecak ({backpackCount})</span>
@@ -2105,18 +2105,18 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
               type="button"
               onClick={() => onToggleCarCharge?.()}
               disabled={phoneBatteryPct >= phoneMaxChargeCap && !isCarCharging}
-              className="h-8 inline-flex items-center gap-1.5 rounded-xl ring-1 ring-white/12 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 text-[10.5px] font-bold text-emerald-200 whitespace-nowrap cursor-pointer disabled:opacity-50"
+              className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2.5 text-[10.5px] font-bold text-emerald-200 whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] disabled:opacity-50"
             >
-              <Plug className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+              <Plug className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
               <span>{isCarCharging ? `Ładowanie ${phoneBatteryPct}%` : 'Ładuj tel.'}</span>
             </button>
             <button
               type="button"
               onClick={() => onOpenGps?.()}
-              className={`h-8 inline-flex items-center gap-1.5 rounded-xl px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer ring-1 ${
+              className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
                 isAutopilotActive
-                  ? 'ring-sky-300/60 bg-sky-600/85 text-white'
-                  : 'ring-white/12 bg-white/[0.06] text-slate-200'
+                  ? 'border-blue-400/70 bg-blue-600 text-white'
+                  : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-200'
               }`}
             >
               <MapIcon className="w-3.5 h-3.5 shrink-0 text-sky-300" />
@@ -2129,7 +2129,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
       </div>
 
       {carToolsExtra && (
-        <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-white/10">
+        <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-white/[0.08]">
           {carToolsExtra}
         </div>
       )}
@@ -2138,18 +2138,18 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
 
   if (cockpitCompactBar) {
     return (
-      <div className="relative select-none w-full space-y-1 pb-0.5">
+      <div className="relative select-none w-full space-y-1.5 pb-0.5">
         {toolsDrawerNode}
 
-        {/* Ultra-slim Single-Row Cockpit Bottom Control Strip (keeps 75-80% road open) */}
-        <div className="rounded-xl border border-white/12 bg-slate-950/88 backdrop-blur-md shadow-xl px-1.5 py-1 flex items-center justify-between gap-1">
+        {/* Ultra-slim Single-Row Cockpit Bottom Control Strip (Premium Automotive Graphite) */}
+        <div className="rounded-xl border border-white/[0.11] bg-[#11151d]/92 backdrop-blur-xl shadow-[0_10px_28px_rgba(0,0,0,0.58)] px-1.5 py-1.5 flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {onToggleCameraMode && (
               <button
                 type="button"
                 onClick={onToggleCameraMode}
                 title="Przełącz kamerę: Kokpit 3D / Mapa z góry (klawisz C)"
-                className="h-7.5 rounded-lg px-2 inline-flex items-center gap-1 text-[10.5px] font-bold bg-sky-600/90 hover:bg-sky-500 text-white ring-1 ring-sky-300/60 cursor-pointer whitespace-nowrap shrink-0"
+                className="h-8 rounded-lg border border-blue-400/60 bg-blue-600 hover:bg-blue-500 px-2.5 inline-flex items-center gap-1.5 text-[10.5px] font-bold text-white shadow-sm cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.97]"
               >
                 <MapIcon className="w-3.5 h-3.5 shrink-0" />
                 <span>Mapa</span>
@@ -2158,7 +2158,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             <button
               type="button"
               onClick={() => onExitCar?.()}
-              className="h-7.5 rounded-lg bg-amber-500/92 hover:bg-amber-400 px-2 inline-flex items-center gap-1 text-[10.5px] font-extrabold text-slate-950 cursor-pointer whitespace-nowrap shrink-0"
+              className="h-8 rounded-lg border border-orange-300/45 bg-gradient-to-b from-orange-500 to-orange-600 hover:from-orange-400 hover:to-orange-500 px-2.5 inline-flex items-center gap-1.5 text-[10.5px] font-extrabold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.97]"
             >
               <DoorOpen className="w-3.5 h-3.5 shrink-0" />
               <span>Wysiądź</span>
@@ -2166,60 +2166,61 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             <button
               type="button"
               onClick={() => (onOpenDestinationModal ? onOpenDestinationModal() : onOpenGps?.())}
-              className="h-7.5 rounded-lg px-2 inline-flex items-center gap-1 text-[10.5px] font-bold bg-white/[0.07] hover:bg-white/[0.14] text-slate-100 ring-1 ring-white/10 cursor-pointer whitespace-nowrap shrink-0"
+              className="h-8 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2.5 inline-flex items-center gap-1.5 text-[10.5px] font-bold text-slate-100 cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.97]"
             >
-              <Navigation className="w-3 h-3 shrink-0 text-sky-300" />
-              <span className="hidden sm:inline">Cel</span>
+              <Navigation className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+              <span className="sm:hidden">Cel</span>
+              <span className="hidden sm:inline">Cel miasta</span>
             </button>
             <button
               type="button"
               onClick={() => onCycleHeadlights?.()}
               title={lightsLabel}
-              className={`h-7.5 rounded-lg px-2 inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`h-8 rounded-lg border px-2 inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.97] ${
                 lightsMissingViolation
-                  ? 'bg-rose-600 text-white animate-pulse'
+                  ? 'border-rose-300/75 bg-rose-600 text-white animate-pulse'
                   : lightsOn
-                    ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/40'
-                    : 'bg-white/[0.06] text-slate-300'
+                    ? 'border-emerald-400/45 bg-[#10251c] text-emerald-200 hover:bg-[#153125]'
+                    : 'border-white/[0.11] bg-[#181e29] text-slate-300 hover:bg-[#222a38]'
               }`}
             >
-              <Lightbulb className="w-3 h-3 shrink-0" />
-              <span className="hidden sm:inline">{headlightsMode === 'low' ? 'Światła' : headlightsMode === 'drl' ? 'DRL' : 'Św.OFF'}</span>
+              <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">{headlightsMode === 'low' ? 'Światła' : headlightsMode === 'drl' ? 'DRL' : 'Św. OFF'}</span>
             </button>
             <button
               type="button"
               onClick={() => setToolsDrawerOpen((v) => !v)}
-              className={`h-7.5 rounded-lg px-2 inline-flex items-center gap-1 text-[10.5px] font-bold cursor-pointer whitespace-nowrap shrink-0 ring-1 ${
+              className={`h-8 rounded-lg border px-2.5 inline-flex items-center gap-1 text-[10.5px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.97] ${
                 toolsDrawerOpen
-                  ? 'ring-sky-400/70 bg-sky-600/85 text-white'
-                  : 'ring-white/10 bg-white/[0.06] text-slate-200 hover:bg-white/[0.12]'
+                  ? 'border-blue-400/70 bg-blue-600 text-white'
+                  : 'border-white/[0.11] bg-[#181e29] text-slate-200 hover:bg-[#222a38]'
               }`}
             >
-              <Sliders className="w-3 h-3 shrink-0" />
+              <Sliders className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Opcje</span>
             </button>
             <button
               type="button"
               onClick={() => setShowDesktopPedals((v) => !v)}
-              className={`hidden md:inline-flex h-7.5 rounded-lg px-2 items-center gap-1 text-[10px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ring-1 ${
+              className={`hidden md:inline-flex h-8 rounded-lg border px-2 items-center gap-1 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.97] ${
                 showDesktopPedals
-                  ? 'ring-emerald-400/60 bg-emerald-600/40 text-emerald-100'
-                  : 'ring-white/10 bg-white/[0.05] text-slate-300 hover:bg-white/[0.12]'
+                  ? 'border-emerald-400/55 bg-[#10251c] text-emerald-100'
+                  : 'border-white/[0.11] bg-[#181e29] text-slate-300 hover:bg-[#222a38]'
               }`}
               title="Pokaż / ukryj dotykowe przyciski jazdy"
             >
-              <Gauge className="w-3 h-3 shrink-0" />
+              <Gauge className="w-3.5 h-3.5 shrink-0" />
               <span>Pedały</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
-            <span className="hidden md:inline-flex items-center gap-1 text-[10px] font-mono text-slate-300 px-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="hidden md:inline-flex items-center gap-1 text-[10.5px] font-mono text-slate-300 px-1.5">
               <Fuel className="w-3 h-3 text-emerald-400" />
               {Math.round(fuelPct)}%
             </span>
             <div
-              className="inline-flex items-center gap-0.5 rounded-lg bg-white/[0.06] ring-1 ring-white/10 p-0.5 shrink-0"
+              className="inline-flex items-center gap-0.5 rounded-lg bg-[#0b0e14] border border-white/[0.12] p-0.5 shadow-inner shrink-0"
               role="group"
               aria-label="Skrzynia biegów"
             >
@@ -2230,18 +2231,18 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                     key={g}
                     type="button"
                     onClick={() => onSelectGearbox(g)}
-                    className={`w-6 h-6.5 rounded-md font-mono text-[10.5px] font-black transition-all cursor-pointer ${
+                    className={`w-6.5 h-7 rounded-md font-mono text-[11px] font-black transition-all cursor-pointer ${
                       isSelected
                         ? g === 'P'
-                          ? 'bg-[#2563eb] text-white'
+                          ? 'bg-blue-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
                           : g === 'R'
-                            ? 'bg-rose-600 text-white'
+                            ? 'bg-rose-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
                             : g === 'N'
-                              ? 'bg-slate-600 text-white'
+                              ? 'bg-slate-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
                               : g === 'S'
-                                ? 'bg-red-600 text-white'
-                                : 'bg-[#059669] text-white'
-                        : 'text-slate-300 hover:text-white hover:bg-white/10'
+                                ? 'bg-red-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                                : 'bg-emerald-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                        : 'text-slate-300 hover:text-white hover:bg-[#19202c]'
                     }`}
                   >
                     {g}
@@ -2253,15 +2254,15 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
         </div>
 
         {/* Mobile Android Touch Pedals Row (or optional on desktop) */}
-        <div className={`${showDesktopPedals ? 'grid' : 'grid md:hidden'} grid-cols-[1fr_1fr_auto_1fr_1fr] items-stretch gap-1 touch-none`}>
+        <div className={`${showDesktopPedals ? 'grid' : 'grid md:hidden'} grid-cols-[1fr_1fr_auto_1fr_1fr] items-stretch gap-1.5 touch-none`}>
           <button
             type="button"
             {...bindMultiTouchButton('left')}
             aria-label="Skręć w lewo"
-            className={`min-h-[36px] rounded-xl ring-1 flex items-center justify-center gap-1 px-1.5 text-[10.5px] font-bold cursor-pointer ${
+            className={`min-h-[42px] rounded-xl border flex items-center justify-center gap-1 px-1.5 text-[11px] font-bold cursor-pointer transition-all ${
               touchState.left
-                ? 'ring-sky-300/80 bg-sky-600/90 text-white'
-                : 'ring-white/12 bg-slate-950/85 text-slate-100'
+                ? 'border-sky-300/80 bg-sky-600 text-white scale-[0.97]'
+                : 'border-white/[0.12] bg-[#151a24]/94 text-slate-100 hover:bg-[#1e2533]'
             }`}
           >
             <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
@@ -2271,16 +2272,16 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             type="button"
             {...bindMultiTouchButton('right')}
             aria-label="Skręć w prawo"
-            className={`min-h-[36px] rounded-xl ring-1 flex items-center justify-center gap-1 px-1.5 text-[10.5px] font-bold cursor-pointer ${
+            className={`min-h-[42px] rounded-xl border flex items-center justify-center gap-1 px-1.5 text-[11px] font-bold cursor-pointer transition-all ${
               touchState.right
-                ? 'ring-sky-300/80 bg-sky-600/90 text-white'
-                : 'ring-white/12 bg-slate-950/85 text-slate-100'
+                ? 'border-sky-300/80 bg-sky-600 text-white scale-[0.97]'
+                : 'border-white/[0.12] bg-[#151a24]/94 text-slate-100 hover:bg-[#1e2533]'
             }`}
           >
             <ChevronRight className="w-3.5 h-3.5 shrink-0" />
             <span>Prawo</span>
           </button>
-          <div className="min-w-[58px] min-h-[36px] rounded-xl ring-1 ring-white/12 bg-slate-950/88 px-2 flex items-center justify-center font-mono text-[11px] font-black tabular-nums">
+          <div className="min-w-[64px] min-h-[42px] rounded-xl border border-white/[0.16] bg-[#0a0d13]/95 shadow-[inset_0_2px_8px_rgba(0,0,0,0.65)] px-2 flex items-center justify-center font-mono text-[11px] font-black tabular-nums">
             <span className={isSpeedingNow ? 'text-rose-400' : 'text-white'}>
               {Math.round(absSpeed)}
             </span>
@@ -2290,23 +2291,23 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             type="button"
             {...bindMultiTouchButton('down')}
             aria-label="Hamulec"
-            className={`min-h-[36px] rounded-xl ring-1 flex items-center justify-center gap-1 px-1.5 text-[10.5px] font-bold cursor-pointer ${
+            className={`min-h-[42px] rounded-xl border flex items-center justify-center gap-1 px-1.5 text-[11px] font-bold cursor-pointer transition-all ${
               touchState.down
-                ? 'ring-rose-300/85 bg-rose-600/92 text-white'
-                : 'ring-rose-500/45 bg-rose-950/80 text-rose-100'
+                ? 'border-rose-300/85 bg-rose-600 text-white scale-[0.97]'
+                : 'border-rose-500/45 bg-[#241319]/94 text-rose-100 hover:bg-[#2f1820]'
             }`}
           >
             <OctagonAlert className="w-3.5 h-3.5 text-rose-300 shrink-0" />
-            <span>Ham.</span>
+            <span>Hamulec</span>
           </button>
           <button
             type="button"
             {...bindMultiTouchButton('up')}
             aria-label="Gaz"
-            className={`min-h-[36px] rounded-xl ring-1 flex items-center justify-center gap-1 px-1.5 text-[10.5px] font-bold cursor-pointer ${
+            className={`min-h-[42px] rounded-xl border flex items-center justify-center gap-1 px-1.5 text-[11px] font-bold cursor-pointer transition-all ${
               touchState.up
-                ? 'ring-emerald-200/90 bg-emerald-500/92 text-slate-950'
-                : 'ring-emerald-500/45 bg-emerald-950/80 text-emerald-50'
+                ? 'border-emerald-200/90 bg-emerald-500 text-slate-950 scale-[0.97]'
+                : 'border-emerald-500/45 bg-[#10221a]/94 text-emerald-50 hover:bg-[#152d22]'
             }`}
           >
             <ArrowUp className="w-3.5 h-3.5 shrink-0" />
@@ -2329,31 +2330,31 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             type="button"
             onClick={onToggleCameraMode}
             title="Przełącz kamerę: Kokpit 3D / Mapa z góry (klawisz C)"
-            className={`h-8 rounded-xl px-2.5 inline-flex items-center gap-1.5 text-[11px] font-bold transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap backdrop-blur-xl shadow-lg ring-1 ${
+            className={`h-8 rounded-lg border px-2.5 inline-flex items-center gap-1.5 text-[11px] font-bold transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.45)] ${
               cameraMode === 'cockpit_3d'
-                ? 'ring-sky-300/70 bg-sky-600/90 hover:bg-sky-500 text-white'
-                : 'ring-white/15 bg-slate-950/78 hover:bg-slate-900/90 text-slate-100'
+                ? 'border-blue-400/70 bg-blue-600 hover:bg-blue-500 text-white'
+                : 'border-white/[0.12] bg-[#141923]/92 hover:bg-[#1d2432] text-slate-100'
             }`}
           >
             {cameraMode === 'cockpit_3d' ? (
               <MapIcon className="w-3.5 h-3.5 shrink-0" />
             ) : (
-              <Camera className="w-3.5 h-3.5 shrink-0 text-sky-300" />
+              <Camera className="w-3.5 h-3.5 shrink-0 text-sky-400" />
             )}
             <span>{cameraMode === 'cockpit_3d' ? 'Mapa' : 'Kokpit'}</span>
           </button>
         </div>
       )}
 
-      {/* UNIFIED MODERN AUTOMOTIVE GLASS CONTROL DECK */}
-      <div className="rounded-2xl border border-white/12 bg-slate-950/78 backdrop-blur-xl shadow-[0_10px_32px_rgba(0,0,0,0.55)] p-1.5 sm:p-2 space-y-1.5">
-        {/* ROW 1: Primary Cockpit Actions Left + Gearbox P R N D S Right */}
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+      {/* UNIFIED PREMIUM AUTOMOTIVE DARK-GRAPHITE CONTROL DECK */}
+      <div className="rounded-xl border border-white/[0.11] bg-[#11151d]/92 backdrop-blur-xl shadow-[0_12px_34px_rgba(0,0,0,0.6)] p-2 space-y-1.5">
+        {/* ROW 1: Primary Cockpit Actions Left + Segmented Gearbox P R N D S Right */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={() => onExitCar?.()}
-              className="h-8 rounded-xl bg-amber-500/92 hover:bg-amber-400 px-2.5 inline-flex items-center gap-1.5 text-[11px] font-extrabold text-slate-950 shadow-sm transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
+              className="h-8.5 rounded-lg border border-orange-300/45 bg-gradient-to-b from-orange-500 to-orange-600 hover:from-orange-400 hover:to-orange-500 px-3 inline-flex items-center gap-1.5 text-[11px] font-extrabold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_3px_10px_rgba(234,88,12,0.32)] transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
             >
               <DoorOpen className="w-3.5 h-3.5 shrink-0" />
               <span>Wysiądź</span>
@@ -2363,37 +2364,38 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
               type="button"
               onClick={() => (onOpenDestinationModal ? onOpenDestinationModal() : onOpenGps?.())}
               title="Wybierz cel podróży GPS"
-              className={`h-8 rounded-xl px-2.5 inline-flex items-center gap-1.5 text-[11px] font-bold transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 ring-1 ${
+              className={`h-8.5 rounded-lg border px-2.5 inline-flex items-center gap-1.5 text-[11px] font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0 ${
                 destLabel
-                  ? 'ring-sky-400/55 bg-sky-500/20 hover:bg-sky-500/30 text-sky-100'
-                  : 'ring-white/12 bg-white/[0.06] hover:bg-white/[0.13] text-slate-100'
+                  ? 'border-sky-400/55 bg-[#162336] hover:bg-[#1c2d45] text-sky-100'
+                  : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-100'
               }`}
             >
-              <Navigation className="w-3.5 h-3.5 shrink-0 text-sky-300" />
-              <span>Cel</span>
+              <Navigation className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+              <span className="sm:hidden">Cel</span>
+              <span className="hidden sm:inline">Cel miasta</span>
             </button>
 
             <button
               type="button"
               onClick={() => setToolsDrawerOpen((v) => !v)}
-              title="Dodatkowe opcje pojazdu (Start/Stop, Ekran, Wydech, ADAS, Schowek)"
-              className={`h-8 rounded-xl px-2 sm:px-2.5 inline-flex items-center gap-1.5 text-[11px] font-bold transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 ring-1 ${
+              title="Dodatkowe opcje pojazdu (Stacyjka, Ekran, Wydech, ADAS, Schowek)"
+              className={`h-8.5 rounded-lg border px-2.5 inline-flex items-center gap-1.5 text-[11px] font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0 ${
                 toolsDrawerOpen
-                  ? 'ring-sky-400/70 bg-sky-600/85 text-white'
-                  : 'ring-white/12 bg-white/[0.06] hover:bg-white/[0.13] text-slate-200'
+                  ? 'border-blue-400/70 bg-blue-600 text-white'
+                  : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-200'
               }`}
             >
               <Sliders className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Opcje</span>
+              <span className="hidden xs:inline sm:inline">Opcje</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
             {!driveSystem.hasDriveModes && roadZonePill}
 
-            {/* Segmented Gearbox Selector: P R N D S */}
+            {/* Unified Segmented Gearbox Selector: P | R | N | D | S */}
             <div
-              className="inline-flex items-center gap-0.5 rounded-xl bg-white/[0.06] ring-1 ring-white/10 p-0.5 shrink-0"
+              className="inline-flex items-center gap-0.5 rounded-lg bg-[#0b0e14] border border-white/[0.12] p-0.5 shadow-inner shrink-0"
               role="group"
               aria-label="Skrzynia biegów"
             >
@@ -2404,18 +2406,18 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                     key={g}
                     type="button"
                     onClick={() => onSelectGearbox(g)}
-                    className={`w-6 sm:w-7 h-7 rounded-lg font-mono text-[11px] font-black transition-all cursor-pointer ${
+                    className={`w-6.5 sm:w-7.5 h-7 rounded-md font-mono text-[11px] font-black transition-all cursor-pointer ${
                       isSelected
                         ? g === 'P'
-                          ? 'bg-[#2563eb] text-white shadow-sm'
+                          ? 'bg-blue-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_6px_rgba(37,99,235,0.5)]'
                           : g === 'R'
-                            ? 'bg-rose-600 text-white shadow-sm'
+                            ? 'bg-rose-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_6px_rgba(225,29,72,0.5)]'
                             : g === 'N'
-                              ? 'bg-slate-600 text-white shadow-sm'
+                              ? 'bg-slate-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
                               : g === 'S'
-                                ? 'bg-red-600 text-white shadow-sm'
-                                : 'bg-[#059669] text-white shadow-sm'
-                        : 'text-slate-300 hover:text-white hover:bg-white/10'
+                                ? 'bg-red-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_6px_rgba(220,38,38,0.5)]'
+                                : 'bg-emerald-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_6px_rgba(5,150,105,0.5)]'
+                        : 'text-slate-300 hover:text-white hover:bg-[#181e29]'
                     }`}
                   >
                     {g}
@@ -2428,25 +2430,25 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
 
         {/* ROW 2: Factory Drive Modes (ONLY for newer vehicles that actually had them) + Road Zone */}
         {driveSystem.hasDriveModes && (
-          <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-white/8">
+          <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-white/[0.08]">
             <div
-              className="inline-flex items-center gap-0.5 rounded-xl bg-white/[0.05] ring-1 ring-white/10 p-0.5 overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="inline-flex items-center gap-0.5 rounded-lg bg-[#0b0e14] border border-white/[0.11] p-0.5 overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               role="group"
               aria-label="Tryby jazdy"
             >
               {driveSystem.modes.map((m) => {
                 const active = m.id === currentModeId;
                 const activeBg =
-                  m.style === 'normal' ? '#0ea5e9' : m.accentHex;
+                  m.style === 'normal' ? '#2563eb' : m.accentHex;
                 return (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => onSelectMode(m.id)}
-                    className={`h-7 rounded-lg px-2.5 text-[10.5px] font-bold whitespace-nowrap transition-all cursor-pointer ${
+                    className={`h-7 rounded-md px-2.5 text-[10.5px] font-bold whitespace-nowrap transition-all cursor-pointer ${
                       active
                         ? 'text-white shadow-sm'
-                        : 'text-slate-300 hover:text-white hover:bg-white/10'
+                        : 'text-slate-300 hover:text-white hover:bg-[#181e29]'
                     }`}
                     style={
                       active
@@ -2470,19 +2472,19 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           </div>
         )}
 
-        {/* ROW 3: Modernized 6-Button Automotive Utility Bar */}
-        <div className="grid grid-cols-6 gap-1 pt-1 border-t border-white/8">
+        {/* ROW 3: Uniform 6-Tile Automotive Utility Bar (3x2 on compact mobile so labels never clip, 6x1 on sm+) */}
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pt-1.5 border-t border-white/[0.08]">
           {/* 1. Światła */}
           <button
             type="button"
             onClick={() => onCycleHeadlights?.()}
             title={lightsLabel}
-            className={`h-8 rounded-xl px-1 sm:px-2 inline-flex items-center justify-center gap-1 text-[10px] sm:text-[10.5px] font-semibold whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+            className={`h-9 rounded-lg border px-2 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-all active:scale-[0.97] cursor-pointer ${
               lightsMissingViolation
-                ? 'bg-rose-600/85 text-white ring-1 ring-rose-300 animate-pulse'
+                ? 'border-rose-300/80 bg-rose-600 text-white animate-pulse'
                 : lightsOn
-                  ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 ring-1 ring-emerald-400/40'
-                  : 'bg-white/[0.06] hover:bg-white/[0.12] text-slate-300'
+                  ? 'border-emerald-400/45 bg-[#10251c] hover:bg-[#153125] text-emerald-100'
+                  : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-200'
             }`}
           >
             <Lightbulb
@@ -2490,30 +2492,30 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                 lightsMissingViolation
                   ? 'text-white'
                   : lightsOn
-                    ? 'text-emerald-300'
+                    ? 'text-emerald-400'
                     : 'text-slate-400'
               }`}
             />
-            <span className="truncate">
-              {headlightsMode === 'low' ? 'Światła' : headlightsMode === 'drl' ? 'DRL' : 'Św.OFF'}
+            <span>
+              {headlightsMode === 'low' ? 'Światła' : headlightsMode === 'drl' ? 'DRL' : 'Św. OFF'}
             </span>
           </button>
 
-          {/* 2. Stan techniczny */}
+          {/* 2. Stan / Stacyjka */}
           <button
             type="button"
             onClick={() => setToolsDrawerOpen((v) => !v)}
             title={`Stan techniczny pojazdu: ${resolvedTechPct}%`}
-            className={`h-8 rounded-xl px-1 sm:px-2 inline-flex items-center justify-center gap-1 text-[10px] sm:text-[10.5px] font-semibold tabular-nums whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+            className={`h-9 rounded-lg border px-2 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold tabular-nums whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-all active:scale-[0.97] cursor-pointer ${
               toolsDrawerOpen
-                ? 'bg-sky-500/25 text-white ring-1 ring-sky-400/50'
+                ? 'border-blue-400/65 bg-blue-600/25 text-white'
                 : resolvedTechPct <= 25
-                  ? 'bg-rose-500/25 text-rose-200 ring-1 ring-rose-400/50'
-                  : 'bg-white/[0.06] hover:bg-white/[0.12] text-slate-200'
+                  ? 'border-rose-400/55 bg-[#2a1219] text-rose-100'
+                  : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-100'
             }`}
           >
             <Wrench className="w-3.5 h-3.5 shrink-0 text-slate-300" />
-            <span className="truncate">Stan {resolvedTechPct}%</span>
+            <span>Stan {resolvedTechPct}%</span>
           </button>
 
           {/* 3. Plecak */}
@@ -2521,10 +2523,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             type="button"
             onClick={() => onOpenBackpack?.()}
             title={`Otwórz plecak (${backpackCount})`}
-            className="h-8 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-1 sm:px-2 inline-flex items-center justify-center gap-1 text-[10px] sm:text-[10.5px] font-semibold tabular-nums text-slate-100 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer"
+            className="h-9 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold tabular-nums text-slate-100 whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-all active:scale-[0.97] cursor-pointer"
           >
             <Backpack className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-            <span className="truncate">Plecak {backpackCount}</span>
+            <span>Plecak {backpackCount}</span>
           </button>
 
           {/* 4. Radio */}
@@ -2532,14 +2534,14 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             type="button"
             onClick={() => onCycleRadio?.()}
             title={radioActive ? `Radio: ${radioLabel} (kliknij aby zmienić)` : 'Włącz radio samochodowe'}
-            className={`h-8 rounded-xl px-1 sm:px-2 inline-flex items-center justify-center gap-1 text-[10px] sm:text-[10.5px] font-semibold whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+            className={`h-9 rounded-lg border px-2 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-all active:scale-[0.97] cursor-pointer ${
               radioActive && !radioMuted
-                ? 'bg-sky-500/22 hover:bg-sky-500/32 text-sky-100 ring-1 ring-sky-400/45'
-                : 'bg-white/[0.06] hover:bg-white/[0.12] text-slate-200'
+                ? 'border-sky-400/45 bg-[#152234] hover:bg-[#1b2c44] text-sky-100'
+                : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-200'
             }`}
           >
-            <Radio className="w-3.5 h-3.5 shrink-0 text-sky-300" />
-            <span className="truncate max-w-[54px] sm:max-w-[84px]">
+            <Radio className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+            <span className="truncate max-w-[78px] sm:max-w-[88px]">
               {radioActive ? (radioMuted ? 'Wycisz.' : radioLabel) : 'Radio'}
             </span>
           </button>
@@ -2550,18 +2552,18 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             disabled={phoneBatteryPct >= phoneMaxChargeCap && !isCarCharging}
             onClick={() => onToggleCarCharge?.()}
             title="Podłącz lub odłącz ładowarkę samochodową 12V/USB"
-            className={`h-8 rounded-xl px-1 sm:px-2 inline-flex items-center justify-center gap-1 text-[10px] sm:text-[10.5px] font-semibold tabular-nums whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 ${
+            className={`h-9 rounded-lg border px-2 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold tabular-nums whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-all active:scale-[0.97] cursor-pointer disabled:opacity-50 ${
               isCarCharging
-                ? 'bg-emerald-500/25 text-emerald-100 ring-1 ring-emerald-400/50'
-                : 'bg-white/[0.06] hover:bg-white/[0.12] text-emerald-200'
+                ? 'border-emerald-400/50 bg-[#10251c] text-emerald-100'
+                : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-emerald-200'
             }`}
           >
             {isCarCharging ? (
-              <BatteryCharging className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+              <BatteryCharging className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
             ) : (
-              <Plug className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+              <Plug className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
             )}
-            <span className="truncate">{isCarCharging ? `${phoneBatteryPct}%` : 'Ładuj'}</span>
+            <span>{isCarCharging ? `Ład. ${phoneBatteryPct}%` : 'Ładuj'}</span>
           </button>
 
           {/* 6. GPS Autopilot */}
@@ -2573,19 +2575,19 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                 ? `Autopilot GPS aktywny: ${destLabel || 'Cel'}`
                 : 'Włącz autopilota GPS do celu'
             }
-            className={`h-8 rounded-xl px-1 sm:px-2 inline-flex items-center justify-center gap-1 text-[10px] sm:text-[10.5px] font-semibold whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+            className={`h-9 rounded-lg border px-2 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-all active:scale-[0.97] cursor-pointer ${
               isAutopilotActive
-                ? 'bg-sky-600/85 text-white ring-1 ring-sky-300/60 shadow-sm'
-                : 'bg-white/[0.06] hover:bg-white/[0.12] text-slate-200'
+                ? 'border-blue-400/75 bg-blue-600 text-white shadow-[0_0_12px_rgba(37,99,235,0.45)]'
+                : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-200'
             }`}
           >
-            <MapIcon className="w-3.5 h-3.5 shrink-0 text-sky-300" />
-            <span className="truncate">{isAutopilotActive ? 'GPS ON' : 'GPS'}</span>
+            <MapIcon className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+            <span>{isAutopilotActive ? 'GPS ON' : 'GPS'}</span>
           </button>
         </div>
 
         {/* ROW 4: Clean Unboxed Inline Telemetry Strip */}
-        <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/8 px-1 text-[10.5px] font-mono tabular-nums whitespace-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.08] px-1 text-[10.5px] font-mono tabular-nums whitespace-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <div className="flex items-center gap-2 shrink-0">
             <span
               className={`inline-flex items-center gap-1 font-bold ${
@@ -2622,17 +2624,17 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
         </div>
       </div>
 
-      {/* ROW 5: Ergonomic Automotive Touch Steering & Pedals Deck */}
+      {/* ROW 5: Ergonomic Automotive Touch Steering & Pedals Deck (Equal Height + Visually Separated Cluster) */}
       <div className="grid grid-cols-[1fr_1fr_auto_1fr_1fr] items-stretch gap-1.5 touch-none">
         {/* 1. LEWO */}
         <button
           type="button"
           {...bindMultiTouchButton('left')}
           aria-label="Skręć w lewo"
-          className={`relative overflow-hidden min-h-[54px] rounded-2xl ring-1 flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-lg transition-all cursor-pointer ${
+          className={`relative overflow-hidden min-h-[54px] rounded-xl border flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer ${
             touchState.left
-              ? 'ring-sky-300/80 bg-sky-600/88 text-white scale-[0.97]'
-              : 'ring-white/12 bg-slate-950/78 hover:bg-slate-900/88 text-slate-100'
+              ? 'border-sky-300/80 bg-sky-600 text-white scale-[0.97]'
+              : 'border-white/[0.13] bg-[#151a24]/94 hover:bg-[#1e2533] text-slate-100'
           }`}
         >
           <ChevronLeft className="w-4 h-4 shrink-0" />
@@ -2644,18 +2646,18 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           type="button"
           {...bindMultiTouchButton('right')}
           aria-label="Skręć w prawo"
-          className={`relative overflow-hidden min-h-[54px] rounded-2xl ring-1 flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-lg transition-all cursor-pointer ${
+          className={`relative overflow-hidden min-h-[54px] rounded-xl border flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer ${
             touchState.right
-              ? 'ring-sky-300/80 bg-sky-600/88 text-white scale-[0.97]'
-              : 'ring-white/12 bg-slate-950/78 hover:bg-slate-900/88 text-slate-100'
+              ? 'border-sky-300/80 bg-sky-600 text-white scale-[0.97]'
+              : 'border-white/[0.13] bg-[#151a24]/94 hover:bg-[#1e2533] text-slate-100'
           }`}
         >
           <ChevronRight className="w-4 h-4 shrink-0" />
           <span>Prawo</span>
         </button>
 
-        {/* 3. Center RPM & Speed Capsule */}
-        <div className="min-w-[74px] sm:min-w-[96px] min-h-[54px] rounded-2xl ring-1 ring-white/12 bg-slate-950/84 backdrop-blur-xl px-2.5 py-1 flex flex-col items-center justify-center font-mono tabular-nums leading-tight shadow-lg">
+        {/* 3. Center RPM & Speed Instrument Housing */}
+        <div className="min-w-[76px] sm:min-w-[98px] min-h-[54px] rounded-xl border border-white/[0.16] bg-[#0a0d13]/95 backdrop-blur-xl px-2.5 py-1 flex flex-col items-center justify-center font-mono tabular-nums leading-tight shadow-[inset_0_2px_10px_rgba(0,0,0,0.75),0_6px_16px_rgba(0,0,0,0.45)]">
           <span className="text-[9.5px] text-slate-400 font-semibold">
             {Math.round(engineRunning ? rpm : 0)} rpm
           </span>
@@ -2673,10 +2675,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           type="button"
           {...bindMultiTouchButton('down')}
           aria-label="Hamulec"
-          className={`relative overflow-hidden min-h-[54px] rounded-2xl ring-1 flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-lg transition-all cursor-pointer ${
+          className={`relative overflow-hidden min-h-[54px] rounded-xl border flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer ${
             touchState.down
-              ? 'ring-rose-300/85 bg-rose-600/92 text-white scale-[0.97]'
-              : 'ring-rose-500/45 bg-rose-950/72 hover:bg-rose-900/80 text-rose-100'
+              ? 'border-rose-300/85 bg-rose-600 text-white scale-[0.97]'
+              : 'border-rose-500/45 bg-[#241319]/94 hover:bg-[#2f1820] text-rose-100'
           }`}
         >
           <OctagonAlert className="w-4 h-4 text-rose-300 shrink-0" />
@@ -2688,10 +2690,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           type="button"
           {...bindMultiTouchButton('up')}
           aria-label="Gaz"
-          className={`relative overflow-hidden min-h-[54px] rounded-2xl ring-1 flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-lg transition-all cursor-pointer ${
+          className={`relative overflow-hidden min-h-[54px] rounded-xl border flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer ${
             touchState.up
-              ? 'ring-emerald-200/90 bg-emerald-500/92 text-slate-950 scale-[0.97]'
-              : 'ring-emerald-500/45 bg-emerald-950/72 hover:bg-emerald-900/80 text-emerald-50'
+              ? 'border-emerald-200/90 bg-emerald-500 text-slate-950 scale-[0.97]'
+              : 'border-emerald-500/45 bg-[#10221a]/94 hover:bg-[#152d22] text-emerald-50'
           }`}
         >
           <ArrowUp
@@ -2706,7 +2708,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
       </div>
 
       {extraUtilityRow && (
-        <div className="pt-1 border-t border-white/10">{extraUtilityRow}</div>
+        <div className="pt-1 border-t border-white/[0.08]">{extraUtilityRow}</div>
       )}
     </div>
   );
@@ -3101,42 +3103,44 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
 
       {onSelectSpeedPreset && (
         <div
-          className="mt-1 flex flex-wrap items-center justify-center gap-1 max-w-[280px] sm:max-w-none mx-auto"
+          className="mt-1.5 flex justify-center"
           role="group"
           aria-label="Skróty prędkości"
         >
-          {speedPresets.map((preset) => {
-            const isActive = selectedSpeedPresetKmh === preset;
-            return (
+          <div className="inline-flex flex-wrap items-center justify-center gap-1 rounded-lg bg-[#0b0e14]/90 border border-white/[0.12] p-1 shadow-[0_6px_18px_rgba(0,0,0,0.5)] backdrop-blur-md max-w-[295px] sm:max-w-none">
+            {speedPresets.map((preset) => {
+              const isActive = selectedSpeedPresetKmh === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => onSelectSpeedPreset(preset)}
+                  title={`Ustaw prędkość / ogranicznik: ${preset} km/h`}
+                  className={`h-6 min-w-[28px] px-1.5 rounded-md border font-mono text-[10px] font-bold leading-none tabular-nums transition-all active:scale-[0.96] cursor-pointer ${
+                    isActive
+                      ? 'border-blue-400/75 bg-blue-600 text-white shadow-[0_0_8px_rgba(37,99,235,0.45)]'
+                      : 'border-white/[0.08] bg-[#181e29] hover:bg-[#232b3b] text-slate-200'
+                  }`}
+                >
+                  {preset}
+                </button>
+              );
+            })}
+            {showAutoSpeedPreset && (
               <button
-                key={preset}
                 type="button"
-                onClick={() => onSelectSpeedPreset(preset)}
-                title={`Ustaw prędkość / ogranicznik: ${preset} km/h`}
-                className={`px-1.5 py-0.5 rounded font-mono text-[9.5px] font-extrabold leading-none tabular-nums transition-all cursor-pointer drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] ${
-                  isActive
-                    ? 'border border-sky-300 bg-sky-500/85 text-white scale-105'
-                    : 'border border-white/30 bg-transparent hover:border-white/70 hover:bg-white/15 text-white'
+                onClick={() => onSelectSpeedPreset(null)}
+                title="Automatyczna prędkość / bez ogranicznika"
+                className={`h-6 px-2 rounded-md border font-mono text-[9.5px] font-black uppercase leading-none transition-all active:scale-[0.96] cursor-pointer ${
+                  selectedSpeedPresetKmh === null
+                    ? 'border-amber-300/80 bg-amber-500 text-slate-950 shadow-[0_0_8px_rgba(245,158,11,0.4)]'
+                    : 'border-amber-400/25 bg-[#1b1f29] hover:bg-[#252b38] text-amber-200'
                 }`}
               >
-                {preset}
+                AUTO
               </button>
-            );
-          })}
-          {showAutoSpeedPreset && (
-            <button
-              type="button"
-              onClick={() => onSelectSpeedPreset(null)}
-              title="Automatyczna prędkość / bez ogranicznika"
-              className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-extrabold uppercase leading-none transition-all cursor-pointer drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] ${
-                selectedSpeedPresetKmh === null
-                  ? 'border border-amber-300 bg-amber-500/85 text-slate-950'
-                  : 'border border-white/30 bg-transparent hover:border-white/70 hover:bg-white/15 text-amber-200'
-              }`}
-            >
-              Auto
-            </button>
-          )}
+            )}
+          </div>
         </div>
       )}
     </div>

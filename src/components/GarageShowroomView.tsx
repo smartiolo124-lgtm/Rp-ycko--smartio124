@@ -3914,6 +3914,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
             onUpdateSave(setPhoneChargingState(latest, !activeNow));
           }}
           onFinishTrip={handleFinishTrip}
+          onUpdateSave={onUpdateSave}
         />
       )}
 

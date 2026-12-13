@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   BedDouble,
   Building2,
@@ -382,6 +382,8 @@ export const ClinicModal: React.FC<ClinicModalProps> = ({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [suggestedChips, setSuggestedChips] = useState<string[]>([]);
+  const doctorAiInFlightRef = useRef(false);
+  const lastDoctorQueryKeyRef = useRef<string | null>(null);
 
   const hw = useMemo(() => getHealthAndWelfareState(save), [save]);
   const doctor = CLINIC_DOCTORS[selectedSpecialist];
@@ -448,7 +450,14 @@ export const ClinicModal: React.FC<ClinicModalProps> = ({
 
   const submitCustomConsultation = async (textToSend: string) => {
     const clean = textToSend.trim();
-    if (!clean || aiLoading) return;
+    if (!clean || aiLoading || doctorAiInFlightRef.current) return;
+    const dedupeKey = `${selectedSpecialist}|${save.currentDate}|${clean.toLowerCase()}`;
+    if (lastDoctorQueryKeyRef.current === dedupeKey) {
+      setAiError('To samo pytanie zostało już przed chwilą wysłane.');
+      return;
+    }
+    doctorAiInFlightRef.current = true;
+    lastDoctorQueryKeyRef.current = dedupeKey;
     setAiLoading(true);
     setAiError(null);
 
@@ -529,9 +538,11 @@ export const ClinicModal: React.FC<ClinicModalProps> = ({
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Nie udało się wysłać wiadomości do lekarza.';
+      lastDoctorQueryKeyRef.current = null;
       setAiError(msg);
       onToast('err', msg);
     } finally {
+      doctorAiInFlightRef.current = false;
       setAiLoading(false);
     }
   };

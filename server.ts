@@ -224,6 +224,9 @@ async function startServer() {
     }
   });
 
+  const carBoardAnalyzeCache = new Map<string, unknown>();
+  const MAX_CAR_BOARD_CACHE = 24;
+
   app.post('/api/car-board-analyze', async (req, res) => {
     try {
       const body = req.body as {
@@ -253,6 +256,15 @@ async function startServer() {
 
       if (!base64Data) {
         res.status(400).json({ error: 'Brak danych obrazu planszy (imageDataUrl lub localPath).' });
+        return;
+      }
+
+      const boardCacheKey = body.localPath
+        ? `local:${body.localPath}`
+        : `b64:${base64Data.length}:${base64Data.slice(0, 64)}:${base64Data.slice(-64)}`;
+      const cachedBoard = carBoardAnalyzeCache.get(boardCacheKey);
+      if (cachedBoard) {
+        res.json(cachedBoard);
         return;
       }
 
@@ -337,6 +349,11 @@ Twoim zadaniem jest:
       }
 
       const parsed = JSON.parse(raw);
+      if (carBoardAnalyzeCache.size >= MAX_CAR_BOARD_CACHE) {
+        const oldestKey = carBoardAnalyzeCache.keys().next().value;
+        if (oldestKey) carBoardAnalyzeCache.delete(oldestKey);
+      }
+      carBoardAnalyzeCache.set(boardCacheKey, parsed);
       res.json(parsed);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Błąd analizy planszy pojazdu.';
@@ -876,12 +893,21 @@ ZASADY NEGOCJACJI OLX:
     }
   });
 
+  const roadSceneImageCache = new Map<string, string>();
+
   app.post('/api/road-image', async (req, res) => {
     try {
       const body = req.body as {
         roadType: 'city' | 'national' | 'village' | 'highway';
         phase: 'driveway' | 'road';
       };
+
+      const key = body.phase === 'driveway' ? 'driveway' : body.roadType;
+      const cachedRoad = roadSceneImageCache.get(key);
+      if (cachedRoad) {
+        res.json({ imageDataUrl: cachedRoad });
+        return;
+      }
 
       const ai = getGeminiClient();
 
@@ -898,7 +924,6 @@ ZASADY NEGOCJACJI OLX:
           'First-person wide-angle forward road perspective in the center lane of a modern three-lane Polish expressway / motorway (S7 / A2), crisp dashed lane dividers, blue/green overhead highway gantry sign ahead, steel median barriers, pine forests alongside, bright daylight.',
       };
 
-      const key = body.phase === 'driveway' ? 'driveway' : body.roadType;
       const roadPrompt = [
         sceneMap[key] || sceneMap.city,
         'CRITICAL: Pure forward exterior road view only. NO car dashboard, NO steering wheel, NO A-pillars, NO windshield frame, NO car hood in the bottom of the image. Clean unobstructed 16:9 road photography, crisp sharp asphalt vanishing into the horizon.',
@@ -931,6 +956,7 @@ ZASADY NEGOCJACJI OLX:
         return;
       }
 
+      roadSceneImageCache.set(key, imageDataUrl);
       res.json({ imageDataUrl });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Błąd generowania scenerii drogi.';

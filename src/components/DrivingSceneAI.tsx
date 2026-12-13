@@ -28,6 +28,14 @@ import {
   NightVisionTarget,
   PolishRoadType,
 } from './DriverCockpitOverlay';
+import { CarKeyFobHud } from './CarKeyFobHud';
+import {
+  ensureCarKeyProfile,
+  normalizeCarKeySettings,
+  updateActiveVehicleKeyInSave,
+  type CarKeyHudSettings,
+  type CarKeyProfile,
+} from '../game/carKeys';
 import {
   BrandDriveModeOption,
   createInitialSidewalkPedestrians,
@@ -38,12 +46,10 @@ import {
   GearboxPosition,
   getBrandDriveModeSystem,
   InfotainmentScreenModal,
-  InteractiveKeyFobWidget,
   KeyFobState,
   playCarHornAudio,
   playEngineRevAudio,
   playExhaustPopsAndBangsAudio,
-  playKeyFobChirpAudio,
   SidewalkPedestrianNpc,
   stepSidewalkPedestrians,
   TopCarSpeedometerCluster,
@@ -85,6 +91,7 @@ interface DrivingSceneAIProps {
   onSetTimeSpeed?: (speed: number) => void;
   isCarCharging?: boolean;
   onToggleCarCharging?: () => void;
+  onUpdateSave?: (next: SaveGame) => void;
   onFinishTrip: (result: DrivingTripResult) => void;
 }
 
@@ -151,6 +158,7 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
   onSetTimeSpeed,
   isCarCharging = false,
   onToggleCarCharging,
+  onUpdateSave,
   onFinishTrip,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -196,12 +204,38 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
     setAmbientHexOverride(def.ambientHex);
   }, [car.id, brandModeSystem]);
 
-  const [keyFobState, setKeyFobState] = useState<KeyFobState>({
-    isLocked: false,
-    trunkOpen: false,
+  const carWithKey = useMemo(() => ensureCarKeyProfile(car), [car]);
+  const [localKeyProfile, setLocalKeyProfile] = useState<CarKeyProfile>(
+    () => carWithKey.keyProfile!
+  );
+  const [localKeySettings, setLocalKeySettings] = useState<CarKeyHudSettings>(
+    () => normalizeCarKeySettings(save?.carKeySettings)
+  );
+  useEffect(() => {
+    if (carWithKey.keyProfile) setLocalKeyProfile(carWithKey.keyProfile);
+  }, [carWithKey.id, carWithKey.keyProfile]);
+  useEffect(() => {
+    setLocalKeySettings(normalizeCarKeySettings(save?.carKeySettings));
+  }, [save?.carKeySettings]);
+
+  const effectiveKeyProfile = car.keyProfile ?? localKeyProfile;
+  const effectiveKeySettings = save?.carKeySettings
+    ? normalizeCarKeySettings(save.carKeySettings)
+    : localKeySettings;
+
+  const [keyFobState, setKeyFobState] = useState<KeyFobState>(() => ({
+    isLocked: Boolean(effectiveKeyProfile.isLocked),
+    trunkOpen: Boolean(effectiveKeyProfile.trunkOpen),
     hazardFlashUntilMs: 0,
     statusToast: null,
-  });
+  }));
+  useEffect(() => {
+    setKeyFobState((prev) => ({
+      ...prev,
+      isLocked: Boolean(effectiveKeyProfile.isLocked),
+      trunkOpen: Boolean(effectiveKeyProfile.trunkOpen),
+    }));
+  }, [effectiveKeyProfile.isLocked, effectiveKeyProfile.trunkOpen]);
 
   const [cruiseSpeedKmh, setCruiseSpeedKmh] = useState<number>(() =>
     roadType === 'highway' ? 120 : roadType === 'city' ? 50 : 80
@@ -976,7 +1010,11 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
       }
 
       const carRenderAngle = -Math.PI / 2 + carHeadingRad + steerTremor * 0.08;
-      const hazardActive = nowMs < keyFobRef.current.hazardFlashUntilMs;
+      const keyCfgNow = normalizeCarKeySettings(saveRef.current?.carKeySettings);
+      const hazardActive =
+        keyCfgNow.blinkerAnimationEnabled &&
+        (nowMs < keyFobRef.current.hazardFlashUntilMs ||
+          Boolean(carRef.current.keyProfile?.hazardLightsOn));
       const blinkerBlink = Math.floor(nowMs / 240) % 2 === 0;
       const blinkerDir: 'left' | 'right' | null = hazardActive
         ? blinkerBlink
@@ -2145,34 +2183,34 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-slate-950 text-white select-none overflow-hidden">
       {/* 1. TOP STATUS BAR (Compact, 1-2 rows, zero overlap with road) */}
-      <header className="shrink-0 z-30 border-b border-slate-800/90 bg-slate-950/92 backdrop-blur-md px-3 py-1.5 space-y-1">
+      <header className="shrink-0 z-30 border-b border-white/[0.08] bg-[#0e121a]/95 backdrop-blur-xl px-3 py-1.5 space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          {/* Camera Switch: 🛰️ Ptaka / 📷 Kokpit + Radio + Phone Charging */}
+          {/* Camera Switch: Ptaka / Kokpit + Radio + Phone Charging */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="inline-flex rounded-xl border border-slate-700/90 bg-slate-900/90 p-0.5 text-xs font-bold shrink-0">
+            <div className="inline-flex rounded-lg border border-white/[0.11] bg-[#0b0e14] p-0.5 text-xs font-bold shrink-0">
               <button
                 type="button"
                 onClick={() => setCameraMode('exterior_2d')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition-colors cursor-pointer whitespace-nowrap ${
+                className={`h-7 inline-flex items-center gap-1.5 rounded-md px-2.5 transition-all cursor-pointer whitespace-nowrap ${
                   cameraMode === 'exterior_2d'
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-300 hover:text-white'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:text-white hover:bg-[#181e29]'
                 }`}
               >
                 <Satellite className="w-3.5 h-3.5 shrink-0" />
-                <span>🛰️ Ptaka</span>
+                <span>Ptaka</span>
               </button>
               <button
                 type="button"
                 onClick={() => setCameraMode('cockpit_pov')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition-colors cursor-pointer whitespace-nowrap ${
+                className={`h-7 inline-flex items-center gap-1.5 rounded-md px-2.5 transition-all cursor-pointer whitespace-nowrap ${
                   cameraMode === 'cockpit_pov'
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-300 hover:text-white'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:text-white hover:bg-[#181e29]'
                 }`}
               >
                 <Camera className="w-3.5 h-3.5 shrink-0" />
-                <span>📷 Kokpit</span>
+                <span>Kokpit</span>
               </button>
             </div>
 
@@ -2190,19 +2228,19 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
                   }
                 }
               }}
-              className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1 text-[11px] font-bold whitespace-nowrap cursor-pointer ${
+              className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
                 radioPlaying
-                  ? 'border-sky-400/70 bg-sky-600/90 text-white'
-                  : 'border-slate-700 bg-slate-900/90 text-slate-200 hover:bg-slate-800'
+                  ? 'border-sky-400/55 bg-[#152234] text-sky-100'
+                  : 'border-white/[0.11] bg-[#181e29] text-slate-200 hover:bg-[#222a38]'
               }`}
             >
-              <Radio className={`w-3 h-3 shrink-0 ${radioPlaying ? 'animate-pulse' : ''}`} />
-              <span>{radioPlaying ? `📻 ${currentStation.label}` : '📻 Radio'}</span>
+              <Radio className={`w-3.5 h-3.5 shrink-0 text-sky-400 ${radioPlaying ? 'animate-pulse' : ''}`} />
+              <span>{radioPlaying ? currentStation.label : 'Radio'}</span>
             </button>
 
             {onSetTimeSpeed && (
-              <div className="inline-flex rounded-xl border border-slate-700/90 bg-slate-900/90 p-0.5 text-xs font-bold shrink-0 items-center gap-0.5">
-                <span className="px-1 text-[10px] text-slate-400 font-mono">⏱️</span>
+              <div className="inline-flex rounded-lg border border-white/[0.11] bg-[#0b0e14] p-0.5 text-xs font-bold shrink-0 items-center gap-0.5">
+                <Clock className="w-3 h-3 text-slate-400 mx-1 shrink-0" />
                 {[1, 2, 5].map((spd) => {
                   const currentSpd = clampTimeSpeed(timeSpeed);
                   const isActive = currentSpd === spd;
@@ -2211,10 +2249,10 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
                       key={spd}
                       type="button"
                       onClick={() => onSetTimeSpeed(spd)}
-                      className={`rounded-lg px-2 py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
+                      className={`h-7 rounded-md px-2 font-mono text-[11px] font-bold transition-all cursor-pointer ${
                         isActive
-                          ? 'bg-sky-600 text-white shadow'
-                          : 'text-slate-300 hover:text-white'
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : 'text-slate-300 hover:text-white hover:bg-[#181e29]'
                       }`}
                     >
                       {spd}x
@@ -2228,21 +2266,19 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
               <button
                 type="button"
                 onClick={onToggleCarCharging}
-                className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
                   isCarCharging
-                    ? 'border-emerald-400/70 bg-emerald-600/95 text-white'
-                    : 'border-sky-500/50 bg-slate-900/90 text-sky-200 hover:bg-sky-950/90'
+                    ? 'border-emerald-400/55 bg-[#10251c] text-emerald-100'
+                    : 'border-white/[0.11] bg-[#181e29] text-emerald-200 hover:bg-[#222a38]'
                 }`}
               >
                 {isCarCharging ? (
-                  <BatteryCharging className="w-3 h-3 animate-pulse shrink-0" />
+                  <BatteryCharging className="w-3.5 h-3.5 animate-pulse shrink-0 text-emerald-400" />
                 ) : (
-                  <Plug className="w-3 h-3 shrink-0" />
+                  <Plug className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
                 )}
-                <span>
-                  {isCarCharging
-                    ? `⚡ ${Math.round(phoneBatteryPct)}%`
-                    : `🔌 ${Math.round(phoneBatteryPct)}%`}
+                <span className="font-mono tabular-nums">
+                  {Math.round(phoneBatteryPct)}%
                 </span>
               </button>
             )}
@@ -2252,10 +2288,10 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             {activeAdas.hasIsaTsr && (
               <div
-                className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-mono text-[9.5px] font-bold ${
                   Math.abs(telemetry.speedKmh) > telemetry.speedLimitKmh + 2
-                    ? 'border-red-500 bg-red-950/90 text-red-200'
-                    : 'border-emerald-500/50 bg-slate-900/90 text-emerald-300'
+                    ? 'border-rose-500/75 bg-[#2a1219] text-rose-200'
+                    : 'border-emerald-500/45 bg-[#151a24] text-emerald-300'
                 }`}
                 title="TSR + ISA: Rozpoznawanie polskich znaków i ochrona przed fotoradarem"
               >
@@ -2273,36 +2309,36 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
             )}
 
             {activeAdas.hasBsm && (telemetry.bsmLeft || telemetry.bsmRight) && (
-              <div className="inline-flex items-center gap-1 rounded-xl border border-amber-400 bg-amber-950/90 px-2 py-1 text-[11px] font-mono font-bold text-amber-300 animate-pulse">
+              <div className="inline-flex items-center gap-1 rounded-lg border border-amber-400 bg-amber-950/90 px-2 py-1 text-[11px] font-mono font-bold text-amber-300 animate-pulse">
                 <span>▲ BSM ({telemetry.bsmLeft ? 'L' : 'P'})</span>
               </div>
             )}
 
             {activeAdas.hasNightSafetyPkg && telemetry.isNight && (
-              <div className="inline-flex items-center gap-1 rounded-xl border border-red-500/70 bg-red-950/85 px-2 py-1 text-[11px] font-mono font-bold text-red-200">
+              <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/70 bg-red-950/85 px-2 py-1 text-[11px] font-mono font-bold text-red-200">
                 <ShieldCheck className="w-3.5 h-3.5 text-red-400 shrink-0" />
                 <span>MATRIX LED + NIGHT IR</span>
               </div>
             )}
 
             <div
-              className={`inline-flex items-center gap-1 rounded-xl border px-2 py-0.5 text-[11px] font-bold ${
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${
                 driverStress >= 80
-                  ? 'border-rose-500/80 bg-rose-950/90 text-rose-200 animate-pulse'
-                  : 'border-slate-700/80 bg-slate-900/90 text-amber-300'
+                  ? 'border-rose-500/80 bg-[#2a1219] text-rose-200 animate-pulse'
+                  : 'border-white/[0.1] bg-[#151a24] text-amber-300'
               }`}
             >
-              <span>😰 Stres: {driverStress}%</span>
+              <span>Stres: {driverStress}%</span>
             </div>
 
             {!hasDrivingLicense && (
-              <div className="inline-flex items-center gap-1 rounded-xl border border-amber-500/60 bg-amber-950/90 px-2 py-0.5 text-[11px] font-bold text-amber-200">
+              <div className="inline-flex items-center gap-1 rounded-lg border border-amber-500/55 bg-amber-950/90 px-2 py-0.5 text-[11px] font-bold text-amber-200">
                 <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span>⚠️ Brak Kat. B</span>
+                <span>Brak Kat. B</span>
               </div>
             )}
 
-            <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/90 px-2.5 py-0.5 text-[11px]">
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#151a24] px-2.5 py-0.5 text-[11px]">
               <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span className="font-mono font-bold text-slate-200 tabular-nums">
                 {formatGameTime(currentTimeMinutes)}
@@ -2315,10 +2351,10 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
           <button
             type="button"
             onClick={() => handleComplete(false)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 hover:bg-rose-950/90 hover:border-rose-600 px-3 py-1 text-xs font-bold text-slate-100 cursor-pointer whitespace-nowrap shrink-0"
+            className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-orange-300/45 bg-gradient-to-b from-orange-500 to-orange-600 hover:from-orange-400 hover:to-orange-500 px-3 text-xs font-extrabold text-white shadow-sm cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.97]"
           >
-            <X className="w-3.5 h-3.5" />
-            <span>✕ Zakończ</span>
+            <X className="w-3.5 h-3.5 shrink-0" />
+            <span>Zakończ</span>
           </button>
         </div>
 
@@ -2355,45 +2391,60 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
           className="pointer-events-none block w-full h-full"
         />
 
-        {/* Interactive Brand Key Fob in top-right corner of the viewport */}
-        <InteractiveKeyFobWidget
-          car={car}
-          fobState={keyFobState}
-          onLock={() => {
-            playKeyFobChirpAudio(true);
+        {/* Unified Transparent Brand/Older Key Fob HUD */}
+        <CarKeyFobHud
+          car={{ ...carWithKey, keyProfile: effectiveKeyProfile }}
+          settings={effectiveKeySettings}
+          onUpdateSettings={(nextSettings) => {
+            setLocalKeySettings(nextSettings);
+            if (saveRef.current && onUpdateSave) {
+              onUpdateSave({
+                ...saveRef.current,
+                carKeySettings: nextSettings,
+              });
+            }
+          }}
+          onUpdateCarKey={(updatedProfile) => {
+            setLocalKeyProfile(updatedProfile);
             setKeyFobState((prev) => ({
               ...prev,
-              isLocked: true,
-              hazardFlashUntilMs: performance.now() + 900,
-              statusToast: '🔒 Auto zamknięte z pilota (mignięcie kierunkowskazów)',
+              isLocked: updatedProfile.isLocked,
+              trunkOpen: updatedProfile.trunkOpen,
             }));
+            if (saveRef.current && onUpdateSave) {
+              onUpdateSave(
+                updateActiveVehicleKeyInSave(saveRef.current, carWithKey, updatedProfile)
+              );
+            }
           }}
-          onUnlock={() => {
-            playKeyFobChirpAudio(false);
-            setKeyFobState((prev) => ({
-              ...prev,
-              isLocked: false,
-              hazardFlashUntilMs: performance.now() + 650,
-              statusToast: '🔓 Auto otwarte (Keyless Go aktywne)',
-            }));
+          onOpenTrunkModal={() => {}}
+          onKeyActionVisual={(action) => {
+            if (!effectiveKeySettings.blinkerAnimationEnabled) return;
+            if (action === 'lock') {
+              setKeyFobState((prev) => ({
+                ...prev,
+                hazardFlashUntilMs: performance.now() + 900,
+              }));
+            } else if (action === 'unlock' || action === 'trunk') {
+              setKeyFobState((prev) => ({
+                ...prev,
+                hazardFlashUntilMs: performance.now() + 650,
+              }));
+            } else if (action === 'hazard_on') {
+              hornHonkTimerRef.current = 1.1;
+              setKeyFobState((prev) => ({
+                ...prev,
+                hazardFlashUntilMs: performance.now() + 2600,
+              }));
+            } else if (action === 'hazard_off') {
+              setKeyFobState((prev) => ({
+                ...prev,
+                hazardFlashUntilMs: 0,
+              }));
+            }
           }}
-          onToggleTrunk={() => {
-            playKeyFobChirpAudio(false);
-            setKeyFobState((prev) => ({
-              ...prev,
-              trunkOpen: !prev.trunkOpen,
-              statusToast: !prev.trunkOpen ? '🧳 Bagażnik otwarty zdalnie' : '🧳 Bagażnik zamknięty',
-            }));
-          }}
-          onTriggerHornAndHazards={() => {
-            playCarHornAudio();
-            hornHonkTimerRef.current = 1.4;
-            setKeyFobState((prev) => ({
-              ...prev,
-              hazardFlashUntilMs: performance.now() + 2600,
-              statusToast: '📢 Klakson + światła awaryjne (lokalizacja auta)',
-            }));
-          }}
+          isDriving={true}
+          nearCar={true}
         />
 
         {/* Top Car Speedometer & Tachometer Instrument Cluster */}

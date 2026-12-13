@@ -9,6 +9,7 @@ import {
   getExactAge,
 } from './catalog';
 import { calculateLeasingQuote } from './carService';
+import { ensureTruckKeyProfile } from './carKeys';
 import {
   AI_DRIVER_POOL_TEMPLATES,
   CAT_C_BODY_VARIANTS,
@@ -228,7 +229,7 @@ export function getTruckingState(save: SaveGame): TruckingState {
         ? t.ownedTrucks.map((tr) => {
             const spec = getTruckSpecById(tr.specId);
             const fallbackVariant = spec.bodyVariants?.[0] ?? CAT_C_BODY_VARIANTS[tr.specId]?.[0];
-            return {
+            const baseTruck: OwnedTruck = {
               ...tr,
               horsepower: tr.horsepower ?? spec.horsepower,
               displacementL: tr.displacementL ?? spec.displacementL,
@@ -250,6 +251,7 @@ export function getTruckingState(save: SaveGame): TruckingState {
               cargoVolumeM3: tr.cargoVolumeM3 ?? fallbackVariant?.cargoVolumeM3,
               payloadKg: tr.payloadKg ?? fallbackVariant?.payloadKg,
             };
+            return ensureTruckKeyProfile(baseTruck);
           })
         : [],
     };
@@ -2573,10 +2575,15 @@ export function buyOrLeaseTruck(
     exteriorImage: spec.exteriorImage,
   };
 
+  const newTruckWithKey = ensureTruckKeyProfile(newTruck, {
+    provenanceOverride: mode === 'lease' ? 'company' : 'owner',
+    randomRoll: true,
+  });
+
   let nextT: TruckingState = {
     ...t,
-    ownedTrucks: [...t.ownedTrucks, newTruck],
-    activeTruckUid: t.activeTruckUid || newTruck.uid,
+    ownedTrucks: [...t.ownedTrucks, newTruckWithKey],
+    activeTruckUid: t.activeTruckUid || newTruckWithKey.uid,
   };
   nextT = appendLedger(
     nextT,
@@ -2783,10 +2790,15 @@ export function buyUsedCatCTruck(
     exteriorImage: offer.exteriorImage,
   };
 
+  const newTruckWithKey = ensureTruckKeyProfile(newTruck, {
+    provenanceOverride: mode === 'lease' ? 'company' : 'used_owner',
+    randomRoll: true,
+  });
+
   let nextT: TruckingState = {
     ...t,
-    ownedTrucks: [...t.ownedTrucks, newTruck],
-    activeTruckUid: t.activeTruckUid || newTruck.uid,
+    ownedTrucks: [...t.ownedTrucks, newTruckWithKey],
+    activeTruckUid: t.activeTruckUid || newTruckWithKey.uid,
     usedTruckMarket: market.filter((o) => o.id !== offerId),
   };
   nextT = appendLedger(

@@ -1341,6 +1341,7 @@ export interface SecondarySchoolProgramSpec {
 
 export interface ParentsVehicleSpec {
   id: string;
+  vehicleId?: string;
   hasCar: boolean;
   brand: string;
   modelName: string;
@@ -1351,6 +1352,21 @@ export interface ParentsVehicleSpec {
   estimatedValuePln: number;
   label: string;
   note: string;
+  plateNumber?: string;
+  engineLabel?: string;
+  displacementCc?: number;
+  hp?: number;
+  fuelType?: string;
+  gearbox?: string;
+  drive?: 'FWD' | 'RWD' | 'AWD';
+  mileageKm?: number;
+  fuelPct?: number;
+  techPct?: number;
+  photoUrl?: string;
+  catalogSource?: 'showroom' | 'used';
+  catalogModelId?: string;
+  keyProfile?: import('./carKeys').CarKeyProfile;
+  isLoanedToPlayer?: boolean;
 }
 
 export interface ParentCarPromiseState {

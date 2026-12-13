@@ -25,6 +25,11 @@ import {
   setPhoneChargingState,
 } from '../../game/engine';
 import {
+  getCarKeyDisplayGraphicUrl,
+  normalizeCarKeySettings,
+  resolveActivePlayerKeyVehicle,
+} from '../../game/carKeys';
+import {
   formatPhoneBatteryMinutes,
   formatPhoneChargeGameTime,
   getPhoneById,
@@ -285,20 +290,12 @@ export const PhoneSettingsApp: React.FC<PhoneSettingsAppProps> = ({
           </div>
         </section>
 
-        {/* SECTION 1B: CAR KEY SYSTEM SETTINGS */}
+        {/* SECTION 1B: KLUCZYK SAMOCHODOWY */}
         {(() => {
-          const keySettings = save.carKeySettings || {
-            sizePct: 100,
-            posX: null,
-            posY: null,
-            keylessAutoUnlock: true,
-            keylessAutoLock: true,
-            keylessRangePx: 145,
-            blinkerAnimationEnabled: true,
-            lockSoundEnabled: true,
-          };
-          const activeCar = (save.ownedCars || []).find((c) => c.id === save.selectedCarId) ?? save.ownedCars?.[0];
-          const profile = activeCar?.keyProfile;
+          const keySettings = normalizeCarKeySettings(save.carKeySettings);
+          const activeVehicle = resolveActivePlayerKeyVehicle(save);
+          const profile = activeVehicle?.keyProfile;
+          const previewScale = Math.max(0.5, Math.min(2, keySettings.sizePct / 100));
 
           const updateKeySettings = (nextSet: typeof keySettings) => {
             onUpdateSave({
@@ -311,49 +308,80 @@ export const PhoneSettingsApp: React.FC<PhoneSettingsAppProps> = ({
             <section className="rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-[#111827] p-3.5 shadow-xs space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-xs font-bold text-[#0F172A] dark:text-white flex items-center gap-1.5">
-                    <span>🔑</span>
-                    <span>Kluczyk samochodowy i Keyless</span>
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A] dark:text-white">
+                    KLUCZYK SAMOCHODOWY
                   </h3>
                   <p className="text-[10px] text-[#475569] dark:text-slate-400 mt-0.5">
-                    Konfiguracja widżetu kluczyka, automatyki Keyless oraz efektów dźwiękowych i wizualnych.
+                    Rozmiar i pozycja kluczyka na ekranie, Keyless Go oraz efekty zamków w scenerii.
                   </p>
                 </div>
               </div>
 
-              {profile && (
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 p-2.5 flex items-center gap-3">
-                  {profile.spriteUrl ? (
-                    <img
-                      src={profile.spriteUrl}
-                      alt={profile.brandLabel}
-                      className="w-12 h-12 object-contain shrink-0 filter drop-shadow"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <div className="w-12 h-12 rounded-xl bg-slate-800 border border-slate-600 flex items-center justify-center text-amber-400 text-lg shrink-0">
-                      🔑
+              {profile && activeVehicle ? (
+                <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/50 p-3 flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                        Podgląd na żywo ({keySettings.sizePct}%)
+                      </p>
+                      <p className="text-xs font-black text-[#0F172A] dark:text-white truncate">
+                        {activeVehicle.config.brand} {activeVehicle.config.modelName} ({activeVehicle.plateNumber})
+                      </p>
+                      <p className="text-[10px] text-sky-600 dark:text-sky-400 truncate mt-0.5">
+                        {profile.label} {profile.hasKeyless ? '· Keyless Go' : ''}
+                      </p>
                     </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                      Aktywny kluczyk pojazdu
-                    </p>
-                    <p className="text-xs font-black text-[#0F172A] dark:text-white truncate">
-                      {activeCar?.config.brand} {activeCar?.config.modelName} ({activeCar?.plateNumber})
-                    </p>
-                    <p className="text-[10px] text-sky-600 dark:text-sky-400 truncate mt-0.5">
-                      {profile.label} {profile.hasKeyless ? '· ⚡ Keyless Go' : ''}
-                    </p>
                   </div>
+                  {/* Transparent key preview without box/frame around the key itself; scales live with sizePct */}
+                  <div className="flex flex-col items-center justify-center min-h-[112px] py-2 overflow-hidden">
+                    <div
+                      className="flex flex-col items-center transition-transform duration-100"
+                      style={{ transform: `scale(${previewScale})` }}
+                    >
+                      <img
+                        src={getCarKeyDisplayGraphicUrl(profile)}
+                        alt={profile.brandLabel}
+                        className="w-12 h-12 object-contain"
+                        style={{
+                          background: 'transparent',
+                          filter: 'drop-shadow(0 4px 8px rgba(0,0,0,0.45))',
+                        }}
+                        referrerPolicy="no-referrer"
+                      />
+                      <span
+                        className={`mt-0.5 text-[9px] font-black font-mono uppercase tracking-wider ${
+                          profile.isLocked
+                            ? 'text-rose-500 dark:text-rose-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        {profile.isLocked ? 'ZAMKNIĘTE' : 'OTWARTE'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-2.5 text-[11px] text-slate-500 dark:text-slate-400 text-center">
+                  Brak aktywnego pojazdu — kluczyk pojawi się automatycznie po zakupie, wynajmie lub przejęciu auta.
                 </div>
               )}
 
-              {/* Size Slider */}
+              {/* Size Slider (50% - 200%) */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px] font-bold">
-                  <span className="text-slate-700 dark:text-slate-300">Skala rozmiaru widżetu kluczyka</span>
-                  <span className="font-mono text-sky-600 dark:text-sky-400">{keySettings.sizePct}%</span>
+                  <span className="text-slate-700 dark:text-slate-300">Rozmiar kluczyka (50%–200%)</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-sky-600 dark:text-sky-400">{keySettings.sizePct}%</span>
+                    {keySettings.sizePct !== 100 && (
+                      <button
+                        type="button"
+                        onClick={() => updateKeySettings({ ...keySettings, sizePct: 100 })}
+                        className="text-[10px] font-semibold text-slate-500 hover:text-sky-500 cursor-pointer"
+                      >
+                        (100%)
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <input
                   type="range"
@@ -371,20 +399,24 @@ export const PhoneSettingsApp: React.FC<PhoneSettingsAppProps> = ({
                 />
               </div>
 
-              {/* Position Reset Button */}
-              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+              {/* Position Info & Reset Button */}
+              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800">
                 <span className="text-[10px] text-slate-500 dark:text-slate-400">
                   Pozycja: {keySettings.posX !== null ? `X:${keySettings.posX}, Y:${keySettings.posY}` : 'Domyślna (prawy górny róg)'}
                 </span>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
                     updateKeySettings({
                       ...keySettings,
                       posX: null,
                       posY: null,
-                    })
-                  }
+                    });
+                    setNotice({
+                      ok: true,
+                      text: 'Przywrócono domyślną pozycję kluczyka (prawy górny róg).',
+                    });
+                  }}
                   className="rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 px-2.5 py-1 text-[10px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
                 >
                   Przywróć pozycję
@@ -392,9 +424,9 @@ export const PhoneSettingsApp: React.FC<PhoneSettingsAppProps> = ({
               </div>
 
               {/* Keyless Toggles */}
-              <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+              <div className="space-y-2 pt-1.5 border-t border-slate-100 dark:border-slate-800">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Automatyka Keyless Go
+                  System Keyless (jeśli pojazd obsługuje)
                 </p>
 
                 <div className="flex items-center justify-between gap-2">
@@ -433,9 +465,9 @@ export const PhoneSettingsApp: React.FC<PhoneSettingsAppProps> = ({
 
                 <div className="space-y-1 pt-1">
                   <div className="flex items-center justify-between text-[11px] font-bold">
-                    <span className="text-slate-700 dark:text-slate-300">Zasięg zbliżeniowy Keyless</span>
+                    <span className="text-slate-700 dark:text-slate-300">Odległość wykrywania gracza</span>
                     <span className="font-mono text-emerald-600 dark:text-emerald-400">
-                      {Math.round(keySettings.keylessRangePx * 0.035 * 10) / 10} m ({keySettings.keylessRangePx} px)
+                      {(Math.round(keySettings.keylessRangePx * 0.035 * 10) / 10).toFixed(1)} m ({keySettings.keylessRangePx} px)
                     </span>
                   </div>
                   <input
@@ -456,14 +488,14 @@ export const PhoneSettingsApp: React.FC<PhoneSettingsAppProps> = ({
               </div>
 
               {/* Effects Toggles */}
-              <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+              <div className="space-y-2 pt-1.5 border-t border-slate-100 dark:border-slate-800">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Efekty w scenerii gry
+                  Efekty w scenerii
                 </p>
 
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Animacja kierunkowskazów
+                    Animacja kierunkowskazów w scenerii
                   </span>
                   <input
                     type="checkbox"
@@ -480,7 +512,7 @@ export const PhoneSettingsApp: React.FC<PhoneSettingsAppProps> = ({
 
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Dźwięk centralnego zamka (chirp)
+                    Dźwięk zamka centralnego
                   </span>
                   <input
                     type="checkbox"

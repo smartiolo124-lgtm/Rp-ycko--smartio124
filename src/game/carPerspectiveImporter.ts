@@ -59,6 +59,8 @@ export interface ImportedCarBoardResult {
 
 const IMPORTED_BOARDS_STORAGE_KEY = 'kz_car_imported_perspective_boards_v2';
 const CUSTOM_GALLERY_STORAGE_KEY = 'kz_car_custom_perspectives_gallery_v2';
+const boardAnalysisResultCache = new Map<string, any>();
+const boardAnalysisInFlight = new Map<string, Promise<any>>();
 
 export function getStoredImportedBoards(): ImportedCarBoardResult[] {
   if (typeof window === 'undefined') return [];
@@ -492,14 +494,35 @@ export async function processCarPerspectiveBoard(
       ? { localPath: imageUrl, fileName }
       : { imageDataUrl: imageUrl.startsWith('data:') ? imageUrl : canvas.toDataURL('image/jpeg', 0.85), fileName };
 
-    const response = await fetch('/api/car-board-analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    const boardCacheKey = isLocalUrl
+      ? `local:${imageUrl}`
+      : `data:${fileName}:${payload.imageDataUrl?.length || 0}:${payload.imageDataUrl?.slice(0, 64)}:${payload.imageDataUrl?.slice(-64)}`;
 
-    if (response.ok) {
-      const data = await response.json();
+    let data: any = boardAnalysisResultCache.get(boardCacheKey);
+    if (!data) {
+      let pending = boardAnalysisInFlight.get(boardCacheKey);
+      if (!pending) {
+        pending = fetch('/api/car-board-analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }).then(async (response) => {
+          if (!response.ok) return null;
+          return response.json();
+        });
+        boardAnalysisInFlight.set(boardCacheKey, pending);
+      }
+      try {
+        data = await pending;
+        if (data && data.brand && Array.isArray(data.detectedItems) && data.detectedItems.length >= 4) {
+          boardAnalysisResultCache.set(boardCacheKey, data);
+        }
+      } finally {
+        boardAnalysisInFlight.delete(boardCacheKey);
+      }
+    }
+
+    if (data) {
       if (data && data.brand && Array.isArray(data.detectedItems) && data.detectedItems.length >= 4) {
         brand = data.brand;
         modelName = data.modelName || modelName;

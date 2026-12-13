@@ -22,6 +22,7 @@ import {
   getJobShiftEndMinutes,
   getMonthEndISO,
   getParentsWealthOption,
+  hydrateParentsVehicleSpec,
   isJobWorkDay,
   isLastDayOfMonth,
   JOBS_CATALOG,
@@ -392,8 +393,10 @@ export function createNewSaveGame(
   startingMood: StartingHappinessMood = 'random'
 ): SaveGame {
   const wealthForVehicle = startPreferences?.parentsWealth ?? DEFAULT_START_PREFERENCES.parentsWealth;
-  const resolvedParentsVehicle: ParentsVehicleSpec =
-    startPreferences?.parentsVehicle ?? pickRandomParentsVehicle(wealthForVehicle);
+  const resolvedParentsVehicle: ParentsVehicleSpec = hydrateParentsVehicleSpec(
+    startPreferences?.parentsVehicle ?? pickRandomParentsVehicle(wealthForVehicle),
+    wealthForVehicle
+  );
 
   const prefs: CharacterStartPreferences = {
     education: startPreferences?.education ?? DEFAULT_START_PREFERENCES.education,
@@ -1787,7 +1790,7 @@ export function advanceDays(
       }
     }
 
-    // 2c. Return expired borrowed family cars automatically
+    // 2c. Return expired borrowed family cars automatically and sync stats back to parents' vehicle
     if ((state.ownedCars || []).some((c) => c.isFamilyLoaner && c.familyLoanerDueDate && nextDate > c.familyLoanerDueDate)) {
       const expiredLoaners = (state.ownedCars || []).filter(
         (c) => c.isFamilyLoaner && c.familyLoanerDueDate && nextDate > c.familyLoanerDueDate
@@ -1799,10 +1802,29 @@ export function advanceDays(
         state.selectedCarId && remainingCars.some((c) => c.id === state.selectedCarId)
           ? state.selectedCarId
           : remainingCars[0]?.id ?? null;
+      let syncedParents = state.parentsVehicle;
+      for (const expCar of expiredLoaners) {
+        if (syncedParents?.hasCar) {
+          syncedParents = {
+            ...syncedParents,
+            fuelPct: typeof expCar.fuelPct === 'number' ? expCar.fuelPct : syncedParents.fuelPct,
+            mileageKm: typeof expCar.mileageKm === 'number' ? expCar.mileageKm : syncedParents.mileageKm,
+            techPct: typeof expCar.techPct === 'number' ? expCar.techPct : syncedParents.techPct,
+            keyProfile: expCar.keyProfile ?? syncedParents.keyProfile,
+            plateNumber: expCar.plateNumber || syncedParents.plateNumber,
+            isLoanedToPlayer: false,
+          };
+        }
+      }
       state = {
         ...state,
         ownedCars: remainingCars,
         selectedCarId: nextSelected,
+        parentsVehicle: syncedParents,
+        startPreferences:
+          syncedParents && state.startPreferences
+            ? { ...state.startPreferences, parentsVehicle: syncedParents }
+            : state.startPreferences,
       };
       for (const expCar of expiredLoaners) {
         highlights.push(`Zwrócono auto rodzinne (${expCar.config.brand} ${expCar.config.modelName}) po okresie użyczenia.`);
@@ -5983,6 +6005,23 @@ export function completeDrivingTrip(
     ),
     stress: clamp(state.stress - 3, 0, 100),
   };
+
+  const updatedTripCar = next.ownedCars.find((c) => c.id === carId);
+  if (updatedTripCar?.isFamilyLoaner && next.parentsVehicle?.hasCar) {
+    const syncedPv = {
+      ...next.parentsVehicle,
+      mileageKm: updatedTripCar.mileageKm,
+      fuelPct: updatedTripCar.fuelPct,
+      techPct: updatedTripCar.techPct,
+    };
+    next = {
+      ...next,
+      parentsVehicle: syncedPv,
+      startPreferences: next.startPreferences
+        ? { ...next.startPreferences, parentsVehicle: syncedPv }
+        : next.startPreferences,
+    };
+  }
 
   if (cleanFuel >= 0.5) {
     next = appendTransaction(next, {
@@ -15710,24 +15749,42 @@ export function consumeVehicleTripResources(
     ? Math.max(1.0, round2(kmAdded * 3.2 * styleCfg.policeAttentionMult))
     : round2(kmAdded * styleCfg.stressPerKm * 0.25);
 
+  const updatedOwnedCars = (state.ownedCars || []).map((c) => {
+    if (c.id !== carId) return c;
+    const isPremium = c.fuelQuality === 'premium';
+    const fuelSpec = FUEL_QUALITY_SPECS[isPremium ? 'premium' : 'standard'];
+    const fuelBurn = Math.max(0.06, round2(baseFuelBurn * fuelSpec.fuelBurnMult));
+    const techWear = Math.max(0.04, round2(baseTechWear * fuelSpec.techWearMult));
+    const prevFuel = typeof c.fuelPct === 'number' ? c.fuelPct : 100;
+    const prevTech = typeof c.techPct === 'number' ? c.techPct : 100;
+    return {
+      ...c,
+      mileageKm: c.mileageKm + kmAdded,
+      fuelPct: clamp(round2(prevFuel - fuelBurn), 0, 100),
+      techPct: clamp(round2(prevTech - techWear), 10, 100),
+    };
+  });
+
+  const touchedCar = updatedOwnedCars.find((c) => c.id === carId);
+  const nextParentsVehicle =
+    touchedCar?.isFamilyLoaner && state.parentsVehicle?.hasCar
+      ? {
+          ...state.parentsVehicle,
+          mileageKm: touchedCar.mileageKm,
+          fuelPct: touchedCar.fuelPct,
+          techPct: touchedCar.techPct,
+        }
+      : state.parentsVehicle;
+
   return {
     ...state,
     stress: clamp(round2(state.stress + unlicensedStressAdd), 0, 100),
-    ownedCars: (state.ownedCars || []).map((c) => {
-      if (c.id !== carId) return c;
-      const isPremium = c.fuelQuality === 'premium';
-      const fuelSpec = FUEL_QUALITY_SPECS[isPremium ? 'premium' : 'standard'];
-      const fuelBurn = Math.max(0.06, round2(baseFuelBurn * fuelSpec.fuelBurnMult));
-      const techWear = Math.max(0.04, round2(baseTechWear * fuelSpec.techWearMult));
-      const prevFuel = typeof c.fuelPct === 'number' ? c.fuelPct : 100;
-      const prevTech = typeof c.techPct === 'number' ? c.techPct : 100;
-      return {
-        ...c,
-        mileageKm: c.mileageKm + kmAdded,
-        fuelPct: clamp(round2(prevFuel - fuelBurn), 0, 100),
-        techPct: clamp(round2(prevTech - techWear), 10, 100),
-      };
-    }),
+    ownedCars: updatedOwnedCars,
+    parentsVehicle: nextParentsVehicle,
+    startPreferences:
+      nextParentsVehicle && state.startPreferences
+        ? { ...state.startPreferences, parentsVehicle: nextParentsVehicle }
+        : state.startPreferences,
   };
 }
 
@@ -15784,11 +15841,21 @@ export function refuelOwnedCar(
     });
   }
 
+  const nextParentsAfterRefuel =
+    car.isFamilyLoaner && next.parentsVehicle?.hasCar
+      ? { ...next.parentsVehicle, fuelPct: 100 }
+      : next.parentsVehicle;
+
   next = {
     ...next,
     ownedCars: (next.ownedCars || []).map((c) =>
       c.id === carId ? { ...c, fuelPct: 100, fuelQuality } : c
     ),
+    parentsVehicle: nextParentsAfterRefuel,
+    startPreferences:
+      nextParentsAfterRefuel && next.startPreferences
+        ? { ...next.startPreferences, parentsVehicle: nextParentsAfterRefuel }
+        : next.startPreferences,
   };
 
   return {
@@ -15833,9 +15900,21 @@ export function serviceOwnedCarTech(
     amount: -cost,
   });
 
+  const servicedCars = (next.ownedCars || []).map((c) => (c.id === carId ? { ...c, techPct: 100 } : c));
+  const servicedTarget = servicedCars.find((c) => c.id === carId);
+  const nextParentsAfterService =
+    servicedTarget?.isFamilyLoaner && next.parentsVehicle?.hasCar
+      ? { ...next.parentsVehicle, techPct: 100 }
+      : next.parentsVehicle;
+
   next = {
     ...next,
-    ownedCars: (next.ownedCars || []).map((c) => (c.id === carId ? { ...c, techPct: 100 } : c)),
+    ownedCars: servicedCars,
+    parentsVehicle: nextParentsAfterService,
+    startPreferences:
+      nextParentsAfterService && next.startPreferences
+        ? { ...next.startPreferences, parentsVehicle: nextParentsAfterService }
+        : next.startPreferences,
   };
 
   return {
@@ -27958,87 +28037,153 @@ export function sendSupportMoneyToParents(
   };
 }
 
-function buildFamilyLoanerCarForWealth(state: SaveGame, lender: 'Mama' | 'Tata'): OwnedCar {
-  const wealth = getParentsWealthOption(state.startPreferences?.parentsWealth);
-  const curYear = Number(state.currentDate.slice(0, 4)) || 2026;
-  let showroomModelId: string | null = null;
-  let usedModelId = 'used_skoda_octavia_ii';
+function mapParentClassToBodyType(
+  carClass: ParentsVehicleSpec['carClass']
+): 'hatchback' | 'sedan' | 'coupe' | 'suv' | 'supercar' | 'boxy_suv' {
+  return carClass || 'sedan';
+}
 
-  if (wealth.id === 'milionerzy') showroomModelId = 'mb_e_class';
-  else if (wealth.id === 'bardzo_wysoki') showroomModelId = 'audi_a6';
-  else if (wealth.id === 'wysoki') showroomModelId = 'toy_camry';
-  else if (wealth.id === 'sredni') usedModelId = 'used_skoda_octavia_ii';
-  else usedModelId = 'used_fiat_punto';
+function buildFamilyLoanerCarFromParentsVehicle(
+  state: SaveGame,
+  pvRaw: ParentsVehicleSpec,
+  lender: 'Mama' | 'Tata' | 'Rodzice'
+): OwnedCar {
+  const wealthId = state.startPreferences?.parentsWealth ?? 'sredni';
+  const pv = hydrateParentsVehicleSpec(pvRaw, wealthId);
+  const sharedVehicleId = pv.vehicleId || `parents_veh_${pv.id}`;
+  const bodyType = mapParentClassToBodyType(pv.carClass);
 
-  if (showroomModelId) {
-    const spec = SHOWROOM_MODELS.find((m) => m.id === showroomModelId) ?? SHOWROOM_MODELS[0];
-    const calc = calculateModelConfiguration(spec, {});
-    return ensureCarKeyProfile(
-      {
-        id: uid('famcar'),
-        config: calc.config,
-        year: Math.max(2022, curYear - 1),
-        mileageKm: 18500,
-        purchasePrice: calc.totalPrice,
-        currentValue: Math.round(calc.totalPrice * 0.86),
-        monthlyUpkeep: 0,
-        acquiredDate: state.currentDate,
-        source: 'showroom',
-        scenery: 'driveway',
-        plateNumber: generatePolishPlate(),
-        fuelPct: 85,
-        techPct: 98,
-        isStolenUnregistered: false,
-        acPolicyActive: true,
-        acPaidUntilDate: addMonthsISO(state.currentDate, 6),
-        acMonthlyPremium: 0,
-        acAutoRenew: false,
-        isFamilyLoaner: true,
-        familyLoanerDueDate: addDaysISO(state.currentDate, 2),
-        familyLoanerLender: lender,
-      },
-      { provenanceOverride: 'borrowed', randomRoll: true }
-    );
+  const showroomMatch =
+    pv.catalogSource === 'showroom' && pv.catalogModelId
+      ? SHOWROOM_MODELS.find((m) => m.id === pv.catalogModelId)
+      : undefined;
+  const usedMatch =
+    pv.catalogSource === 'used' && pv.catalogModelId
+      ? getUsedModelById(pv.catalogModelId)
+      : undefined;
+
+  let baseConfig: CarConfiguration;
+  if (showroomMatch) {
+    const calc = calculateModelConfiguration(showroomMatch, {});
+    baseConfig = {
+      ...calc.config,
+      brand: pv.brand,
+      modelId: showroomMatch.id,
+      modelName: pv.modelName,
+      bodyType,
+      engineLabel: pv.engineLabel || calc.config.engineLabel,
+      displacementCc: pv.displacementCc ?? calc.config.displacementCc,
+      hp: pv.hp ?? calc.config.hp,
+      baseStockHp: pv.hp ?? calc.config.baseStockHp ?? calc.config.hp,
+      drive: pv.drive || calc.config.drive,
+      fuelType: (pv.fuelType as OwnedCar['fuelType']) || calc.config.fuelType,
+      paintHex: pv.paintHex || calc.config.paintHex,
+      paintName: pv.paintName || calc.config.paintName,
+      photoUrl: pv.photoUrl || calc.config.photoUrl,
+    };
+  } else {
+    const fallbackUsedSpec = usedMatch;
+    baseConfig = {
+      brand: pv.brand,
+      modelId: pv.catalogModelId || pv.id,
+      modelName: pv.modelName,
+      bodyType,
+      trimLevel: pv.year >= 2022 ? 2 : pv.year >= 2016 ? 1 : 0,
+      trimName: pv.year >= 2022 ? 'Rodzinny Premium' : 'Standard',
+      engineId: 'parents_factory',
+      engineLabel: pv.engineLabel || '1.6 Benzyna',
+      displacementCc: pv.displacementCc ?? fallbackUsedSpec?.engines?.[0]?.displacementCc ?? 1598,
+      drive: pv.drive || fallbackUsedSpec?.drive || 'FWD',
+      hp: pv.hp ?? fallbackUsedSpec?.engines?.[0]?.hp ?? 120,
+      baseStockHp: pv.hp ?? fallbackUsedSpec?.engines?.[0]?.hp ?? 120,
+      fuelType: (pv.fuelType as OwnedCar['fuelType']) || 'Benzyna',
+      paintId: 'parents_paint',
+      paintName: pv.paintName || 'Srebrny',
+      paintHex: pv.paintHex || '#94a3b8',
+      paintMetalness: 0.55,
+      paintRoughness: 0.25,
+      isMattePaint: false,
+      wheelId: 'factory_std',
+      wheelName: pv.year >= 2020 ? '18" Felgi aluminiowe' : '16" Felgi fabryczne',
+      wheelSizeInch: pv.year >= 2020 ? 18 : 16,
+      wheelPatternId: 'twin5',
+      wheelPatternName: '5-ramienne',
+      wheelFinishId: 'silver',
+      wheelFinishName: 'Srebrne',
+      wheelHex: '#cbd5e1',
+      wheelStyle: 'sport',
+      blackPack: false,
+      caliperId: 'silver',
+      caliperHex: '#94a3b8',
+      interiorId: 'cloth_dark',
+      interiorName: pv.year >= 2021 ? 'Skóra / Alcantara' : 'Tapicerka materiałowa',
+      interiorHex: '#1e293b',
+      interiorAccentHex: '#64748b',
+      interiorMaterial: pv.year >= 2021 ? 'leather' : 'cloth',
+      extraIds: pv.year >= 2018 ? ['keyless'] : [],
+      extraNames: pv.year >= 2018 ? ['Centralny zamek z pilotem', 'Klimatyzacja'] : ['Wspomaganie kierownicy'],
+      photoUrl: pv.photoUrl || fallbackUsedSpec?.photoUrl,
+    };
   }
 
-  const usedSpec = getUsedModelById(usedModelId) ?? USED_CAR_MODELS[0];
-  const listing = generateSingleUsedCarListing(usedSpec, state.currentDate);
-  return ensureCarKeyProfile(
-    {
-      id: uid('famcar'),
-      config: listing.config,
-      year: listing.year,
-      mileageKm: listing.mileageKm,
-      purchasePrice: listing.currentPrice,
-      currentValue: listing.currentPrice,
-      monthlyUpkeep: 0,
-      acquiredDate: state.currentDate,
-      source: 'olx',
-      scenery: 'driveway',
-      plateNumber: generatePolishPlate(),
-      tier: listing.tier,
-      fuelType: listing.fuelType,
-      gearbox: listing.gearbox,
-      technicalCondition: 'Dobry',
-      visualCondition: 'Dobry',
-      fuelPct: 78,
-      techPct: 92,
-      isStolenUnregistered: false,
-      acPolicyActive: true,
-      acPaidUntilDate: addMonthsISO(state.currentDate, 6),
-      acMonthlyPremium: 0,
-      acAutoRenew: false,
-      isFamilyLoaner: true,
-      familyLoanerDueDate: addDaysISO(state.currentDate, 2),
-      familyLoanerLender: lender,
-    },
-    { provenanceOverride: 'borrowed', randomRoll: true }
-  );
+  const normalizedEquipment: string[] = [];
+  if (pv.year >= 2012) {
+    normalizedEquipment.push('Centralny zamek z pilotem', 'Klimatyzacja', 'ABS / ESP');
+  } else {
+    normalizedEquipment.push('Centralny zamek', 'Radio CD');
+  }
+  if (pv.year >= 2018) {
+    normalizedEquipment.push('System bezkluczykowy Keyless');
+  }
+
+  const normalizedFuelType = (pv.fuelType as OwnedCar['fuelType']) || 'Benzyna';
+  const normalizedGearbox = pv.gearbox || 'Manualna 6-biegowa';
+
+  const baseCar: OwnedCar = {
+    id: sharedVehicleId,
+    parentsVehicleId: sharedVehicleId,
+    config: baseConfig,
+    year: pv.year,
+    mileageKm: Math.round(pv.mileageKm ?? 95000),
+    purchasePrice: pv.estimatedValuePln,
+    currentValue: pv.estimatedValuePln,
+    monthlyUpkeep: 0,
+    acquiredDate: state.currentDate,
+    source: pv.catalogSource === 'showroom' || pv.year >= 2021 ? 'showroom' : 'olx',
+    scenery: 'driveway',
+    plateNumber: pv.plateNumber || generatePolishPlate(),
+    fuelType: normalizedFuelType,
+    displacementCc: pv.displacementCc ?? baseConfig.displacementCc,
+    gearbox: normalizedGearbox,
+    equipment: normalizedEquipment,
+    technicalCondition: (pv.techPct ?? 95) >= 88 ? 'Bardzo dobry' : 'Dobry',
+    visualCondition: (pv.techPct ?? 95) >= 88 ? 'Bardzo dobry' : 'Dobry',
+    fuelPct: typeof pv.fuelPct === 'number' ? pv.fuelPct : 84,
+    techPct: typeof pv.techPct === 'number' ? pv.techPct : 95,
+    isStolenUnregistered: false,
+    acPolicyActive: true,
+    acPaidUntilDate: addMonthsISO(state.currentDate, 6),
+    acMonthlyPremium: 0,
+    acAutoRenew: false,
+    isFamilyLoaner: true,
+    familyLoanerDueDate: addDaysISO(state.currentDate, 2),
+    familyLoanerLender: lender,
+    keyProfile: pv.keyProfile
+      ? {
+          ...pv.keyProfile,
+          keyId: `key_${sharedVehicleId}`,
+          provenance: 'borrowed',
+          hasLegalKey: true,
+        }
+      : undefined,
+  };
+
+  return ensureCarKeyProfile(baseCar, { provenanceOverride: 'borrowed', randomRoll: true });
 }
 
 export function borrowFamilyCar(
   state: SaveGame,
-  lender: 'Mama' | 'Tata' = 'Tata'
+  lender: 'Mama' | 'Tata' | 'Rodzice' = 'Tata'
 ): { ok: boolean; nextState: SaveGame; feedback: string; carLabel?: string; dueDate?: string } {
   const existingLoaner = (state.ownedCars || []).find((c) => c.isFamilyLoaner);
   if (existingLoaner) {
@@ -28051,19 +28196,20 @@ export function borrowFamilyCar(
   const fam = getFamilyRelationOption(state.startPreferences?.familyRelation);
   const wealth = getParentsWealthOption(state.startPreferences?.parentsWealth);
   const age = getExactAge(state.birthDate, state.currentDate).years;
+  const rawPv = state.parentsVehicle ?? state.startPreferences?.parentsVehicle;
 
+  if (!rawPv || !rawPv.hasCar || wealth.id === 'zaden') {
+    return {
+      ok: false,
+      nextState: state,
+      feedback: 'Rodzice nie posiadają obecnie samochodu, który można pożyczyć.',
+    };
+  }
   if (!fam.allowsParentSupport) {
     return {
       ok: false,
       nextState: state,
       feedback: 'Nie utrzymujecie kontaktu — nie ma mowy o pożyczeniu samochodu rodzinnego.',
-    };
-  }
-  if (wealth.id === 'zaden') {
-    return {
-      ok: false,
-      nextState: state,
-      feedback: 'Rodzice nie posiadają własnego samochodu, który mogliby Ci pożyczyć.',
     };
   }
   if (age < 18 || !state.hasDrivingLicense) {
@@ -28088,12 +28234,29 @@ export function borrowFamilyCar(
     };
   }
 
-  const car = buildFamilyLoanerCarForWealth(state, lender);
+  const hydratedPv = hydrateParentsVehicleSpec(rawPv, wealth.id);
+  const car = buildFamilyLoanerCarFromParentsVehicle(state, hydratedPv, lender);
+  const updatedParentsVehicle: ParentsVehicleSpec = {
+    ...hydratedPv,
+    vehicleId: car.id,
+    plateNumber: car.plateNumber,
+    fuelPct: car.fuelPct,
+    techPct: car.techPct,
+    mileageKm: car.mileageKm,
+    keyProfile: car.keyProfile,
+    isLoanedToPlayer: true,
+  };
   const carLabel = `${car.config.brand} ${car.config.modelName} (${car.year})`;
+  const filteredCars = (state.ownedCars || []).filter((c) => c.id !== car.id);
+
   let next: SaveGame = {
     ...state,
-    ownedCars: [car, ...(state.ownedCars || [])],
+    ownedCars: [car, ...filteredCars],
     selectedCarId: car.id,
+    parentsVehicle: updatedParentsVehicle,
+    startPreferences: state.startPreferences
+      ? { ...state.startPreferences, parentsVehicle: updatedParentsVehicle }
+      : state.startPreferences,
   };
   next = addEvent(next, {
     date: state.currentDate,
@@ -28105,7 +28268,7 @@ export function borrowFamilyCar(
   return {
     ok: true,
     nextState: next,
-    feedback: `${lender} przekazał kluczyki do: ${carLabel} (nr rej. ${car.plateNumber})! Auto stoi w Garażu i możesz nim jeździć przez 2 dni.`,
+    feedback: `${lender} przekazał kluczyki do: ${carLabel} (nr rej. ${car.plateNumber})! Auto jest w Garażu i możesz nim jeździć przez 2 dni.`,
     carLabel,
     dueDate: car.familyLoanerDueDate,
   };
@@ -28125,16 +28288,36 @@ export function returnFamilyCarEarly(
   const remaining = (state.ownedCars || []).filter((c) => c.id !== existing.id);
   const nextSelected =
     state.selectedCarId === existing.id ? remaining[0]?.id ?? null : state.selectedCarId;
+  const basePv = state.parentsVehicle ?? state.startPreferences?.parentsVehicle;
+  const syncedParentsVehicle: ParentsVehicleSpec | undefined =
+    basePv && basePv.hasCar
+      ? {
+          ...basePv,
+          vehicleId: existing.parentsVehicleId || basePv.vehicleId || existing.id,
+          plateNumber: existing.plateNumber || basePv.plateNumber,
+          mileageKm: typeof existing.mileageKm === 'number' ? existing.mileageKm : basePv.mileageKm,
+          fuelPct: typeof existing.fuelPct === 'number' ? existing.fuelPct : basePv.fuelPct,
+          techPct: typeof existing.techPct === 'number' ? existing.techPct : basePv.techPct,
+          keyProfile: existing.keyProfile ?? basePv.keyProfile,
+          isLoanedToPlayer: false,
+        }
+      : basePv;
+
   const next: SaveGame = {
     ...state,
     ownedCars: remaining,
     selectedCarId: nextSelected,
+    parentsVehicle: syncedParentsVehicle,
+    startPreferences:
+      syncedParentsVehicle && state.startPreferences
+        ? { ...state.startPreferences, parentsVehicle: syncedParentsVehicle }
+        : state.startPreferences,
     trust: clamp(state.trust + 2, 0, 100),
   };
   return {
     ok: true,
     nextState: next,
-    feedback: `Oddano rodzinne ${existing.config.brand} ${existing.config.modelName} bez żadnej rysy! Zaufanie +2 pkt.`,
+    feedback: `Oddano rodzinne ${existing.config.brand} ${existing.config.modelName} do garażu rodziców! Zaufanie +2 pkt.`,
   };
 }
 

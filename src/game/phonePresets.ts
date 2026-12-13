@@ -961,7 +961,15 @@ export function evaluatePresetPhoneMessage(
           replyText: res.ok
             ? `Super, dzięki że odstawiłeś auto w całości! Zawsze jak będziesz potrzebował na ważną sprawę, pisz śmiało. (+2 zaufania)`
             : 'Nie masz teraz naszego samochodu, ale miło że pamiętasz o zasadach!',
-          nextStatePatch: res.ok ? { ownedCars: res.nextState.ownedCars, selectedCarId: res.nextState.selectedCarId, trust: res.nextState.trust } : undefined,
+          nextStatePatch: res.ok
+            ? {
+                ownedCars: res.nextState.ownedCars,
+                selectedCarId: res.nextState.selectedCarId,
+                trust: res.nextState.trust,
+                parentsVehicle: res.nextState.parentsVehicle,
+                startPreferences: res.nextState.startPreferences,
+              }
+            : undefined,
           feedbackToast: res.feedback,
         };
       }

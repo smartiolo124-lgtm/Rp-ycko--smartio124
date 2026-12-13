@@ -1,8 +1,11 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { Lock, Unlock, KeyRound, ShieldAlert, Sparkles } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Lock, RotateCcw, Sparkles, Unlock } from 'lucide-react';
 import type { OwnedCar } from '../game/cars';
 import type { CarKeyHudSettings, CarKeyProfile } from '../game/carKeys';
-import { getCarKeyProvenanceBadgeText } from '../game/carKeys';
+import {
+  getCarKeyDisplayGraphicUrl,
+  getCarKeyProvenanceBadgeText,
+} from '../game/carKeys';
 import { playCarHornAudio, playKeyFobChirpAudio } from './DrivingCockpitAndTouchHUD';
 
 export interface CarKeyFobHudProps {
@@ -11,7 +14,13 @@ export interface CarKeyFobHudProps {
   onUpdateSettings: (newSettings: CarKeyHudSettings) => void;
   onUpdateCarKey: (updatedKey: CarKeyProfile) => void;
   onOpenTrunkModal: () => void;
-  onDenyLockBoarding: (reason: string) => void;
+  onDenyLockBoarding?: (reason: string) => void;
+  onKeyActionVisual?: (
+    action: 'lock' | 'unlock' | 'trunk' | 'hazard_on' | 'hazard_off',
+    carId: string,
+    isManual: boolean
+  ) => void;
+  externalTransition?: 'idle' | 'locking' | 'unlocking';
   isDriving: boolean;
   nearCar: boolean;
 }
@@ -22,16 +31,20 @@ export const CarKeyFobHud: React.FC<CarKeyFobHudProps> = ({
   onUpdateSettings,
   onUpdateCarKey,
   onOpenTrunkModal,
-  onDenyLockBoarding,
+  onKeyActionVisual,
+  externalTransition = 'idle',
   isDriving,
   nearCar,
 }) => {
   const profile = car.keyProfile;
   const [expanded, setExpanded] = useState<boolean>(false);
-  const [transitionState, setTransitionState] = useState<'idle' | 'locking' | 'unlocking'>('idle');
+  const [localTransition, setLocalTransition] = useState<'idle' | 'locking' | 'unlocking'>('idle');
   const [toastText, setToastText] = useState<string | null>(null);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
 
-  // Dragging state
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const dragStartRef = useRef<{ x: number; y: number; startPosX: number; startPosY: number }>({
     x: 0,
@@ -40,311 +53,420 @@ export const CarKeyFobHud: React.FC<CarKeyFobHudProps> = ({
     startPosY: 0,
   });
   const hasMovedRef = useRef<boolean>(false);
+  const transitionTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewportSize({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (transitionTimerRef.current) window.clearTimeout(transitionTimerRef.current);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   if (!profile) return null;
 
+  const activeTransition = localTransition !== 'idle' ? localTransition : externalTransition;
+
   const showToast = (txt: string) => {
     setToastText(txt);
-    window.setTimeout(() => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
       setToastText((cur) => (cur === txt ? null : cur));
     }, 2400);
   };
 
-  const handlePointerDown = (e: React.PointerEvent) => {
-    // Only drag from key graphic or header, not buttons
+  const clampPosition = (rawX: number, rawY: number) => {
+    const maxW = Math.max(200, viewportSize.w - 86);
+    const maxH = Math.max(140, viewportSize.h - 90);
+    return {
+      x: Math.max(8, Math.min(maxW, Math.round(rawX))),
+      y: Math.max(54, Math.min(maxH, Math.round(rawY))),
+    };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button')) return;
     setIsDragging(true);
     hasMovedRef.current = false;
-    const clientX = e.clientX;
-    const clientY = e.clientY;
-    const currentPosX = settings.posX ?? (window.innerWidth - 180);
-    const currentPosY = settings.posY ?? 110;
-    dragStartRef.current = { x: clientX, y: clientY, startPosX: currentPosX, startPosY: currentPosY };
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    const defaultX = Math.max(12, viewportSize.w - 110);
+    const defaultY = 124;
+    const currentPosX = settings.posX ?? defaultX;
+    const currentPosY = settings.posY ?? defaultY;
+    dragStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      startPosX: currentPosX,
+      startPosY: currentPosY,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture unavailable
+    }
   };
 
-  const handlePointerMove = (e: React.PointerEvent) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isDragging) return;
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
     if (Math.hypot(dx, dy) > 6) {
       hasMovedRef.current = true;
     }
-    const nextX = Math.max(10, Math.min(window.innerWidth - 100, dragStartRef.current.startPosX + dx));
-    const nextY = Math.max(70, Math.min(window.innerHeight - 100, dragStartRef.current.startPosY + dy));
+    const clamped = clampPosition(dragStartRef.current.startPosX + dx, dragStartRef.current.startPosY + dy);
     onUpdateSettings({
       ...settings,
-      posX: nextX,
-      posY: nextY,
+      posX: clamped.x,
+      posY: clamped.y,
     });
   };
 
-  const handlePointerUp = (e: React.PointerEvent) => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isDragging) return;
     setIsDragging(false);
     try {
-      (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+      e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
       // Ignore
     }
   };
 
+  const canOperateLocksNow = profile.hasRemoteFob || nearCar || isDriving;
+
   const executeLockToggle = (lock: boolean) => {
-    if (lock === profile.isLocked) return;
-    if (settings.lockSoundEnabled) {
+    if (!canOperateLocksNow) {
+      showToast('⚠️ Brak pilota zdalnego — podejdź do pojazdu, aby użyć zamka');
+      return;
+    }
+    if (lock === profile.isLocked && activeTransition === 'idle') return;
+
+    if (profile.hasRemoteFob && settings.lockSoundEnabled) {
       playKeyFobChirpAudio(lock);
     }
-    setTransitionState(lock ? 'locking' : 'unlocking');
-    window.setTimeout(() => {
-      setTransitionState('idle');
+
+    onKeyActionVisual?.(lock ? 'lock' : 'unlock', car.id, true);
+
+    if (transitionTimerRef.current) window.clearTimeout(transitionTimerRef.current);
+    setLocalTransition(lock ? 'locking' : 'unlocking');
+    transitionTimerRef.current = window.setTimeout(() => {
+      setLocalTransition('idle');
       const updated: CarKeyProfile = {
         ...profile,
         isLocked: lock,
         hazardLightsOn: false,
       };
       onUpdateCarKey(updated);
-      showToast(lock ? '🔒 Zamknięto pojazd (mignięcie 2x)' : '🔓 Odtajniono i otwarto pojazd');
-    }, 360);
+      showToast(
+        lock
+          ? profile.hasRemoteFob
+            ? '🔒 Zamknięto pojazd (2x kierunkowskazy)'
+            : '🔒 Zamknięto drzwi kluczykiem'
+          : profile.hasRemoteFob
+            ? '🔓 Odblokowano i otwarto pojazd'
+            : '🔓 Otwarto drzwi kluczykiem'
+      );
+    }, 340);
   };
 
   const executeTrunkToggle = () => {
-    if (!profile.hasTrunkRelease) {
-      showToast('⚠️ Ten model nie posiada zdalnego otwierania klapy bagażnika');
+    if (!profile.hasTrunkRelease) return;
+    if (!profile.hasRemoteFob && !nearCar && !isDriving) {
+      showToast('⚠️ Podejdź do auta, aby otworzyć bagażnik');
       return;
     }
     if (settings.lockSoundEnabled) {
       playKeyFobChirpAudio(false);
     }
     const nextOpen = !profile.trunkOpen;
+    onKeyActionVisual?.('trunk', car.id, true);
     const updated: CarKeyProfile = {
       ...profile,
       trunkOpen: nextOpen,
     };
     onUpdateCarKey(updated);
-    showToast(nextOpen ? '🧳 Otwarto bagażnik zdalnie' : '🧳 Zamknięto bagażnik');
-    if (nextOpen && nearCar) {
+    showToast(nextOpen ? '🧳 Bagażnik otwarty' : '🧳 Bagażnik zamknięty');
+    if (nextOpen && nearCar && !isDriving) {
       onOpenTrunkModal();
     }
   };
 
   const executeHazardToggle = () => {
     if (!profile.hasHazardLocate) return;
-    playCarHornAudio();
     const nextHazard = !profile.hazardLightsOn;
+    if (nextHazard && settings.lockSoundEnabled) {
+      playCarHornAudio();
+    }
+    onKeyActionVisual?.(nextHazard ? 'hazard_on' : 'hazard_off', car.id, true);
     const updated: CarKeyProfile = {
       ...profile,
       hazardLightsOn: nextHazard,
     };
     onUpdateCarKey(updated);
-    showToast(nextHazard ? '🚨 Włączono światła awaryjne (lokalizacja)' : '🛑 Wyłączono światła awaryjne');
+    showToast(
+      nextHazard
+        ? '🚨 Włączono światła awaryjne w scenerii'
+        : '🛑 Wyłączono światła awaryjne'
+    );
   };
 
-  const scale = settings.sizePct / 100;
+  const scale = Math.max(0.5, Math.min(2, settings.sizePct / 100));
   const badgeText = getCarKeyProvenanceBadgeText(profile);
   const isStolenOrIllegal = !profile.hasLegalKey;
+  const isCustomPositioned = settings.posX !== null && settings.posY !== null;
+  const clampedCustom = isCustomPositioned
+    ? clampPosition(settings.posX!, settings.posY!)
+    : null;
 
-  const stylePosition: React.CSSProperties =
-    settings.posX !== null && settings.posY !== null
-      ? { left: `${settings.posX}px`, top: `${settings.posY}px`, position: 'fixed' }
-      : { right: '12px', top: '110px', position: 'fixed' };
+  const stylePosition: React.CSSProperties = clampedCustom
+    ? { left: `${clampedCustom.x}px`, top: `${clampedCustom.y}px`, position: 'fixed' }
+    : { right: '12px', top: '124px', position: 'fixed' };
+
+  const keyGraphicUrl = getCarKeyDisplayGraphicUrl(profile);
+
+  const statusText =
+    activeTransition === 'locking'
+      ? 'BLOKOWANIE...'
+      : activeTransition === 'unlocking'
+        ? 'ODBLOKOWYWANIE...'
+        : profile.isLocked
+          ? 'ZAMKNIĘTE'
+          : 'OTWARTE';
+
+  const statusTextColorClass =
+    activeTransition === 'locking' || activeTransition === 'unlocking'
+      ? 'text-amber-300 animate-pulse'
+      : profile.isLocked
+        ? 'text-rose-400'
+        : 'text-emerald-400';
+
+  const transformOrigin = isCustomPositioned ? 'top left' : 'top right';
 
   return (
     <div
       style={stylePosition}
-      className="pointer-events-auto z-40 select-none flex flex-col items-end"
+      className={`pointer-events-auto z-40 select-none touch-none flex flex-col ${
+        isCustomPositioned ? 'items-start' : 'items-end'
+      }`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
     >
-      {/* Toast popup */}
+      {/* Feedback toast */}
       {toastText && (
-        <div className="mb-1.5 rounded-xl border border-sky-400/80 bg-slate-950/95 px-3 py-1 text-[11px] font-bold text-sky-200 shadow-2xl backdrop-blur-md animate-fade-in pointer-events-none whitespace-nowrap">
+        <div className="mb-1.5 rounded-xl border border-sky-400/80 bg-slate-950/95 px-2.5 py-1 text-[10px] font-bold text-sky-100 shadow-xl backdrop-blur-md pointer-events-none whitespace-nowrap">
           {toastText}
         </div>
       )}
 
       {!expanded ? (
+        /* Collapsed view: PURE transparent key PNG + clean status text directly underneath (NO box/frame/background!) */
         <div
           onClick={() => {
             if (!hasMovedRef.current) setExpanded(true);
           }}
-          className="group relative cursor-pointer flex flex-col items-center p-1.5 rounded-2xl bg-slate-950/85 hover:bg-slate-900/95 border border-slate-700/80 shadow-2xl backdrop-blur-md transition-all active:scale-95"
-          style={{ transform: `scale(${scale})`, transformOrigin: 'top right' }}
-          title="Kliknij, aby otworzyć pilot kluczyka"
+          className={`group flex flex-col items-center cursor-grab active:cursor-grabbing transition-transform duration-150 ${
+            isDragging ? 'scale-105 opacity-90' : 'hover:scale-105 active:scale-95'
+          }`}
+          style={{ transform: `scale(${scale})`, transformOrigin }}
+          title={`${car.config.brand} ${car.config.modelName} — Kliknij, aby otworzyć panel kluczyka lub przeciągnij`}
         >
-          {profile.spriteUrl ? (
-            <img
-              src={profile.spriteUrl}
-              alt={profile.brandLabel}
-              className="w-14 h-14 object-contain filter drop-shadow-[0_4px_8px_rgba(0,0,0,0.6)]"
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <div className="w-12 h-12 rounded-xl bg-slate-800 border border-slate-600 flex items-center justify-center text-amber-400 font-bold">
-              🔑
-            </div>
-          )}
-          {/* Status Dot */}
-          <div className="absolute -top-1 -right-1 flex items-center justify-center w-5 h-5 rounded-full bg-slate-900 border border-slate-600 shadow">
-            <span className="text-[10px]">{profile.isLocked ? '🔒' : '🔓'}</span>
-          </div>
-
-          <div
-            className={`mt-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider font-mono shadow ${
-              transitionState === 'locking' || transitionState === 'unlocking'
-                ? 'bg-amber-500 text-slate-950 animate-pulse'
-                : profile.isLocked
-                  ? 'bg-rose-600 text-white'
-                  : 'bg-emerald-600 text-white'
-            }`}
+          <img
+            src={keyGraphicUrl}
+            alt={`Kluczyk ${profile.brandLabel}`}
+            draggable={false}
+            className="w-14 h-14 sm:w-16 sm:h-16 object-contain pointer-events-none select-none"
+            style={{
+              background: 'transparent',
+              filter: 'drop-shadow(0 5px 10px rgba(0, 0, 0, 0.72))',
+            }}
+            referrerPolicy="no-referrer"
+          />
+          <span
+            className={`mt-0.5 text-[10px] font-black uppercase tracking-wider font-mono whitespace-nowrap pointer-events-none ${statusTextColorClass}`}
+            style={{
+              textShadow: '0 1px 4px rgba(0,0,0,0.96), 0 0 2px rgba(0,0,0,0.96)',
+            }}
           >
-            {transitionState === 'locking'
-              ? 'BLOKOWANIE...'
-              : transitionState === 'unlocking'
-                ? 'ODBLOKOWYWANIE...'
-                : profile.isLocked
-                  ? 'ZAMKNIĘTE'
-                  : 'OTWARTE'}
-          </div>
+            {statusText}
+          </span>
+          {profile.hasKeyless && (
+            <span
+              className="text-[8px] font-extrabold uppercase tracking-widest text-sky-300/95 pointer-events-none"
+              style={{
+                textShadow: '0 1px 3px rgba(0,0,0,0.95)',
+              }}
+            >
+              KEYLESS
+            </span>
+          )}
         </div>
       ) : (
+        /* Expanded Control Panel */
         <div
-          className="w-[210px] sm:w-[230px] rounded-[26px] border-2 border-slate-600/90 bg-gradient-to-b from-slate-900 via-slate-950 to-slate-950 p-3 shadow-2xl backdrop-blur-xl text-slate-100"
-          style={{ transform: `scale(${scale})`, transformOrigin: 'top right' }}
+          className="w-[214px] sm:w-[234px] rounded-2xl border border-slate-600/85 bg-slate-950/92 p-3 shadow-2xl backdrop-blur-xl text-slate-100"
+          style={{ transform: `scale(${scale})`, transformOrigin }}
         >
           {/* Header */}
-          <div className="flex items-center justify-between gap-1 pb-2 mb-2 border-b border-slate-800">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <KeyRound className="w-4 h-4 text-amber-400 shrink-0" />
-              <div className="min-w-0">
-                <div className="font-display text-xs font-black tracking-wide text-white truncate">
-                  {car.config.brand} {car.config.modelName}
-                </div>
-                <div className="font-mono text-[9px] text-slate-400 truncate">
-                  {profile.label}
-                </div>
+          <div className="flex items-center justify-between gap-1.5 pb-2 mb-2 border-b border-slate-800/90 cursor-grab active:cursor-grabbing">
+            <div className="min-w-0">
+              <div className="text-xs font-black tracking-wide text-white truncate">
+                {car.config.brand} {car.config.modelName}
+              </div>
+              <div className="font-mono text-[9px] text-slate-400 truncate">
+                {profile.label}
               </div>
             </div>
             <button
               type="button"
               onClick={() => setExpanded(false)}
-              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer shrink-0"
+              aria-label="Zwiń panel kluczyka"
             >
               ✕
             </button>
           </div>
 
-          {/* Key Graphic Preview */}
-          <div className="flex items-center justify-center py-2 relative bg-slate-900/60 rounded-2xl border border-slate-800 mb-2">
-            {profile.spriteUrl ? (
-              <img
-                src={profile.spriteUrl}
-                alt={profile.brandLabel}
-                className="max-h-20 object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.8)] transition-transform hover:scale-105"
-                referrerPolicy="no-referrer"
-              />
-            ) : (
-              <div className="w-16 h-16 rounded-xl bg-slate-800 border border-slate-600 flex items-center justify-center text-2xl">
-                🔑
-              </div>
-            )}
+          {/* Transparent Key Preview (no inner card/box behind the PNG!) */}
+          <div className="flex flex-col items-center justify-center py-1.5 mb-1.5 relative">
+            <img
+              src={keyGraphicUrl}
+              alt={`Kluczyk ${profile.brandLabel}`}
+              draggable={false}
+              className="max-h-20 w-auto object-contain select-none"
+              style={{
+                background: 'transparent',
+                filter: 'drop-shadow(0 8px 14px rgba(0, 0, 0, 0.85))',
+              }}
+              referrerPolicy="no-referrer"
+            />
             {profile.hasKeyless && (
-              <span className="absolute top-1.5 right-2 px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-[9px] font-black text-emerald-300 font-mono flex items-center gap-1">
-                <Sparkles className="w-3 h-3" /> KEYLESS
+              <span className="mt-1 inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-emerald-300 font-mono">
+                <Sparkles className="w-3 h-3" />
+                Keyless Go{' '}
+                {settings.keylessAutoUnlock || settings.keylessAutoLock ? 'aktywny' : 'wył.'}
               </span>
             )}
           </div>
 
-          {/* Stolen / Legal Badge */}
+          {/* Lock Status directly under the key */}
+          <div className="mb-2 text-center">
+            <div className={`text-xs font-black font-mono tracking-wider ${statusTextColorClass}`}>
+              {statusText}
+            </div>
+          </div>
+
+          {/* Provenance Badge */}
           {badgeText && (
             <div
-              className={`mb-2 px-2 py-1 rounded-xl text-[10px] font-black font-mono text-center border ${
+              className={`mb-2 px-2 py-1 rounded-lg text-[9px] font-black font-mono text-center border ${
                 isStolenOrIllegal
-                  ? 'bg-rose-950/90 border-rose-500/70 text-rose-200 animate-pulse'
-                  : 'bg-amber-950/80 border-amber-500/60 text-amber-200'
+                  ? 'bg-rose-950/85 border-rose-500/70 text-rose-200'
+                  : 'bg-amber-950/75 border-amber-500/60 text-amber-200'
               }`}
             >
               {badgeText}
             </div>
           )}
 
-          {/* Status Label */}
-          <div
-            className={`mb-2 py-1 rounded-xl text-center text-xs font-black font-mono tracking-wider shadow ${
-              transitionState === 'locking' || transitionState === 'unlocking'
-                ? 'bg-amber-500 text-slate-950 animate-pulse'
-                : profile.isLocked
-                  ? 'bg-rose-600/90 text-white'
-                  : 'bg-emerald-600/90 text-white'
-            }`}
-          >
-            {transitionState === 'locking'
-              ? 'BLOKOWANIE... (2x MIG)'
-              : transitionState === 'unlocking'
-                ? 'ODBLOKOWYWANIE... (1x MIG)'
-                : profile.isLocked
-                  ? 'ZAMKNIĘTE (BLOKADA DRZWI)'
-                  : 'OTWARTE (WSIADANIE DOZWOLONE)'}
-          </div>
-
-          {/* Action Buttons */}
+          {/* Action Buttons (only render features supported by this vehicle) */}
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
-              disabled={!profile.hasCentralLock || (!profile.hasLegalKey && profile.provenance === 'stolen_hotwired')}
+              disabled={!canOperateLocksNow}
               onClick={() => executeLockToggle(false)}
-              className={`min-h-[38px] rounded-xl border px-2 py-1.5 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                !profile.isLocked
-                  ? 'border-sky-400 bg-sky-950 text-sky-200 shadow-lg'
-                  : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+              className={`min-h-[38px] rounded-xl border px-2 py-1.5 text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                !canOperateLocksNow
+                  ? 'border-slate-800 bg-slate-900/50 text-slate-500 cursor-not-allowed'
+                  : !profile.isLocked
+                    ? 'border-emerald-400/80 bg-emerald-950/85 text-emerald-200 shadow-lg cursor-pointer'
+                    : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-100 cursor-pointer'
               }`}
             >
-              <Unlock className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <Unlock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span>Otwórz</span>
             </button>
 
             <button
               type="button"
-              disabled={!profile.hasCentralLock}
+              disabled={!canOperateLocksNow}
               onClick={() => executeLockToggle(true)}
-              className={`min-h-[38px] rounded-xl border px-2 py-1.5 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                profile.isLocked
-                  ? 'border-emerald-400 bg-emerald-950 text-emerald-200 shadow-lg'
-                  : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+              className={`min-h-[38px] rounded-xl border px-2 py-1.5 text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                !canOperateLocksNow
+                  ? 'border-slate-800 bg-slate-900/50 text-slate-500 cursor-not-allowed'
+                  : profile.isLocked
+                    ? 'border-rose-400/80 bg-rose-950/85 text-rose-200 shadow-lg cursor-pointer'
+                    : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-100 cursor-pointer'
               }`}
             >
-              <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <Lock className="w-3.5 h-3.5 text-rose-400 shrink-0" />
               <span>Zamknij</span>
             </button>
 
-            <button
-              type="button"
-              disabled={!profile.hasTrunkRelease}
-              onClick={executeTrunkToggle}
-              className={`min-h-[36px] rounded-xl border px-2 py-1.5 text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                profile.hasTrunkRelease
-                  ? 'border-amber-500/70 bg-amber-950/80 hover:bg-amber-900 text-amber-200 cursor-pointer'
-                  : 'border-slate-800 bg-slate-900/50 text-slate-600 cursor-not-allowed'
-              }`}
-            >
-              <span>🧳</span>
-              <span>{profile.trunkOpen ? 'Zamknij bag.' : 'Bagażnik'}</span>
-            </button>
+            {profile.hasTrunkRelease && (
+              <button
+                type="button"
+                onClick={executeTrunkToggle}
+                className={`min-h-[36px] rounded-xl border px-2 py-1.5 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  profile.trunkOpen
+                    ? 'border-amber-400 bg-amber-950/90 text-amber-200'
+                    : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                }`}
+              >
+                <span>🧳</span>
+                <span>{profile.trunkOpen ? 'Zamknij bag.' : 'Bagażnik'}</span>
+              </button>
+            )}
 
+            {profile.hasHazardLocate && (
+              <button
+                type="button"
+                onClick={executeHazardToggle}
+                className={`min-h-[36px] rounded-xl border px-2 py-1.5 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  !profile.hasTrunkRelease ? 'col-span-2' : ''
+                } ${
+                  profile.hazardLightsOn
+                    ? 'border-amber-400 bg-amber-950/90 text-amber-200 animate-pulse'
+                    : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                }`}
+              >
+                <span>🚨</span>
+                <span>{profile.hazardLightsOn ? 'Wył. awaryjne' : 'Awaryjne'}</span>
+              </button>
+            )}
+          </div>
+
+          {!profile.hasRemoteFob && (
+            <p className="mt-2 text-[9px] text-slate-400 text-center leading-snug">
+              {profile.keyType === 'mechanical_key'
+                ? 'Brak pilota zdalnego — otwieraj i zamykaj zamek stojąc przy pojeździe.'
+                : 'Brak sparowanego pilota — blokowanie działa tylko przy pojeździe.'}
+            </p>
+          )}
+
+          {isCustomPositioned && (
             <button
               type="button"
-              disabled={!profile.hasHazardLocate}
-              onClick={executeHazardToggle}
-              className={`min-h-[36px] rounded-xl border px-2 py-1.5 text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                profile.hazardLightsOn
-                  ? 'border-rose-500 bg-rose-950 text-rose-200 animate-pulse cursor-pointer'
-                  : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 cursor-pointer'
-              }`}
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  posX: null,
+                  posY: null,
+                })
+              }
+              className="mt-2 w-full rounded-lg border border-slate-800 bg-slate-900/80 hover:bg-slate-800 py-1 text-[10px] font-semibold text-slate-300 inline-flex items-center justify-center gap-1 cursor-pointer"
             >
-              <span>🚨</span>
-              <span>{profile.hazardLightsOn ? 'Wył. awaryjne' : 'Awaryjne'}</span>
+              <RotateCcw className="w-3 h-3" />
+              <span>Przywróć domyślną pozycję</span>
             </button>
-          </div>
+          )}
         </div>
       )}
     </div>
