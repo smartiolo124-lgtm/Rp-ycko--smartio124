@@ -1878,9 +1878,20 @@ export interface SaveGame {
   // Online shopping orders awaiting home pickup or already delivered
   onlineOrders?: OnlineOrderRecord[];
 
+  // E-MOBILITY (emobility.pl) + MOTO CENTER (motocenter.pl & salon stacjonarny)
+  motoCart?: MotoCartItem[];
+  motoOrders?: MotoOrderRecord[];
+  motoServiceOrders?: MotoServiceOrder[];
+  motoUsedListings?: MotoUsedListing[];
+  motoCenterStock?: Record<string, number>;
+  ownedMotoAccessories?: string[];
+
   // Interactive phone browser forum comments & liked post IDs
   forumComments?: BrowserForumComment[];
   forumLikedIds?: string[];
+
+  // Car Key System (Key Fob, Keyless, Position & Effects Settings)
+  carKeySettings?: import('./carKeys').CarKeyHudSettings;
 
   // Events & Last Skip Summary
   events: LifeEventItem[];
@@ -2200,6 +2211,235 @@ export interface AddictionState {
   recentSubstanceUsesWindow: number;
   lastActivityDate: string | null;
   lastSource: AddictionSourceKey | null;
+}
+
+export type MotoStoreSource = 'emobility' | 'motocenter';
+
+export type MotoVehicleCategory =
+  | 'escooter'
+  | 'electric_cross'
+  | 'motorcycle_budget'
+  | 'motorcycle_brand'
+  | 'quad'
+  | 'cross_budget'
+  | 'motocross'
+  | 'enduro';
+
+export type MotoLicenseCategory = 'Bez prawa jazdy (14+ / DDR)' | 'AM' | 'A1' | 'A2' | 'A' | 'B';
+
+export type MotoDeliveryMethod = 'standard' | 'express' | 'pickup';
+
+export type MotoOrderStatus =
+  | 'Oczekuje na płatność'
+  | 'Opłacone'
+  | 'Przygotowywane'
+  | 'Wysłane'
+  | 'Dostarczone'
+  | 'Anulowane';
+
+export type MotoPaymentMethod = 'bank' | 'cash' | 'installments';
+
+export type MotoStrokeType = '2T' | '4T';
+
+export interface MotoEngineSwapEntry {
+  id: string;
+  date: string;
+  fromLabel: string;
+  toLabel: string;
+  fromCc: number;
+  toCc: number;
+  fromHp: number;
+  toHp: number;
+  costPaid: number;
+  note: string;
+}
+
+export interface MotoEvTechSpecs {
+  nominalPowerW: number;
+  peakPowerW: number;
+  batteryVoltageV: number;
+  batteryCapacityWh: number;
+  rangeKm: number;
+  topSpeedKmh: number;
+  chargingTimeHours: string;
+  weightKg: number;
+  driveType: string;
+  homologationCategory: string;
+  hasHomologation: boolean;
+  canRegisterInPoland: boolean;
+  requiredLicense: MotoLicenseCategory;
+}
+
+export interface OwnedMotoMetadata {
+  modelId: string;
+  storeSource: MotoStoreSource;
+  motoCategory: MotoVehicleCategory;
+  isElectric: boolean;
+  displacementCc?: number;
+  strokeType?: MotoStrokeType;
+  hp: number;
+  kw: number;
+  torqueNm: number;
+  topSpeedKmh: number;
+  fuelConsumptionLabel: string;
+  weightKg: number;
+  hasHomologation: boolean;
+  homologationCategory: string;
+  canRegisterInPoland: boolean;
+  requiredLicense: MotoLicenseCategory;
+  documentsIssued: string[];
+  evSpecs?: MotoEvTechSpecs;
+  colorName: string;
+  colorHex: string;
+  equipmentPackIds: string[];
+  equipmentPackNames: string[];
+  batteryHealthPct?: number;
+  motohours?: number;
+  specsApproximate?: boolean;
+  engineSwapHistory?: MotoEngineSwapEntry[];
+  lastServiceDate?: string;
+  tireConditionPct?: number;
+  brakeConditionPct?: number;
+  oilConditionPct?: number;
+  chargerFault?: boolean;
+}
+
+export interface MotoConfiguredBuild {
+  modelId: string;
+  storeSource: MotoStoreSource;
+  displacementCc?: number;
+  strokeType?: MotoStrokeType;
+  engineVariantId?: string;
+  engineVariantLabel: string;
+  colorId: string;
+  colorName: string;
+  colorHex: string;
+  year: number;
+  equipmentPackIds: string[];
+  equipmentPackNames: string[];
+  hp: number;
+  kw: number;
+  torqueNm: number;
+  topSpeedKmh: number;
+  weightKg: number;
+  fuelConsumptionLabel: string;
+  hasHomologation: boolean;
+  homologationCategory: string;
+  canRegisterInPoland: boolean;
+  requiredLicense: MotoLicenseCategory;
+  totalPrice: number;
+  specsApproximate: boolean;
+}
+
+export interface MotoCartItem {
+  id: string;
+  storeSource: MotoStoreSource;
+  kind: 'vehicle' | 'accessory';
+  modelId?: string;
+  accessoryId?: string;
+  title: string;
+  subtitle: string;
+  quantity: number;
+  unitPrice: number;
+  configSnapshot?: MotoConfiguredBuild;
+}
+
+export interface MotoOrderRecord {
+  id: string;
+  orderNumber: string;
+  storeSource: MotoStoreSource;
+  storeName: string;
+  items: MotoCartItem[];
+  subtotalPln: number;
+  deliveryMethod: MotoDeliveryMethod;
+  deliveryLabel: string;
+  deliveryFeePln: number;
+  totalPln: number;
+  paymentMethod: MotoPaymentMethod;
+  installmentMonths?: 3 | 6 | 12 | 24;
+  monthlyInstallmentPln?: number;
+  status: MotoOrderStatus;
+  orderedDate: string;
+  orderedTotalMinutes: number;
+  estimatedDeliveryTotalMinutes: number;
+  deliveredDate?: string;
+  vehiclesGranted?: boolean;
+}
+
+export interface MotoUsedListing {
+  id: string;
+  modelId: string;
+  storeSource: MotoStoreSource;
+  motoCategory: MotoVehicleCategory;
+  title: string;
+  brand: string;
+  year: number;
+  isElectric: boolean;
+  displacementCc?: number;
+  strokeType?: MotoStrokeType;
+  hp: number;
+  kw: number;
+  mileageKm: number;
+  motohours?: number;
+  batteryHealthPct?: number;
+  conditionLabel: 'Idealny' | 'Bardzo dobry' | 'Dobry' | 'Do regulacji / serwisu';
+  technicalScorePct: number;
+  visualScorePct: number;
+  ownersCount: number;
+  accidentHistory: 'Bezwypadkowy' | 'Po małym szlifie / przewrotce' | 'Naprawiany powypadkowy';
+  documentsStatus: string;
+  hasHomologation: boolean;
+  homologationCategory: string;
+  canRegisterInPoland: boolean;
+  requiredLicense: MotoLicenseCategory;
+  colorName: string;
+  colorHex: string;
+  originalPrice: number;
+  currentPrice: number;
+  minAcceptablePrice: number;
+  negotiatedRounds: number;
+  sellerName: string;
+  city: string;
+  postedDate: string;
+  description: string;
+}
+
+export type MotoServiceTypeId =
+  | 'oil_filter'
+  | 'tires'
+  | 'engine_overhaul'
+  | 'brakes'
+  | 'suspension'
+  | 'diagnostics'
+  | 'battery_replace'
+  | 'charger_repair'
+  | 'tech_inspection'
+  | 'engine_swap';
+
+export interface MotoServiceOrder {
+  id: string;
+  carId: string;
+  vehicleLabel: string;
+  serviceType: MotoServiceTypeId;
+  serviceLabel: string;
+  costPaid: number;
+  durationMinutes: number;
+  remainingMinutes: number;
+  startedDate: string;
+  completedDate?: string;
+  status: 'in_progress' | 'completed';
+  swapTargetEngineLabel?: string;
+  swapTargetCc?: number;
+  swapTargetStroke?: MotoStrokeType;
+  swapTargetHp?: number;
+  swapTargetKw?: number;
+  swapTargetTopSpeedKmh?: number;
+  swapTargetHomologation?: {
+    hasHomologation: boolean;
+    category: string;
+    canRegister: boolean;
+    license: MotoLicenseCategory;
+  };
 }
 
 export interface SaveSlotsStore {

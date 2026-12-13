@@ -285,7 +285,221 @@ export const PhoneSettingsApp: React.FC<PhoneSettingsAppProps> = ({
           </div>
         </section>
 
-        {/* SECTION 1B: BATTERY, HEALTH, SCREEN DIAGNOSTICS & CHARGING */}
+        {/* SECTION 1B: CAR KEY SYSTEM SETTINGS */}
+        {(() => {
+          const keySettings = save.carKeySettings || {
+            sizePct: 100,
+            posX: null,
+            posY: null,
+            keylessAutoUnlock: true,
+            keylessAutoLock: true,
+            keylessRangePx: 145,
+            blinkerAnimationEnabled: true,
+            lockSoundEnabled: true,
+          };
+          const activeCar = (save.ownedCars || []).find((c) => c.id === save.selectedCarId) ?? save.ownedCars?.[0];
+          const profile = activeCar?.keyProfile;
+
+          const updateKeySettings = (nextSet: typeof keySettings) => {
+            onUpdateSave({
+              ...save,
+              carKeySettings: nextSet,
+            });
+          };
+
+          return (
+            <section className="rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-[#111827] p-3.5 shadow-xs space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold text-[#0F172A] dark:text-white flex items-center gap-1.5">
+                    <span>🔑</span>
+                    <span>Kluczyk samochodowy i Keyless</span>
+                  </h3>
+                  <p className="text-[10px] text-[#475569] dark:text-slate-400 mt-0.5">
+                    Konfiguracja widżetu kluczyka, automatyki Keyless oraz efektów dźwiękowych i wizualnych.
+                  </p>
+                </div>
+              </div>
+
+              {profile && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 p-2.5 flex items-center gap-3">
+                  {profile.spriteUrl ? (
+                    <img
+                      src={profile.spriteUrl}
+                      alt={profile.brandLabel}
+                      className="w-12 h-12 object-contain shrink-0 filter drop-shadow"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-xl bg-slate-800 border border-slate-600 flex items-center justify-center text-amber-400 text-lg shrink-0">
+                      🔑
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      Aktywny kluczyk pojazdu
+                    </p>
+                    <p className="text-xs font-black text-[#0F172A] dark:text-white truncate">
+                      {activeCar?.config.brand} {activeCar?.config.modelName} ({activeCar?.plateNumber})
+                    </p>
+                    <p className="text-[10px] text-sky-600 dark:text-sky-400 truncate mt-0.5">
+                      {profile.label} {profile.hasKeyless ? '· ⚡ Keyless Go' : ''}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Size Slider */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-bold">
+                  <span className="text-slate-700 dark:text-slate-300">Skala rozmiaru widżetu kluczyka</span>
+                  <span className="font-mono text-sky-600 dark:text-sky-400">{keySettings.sizePct}%</span>
+                </div>
+                <input
+                  type="range"
+                  min="50"
+                  max="200"
+                  step="5"
+                  value={keySettings.sizePct}
+                  onChange={(e) =>
+                    updateKeySettings({
+                      ...keySettings,
+                      sizePct: Number(e.target.value),
+                    })
+                  }
+                  className="w-full accent-sky-500 cursor-pointer"
+                />
+              </div>
+
+              {/* Position Reset Button */}
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Pozycja: {keySettings.posX !== null ? `X:${keySettings.posX}, Y:${keySettings.posY}` : 'Domyślna (prawy górny róg)'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateKeySettings({
+                      ...keySettings,
+                      posX: null,
+                      posY: null,
+                    })
+                  }
+                  className="rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 px-2.5 py-1 text-[10px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Przywróć pozycję
+                </button>
+              </div>
+
+              {/* Keyless Toggles */}
+              <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Automatyka Keyless Go
+                </p>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Automatyczne otwieranie przy podejściu
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={keySettings.keylessAutoUnlock}
+                    onChange={(e) =>
+                      updateKeySettings({
+                        ...keySettings,
+                        keylessAutoUnlock: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 accent-sky-500 cursor-pointer"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Automatyczne zamykanie przy odejściu
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={keySettings.keylessAutoLock}
+                    onChange={(e) =>
+                      updateKeySettings({
+                        ...keySettings,
+                        keylessAutoLock: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 accent-sky-500 cursor-pointer"
+                  />
+                </div>
+
+                <div className="space-y-1 pt-1">
+                  <div className="flex items-center justify-between text-[11px] font-bold">
+                    <span className="text-slate-700 dark:text-slate-300">Zasięg zbliżeniowy Keyless</span>
+                    <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                      {Math.round(keySettings.keylessRangePx * 0.035 * 10) / 10} m ({keySettings.keylessRangePx} px)
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="85"
+                    max="250"
+                    step="5"
+                    value={keySettings.keylessRangePx}
+                    onChange={(e) =>
+                      updateKeySettings({
+                        ...keySettings,
+                        keylessRangePx: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-emerald-500 cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {/* Effects Toggles */}
+              <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Efekty w scenerii gry
+                </p>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Animacja kierunkowskazów
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={keySettings.blinkerAnimationEnabled}
+                    onChange={(e) =>
+                      updateKeySettings({
+                        ...keySettings,
+                        blinkerAnimationEnabled: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 accent-sky-500 cursor-pointer"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Dźwięk centralnego zamka (chirp)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={keySettings.lockSoundEnabled}
+                    onChange={(e) =>
+                      updateKeySettings({
+                        ...keySettings,
+                        lockSoundEnabled: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 accent-sky-500 cursor-pointer"
+                  />
+                </div>
+              </div>
+            </section>
+          );
+        })()}
+
+        {/* SECTION 1C: BATTERY, HEALTH, SCREEN DIAGNOSTICS & CHARGING */}
         {(() => {
           const maxChargeCap = Math.max(70, Math.min(100, Math.round(activeRecord.maxChargeCapPct)));
           const batteryHealthPct = Math.max(50, Math.min(100, Math.round(activeRecord.batteryHealthPct)));

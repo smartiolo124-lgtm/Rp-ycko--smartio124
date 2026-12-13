@@ -40,6 +40,8 @@ import {
   drawMultiAngleStudioCar,
   StudioExteriorAngle,
 } from './carStudioViews';
+import { getMotoModelById } from '../game/motoCatalog';
+import { MotoVehicleVisual } from './moto/MotoVehicleVisual';
 
 export type CameraPresetId = CarViewAngle;
 
@@ -1335,6 +1337,17 @@ export const Car2DThumbnail: React.FC<{
   view?: CarViewAngle;
   className?: string;
 }> = ({ config, view = 'front_34', className = '' }) => {
+  if (getMotoModelById(config.modelId) || config.photoUrl?.startsWith('/assets/moto/')) {
+    return (
+      <MotoVehicleVisual
+        modelId={config.modelId}
+        colorHex={config.paintHex}
+        showAngles={false}
+        className={`rounded-lg ${className}`}
+      />
+    );
+  }
+
   const directPhotoUrl = config.photoUrl ?? '';
   const crop = getModelPhotoCrop(config.modelId, view);
   const sourceUrl = directPhotoUrl || crop?.sheetUrl || '';
@@ -1428,6 +1441,19 @@ export const Car2DViewer: React.FC<Car2DViewerProps> = ({
   compact = false,
   onCapturePhoto,
 }) => {
+  if (getMotoModelById(config.modelId) || config.photoUrl?.startsWith('/assets/moto/')) {
+    return (
+      <div className="w-full h-full min-h-[220px] rounded-xl overflow-hidden border border-slate-700 bg-white">
+        <MotoVehicleVisual
+          modelId={config.modelId}
+          colorHex={config.paintHex}
+          showAngles={!compact}
+          className="w-full h-full min-h-[220px]"
+        />
+      </div>
+    );
+  }
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('front_34');
   const [activeSheetUrl, setActiveSheetUrl] = useState<string | null>(null);

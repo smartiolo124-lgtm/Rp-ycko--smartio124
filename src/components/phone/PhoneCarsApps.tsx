@@ -37,6 +37,7 @@ import {
   Truck,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import { getBrandAsset } from '../../assets/cars/carAssetsRegistry';
 import { formatPLN, getExactAge } from '../../game/catalog';
@@ -59,6 +60,8 @@ import {
   NEW_BROWSER_SITE_URLS,
   PhoneBrowserWebsites,
 } from './PhoneBrowserWebsites';
+import { EMobilityStoreView } from '../moto/EMobilityStoreView';
+import { MotoCenterModal } from '../moto/MotoCenterModal';
 import { PhoneUberDrivePortal } from './PhoneUberDrivePortal';
 import {
   AUTOMOTIVE_PORTAL_URLS,
@@ -1545,6 +1548,58 @@ const DEALERSHIP_SUGGESTIONS: SavedDealershipSuggestion[] = [
     kind: 'portal',
   },
   {
+    label: 'www.emobility.pl — Hulajnogi elektryczne i crossy EV',
+    brand: '__emobility__',
+    slug: 'emobility',
+    keywords: [
+      'emobility',
+      'emobility.pl',
+      'hulajnoga',
+      'hulajnogi',
+      'xiaomi',
+      'segway',
+      'kukirin',
+      'dualtron',
+      'sur-ron',
+      'surron',
+      'talaria',
+      'stark',
+      'eride',
+      'cross elektryczny',
+      'motocykl elektryczny',
+      'ev',
+    ],
+    kind: 'shop',
+  },
+  {
+    label: 'www.motocenter.pl — Salon Motocykli, Quadów, Crossów i Serwis',
+    brand: '__motocenter__',
+    slug: 'motocenter',
+    keywords: [
+      'motocenter',
+      'motocenter.pl',
+      'moto center',
+      'motocykl',
+      'motocykle',
+      'quad',
+      'quady',
+      'atv',
+      'cross',
+      'enduro',
+      'motocross',
+      'yamaha',
+      'honda',
+      'kawasaki',
+      'ktm',
+      'ducati',
+      'cfmoto',
+      'bashan',
+      'swap',
+      'serwis moto',
+    ],
+    kind: 'portal',
+  },
+  {
     label: 'Premium Motors — Ekskluzywne samochody sportowe i luksusowe',
     brand: '__premiummotors__',
     slug: 'premiummotors',
@@ -1851,25 +1906,29 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
   );
 
   const currentUrl =
-    activeBrand === '__uberdrive__'
-      ? 'https://uberdrive.pl/rejestracja'
-      : activeBrand === '__autolokale_uber__'
-        ? 'https://autolokale.pl/wynajem-uber'
-        : isAutomotivePortalKey(activeBrand)
-          ? AUTOMOTIVE_PORTAL_URLS[activeBrand]
-        : isNewBrowserSiteKey(activeBrand)
-          ? NEW_BROWSER_SITE_URLS[activeBrand]
-          : activeBrand === '__dziupla__'
-            ? 'https://dziupla.onion/kryjowki'
-            : activeBrand === '__domy_buy__'
-              ? 'https://domy.pl/kupno'
-              : activeBrand === '__domy_rent__'
-                ? 'https://domy.pl/wynajem'
-                : activeBrand === '__kupgaraz__'
-                  ? 'https://kupgaraz.pl/serwis'
-                  : activeBrand
-                    ? `https://salon-${activeBrand.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pl/oferta`
-                    : 'https://szukaj.net.pl';
+    activeBrand === '__emobility__'
+      ? 'https://www.emobility.pl'
+      : activeBrand === '__motocenter__'
+        ? 'https://www.motocenter.pl'
+        : activeBrand === '__uberdrive__'
+          ? 'https://uberdrive.pl/rejestracja'
+          : activeBrand === '__autolokale_uber__'
+            ? 'https://autolokale.pl/wynajem-uber'
+            : isAutomotivePortalKey(activeBrand)
+              ? AUTOMOTIVE_PORTAL_URLS[activeBrand]
+              : isNewBrowserSiteKey(activeBrand)
+                ? NEW_BROWSER_SITE_URLS[activeBrand]
+                : activeBrand === '__dziupla__'
+                  ? 'https://dziupla.onion/kryjowki'
+                  : activeBrand === '__domy_buy__'
+                    ? 'https://domy.pl/kupno'
+                    : activeBrand === '__domy_rent__'
+                      ? 'https://domy.pl/wynajem'
+                      : activeBrand === '__kupgaraz__'
+                        ? 'https://kupgaraz.pl/serwis'
+                        : activeBrand
+                          ? `https://salon-${activeBrand.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pl/oferta`
+                          : 'https://szukaj.net.pl';
 
   return (
     <div className="flex flex-col h-full bg-[#F1F5F9] dark:bg-[#0d1117] text-[#0F172A] dark:text-slate-100">
@@ -2195,6 +2254,34 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                         </div>
                       </div>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('__emobility__')}
+                      className="rounded-xl border border-cyan-500/60 bg-gradient-to-br from-slate-950 via-cyan-950 to-slate-950 hover:border-cyan-400 p-2.5 text-left space-y-0.5 cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center gap-1.5 text-cyan-300">
+                        <Zap className="w-3.5 h-3.5 shrink-0" />
+                        <span className="text-[11px] font-black truncate">emobility.pl</span>
+                      </div>
+                      <p className="text-[10px] text-cyan-100/75 truncate">
+                        Hulajnogi i crossy EV
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('__motocenter__')}
+                      className="rounded-xl border border-amber-500/60 bg-gradient-to-br from-slate-950 via-amber-950 to-slate-950 hover:border-amber-400 p-2.5 text-left space-y-0.5 cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center gap-1.5 text-amber-300">
+                        <Wrench className="w-3.5 h-3.5 shrink-0" />
+                        <span className="text-[11px] font-black truncate">motocenter.pl</span>
+                      </div>
+                      <p className="text-[10px] text-amber-100/75 truncate">
+                        Motocykle, Quady, Cross
+                      </p>
+                    </button>
                   </div>
                 </div>
 
@@ -2365,6 +2452,22 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                 </div>
               </div>
             </div>
+          </div>
+        ) : activeBrand === '__emobility__' ? (
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <EMobilityStoreView
+              save={save}
+              onUpdateSave={(next) => onUpdateSave?.(next)}
+            />
+          </div>
+        ) : activeBrand === '__motocenter__' ? (
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <MotoCenterModal
+              save={save}
+              onUpdateSave={(next) => onUpdateSave?.(next)}
+              embeddedMode={true}
+              inPhysicalSalon={false}
+            />
           </div>
         ) : activeBrand === '__uberdrive__' ? (
           <PhoneUberDrivePortal

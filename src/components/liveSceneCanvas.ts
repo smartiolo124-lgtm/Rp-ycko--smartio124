@@ -110,6 +110,7 @@ import {
   INDUSTRIAL_AVE_RECT,
   INDUSTRIAL_FACTORY_1_RECT,
   INDUSTRIAL_FACTORY_2_RECT,
+  MOTO_CENTER_RECT,
   INDUSTRIAL_LOGISTICS_RECT,
   LIVE_DEALERSHIPS,
   LIVE_LOCATIONS,
@@ -276,7 +277,14 @@ import {
 } from '../game/prison';
 import { BUSINESS_PLOTS_CATALOG, getBusinessIndustryById } from '../game/business';
 import { getPropertyById } from '../game/realEstate';
-import { BusinessPlotId, MBiznesState, PrisonInmateId, PrisonState, PropertyId } from '../game/types';
+import {
+  BusinessPlotId,
+  MBiznesState,
+  MotoVehicleCategory,
+  PrisonInmateId,
+  PrisonState,
+  PropertyId,
+} from '../game/types';
 
 export interface DrawableCharacter {
   x: number;
@@ -465,6 +473,7 @@ export interface DrawablePlayerVehicle {
   hazardBlink?: boolean;
   windowTintPct?: number;
   spoilerStyle?: 'none' | 'lip' | 'sport' | 'gt_wing';
+  motoCategory?: MotoVehicleCategory;
 }
 
 export function drawRoundedRect(
@@ -773,6 +782,252 @@ export function drawTopDownCar(
     ctx.fill();
   }
 
+  ctx.restore();
+}
+
+export function drawTopDownMotoVehicle(
+  ctx: CanvasRenderingContext2D,
+  params: {
+    x: number;
+    y: number;
+    angle: number;
+    paintHex: string;
+    motoCategory: MotoVehicleCategory;
+    occupied?: boolean;
+    highlight?: boolean;
+    headlightsOn?: boolean;
+    drlOn?: boolean;
+    braking?: boolean;
+    steerInput?: number;
+    plateNumber?: string;
+  }
+) {
+  const {
+    x,
+    y,
+    angle,
+    paintHex,
+    motoCategory,
+    occupied = false,
+    highlight = false,
+    headlightsOn = false,
+    drlOn = false,
+    braking = false,
+    steerInput = 0,
+    plateNumber,
+  } = params;
+  const wheelTurn = Math.max(-0.48, Math.min(0.48, steerInput * 0.42));
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+
+  if (motoCategory === 'escooter') {
+    if (highlight) {
+      ctx.strokeStyle = occupied ? 'rgba(56, 189, 248, 0.9)' : 'rgba(250, 204, 21, 0.85)';
+      ctx.lineWidth = 2.2;
+      drawRoundedRect(ctx, -20, -10, 40, 20, 7);
+      ctx.stroke();
+    }
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    drawRoundedRect(ctx, -14, -4, 30, 9, 4);
+    ctx.fill();
+    // Rear & front wheels
+    ctx.fillStyle = '#090d16';
+    drawRoundedRect(ctx, -16, -2.2, 8, 4.4, 2);
+    ctx.fill();
+    ctx.save();
+    ctx.translate(12, 0);
+    ctx.rotate(wheelTurn);
+    ctx.fillStyle = '#090d16';
+    drawRoundedRect(ctx, -4, -2.2, 8, 4.4, 2);
+    ctx.fill();
+    // Handlebar T-stem
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -8);
+    ctx.lineTo(0, 8);
+    ctx.stroke();
+    ctx.restore();
+    // Deck
+    ctx.fillStyle = '#1e293b';
+    drawRoundedRect(ctx, -12, -3.8, 22, 7.6, 2.5);
+    ctx.fill();
+    ctx.fillStyle = paintHex;
+    ctx.fillRect(-10, -2.2, 18, 4.4);
+    // Rider standing on deck
+    if (occupied) {
+      ctx.fillStyle = '#0f172a';
+      drawRoundedRect(ctx, -7, -8, 12, 16, 5);
+      ctx.fill();
+      ctx.fillStyle = paintHex;
+      ctx.beginPath();
+      ctx.arc(1, 0, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (headlightsOn || drlOn) {
+      ctx.fillStyle = '#fef9c3';
+      ctx.beginPath();
+      ctx.arc(16, 0, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (braking) {
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(-17, -2, 2.5, 4);
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (motoCategory === 'quad') {
+    const len = 46;
+    const wid = 32;
+    const hl = len / 2;
+    const hw = wid / 2;
+    if (highlight) {
+      ctx.strokeStyle = occupied ? 'rgba(56, 189, 248, 0.9)' : 'rgba(250, 204, 21, 0.85)';
+      ctx.lineWidth = 2.4;
+      drawRoundedRect(ctx, -hl - 4, -hw - 4, len + 8, wid + 8, 8);
+      ctx.stroke();
+    }
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    drawRoundedRect(ctx, -hl + 2, -hw + 3, len, wid, 6);
+    ctx.fill();
+    // 4 Wide Off-road ATV Wheels
+    ctx.fillStyle = '#090d16';
+    for (const wx of [hl - 9, -hl + 9]) {
+      for (const wy of [-hw + 3, hw - 3]) {
+        ctx.save();
+        ctx.translate(wx, wy);
+        if (wx > 0 && wheelTurn !== 0) ctx.rotate(wheelTurn * 0.85);
+        drawRoundedRect(ctx, -7, -3.5, 14, 7, 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    // ATV Fairings & Steel Front/Rear Racks
+    ctx.fillStyle = paintHex;
+    drawRoundedRect(ctx, -hl + 3, -hw + 6, len - 6, wid - 12, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(hl - 11, -hw + 7, 8, wid - 14); // front bumper rack
+    ctx.strokeRect(-hl + 3, -hw + 7, 8, wid - 14); // rear cargo rack
+    // Long straddle seat
+    ctx.fillStyle = '#18181b';
+    drawRoundedRect(ctx, -10, -5, 20, 10, 3);
+    ctx.fill();
+    // Handlebars
+    ctx.save();
+    ctx.translate(9, 0);
+    ctx.rotate(wheelTurn * 0.85);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(0, 10);
+    ctx.stroke();
+    ctx.restore();
+    // Rider
+    if (occupied) {
+      ctx.fillStyle = '#1e293b';
+      drawRoundedRect(ctx, -7, -8.5, 14, 17, 5);
+      ctx.fill();
+      ctx.fillStyle = paintHex;
+      ctx.beginPath();
+      ctx.arc(2, 0, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(4, -3, 4, 6); // visor
+    }
+    if (headlightsOn || drlOn) {
+      ctx.fillStyle = '#fef9c3';
+      ctx.fillRect(hl - 3, -hw + 7, 3, 4.5);
+      ctx.fillRect(hl - 3, hw - 11.5, 3, 4.5);
+    }
+    if (braking) {
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(-hl, -5, 3, 10);
+    }
+    if (plateNumber) {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(-hl - 1, -4, 2.5, 8);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Motorcycle / Cross / Enduro / E-Cross
+  const len = 44;
+  const wid = 17;
+  const hl = len / 2;
+  if (highlight) {
+    ctx.strokeStyle = occupied ? 'rgba(56, 189, 248, 0.9)' : 'rgba(250, 204, 21, 0.85)';
+    ctx.lineWidth = 2.2;
+    drawRoundedRect(ctx, -hl - 4, -wid / 2 - 4, len + 8, wid + 8, 7);
+    ctx.stroke();
+  }
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.34)';
+  drawRoundedRect(ctx, -hl + 2, -4, len, 10, 4);
+  ctx.fill();
+  // Rear tire + exhaust
+  ctx.fillStyle = '#090d16';
+  drawRoundedRect(ctx, -hl, -3, 14, 6, 2);
+  ctx.fill();
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(-hl + 2, 3.2, 11, 2.2);
+  // Front tire + fork + wide handlebar
+  ctx.save();
+  ctx.translate(hl - 6, 0);
+  ctx.rotate(wheelTurn * 0.85);
+  ctx.fillStyle = '#090d16';
+  drawRoundedRect(ctx, -6, -2.5, 13, 5, 2);
+  ctx.fill();
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(-2, -9.5);
+  ctx.lineTo(-2, 9.5);
+  ctx.stroke();
+  ctx.restore();
+  // Tank & fairings
+  ctx.fillStyle = paintHex;
+  drawRoundedRect(ctx, -8, -5.2, 22, 10.4, 4);
+  ctx.fill();
+  // Saddle
+  ctx.fillStyle = '#18181b';
+  drawRoundedRect(ctx, -14, -3.8, 14, 7.6, 3);
+  ctx.fill();
+  // Rider with helmet
+  if (occupied) {
+    ctx.fillStyle = '#0f172a';
+    drawRoundedRect(ctx, -7, -8.5, 13, 17, 5);
+    ctx.fill();
+    ctx.fillStyle = paintHex;
+    ctx.beginPath();
+    ctx.arc(2.5, 0, 5.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#020617';
+    ctx.fillRect(5, -2.8, 3.2, 5.6);
+  }
+  if (headlightsOn || drlOn) {
+    ctx.fillStyle = '#fef9c3';
+    ctx.beginPath();
+    ctx.arc(hl - 1, 0, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (braking) {
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(-hl - 0.5, -2.5, 2.8, 5);
+  }
+  if (plateNumber) {
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(-hl - 1, -3.5, 2, 7);
+  }
   ctx.restore();
 }
 
@@ -6845,6 +7100,97 @@ function drawVillageAndCountryside(
       ctx.font = '800 10px "Plus Jakarta Sans", sans-serif';
       ctx.fillText(sub, r.x + r.w / 2, r.y + r.h / 2 + 16);
     }
+
+    // =========================================================================
+    // 11B. SALON STACJONARNY MOTO CENTER (Przeszklona elewacja + parking + ekspozycja)
+    // =========================================================================
+    {
+      const r = MOTO_CENTER_RECT;
+      // Front customer parking apron with marked bays & demo bikes outside
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(r.x - 10, r.y + r.h, r.w + 20, 56);
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.55)';
+      ctx.lineWidth = 1.5;
+      for (let bx = r.x + 28; bx <= r.x + r.w - 28; bx += 72) {
+        ctx.beginPath();
+        ctx.moveTo(bx, r.y + r.h + 6);
+        ctx.lineTo(bx, r.y + r.h + 48);
+        ctx.stroke();
+      }
+      // Demo vehicles parked outside front glass
+      drawTopDownMotoVehicle(ctx, {
+        x: r.x + 76,
+        y: r.y + r.h + 26,
+        angle: -Math.PI / 2,
+        paintHex: '#ef4444',
+        motoCategory: 'motorcycle_brand',
+        headlightsOn: lighting.lampIntensity > 0.2,
+      });
+      drawTopDownMotoVehicle(ctx, {
+        x: r.x + r.w - 86,
+        y: r.y + r.h + 26,
+        angle: -Math.PI / 2,
+        paintHex: '#f97316',
+        motoCategory: 'quad',
+        headlightsOn: lighting.lampIntensity > 0.2,
+      });
+
+      // Building shadow & modern dark anthracite shell
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
+      drawRoundedRect(ctx, r.x + 8, r.y + 8, r.w, r.h, 12);
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      drawRoundedRect(ctx, r.x, r.y, r.w, r.h, 12);
+      ctx.fill();
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // Glazed glass showroom hall on south side (display bikes visible from outside)
+      ctx.fillStyle = lighting.lampIntensity > 0.2 ? '#1e293b' : '#334155';
+      drawRoundedRect(ctx, r.x + 14, r.y + r.h - 116, r.w - 28, 98, 6);
+      ctx.fill();
+      // Glass facade reflection strip along south entrance
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.28)';
+      ctx.fillRect(r.x + 14, r.y + r.h - 16, r.w - 28, 12);
+
+      // Display spotlights & demo vehicles visible under glass roof
+      const demoSpecs: Array<{ dx: number; cat: MotoVehicleCategory; col: string }> = [
+        { dx: 80, cat: 'motorcycle_brand', col: '#ef4444' },
+        { dx: 185, cat: 'motocross', col: '#f97316' },
+        { dx: 375, cat: 'quad', col: '#10b981' },
+        { dx: 480, cat: 'escooter', col: '#38bdf8' },
+      ];
+      for (const ds of demoSpecs) {
+        ctx.fillStyle = 'rgba(255,255,255,0.1)';
+        ctx.beginPath();
+        ctx.arc(r.x + ds.dx, r.y + r.h - 66, 28, 0, Math.PI * 2);
+        ctx.fill();
+        drawTopDownMotoVehicle(ctx, {
+          x: r.x + ds.dx,
+          y: r.y + r.h - 66,
+          angle: -Math.PI / 2,
+          paintHex: ds.col,
+          motoCategory: ds.cat,
+          headlightsOn: true,
+        });
+      }
+
+      // Giant illuminated MOTO CENTER roof sign
+      ctx.fillStyle = '#ea580c';
+      drawRoundedRect(ctx, r.x + 42, r.y + 24, r.w - 84, 72, 10);
+      ctx.fill();
+      ctx.strokeStyle = '#fed7aa';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 24px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('MOTO CENTER', r.x + r.w / 2, r.y + 58);
+      ctx.fillStyle = '#ffedd5';
+      ctx.font = '800 10.5px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('SALON MOTOCYKLI · QUADY · CROSS · ENDURO · SERWIS', r.x + r.w / 2, r.y + 80);
+    }
   }
 
   // =========================================================================
@@ -7919,9 +8265,11 @@ function drawEnterableBuildingInterior(
                                       ? '#cbd5e1'
                                       : b.theme === 'railway_station'
                                         ? '#e0f2fe'
-                                        : b.theme === 'shop_luxury'
-                                          ? '#1f1b16'
-                                          : '#e2e8f0';
+                                        : b.theme === 'moto_center'
+                                          ? '#1e293b'
+                                          : b.theme === 'shop_luxury'
+                                            ? '#1f1b16'
+                                            : '#e2e8f0';
 
   ctx.fillStyle = floorColor;
   drawRoundedRect(ctx, r.x, r.y, r.w, r.h, 8);
@@ -8639,6 +8987,67 @@ function drawEnterableBuildingInterior(
     ctx.strokeStyle = '#60a5fa';
     ctx.lineWidth = 1.8;
     ctx.stroke();
+  } else if (b.theme === 'moto_center') {
+    // MOTO CENTER Showroom Interior: illuminated display podiums, reception desk, sales office, inspection/service bay
+    const podiums: Array<{ px: number; py: number; col: string; cat: MotoVehicleCategory; label: string }> = [
+      { px: r.x + 86, py: r.y + r.h - 86, col: '#ef4444', cat: 'motorcycle_brand', label: 'DROGOWE' },
+      { px: r.x + 190, py: r.y + r.h - 86, col: '#f97316', cat: 'motocross', label: 'CROSS' },
+      { px: r.x + r.w - 190, py: r.y + r.h - 86, col: '#10b981', cat: 'quad', label: 'QUADY ATV' },
+      { px: r.x + r.w - 86, py: r.y + r.h - 86, col: '#38bdf8', cat: 'escooter', label: 'E-MOBILITY' },
+    ];
+    for (const p of podiums) {
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.14)';
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(p.px, p.py, 32, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      drawTopDownMotoVehicle(ctx, {
+        x: p.px,
+        y: p.py,
+        angle: -Math.PI / 2,
+        paintHex: p.col,
+        motoCategory: p.cat,
+        headlightsOn: true,
+      });
+      ctx.fillStyle = '#fed7aa';
+      ctx.font = '800 7.5px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(p.label, p.px, p.py + 42);
+    }
+
+    // Service & inspection lift bay (top-left)
+    ctx.fillStyle = '#0f172a';
+    drawRoundedRect(ctx, r.x + 22, r.y + 22, 134, 88, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.fillStyle = '#facc15';
+    ctx.font = '800 8px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('STANOWISKO OGLĘDZIN & SERWIS', r.x + 89, r.y + 38);
+    drawTopDownMotoVehicle(ctx, {
+      x: r.x + 89,
+      y: r.y + 72,
+      angle: 0,
+      paintHex: '#3b82f6',
+      motoCategory: 'enduro',
+      headlightsOn: false,
+    });
+
+    // Sales Office desk & reception counter (center-north)
+    ctx.fillStyle = '#ea580c';
+    drawRoundedRect(ctx, counterX - 24, counterY, counterW + 48, 22, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#ffedd5';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 8.5px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('RECEPCJA & BIURO SPRZEDAŻY MOTO CENTER', counterX + counterW / 2, counterY - 6);
   } else {
     // General boutique / tech / club / hotel interior counter & display tables
     ctx.fillStyle = b.theme === 'club' ? '#db2777' : b.theme === 'shop_luxury' ? '#b45309' : '#334155';
@@ -10951,31 +11360,48 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     }
   }
 
-  // Player's Own Vehicle (pure vector car without floating rectangle label on roadway)
+  // Player's Own Vehicle (car OR motorcycle / quad / e-scooter / cross / enduro)
   if (playerVehicle) {
     const pvHeadlightsMode =
       playerVehicle.headlightsMode ?? (lighting.headlightsOn ? 'low' : 'off');
-    drawTopDownCar(ctx, {
-      x: playerVehicle.x,
-      y: playerVehicle.y,
-      length: 78,
-      width: 38,
-      angle: playerVehicle.angle,
-      paintHex: playerVehicle.paintHex,
-      carClass: playerVehicle.carClass,
-      headlightsOn: pvHeadlightsMode === 'low',
-      drlOn: pvHeadlightsMode === 'drl',
-      braking: Boolean(playerVehicle.braking),
-      reversing: Boolean(playerVehicle.reversing),
-      steerInput: playerVehicle.steerInput ?? 0,
-      highlight: playerVehicle.highlight || playerVehicle.occupied,
-      highlightColor: playerVehicle.occupied ? 'rgba(56, 189, 248, 0.9)' : 'rgba(250, 204, 21, 0.85)',
-      plateNumber: playerVehicle.plateNumber,
-      hazardBlink: Boolean(playerVehicle.hazardBlink),
-      blinkerOn: Math.floor(nowSec * 3.8) % 2 === 0,
-      windowTintPct: playerVehicle.windowTintPct,
-      spoilerStyle: playerVehicle.spoilerStyle,
-    });
+    if (playerVehicle.motoCategory) {
+      drawTopDownMotoVehicle(ctx, {
+        x: playerVehicle.x,
+        y: playerVehicle.y,
+        angle: playerVehicle.angle,
+        paintHex: playerVehicle.paintHex,
+        motoCategory: playerVehicle.motoCategory,
+        occupied: playerVehicle.occupied,
+        highlight: playerVehicle.highlight || playerVehicle.occupied,
+        headlightsOn: pvHeadlightsMode === 'low',
+        drlOn: pvHeadlightsMode === 'drl',
+        braking: Boolean(playerVehicle.braking),
+        steerInput: playerVehicle.steerInput ?? 0,
+        plateNumber: playerVehicle.plateNumber,
+      });
+    } else {
+      drawTopDownCar(ctx, {
+        x: playerVehicle.x,
+        y: playerVehicle.y,
+        length: 78,
+        width: 38,
+        angle: playerVehicle.angle,
+        paintHex: playerVehicle.paintHex,
+        carClass: playerVehicle.carClass,
+        headlightsOn: pvHeadlightsMode === 'low',
+        drlOn: pvHeadlightsMode === 'drl',
+        braking: Boolean(playerVehicle.braking),
+        reversing: Boolean(playerVehicle.reversing),
+        steerInput: playerVehicle.steerInput ?? 0,
+        highlight: playerVehicle.highlight || playerVehicle.occupied,
+        highlightColor: playerVehicle.occupied ? 'rgba(56, 189, 248, 0.9)' : 'rgba(250, 204, 21, 0.85)',
+        plateNumber: playerVehicle.plateNumber,
+        hazardBlink: Boolean(playerVehicle.hazardBlink),
+        blinkerOn: Math.floor(nowSec * 3.8) % 2 === 0,
+        windowTintPct: playerVehicle.windowTintPct,
+        spoilerStyle: playerVehicle.spoilerStyle,
+      });
+    }
   }
 
   // Uber Sedan

@@ -1,6 +1,9 @@
 import { addDaysISO, clampTimeSpeed, normalizeTimeMinutes, pickRandomParentsVehicle } from './catalog';
 import { calculateMonthlyAcPremium, generateOlxListings, OwnedCar } from './cars';
+import { ensureCarKeyProfile, normalizeCarKeySettings } from './carKeys';
 import { generateMissingCommercialVanListings } from './usedCars';
+import { getDefaultStockMap } from './motoCatalog';
+import { generateMotoUsedListings } from './motoEngine';
 import {
   calculatePhoneMaxChargeCap,
   DEFAULT_PHONE_COLOR_ID,
@@ -852,7 +855,7 @@ export function normalizeSaveGame(
                 ? Math.max(0, Math.min(100000, Math.round(c.stashedCash * 100) / 100))
                 : 0,
           };
-        })
+        }).map((c) => ensureCarKeyProfile(c))
       : [];
 
   const rawOwnedCars: OwnedCar[] = mappedRawCars.filter((c) => c.id !== 'car_rs5_kacper_1');
@@ -1147,7 +1150,10 @@ export function normalizeSaveGame(
               : 'normal',
           cameraMode: rawDrive.cameraMode === 'cockpit' ? 'cockpit' : 'topdown',
           isChopShopEscape: isValidChopShopEscape,
-          stolenEscapeCar: isValidChopShopEscape ? rawDrive.stolenEscapeCar : undefined,
+          stolenEscapeCar:
+            isValidChopShopEscape && rawDrive.stolenEscapeCar
+              ? ensureCarKeyProfile(rawDrive.stolenEscapeCar, { provenanceOverride: 'stolen_hotwired' })
+              : undefined,
           chopShopPayout:
             typeof rawDrive.chopShopPayout === 'number' && Number.isFinite(rawDrive.chopShopPayout)
               ? Math.max(0, Math.round(rawDrive.chopShopPayout))
@@ -1331,7 +1337,9 @@ export function normalizeSaveGame(
         ? Math.max(0, Math.round(rawH.storedCash * 100) / 100)
         : 0;
     const storedCars = Array.isArray(rawH.storedCars)
-      ? rawH.storedCars.filter((c) => Boolean(c && typeof c.id === 'string' && c.config))
+      ? rawH.storedCars
+          .filter((c) => Boolean(c && typeof c.id === 'string' && c.config))
+          .map((c) => ensureCarKeyProfile(c))
       : [];
     const storedBikes = Array.isArray(rawH.storedBikes)
       ? rawH.storedBikes.filter((b) => Boolean(b && typeof b.id === 'string' && typeof b.modelId === 'string'))
@@ -2148,6 +2156,7 @@ export function normalizeSaveGame(
       };
     })(),
     ownedCars: rawOwnedCars,
+    carKeySettings: normalizeCarKeySettings(raw.carKeySettings),
     mechanicOrders: Array.isArray(raw.mechanicOrders)
       ? raw.mechanicOrders
           .filter((o) => o && typeof o.id === 'string' && typeof o.carId === 'string')
@@ -2433,6 +2442,20 @@ export function normalizeSaveGame(
                 : 0,
           }
         : undefined,
+    motoCart: Array.isArray(raw.motoCart) ? raw.motoCart : [],
+    motoOrders: Array.isArray(raw.motoOrders) ? raw.motoOrders : [],
+    motoServiceOrders: Array.isArray(raw.motoServiceOrders) ? raw.motoServiceOrders : [],
+    motoUsedListings:
+      Array.isArray(raw.motoUsedListings) && raw.motoUsedListings.length > 0
+        ? raw.motoUsedListings
+        : generateMotoUsedListings(safeDate, 14),
+    motoCenterStock:
+      raw.motoCenterStock && typeof raw.motoCenterStock === 'object'
+        ? { ...getDefaultStockMap(), ...raw.motoCenterStock }
+        : getDefaultStockMap(),
+    ownedMotoAccessories: Array.isArray(raw.ownedMotoAccessories)
+      ? raw.ownedMotoAccessories.filter((x): x is string => typeof x === 'string')
+      : [],
   };
 }
 
@@ -2449,10 +2472,14 @@ export function loadSlotsStore(): SaveSlotsStore {
       if (!slotRaw) return null;
       const hadValidUniquePesel =
         isValidPesel(slotRaw.pesel) && !assignedAcrossSlots.has(slotRaw.pesel);
+      const hadUnassignedVehicleKeys =
+        !slotRaw.carKeySettings ||
+        (Array.isArray(slotRaw.ownedCars) && slotRaw.ownedCars.some((c) => !c?.keyProfile)) ||
+        Boolean(slotRaw.hideout?.storedCars?.some((c) => !c?.keyProfile));
       const normalized = normalizeSaveGame(slotRaw, assignedAcrossSlots);
       if (normalized) {
         assignedAcrossSlots.add(normalized.pesel);
-        if (!hadValidUniquePesel || normalized.pesel !== slotRaw.pesel) {
+        if (!hadValidUniquePesel || normalized.pesel !== slotRaw.pesel || hadUnassignedVehicleKeys) {
           anyPeselMigrated = true;
         }
       }
@@ -2471,7 +2498,7 @@ export function loadSlotsStore(): SaveSlotsStore {
       },
     };
 
-    // Persist immediately if any legacy profile received its first permanent PESEL on load
+    // Persist immediately if any legacy profile received its first permanent PESEL or car key profiles on load
     if (anyPeselMigrated) {
       persistSlotsStore(store);
     }

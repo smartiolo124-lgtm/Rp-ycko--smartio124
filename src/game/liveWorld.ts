@@ -360,7 +360,8 @@ export type LiveLocationId =
   | 'dealer_lamborghini'
   | 'dealer_maserati'
   | 'dealer_toyota'
-  | 'dealer_rolls_royce';
+  | 'dealer_rolls_royce'
+  | 'moto_center';
 
 export interface CityResidentialBuilding {
   id: string;
@@ -528,7 +529,8 @@ export type BuildingInteriorTheme =
   | 'mord'
   | 'workshop'
   | 'prison'
-  | 'railway_station';
+  | 'railway_station'
+  | 'moto_center';
 
 export interface EnterableBuildingSpec {
   id: LiveLocationId;
@@ -1290,6 +1292,7 @@ export const INDUSTRIAL_EB_LANE_Y = MC_DY + 2708;
 export const INDUSTRIAL_LOGISTICS_RECT: Rect = sRect(2100, 2340, 680, 240);
 export const INDUSTRIAL_FACTORY_1_RECT: Rect = sRect(1120, 2360, 520, 220);
 export const INDUSTRIAL_FACTORY_2_RECT: Rect = sRect(3040, 2360, 560, 220);
+export const MOTO_CENTER_RECT: Rect = sRect(3680, 2290, 560, 280);
 
 // 2. Wybrzeże Bałtyckie (South Coast at y: 38440..45000) — Aliases for backward compatibility
 export const COASTAL_DW214_NORTH_RECT: Rect = COAST_DW214_RECT;
@@ -2545,6 +2548,10 @@ export function isPointOnDrivableRoadOrLot(x: number, y: number, shoulderAllowan
       y >= MORD_YARD_RECT.y &&
       y <= MORD_YARD_RECT.y + MORD_YARD_RECT.h)
   ) {
+    return true;
+  }
+  // Salon Stacjonarny MOTO CENTER customer parking apron along Strefa Przemysłowa
+  if (x >= MC_DX + 3670 && x <= MC_DX + 4250 && y >= MC_DY + 2564 && y <= MC_DY + 2638) {
     return true;
   }
   // Dealership & commercial customer park aprons along main avenues
@@ -4564,6 +4571,18 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     carParkSpot: { x: MC_DX + 2440, y: INDUSTRIAL_WB_LANE_Y, angle: 0 },
     icon: '🏭',
   },
+  {
+    id: 'moto_center',
+    name: 'Salon Stacjonarny MOTO CENTER (Motocykle · Quady · Cross · Serwis)',
+    shortName: '🏍️ MOTO CENTER',
+    category: 'service',
+    side: 'north',
+    buildingRect: MOTO_CENTER_RECT,
+    walkPoint: sPt(3960, 2592),
+    curbPoint: { x: MC_DX + 3960, y: INDUSTRIAL_WB_LANE_Y },
+    carParkSpot: { x: MC_DX + 3960, y: MC_DY + 2598, angle: 0 },
+    icon: '🏍️',
+  },
   // PÓŁNOC — Góry Karkonosze, Gryfów-Zdrój, Podgórzyn & Tatry Wschodnie (Zakopane-Podhale)
   {
     id: 'gas_station_mountain',
@@ -6319,6 +6338,16 @@ export const ENTERABLE_BUILDINGS: EnterableBuildingSpec[] = [
     doorSide: 'north',
     clerkLabel: 'Recepcja & Egzaminatorzy MORD',
     actionLabel: '🟦 Recepcja MORD — Sprawy Egzaminacyjne',
+  }),
+  makeEnterableSpec({
+    id: 'moto_center',
+    name: 'MOTO CENTER — Salon Motocykli, Quadów, Crossów i Serwis',
+    theme: 'moto_center',
+    serviceKey: 'moto_center',
+    rect: MOTO_CENTER_RECT,
+    doorSide: 'south',
+    clerkLabel: 'Doradca Marek (MOTO CENTER)',
+    actionLabel: '🏍️ Salon MOTO CENTER — Oferta, Negocjacje i Serwis',
   }),
   // Regional Inns, Shops, Pharmacies & Auto Workshops across the 45x45 km map
   makeEnterableSpec({

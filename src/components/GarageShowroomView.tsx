@@ -31,6 +31,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { MotoCenterModal } from './moto/MotoCenterModal';
 import { getBrandAsset } from '../assets/cars/carAssetsRegistry';
 import { calculateMonthlyInstallment, formatPLN, formatShortDatePL, getExactAge } from '../game/catalog';
 import {
@@ -259,6 +260,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
     tab: 'mechanic' | 'tuning' | 'warranty' | 'insurance';
     carId?: string;
   } | null>(null);
+  const [motoCenterServiceOpen, setMotoCenterServiceOpen] = useState(false);
   const [impoundPayMethod, setImpoundPayMethod] = useState<'bank' | 'cash'>('bank');
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [perspectiveGalleryCar, setPerspectiveGalleryCar] = useState<OwnedCar | null>(null);
@@ -1189,6 +1191,15 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                             {c.config.trimName} · {c.config.hp} KM · {c.config.drive}
                           </p>
                           <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                            {c.motoSpec && (
+                              <span className="rounded bg-orange-500/15 text-orange-700 dark:text-orange-300 px-1.5 py-0.5 text-[9px] font-bold">
+                                {c.motoSpec.isElectric
+                                  ? `⚡ ${c.motoSpec.evSpecs?.nominalPowerW ?? 0}W`
+                                  : `${c.motoSpec.displacementCc} cm³ ${c.motoSpec.strokeType ?? ''}`}
+                                {' · '}
+                                {c.motoSpec.hasHomologation ? 'Homologacja' : 'OFF-ROAD'}
+                              </span>
+                            )}
                             {(c.fuelType === 'Elektryczny' || c.config.fuelType === 'Elektryczny') && (
                               <span className="rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 text-[9px] font-bold">
                                 ⚡ Elektryczny
@@ -1251,7 +1262,9 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                   <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
                     <div>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {activeOwnedCar.source === 'showroom' ? 'Zakup salonowy' : 'Zakup OLX'} · Rejestracja {activeOwnedCar.plateNumber}
+                        {activeOwnedCar.motoSpec
+                          ? `${activeOwnedCar.motoSpec.storeSource === 'emobility' ? 'Sklep E-MOBILITY' : activeOwnedCar.source === 'olx' ? 'MOTO CENTER Używane' : 'Salon MOTO CENTER'} · ${activeOwnedCar.motoSpec.hasHomologation ? `Rejestracja ${activeOwnedCar.plateNumber}` : 'Bez tablic (OFF-ROAD)'}`
+                          : `${activeOwnedCar.source === 'showroom' ? 'Zakup salonowy' : 'Zakup OLX'} · Rejestracja ${activeOwnedCar.plateNumber}`}
                       </p>
                       <h3 className="font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
                         {activeOwnedCar.config.brand} {activeOwnedCar.config.modelName}
@@ -1269,14 +1282,17 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                         </span>
                       </div>
                       <div className="flex justify-between py-2">
-                        <span className="text-slate-500 dark:text-slate-400">Moc / 0–100 km/h</span>
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {activeOwnedCar.motoSpec ? 'Moc / V-max' : 'Moc / 0–100 km/h'}
+                        </span>
                         <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                          {activeOwnedCar.config.hp} KM ·{' '}
-                          {estimateZeroToHundred(
-                            activeOwnedCar.config.hp,
-                            activeOwnedCar.config.bodyType,
-                            activeOwnedCar.config.drive
-                          )}
+                          {activeOwnedCar.motoSpec
+                            ? `${activeOwnedCar.motoSpec.hp} KM (${activeOwnedCar.motoSpec.kw} kW) · ${activeOwnedCar.motoSpec.topSpeedKmh} km/h`
+                            : `${activeOwnedCar.config.hp} KM · ${estimateZeroToHundred(
+                                activeOwnedCar.config.hp,
+                                activeOwnedCar.config.bodyType,
+                                activeOwnedCar.config.drive
+                              )}`}
                         </span>
                       </div>
                       {activeOwnedCar.config.interiorName && (
@@ -1325,32 +1341,109 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                       )}
                     </div>
 
-                    <VehicleSpecsSummaryCard
-                      brand={activeOwnedCar.config.brand}
-                      modelName={activeOwnedCar.config.modelName}
-                      year={activeOwnedCar.year}
-                      pricePln={activeOwnedCar.currentValue}
-                      mileageKm={activeOwnedCar.mileageKm}
-                      fuelType={activeOwnedCar.fuelType ?? activeOwnedCar.config.fuelType ?? 'Benzyna'}
-                      cargoVariant={activeOwnedCar.cargoVariant ?? activeOwnedCar.config.cargoVariant}
-                      isDeliveryVan={activeOwnedCar.isDeliveryVan ?? activeOwnedCar.config.isDeliveryVan}
-                      isPassengerVariant={activeOwnedCar.isPassengerVariant ?? activeOwnedCar.config.isPassengerVariant}
-                      isTruckCatC={Boolean(activeOwnedCar.isTruckCatC ?? activeOwnedCar.config.isTruckCatC)}
-                      truckBodyTypeLabel={activeOwnedCar.truckBodyTypeLabel ?? activeOwnedCar.config.truckBodyTypeLabel}
-                      wheelbaseLabel={activeOwnedCar.wheelbaseLabel ?? activeOwnedCar.config.wheelbaseLabel}
-                      requiredLicenseCategory={activeOwnedCar.requiredLicenseCategory ?? activeOwnedCar.config.requiredLicenseCategory}
-                      hasTrailer={activeOwnedCar.hasTrailer ?? activeOwnedCar.config.hasTrailer}
-                      cargoLengthM={activeOwnedCar.cargoLengthM ?? activeOwnedCar.config.cargoLengthM}
-                      cargoWidthM={activeOwnedCar.cargoWidthM ?? activeOwnedCar.config.cargoWidthM}
-                      cargoHeightM={activeOwnedCar.cargoHeightM ?? activeOwnedCar.config.cargoHeightM}
-                      cargoVolumeM3={activeOwnedCar.cargoVolumeM3 ?? activeOwnedCar.config.cargoVolumeM3}
-                      cargoSpecsApproximate={activeOwnedCar.cargoSpecsApproximate ?? activeOwnedCar.config.cargoSpecsApproximate}
-                      cargoCatalogVolumeNote={activeOwnedCar.cargoCatalogVolumeNote ?? activeOwnedCar.config.cargoCatalogVolumeNote}
-                      gvwKg={activeOwnedCar.gvwKg ?? activeOwnedCar.config.gvwKg}
-                      payloadKg={activeOwnedCar.payloadKg ?? activeOwnedCar.config.payloadKg}
-                      compact
-                      title="Parametry pojazdu i paki"
-                    />
+                    {activeOwnedCar.motoSpec ? (
+                      <div className="rounded-xl border border-orange-500/35 bg-orange-50/70 dark:bg-orange-950/20 p-3.5 space-y-2 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-black uppercase tracking-wide text-orange-700 dark:text-orange-300">
+                            🏍️ Karta Pojazdu MOTO / E-MOBILITY
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              activeOwnedCar.motoSpec.hasHomologation
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-red-500/15 text-red-700 dark:text-red-300'
+                            }`}
+                          >
+                            {activeOwnedCar.motoSpec.hasHomologation
+                              ? `Homologacja · Kat. ${activeOwnedCar.motoSpec.requiredLicense}`
+                              : 'Bez homologacji (OFF-ROAD)'}
+                          </span>
+                        </div>
+                        <div className="divide-y divide-orange-500/15">
+                          <div className="flex justify-between py-1">
+                            <span className="text-slate-500 dark:text-slate-400">Napęd / Pojemność</span>
+                            <span className="font-mono font-semibold text-right">
+                              {activeOwnedCar.motoSpec.isElectric && activeOwnedCar.motoSpec.evSpecs
+                                ? `${activeOwnedCar.motoSpec.evSpecs.nominalPowerW}W (${activeOwnedCar.motoSpec.evSpecs.peakPowerW}W) · ${activeOwnedCar.motoSpec.evSpecs.batteryVoltageV}V ${activeOwnedCar.motoSpec.evSpecs.batteryCapacityWh}Wh`
+                                : `${activeOwnedCar.motoSpec.displacementCc} cm³ ${activeOwnedCar.motoSpec.strokeType ?? ''}`}
+                            </span>
+                          </div>
+                          <div className="flex justify-between py-1">
+                            <span className="text-slate-500 dark:text-slate-400">Kolor / Masa</span>
+                            <span className="font-mono font-semibold text-right">
+                              {activeOwnedCar.motoSpec.colorName} · {activeOwnedCar.motoSpec.weightKg} kg
+                            </span>
+                          </div>
+                          <div className="flex justify-between py-1">
+                            <span className="text-slate-500 dark:text-slate-400">VIN / Cena zakupu</span>
+                            <span className="font-mono font-semibold text-right">
+                              {activeOwnedCar.vin ?? '—'} · {formatPLN(activeOwnedCar.purchasePrice)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between py-1">
+                            <span className="text-slate-500 dark:text-slate-400">Stan / Motogodziny</span>
+                            <span className="font-mono font-semibold text-right">
+                              {Math.round(activeOwnedCar.techPct ?? 100)}% · {(activeOwnedCar.motoSpec.motohours ?? 0).toFixed(1)} mth
+                              {typeof activeOwnedCar.motoSpec.batteryHealthPct === 'number'
+                                ? ` · SOH ${Math.round(activeOwnedCar.motoSpec.batteryHealthPct)}%`
+                                : ''}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2 py-1">
+                            <span className="text-slate-500 dark:text-slate-400 shrink-0">Dokumenty</span>
+                            <span className="font-medium text-right">
+                              {activeOwnedCar.motoSpec.documentsIssued.join(', ')}
+                            </span>
+                          </div>
+                        </div>
+                        {(activeOwnedCar.motoSpec.engineSwapHistory || []).length > 0 && (
+                          <div className="rounded-lg bg-slate-900/5 dark:bg-slate-950/60 p-2 space-y-1">
+                            <p className="text-[10px] font-bold uppercase text-orange-700 dark:text-orange-300">
+                              Historia swapów silnika ({(activeOwnedCar.motoSpec.engineSwapHistory || []).length}):
+                            </p>
+                            {(activeOwnedCar.motoSpec.engineSwapHistory || []).map((sw, idx) => (
+                              <p key={idx} className="text-[11px] font-mono">
+                                {sw.date}: {sw.fromLabel} → <strong>{sw.toLabel}</strong> ({formatPLN(sw.costPaid)})
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setMotoCenterServiceOpen(true)}
+                          className="w-full min-h-[38px] rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs cursor-pointer transition-colors"
+                        >
+                          🔧 Serwis / Swap silnika w MOTO CENTER
+                        </button>
+                      </div>
+                    ) : (
+                      <VehicleSpecsSummaryCard
+                        brand={activeOwnedCar.config.brand}
+                        modelName={activeOwnedCar.config.modelName}
+                        year={activeOwnedCar.year}
+                        pricePln={activeOwnedCar.currentValue}
+                        mileageKm={activeOwnedCar.mileageKm}
+                        fuelType={activeOwnedCar.fuelType ?? activeOwnedCar.config.fuelType ?? 'Benzyna'}
+                        cargoVariant={activeOwnedCar.cargoVariant ?? activeOwnedCar.config.cargoVariant}
+                        isDeliveryVan={activeOwnedCar.isDeliveryVan ?? activeOwnedCar.config.isDeliveryVan}
+                        isPassengerVariant={activeOwnedCar.isPassengerVariant ?? activeOwnedCar.config.isPassengerVariant}
+                        isTruckCatC={Boolean(activeOwnedCar.isTruckCatC ?? activeOwnedCar.config.isTruckCatC)}
+                        truckBodyTypeLabel={activeOwnedCar.truckBodyTypeLabel ?? activeOwnedCar.config.truckBodyTypeLabel}
+                        wheelbaseLabel={activeOwnedCar.wheelbaseLabel ?? activeOwnedCar.config.wheelbaseLabel}
+                        requiredLicenseCategory={activeOwnedCar.requiredLicenseCategory ?? activeOwnedCar.config.requiredLicenseCategory}
+                        hasTrailer={activeOwnedCar.hasTrailer ?? activeOwnedCar.config.hasTrailer}
+                        cargoLengthM={activeOwnedCar.cargoLengthM ?? activeOwnedCar.config.cargoLengthM}
+                        cargoWidthM={activeOwnedCar.cargoWidthM ?? activeOwnedCar.config.cargoWidthM}
+                        cargoHeightM={activeOwnedCar.cargoHeightM ?? activeOwnedCar.config.cargoHeightM}
+                        cargoVolumeM3={activeOwnedCar.cargoVolumeM3 ?? activeOwnedCar.config.cargoVolumeM3}
+                        cargoSpecsApproximate={activeOwnedCar.cargoSpecsApproximate ?? activeOwnedCar.config.cargoSpecsApproximate}
+                        cargoCatalogVolumeNote={activeOwnedCar.cargoCatalogVolumeNote ?? activeOwnedCar.config.cargoCatalogVolumeNote}
+                        gvwKg={activeOwnedCar.gvwKg ?? activeOwnedCar.config.gvwKg}
+                        payloadKg={activeOwnedCar.payloadKg ?? activeOwnedCar.config.payloadKg}
+                        compact
+                        title="Parametry pojazdu i paki"
+                      />
+                    )}
 
                     {activeOwnedCar.confiscatedByPolice ? (
                       <div className="rounded-xl border-2 border-red-500/70 bg-red-50 dark:bg-red-950/40 p-4 space-y-2">
@@ -3832,6 +3925,15 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
           initialCarId={autoCentrumModal.carId}
           initialTab={autoCentrumModal.tab}
           onClose={() => setAutoCentrumModal(null)}
+        />
+      )}
+
+      {motoCenterServiceOpen && (
+        <MotoCenterModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          initialTab="Serwis"
+          onClose={() => setMotoCenterServiceOpen(false)}
         />
       )}
 

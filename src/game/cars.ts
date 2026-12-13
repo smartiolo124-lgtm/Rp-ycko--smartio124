@@ -531,6 +531,8 @@ export interface OwnedCar {
   truckBodyTypeLabel?: string;
   wheelbaseLabel?: string;
   linkedTruckUid?: string;
+  motoSpec?: import('./types').OwnedMotoMetadata;
+  keyProfile?: import('./carKeys').CarKeyProfile;
 }
 
 export interface CarAdasCapabilities {

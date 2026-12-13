@@ -5,6 +5,7 @@ import {
   OwnedCar,
   SHOWROOM_MODELS,
 } from './cars';
+import { ensureCarKeyProfile } from './carKeys';
 import { LiveTrafficCar } from './liveWorld';
 import { getZabkaItemById } from './realEstate';
 import {
@@ -1595,24 +1596,27 @@ function buildOwnedCarFromTrafficDriver(
     ...calc.config,
     paintHex: driver.paintHex || calc.config.paintHex,
   };
-  return {
-    id: makeUid('car_hijack'),
-    config,
-    year: driver.year,
-    mileageKm: 8500 + Math.floor(Math.random() * 64000),
-    purchasePrice: 0,
-    currentValue: driver.marketValue,
-    monthlyUpkeep: Math.max(380, calc.monthlyUpkeep),
-    acquiredDate,
-    source: 'olx',
-    scenery: 'street',
-    plateNumber: driver.plateNumber,
-    fuelPct: 48 + Math.floor(Math.random() * 44),
-    techPct: 84 + Math.floor(Math.random() * 14),
-    isStolenUnregistered: true,
-    stolenFromDriverName: driver.name,
-    stolenReportedToPolice: true,
-  };
+  return ensureCarKeyProfile(
+    {
+      id: makeUid('car_hijack'),
+      config,
+      year: driver.year,
+      mileageKm: 8500 + Math.floor(Math.random() * 64000),
+      purchasePrice: 0,
+      currentValue: driver.marketValue,
+      monthlyUpkeep: Math.max(380, calc.monthlyUpkeep),
+      acquiredDate,
+      source: 'olx',
+      scenery: 'street',
+      plateNumber: driver.plateNumber,
+      fuelPct: 48 + Math.floor(Math.random() * 44),
+      techPct: 84 + Math.floor(Math.random() * 14),
+      isStolenUnregistered: true,
+      stolenFromDriverName: driver.name,
+      stolenReportedToPolice: true,
+    },
+    { provenanceOverride: 'stolen_hijacked_key', randomRoll: true }
+  );
 }
 
 function deriveLegalStatusSimple(legal: LegalState): LegalState['status'] {

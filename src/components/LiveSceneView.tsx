@@ -371,6 +371,9 @@ import {
   type ShopRobberySession,
 } from '../game/shopRobberySystem';
 import { GpsMinimapHud } from './GpsMinimapHud';
+import { CarKeyFobHud } from './CarKeyFobHud';
+import { resolveActivePlayerKeyVehicle, normalizeCarKeySettings } from '../game/carKeys';
+import type { CarKeyHudSettings, CarKeyProfile } from '../game/carKeys';
 import {
   getPrisonCellAssignment,
   getPrisonInmateSpec,
@@ -447,6 +450,7 @@ import {
 } from './HealthWelfareModals';
 import { SchoolInteriorModal } from './SchoolInteriorModal';
 import { AutoCentrumModal } from './AutoCentrumModal';
+import { MotoCenterModal } from './moto/MotoCenterModal';
 import { formatServiceDuration, isCarInWorkshopQueue } from '../game/carService';
 import { HideoutView } from './HideoutView';
 import {
@@ -915,6 +919,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     | 'mega_gym'
     | 'school_campus'
     | 'auto_centrum_a2'
+    | 'moto_center'
     | 'inpost_depot'
     | 'atm_bank'
     | 'nbp_bank'
@@ -1024,6 +1029,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     facility: 'independent_mechanic' | 'aso_centrum';
     carId?: string;
   } | null>(null);
+  const [openMotoCenterModal, setOpenMotoCenterModal] = useState(false);
   const [openRestaurantModal, setOpenRestaurantModal] = useState<RestaurantKind | null>(null);
   const [activeVenueOverlay, setActiveVenueOverlay] = useState<VenueStaySceneData | null>(null);
   const [activeInteriorBuilding, setActiveInteriorBuilding] = useState<EnterableBuildingSpec | null>(null);
@@ -1050,6 +1056,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     bsmRight: boolean;
     policeBehind: boolean;
     fotoradarAheadM: number | null;
+    nonHomologatedOnPublicRoad: boolean;
   }>({
     speedKmh: 0,
     rpm: 830,
@@ -1071,6 +1078,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     bsmRight: false,
     policeBehind: false,
     fotoradarAheadM: null,
+    nonHomologatedOnPublicRoad: false,
   });
   const [sceneryCameraMode, setSceneryCameraMode] = useState<'top_down' | 'cockpit_3d'>('top_down');
   const sceneryCameraModeRef = useRef<'top_down' | 'cockpit_3d'>('top_down');
@@ -1512,6 +1520,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       openMegaGymModal ||
       openSchoolModal ||
       openAutoCentrumModal ||
+      openMotoCenterModal ||
       openRestaurantModal ||
       activeVenueOverlay
   );
@@ -1567,6 +1576,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       openMegaGymModal ||
       openSchoolModal ||
       Boolean(openAutoCentrumModal) ||
+      openMotoCenterModal ||
       Boolean(openRestaurantModal) ||
       Boolean(openAtmKiosk) ||
       openGenericAtm ||
@@ -2269,6 +2279,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       case 'auto_centrum_a2':
         setOpenAutoCentrumModal({ tab: 'mechanic', facility: 'aso_centrum' });
         break;
+      case 'moto_center':
+        setOpenMotoCenterModal(true);
+        break;
       case 'inpost':
         setOpenInPostModal(true);
         break;
@@ -2584,6 +2597,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const handleBoardOwnCarManual = () => {
     const car = activeOwnedCarRef.current;
     if (!car) return;
+    if (car.keyProfile?.isLocked) {
+      showToast('err', '🔒 Pojazd jest zamknięty! Otwórz drzwi pilotem lub kluczykiem.');
+      return;
+    }
     const age = getExactAge(saveRef.current.birthDate, saveRef.current.currentDate).years;
     if (age < 18) {
       showToast('err', 'Prowadzenie własnego samochodu jest dostępne od 18 roku życia.');
@@ -2767,6 +2784,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const handleBoardOwnCarAsPassenger = (seatId: VehicleSeatId) => {
     const car = activeOwnedCarRef.current;
     if (!car) return;
+    if (car.keyProfile?.isLocked) {
+      showToast('err', '🔒 Pojazd jest zamknięty! Otwórz drzwi pilotem lub kluczykiem.');
+      return;
+    }
     if (seatId === 'driver') {
       handleBoardOwnCarManual();
       return;
@@ -5744,7 +5765,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           (gearboxNowTick === 'S' ? 1.16 : 1.0);
         const fuelPowerMult =
           activeCarNow?.fuelQuality === 'premium' ? FUEL_QUALITY_SPECS.premium.powerBoostMult : 1;
-        const baseTopForwardPx = clamp(440 + (carHp - 100) * 1.15, 420, 960) * fuelPowerMult; // up to ~240 km/h uncapped (+8% on VERVA 98)
+        const motoMeta = activeCarNow?.motoSpec;
+        const isOffroadMoto =
+          motoMeta?.motoCategory === 'cross_budget' ||
+          motoMeta?.motoCategory === 'motocross' ||
+          motoMeta?.motoCategory === 'enduro' ||
+          motoMeta?.motoCategory === 'electric_cross' ||
+          motoMeta?.motoCategory === 'quad';
+        const baseTopForwardPx = motoMeta?.topSpeedKmh
+          ? clamp(motoMeta.topSpeedKmh / DRIVE_PX_TO_KMH, 70, 1050) * fuelPowerMult
+          : clamp(440 + (carHp - 100) * 1.15, 420, 960) * fuelPowerMult; // up to ~240 km/h uncapped (+8% on VERVA 98)
         const customLimNow = customSpeedLimitRef.current;
         const limitMaxPx = customLimNow !== null ? clamp(customLimNow, 20, 260) / DRIVE_PX_TO_KMH : baseTopForwardPx;
         const onPavedRoad = isPointOnPavedSurface(drv.x, drv.y);
@@ -5752,11 +5782,18 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         const surfaceTopCapPx = onPavedRoad
           ? baseTopForwardPx
           : onDirtTrack
-            ? Math.min(baseTopForwardPx, Math.max(210, baseTopForwardPx * 0.68))
-            : Math.min(baseTopForwardPx, 185); // smooth off-road grass/field cap (~46 km/h) so asphalt roads stay distinctly faster & consistent
-        const surfaceDragMult = onPavedRoad ? 1 : onDirtTrack ? 1.35 : 2.15;
+            ? isOffroadMoto
+              ? Math.min(baseTopForwardPx, Math.max(240, baseTopForwardPx * 0.92))
+              : Math.min(baseTopForwardPx, Math.max(210, baseTopForwardPx * 0.68))
+            : isOffroadMoto
+              ? Math.min(baseTopForwardPx, Math.max(210, baseTopForwardPx * 0.72))
+              : Math.min(baseTopForwardPx, 185); // smooth off-road grass/field cap (~46 km/h) so asphalt roads stay distinctly faster & consistent
+        const surfaceDragMult = onPavedRoad ? 1 : onDirtTrack ? (isOffroadMoto ? 1.05 : 1.35) : isOffroadMoto ? 1.3 : 2.15;
         const maxForwardPx = Math.min(surfaceTopCapPx, limitMaxPx);
-        const maxReversePx = -135; // ~34 km/h reverse
+        const maxReversePx =
+          motoMeta && motoMeta.motoCategory !== 'quad'
+            ? -38 // walking push-back speed for 2-wheelers
+            : -135; // ~34 km/h reverse
         const driveWeatherNow = resolveLiveWeatherState({
           isoDate: sNow.currentDate,
           timeMinutes: sNow.currentTimeMinutes,
@@ -5768,7 +5805,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           activeStyleSpec.accelMult *
           modeAccelMult *
           fuelPowerMult *
-          (onPavedRoad ? 1 : onDirtTrack ? 0.84 : 0.65) *
+          (onPavedRoad ? 1 : onDirtTrack ? (isOffroadMoto ? 0.96 : 0.84) : isOffroadMoto ? 0.84 : 0.65) *
           (0.65 + 0.35 * driveWeatherNow.roadGripMult);
         const restNow = typeof sNow.restLevel === 'number' ? sNow.restLevel : 92;
 
@@ -7071,6 +7108,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         (sNow.intoxicationLevel || 0) >= 20;
       const osintMods = getPoliceSurveillanceModifiers(sNow);
       const isDrivingStolen = isDrivingNow && Boolean(activeOwnedCarRef.current?.isStolenUnregistered);
+      const isNonHomologatedRoadDrive =
+        isDrivingNow &&
+        Boolean(
+          activeOwnedCarRef.current?.motoSpec &&
+            !activeOwnedCarRef.current.motoSpec.hasHomologation &&
+            activeDriveRef.current &&
+            isPointOnPavedSurface(activeDriveRef.current.x, activeDriveRef.current.y)
+        );
       const isUnlicensedCityDrive = isDrivingNow && !sNow.hasDrivingLicense;
       const isWantedOutside =
         !inPrisonNow && legalNow.status === 'POSZUKIWANY' && !isInsideAnyBuildingNow && !isHiddenInAlleyNow;
@@ -7089,6 +7134,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           isDrugDriving ||
           isDuiCycling ||
           isDrivingStolen ||
+          isNonHomologatedRoadDrive ||
           isUnlicensedCityDrive ||
           pedSearch.allowed);
 
@@ -7258,6 +7304,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               triggerInteractiveDrivingStop(activeDriveRef.current, 'stolen', {
                 speedKmh: Math.max(40, currentDriveKmh),
                 locationLabel: currentStreetName,
+              });
+            }
+          } else if (isNonHomologatedRoadDrive && distP < 150 && activeDriveRef.current) {
+            patrol.cooldownUntilMs = nowMs + nextPassCooldownMs;
+            if (Math.random() < (isOutsideCityNow ? 0.55 : 0.42)) {
+              triggerInteractiveDrivingStop(activeDriveRef.current, 'no_ac', {
+                speedKmh: Math.max(30, currentDriveKmh),
+                locationLabel: `${currentStreetName} (brak homologacji drogowej!)`,
               });
             }
           } else if (isUnlicensedCityDrive && distP < 140 && activeDriveRef.current) {
@@ -8338,6 +8392,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             | 'mega_gym'
             | 'school_campus'
             | 'auto_centrum_a2'
+            | 'moto_center'
             | 'inpost_depot'
             | 'atm_bank'
             | 'nbp_bank'
@@ -8355,7 +8410,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 loc.id === 'highway_mop' ||
                 loc.id === 'highway_mop_east';
               const threshold =
-                loc.id === 'auto_centrum_a2' || loc.id === 'inpost_depot'
+                loc.id === 'auto_centrum_a2' || loc.id === 'inpost_depot' || loc.id === 'moto_center'
                   ? 250
                   : isGasOrMop || loc.id === 'mega_gym' || loc.id === 'east_city_gym' || loc.id === 'school_campus'
                     ? 185
@@ -8443,6 +8498,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   loc.id === 'mega_gym' ||
                   loc.id === 'school_campus' ||
                   loc.id === 'auto_centrum_a2' ||
+                  loc.id === 'moto_center' ||
                   loc.id === 'inpost_depot' ||
                   loc.id === 'atm_bank' ||
                   loc.id === 'nbp_bank'
@@ -8794,6 +8850,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             }
             const patrolNearNow = patrol.active && patrolDist < 420;
             const steerDegNow = Math.round((dNow.steerInput || 0) * 48);
+            const nonHomologatedOnPublicRoadNow = Boolean(
+              activeOwnedCarRef.current?.motoSpec &&
+                !activeOwnedCarRef.current.motoSpec.hasHomologation &&
+                isPointOnPavedSurface(dNow.x, dNow.y)
+            );
             const nextDriveHud = {
               speedKmh: dNow.speedKmh,
               rpm: Math.round(liveEngineRpmRef.current),
@@ -8815,6 +8876,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               bsmRight: bsmRightNow,
               policeBehind: policeBehindNow,
               fotoradarAheadM: nearestCamDistM,
+              nonHomologatedOnPublicRoad: nonHomologatedOnPublicRoadNow,
             };
             setDriveHud((prev) =>
               prev.speedKmh === nextDriveHud.speedKmh &&
@@ -8833,7 +8895,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               prev.bsmLeft === nextDriveHud.bsmLeft &&
               prev.bsmRight === nextDriveHud.bsmRight &&
               prev.policeBehind === nextDriveHud.policeBehind &&
-              prev.fotoradarAheadM === nextDriveHud.fotoradarAheadM
+              prev.fotoradarAheadM === nextDriveHud.fotoradarAheadM &&
+              prev.nonHomologatedOnPublicRoad === nextDriveHud.nonHomologatedOnPublicRoad
                 ? prev
                 : nextDriveHud
             );
@@ -9257,6 +9320,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 carClass: getCarClassFromBody(ownedCar.config.bodyType),
                 windowTintPct: ownedCar.config.windowTintPct,
                 spoilerStyle: ownedCar.config.spoilerStyle,
+                motoCategory: ownedCar.motoSpec?.motoCategory,
                 label: `${ownedCar.config.brand} ${ownedCar.config.modelName}`,
                 plateNumber: ownedCar.plateNumber,
                 occupied:
@@ -9398,6 +9462,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           headlightsMode: headlightsModeRef.current,
           inTunnel: isPointInCityTunnel(drv.x, drv.y),
           isSpeeding: drv.speedKmh > getRoadZoneInfoAtPoint(drv.x, drv.y).speedLimitKmh + 8,
+          isMoto: Boolean(activeOwnedCarRef.current?.motoSpec),
         });
       } else {
         renderLiveWorldCanvas(worldRenderArgs);
@@ -10578,15 +10643,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               ? curBrandMode.style
               : 'normal';
           return (
-            <div
-              className={`pointer-events-none absolute inset-x-0 top-0 ${
-                brandSystem.hasDriveModes
-                  ? 'bottom-[202px] sm:bottom-[216px]'
-                  : 'bottom-[172px] sm:bottom-[186px]'
-              } z-20 overflow-hidden`}
-            >
+            <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
               <DriverCockpitOverlay
                 car={activeOwnedCar}
+                cockpit3DLayout
                 speedKmh={driveHud.speedKmh}
                 rpm={driveHud.rpm}
                 maxRpm={brandSystem.maxRpm}
@@ -10636,10 +10696,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             brandSystem.modes.find((m) => m.id === activeModeId) || brandSystem.modes[0];
           return (
             <div
-              className={`pointer-events-none absolute top-10 md:top-2 z-26 flex ${
+              className={`pointer-events-none absolute z-26 flex ${
                 sceneryCameraMode === 'cockpit_3d'
-                  ? 'right-2 justify-end'
-                  : 'left-1/2 -translate-x-1/2 justify-center'
+                  ? 'top-1.5 right-2 justify-end scale-90 origin-top-right'
+                  : 'top-10 md:top-2 left-1/2 -translate-x-1/2 justify-center'
               }`}
             >
               <TopCarSpeedometerCluster
@@ -10670,6 +10730,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   if (v !== null) setSpeedLimitInput(String(v));
                 }}
               />
+              {driveHud.nonHomologatedOnPublicRoad && (
+                <div className="mt-1.5 rounded-lg border border-red-400/80 bg-red-950/92 px-2.5 py-1 text-[11px] font-bold text-red-100 shadow-lg">
+                  ⚠️ Brak homologacji na drodze publicznej — ryzyko mandatu! (Zjedź w teren)
+                </div>
+              )}
             </div>
           );
         })()}
@@ -10792,7 +10857,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
           const topOffsetClass =
             isDrivingMode && sceneryCameraMode === 'cockpit_3d'
-              ? 'top-[76px] md:top-[64px]'
+              ? 'top-[62px] md:top-[52px]'
               : 'top-2.5';
 
           return (
@@ -12636,6 +12701,17 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             </button>
           )}
 
+          {/* 4c-9d2. Salon Stacjonarny MOTO CENTER */}
+          {nearbyService === 'moto_center' && (
+            <button
+              type="button"
+              onClick={() => setOpenMotoCenterModal(true)}
+              className="w-full min-h-[46px] rounded-2xl border-2 border-orange-400/90 bg-gradient-to-r from-slate-950 via-orange-950/90 to-slate-950 hover:from-orange-950 hover:to-slate-900 px-4 py-2.5 text-sm font-black text-orange-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <span>🏍️ Wejdź do Salonu Stacjonarnego MOTO CENTER (Sprzedawca Marek · Oferta · Serwis)</span>
+            </button>
+          )}
+
           {/* 4c-9e. InPost Centrum Logistyczne (Poza miastem · S8) */}
           {nearbyService === 'inpost_depot' && (
             <button
@@ -13618,6 +13694,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   onSetTouchControl={(dir, active) => setPadDir(dir, active)}
                   onExitCar={handleExitOwnCar}
                   cameraMode={sceneryCameraMode}
+                  cockpitCompactBar={sceneryCameraMode === 'cockpit_3d'}
                   onToggleCameraMode={handleToggleSceneryCamera}
                   engineAudioMuted={engineAudioMuted}
                   onToggleEngineAudio={handleToggleEngineAudio}
@@ -13949,6 +14026,55 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           onToast={showToast}
         />
       )}
+
+      {/* Active Car Key Fob HUD Widget */}
+      {!inPrison && (() => {
+        const activeKeyCar = resolveActivePlayerKeyVehicle(save);
+        const carKeySettings = normalizeCarKeySettings(save.carKeySettings);
+        if (!activeKeyCar) return null;
+        return (
+          <CarKeyFobHud
+            car={activeKeyCar}
+            settings={carKeySettings}
+            onUpdateSettings={(newSettings) => {
+              onUpdateSave({
+                ...save,
+                carKeySettings: newSettings,
+              });
+            }}
+            onUpdateCarKey={(updatedKeyProfile) => {
+              if (save.activeDrive?.isDriving && save.activeDrive.stolenEscapeCar && save.activeDrive.stolenEscapeCar.id === activeKeyCar.id) {
+                onUpdateSave({
+                  ...save,
+                  activeDrive: {
+                    ...save.activeDrive,
+                    stolenEscapeCar: {
+                      ...save.activeDrive.stolenEscapeCar,
+                      keyProfile: updatedKeyProfile,
+                    },
+                  },
+                });
+              } else {
+                const updatedOwnedCars = (save.ownedCars || []).map((c) =>
+                  c.id === activeKeyCar.id ? { ...c, keyProfile: updatedKeyProfile } : c
+                );
+                onUpdateSave({
+                  ...save,
+                  ownedCars: updatedOwnedCars,
+                });
+              }
+            }}
+            onOpenTrunkModal={() => {
+              setOpenCarStashModal(true);
+            }}
+            onDenyLockBoarding={(reason) => {
+              showToast('err', reason);
+            }}
+            isDriving={Boolean(save.activeDrive?.isDriving) || isDrivingMode}
+            nearCar={true}
+          />
+        );
+      })()}
 
       {openHomeTableModal && (
         <HomeTableCashModal
@@ -16831,6 +16957,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           initialTab={openAutoCentrumModal.tab}
           initialFacility={openAutoCentrumModal.facility}
           onClose={() => setOpenAutoCentrumModal(null)}
+        />
+      )}
+
+      {/* Salon Stacjonarny MOTO CENTER */}
+      {openMotoCenterModal && (
+        <MotoCenterModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          inPhysicalSalon={true}
+          onClose={() => setOpenMotoCenterModal(false)}
         />
       )}
 

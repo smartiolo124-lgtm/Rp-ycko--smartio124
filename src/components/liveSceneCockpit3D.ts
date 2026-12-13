@@ -67,6 +67,7 @@ export interface Cockpit3DCameraState {
   headlightsMode: 'off' | 'drl' | 'low';
   inTunnel: boolean;
   isSpeeding?: boolean;
+  isMoto?: boolean;
 }
 
 interface Building3DSpec {
@@ -136,6 +137,8 @@ function getEnterableColors(theme: string): {
       return { height: 90, roofHex: '#7c2d12', facadeHex: '#d6d3d1', accentHex: '#38bdf8' };
     case 'workshop':
       return { height: 72, roofHex: '#3f3f46', facadeHex: '#52525b', accentHex: '#f97316' };
+    case 'moto_center':
+      return { height: 76, roofHex: '#0f172a', facadeHex: '#1e293b', accentHex: '#f97316' };
     default:
       return { height: 82, roofHex: '#334155', facadeHex: '#64748b', accentHex: '#38bdf8' };
   }
@@ -369,9 +372,9 @@ const queryStreetlamps3D = makePointGrid(STREETLAMPS);
 const querySpeedSigns3D = makePointGrid(ROAD_SPEED_SIGNS);
 const querySpeedCameras3D = makePointGrid(WORLD_SPEED_CAMERAS);
 
-const NEAR_Z = 16;
-const MAX_VIEW_DIST = 1480;
-const EYE_HEIGHT = 18.5;
+const NEAR_Z = 10;
+const MAX_VIEW_DIST = 1520;
+const EYE_HEIGHT = 13.2;
 
 function clipPolygonNearZ(pts: CamPt[], nearZ = NEAR_Z): CamPt[] {
   if (pts.length === 0) return [];
@@ -430,22 +433,28 @@ export function renderLiveWorldCockpit3D(
     liveTrains = [],
   } = args;
 
-  const camX = camState.x;
-  const camY = camState.y;
   const angle = camState.angle;
   const fx = Math.cos(angle);
   const fy = Math.sin(angle);
   const rx = -fy;
   const ry = fx;
 
+  // Position camera strictly at the driver's head/eyes behind the windshield, locked to vehicle heading
+  const headFwdOffset = camState.isMoto ? 6 : 11;
+  const headLatOffset = camState.isMoto ? 0 : -2.8;
+  const camX = camState.x + fx * headFwdOffset + rx * headLatOffset;
+  const camY = camState.y + fy * headFwdOffset + ry * headLatOffset;
+
   const absSpeed = Math.abs(camState.speedKmh);
   const speedNorm = Math.min(1, absSpeed / 160);
-  const focal = cw * (0.6 + speedNorm * 0.055);
+  // Calibrated focal length for ~86–93 deg horizontal FOV across desktop & Android viewports
+  const focal = Math.max(cw * 0.47, Math.min(cw * 0.53, chH * 0.44)) * (1 + speedNorm * 0.02);
   const pitchShift =
-    (camState.braking ? 9 : camState.gasPressed ? -5 : 0) +
-    Math.sin(nowSec * (6 + speedNorm * 8)) * (absSpeed > 4 ? 0.65 * speedNorm : 0);
-  const horizonY = Math.max(72, chH * 0.295) + pitchShift;
-  const rollRad = -camState.steerInput * Math.min(1, absSpeed / 55) * 0.026;
+    (camState.braking ? 4.5 : camState.gasPressed ? -2.5 : 0) +
+    Math.sin(nowSec * (6 + speedNorm * 8)) * (absSpeed > 4 ? 0.25 * speedNorm : 0);
+  // Aimed slightly downward and primarily forward onto the road, keeping horizon at ~34.5% height
+  const horizonY = Math.max(88, chH * 0.345) + pitchShift;
+  const rollRad = -camState.steerInput * Math.min(1, absSpeed / 70) * 0.015;
 
   const toCam = (wx: number, wy: number): CamPt => {
     const dx = wx - camX;
@@ -688,18 +697,28 @@ export function renderLiveWorldCockpit3D(
   const asphaltColor = lighting.phase === 'night' ? '#1c2330' : '#2f3745';
   const sidewalkColor = lighting.phase === 'night' ? '#334155' : '#94a3b8';
 
-  // Sidewalks along main city avenues
-  if (camX >= MC_DX - 400 && camX <= MC_DX + 6400 && camY >= MC_DY - 400 && camY <= MC_DY + 2400) {
+  // Sidewalks & road curbs along city avenues and all nearby roads (drawn before asphalt so intersections stay clean)
+  if (camX >= MC_DX - 400 && camX <= MC_DX + 6400 && camY >= MC_DY - 400 && camY <= MC_DY + 2900) {
     drawGroundRect({ x: MC_DX + 8, y: STREET_Y_TOP - 38, w: 6200, h: 38 }, sidewalkColor);
     drawGroundRect({ x: MC_DX + 8, y: STREET_Y_BOTTOM, w: 6200, h: 38 }, sidewalkColor);
     drawGroundRect({ x: MC_DX + 8, y: SOUTH_BLVD_Y_TOP - 32, w: 6200, h: 32 }, sidewalkColor);
     drawGroundRect({ x: MC_DX + 8, y: SOUTH_BLVD_Y_BOTTOM, w: 6200, h: 32 }, sidewalkColor);
     drawGroundRect({ x: MC_DX + 8, y: FAR_SOUTH_Y_TOP - 30, w: 6200, h: 30 }, sidewalkColor);
     drawGroundRect({ x: MC_DX + 8, y: FAR_SOUTH_Y_BOTTOM, w: 6200, h: 30 }, sidewalkColor);
+    drawGroundRect({ x: MC_DX + 3670, y: MC_DY + 2564, w: 580, h: 74 }, sidewalkColor);
   }
 
   for (const rd of nearbyRoads) {
-    drawGroundRect(rd, asphaltColor, '#475569', 1.2);
+    const isCityStreet = rd.w < 4600 && rd.h < 4600;
+    const curbPad = isCityStreet ? 12 : 7;
+    drawGroundRect(
+      { x: rd.x - curbPad, y: rd.y - curbPad, w: rd.w + curbPad * 2, h: rd.h + curbPad * 2 },
+      isCityStreet ? sidewalkColor : lighting.phase === 'night' ? '#334155' : '#64748b'
+    );
+  }
+
+  for (const rd of nearbyRoads) {
+    drawGroundRect(rd, asphaltColor, '#64748b', 1.4);
   }
 
   for (const lb of WORLD_ROADSIDE_LAYBYS) {
@@ -761,8 +780,9 @@ export function renderLiveWorldCockpit3D(
     }
   }
 
-  // Lane markings (dashed center lines & solid edge lines) for nearby roads
-  const lineCol = lighting.phase === 'night' ? 'rgba(241, 245, 249, 0.72)' : 'rgba(248, 250, 252, 0.85)';
+  // Lane markings (true 3D perspective dashed center lines & crisp edge lines) for nearby roads
+  const lineCol = lighting.phase === 'night' ? 'rgba(241, 245, 249, 0.82)' : 'rgba(248, 250, 252, 0.92)';
+  const edgeLineCol = lighting.phase === 'night' ? 'rgba(226, 232, 240, 0.48)' : 'rgba(241, 245, 249, 0.65)';
   for (const rd of nearbyRoads) {
     const isEw = rd.w >= rd.h;
     if (isEw) {
@@ -770,19 +790,31 @@ export function renderLiveWorldCockpit3D(
       const startX = Math.max(rd.x, Math.floor((camX - MAX_VIEW_DIST) / 70) * 70);
       const endX = Math.min(rd.x + rd.w, camX + MAX_VIEW_DIST);
       for (let x = startX; x < endX; x += 70) {
-        drawGroundLine(x, midY, Math.min(x + 34, endX), midY, lineCol, 2.2);
+        const dashW = Math.min(34, endX - x);
+        if (dashW <= 1) continue;
+        if (Math.hypot(x + dashW * 0.5 - camX, midY - camY) < 760) {
+          drawGroundRect({ x, y: midY - 1.3, w: dashW, h: 2.6 }, lineCol);
+        } else {
+          drawGroundLine(x, midY, x + dashW, midY, lineCol, 2.2);
+        }
       }
-      drawGroundLine(startX, rd.y + 4, endX, rd.y + 4, 'rgba(226,232,240,0.45)', 1.4);
-      drawGroundLine(startX, rd.y + rd.h - 4, endX, rd.y + rd.h - 4, 'rgba(226,232,240,0.45)', 1.4);
+      drawGroundLine(startX, rd.y + 4, endX, rd.y + 4, edgeLineCol, 1.8);
+      drawGroundLine(startX, rd.y + rd.h - 4, endX, rd.y + rd.h - 4, edgeLineCol, 1.8);
     } else {
       const midX = rd.x + rd.w / 2;
       const startY = Math.max(rd.y, Math.floor((camY - MAX_VIEW_DIST) / 70) * 70);
       const endY = Math.min(rd.y + rd.h, camY + MAX_VIEW_DIST);
       for (let y = startY; y < endY; y += 70) {
-        drawGroundLine(midX, y, midX, Math.min(y + 34, endY), lineCol, 2.2);
+        const dashH = Math.min(34, endY - y);
+        if (dashH <= 1) continue;
+        if (Math.hypot(midX - camX, y + dashH * 0.5 - camY) < 760) {
+          drawGroundRect({ x: midX - 1.3, y, w: 2.6, h: dashH }, lineCol);
+        } else {
+          drawGroundLine(midX, y, midX, y + dashH, lineCol, 2.2);
+        }
       }
-      drawGroundLine(rd.x + 4, startY, rd.x + 4, endY, 'rgba(226,232,240,0.45)', 1.4);
-      drawGroundLine(rd.x + rd.w - 4, startY, rd.x + rd.w - 4, endY, 'rgba(226,232,240,0.45)', 1.4);
+      drawGroundLine(rd.x + 4, startY, rd.x + 4, endY, edgeLineCol, 1.8);
+      drawGroundLine(rd.x + rd.w - 4, startY, rd.x + rd.w - 4, endY, edgeLineCol, 1.8);
     }
   }
 
@@ -1619,23 +1651,23 @@ export function renderLiveWorldCockpit3D(
     }
   }
 
-  // 6. HORIZON ATMOSPHERIC HAZE & WEATHER FOG
+  // 6. HORIZON ATMOSPHERIC HAZE & WEATHER FOG (kept subtle at horizon so foreground road stays crisp)
   const fogDensity = weather?.fogDensity ?? 0;
-  const hazeAlpha = Math.min(0.88, 0.18 + fogDensity * 0.58 + (lighting.phase === 'night' ? 0.12 : 0));
+  const hazeAlpha = Math.min(0.68, 0.08 + fogDensity * 0.45 + (lighting.phase === 'night' ? 0.06 : 0));
   const hazeColor =
     inTunnel
-      ? `rgba(15, 23, 42, ${Math.min(0.6, hazeAlpha)})`
+      ? `rgba(15, 23, 42, ${Math.min(0.45, hazeAlpha)})`
       : lighting.phase === 'night'
         ? `rgba(15, 23, 42, ${hazeAlpha})`
         : isRainOrFog
           ? `rgba(148, 163, 184, ${hazeAlpha})`
-          : `rgba(186, 230, 253, ${hazeAlpha * 0.55})`;
-  const hazeGrad = ctx.createLinearGradient(0, horizonY - 26, 0, horizonY + 52);
+          : `rgba(186, 230, 253, ${hazeAlpha * 0.45})`;
+  const hazeGrad = ctx.createLinearGradient(0, horizonY - 16, 0, horizonY + 28);
   hazeGrad.addColorStop(0, 'rgba(0,0,0,0)');
   hazeGrad.addColorStop(0.5, hazeColor);
   hazeGrad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = hazeGrad;
-  ctx.fillRect(-40, horizonY - 28, cw + 80, 82);
+  ctx.fillRect(-40, horizonY - 18, cw + 80, 48);
 
   ctx.restore(); // End roll transform
 
@@ -1644,7 +1676,7 @@ export function renderLiveWorldCockpit3D(
   const snowInt = weather?.snowIntensity ?? 0;
   if (rainInt > 0.04 && !inTunnel) {
     const count = Math.round(35 + rainInt * 85);
-    ctx.strokeStyle = `rgba(186, 230, 253, ${0.28 + rainInt * 0.25})`;
+    ctx.strokeStyle = `rgba(186, 230, 253, ${0.24 + rainInt * 0.22})`;
     ctx.lineWidth = 1.1;
     for (let i = 0; i < count; i++) {
       const rxP = ((i * 197 + Math.floor(nowSec * (480 + absSpeed * 3))) % (cw + 120)) - 60;
@@ -1658,7 +1690,7 @@ export function renderLiveWorldCockpit3D(
   }
   if (snowInt > 0.04 && !inTunnel) {
     const count = Math.round(30 + snowInt * 70);
-    ctx.fillStyle = `rgba(248, 250, 252, ${0.45 + snowInt * 0.4})`;
+    ctx.fillStyle = `rgba(248, 250, 252, ${0.4 + snowInt * 0.35})`;
     for (let i = 0; i < count; i++) {
       const sxP = ((i * 223 + Math.sin(nowSec + i) * 35 + nowSec * 40) % cw + cw) % cw;
       const syP = ((i * 149 + nowSec * (140 + absSpeed * 2.5)) % chH + chH) % chH;
@@ -1669,9 +1701,9 @@ export function renderLiveWorldCockpit3D(
     }
   }
 
-  // City tunnel indicator edge vignette when inside tunnel
-  if (inTunnel || CITY_TUNNEL_RECT.x < 0) {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+  // Light subtle edge darkening only inside tunnels (never blocks road clarity)
+  if (inTunnel) {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
     ctx.fillRect(0, 0, cw, chH);
   }
 

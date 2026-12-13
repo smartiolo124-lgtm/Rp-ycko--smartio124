@@ -69,6 +69,7 @@ import {
   STANDARD_GSR2_SAFETY_SYSTEMS,
   AcInsuranceTier,
 } from './cars';
+import { DEFAULT_CAR_KEY_SETTINGS, ensureCarKeyProfile } from './carKeys';
 import {
   AC_INSURANCE_TIERS,
   applyCompletedServiceOrderToCar,
@@ -88,6 +89,8 @@ import { BankFundsSourceId, executeRealisticCashDeposit } from './bankAmlSystem'
 import { getTruckingState, tickTruckingDaily, tickTruckingMinutes } from './truckingEngine';
 import { CAT_C_BODY_VARIANTS, getTruckSpecById } from './truckingCatalog';
 import { OwnedTruck, TruckBodyTypeId, TruckBrand } from './truckingTypes';
+import { getDefaultStockMap } from './motoCatalog';
+import { generateMotoUsedListings, tickMotoOrdersAndServices } from './motoEngine';
 import {
   consumeMedicationEffect,
   createInitialHealthAndWelfareState,
@@ -670,6 +673,7 @@ export function createNewSaveGame(
     impoundedCars: [],
     selectedCarId: null,
     parkedVehiclePos: null,
+    carKeySettings: { ...DEFAULT_CAR_KEY_SETTINGS },
     intoxicationLevel: 0,
     happiness: adjustedStartHappiness,
     happinessStageLabel: startStageInfo.displayLabel,
@@ -709,6 +713,12 @@ export function createNewSaveGame(
     electronics: { ownedIds: [], powerBankChargePct: 0, lastRemoteGigDate: null, remoteGigsToday: 0 },
     homeGym: { ownedIds: [], totalHomeWorkouts: 0, lastWorkoutDate: null, workoutsToday: 0 },
     onlineOrders: [],
+    motoCart: [],
+    motoOrders: [],
+    motoServiceOrders: [],
+    motoUsedListings: generateMotoUsedListings(startDate, 14),
+    motoCenterStock: getDefaultStockMap(),
+    ownedMotoAccessories: [],
     forumComments: [],
     forumLikedIds: [],
     ownedWatchIds: [],
@@ -834,7 +844,7 @@ export function getCarsTotalValue(state: SaveGame): number {
 }
 
 export function getActiveGarageCarCount(state: SaveGame): number {
-  return (state.ownedCars || []).filter((c) => !c.confiscatedByPolice).length;
+  return (state.ownedCars || []).filter((c) => !c.confiscatedByPolice && !c.motoSpec).length;
 }
 
 export function createInitialRealEstateState(): RealEstateState {
@@ -2233,6 +2243,13 @@ export function advanceDays(
     for (const h of truckDay.highlights) {
       highlights.push(h);
     }
+
+    // 9. E-MOBILITY & MOTO CENTER delivery + service/swap simulation (24h per day)
+    const motoDay = tickMotoOrdersAndServices(state, 1440);
+    state = motoDay.nextState;
+    for (const h of motoDay.highlights) {
+      highlights.push(h);
+    }
   }
 
   const netCashChange = round2(state.balance - startBalance);
@@ -2425,7 +2442,8 @@ export function advanceGameMinutes(
     const afterMechanic = tickMechanicOrdersInternal(ticked, safeAdd, ticked.currentDate).nextState;
     const afterLegal = advanceLegalTimers(afterMechanic, safeAdd).nextState;
     const afterTrucking = tickTruckingMinutes(afterLegal, safeAdd);
-    return applyPrisonFatigueBehaviorCheck(afterTrucking);
+    const afterMoto = tickMotoOrdersAndServices(afterTrucking, safeAdd).nextState;
+    return applyPrisonFatigueBehaviorCheck(afterMoto);
   }
 
   const advanced = advanceDays(
@@ -5275,11 +5293,12 @@ export function buyShowroomCar(
     gvwKg: config.gvwKg,
     payloadKg: config.payloadKg,
   };
+  const newCarWithKey = ensureCarKeyProfile(newCar, { provenanceOverride: 'owner', randomRoll: true });
 
   next = {
     ...next,
-    ownedCars: [newCar, ...(next.ownedCars || [])],
-    selectedCarId: newCar.id,
+    ownedCars: [newCarWithKey, ...(next.ownedCars || [])],
+    selectedCarId: newCarWithKey.id,
     stress: clamp(next.stress - 15, 0, 100),
   };
 
@@ -5485,10 +5504,15 @@ export function buyOlxCar(
     };
   }
 
+  const ownedCarWithKey = ensureCarKeyProfile(ownedCar, {
+    provenanceOverride: 'used_owner',
+    randomRoll: true,
+  });
+
   next = {
     ...next,
-    ownedCars: [ownedCar, ...(next.ownedCars || [])],
-    selectedCarId: next.selectedCarId || ownedCar.id,
+    ownedCars: [ownedCarWithKey, ...(next.ownedCars || [])],
+    selectedCarId: next.selectedCarId || ownedCarWithKey.id,
     olxListings: (next.olxListings || []).filter((l) => l.id !== listingId),
     stress: clamp(next.stress - 10, 0, 100),
     trucking: nextTrucking,
@@ -6939,22 +6963,25 @@ export function resolveRelayTheftSuccess(
 
   if (rewardMode === 'store_in_hideout') {
     const hideout = getHideoutState(next);
-    const stolenCar: OwnedCar = {
-      id: uid('car_stolen'),
-      config: target.config,
-      purchasePrice: 0,
-      currentValue: Math.round(target.marketValuePln * 0.85),
-      mileageKm: 12000 + Math.floor(Math.random() * 28000),
-      year: target.year,
-      acquiredDate: next.currentDate,
-      source: 'olx',
-      scenery: 'garage',
-      plateNumber: generatePolishPlate(),
-      monthlyUpkeep: Math.round(450 + target.config.hp * 2.1),
-      fuelPct: 72,
-      techPct: 88,
-      isStolenUnregistered: true,
-    };
+    const stolenCar: OwnedCar = ensureCarKeyProfile(
+      {
+        id: uid('car_stolen'),
+        config: target.config,
+        purchasePrice: 0,
+        currentValue: Math.round(target.marketValuePln * 0.85),
+        mileageKm: 12000 + Math.floor(Math.random() * 28000),
+        year: target.year,
+        acquiredDate: next.currentDate,
+        source: 'olx',
+        scenery: 'garage',
+        plateNumber: generatePolishPlate(),
+        monthlyUpkeep: Math.round(450 + target.config.hp * 2.1),
+        fuelPct: 72,
+        techPct: 88,
+        isStolenUnregistered: true,
+      },
+      { provenanceOverride: 'stolen_relay_clone', randomRoll: true }
+    );
     next = {
       ...next,
       hideout: {
@@ -6997,22 +7024,25 @@ export function resolveRelayTheftSuccess(
     amount: -fee,
   });
 
-  const newCar: OwnedCar = {
-    id: uid('car_stolen'),
-    config: target.config,
-    purchasePrice: fee,
-    currentValue: Math.round(target.marketValuePln * 0.85),
-    mileageKm: 12000 + Math.floor(Math.random() * 28000),
-    year: target.year,
-    acquiredDate: next.currentDate,
-    source: 'olx',
-    scenery: 'garage',
-    plateNumber: generatePolishPlate(),
-    monthlyUpkeep: Math.round(450 + target.config.hp * 2.1),
-    fuelPct: 72,
-    techPct: 88,
-    isStolenUnregistered: true,
-  };
+  const newCar: OwnedCar = ensureCarKeyProfile(
+    {
+      id: uid('car_stolen'),
+      config: target.config,
+      purchasePrice: fee,
+      currentValue: Math.round(target.marketValuePln * 0.85),
+      mileageKm: 12000 + Math.floor(Math.random() * 28000),
+      year: target.year,
+      acquiredDate: next.currentDate,
+      source: 'olx',
+      scenery: 'garage',
+      plateNumber: generatePolishPlate(),
+      monthlyUpkeep: Math.round(450 + target.config.hp * 2.1),
+      fuelPct: 72,
+      techPct: 88,
+      isStolenUnregistered: true,
+    },
+    { provenanceOverride: 'stolen_relay_clone', randomRoll: true }
+  );
 
   next = {
     ...next,
@@ -7497,47 +7527,50 @@ export function startChopShopEscapeDrive(
   const exact75Payout = Math.max(400, Math.round(payload.marketValue * 0.75));
   const wasNight = isChopShopNightWindow(state.currentTimeMinutes);
 
-  const stolenEscapeCar: OwnedCar = {
-    id: uid('car_chop_escape'),
-    config: {
-      brand: payload.brand,
-      modelId: payload.modelId,
-      modelName: payload.modelName,
-      photoUrl: payload.photoUrl || matchedUsed?.photoUrl,
-      bodyType: payload.bodyType,
-      trimLevel: 1,
-      trimName: 'Standard',
-      engineId: 'live_eng',
-      engineLabel: matchedUsed ? `${matchedUsed.engines[0].label} (${payload.hp} KM)` : `${payload.hp} KM`,
-      drive: payload.bodyType === 'suv' || payload.bodyType === 'supercar' ? 'AWD' : 'FWD',
-      hp: payload.hp,
-      paintId: 'live_paint',
-      paintHex: payload.paintHex,
-      paintMetalness: 0.55,
-      paintRoughness: 0.3,
-      wheelId: 'live_wheel',
-      wheelHex: '#cbd5e1',
-      wheelStyle: 'sport',
-      blackPack: false,
-      caliperId: 'silver',
-      caliperHex: '#94a3b8',
-      interiorId: 'dark',
-      interiorHex: '#1e293b',
-      interiorAccentHex: '#334155',
+  const stolenEscapeCar: OwnedCar = ensureCarKeyProfile(
+    {
+      id: uid('car_chop_escape'),
+      config: {
+        brand: payload.brand,
+        modelId: payload.modelId,
+        modelName: payload.modelName,
+        photoUrl: payload.photoUrl || matchedUsed?.photoUrl,
+        bodyType: payload.bodyType,
+        trimLevel: 1,
+        trimName: 'Standard',
+        engineId: 'live_eng',
+        engineLabel: matchedUsed ? `${matchedUsed.engines[0].label} (${payload.hp} KM)` : `${payload.hp} KM`,
+        drive: payload.bodyType === 'suv' || payload.bodyType === 'supercar' ? 'AWD' : 'FWD',
+        hp: payload.hp,
+        paintId: 'live_paint',
+        paintHex: payload.paintHex,
+        paintMetalness: 0.55,
+        paintRoughness: 0.3,
+        wheelId: 'live_wheel',
+        wheelHex: '#cbd5e1',
+        wheelStyle: 'sport',
+        blackPack: false,
+        caliperId: 'silver',
+        caliperHex: '#94a3b8',
+        interiorId: 'dark',
+        interiorHex: '#1e293b',
+        interiorAccentHex: '#334155',
+      },
+      year: payload.year,
+      mileageKm: 52000 + Math.floor(Math.random() * 110000),
+      purchasePrice: 0,
+      currentValue: payload.marketValue,
+      monthlyUpkeep: Math.max(220, Math.round(240 + payload.hp * 1.45)),
+      acquiredDate: state.currentDate,
+      source: 'olx',
+      scenery: 'garage',
+      plateNumber: generatePolishPlate(),
+      fuelPct: 74,
+      techPct: 88,
+      isStolenUnregistered: true,
     },
-    year: payload.year,
-    mileageKm: 52000 + Math.floor(Math.random() * 110000),
-    purchasePrice: 0,
-    currentValue: payload.marketValue,
-    monthlyUpkeep: Math.max(220, Math.round(240 + payload.hp * 1.45)),
-    acquiredDate: state.currentDate,
-    source: 'olx',
-    scenery: 'garage',
-    plateNumber: generatePolishPlate(),
-    fuelPct: 74,
-    techPct: 88,
-    isStolenUnregistered: true,
-  };
+    { provenanceOverride: 'stolen_hotwired', randomRoll: true }
+  );
 
   const isCasinoVip = Boolean(payload.isCasinoVipCar);
   const immediateAlert = opts.witnessReportedPlate || isCasinoVip;
@@ -8125,47 +8158,50 @@ export function resolveLiveCarTheft(
 
   // Mode: 'garage' — add directly to player's OwnedCar collection
   const matchedUsed = getUsedModelById(payload.modelId);
-  const newCar: OwnedCar = {
-    id: uid('car_live_stolen'),
-    config: {
-      brand: payload.brand,
-      modelId: payload.modelId,
-      modelName: payload.modelName,
-      photoUrl: payload.photoUrl || matchedUsed?.photoUrl,
-      bodyType: payload.bodyType,
-      trimLevel: 1,
-      trimName: 'Standard',
-      engineId: 'live_eng',
-      engineLabel: matchedUsed ? `${matchedUsed.engines[0].label} (${payload.hp} KM)` : `${payload.hp} KM`,
-      drive: payload.bodyType === 'suv' || payload.bodyType === 'supercar' ? 'AWD' : 'FWD',
-      hp: payload.hp,
-      paintId: 'live_paint',
-      paintHex: payload.paintHex,
-      paintMetalness: 0.55,
-      paintRoughness: 0.3,
-      wheelId: 'live_wheel',
-      wheelHex: '#cbd5e1',
-      wheelStyle: 'sport',
-      blackPack: false,
-      caliperId: 'silver',
-      caliperHex: '#94a3b8',
-      interiorId: 'dark',
-      interiorHex: '#1e293b',
-      interiorAccentHex: '#334155',
+  const newCar: OwnedCar = ensureCarKeyProfile(
+    {
+      id: uid('car_live_stolen'),
+      config: {
+        brand: payload.brand,
+        modelId: payload.modelId,
+        modelName: payload.modelName,
+        photoUrl: payload.photoUrl || matchedUsed?.photoUrl,
+        bodyType: payload.bodyType,
+        trimLevel: 1,
+        trimName: 'Standard',
+        engineId: 'live_eng',
+        engineLabel: matchedUsed ? `${matchedUsed.engines[0].label} (${payload.hp} KM)` : `${payload.hp} KM`,
+        drive: payload.bodyType === 'suv' || payload.bodyType === 'supercar' ? 'AWD' : 'FWD',
+        hp: payload.hp,
+        paintId: 'live_paint',
+        paintHex: payload.paintHex,
+        paintMetalness: 0.55,
+        paintRoughness: 0.3,
+        wheelId: 'live_wheel',
+        wheelHex: '#cbd5e1',
+        wheelStyle: 'sport',
+        blackPack: false,
+        caliperId: 'silver',
+        caliperHex: '#94a3b8',
+        interiorId: 'dark',
+        interiorHex: '#1e293b',
+        interiorAccentHex: '#334155',
+      },
+      year: payload.year,
+      mileageKm: 48000 + Math.floor(Math.random() * 135000),
+      purchasePrice: 0,
+      currentValue: Math.round(payload.marketValue * 0.88),
+      monthlyUpkeep: Math.max(220, Math.round(240 + payload.hp * 1.45)),
+      acquiredDate: state.currentDate,
+      source: 'olx',
+      scenery: 'garage',
+      plateNumber: generatePolishPlate(),
+      fuelPct: 68,
+      techPct: 86,
+      isStolenUnregistered: true,
     },
-    year: payload.year,
-    mileageKm: 48000 + Math.floor(Math.random() * 135000),
-    purchasePrice: 0,
-    currentValue: Math.round(payload.marketValue * 0.88),
-    monthlyUpkeep: Math.max(220, Math.round(240 + payload.hp * 1.45)),
-    acquiredDate: state.currentDate,
-    source: 'olx',
-    scenery: 'garage',
-    plateNumber: generatePolishPlate(),
-    fuelPct: 68,
-    techPct: 86,
-    isStolenUnregistered: true,
-  };
+    { provenanceOverride: 'stolen_hotwired', randomRoll: true }
+  );
 
   const garageTheftStress = computeCriminalStressDelta(
     22,
@@ -17605,11 +17641,12 @@ export function buyDealershipCarInLive(
     gvwKg: calc.config.gvwKg,
     payloadKg: calc.config.payloadKg,
   };
+  const newCarWithKey = ensureCarKeyProfile(newCar, { provenanceOverride: 'owner', randomRoll: true });
 
   next = {
     ...next,
-    ownedCars: [newCar, ...(next.ownedCars || [])],
-    selectedCarId: newCar.id,
+    ownedCars: [newCarWithKey, ...(next.ownedCars || [])],
+    selectedCarId: newCarWithKey.id,
     parkedVehiclePos: options?.parkPos ?? next.parkedVehiclePos ?? null,
     stress: clamp(next.stress - 15, 0, 100),
   };
@@ -17907,6 +17944,7 @@ export function finalizeApprovedCarLoanPickup(
     gvwKg: calc.config.gvwKg,
     payloadKg: calc.config.payloadKg,
   };
+  const newCarWithKey = ensureCarKeyProfile(newCar, { provenanceOverride: 'owner', randomRoll: true });
 
   next = {
     ...next,
@@ -17914,8 +17952,8 @@ export function finalizeApprovedCarLoanPickup(
     carLoanApplications: apps.map((a) =>
       a.id === applicationId ? { ...a, status: 'completed' as const } : a
     ),
-    ownedCars: [newCar, ...(next.ownedCars || [])],
-    selectedCarId: newCar.id,
+    ownedCars: [newCarWithKey, ...(next.ownedCars || [])],
+    selectedCarId: newCarWithKey.id,
     parkedVehiclePos: terms.parkPos ?? app.parkSpot ?? next.parkedVehiclePos ?? null,
     creditScore: clamp(next.creditScore - 8, 300, 850),
     stress: clamp(next.stress - 15, 0, 100),
@@ -24190,10 +24228,10 @@ export function recoverImpoundedCar(
     });
   }
 
-  const restoredCar: OwnedCar = {
+  const restoredCar: OwnedCar = ensureCarKeyProfile({
     ...rec.car,
     fuelPct: Math.max(25, rec.car.fuelPct ?? 50),
-  };
+  });
 
   next = {
     ...next,
@@ -27935,20 +27973,56 @@ function buildFamilyLoanerCarForWealth(state: SaveGame, lender: 'Mama' | 'Tata')
   if (showroomModelId) {
     const spec = SHOWROOM_MODELS.find((m) => m.id === showroomModelId) ?? SHOWROOM_MODELS[0];
     const calc = calculateModelConfiguration(spec, {});
-    return {
+    return ensureCarKeyProfile(
+      {
+        id: uid('famcar'),
+        config: calc.config,
+        year: Math.max(2022, curYear - 1),
+        mileageKm: 18500,
+        purchasePrice: calc.totalPrice,
+        currentValue: Math.round(calc.totalPrice * 0.86),
+        monthlyUpkeep: 0,
+        acquiredDate: state.currentDate,
+        source: 'showroom',
+        scenery: 'driveway',
+        plateNumber: generatePolishPlate(),
+        fuelPct: 85,
+        techPct: 98,
+        isStolenUnregistered: false,
+        acPolicyActive: true,
+        acPaidUntilDate: addMonthsISO(state.currentDate, 6),
+        acMonthlyPremium: 0,
+        acAutoRenew: false,
+        isFamilyLoaner: true,
+        familyLoanerDueDate: addDaysISO(state.currentDate, 2),
+        familyLoanerLender: lender,
+      },
+      { provenanceOverride: 'borrowed', randomRoll: true }
+    );
+  }
+
+  const usedSpec = getUsedModelById(usedModelId) ?? USED_CAR_MODELS[0];
+  const listing = generateSingleUsedCarListing(usedSpec, state.currentDate);
+  return ensureCarKeyProfile(
+    {
       id: uid('famcar'),
-      config: calc.config,
-      year: Math.max(2022, curYear - 1),
-      mileageKm: 18500,
-      purchasePrice: calc.totalPrice,
-      currentValue: Math.round(calc.totalPrice * 0.86),
+      config: listing.config,
+      year: listing.year,
+      mileageKm: listing.mileageKm,
+      purchasePrice: listing.currentPrice,
+      currentValue: listing.currentPrice,
       monthlyUpkeep: 0,
       acquiredDate: state.currentDate,
-      source: 'showroom',
+      source: 'olx',
       scenery: 'driveway',
       plateNumber: generatePolishPlate(),
-      fuelPct: 85,
-      techPct: 98,
+      tier: listing.tier,
+      fuelType: listing.fuelType,
+      gearbox: listing.gearbox,
+      technicalCondition: 'Dobry',
+      visualCondition: 'Dobry',
+      fuelPct: 78,
+      techPct: 92,
       isStolenUnregistered: false,
       acPolicyActive: true,
       acPaidUntilDate: addMonthsISO(state.currentDate, 6),
@@ -27957,39 +28031,9 @@ function buildFamilyLoanerCarForWealth(state: SaveGame, lender: 'Mama' | 'Tata')
       isFamilyLoaner: true,
       familyLoanerDueDate: addDaysISO(state.currentDate, 2),
       familyLoanerLender: lender,
-    };
-  }
-
-  const usedSpec = getUsedModelById(usedModelId) ?? USED_CAR_MODELS[0];
-  const listing = generateSingleUsedCarListing(usedSpec, state.currentDate);
-  return {
-    id: uid('famcar'),
-    config: listing.config,
-    year: listing.year,
-    mileageKm: listing.mileageKm,
-    purchasePrice: listing.currentPrice,
-    currentValue: listing.currentPrice,
-    monthlyUpkeep: 0,
-    acquiredDate: state.currentDate,
-    source: 'olx',
-    scenery: 'driveway',
-    plateNumber: generatePolishPlate(),
-    tier: listing.tier,
-    fuelType: listing.fuelType,
-    gearbox: listing.gearbox,
-    technicalCondition: 'Dobry',
-    visualCondition: 'Dobry',
-    fuelPct: 78,
-    techPct: 92,
-    isStolenUnregistered: false,
-    acPolicyActive: true,
-    acPaidUntilDate: addMonthsISO(state.currentDate, 6),
-    acMonthlyPremium: 0,
-    acAutoRenew: false,
-    isFamilyLoaner: true,
-    familyLoanerDueDate: addDaysISO(state.currentDate, 2),
-    familyLoanerLender: lender,
-  };
+    },
+    { provenanceOverride: 'borrowed', randomRoll: true }
+  );
 }
 
 export function borrowFamilyCar(
@@ -28149,11 +28193,12 @@ export function deliverParentShowroomCar(
     gvwKg: calc.config.gvwKg,
     payloadKg: calc.config.payloadKg,
   };
+  const newCarWithKey = ensureCarKeyProfile(newCar, { provenanceOverride: 'owner', randomRoll: true });
 
   let next: SaveGame = {
     ...state,
-    ownedCars: [newCar, ...(state.ownedCars || [])],
-    selectedCarId: newCar.id,
+    ownedCars: [newCarWithKey, ...(state.ownedCars || [])],
+    selectedCarId: newCarWithKey.id,
     lastParentCarGiftDate: state.currentDate,
     trust: clamp(state.trust - 3, 0, 100),
   };
@@ -28254,11 +28299,15 @@ export function deliverParentUsedCar(
     cargoCatalogVolumeNote: listing.cargoCatalogVolumeNote ?? listing.config.cargoCatalogVolumeNote,
     cargoVariant: listing.cargoVariant ?? listing.config.cargoVariant,
   };
+  const ownedCarWithKey = ensureCarKeyProfile(ownedCar, {
+    provenanceOverride: 'used_owner',
+    randomRoll: true,
+  });
 
   let next: SaveGame = {
     ...state,
-    ownedCars: [ownedCar, ...(state.ownedCars || [])],
-    selectedCarId: ownedCar.id,
+    ownedCars: [ownedCarWithKey, ...(state.ownedCars || [])],
+    selectedCarId: ownedCarWithKey.id,
     olxListings: removeOlxId
       ? (state.olxListings || []).filter((l) => l.id !== removeOlxId)
       : state.olxListings,
@@ -28449,11 +28498,12 @@ export function startCarLeasingPurchase(
     gvwKg: config.gvwKg,
     payloadKg: config.payloadKg,
   };
+  const leasedCarWithKey = ensureCarKeyProfile(leasedCar, { provenanceOverride: 'owner', randomRoll: true });
 
   next = {
     ...next,
-    ownedCars: [leasedCar, ...(next.ownedCars || [])],
-    selectedCarId: leasedCar.id,
+    ownedCars: [leasedCarWithKey, ...(next.ownedCars || [])],
+    selectedCarId: leasedCarWithKey.id,
     parkedVehiclePos: options?.parkPos ?? next.parkedVehiclePos ?? null,
     stress: clamp(next.stress - 14, 0, 100),
   };

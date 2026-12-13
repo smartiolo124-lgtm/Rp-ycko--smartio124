@@ -1,5 +1,6 @@
 import { addDaysISO, formatPLN, getExactAge } from './catalog';
 import { CarBodyType, CarConfiguration, OwnedCar } from './cars';
+import { ensureCarKeyProfile } from './carKeys';
 import { TRUCK_MEDIA } from './truckingCatalog';
 import { BankTransaction, SaveGame } from './types';
 
@@ -2983,7 +2984,7 @@ function buildOwnedCarFromPortalOffer(
             ? 2
             : 5;
 
-  return {
+  const built: OwnedCar = {
     id: `car-portal-${offer.id}-${Date.now()}`,
     config,
     year: offer.year,
@@ -3024,6 +3025,10 @@ function buildOwnedCarFromPortalOffer(
     rentalEndDate: options.rentalEndDate,
     rentalPortalName: options.isRental ? PORTAL_META[offer.portalKey].name : undefined,
   };
+  return ensureCarKeyProfile(built, {
+    provenanceOverride: options.isRental ? 'rental' : offer.condition === 'Nowy' ? 'owner' : 'used_owner',
+    randomRoll: true,
+  });
 }
 
 export function isOwnedCarRental(
