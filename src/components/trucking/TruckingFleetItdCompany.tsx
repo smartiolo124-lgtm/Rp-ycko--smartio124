@@ -57,6 +57,7 @@ import {
 } from '../../game/truckingEngine';
 import { TrailerTypeId, TruckBrand, TruckingSubTab } from '../../game/truckingTypes';
 import { SaveGame } from '../../game/types';
+import { FleetFuelAndOcStatusCard } from '../FleetFuelAndOcStatusCard';
 
 interface FullTabProps {
   save: SaveGame;
@@ -1505,6 +1506,21 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
               : checkFound.reasons[0]}
           </button>
         </form>
+
+        {/* Fleet Fuel & OC Insurance Status Card */}
+        <FleetFuelAndOcStatusCard
+          save={save}
+          onUpdateSave={onUpdateSave}
+          compact={true}
+          title="Flota pojazdów — Stan paliwa i ubezpieczenia OC"
+          description="Podgląd poziomu paliwa oraz ważności polis OC wszystkich posiadanych pojazdów."
+          onSelectCar={(carId) => {
+            onUpdateSave({
+              ...save,
+              selectedCarId: carId,
+            });
+          }}
+        />
       </div>
     );
   }
@@ -1562,6 +1578,20 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Fleet Fuel & OC Insurance Status Card for Company */}
+      <FleetFuelAndOcStatusCard
+        save={save}
+        onUpdateSave={onUpdateSave}
+        title="Flota pojazdów firmy — Stan paliwa i polisy OC"
+        description="Bieżący podgląd ilości paliwa oraz terminów ważności polis OC wszystkich pojazdów floty."
+        onSelectCar={(carId) => {
+          onUpdateSave({
+            ...save,
+            selectedCarId: carId,
+          });
+        }}
+      />
 
       {/* AI Drivers Roster & Truck Assignments */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">

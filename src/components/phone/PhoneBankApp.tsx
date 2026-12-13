@@ -90,6 +90,7 @@ import {
   getUnreadBankAmlCount,
 } from '../../game/bankAmlSystem';
 import { PhoneBankAmlTab } from './PhoneBankAmlTab';
+import { FleetFuelAndOcStatusCard } from '../FleetFuelAndOcStatusCard';
 
 interface PhoneBankAppProps {
   save: SaveGame;
@@ -2685,6 +2686,21 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                   )}
                 </div>
               )}
+
+              {/* Fleet Fuel & OC Insurance Status for Company */}
+              <FleetFuelAndOcStatusCard
+                save={save}
+                onUpdateSave={onUpdateSave}
+                compact={true}
+                title="Pojazdy firmowe — Paliwo i ubezpieczenie OC"
+                description="Bieżący podgląd ilości paliwa oraz polis OC floty powiązanej z działalnością."
+                onSelectCar={(carId) => {
+                  onUpdateSave({
+                    ...save,
+                    selectedCarId: carId,
+                  });
+                }}
+              />
             </div>
           );
         })()}

@@ -10,6 +10,7 @@ import {
   MessageSquare,
   NotebookPen,
   Play,
+  Search,
   SkipForward,
   UserCheck,
   Users,
@@ -18,6 +19,7 @@ import {
 import { formatGameTime, getExactAge, getFriendsRelationOption } from '../game/catalog';
 import {
   completeSchoolLesson,
+  enrollInSecondarySchool,
   interactWithSchoolFriend,
   skipSchoolLesson,
   toggleContinueSchoolAfter18,
@@ -26,15 +28,21 @@ import {
   getClassmateDialogue,
   getDailySchoolSchedule,
   getNormalizedSchoolSchedule,
+  getSchoolAttitudeLabel,
+  getSecondaryProgramsByTrack,
+  getSecondarySchoolProgramById,
   LESSON_DURATION_MINUTES,
   MAX_DAILY_LESSONS,
   MAX_DAILY_SKIPPED_LESSONS,
+  progressSchoolYear,
   SCHOOL_CLASSMATES,
   SCHOOL_ROOMS,
   SchoolLessonSlot,
   SchoolRoomId,
+  SECONDARY_SCHOOL_PROGRAMS,
+  SECONDARY_SCHOOL_TRACKS,
 } from '../game/school';
-import { SaveGame } from '../game/types';
+import { SaveGame, SecondarySchoolTrackId } from '../game/types';
 
 interface SchoolInteriorModalProps {
   save: SaveGame;
@@ -56,12 +64,24 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
   const [lessonApproach, setLessonApproach] = useState<'active' | 'notes' | 'calm'>('active');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [activeDialogue, setActiveDialogue] = useState<{ name: string; text: string } | null>(null);
+  const [selectedTrack, setSelectedTrack] = useState<SecondarySchoolTrackId>('technikum');
+  const [selectedProgramId, setSelectedProgramId] = useState<string>('tech_informatyk');
+  const [programSearch, setProgramSearch] = useState<string>('');
 
   const age = getExactAge(save.birthDate, save.currentDate);
   const isAdult = age.years >= 18;
   const friendsRelOpt = getFriendsRelationOption(save.startPreferences?.friendsRelation);
+  const isRecruitmentPending = Boolean(save.schoolEnrollmentPending);
+  const activeProgram = useMemo(
+    () => getSecondarySchoolProgramById(save.secondarySchoolProgramId),
+    [save.secondarySchoolProgramId]
+  );
+  const targetDurationYears = save.secondarySchoolDurationYears ?? activeProgram?.durationYears ?? 4;
 
-  const schedule = useMemo(() => getDailySchoolSchedule(save.currentDate), [save.currentDate]);
+  const schedule = useMemo(
+    () => getDailySchoolSchedule(save.currentDate, save.secondarySchoolProgramId),
+    [save.currentDate, save.secondarySchoolProgramId]
+  );
   const schedState = useMemo(() => getNormalizedSchoolSchedule(save), [save]);
 
   const completedCount = schedState.completedLessonIds.length;
@@ -160,6 +180,16 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
     setFeedback({ type: 'ok', text: res.message });
   };
 
+  const handleProgressYear = () => {
+    const res = progressSchoolYear(save);
+    if (res.error) {
+      setFeedback({ type: 'err', text: res.error });
+      return;
+    }
+    onUpdateSave(res.nextState);
+    setFeedback({ type: 'ok', text: res.message });
+  };
+
   const handleFriendAction = (friendId: string, action: 'chat' | 'notes' | 'car_flex') => {
     const res = interactWithSchoolFriend(save, friendId, action);
     if (res.error) {
@@ -195,22 +225,33 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-lg sm:text-xl font-bold text-white truncate">
-                Liceum & Kampus Akademicki — Wnętrze Szkoły
+                {isRecruitmentPending
+                  ? 'Rekrutacja do Szkoły Średniej · Absolwent 8. klasy SP'
+                  : activeProgram
+                    ? `${activeProgram.trackLabel} · ${activeProgram.shortName}`
+                    : 'Szkoła Średnia & Kampus — Wnętrze Szkoły'}
               </h2>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
                 <span className="inline-flex items-center gap-1">
                   <MapPin className="h-3.5 w-3.5 text-amber-400" />
                   Aleja Parkowa (Wschód) · Duży Parking Szkolny
                 </span>
+                {!isRecruitmentPending && (
+                  <span className="font-mono tabular-nums text-amber-300">
+                    Klasa {save.schoolYear}/{targetDurationYears}
+                  </span>
+                )}
                 <span className="font-mono tabular-nums text-slate-300">
                   Godzina: {formatGameTime(save.currentTimeMinutes)}
                 </span>
                 <span className="font-mono tabular-nums text-emerald-300">
                   Średnia: {save.grades.toFixed(2)} / 6.00
                 </span>
-                <span className="font-mono tabular-nums text-sky-300">
-                  Plan dziś: {totalProcessedToday}/{MAX_DAILY_LESSONS}
-                </span>
+                {!isRecruitmentPending && (
+                  <span className="font-mono tabular-nums text-sky-300">
+                    Plan dziś: {totalProcessedToday}/{MAX_DAILY_LESSONS}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -238,61 +279,63 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
           </div>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-5 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setActiveTab('schedule')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                activeTab === 'schedule'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-              }`}
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              Klasy & Plan lekcji (5 × 45 min)
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('friends')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                activeTab === 'friends'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-              }`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              Znajomi ze szkoły ({SCHOOL_CLASSMATES.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('secretariat');
-                setCurrentRoomId('secretariat');
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                activeTab === 'secretariat'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-              }`}
-            >
-              <UserCheck className="h-3.5 w-3.5" />
-              Sekretariat & Kontynuacja 18+
-            </button>
-          </div>
+        {/* Navigation Tabs (hidden during initial post-8th-grade recruitment) */}
+        {!isRecruitmentPending && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-5 py-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setActiveTab('schedule')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  activeTab === 'schedule'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                Klasy & Plan lekcji (5 × 45 min)
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('friends')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  activeTab === 'friends'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" />
+                Znajomi ze szkoły ({SCHOOL_CLASSMATES.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('secretariat');
+                  setCurrentRoomId('secretariat');
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  activeTab === 'secretariat'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                <UserCheck className="h-3.5 w-3.5" />
+                Sekretariat & Kierunek
+              </button>
+            </div>
 
-          <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-slate-400">
-            <span>Energia: <strong className="text-slate-100">{save.energy}/100</strong></span>
-            <span>Wiedza: <strong className="text-slate-100">{save.knowledge}/100</strong></span>
-            <span>
-              Pominięcia dziś:{' '}
-              <strong className={remainingSkips > 0 ? 'text-amber-300' : 'text-rose-400'}>
-                {skippedCount}/{MAX_DAILY_SKIPPED_LESSONS}
-              </strong>
-            </span>
+            <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-slate-400">
+              <span>Energia: <strong className="text-slate-100">{save.energy}/100</strong></span>
+              <span>Wiedza: <strong className="text-slate-100">{save.knowledge}/100</strong></span>
+              <span>
+                Pominięcia dziś:{' '}
+                <strong className={remainingSkips > 0 ? 'text-amber-300' : 'text-rose-400'}>
+                  {skippedCount}/{MAX_DAILY_SKIPPED_LESSONS}
+                </strong>
+              </span>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
@@ -324,8 +367,238 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
             </div>
           )}
 
+          {/* Skip Year & Attitude Automation Card */}
+          {!isRecruitmentPending && save.inSchool && (() => {
+            const attitudeVal = save.schoolAttitude ?? 50;
+            const attMeta = getSchoolAttitudeLabel(attitudeVal);
+            const daysLeft = save.schoolAttendanceDaysLeftInYear ?? 3;
+            return (
+              <div className="rounded-xl border border-amber-500/35 bg-gradient-to-r from-slate-900 via-slate-900 to-amber-950/30 p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-display text-sm font-bold text-amber-300 flex items-center gap-2">
+                      <FastForward className="h-4 w-4" /> Automatyzacja i Skip Roku Szkolnego
+                    </h4>
+                    <p className="text-xs text-slate-300 mt-0.5">
+                      Zgodnie z wymaganiami możesz skupować czas i pomijać lata nauki (pozostało dni realnej obecności: <strong className="text-amber-300 font-mono">{daysLeft}/3</strong>).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleProgressYear}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 px-4 py-2.5 text-xs font-bold text-slate-950 transition cursor-pointer whitespace-nowrap shadow-md"
+                  >
+                    <SkipForward className="h-4 w-4" />
+                    Pomiń / Rozpocznij kolejny rok szkolny
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-800 text-xs">
+                  <div>
+                    <span className="text-slate-400">Nastawienie do szkoły: </span>
+                    <strong className={`px-2 py-0.5 rounded border ${attMeta.color}`}>
+                      {attitudeVal}/100 — {attMeta.label}
+                    </strong>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextAtt = Math.min(100, attitudeVal + 10);
+                        onUpdateSave({ ...save, schoolAttitude: nextAtt });
+                        setFeedback({ type: 'ok', text: `Zmotywowano się do nauki! Nastawienie wzrosło do ${nextAtt}/100.` });
+                      }}
+                      className="rounded bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-slate-200 cursor-pointer"
+                    >
+                      💪 Zmotywuj się (+10)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextAtt = Math.max(0, attitudeVal - 10);
+                        onUpdateSave({ ...save, schoolAttitude: nextAtt });
+                        setFeedback({ type: 'ok', text: `Zmniejszono zapał do nauki. Nastawienie spadło do ${nextAtt}/100.` });
+                      }}
+                      className="rounded bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-slate-400 hover:text-slate-200 cursor-pointer"
+                    >
+                      ☕ Wagaruj / Poluzuj (-10)
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* RECRUITMENT VIEW FOR 14-YEAR-OLD 8TH-GRADE GRADUATE */}
+          {isRecruitmentPending && (() => {
+            const q = programSearch.trim().toLowerCase();
+            const trackPrograms = q
+              ? SECONDARY_SCHOOL_PROGRAMS.filter(
+                  (p) =>
+                    p.name.toLowerCase().includes(q) ||
+                    p.subtitle.toLowerCase().includes(q) ||
+                    p.keySubjects.some((s) => s.toLowerCase().includes(q)) ||
+                    p.trackLabel.toLowerCase().includes(q)
+                )
+              : getSecondaryProgramsByTrack(selectedTrack);
+            const selectedProgram =
+              getSecondarySchoolProgramById(selectedProgramId) ?? trackPrograms[0] ?? SECONDARY_SCHOOL_PROGRAMS[0];
+
+            return (
+              <div className="space-y-5">
+                <div className="rounded-xl border border-amber-500/40 bg-gradient-to-r from-amber-950/50 via-slate-950 to-slate-950 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+                      Ukończona 8. klasa Szkoły Podstawowej · Wybór dalszej edukacji
+                    </p>
+                    <h3 className="mt-1 font-display text-lg sm:text-xl font-bold text-white">
+                      Do jakiej szkoły średniej i na jaki kierunek chcesz iść?
+                    </h3>
+                    <p className="mt-1 text-xs sm:text-sm text-slate-300">
+                      Twój wybór określa długość nauki (3, 4 lub 5 lat), tematy codziennych lekcji, premię do wynagrodzenia na etacie oraz bonus scoringu BIK po ukończeniu szkoły.
+                    </p>
+                  </div>
+                  <div className="shrink-0 rounded-xl border border-slate-800 bg-slate-900/90 px-4 py-2.5 text-right">
+                    <p className="text-[11px] text-slate-400">Dostępnych kierunków</p>
+                    <p className="font-mono text-lg font-bold text-amber-300">
+                      {SECONDARY_SCHOOL_PROGRAMS.length} profili
+                    </p>
+                  </div>
+                </div>
+
+                {/* 3 Secondary School Track Cards */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {SECONDARY_SCHOOL_TRACKS.map((track) => {
+                    const isTrackSelected = selectedTrack === track.id && !q;
+                    const count = getSecondaryProgramsByTrack(track.id).length;
+                    return (
+                      <button
+                        key={track.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedTrack(track.id);
+                          setProgramSearch('');
+                          const firstInTrack = getSecondaryProgramsByTrack(track.id)[0];
+                          if (firstInTrack) setSelectedProgramId(firstInTrack.id);
+                        }}
+                        className={`rounded-xl border p-4 text-left transition-all cursor-pointer ${
+                          isTrackSelected
+                            ? 'border-amber-400 bg-amber-500/15 shadow-lg'
+                            : 'border-slate-800 bg-slate-950/75 hover:border-slate-600'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display text-base font-bold text-white">{track.shortLabel}</span>
+                          <span className="font-mono text-xs font-semibold text-amber-300">
+                            {track.durationYears} lata · {count} kier.
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] font-medium text-emerald-300">{track.badgeText}</p>
+                        <p className="mt-2 text-xs text-slate-300 leading-relaxed">{track.description}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Search & Program List */}
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <h4 className="font-display text-sm sm:text-base font-bold text-white">
+                      {q
+                        ? `Wyniki wyszukiwania (${trackPrograms.length})`
+                        : `Kierunki i zawody: ${SECONDARY_SCHOOL_TRACKS.find((t) => t.id === selectedTrack)?.label}`}
+                    </h4>
+                    <div className="relative w-full sm:w-72">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                      <input
+                        type="text"
+                        value={programSearch}
+                        onChange={(e) => setProgramSearch(e.target.value)}
+                        placeholder="Szukaj kierunku (np. mechanik, IT, medycyna)..."
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-8 pr-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {trackPrograms.length === 0 ? (
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-6 text-center text-xs text-slate-400">
+                      Brak kierunków pasujących do „{programSearch}”. Wyczyść wyszukiwarkę, aby zobaczyć wszystkie kierunki.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                      {trackPrograms.map((prog) => {
+                        const isSel = selectedProgram.id === prog.id;
+                        return (
+                          <button
+                            key={prog.id}
+                            type="button"
+                            onClick={() => setSelectedProgramId(prog.id)}
+                            className={`rounded-xl border p-3.5 text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 ${
+                              isSel
+                                ? 'border-emerald-400 bg-emerald-950/35 ring-1 ring-emerald-400/50'
+                                : 'border-slate-800 bg-slate-950/70 hover:border-slate-600'
+                            }`}
+                          >
+                            <div className="space-y-1.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-sm font-bold text-white leading-snug">{prog.name}</span>
+                                <span className="shrink-0 font-mono text-[11px] font-semibold text-amber-300">
+                                  {prog.durationYears} l.
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-400 leading-relaxed">{prog.subtitle}</p>
+                              <p className="text-[11px] text-sky-300">
+                                Przedmioty: {prog.keySubjects.join(' · ')}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2 text-[11px] font-mono tabular-nums text-slate-300">
+                              <span className="text-emerald-300">+{prog.salaryBonusPct}% pensji</span>
+                              <span>+{prog.knowledgeBonus} wiedzy</span>
+                              <span>+{prog.bikBonus} BIK</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Sticky Enroll Confirmation Footer */}
+                <div className="rounded-xl border border-emerald-500/40 bg-slate-950 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-xs text-emerald-300 font-semibold">
+                      Wybrany kierunek · {selectedProgram.trackLabel}
+                    </p>
+                    <p className="text-sm sm:text-base font-bold text-white truncate">
+                      {selectedProgram.name}
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      Po ukończeniu: {selectedProgram.graduationTitle}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = enrollInSecondarySchool(save, selectedProgram.id);
+                      if (res.error) {
+                        setFeedback({ type: 'err', text: res.error });
+                        return;
+                      }
+                      onUpdateSave(res.nextState);
+                      setFeedback({ type: 'ok', text: res.message });
+                    }}
+                    className="shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-3 text-sm font-bold text-white shadow-lg transition-colors cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    Zapisz się do tej szkoły ({selectedProgram.durationYears} lata)
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* TAB 1: INTERACTIVE CLASSROOMS + 5x45 MIN LESSON SCHEDULE */}
-          {activeTab === 'schedule' && (
+          {!isRecruitmentPending && activeTab === 'schedule' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
               {/* Left 7 cols: Interactive Room Floorplan & Classroom Visual */}
               <div className="lg:col-span-7 space-y-4">
@@ -682,7 +955,7 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
           )}
 
           {/* TAB 2: SCHOOL CLASSMATES & FRIENDS */}
-          {activeTab === 'friends' && (
+          {!isRecruitmentPending && activeTab === 'friends' && (
             <div className="space-y-4">
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -768,7 +1041,7 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
           )}
 
           {/* TAB 3: SECRETARIAT & POST-18 SCHOOL CONTINUATION */}
-          {activeTab === 'secretariat' && (
+          {!isRecruitmentPending && activeTab === 'secretariat' && (
             <div className="max-w-3xl mx-auto rounded-xl border border-slate-800 bg-slate-950/75 p-5 sm:p-6 space-y-5">
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -776,24 +1049,54 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
                     Sekretariat Kampusu · Pani Barbara
                   </p>
                   <h3 className="mt-1 font-display text-xl font-bold text-white">
-                    Kontynuacja szkoły po ukończeniu 18 lat
+                    {activeProgram
+                      ? `${activeProgram.trackLabel} · ${activeProgram.name}`
+                      : 'Kontynuacja szkoły i dane ucznia'}
                   </h3>
                   <p className="mt-1 text-xs sm:text-sm text-slate-400 leading-relaxed">
-                    Jeśli masz już 18 lat (lub więcej) i chcesz nadal chodzić na lekcje, rozwijać wiedzę, utrzymywać średnią ocen i spotykać znajomych ze szkoły — możesz w dowolnej chwili zapisać się na kontynuację nauki.
+                    {activeProgram
+                      ? `${activeProgram.subtitle} Dyplom po ukończeniu: ${activeProgram.graduationTitle}.`
+                      : 'Jeśli masz już 18 lat (lub więcej) i chcesz nadal chodzić na lekcje, rozwijać wiedzę, utrzymywać średnią ocen i spotykać znajomych ze szkoły — możesz w dowolnej chwili zapisać się na kontynuację nauki.'}
                   </p>
                 </div>
                 <GraduationCap className="h-8 w-8 shrink-0 text-amber-400" />
               </div>
+
+              {save.parentCarPromise?.offered && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-950/35 p-3.5 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-amber-300">
+                      Motywacja od {save.parentCarPromise.speaker === 'Mama' ? 'Mamy' : 'Taty'}: auto za ukończenie szkoły!
+                    </span>
+                    <span className="font-mono text-[11px] uppercase text-slate-200">
+                      {save.parentCarPromise.status === 'fulfilled'
+                        ? 'Spełniona'
+                        : save.parentCarPromise.status === 'missed'
+                          ? 'Niespełniona'
+                          : 'W trakcie'}
+                    </span>
+                  </div>
+                  <p className="text-slate-300">
+                    Cel: {save.parentCarPromise.promisedTierLabel} · Wymagana średnia ≥{' '}
+                    <strong className="text-white">{save.parentCarPromise.requiredGrades.toFixed(2)}</strong> (teraz{' '}
+                    {save.grades.toFixed(2)}) oraz wiedza ≥{' '}
+                    <strong className="text-white">{save.parentCarPromise.requiredKnowledge}/100</strong> (teraz{' '}
+                    {save.knowledge}/100).
+                  </p>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="rounded-lg border border-slate-800 bg-slate-900 p-3.5">
                   <p className="text-xs text-slate-400">Status ucznia</p>
                   <p className={`mt-1 text-sm font-bold ${save.inSchool ? 'text-emerald-400' : 'text-slate-300'}`}>
                     {save.inSchool
-                      ? isAdult
-                        ? 'Aktywny (Kontynuacja 18+)'
-                        : `Uczeń · ${save.schoolYear}. klasa`
-                      : 'Poza szkołą'}
+                      ? isAdult && schedState.continuingAfter18
+                        ? `Aktywny (${save.schoolYear}/${targetDurationYears} kl. · 18+)`
+                        : `Uczeń · ${save.schoolYear}/${targetDurationYears} klasa`
+                      : save.graduatedHighSchool
+                        ? 'Absolwent szkoły średniej'
+                        : 'Poza szkołą'}
                   </p>
                 </div>
                 <div className="rounded-lg border border-slate-800 bg-slate-900 p-3.5">

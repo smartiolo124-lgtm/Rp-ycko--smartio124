@@ -21,6 +21,10 @@ import {
   MAXUS_MODELS,
 } from './carsCommercialVans';
 import type {
+  PlayerCarRentalOfferConfig,
+  ActiveCarRentalOut,
+} from './p2pCarRentalTypes';
+import type {
   AccidentHistoryType,
   FuelType,
   MechanicReportData,
@@ -505,6 +509,9 @@ export interface OwnedCar {
   rentalContractId?: string;
   rentalEndDate?: string;
   rentalPortalName?: string;
+  // Outbound P2P Rental (wynajem własnego auta innym kierowcom)
+  p2pRentalOffer?: PlayerCarRentalOfferConfig;
+  activeP2PRental?: ActiveCarRentalOut;
   // Commercial delivery van technical specs
   isDeliveryVan?: boolean;
   isPassengerVariant?: boolean;
@@ -2915,3 +2922,64 @@ export function getCarAdasCapabilities(
     missingSafetyPackages,
   };
 }
+
+export function carHasFactoryDriveModes(
+  car: Pick<OwnedCar, 'config' | 'year' | 'source' | 'isTruckCatC'> | null | undefined
+): boolean {
+  if (!car) return false;
+  const year = car.year || 2005;
+  const modelId = (car.config?.modelId || '').toLowerCase();
+  const modelName = (car.config?.modelName || '').toLowerCase();
+  const brand = (car.config?.brand || '').toLowerCase();
+  const isTruck =
+    modelId.startsWith('used_truck_') ||
+    Boolean(car.isTruckCatC || car.config?.isTruckCatC);
+  const isClassicWorkVan =
+    modelId === 'used_vw_transporter_t5' ||
+    modelId === 'used_renault_master_3' ||
+    modelId === 'used_fiat_ducato_250' ||
+    modelId === 'used_van_fiat_ducato' ||
+    modelId === 'used_van_peugeot_boxer' ||
+    modelId === 'used_van_renault_master' ||
+    modelId === 'used_van_vw_crafter' ||
+    modelId === 'used_van_ford_transit' ||
+    modelId === 'used_van_iveco_daily';
+
+  if (isTruck && year < 2022) return false;
+  if (isClassicWorkVan && year < 2021) return false;
+
+  const isShowroomCatalogCar =
+    car.source === 'showroom' ||
+    SHOWROOM_MODELS.some((m) => m.id === modelId);
+
+  if (isShowroomCatalogCar || year >= 2016) return true;
+
+  if (
+    modelId === 'used_bmw_7_f01' ||
+    modelId === 'used_bmw_5_f10' ||
+    modelId === 'used_bmw_x5_f15' ||
+    modelId === 'used_audi_a6_c7' ||
+    modelId === 'used_audi_a7_c7' ||
+    modelId === 'used_audi_q7_4m' ||
+    modelId === 'used_porsche_cayenne_958' ||
+    (modelId === 'used_audi_a5_8t' && year >= 2012)
+  ) {
+    return true;
+  }
+
+  if (
+    year >= 2008 &&
+    (brand.includes('ferrari') ||
+      brand.includes('lamborghini') ||
+      brand.includes('porsche') ||
+      brand.includes('maserati') ||
+      modelName.includes('amg') ||
+      /\bm[3456]\b/i.test(modelName) ||
+      /\brs\d\b/i.test(modelName))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+

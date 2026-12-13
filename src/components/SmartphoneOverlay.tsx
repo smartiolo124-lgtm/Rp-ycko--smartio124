@@ -17,6 +17,7 @@ import {
   HeartPulse,
   Home,
   Image,
+  KeyRound,
   Landmark,
   Lock,
   Maximize2,
@@ -97,6 +98,8 @@ import {
 import { CasinoView } from './CasinoView';
 import { TradingView } from './TradingView';
 import { PhoneUberDriverApp } from './phone/PhoneUberDriverApp';
+import { CarRentalHostModal } from './CarRentalHostModal';
+import { ensureP2PRentalState } from '../game/p2pCarRentalEngine';
 
 export type PhoneAppId =
   | 'home'
@@ -112,6 +115,7 @@ export type PhoneAppId =
   | 'encrypted_chat'
   | 'browser'
   | 'olx'
+  | 'autoshare'
   | 'store'
   | 'weather'
   | 'calculator'
@@ -178,6 +182,12 @@ const APP_GRID: Array<{
     tileBg: 'bg-gradient-to-br from-[#064e3b] to-[#022c22] text-emerald-300 border border-emerald-400/50',
   },
   { id: 'olx', label: 'OLX', icon: ShoppingBag, tileBg: 'bg-teal-700 text-white' },
+  {
+    id: 'autoshare',
+    label: 'AutoShare',
+    icon: KeyRound,
+    tileBg: 'bg-gradient-to-br from-emerald-600 to-teal-800 text-white border border-emerald-400/40',
+  },
   {
     id: 'uber',
     label: 'Uber',
@@ -1022,11 +1032,13 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                   const isMSad = app.id === 'msad';
                   const isHealth = app.id === 'health';
                   const isEncryptedChat = app.id === 'encrypted_chat';
+                  const isAutoShare = app.id === 'autoshare';
                   const unpaidFineCount = isMObywatel ? getUnpaidCourtFines(save).length : 0;
                   const unreadMordCount = isMord ? getUnreadMordNotificationsCount(save) : 0;
                   const unreadBankAmlCount = isMBank ? getUnreadBankAmlCount(save) : 0;
                   const pendingCourtCount = isMSad ? getPendingCourtCases(save).length : 0;
                   const unreadEncryptedCount = isEncryptedChat ? getUnreadSmugglingOffersCount(save) : 0;
+                  const p2pInquiriesCount = isAutoShare ? ensureP2PRentalState(save).inquiries.length : 0;
                   const unreadRentalCount =
                     app.id === 'messages' || app.id === 'phone'
                       ? Object.values(save.aiThreads || {}).filter(
@@ -1128,6 +1140,11 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                           {healthAlertCount > 0 && (
                             <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-[10px] font-extrabold text-white flex items-center justify-center shadow ring-2 ring-slate-900">
                               {healthAlertCount}
+                            </span>
+                          )}
+                          {p2pInquiriesCount > 0 && (
+                            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-[10px] font-extrabold text-slate-950 flex items-center justify-center shadow ring-2 ring-slate-900">
+                              {p2pInquiriesCount}
                             </span>
                           )}
                         </div>
@@ -1247,6 +1264,17 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
               handleClosePhone();
             }}
           />
+        )}
+
+        {activeApp === 'autoshare' && (
+          <div className="h-full overflow-hidden">
+            <CarRentalHostModal
+              save={save}
+              onUpdateSave={onUpdateSave}
+              onClose={() => navigateAppWithHardwarePerf('home', 'back')}
+              embedded
+            />
+          </div>
         )}
 
         {activeApp === 'browser' && (

@@ -1,8 +1,675 @@
-import { FriendsRelationId, SaveGame, SchoolDailyScheduleState } from './types';
+import {
+  FriendsRelationId,
+  SaveGame,
+  SchoolDailyScheduleState,
+  SecondarySchoolFocusArea,
+  SecondarySchoolProgramSpec,
+  SecondarySchoolTrackId,
+} from './types';
 
 export const MAX_DAILY_LESSONS = 5;
 export const MAX_DAILY_SKIPPED_LESSONS = 1;
 export const LESSON_DURATION_MINUTES = 45;
+
+export type SchoolTypeId = 'primary' | 'liceum' | 'technikum' | 'zawodowka_1' | 'zawodowka_2' | 'policealna';
+
+export interface SchoolCatalogSpec {
+  id: SchoolTypeId;
+  title: string;
+  shortTitle: string;
+  category: 'primary' | 'secondary' | 'vocational' | 'post_secondary';
+  durationYears: number;
+  minAge: number;
+  description: string;
+  qualifications: string;
+  admissionRequirements: string;
+}
+
+export interface SchoolDiplomaRecord {
+  id: string;
+  documentNumber: string;
+  studentName: string;
+  pesel: string;
+  schoolName: string;
+  trackLabel: string;
+  durationYears: number;
+  startDate: string;
+  endDate: string;
+  subjectsGrades: Array<{ subject: string; grade: number; label: string }>;
+  gpa: number;
+  finalExamScorePct: number;
+  finalExamTitle: string;
+  educationLevelInfo: string;
+  directorSignature: string;
+  issuedDate: string;
+}
+
+export interface SchoolHistoryRecord {
+  schoolId: string;
+  schoolName: string;
+  trackLabel: string;
+  startedDate: string;
+  completedDate: string;
+  finalGpa: number;
+  status: 'completed' | 'failed' | 'in_progress';
+  diplomaId?: string;
+}
+
+export const SCHOOL_CATALOG: SchoolCatalogSpec[] = [
+  {
+    id: 'primary',
+    title: 'Szkoła Podstawowa im. Bolesława Chrobrego',
+    shortTitle: 'Szkoła Podstawowa',
+    category: 'primary',
+    durationYears: 8,
+    minAge: 7,
+    description: 'Obowiązkowa 8-letnia szkoła podstawowa kończąca się egzaminem ósmoklasisty.',
+    qualifications: 'Wykształcenie podstawowe',
+    admissionRequirements: 'Wiek min. 7 lat',
+  },
+  {
+    id: 'liceum',
+    title: 'Liceum Ogólnokształcące Nr 1 w Bursztynowie',
+    shortTitle: 'Liceum Ogólnokształcące',
+    category: 'secondary',
+    durationYears: 4,
+    minAge: 14,
+    description: '4-letnie liceum ogólnokształcące przygotowujące do studiów wyższych oraz egzaminu maturalnego.',
+    qualifications: 'Wykształcenie średnie ogólne + Matura',
+    admissionRequirements: 'Ukończona szkoła podstawowa (8 klas)',
+  },
+  {
+    id: 'technikum',
+    title: 'Technikum Techniczno-Handlowe',
+    shortTitle: 'Technikum',
+    category: 'secondary',
+    durationYears: 5,
+    minAge: 14,
+    description: '5-letnie technikum łączące maturę z tytułem technika w wybranej dziedzinie zawodowej.',
+    qualifications: 'Tytuł Technika + Matura',
+    admissionRequirements: 'Ukończona szkoła podstawowa (8 klas)',
+  },
+  {
+    id: 'zawodowka_1',
+    title: 'Szkoła Branżowa I stopnia (Zawodówka)',
+    shortTitle: 'Szkoła Branżowa I st.',
+    category: 'vocational',
+    durationYears: 3,
+    minAge: 14,
+    description: '3-letnia szkoła branżowa z naciskiem na praktykę warsztatową i szybkie wejście na rynek pracy.',
+    qualifications: 'Dyplom Zawodowy Czeladnika',
+    admissionRequirements: 'Ukończona szkoła podstawowa (8 klas)',
+  },
+  {
+    id: 'zawodowka_2',
+    title: 'Szkoła Branżowa II stopnia',
+    shortTitle: 'Szkoła Branżowa II st.',
+    category: 'vocational',
+    durationYears: 2,
+    minAge: 17,
+    description: '2-letnia uzupełniająca szkoła branżowa dla absolwentów szkoły I stopnia, dająca wykształcenie średnie i maturę.',
+    qualifications: 'Wykształcenie średnie branżowe + Matura',
+    admissionRequirements: 'Ukończona szkoła branżowa I stopnia',
+  },
+  {
+    id: 'policealna',
+    title: 'Szkoła Policealna dla Dorosłych',
+    shortTitle: 'Szkoła Policealna',
+    category: 'post_secondary',
+    durationYears: 2,
+    minAge: 18,
+    description: '2-letnia szkoła policealna dla osób z wykształceniem średnim, dająca specjalistyczne kwalifikacje zawodowe.',
+    qualifications: 'Kwalifikacje zawodowe / Certyfikat',
+    admissionRequirements: 'Ukończona szkoła średnia (matura lub liceum)',
+  },
+];
+
+export function getSchoolAttitudeLabel(attitude = 50): { label: string; color: string; description: string } {
+  if (attitude <= 20) {
+    return {
+      label: 'Bardzo negatywne (Bunt / Niechęć)',
+      color: 'text-rose-600 bg-rose-50 border-rose-200',
+      description: 'Całkowity brak motywacji do nauki, wysokie ryzyko niezdania roku i wagarów.',
+    };
+  }
+  if (attitude <= 40) {
+    return {
+      label: 'Negatywne (Słabe zaangażowanie)',
+      color: 'text-amber-600 bg-amber-50 border-amber-200',
+      description: 'Minimum wysiłku, słabe oceny i częste myśli o rzuceniu szkoły.',
+    };
+  }
+  if (attitude <= 60) {
+    return {
+      label: 'Neutralne (Przeciętne podejście)',
+      color: 'text-slate-700 bg-slate-50 border-slate-200',
+      description: 'Uczęszczasz na zajęcia bez większego entuzjazmu, oceny na średnim poziomie.',
+    };
+  }
+  if (attitude <= 80) {
+    return {
+      label: 'Pozytywne (Rzetelna nauka)',
+      color: 'text-blue-600 bg-blue-50 border-blue-200',
+      description: 'Regularna nauka, dobre oceny i solidna frekwencja na zajęciach.',
+    };
+  }
+  return {
+    label: 'Bardzo pozytywne (Pasja i prymus)',
+    color: 'text-emerald-600 bg-emerald-50 border-emerald-200',
+    description: 'Wysoka motywacja, celujące oceny i uznanie nauczycieli.',
+  };
+}
+
+export function generateYearGrades(attitude = 50): Record<string, number> {
+  const subjects = [
+    'Język polski',
+    'Matematyka',
+    'Język angielski',
+    'Historia',
+    'Geografia',
+    'Biologia',
+    'Chemia',
+    'Fizyka',
+    'Informatyka',
+    'Wychowanie fizyczne',
+  ];
+  const grades: Record<string, number> = {};
+  const baseScore = 2 + (attitude / 100) * 3.5;
+  for (const subj of subjects) {
+    const jitter = (Math.random() - 0.5) * 1.2;
+    const val = Math.max(1, Math.min(6, Math.round(baseScore + jitter)));
+    grades[subj] = val;
+  }
+  return grades;
+}
+
+export function calculateGpa(grades: Record<string, number>): number {
+  const vals = Object.values(grades);
+  if (vals.length === 0) return 3.0;
+  const sum = vals.reduce((a, b) => a + b, 0);
+  return Math.round((sum / vals.length) * 100) / 100;
+}
+
+export function getGradeLabel(grade: number): string {
+  switch (grade) {
+    case 6: return '6 - Celujący (cel)';
+    case 5: return '5 - Bardzo dobry (bdb)';
+    case 4: return '4 - Dobry (db)';
+    case 3: return '3 - Dostateczny (dst)';
+    case 2: return '2 - Dopuszczający (dop)';
+    default: return '1 - Niedostateczny (ndst)';
+  }
+}
+
+export function generateSchoolDiploma(save: SaveGame): SchoolDiplomaRecord {
+  const program = getSecondarySchoolProgramById(save.secondarySchoolProgramId);
+  const schoolName = program ? program.name : save.secondarySchoolProgramName || 'Szkoła Średnia w Bursztynowie';
+  const trackLabel = program ? program.trackLabel : 'Szkoła Średnia';
+  const durationYears = save.secondarySchoolDurationYears || program?.durationYears || 4;
+  const gradesMap = save.schoolSubjectGrades || generateYearGrades(save.schoolAttitude ?? 50);
+  const subjectsGrades = Object.entries(gradesMap).map(([subj, g]) => ({
+    subject: subj,
+    grade: g,
+    label: getGradeLabel(g),
+  }));
+  const gpa = calculateGpa(gradesMap);
+  const finalExamScore = Math.min(100, Math.max(35, Math.round(55 + (save.knowledge || 50) * 0.4 + (Math.random() * 15))));
+
+  return {
+    id: `diploma_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+    documentNumber: `MEN/DYP/${new Date(save.currentDate).getFullYear()}/${Math.floor(10000 + Math.random() * 90000)}`,
+    studentName: save.playerName,
+    pesel: save.pesel || '08211412345',
+    schoolName,
+    trackLabel,
+    durationYears,
+    startDate: '2026-09-01',
+    endDate: save.currentDate,
+    subjectsGrades,
+    gpa,
+    finalExamScorePct: finalExamScore,
+    finalExamTitle: trackLabel.includes('Technikum') || trackLabel.includes('Zawodówka') ? 'Egzamin Zawodowy + Matura' : trackLabel.includes('Liceum') ? 'Egzamin Maturalny' : 'Egzamin Ósmoklasisty',
+    educationLevelInfo: 'Wykształcenie średnie / zawodowe potwierdzone państwowym świadectwem MEN.',
+    directorSignature: 'mgr inż. Henryk Dyrektor',
+    issuedDate: save.currentDate,
+  };
+}
+
+export interface SecondarySchoolTrackMeta {
+  id: SecondarySchoolTrackId;
+  label: string;
+  shortLabel: string;
+  durationYears: 3 | 4 | 5;
+  badgeText: string;
+  description: string;
+}
+
+export const SECONDARY_SCHOOL_TRACKS: SecondarySchoolTrackMeta[] = [
+  {
+    id: 'zawodowka',
+    label: 'Szkoła Branżowa I st. (Zawodówka)',
+    shortLabel: 'Zawodówka',
+    durationYears: 3,
+    badgeText: '3 lata · Praktyka i szybki fach',
+    description:
+      'Najszybsze wejście na rynek pracy z konkretnym zawodem. Dużo zajęć praktycznych i warsztatowych już od 1. klasy.',
+  },
+  {
+    id: 'technikum',
+    label: 'Technikum Zawodowe',
+    shortLabel: 'Technikum',
+    durationYears: 5,
+    badgeText: '5 lat · Tytuł Technika + Matura',
+    description:
+      'Złoty środek łączący solidny zawód techniczny, praktyki branżowe oraz egzamin maturalny z wysokimi bonusami na etacie.',
+  },
+  {
+    id: 'liceum',
+    label: 'Liceum Ogólnokształcące',
+    shortLabel: 'Liceum',
+    durationYears: 4,
+    badgeText: '4 lata · Profile rozszerzone + Matura',
+    description:
+      'Klasyczna droga akademicka z silnym naciskiem na wiedzę ogólną, przygotowanie do matury, finansów i kariery biurowej.',
+  },
+];
+
+export const SECONDARY_SCHOOL_PROGRAMS: SecondarySchoolProgramSpec[] = [
+  {
+    id: 'zaw_kucharz',
+    track: 'zawodowka',
+    trackLabel: 'Zawodówka (3 lata)',
+    name: 'Kucharz i sztuka kulinarna',
+    shortName: 'Kucharz',
+    durationYears: 3,
+    subtitle: 'Praktyczna nauka kuchni polskiej i międzynarodowej, praca na profesjonalnym zapleczu restauracji.',
+    keySubjects: ['Technologia gastronomiczna', 'Planowanie kart menu', 'Bezpieczeństwo HACCP'],
+    knowledgeBonus: 3,
+    salaryBonusPct: 6,
+    bikBonus: 0,
+    focusArea: 'gastro',
+    graduationTitle: 'Dyplom Zawodowy · Kucharz',
+  },
+  {
+    id: 'zaw_magazynier',
+    track: 'zawodowka',
+    trackLabel: 'Zawodówka (3 lata)',
+    name: 'Magazynier-logistyk i obsługa spedycji',
+    shortName: 'Magazynier-logistyk',
+    durationYears: 3,
+    subtitle: 'Obsługa centrów paczkowych, wózki widłowe, skanery kodów i planowanie załadunków.',
+    keySubjects: ['Gospodarka magazynowa', 'Systemy logistyczne', 'Dokumentacja transportowa'],
+    knowledgeBonus: 4,
+    salaryBonusPct: 7,
+    bikBonus: 5,
+    focusArea: 'logistics',
+    graduationTitle: 'Dyplom Zawodowy · Magazynier-Logistyk',
+  },
+  {
+    id: 'zaw_slusarz_spawacz',
+    track: 'zawodowka',
+    trackLabel: 'Zawodówka (3 lata)',
+    name: 'Ślusarz-spawacz konstrukcji stalowych',
+    shortName: 'Ślusarz-spawacz',
+    durationYears: 3,
+    subtitle: 'Spawanie MIG/MAG i TIG, czytanie rysunku technicznego i budowa konstrukcji metalowych.',
+    keySubjects: ['Techniki spawalnicze', 'Obróbka skrawaniem', 'Rysunek maszynowy'],
+    knowledgeBonus: 3,
+    salaryBonusPct: 8,
+    bikBonus: 0,
+    focusArea: 'auto_tech',
+    graduationTitle: 'Dyplom Zawodowy · Ślusarz-Spawacz',
+  },
+  {
+    id: 'zaw_sprzedawca',
+    track: 'zawodowka',
+    trackLabel: 'Zawodówka (3 lata)',
+    name: 'Sprzedawca i obsługa klienta',
+    shortName: 'Sprzedawca / Handel',
+    durationYears: 3,
+    subtitle: 'Techniki sprzedaży, obsługa kas fiskalnych, negocjacje handlowe i zarządzanie towarem.',
+    keySubjects: ['Ekonomika handlu', 'Obsługa klienta', 'Marketing sklepowy'],
+    knowledgeBonus: 4,
+    salaryBonusPct: 5,
+    bikBonus: 5,
+    focusArea: 'trade',
+    graduationTitle: 'Dyplom Zawodowy · Sprzedawca',
+  },
+  {
+    id: 'zaw_fryzjer',
+    track: 'zawodowka',
+    trackLabel: 'Zawodówka (3 lata)',
+    name: 'Fryzjer i stylizacja wizerunku',
+    shortName: 'Fryzjer-stylista',
+    durationYears: 3,
+    subtitle: 'Strzyżenie, koloryzacja, prowadzenie własnego stanowiska usługowego i praca z klientem.',
+    keySubjects: ['Stylizacja fryzur', 'Kosmetyka i higiena', 'Prowadzenie salonu'],
+    knowledgeBonus: 3,
+    salaryBonusPct: 5,
+    bikBonus: 0,
+    focusArea: 'trade',
+    graduationTitle: 'Dyplom Zawodowy · Fryzjer',
+  },
+
+  // ========================
+  // 2. TECHNIKUM (5 LAT)
+  // ========================
+  {
+    id: 'tech_informatyk',
+    track: 'technikum',
+    trackLabel: 'Technikum (5 lat)',
+    name: 'Technik informatyk',
+    shortName: 'Technik informatyk',
+    durationYears: 5,
+    subtitle: 'Administracja sieciami, sprzęt PC, bazy danych, chmura i aplikacje webowe z maturą.',
+    keySubjects: ['Systemy operacyjne i sieci', 'Bazy danych SQL', 'Programowanie i serwis PC'],
+    knowledgeBonus: 10,
+    salaryBonusPct: 12,
+    bikBonus: 20,
+    focusArea: 'it',
+    graduationTitle: 'Dyplom Technika Informatyka + Matura',
+  },
+  {
+    id: 'tech_programista',
+    track: 'technikum',
+    trackLabel: 'Technikum (5 lat)',
+    name: 'Technik programista',
+    shortName: 'Technik programista',
+    durationYears: 5,
+    subtitle: 'Tworzenie aplikacji mobilnych, webowych i systemów backendowych — najwyższa premia na rynku IT.',
+    keySubjects: ['Algorytmy i struktury danych', 'TypeScript / React / API', 'Inżynieria oprogramowania'],
+    knowledgeBonus: 12,
+    salaryBonusPct: 14,
+    bikBonus: 25,
+    focusArea: 'it',
+    graduationTitle: 'Dyplom Technika Programisty + Matura',
+  },
+  {
+    id: 'tech_pojazdow',
+    track: 'technikum',
+    trackLabel: 'Technikum (5 lat)',
+    name: 'Technik pojazdów samochodowych',
+    shortName: 'Technik pojazdów sam.',
+    durationYears: 5,
+    subtitle: 'Zaawansowana diagnostyka komputerowa, wycena szkód, kierowanie serwisem ASO oraz matura.',
+    keySubjects: ['Diagnostyka mechatroniczna', 'Zarządzanie serwisem ASO', 'Napędy spalinowe i EV'],
+    knowledgeBonus: 8,
+    salaryBonusPct: 11,
+    bikBonus: 15,
+    focusArea: 'auto_tech',
+    graduationTitle: 'Dyplom Technika Pojazdów Samochodowych + Matura',
+  },
+  {
+    id: 'tech_mechatronik',
+    track: 'technikum',
+    trackLabel: 'Technikum (5 lat)',
+    name: 'Technik mechatronik',
+    shortName: 'Technik mechatronik',
+    durationYears: 5,
+    subtitle: 'Połączenie mechaniki, elektroniki, robotyki i sterowników PLC dla nowoczesnego przemysłu.',
+    keySubjects: ['Robotyka i pneumatyka', 'Programowanie PLC', 'Układy mechatroniczne'],
+    knowledgeBonus: 10,
+    salaryBonusPct: 12,
+    bikBonus: 15,
+    focusArea: 'auto_tech',
+    graduationTitle: 'Dyplom Technika Mechatronika + Matura',
+  },
+  {
+    id: 'tech_elektronik',
+    track: 'technikum',
+    trackLabel: 'Technikum (5 lat)',
+    name: 'Technik elektronik i automatyk',
+    shortName: 'Technik elektronik',
+    durationYears: 5,
+    subtitle: 'Projektowanie płytek PCB, mikrokontrolery, systemy alarmowe i elektronika użytkowa.',
+    keySubjects: ['Układy analogowe i cyfrowe', 'Mikrokontrolery', 'Automatyka budynkowa'],
+    knowledgeBonus: 9,
+    salaryBonusPct: 11,
+    bikBonus: 15,
+    focusArea: 'it',
+    graduationTitle: 'Dyplom Technika Elektronika + Matura',
+  },
+  {
+    id: 'tech_ekonomista',
+    track: 'technikum',
+    trackLabel: 'Technikum (5 lat)',
+    name: 'Technik ekonomista',
+    shortName: 'Technik ekonomista',
+    durationYears: 5,
+    subtitle: 'Księgowość, podatki, giełda, analiza kredytowa i prowadzenie własnej firmy od podstaw.',
+    keySubjects: ['Rachunkowość i finanse', 'Podatki i kadry', 'Analiza rynków kapitałowych'],
+    knowledgeBonus: 9,
+    salaryBonusPct: 11,
+    bikBonus: 30,
+    focusArea: 'finance',
+    graduationTitle: 'Dyplom Technika Ekonomisty + Matura',
+  },
+  {
+    id: 'tech_logistyk',
+    track: 'technikum',
+    trackLabel: 'Technikum (5 lat)',
+    name: 'Technik logistyk i transportu',
+    shortName: 'Technik logistyk',
+    durationYears: 5,
+    subtitle: 'Planowanie tras międzynarodowych, zarządzanie flotą ciężarową, spedycja oraz magazyny.',
+    keySubjects: ['Spedycja i transport drogowy', 'Zarządzanie łańcuchem dostaw', 'Prawo przewozowe'],
+    knowledgeBonus: 8,
+    salaryBonusPct: 11,
+    bikBonus: 15,
+    focusArea: 'logistics',
+    graduationTitle: 'Dyplom Technika Logistyka + Matura',
+  },
+  {
+    id: 'tech_budownictwa',
+    track: 'technikum',
+    trackLabel: 'Technikum (5 lat)',
+    name: 'Technik budownictwa',
+    shortName: 'Technik budownictwa',
+    durationYears: 5,
+    subtitle: 'Kosztorysowanie inwestycji, czytanie projektów architektonicznych i zarządzanie budową.',
+    keySubjects: ['Konstrukcje budowlane', 'Kosztorysowanie i CAD', 'Rynek nieruchomości'],
+    knowledgeBonus: 8,
+    salaryBonusPct: 11,
+    bikBonus: 20,
+    focusArea: 'construction',
+    graduationTitle: 'Dyplom Technika Budownictwa + Matura',
+  },
+  {
+    id: 'tech_grafik',
+    track: 'technikum',
+    trackLabel: 'Technikum (5 lat)',
+    name: 'Technik grafiki i poligrafii cyfrowej',
+    shortName: 'Technik grafiki 3D/2D',
+    durationYears: 5,
+    subtitle: 'Projektowanie UI/UX, branding marek, rendering 3D i przygotowanie materiałów reklamowych.',
+    keySubjects: ['Grafika wektorowa i rastrowa', 'Projektowanie UI/3D', 'Komunikacja wizualna'],
+    knowledgeBonus: 8,
+    salaryBonusPct: 10,
+    bikBonus: 15,
+    focusArea: 'it',
+    graduationTitle: 'Dyplom Technika Grafiki Cyfrowej + Matura',
+  },
+  {
+    id: 'tech_gastronomia',
+    track: 'technikum',
+    trackLabel: 'Technikum (5 lat)',
+    name: 'Technik żywienia i usług gastronomicznych',
+    shortName: 'Technik gastronomii',
+    durationYears: 5,
+    subtitle: 'Zarządzanie restauracją, dietetyka, organizacja bankietów i kalkulacja rentowności kuchni.',
+    keySubjects: ['Zarządzanie gastronomią', 'Dietetyka i kuchnie świata', 'Kalkulacja cen menu'],
+    knowledgeBonus: 7,
+    salaryBonusPct: 9,
+    bikBonus: 15,
+    focusArea: 'gastro',
+    graduationTitle: 'Dyplom Technika Żywienia + Matura',
+  },
+  {
+    id: 'tech_hotelarstwo',
+    track: 'technikum',
+    trackLabel: 'Technikum (5 lat)',
+    name: 'Technik hotelarstwa i turystyki',
+    shortName: 'Technik hotelarstwa',
+    durationYears: 5,
+    subtitle: 'Obsługa gości VIP, zarządzanie obiektami noclegowymi, języki obce i organizacja eventów.',
+    keySubjects: ['Obsługa obiektów hotelowych', 'Język biznesowy', 'Turystyka i marketing'],
+    knowledgeBonus: 7,
+    salaryBonusPct: 9,
+    bikBonus: 15,
+    focusArea: 'trade',
+    graduationTitle: 'Dyplom Technika Hotelarstwa + Matura',
+  },
+  {
+    id: 'tech_reklama',
+    track: 'technikum',
+    trackLabel: 'Technikum (5 lat)',
+    name: 'Technik reklamy i mediów społecznościowych',
+    shortName: 'Technik reklamy',
+    durationYears: 5,
+    subtitle: 'Kampanie w sieci, monetyzacja Instagrama, negocjacje z markami i produkcja wideo.',
+    keySubjects: ['Marketing cyfrowy', 'Social media i PR', 'Produkcja treści wideo'],
+    knowledgeBonus: 8,
+    salaryBonusPct: 10,
+    bikBonus: 15,
+    focusArea: 'trade',
+    graduationTitle: 'Dyplom Technika Reklamy + Matura',
+  },
+
+  // ========================
+  // 3. LICEUM OGÓLNOKSZTAŁCĄCE (4 LATA)
+  // ========================
+  {
+    id: 'lo_mat_fiz_inf',
+    track: 'liceum',
+    trackLabel: 'Liceum (4 lata)',
+    name: 'Profil matematyczno-fizyczno-informatyczny',
+    shortName: 'Mat-Fiz-Inf',
+    durationYears: 4,
+    subtitle: 'Najmocniejsze przygotowanie ścisłe pod politechnikę, analitykę ilościową, IT i inżynierię.',
+    keySubjects: ['Matematyka rozszerzona', 'Fizyka ścisła', 'Algorytmika i informatyka'],
+    knowledgeBonus: 12,
+    salaryBonusPct: 10,
+    bikBonus: 20,
+    focusArea: 'it',
+    graduationTitle: 'Świadectwo Dojrzałości · Profil Mat-Fiz-Inf',
+  },
+  {
+    id: 'lo_biol_chem',
+    track: 'liceum',
+    trackLabel: 'Liceum (4 lata)',
+    name: 'Profil biologiczno-chemiczny (medyczny)',
+    shortName: 'Biol-Chem (Medyczny)',
+    durationYears: 4,
+    subtitle: 'Klasa z rozszerzoną biologią i chemią dla przyszłych lekarzy, farmaceutów i ratowników.',
+    keySubjects: ['Biologia medyczna', 'Chemia organiczna', 'Pierwsza pomoc i fizjologia'],
+    knowledgeBonus: 11,
+    salaryBonusPct: 9,
+    bikBonus: 20,
+    focusArea: 'medical',
+    graduationTitle: 'Świadectwo Dojrzałości · Profil Biol-Chem',
+  },
+  {
+    id: 'lo_eko_menedzerski',
+    track: 'liceum',
+    trackLabel: 'Liceum (4 lata)',
+    name: 'Profil ekonomiczno-menedżerski',
+    shortName: 'Ekonomia i Zarządzanie',
+    durationYears: 4,
+    subtitle: 'Matematyka, geografia ekonomiczna i WOS z naciskiem na giełdę, bankowość i spółki.',
+    keySubjects: ['Matematyka finansowa', 'Makroekonomia i giełda', 'Zarządzanie projektami'],
+    knowledgeBonus: 10,
+    salaryBonusPct: 10,
+    bikBonus: 30,
+    focusArea: 'finance',
+    graduationTitle: 'Świadectwo Dojrzałości · Profil Ekonomiczny',
+  },
+  {
+    id: 'lo_human_prawny',
+    track: 'liceum',
+    trackLabel: 'Liceum (4 lata)',
+    name: 'Profil humanistyczno-prawniczy',
+    shortName: 'Humanistyczno-Prawny',
+    durationYears: 4,
+    subtitle: 'Historia, WOS, retoryka i podstawy prawa cywilnego oraz karnego dla przyszłych prawników.',
+    keySubjects: ['Prawo i ustrój', 'Retoryka i debaty', 'Historia współczesna'],
+    knowledgeBonus: 9,
+    salaryBonusPct: 8,
+    bikBonus: 20,
+    focusArea: 'humanities',
+    graduationTitle: 'Świadectwo Dojrzałości · Profil Prawniczy',
+  },
+  {
+    id: 'lo_lingwistyczny',
+    track: 'liceum',
+    trackLabel: 'Liceum (4 lata)',
+    name: 'Profil lingwistyczny (dwujęzyczny)',
+    shortName: 'Lingwistyczny B2/C1',
+    durationYears: 4,
+    subtitle: 'Rozszerzony język angielski i niemiecki w biznesie, dyplomacji oraz pracy międzynarodowej.',
+    keySubjects: ['Business English C1', 'Drugi język obcy', 'Komunikacja międzykulturowa'],
+    knowledgeBonus: 10,
+    salaryBonusPct: 10,
+    bikBonus: 20,
+    focusArea: 'humanities',
+    graduationTitle: 'Świadectwo Dojrzałości · Profil Dwujęzyczny',
+  },
+  {
+    id: 'lo_psych_spoleczny',
+    track: 'liceum',
+    trackLabel: 'Liceum (4 lata)',
+    name: 'Profil psychologiczno-społeczny',
+    shortName: 'Psychologiczny',
+    durationYears: 4,
+    subtitle: 'Psychologia stresu, relacje międzyludzkie, biologia oraz komunikacja bez przemocy.',
+    keySubjects: ['Podstawy psychologii', 'Socjologia i relacje', 'Radzenie sobie ze stresem'],
+    knowledgeBonus: 9,
+    salaryBonusPct: 8,
+    bikBonus: 15,
+    focusArea: 'medical',
+    graduationTitle: 'Świadectwo Dojrzałości · Profil Psychologiczny',
+  },
+  {
+    id: 'lo_artystyczny',
+    track: 'liceum',
+    trackLabel: 'Liceum (4 lata)',
+    name: 'Profil artystyczno-medialny',
+    shortName: 'Artystyczno-Medialny',
+    durationYears: 4,
+    subtitle: 'Kultura, fotografia, film, dziennikarstwo i tworzenie nowoczesnych marek osobistych.',
+    keySubjects: ['Media i dziennikarstwo', 'Historia sztuki i design', 'Warsztaty kreatywne'],
+    knowledgeBonus: 8,
+    salaryBonusPct: 7,
+    bikBonus: 10,
+    focusArea: 'humanities',
+    graduationTitle: 'Świadectwo Dojrzałości · Profil Artystyczny',
+  },
+  {
+    id: 'lo_sportowy',
+    track: 'liceum',
+    trackLabel: 'Liceum (4 lata)',
+    name: 'Profil sportowo-obronny (mundurowy)',
+    shortName: 'Sportowo-Obronny',
+    durationYears: 4,
+    subtitle: 'Wysoka kondycja fizyczna, dyscyplina, przygotowanie pod służby mundurowe i kulturę fizyczną.',
+    keySubjects: ['Trening kondycyjny', 'Taktyka i samoobrona', 'Fizjologia wysiłku'],
+    knowledgeBonus: 7,
+    salaryBonusPct: 8,
+    bikBonus: 15,
+    focusArea: 'sport',
+    graduationTitle: 'Świadectwo Dojrzałości · Profil Mundurowy',
+  },
+];
+
+export function getSecondarySchoolProgramById(
+  programId?: string | null
+): SecondarySchoolProgramSpec | null {
+  if (!programId) return null;
+  return SECONDARY_SCHOOL_PROGRAMS.find((p) => p.id === programId) ?? null;
+}
+
+export function getSecondaryProgramsByTrack(track: SecondarySchoolTrackId): SecondarySchoolProgramSpec[] {
+  return SECONDARY_SCHOOL_PROGRAMS.filter((p) => p.track === track);
+}
 
 export type SchoolRoomId =
   | 'hallway'
@@ -304,6 +971,151 @@ const SUBJECT_POOL: SubjectTemplate[] = [
   },
 ];
 
+const FOCUS_SPECIAL_SUBJECTS: Record<SecondarySchoolFocusArea, SubjectTemplate> = {
+  auto_tech: {
+    roomId: 'room_103',
+    roomLabel: 'Pracownia Moto-Tech',
+    subject: 'Diagnostyka i Mechanika Pojazdów',
+    teacherName: 'mgr inż. Krzysztof Majewski',
+    difficulty: 'rozszerzony',
+    topics: [
+      {
+        topic: 'Diagnostyka silników benzynowych, diesla i układów wtrysku',
+        boardLines: ['Odczyt kodów usterek OBD-II i korekty wtryskiwaczy', 'Ciśnienie sprężania oraz geometria rozrządu', 'Praktyczny przegląd przed badaniem technicznym'],
+      },
+      {
+        topic: 'Układy hamulcowe, zawieszenie i bezpieczeństwo jazdy',
+        boardLines: ['ABS / ESP, zużycie klocków i tarcz wentylowanych', 'Geometria kół: zbieżność i kąt pochylenia', 'Wycena kosztów naprawy po kolizji'],
+      },
+    ],
+  },
+  it: {
+    roomId: 'room_103',
+    roomLabel: 'Sala 103 · Lab IT',
+    subject: 'Programowanie i Systemy IT',
+    teacherName: 'inż. Piotr Nowakowski',
+    difficulty: 'rozszerzony',
+    topics: [
+      {
+        topic: 'Architektura aplikacji webowych i bazy danych SQL',
+        boardLines: ['SELECT * FROM oferty WHERE cena <= budżet ORDER BY rocznik DESC;', 'Indeksy, relacje 1:N i walidacja danych wejściowych', 'Wdrażanie bezpiecznego API REST'],
+      },
+      {
+        topic: 'Sieci komputerowe, chmura i cyberbezpieczeństwo',
+        boardLines: ['TCP/IP, maski podsieci, DNS i certyfikaty TLS', 'Obrona przed atakami phishing i wyciekiem haseł', 'Konfiguracja zapory sieciowej i kopii zapasowych'],
+      },
+    ],
+  },
+  finance: {
+    roomId: 'room_105',
+    roomLabel: 'Sala 105 · Finanse',
+    subject: 'Rachunkowość, Giełda i Biznes',
+    teacherName: 'dr Tomasz Wójcik',
+    difficulty: 'rozszerzony',
+    topics: [
+      {
+        topic: 'Analiza sprawozdań finansowych i wycena spółek',
+        boardLines: ['Bilans: Aktywa = Pasywa · EBITDA i marża netto', 'Wskaźniki C/Z (P/E) oraz stopa dywidendy', 'Budowanie długoterminowego portfela bez emocji'],
+      },
+      {
+        topic: 'Optymalizacja podatkowa, leasing i kredyt inwestycyjny',
+        boardLines: ['Koszty uzyskania przychodu vs. tarcza podatkowa', 'Porównanie RRSO kredytu i leasingu operacyjnego', 'Scoring BIK jako dźwignia taniego finansowania'],
+      },
+    ],
+  },
+  trade: {
+    roomId: 'room_105',
+    roomLabel: 'Sala 105 · Handel',
+    subject: 'Marketing, Sprzedaż i Obsługa Klienta',
+    teacherName: 'mgr Alicja Kamińska',
+    difficulty: 'podstawowy',
+    topics: [
+      {
+        topic: 'Psychologia sprzedaży i negocjacje cenowe',
+        boardLines: ['Technika win-win i budowanie wartości produktu', 'Marża vs. narzut handlowy w praktyce', 'Obsługa reklamacji i budowanie lojalności'],
+      },
+    ],
+  },
+  gastro: {
+    roomId: 'room_104',
+    roomLabel: 'Pracownia Gastronomiczna',
+    subject: 'Technologia Gastronomii i Zarządzanie Kuchnią',
+    teacherName: 'mistrz kuchni Paweł Zieliński',
+    difficulty: 'podstawowy',
+    topics: [
+      {
+        topic: 'Kalkulacja food-costu, HACCP i organizacja serwisu',
+        boardLines: ['Food-cost idealny: 26%–32% ceny dania w karcie', 'Zasady przechowywania produktów i ciąg chłodniczy', 'Planowanie wydawki na pełnej sali gości'],
+      },
+    ],
+  },
+  medical: {
+    roomId: 'room_102',
+    roomLabel: 'Pracownia Biol-Chem',
+    subject: 'Biologia Medyczna i Chemia Organiczna',
+    teacherName: 'dr hab. Monika Jaworska',
+    difficulty: 'rozszerzony',
+    topics: [
+      {
+        topic: 'Fizjologia człowieka, układ nerwowy i wpływ stresu',
+        boardLines: ['Kortyzol, dopamina i higiena snu w pracy układu nerwowego', 'Metabolizm wątroby i detoksykacja organizmu', 'Pierwsza pomoc przedmedyczna w nagłych zdarzeniach'],
+      },
+    ],
+  },
+  humanities: {
+    roomId: 'room_102',
+    roomLabel: 'Sala 102 · Humanistyka',
+    subject: 'Prawo, Retoryka i Komunikacja',
+    teacherName: 'mgr Anna Zielińska',
+    difficulty: 'rozszerzony',
+    topics: [
+      {
+        topic: 'Prawo cywilne, umowy i sztuka argumentacji',
+        boardLines: ['Zdolność do czynności prawnych po 18. roku życia', 'Jak czytać drobny druk w umowach najmu i pożyczki', 'Debata oksfordzka i wystąpienia publiczne'],
+      },
+    ],
+  },
+  sport: {
+    roomId: 'room_101',
+    roomLabel: 'Hala & Sala 101',
+    subject: 'Trening Kondycyjny i Bezpieczeństwo',
+    teacherName: 'trener Michał Lewandowski',
+    difficulty: 'podstawowy',
+    topics: [
+      {
+        topic: 'Budowanie wytrzymałości, regeneracja i pierwsza pomoc',
+        boardLines: ['Strefy tętna, trening siłowy i profilaktyka kontuzji', 'Dyscyplina i opanowanie stresu w sytuacjach kryzysowych', 'Znaczenie nawodnienia i snu dla wyników'],
+      },
+    ],
+  },
+  logistics: {
+    roomId: 'room_105',
+    roomLabel: 'Pracownia Logistyczna',
+    subject: 'Logistyka, Spedycja i Transport',
+    teacherName: 'mgr inż. Rafał Szymański',
+    difficulty: 'rozszerzony',
+    topics: [
+      {
+        topic: 'Optymalizacja łańcucha dostaw, ADR i czas pracy kierowcy',
+        boardLines: ['List przewozowy CMR, ładowność DMC i planowanie tras', 'Magazyn wysokiego składowania i kompletacja paczek', 'Rozliczanie frachtu i kosztów paliwa na km'],
+      },
+    ],
+  },
+  construction: {
+    roomId: 'room_101',
+    roomLabel: 'Pracownia Budowlana',
+    subject: 'Technologia Budowlana i Kosztorysowanie',
+    teacherName: 'inż. Grzegorz Wróbel',
+    difficulty: 'rozszerzony',
+    topics: [
+      {
+        topic: 'Czytanie rzutów budowlanych, instalacje i wyceny remontów',
+        boardLines: ['Obliczanie metrażu, materiałów i robocizny', 'Normy bezpieczeństwa instalacji elektrycznych i budowlanych', 'Ocena stanu technicznego mieszkania przed zakupem'],
+      },
+    ],
+  },
+};
+
 function hashDateString(dateIso: string): number {
   let h = 2166136261;
   for (let i = 0; i < dateIso.length; i += 1) {
@@ -314,22 +1126,28 @@ function hashDateString(dateIso: string): number {
 }
 
 /**
- * Generates up to 5 daily 45-minute lessons deterministically for the given date.
+ * Generates up to 5 daily 45-minute lessons deterministically for the given date
+ * and optionally adapts subjects to the player's chosen secondary school program.
  */
-export function getDailySchoolSchedule(dateIso: string): SchoolLessonSlot[] {
+export function getDailySchoolSchedule(
+  dateIso: string,
+  programId?: string | null
+): SchoolLessonSlot[] {
   const seed = hashDateString(dateIso || '2026-09-01');
+  const program = getSecondarySchoolProgramById(programId);
+  const specialSubject = program ? FOCUS_SPECIAL_SUBJECTS[program.focusArea] : null;
   const orderIndices = [0, 1, 2, 3, 4];
-  // Deterministic rotation so lesson order shifts across school days
   const shift = seed % orderIndices.length;
   const rotated = [...orderIndices.slice(shift), ...orderIndices.slice(0, shift)];
 
   return rotated.slice(0, MAX_DAILY_LESSONS).map((subjIdx, idx) => {
-    const subj = SUBJECT_POOL[subjIdx];
+    const useSpecial = Boolean(specialSubject && idx === 2);
+    const subj = useSpecial && specialSubject ? specialSubject : SUBJECT_POOL[subjIdx];
     const topicIdx = (seed + idx * 7) % subj.topics.length;
     const topicEntry = subj.topics[topicIdx];
     const timeSlot = LESSON_TIME_SLOTS[idx];
     return {
-      id: `lesson_${idx + 1}_${subj.roomId}`,
+      id: `lesson_${idx + 1}_${subj.roomId}${useSpecial ? '_spec' : ''}`,
       periodNumber: idx + 1,
       startTimeLabel: timeSlot.start,
       endTimeLabel: timeSlot.end,
@@ -451,4 +1269,73 @@ export function getClassmateDialogue(
     return `„Cześć. Zaraz dzwonek na kolejną lekcję.”`;
   }
   return `„Hej! Jak tam dzisiaj? Wpadaj na przerwę pogadać albo pożycz notatki przed lekcją.”`;
+}
+
+export function progressSchoolYear(save: SaveGame): { nextState: SaveGame; message: string; graduated?: boolean; error?: string } {
+  if (!save.inSchool) {
+    return { nextState: save, message: '', error: 'Nie jesteś obecnie uczniem żadnej szkoły.' };
+  }
+
+  const program = getSecondarySchoolProgramById(save.secondarySchoolProgramId);
+  const targetDurationYears = save.secondarySchoolDurationYears || program?.durationYears || 4;
+  const currentYear = save.schoolYear || 1;
+  const attitude = save.schoolAttitude ?? 50;
+
+  const yearGrades = generateYearGrades(attitude);
+  const gpa = calculateGpa(yearGrades);
+
+  if (gpa < 2.0 && attitude < 20) {
+    return {
+      nextState: {
+        ...save,
+        schoolSubjectGrades: yearGrades,
+      },
+      message: '',
+      error: `Nie zdałeś klasy ${currentYear} z powodu zbyt niskiej średniej (${gpa.toFixed(2)}) i negatywnego nastawienia! Popraw nastawienie i podejdź do egzaminu poprawkowego.`,
+    };
+  }
+
+  const nextYear = currentYear + 1;
+  const isGraduating = nextYear > targetDurationYears;
+
+  let next: SaveGame = {
+    ...save,
+    schoolYear: isGraduating ? targetDurationYears : nextYear,
+    schoolAttendanceDaysLeftInYear: 3,
+    schoolSubjectGrades: yearGrades,
+    grades: Math.round(((save.grades || 3.0) * 0.7 + gpa * 0.3) * 100) / 100,
+  };
+
+  if (isGraduating) {
+    const diploma = generateSchoolDiploma(next);
+    const historyRecord: SchoolHistoryRecord = {
+      schoolId: program?.id || 'secondary_school',
+      schoolName: diploma.schoolName,
+      trackLabel: diploma.trackLabel,
+      startedDate: '2026-09-01',
+      completedDate: save.currentDate,
+      finalGpa: gpa,
+      status: 'completed',
+      diplomaId: diploma.id,
+    };
+
+    next = {
+      ...next,
+      inSchool: false,
+      graduatedHighSchool: true,
+      schoolDiplomas: [diploma, ...(next.schoolDiplomas || [])],
+      schoolHistory: [historyRecord, ...(next.schoolHistory || [])],
+    };
+
+    return {
+      nextState: next,
+      message: `🎉 GRATULACJE! Ukończyłeś szkołę (${diploma.schoolName}) z ogólną średnią ocen ${gpa.toFixed(2)}! Oficjalny dyplom został wygenerowany i zapisany w aplikacji Dokumenty.`,
+      graduated: true,
+    };
+  }
+
+  return {
+    nextState: next,
+    message: `📈 Pomyślnie ukończyłeś rok szkolny ${currentYear} / ${targetDurationYears} ze średnią ocen ${gpa.toFixed(2)}. Rozpoczynasz klasę ${nextYear}!`,
+  };
 }

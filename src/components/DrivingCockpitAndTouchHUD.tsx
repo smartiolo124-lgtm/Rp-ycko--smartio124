@@ -1,10 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowUp,
   Backpack,
   BatteryCharging,
+  Camera,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   DoorOpen,
   Flame,
   Fuel,
+  Gauge,
   KeyRound,
   Lightbulb,
   Lock,
@@ -15,7 +22,6 @@ import {
   Plug,
   Power,
   Radio,
-  Rocket,
   Sliders,
   Sparkles,
   Thermometer,
@@ -25,7 +31,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { OwnedCar } from '../game/cars';
+import { carHasFactoryDriveModes, OwnedCar } from '../game/cars';
 import { drawRoundedRect } from './liveSceneCanvas';
 
 export type GearboxPosition = 'P' | 'R' | 'N' | 'D' | 'S';
@@ -57,6 +63,7 @@ export interface BrandDriveModeSystem {
   brandName: string;
   systemTitle: string; // e.g. "Audi Drive Select", "DYNAMIC SELECT", "Manettino", "ANIMA"
   systemName: string;
+  hasDriveModes: boolean;
   isSportTrim: boolean;
   isSportsOrLuxury: boolean;
   hasExhaustFlaps: boolean;
@@ -96,6 +103,7 @@ function hydrateMode(raw: RawBrandMode): BrandDriveModeOption {
 function finalizeBrandSystem(raw: {
   brandName: string;
   systemTitle: string;
+  hasDriveModes?: boolean;
   isSportTrim: boolean;
   hasExhaustFlaps: boolean;
   hasKeylessGo: boolean;
@@ -110,6 +118,7 @@ function finalizeBrandSystem(raw: {
     brandName: raw.brandName,
     systemTitle: raw.systemTitle,
     systemName: raw.systemTitle,
+    hasDriveModes: raw.hasDriveModes ?? true,
     isSportTrim: raw.isSportTrim,
     isSportsOrLuxury: raw.isSportTrim,
     hasExhaustFlaps: raw.hasExhaustFlaps,
@@ -130,6 +139,7 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
   const t = car.config.trimName.toLowerCase();
   const hp = car.config.hp || 150;
   const trimLvl = car.config.trimLevel || 1;
+  const hasDriveModes = carHasFactoryDriveModes(car);
 
   const isRs = b.includes('audi') && (m.includes('rs') || t.includes('rs') || trimLvl >= 3 || hp >= 400);
   const isAmg = b.includes('mercedes') && (m.includes('amg') || t.includes('amg') || trimLvl >= 3 || hp >= 380);
@@ -152,9 +162,35 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
     trimLvl >= 2 ||
     hp >= 240;
 
-  const hasExhaustFlaps = isSportTrim;
-  const hasKeylessGo = car.year >= 2015 || car.mileageKm < 500 || trimLvl >= 2;
+  const hasExhaustFlaps = hasDriveModes && isSportTrim;
+  const hasKeylessGo = car.year >= 2015 || car.mileageKm < 500 || (hasDriveModes && trimLvl >= 2);
   const hasModernInfotainment = car.year >= 2016;
+
+  if (!hasDriveModes) {
+    return finalizeBrandSystem({
+      brandName: car.config.brand,
+      systemTitle: 'Układ klasyczny',
+      hasDriveModes: false,
+      isSportTrim: false,
+      hasExhaustFlaps: false,
+      hasKeylessGo,
+      hasModernInfotainment,
+      maxRpm: hp >= 260 ? 7500 : 6800,
+      modes: [
+        {
+          id: 'standard',
+          label: 'Standard',
+          accelMult: 1.0,
+          steerMult: 1.0,
+          shiftRpmFactor: 0.6,
+          fuelBurnMult: 1.0,
+          autoOpenFlaps: false,
+          accentHex: '#94a3b8',
+        },
+      ],
+      defaultModeId: 'standard',
+    });
+  }
 
   // 1. AUDI (Audi Drive Select)
   if (b.includes('audi')) {
@@ -953,9 +989,9 @@ export function drawExhaustPops2D(
 }
 
 // ============================================================================
-// BOTTOM INSTRUMENT CLUSTER DIAL WITH PHYSICAL/DIGITAL NEEDLE
+// INSTRUMENT CLUSTER DIAL WITH PHYSICAL/DIGITAL NEEDLE
 // ============================================================================
-const ClusterGaugeWithNeedle: React.FC<{
+export const ClusterGaugeWithNeedle: React.FC<{
   value: number;
   min?: number;
   max: number;
@@ -968,6 +1004,7 @@ const ClusterGaugeWithNeedle: React.FC<{
   dangerFromRatio?: number;
   size?: number;
   tickLabels?: string[];
+  transparent?: boolean;
 }> = ({
   value,
   min = 0,
@@ -981,17 +1018,25 @@ const ClusterGaugeWithNeedle: React.FC<{
   dangerFromRatio = 0.82,
   size = 86,
   tickLabels,
+  transparent = false,
 }) => {
   const ratio = Math.max(0, Math.min(1, (value - min) / Math.max(1, max - min)));
   const angleDeg = -132 + ratio * 264;
+  const isCompact = size <= 56;
 
   return (
     <div
-      className="relative rounded-full border border-slate-700/90 bg-slate-950 shadow-inner flex flex-col items-center justify-center shrink-0"
+      className={`relative rounded-full flex flex-col items-center justify-center shrink-0 ${
+        transparent
+          ? 'border border-white/25 bg-transparent drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
+          : 'border border-slate-700/90 bg-slate-950 shadow-inner'
+      }`}
       style={{
         width: size,
         height: size,
-        background: 'radial-gradient(circle at 50% 42%, #172033 0%, #070b13 78%)',
+        background: transparent
+          ? 'transparent'
+          : 'radial-gradient(circle at 50% 42%, #172033 0%, #070b13 78%)',
       }}
     >
       <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none">
@@ -1001,7 +1046,7 @@ const ClusterGaugeWithNeedle: React.FC<{
           cy="50"
           r="43"
           fill="none"
-          stroke="rgba(148, 163, 184, 0.16)"
+          stroke={transparent ? 'rgba(255, 255, 255, 0.22)' : 'rgba(148, 163, 184, 0.16)'}
           strokeWidth="3"
         />
         {/* Ticks */}
@@ -1016,8 +1061,8 @@ const ClusterGaugeWithNeedle: React.FC<{
               y1="7"
               x2="50"
               y2={idx % 2 === 0 ? '15.5' : '11.5'}
-              stroke={isDanger ? '#ef4444' : idx % 2 === 0 ? '#e2e8f0' : '#64748b'}
-              strokeWidth={idx % 2 === 0 ? '2.2' : '1.3'}
+              stroke={isDanger ? '#ef4444' : idx % 2 === 0 ? '#f8fafc' : '#94a3b8'}
+              strokeWidth={idx % 2 === 0 ? '2.4' : '1.4'}
               transform={`rotate(${deg} 50 50)`}
             />
           );
@@ -1035,8 +1080,8 @@ const ClusterGaugeWithNeedle: React.FC<{
                 x={tx}
                 y={ty}
                 textAnchor="middle"
-                fill={frac >= dangerFromRatio ? '#f87171' : '#94a3b8'}
-                fontSize="7"
+                fill={frac >= dangerFromRatio ? '#f87171' : '#e2e8f0'}
+                fontSize={isCompact ? '8' : '7'}
                 fontWeight="700"
                 fontFamily="monospace"
               >
@@ -1058,25 +1103,39 @@ const ClusterGaugeWithNeedle: React.FC<{
             x2="50"
             y2="13"
             stroke={needleColor}
-            strokeWidth="2.8"
+            strokeWidth="3"
             strokeLinecap="round"
           />
           <circle cx="50" cy="50" r="4.8" fill="#1e293b" stroke={accentColor} strokeWidth="1.8" />
         </g>
       </svg>
 
-      <div className="relative z-10 mt-6 text-center leading-none">
-        <p className="font-mono text-[11px] sm:text-xs font-extrabold text-white tabular-nums">
+      <div className={`relative z-10 text-center leading-none ${isCompact ? 'mt-4' : 'mt-6'}`}>
+        <p
+          className={`font-mono font-extrabold text-white tabular-nums ${
+            isCompact ? 'text-[9px]' : 'text-[11px] sm:text-xs'
+          }`}
+        >
           {displayText}
         </p>
-        <p className="text-[7px] font-mono text-slate-400 uppercase tracking-wider">{unit}</p>
+        <p
+          className={`font-mono text-slate-300 uppercase tracking-wider ${
+            isCompact ? 'text-[5.5px]' : 'text-[7px]'
+          }`}
+        >
+          {unit}
+        </p>
         {subText && (
           <p className="text-[7px] font-mono font-bold mt-0.5" style={{ color: accentColor }}>
             {subText}
           </p>
         )}
       </div>
-      <span className="absolute top-2.5 text-[7px] font-mono font-bold tracking-wider text-slate-400 uppercase">
+      <span
+        className={`absolute font-mono font-bold tracking-wider text-slate-300 uppercase ${
+          isCompact ? 'top-1.5 text-[5.5px]' : 'top-2.5 text-[7px]'
+        }`}
+      >
         {title}
       </span>
     </div>
@@ -1407,7 +1466,7 @@ export const InfotainmentScreenModal: React.FC<InfotainmentScreenModalProps> = (
             }`}
           >
             <Sliders className="w-3.5 h-3.5" />
-            <span>Tryby & Wydech</span>
+            <span>{sys.hasDriveModes ? 'Tryby & Wydech' : 'Układ jazdy'}</span>
           </button>
           <button
             type="button"
@@ -1434,105 +1493,118 @@ export const InfotainmentScreenModal: React.FC<InfotainmentScreenModalProps> = (
         {/* TAB 1: DRIVE MODES, INDIVIDUAL CONFIG & EXHAUST FLAPS */}
         {tab === 'drive' && (
           <div className="space-y-4">
-            <div>
-              <p className="text-xs font-bold text-slate-300 mb-2">
-                Wybierz tryb producenta ({sys.systemTitle}):
-              </p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {sys.modes.map((m) => {
-                  const active = m.id === currentModeId;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onSelectMode(m.id)}
-                      className={`min-h-[44px] rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
-                        active
-                          ? 'bg-slate-900 text-white shadow-lg'
-                          : 'border-slate-800 bg-slate-900/50 text-slate-300 hover:border-slate-700'
-                      }`}
-                      style={active ? { borderColor: m.accentHex, boxShadow: `0 0 12px ${m.accentHex}33` } : undefined}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-xs">{m.label}</span>
-                        <span className="font-mono text-[10px] text-slate-400">
-                          {Math.round(m.accelMult * 100)}% mocy
-                        </span>
-                      </div>
-                      <p className="text-[10px] text-slate-400 mt-0.5">
-                        Skręt: {Math.round(m.steerMult * 100)}% · Spalanie: x{m.fuelBurnMult.toFixed(2)}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            {sys.hasDriveModes ? (
+              <>
+                <div>
+                  <p className="text-xs font-bold text-slate-300 mb-2">
+                    Wybierz tryb producenta ({sys.systemTitle}):
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {sys.modes.map((m) => {
+                      const active = m.id === currentModeId;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => onSelectMode(m.id)}
+                          className={`min-h-[44px] rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                            active
+                              ? 'bg-slate-900 text-white shadow-lg'
+                              : 'border-slate-800 bg-slate-900/50 text-slate-300 hover:border-slate-700'
+                          }`}
+                          style={active ? { borderColor: m.accentHex, boxShadow: `0 0 12px ${m.accentHex}33` } : undefined}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-xs">{m.label}</span>
+                            <span className="font-mono text-[10px] text-slate-400">
+                              {Math.round(m.accelMult * 100)}% mocy
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-400 mt-0.5">
+                            Skręt: {Math.round(m.steerMult * 100)}% · Spalanie: x{m.fuelBurnMult.toFixed(2)}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-            {/* Individual Mode Customizer */}
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-3 space-y-2.5">
-              <p className="text-xs font-bold text-slate-200">
-                Konfiguracja profilu INDIVIDUAL / MY SENSE / M SETUP:
-              </p>
-              <div className="grid grid-cols-3 gap-2 text-xs">
-                <div>
-                  <span className="text-[10px] text-slate-400 block mb-1">Silnik & Reakcja:</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const isLower = typeof curIndiv.engine === 'string' && curIndiv.engine === curIndiv.engine.toLowerCase();
-                      const order = isLower ? ['comfort', 'sport', 'race'] : ['Comfort', 'Sport', 'Race'];
-                      const next = order[(order.indexOf(curIndiv.engine) + 1) % order.length];
-                      updateIndiv({ engine: next });
-                    }}
-                    className="w-full min-h-[36px] rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-bold text-sky-300 uppercase cursor-pointer"
-                  >
-                    {String(curIndiv.engine)}
-                  </button>
+                {/* Individual Mode Customizer */}
+                <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-3 space-y-2.5">
+                  <p className="text-xs font-bold text-slate-200">
+                    Konfiguracja profilu INDIVIDUAL / MY SENSE / M SETUP:
+                  </p>
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div>
+                      <span className="text-[10px] text-slate-400 block mb-1">Silnik & Reakcja:</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const isLower = typeof curIndiv.engine === 'string' && curIndiv.engine === curIndiv.engine.toLowerCase();
+                          const order = isLower ? ['comfort', 'sport', 'race'] : ['Comfort', 'Sport', 'Race'];
+                          const next = order[(order.indexOf(curIndiv.engine) + 1) % order.length];
+                          updateIndiv({ engine: next });
+                        }}
+                        className="w-full min-h-[36px] rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-bold text-sky-300 uppercase cursor-pointer"
+                      >
+                        {String(curIndiv.engine)}
+                      </button>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block mb-1">Układ kierowniczy:</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const isLower = typeof curIndiv.steering === 'string' && curIndiv.steering === curIndiv.steering.toLowerCase();
+                          const next = isLower
+                            ? curIndiv.steering === 'comfort'
+                              ? 'sport'
+                              : 'comfort'
+                            : curIndiv.steering === 'Comfort'
+                              ? 'Sport'
+                              : 'Comfort';
+                          updateIndiv({ steering: next });
+                        }}
+                        className="w-full min-h-[36px] rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-bold text-emerald-300 uppercase cursor-pointer"
+                      >
+                        {String(curIndiv.steering)}
+                      </button>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block mb-1">Klapy wydechu:</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleToggleFlaps();
+                          const isEng = curIndiv.exhaust === 'quiet' || curIndiv.exhaust === 'loud';
+                          updateIndiv({
+                            exhaust: isEng
+                              ? !exhaustFlapsOpen
+                                ? 'loud'
+                                : 'quiet'
+                              : !exhaustFlapsOpen
+                                ? 'Otwarte'
+                                : 'Cichy',
+                          });
+                        }}
+                        className="w-full min-h-[36px] rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-bold text-rose-300 cursor-pointer"
+                      >
+                        {exhaustFlapsOpen ? '🔥 Otwarte (Pops)' : '🔇 Zamknięte'}
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 block mb-1">Układ kierowniczy:</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const isLower = typeof curIndiv.steering === 'string' && curIndiv.steering === curIndiv.steering.toLowerCase();
-                      const next = isLower
-                        ? curIndiv.steering === 'comfort'
-                          ? 'sport'
-                          : 'comfort'
-                        : curIndiv.steering === 'Comfort'
-                          ? 'Sport'
-                          : 'Comfort';
-                      updateIndiv({ steering: next });
-                    }}
-                    className="w-full min-h-[36px] rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-bold text-emerald-300 uppercase cursor-pointer"
-                  >
-                    {String(curIndiv.steering)}
-                  </button>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 block mb-1">Klapy wydechu:</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleToggleFlaps();
-                      const isEng = curIndiv.exhaust === 'quiet' || curIndiv.exhaust === 'loud';
-                      updateIndiv({
-                        exhaust: isEng
-                          ? !exhaustFlapsOpen
-                            ? 'loud'
-                            : 'quiet'
-                          : !exhaustFlapsOpen
-                            ? 'Otwarte'
-                            : 'Cichy',
-                      });
-                    }}
-                    className="w-full min-h-[36px] rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-bold text-rose-300 cursor-pointer"
-                  >
-                    {exhaustFlapsOpen ? '🔥 Otwarte (Pops)' : '🔇 Zamknięte'}
-                  </button>
-                </div>
+              </>
+            ) : (
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-2">
+                <p className="text-sm font-bold text-white">
+                  Klasyczny układ mechaniczny ({car.year})
+                </p>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Ten rocznik i model nie był fabrycznie wyposażony w elektroniczny selektor trybów jazdy (Eco / Comfort / Sport). Silnik i układ kierowniczy pracują ze stałą fabryczną charakterystyką.
+                </p>
               </div>
-            </div>
+            )}
           </div>
         )}
 
@@ -1668,6 +1740,10 @@ export interface DrivingBottomCockpitDockProps {
   phoneMaxChargeCap?: number;
   onToggleCarCharge?: () => void;
   carToolsExtra?: React.ReactNode;
+  cameraMode?: 'top_down' | 'cockpit_3d';
+  onToggleCameraMode?: () => void;
+  engineAudioMuted?: boolean;
+  onToggleEngineAudio?: () => void;
 }
 
 export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> = ({
@@ -1727,6 +1803,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   phoneMaxChargeCap = 100,
   onToggleCarCharge,
   carToolsExtra,
+  cameraMode = 'top_down',
+  onToggleCameraMode,
+  engineAudioMuted = false,
+  onToggleEngineAudio,
 }) => {
   const [localTouchUi, setLocalTouchUi] = useState({
     left: false,
@@ -1845,24 +1925,45 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           : 'DRL ON'
         : 'Światła OFF';
 
+  const roadZonePill = (
+    <button
+      type="button"
+      onClick={() => onOpenSpeedLimit?.()}
+      title="Kliknij, aby ustawić ogranicznik prędkości"
+      className={`h-8 rounded-xl px-2 sm:px-2.5 inline-flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer shrink-0 whitespace-nowrap ring-1 ${
+        isSpeedingNow
+          ? 'ring-rose-400/75 bg-rose-950/75 text-rose-100'
+          : 'ring-white/12 bg-white/[0.06] hover:bg-white/[0.12] text-slate-100'
+      }`}
+    >
+      <span className="text-[10px] font-bold tracking-wide uppercase">
+        {roadBadge}
+      </span>
+      <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-white border-2 border-[#dc2626] text-[9px] font-black text-slate-950 leading-none shadow-xs tabular-nums">
+        {speedLimitKmh}
+      </span>
+    </button>
+  );
+
   return (
-    <div className="relative select-none w-full space-y-1">
-      {/* Expandable Secondary Car Systems Drawer (Start/Stop, Ekran, Wydech, ADAS, Schowek, Styl jazdy) */}
+    <div className="relative select-none w-full space-y-1.5 pb-0.5">
+      {/* Expandable Secondary Car Systems Drawer */}
       {toolsDrawerOpen && (
-        <div className="rounded-xl border border-white/20 bg-slate-950/90 p-2 shadow-2xl space-y-1.5 backdrop-blur-md">
-          <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/10">
+        <div className="rounded-2xl border border-white/15 bg-slate-950/92 p-2.5 shadow-2xl space-y-2 backdrop-blur-xl">
+          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[11px] font-bold text-white truncate">
                 {car.config.brand} {car.config.modelName}
               </span>
+              <span className="text-slate-500" aria-hidden="true">·</span>
               <span className="font-mono text-[10px] text-slate-400 tabular-nums shrink-0">
-                Stan: {resolvedTechPct}%
+                {car.year} · Stan {resolvedTechPct}%
               </span>
             </div>
             <button
               type="button"
               onClick={() => setToolsDrawerOpen(false)}
-              className="rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
+              className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer transition-colors"
               aria-label="Zamknij opcje auta"
             >
               <X className="w-3.5 h-3.5" />
@@ -1874,14 +1975,14 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
               <button
                 type="button"
                 onClick={onToggleEngine}
-                className={`h-7 inline-flex items-center gap-1 rounded-lg border px-2 text-[10px] font-bold whitespace-nowrap cursor-pointer ${
+                className={`h-8 inline-flex items-center gap-1.5 rounded-xl px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all ring-1 ${
                   engineRunning
-                    ? 'border-emerald-400/60 bg-emerald-950/70 text-emerald-200'
-                    : 'border-rose-500/80 bg-rose-950/75 text-rose-200 animate-pulse'
+                    ? 'ring-emerald-400/50 bg-emerald-950/70 text-emerald-200 hover:bg-emerald-900/75'
+                    : 'ring-rose-400/75 bg-rose-950/80 text-rose-200 animate-pulse'
                 }`}
               >
-                <Power className="w-3 h-3 shrink-0" />
-                <span>{engineRunning ? 'START/STOP' : 'START'}</span>
+                <Power className="w-3.5 h-3.5 shrink-0" />
+                <span>{engineRunning ? 'Start / Stop' : 'Uruchom'}</span>
               </button>
             )}
 
@@ -1889,13 +1990,13 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
               <button
                 type="button"
                 onClick={onToggleExhaustFlaps}
-                className={`h-7 inline-flex items-center gap-1 rounded-lg border px-2 text-[10px] font-bold whitespace-nowrap cursor-pointer transition-all ${
+                className={`h-8 inline-flex items-center gap-1.5 rounded-xl px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all ring-1 ${
                   exhaustFlapsOpen
-                    ? 'border-orange-400 bg-orange-600/90 text-white'
-                    : 'border-white/15 bg-slate-900/80 text-slate-300 hover:text-white'
+                    ? 'ring-orange-400 bg-orange-600/85 text-white'
+                    : 'ring-white/12 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.12]'
                 }`}
               >
-                <Flame className={`w-3 h-3 shrink-0 ${popsBangsActive ? 'text-yellow-200' : ''}`} />
+                <Flame className={`w-3.5 h-3.5 shrink-0 ${popsBangsActive ? 'text-yellow-200' : ''}`} />
                 <span>{exhaustFlapsOpen ? 'Wydech: Otw.' : 'Wydech: Cichy'}</span>
               </button>
             )}
@@ -1904,9 +2005,9 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
               <button
                 type="button"
                 onClick={onOpenInfotainment}
-                className="h-7 inline-flex items-center gap-1 rounded-lg border border-sky-400/50 bg-slate-900/80 hover:bg-slate-800 px-2 text-[10px] font-bold text-sky-200 whitespace-nowrap cursor-pointer"
+                className="h-8 inline-flex items-center gap-1.5 rounded-xl ring-1 ring-sky-400/45 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 text-[10.5px] font-bold text-sky-200 whitespace-nowrap cursor-pointer transition-all"
               >
-                <Monitor className="w-3 h-3 shrink-0" />
+                <Monitor className="w-3.5 h-3.5 shrink-0" />
                 <span>Ekran</span>
               </button>
             )}
@@ -1915,18 +2016,38 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
               <button
                 type="button"
                 onClick={onToggleRadioMute}
-                className={`h-7 inline-flex items-center gap-1 rounded-lg border px-2 text-[10px] font-bold whitespace-nowrap cursor-pointer ${
+                className={`h-8 inline-flex items-center gap-1.5 rounded-xl px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all ring-1 ${
                   radioMuted
-                    ? 'border-rose-400/60 bg-rose-950/75 text-rose-200'
-                    : 'border-sky-400/50 bg-slate-900/80 text-sky-200'
+                    ? 'ring-rose-400/55 bg-rose-950/75 text-rose-200'
+                    : 'ring-sky-400/45 bg-white/[0.06] text-sky-200 hover:bg-white/[0.12]'
                 }`}
               >
                 {radioMuted ? (
-                  <VolumeX className="w-3 h-3 shrink-0" />
+                  <VolumeX className="w-3.5 h-3.5 shrink-0" />
                 ) : (
-                  <Volume2 className="w-3 h-3 shrink-0" />
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
                 )}
                 <span>{radioMuted ? 'Odcisz radio' : 'Wycisz radio'}</span>
+              </button>
+            )}
+
+            {onToggleEngineAudio && (
+              <button
+                type="button"
+                onClick={onToggleEngineAudio}
+                title={engineAudioMuted ? 'Włącz dźwięk silnika' : 'Wycisz dźwięk silnika'}
+                className={`h-8 inline-flex items-center gap-1.5 rounded-xl px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all ring-1 ${
+                  engineAudioMuted
+                    ? 'ring-rose-400/55 bg-rose-950/75 text-rose-200'
+                    : 'ring-emerald-400/45 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/70'
+                }`}
+              >
+                {engineAudioMuted ? (
+                  <VolumeX className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{engineAudioMuted ? 'Silnik: Wycisz.' : 'Dźwięk silnika'}</span>
               </button>
             )}
 
@@ -1934,308 +2055,328 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           </div>
 
           {carToolsExtra && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+            <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-white/10">
               {carToolsExtra}
             </div>
           )}
         </div>
       )}
 
-      {/* ROW 1: Compact Action Buttons Left (Wysiądź, Cel, Opcje) + Compact Gearbox P R N D S Right */}
-      <div className="flex items-center justify-between gap-1.5">
-        <div className="flex items-center gap-1 min-w-0">
+      {/* KOKPIT / MAPA SWITCH POSITIONED DIRECTLY ABOVE WYSIADZ BUTTON */}
+      {onToggleCameraMode && (
+        <div className="flex items-center justify-start px-0.5">
           <button
             type="button"
-            onClick={() => onExitCar?.()}
-            className="h-7 rounded-lg border border-amber-300/75 bg-amber-500/90 hover:bg-amber-400 px-2 inline-flex items-center gap-1 text-[10.5px] font-extrabold text-white shadow backdrop-blur-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            onClick={onToggleCameraMode}
+            title="Przełącz kamerę: Kokpit 3D / Mapa z góry (klawisz C)"
+            className={`h-8 rounded-xl px-2.5 inline-flex items-center gap-1.5 text-[11px] font-bold transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap backdrop-blur-xl shadow-lg ring-1 ${
+              cameraMode === 'cockpit_3d'
+                ? 'ring-sky-300/70 bg-sky-600/90 hover:bg-sky-500 text-white'
+                : 'ring-white/15 bg-slate-950/78 hover:bg-slate-900/90 text-slate-100'
+            }`}
           >
-            <DoorOpen className="w-3 h-3 shrink-0" />
-            <span>Wysiądź</span>
+            {cameraMode === 'cockpit_3d' ? (
+              <MapIcon className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Camera className="w-3.5 h-3.5 shrink-0 text-sky-300" />
+            )}
+            <span>{cameraMode === 'cockpit_3d' ? 'Mapa' : 'Kokpit'}</span>
           </button>
+        </div>
+      )}
 
+      {/* UNIFIED MODERN AUTOMOTIVE GLASS CONTROL DECK */}
+      <div className="rounded-2xl border border-white/12 bg-slate-950/78 backdrop-blur-xl shadow-[0_10px_32px_rgba(0,0,0,0.55)] p-1.5 sm:p-2 space-y-1.5">
+        {/* ROW 1: Primary Cockpit Actions Left + Gearbox P R N D S Right */}
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => onExitCar?.()}
+              className="h-8 rounded-xl bg-amber-500/92 hover:bg-amber-400 px-2.5 inline-flex items-center gap-1.5 text-[11px] font-extrabold text-slate-950 shadow-sm transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <DoorOpen className="w-3.5 h-3.5 shrink-0" />
+              <span>Wysiądź</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => (onOpenDestinationModal ? onOpenDestinationModal() : onOpenGps?.())}
+              title="Wybierz cel podróży GPS"
+              className={`h-8 rounded-xl px-2.5 inline-flex items-center gap-1.5 text-[11px] font-bold transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 ring-1 ${
+                destLabel
+                  ? 'ring-sky-400/55 bg-sky-500/20 hover:bg-sky-500/30 text-sky-100'
+                  : 'ring-white/12 bg-white/[0.06] hover:bg-white/[0.13] text-slate-100'
+              }`}
+            >
+              <Navigation className="w-3.5 h-3.5 shrink-0 text-sky-300" />
+              <span>Cel</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setToolsDrawerOpen((v) => !v)}
+              title="Dodatkowe opcje pojazdu (Start/Stop, Ekran, Wydech, ADAS, Schowek)"
+              className={`h-8 rounded-xl px-2 sm:px-2.5 inline-flex items-center gap-1.5 text-[11px] font-bold transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 ring-1 ${
+                toolsDrawerOpen
+                  ? 'ring-sky-400/70 bg-sky-600/85 text-white'
+                  : 'ring-white/12 bg-white/[0.06] hover:bg-white/[0.13] text-slate-200'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Opcje</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!driveSystem.hasDriveModes && roadZonePill}
+
+            {/* Segmented Gearbox Selector: P R N D S */}
+            <div
+              className="inline-flex items-center gap-0.5 rounded-xl bg-white/[0.06] ring-1 ring-white/10 p-0.5 shrink-0"
+              role="group"
+              aria-label="Skrzynia biegów"
+            >
+              {(['P', 'R', 'N', 'D', 'S'] as GearboxPosition[]).map((g) => {
+                const isSelected = gearbox === g;
+                return (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => onSelectGearbox(g)}
+                    className={`w-6 sm:w-7 h-7 rounded-lg font-mono text-[11px] font-black transition-all cursor-pointer ${
+                      isSelected
+                        ? g === 'P'
+                          ? 'bg-[#2563eb] text-white shadow-sm'
+                          : g === 'R'
+                            ? 'bg-rose-600 text-white shadow-sm'
+                            : g === 'N'
+                              ? 'bg-slate-600 text-white shadow-sm'
+                              : g === 'S'
+                                ? 'bg-red-600 text-white shadow-sm'
+                                : 'bg-[#059669] text-white shadow-sm'
+                        : 'text-slate-300 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    {g}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* ROW 2: Factory Drive Modes (ONLY for newer vehicles that actually had them) + Road Zone */}
+        {driveSystem.hasDriveModes && (
+          <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-white/8">
+            <div
+              className="inline-flex items-center gap-0.5 rounded-xl bg-white/[0.05] ring-1 ring-white/10 p-0.5 overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              role="group"
+              aria-label="Tryby jazdy"
+            >
+              {driveSystem.modes.map((m) => {
+                const active = m.id === currentModeId;
+                const activeBg =
+                  m.style === 'normal' ? '#0ea5e9' : m.accentHex;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => onSelectMode(m.id)}
+                    className={`h-7 rounded-lg px-2.5 text-[10.5px] font-bold whitespace-nowrap transition-all cursor-pointer ${
+                      active
+                        ? 'text-white shadow-sm'
+                        : 'text-slate-300 hover:text-white hover:bg-white/10'
+                    }`}
+                    style={
+                      active
+                        ? {
+                            backgroundColor: activeBg,
+                            color:
+                              activeBg === '#e2e8f0' || activeBg === '#facc15'
+                                ? '#0f172a'
+                                : '#ffffff',
+                          }
+                        : undefined
+                    }
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {roadZonePill}
+          </div>
+        )}
+
+        {/* ROW 3: Modernized 6-Button Automotive Utility Bar */}
+        <div className="grid grid-cols-6 gap-1 pt-1 border-t border-white/8">
+          {/* 1. Światła */}
           <button
             type="button"
-            onClick={() => (onOpenDestinationModal ? onOpenDestinationModal() : onOpenGps?.())}
-            title="Wybierz cel podróży GPS"
-            className="h-7 rounded-lg border border-sky-400/75 bg-slate-950/75 hover:bg-slate-900/90 px-2 inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-100 shadow backdrop-blur-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            onClick={() => onCycleHeadlights?.()}
+            title={lightsLabel}
+            className={`h-8 rounded-xl px-1 sm:px-2 inline-flex items-center justify-center gap-1 text-[10px] sm:text-[10.5px] font-semibold whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              lightsMissingViolation
+                ? 'bg-rose-600/85 text-white ring-1 ring-rose-300 animate-pulse'
+                : lightsOn
+                  ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 ring-1 ring-emerald-400/40'
+                  : 'bg-white/[0.06] hover:bg-white/[0.12] text-slate-300'
+            }`}
           >
-            <Navigation className="w-3 h-3 shrink-0 text-sky-300" />
-            <span>Cel</span>
+            <Lightbulb
+              className={`w-3.5 h-3.5 shrink-0 ${
+                lightsMissingViolation
+                  ? 'text-white'
+                  : lightsOn
+                    ? 'text-emerald-300'
+                    : 'text-slate-400'
+              }`}
+            />
+            <span className="truncate">
+              {headlightsMode === 'low' ? 'Światła' : headlightsMode === 'drl' ? 'DRL' : 'Św.OFF'}
+            </span>
           </button>
 
+          {/* 2. Stan techniczny */}
           <button
             type="button"
             onClick={() => setToolsDrawerOpen((v) => !v)}
-            title="Dodatkowe opcje pojazdu (Start/Stop, Ekran, Wydech, ADAS, Schowek)"
-            className={`h-7 rounded-lg border px-2 inline-flex items-center gap-1 text-[10.5px] font-bold shadow backdrop-blur-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            title={`Stan techniczny pojazdu: ${resolvedTechPct}%`}
+            className={`h-8 rounded-xl px-1 sm:px-2 inline-flex items-center justify-center gap-1 text-[10px] sm:text-[10.5px] font-semibold tabular-nums whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
               toolsDrawerOpen
-                ? 'border-sky-400 bg-sky-600/80 text-white'
-                : 'border-white/20 bg-slate-900/70 hover:bg-slate-800/85 text-slate-200'
+                ? 'bg-sky-500/25 text-white ring-1 ring-sky-400/50'
+                : resolvedTechPct <= 25
+                  ? 'bg-rose-500/25 text-rose-200 ring-1 ring-rose-400/50'
+                  : 'bg-white/[0.06] hover:bg-white/[0.12] text-slate-200'
             }`}
           >
-            <Sliders className="w-3 h-3 shrink-0" />
-            <span className="hidden sm:inline">Opcje</span>
+            <Wrench className="w-3.5 h-3.5 shrink-0 text-slate-300" />
+            <span className="truncate">Stan {resolvedTechPct}%</span>
+          </button>
+
+          {/* 3. Plecak */}
+          <button
+            type="button"
+            onClick={() => onOpenBackpack?.()}
+            title={`Otwórz plecak (${backpackCount})`}
+            className="h-8 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-1 sm:px-2 inline-flex items-center justify-center gap-1 text-[10px] sm:text-[10.5px] font-semibold tabular-nums text-slate-100 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer"
+          >
+            <Backpack className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+            <span className="truncate">Plecak {backpackCount}</span>
+          </button>
+
+          {/* 4. Radio */}
+          <button
+            type="button"
+            onClick={() => onCycleRadio?.()}
+            title={radioActive ? `Radio: ${radioLabel} (kliknij aby zmienić)` : 'Włącz radio samochodowe'}
+            className={`h-8 rounded-xl px-1 sm:px-2 inline-flex items-center justify-center gap-1 text-[10px] sm:text-[10.5px] font-semibold whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              radioActive && !radioMuted
+                ? 'bg-sky-500/22 hover:bg-sky-500/32 text-sky-100 ring-1 ring-sky-400/45'
+                : 'bg-white/[0.06] hover:bg-white/[0.12] text-slate-200'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5 shrink-0 text-sky-300" />
+            <span className="truncate max-w-[54px] sm:max-w-[84px]">
+              {radioActive ? (radioMuted ? 'Wycisz.' : radioLabel) : 'Radio'}
+            </span>
+          </button>
+
+          {/* 5. Ładowanie telefonu w aucie */}
+          <button
+            type="button"
+            disabled={phoneBatteryPct >= phoneMaxChargeCap && !isCarCharging}
+            onClick={() => onToggleCarCharge?.()}
+            title="Podłącz lub odłącz ładowarkę samochodową 12V/USB"
+            className={`h-8 rounded-xl px-1 sm:px-2 inline-flex items-center justify-center gap-1 text-[10px] sm:text-[10.5px] font-semibold tabular-nums whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 ${
+              isCarCharging
+                ? 'bg-emerald-500/25 text-emerald-100 ring-1 ring-emerald-400/50'
+                : 'bg-white/[0.06] hover:bg-white/[0.12] text-emerald-200'
+            }`}
+          >
+            {isCarCharging ? (
+              <BatteryCharging className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+            ) : (
+              <Plug className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+            )}
+            <span className="truncate">{isCarCharging ? `${phoneBatteryPct}%` : 'Ładuj'}</span>
+          </button>
+
+          {/* 6. GPS Autopilot */}
+          <button
+            type="button"
+            onClick={() => onOpenGps?.()}
+            title={
+              isAutopilotActive
+                ? `Autopilot GPS aktywny: ${destLabel || 'Cel'}`
+                : 'Włącz autopilota GPS do celu'
+            }
+            className={`h-8 rounded-xl px-1 sm:px-2 inline-flex items-center justify-center gap-1 text-[10px] sm:text-[10.5px] font-semibold whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              isAutopilotActive
+                ? 'bg-sky-600/85 text-white ring-1 ring-sky-300/60 shadow-sm'
+                : 'bg-white/[0.06] hover:bg-white/[0.12] text-slate-200'
+            }`}
+          >
+            <MapIcon className="w-3.5 h-3.5 shrink-0 text-sky-300" />
+            <span className="truncate">{isAutopilotActive ? 'GPS ON' : 'GPS'}</span>
           </button>
         </div>
 
-        {/* Compact Gearbox Selector: P R N D S */}
-        <div
-          className="inline-flex items-center gap-0.5 rounded-lg border border-white/20 bg-slate-900/68 backdrop-blur-md p-0.5 shadow shrink-0"
-          role="group"
-          aria-label="Skrzynia biegów"
-        >
-          {(['P', 'R', 'N', 'D', 'S'] as GearboxPosition[]).map((g) => {
-            const isSelected = gearbox === g;
-            return (
-              <button
-                key={g}
-                type="button"
-                onClick={() => onSelectGearbox(g)}
-                className={`w-6 sm:w-7 h-6 rounded-md font-mono text-[10.5px] font-black transition-all cursor-pointer ${
-                  isSelected
-                    ? g === 'P'
-                      ? 'bg-[#2563eb] text-white shadow'
-                      : g === 'R'
-                        ? 'bg-rose-600 text-white shadow'
-                        : g === 'N'
-                          ? 'bg-slate-600 text-white shadow'
-                          : g === 'S'
-                            ? 'bg-red-600 text-white shadow'
-                            : 'bg-[#059669] text-white shadow'
-                    : 'text-slate-200/85 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                {g}
-              </button>
-            );
-          })}
+        {/* ROW 4: Clean Unboxed Inline Telemetry Strip */}
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/8 px-1 text-[10.5px] font-mono tabular-nums whitespace-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className={`inline-flex items-center gap-1 font-bold ${
+                fuelPct <= 15
+                  ? 'text-rose-400'
+                  : fuelPct <= 35
+                    ? 'text-amber-300'
+                    : 'text-emerald-400'
+              }`}
+            >
+              <Fuel className="w-3 h-3 shrink-0" />
+              <span>{Math.round(fuelPct)}%</span>
+            </span>
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <span className="text-slate-300">
+              Spalanie <strong className="font-bold text-white">{currentBurnL100.toFixed(1)} L</strong>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className={`inline-flex items-center gap-1 font-bold ${
+                engineTempC > 106 ? 'text-rose-400' : 'text-amber-300'
+              }`}
+            >
+              <Thermometer className="w-3 h-3 shrink-0" />
+              <span>{Math.round(engineTempC)}°C</span>
+            </span>
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <span className="font-semibold text-slate-300">
+              Bieg <strong className="font-bold text-sky-300">{resolvedGearLabel}</strong>
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* ROW 2: Compact Drive Modes Left + Road Zone & Speed Limit Sign Right */}
-      <div className="flex items-center justify-between gap-1.5">
-        <div
-          className="inline-flex items-center gap-0.5 rounded-lg border border-white/20 bg-slate-900/68 backdrop-blur-md p-0.5 shadow overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          role="group"
-          aria-label="Tryby jazdy"
-        >
-          {driveSystem.modes.map((m) => {
-            const active = m.id === currentModeId;
-            const activeBg =
-              m.style === 'normal' ? '#0ea5e9' : m.accentHex;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => onSelectMode(m.id)}
-                className={`h-6 rounded-md px-2 text-[10px] font-bold whitespace-nowrap transition-all cursor-pointer ${
-                  active
-                    ? 'text-white shadow'
-                    : 'text-slate-200/90 hover:text-white hover:bg-white/10'
-                }`}
-                style={
-                  active
-                    ? {
-                        backgroundColor: activeBg,
-                        color:
-                          activeBg === '#e2e8f0' || activeBg === '#facc15'
-                            ? '#0f172a'
-                            : '#ffffff',
-                      }
-                    : undefined
-                }
-              >
-                {m.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Compact Road Zone & Authentic Speed Limit Sign (50) */}
-        <button
-          type="button"
-          onClick={() => onOpenSpeedLimit?.()}
-          title="Kliknij, aby ustawić ogranicznik prędkości"
-          className={`h-7 rounded-lg border px-2 inline-flex items-center gap-1 shadow backdrop-blur-md transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-            isSpeedingNow
-              ? 'border-rose-400/85 bg-rose-950/70 text-rose-100'
-              : 'border-white/20 bg-slate-950/68 hover:bg-slate-900/85 text-white'
-          }`}
-        >
-          <span className="text-[9.5px] font-extrabold tracking-wide uppercase">
-            {roadBadge}
-          </span>
-          <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-white border-2 border-[#dc2626] text-[9px] font-black text-slate-950 leading-none shadow-xs">
-            {speedLimitKmh}
-          </span>
-        </button>
-      </div>
-
-      {/* ROW 3: Proportional 6-Button Tools Bar (Fits Full Labels Without Ellipses) */}
-      <div className="flex items-stretch gap-1 rounded-lg border border-white/15 bg-slate-950/65 backdrop-blur-md p-1 shadow">
-        {/* 1. Światła */}
-        <button
-          type="button"
-          onClick={() => onCycleHeadlights?.()}
-          title={lightsLabel}
-          className={`flex-auto min-w-0 h-7 rounded-md border px-1 sm:px-1.5 inline-flex items-center justify-center gap-0.5 text-[9.5px] sm:text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
-            lightsMissingViolation
-              ? 'border-rose-400 bg-rose-900/80 text-rose-100 animate-pulse'
-              : lightsOn
-                ? 'border-emerald-400/60 bg-emerald-950/75 hover:bg-emerald-900/80 text-emerald-200'
-                : 'border-white/15 bg-slate-900/75 hover:bg-slate-800/85 text-slate-300'
-          }`}
-        >
-          <Lightbulb
-            className={`w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0 ${
-              lightsMissingViolation
-                ? 'text-rose-200'
-                : lightsOn
-                  ? 'text-emerald-300'
-                  : 'text-slate-400'
-            }`}
-          />
-          <span>
-            {headlightsMode === 'low' ? 'Światła' : headlightsMode === 'drl' ? 'DRL' : 'Św.OFF'}
-          </span>
-        </button>
-
-        {/* 2. Stan techniczny */}
-        <button
-          type="button"
-          onClick={() => setToolsDrawerOpen((v) => !v)}
-          title={`Stan techniczny pojazdu: ${resolvedTechPct}%`}
-          className={`flex-auto min-w-0 h-7 rounded-md border px-1 sm:px-1.5 inline-flex items-center justify-center gap-0.5 text-[9.5px] sm:text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
-            toolsDrawerOpen
-              ? 'border-sky-400/80 bg-sky-900/70 text-white'
-              : resolvedTechPct <= 25
-                ? 'border-rose-400/70 bg-rose-950/75 text-rose-200'
-                : 'border-white/15 bg-slate-900/75 hover:bg-slate-800/85 text-slate-200'
-          }`}
-        >
-          <Wrench className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0 text-slate-300" />
-          <span>Stan {resolvedTechPct}%</span>
-        </button>
-
-        {/* 3. Plecak */}
-        <button
-          type="button"
-          onClick={() => onOpenBackpack?.()}
-          title={`Otwórz plecak (${backpackCount})`}
-          className="flex-auto min-w-0 h-7 rounded-md border border-white/15 bg-slate-900/75 hover:bg-slate-800/85 px-1 sm:px-1.5 inline-flex items-center justify-center gap-0.5 text-[9.5px] sm:text-[10px] font-bold text-slate-100 whitespace-nowrap transition-colors cursor-pointer"
-        >
-          <Backpack className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0 text-amber-400" />
-          <span>Plecak {backpackCount}</span>
-        </button>
-
-        {/* 4. Radio */}
-        <button
-          type="button"
-          onClick={() => onCycleRadio?.()}
-          title={radioActive ? `Radio: ${radioLabel} (kliknij aby zmienić)` : 'Włącz radio samochodowe'}
-          className={`flex-auto min-w-0 h-7 rounded-md border px-1 sm:px-1.5 inline-flex items-center justify-center gap-0.5 text-[9.5px] sm:text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
-            radioActive && !radioMuted
-              ? 'border-sky-400/70 bg-sky-900/70 hover:bg-sky-800/75 text-sky-100'
-              : 'border-white/15 bg-slate-900/75 hover:bg-slate-800/85 text-slate-200'
-          }`}
-        >
-          <Radio className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0 text-sky-300" />
-          <span className="max-w-[54px] sm:max-w-[84px] truncate">
-            {radioActive ? (radioMuted ? 'Wycisz.' : radioLabel) : 'Radio'}
-          </span>
-        </button>
-
-        {/* 5. Ładowanie telefonu w aucie */}
-        <button
-          type="button"
-          disabled={phoneBatteryPct >= phoneMaxChargeCap && !isCarCharging}
-          onClick={() => onToggleCarCharge?.()}
-          title="Podłącz lub odłącz ładowarkę samochodową 12V/USB"
-          className={`flex-auto min-w-0 h-7 rounded-md border px-1 sm:px-1.5 inline-flex items-center justify-center gap-0.5 text-[9.5px] sm:text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-55 ${
-            isCarCharging
-              ? 'border-emerald-400/80 bg-emerald-800/80 text-white'
-              : 'border-white/15 bg-slate-900/75 hover:bg-slate-800/85 text-emerald-200'
-          }`}
-        >
-          {isCarCharging ? (
-            <BatteryCharging className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0 text-emerald-200" />
-          ) : (
-            <Plug className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0 text-emerald-300" />
-          )}
-          <span>{isCarCharging ? `${phoneBatteryPct}%` : 'Ładuj'}</span>
-        </button>
-
-        {/* 6. GPS Autopilot */}
-        <button
-          type="button"
-          onClick={() => onOpenGps?.()}
-          title={
-            isAutopilotActive
-              ? `Autopilot GPS aktywny: ${destLabel || 'Cel'}`
-              : 'Włącz autopilota GPS do celu'
-          }
-          className={`flex-auto min-w-0 h-7 rounded-md border px-1 sm:px-1.5 inline-flex items-center justify-center gap-0.5 text-[9.5px] sm:text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
-            isAutopilotActive
-              ? 'border-sky-400/85 bg-sky-700/80 text-white'
-              : 'border-white/15 bg-slate-900/75 hover:bg-slate-800/85 text-slate-200'
-          }`}
-        >
-          <MapIcon className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0 text-sky-300" />
-          <span>{isAutopilotActive ? 'GPS ON' : 'GPS'}</span>
-        </button>
-      </div>
-
-      {/* ROW 4: Slim Glass Telemetry Strip (Paliwo, Spalanie, Temp, Bieg) */}
-      <div className="flex items-center justify-between gap-2 rounded-lg border border-white/15 bg-slate-950/60 backdrop-blur-md px-2.5 py-1 text-[10.5px] font-mono tabular-nums shadow whitespace-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="flex items-center gap-2.5 shrink-0">
-          <span
-            className={`inline-flex items-center gap-1 font-bold ${
-              fuelPct <= 15
-                ? 'text-rose-400'
-                : fuelPct <= 35
-                  ? 'text-amber-300'
-                  : 'text-emerald-400'
-            }`}
-          >
-            <Fuel className="w-3 h-3 shrink-0" />
-            <span>{Math.round(fuelPct)}%</span>
-          </span>
-          <span className="text-slate-200">
-            Spalanie:{' '}
-            <strong className="font-bold text-white">{currentBurnL100.toFixed(1)}L</strong>
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2.5 shrink-0">
-          <span
-            className={`inline-flex items-center gap-1 font-bold ${
-              engineTempC > 106 ? 'text-rose-400' : 'text-amber-300'
-            }`}
-          >
-            <Thermometer className="w-3 h-3 shrink-0" />
-            <span>{Math.round(engineTempC)}°C</span>
-          </span>
-          <span className="font-bold text-sky-400">
-            Bieg: <strong className="text-sky-300">{resolvedGearLabel}</strong>
-          </span>
-        </div>
-      </div>
-
-      {/* ROW 5: Full-Size Bottom Driving Controls (LEWO, PRAWO, RPM/kmh Box, HAMULEC, GAZ) */}
-      <div className="grid grid-cols-[1fr_1fr_auto_1fr_1fr] items-stretch gap-1 touch-none">
+      {/* ROW 5: Ergonomic Automotive Touch Steering & Pedals Deck */}
+      <div className="grid grid-cols-[1fr_1fr_auto_1fr_1fr] items-stretch gap-1.5 touch-none">
         {/* 1. LEWO */}
         <button
           type="button"
           {...bindMultiTouchButton('left')}
           aria-label="Skręć w lewo"
-          className={`min-h-[54px] rounded-xl border flex flex-col items-center justify-center gap-0.5 px-1.5 py-1 text-[11px] font-bold tracking-wide uppercase backdrop-blur-md shadow-lg transition-transform cursor-pointer ${
+          className={`relative overflow-hidden min-h-[54px] rounded-2xl ring-1 flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-lg transition-all cursor-pointer ${
             touchState.left
-              ? 'border-sky-400 bg-sky-600/85 text-white scale-[0.97]'
-              : 'border-white/20 bg-slate-900/72 hover:bg-slate-800/80 text-white'
+              ? 'ring-sky-300/80 bg-sky-600/88 text-white scale-[0.97]'
+              : 'ring-white/12 bg-slate-950/78 hover:bg-slate-900/88 text-slate-100'
           }`}
         >
-          <span className="text-sm leading-none">◀</span>
-          <span>LEWO</span>
+          <ChevronLeft className="w-4 h-4 shrink-0" />
+          <span>Lewo</span>
         </button>
 
         {/* 2. PRAWO */}
@@ -2243,28 +2384,27 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           type="button"
           {...bindMultiTouchButton('right')}
           aria-label="Skręć w prawo"
-          className={`min-h-[54px] rounded-xl border flex flex-col items-center justify-center gap-0.5 px-1.5 py-1 text-[11px] font-bold tracking-wide uppercase backdrop-blur-md shadow-lg transition-transform cursor-pointer ${
+          className={`relative overflow-hidden min-h-[54px] rounded-2xl ring-1 flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-lg transition-all cursor-pointer ${
             touchState.right
-              ? 'border-sky-400 bg-sky-600/85 text-white scale-[0.97]'
-              : 'border-white/20 bg-slate-900/72 hover:bg-slate-800/80 text-white'
+              ? 'ring-sky-300/80 bg-sky-600/88 text-white scale-[0.97]'
+              : 'ring-white/12 bg-slate-950/78 hover:bg-slate-900/88 text-slate-100'
           }`}
         >
-          <span className="text-sm leading-none">▶</span>
-          <span>PRAWO</span>
+          <ChevronRight className="w-4 h-4 shrink-0" />
+          <span>Prawo</span>
         </button>
 
-        {/* 3. Center RPM & Speed Readout Box */}
-        <div className="min-w-[70px] sm:min-w-[92px] min-h-[54px] rounded-xl border border-white/20 bg-slate-950/75 backdrop-blur-md px-2 py-1 flex flex-col items-center justify-center font-mono tabular-nums leading-tight shadow-lg">
-          <span className="text-[10px] text-slate-300 font-medium">RPM:</span>
-          <span className="text-xs font-extrabold text-white">
-            {Math.round(engineRunning ? rpm : 0)}
+        {/* 3. Center RPM & Speed Capsule */}
+        <div className="min-w-[74px] sm:min-w-[96px] min-h-[54px] rounded-2xl ring-1 ring-white/12 bg-slate-950/84 backdrop-blur-xl px-2.5 py-1 flex flex-col items-center justify-center font-mono tabular-nums leading-tight shadow-lg">
+          <span className="text-[9.5px] text-slate-400 font-semibold">
+            {Math.round(engineRunning ? rpm : 0)} rpm
           </span>
           <span
-            className={`text-[11px] font-bold mt-0.5 ${
-              isSpeedingNow ? 'text-rose-400' : 'text-slate-100'
+            className={`text-sm font-black mt-0.5 ${
+              isSpeedingNow ? 'text-rose-400' : 'text-white'
             }`}
           >
-            {Math.round(absSpeed)} km/h
+            {Math.round(absSpeed)} <span className="text-[9.5px] font-semibold text-slate-300">km/h</span>
           </span>
         </div>
 
@@ -2273,36 +2413,471 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           type="button"
           {...bindMultiTouchButton('down')}
           aria-label="Hamulec"
-          className={`min-h-[54px] rounded-xl border-2 flex flex-col items-center justify-center gap-0.5 px-1.5 py-1 text-[11px] font-bold tracking-wide uppercase backdrop-blur-md shadow-lg transition-transform cursor-pointer ${
+          className={`relative overflow-hidden min-h-[54px] rounded-2xl ring-1 flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-lg transition-all cursor-pointer ${
             touchState.down
-              ? 'border-rose-300 bg-rose-600/90 text-white scale-[0.97]'
-              : 'border-rose-500/80 bg-rose-950/65 hover:bg-rose-900/75 text-white'
+              ? 'ring-rose-300/85 bg-rose-600/92 text-white scale-[0.97]'
+              : 'ring-rose-500/45 bg-rose-950/72 hover:bg-rose-900/80 text-rose-100'
           }`}
         >
-          <OctagonAlert className="w-4 h-4 text-rose-400 shrink-0" />
-          <span>HAMULEC</span>
+          <OctagonAlert className="w-4 h-4 text-rose-300 shrink-0" />
+          <span>Hamulec</span>
         </button>
 
-        {/* 5. GAZ (100% Unobstructed) */}
+        {/* 5. GAZ */}
         <button
           type="button"
           {...bindMultiTouchButton('up')}
           aria-label="Gaz"
-          className={`min-h-[54px] rounded-xl border-2 flex flex-col items-center justify-center gap-0.5 px-1.5 py-1 text-[11px] font-bold tracking-wide uppercase backdrop-blur-md shadow-lg transition-transform cursor-pointer ${
+          className={`relative overflow-hidden min-h-[54px] rounded-2xl ring-1 flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-lg transition-all cursor-pointer ${
             touchState.up
-              ? 'border-emerald-300 bg-emerald-500/90 text-slate-950 scale-[0.97]'
-              : 'border-emerald-400/80 bg-emerald-950/65 hover:bg-emerald-900/75 text-white'
+              ? 'ring-emerald-200/90 bg-emerald-500/92 text-slate-950 scale-[0.97]'
+              : 'ring-emerald-500/45 bg-emerald-950/72 hover:bg-emerald-900/80 text-emerald-50'
           }`}
         >
-          <Rocket className="w-4 h-4 text-emerald-300 shrink-0" />
+          <ArrowUp
+            className={`w-4 h-4 shrink-0 ${
+              touchState.up ? 'text-slate-950' : 'text-emerald-300'
+            }`}
+          />
           <span>
-            {gearbox === 'P' || gearbox === 'N' ? 'REV' : gearbox === 'R' ? 'COFAJ' : 'GAZ'}
+            {gearbox === 'P' || gearbox === 'N' ? 'Przygazuj' : gearbox === 'R' ? 'Cofaj' : 'Gaz'}
           </span>
         </button>
       </div>
 
       {extraUtilityRow && (
         <div className="pt-1 border-t border-white/10">{extraUtilityRow}</div>
+      )}
+    </div>
+  );
+};
+
+// ============================================================================
+// TOP CAR SPEEDOMETER & TACHOMETER INSTRUMENT CLUSTER HUD
+// ============================================================================
+export function estimateRealisticGearAndRpm(params: {
+  speedKmh: number;
+  gearbox: GearboxPosition;
+  engineRunning: boolean;
+  maxRpm?: number;
+  isSportStyle?: boolean;
+  shiftRpmFactor?: number;
+  throttle?: number;
+  driveStyle?: 'eco' | 'normal' | 'sport';
+}): { gearLabel: string; gearNum: number; rpm: number } {
+  const {
+    speedKmh,
+    gearbox,
+    engineRunning,
+    maxRpm = 7500,
+    isSportStyle = false,
+    shiftRpmFactor,
+    throttle = 0,
+    driveStyle,
+  } = params;
+  if (!engineRunning) {
+    return {
+      gearLabel: gearbox,
+      gearNum: 1,
+      rpm: 0,
+    };
+  }
+  const absSpeed = Math.abs(speedKmh);
+  const sporty = gearbox === 'S' || isSportStyle || driveStyle === 'sport';
+  const eco = !sporty && driveStyle === 'eco';
+  const idleRpm = sporty ? 980 : eco ? 760 : 830;
+
+  if (gearbox === 'P' || gearbox === 'N') {
+    const revTarget = throttle > 0.05 ? idleRpm + throttle * (maxRpm * 0.9 - idleRpm) : idleRpm;
+    return {
+      gearLabel: gearbox,
+      gearNum: 1,
+      rpm: Math.round(revTarget),
+    };
+  }
+  if (gearbox === 'R') {
+    return {
+      gearLabel: 'R',
+      gearNum: 1,
+      rpm: Math.round(Math.min(maxRpm * 0.86, idleRpm + 80 + absSpeed * 95 + throttle * 420)),
+    };
+  }
+  if (absSpeed < 1.5) {
+    return {
+      gearLabel: `${gearbox}1`,
+      gearNum: 1,
+      rpm: Math.round(idleRpm + throttle * 320),
+    };
+  }
+
+  const modeShift =
+    typeof shiftRpmFactor === 'number'
+      ? Math.max(0.42, Math.min(0.95, shiftRpmFactor))
+      : sporty
+        ? 0.84
+        : eco
+          ? 0.46
+          : 0.62;
+  const mult = gearbox === 'S' ? Math.max(1.16, modeShift / 0.62) : modeShift / 0.62;
+  const thresholds = [22 * mult, 46 * mult, 76 * mult, 114 * mult, 162 * mult, 340];
+  let gearIdx = 0;
+  for (let i = 0; i < thresholds.length; i++) {
+    if (absSpeed <= thresholds[i]) {
+      gearIdx = i;
+      break;
+    }
+  }
+  const prevTop = gearIdx === 0 ? 0 : thresholds[gearIdx - 1];
+  const curTop = thresholds[gearIdx];
+  const span = Math.max(12, curTop - prevTop);
+  const progress = Math.max(0, Math.min(1, (absSpeed - prevTop) / span));
+  const minGearRpm =
+    gearIdx === 0 ? 1150 : Math.round(maxRpm * (sporty ? 0.34 : eco ? 0.22 : 0.27));
+  const peakGearRpm = Math.round(maxRpm * (sporty ? 0.9 : eco ? 0.58 : 0.74));
+  const throttleBump = throttle * (sporty ? 550 : eco ? 260 : 400);
+  const rpm = Math.round(minGearRpm + progress * (peakGearRpm - minGearRpm) + throttleBump);
+  const gearNum = gearIdx + 1;
+  return {
+    gearLabel: `${gearbox}${gearNum}`,
+    gearNum,
+    rpm: Math.min(maxRpm, Math.max(idleRpm, rpm)),
+  };
+}
+
+export interface TopCarSpeedometerClusterProps {
+  car: OwnedCar;
+  speedKmh: number;
+  rpm: number;
+  maxRpm?: number;
+  gearbox: GearboxPosition;
+  activeGearLabel?: string;
+  engineRunning: boolean;
+  fuelPct: number;
+  engineTempC?: number;
+  speedLimitKmh?: number;
+  headlightsMode?: 'off' | 'drl' | 'low';
+  lightsMissingViolation?: boolean;
+  activeModeLabel?: string;
+  activeModeAccentHex?: string;
+  roadBadge?: string;
+  onClickSpeedLimit?: () => void;
+  speedPresets?: number[];
+  selectedSpeedPresetKmh?: number | null;
+  onSelectSpeedPreset?: (kmh: number | null) => void;
+  showAutoSpeedPreset?: boolean;
+  engineAudioMuted?: boolean;
+  onToggleEngineAudio?: () => void;
+  className?: string;
+}
+
+const DEFAULT_SPEED_PRESETS = [30, 50, 60, 70, 90, 120, 140];
+
+export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> = ({
+  car,
+  speedKmh,
+  rpm,
+  maxRpm: maxRpmProp,
+  gearbox,
+  activeGearLabel,
+  engineRunning,
+  fuelPct,
+  engineTempC = 90,
+  speedLimitKmh = 50,
+  headlightsMode = 'low',
+  lightsMissingViolation = false,
+  activeModeLabel,
+  activeModeAccentHex,
+  onClickSpeedLimit,
+  speedPresets = DEFAULT_SPEED_PRESETS,
+  selectedSpeedPresetKmh,
+  onSelectSpeedPreset,
+  showAutoSpeedPreset = true,
+  engineAudioMuted = false,
+  onToggleEngineAudio,
+  className = '',
+}) => {
+  const [collapsed, setCollapsed] = useState(false);
+
+  const driveSystem = getBrandDriveModeSystem(car);
+  const maxRpm = maxRpmProp || driveSystem.maxRpm || 7500;
+  const maxRpmK = Math.max(6, Math.ceil(maxRpm / 1000));
+  const effectiveRpm = engineRunning ? Math.max(0, Math.min(maxRpm, rpm)) : 0;
+  const absSpeed = Math.abs(speedKmh);
+  const roundedSpeed = Math.round(absSpeed);
+  const isReversing = gearbox === 'R' || speedKmh < -0.5;
+  const isSpeedingNow = absSpeed > speedLimitKmh + 2;
+
+  const isTruck = Boolean(car.isTruckCatC || car.config?.isTruckCatC);
+  const isFastCar = !isTruck && ((car.config.hp || 120) >= 340 || driveSystem.isSportsOrLuxury);
+  const speedDialMax = isTruck ? 140 : isFastCar ? 320 : 240;
+  const speedTicks = isTruck
+    ? ['0', '35', '70', '105', '140']
+    : isFastCar
+      ? ['0', '80', '160', '240', '320']
+      : ['0', '60', '120', '180', '240'];
+
+  const rpmTicks =
+    maxRpmK >= 9
+      ? ['0', '2', '4', '6', '9']
+      : maxRpmK === 8
+        ? ['0', '2', '4', '6', '8']
+        : ['0', '2', '4', '6', '7'];
+
+  const accentHex = activeModeAccentHex || '#38bdf8';
+  const resolvedGear = activeGearLabel || gearbox;
+  const odoKm = Math.round(car.mileageKm || 0);
+
+  if (collapsed) {
+    return (
+      <div className={`pointer-events-auto select-none ${className}`}>
+        <button
+          type="button"
+          onClick={() => setCollapsed(false)}
+          title="Rozwiń licznik samochodowy"
+          className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-mono font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] transition-opacity hover:opacity-85 cursor-pointer ${
+            isSpeedingNow ? 'text-rose-400' : 'text-white'
+          }`}
+        >
+          <Gauge className="w-3 h-3 text-sky-400 shrink-0" />
+          <span className="text-xs font-black tabular-nums">{roundedSpeed} km/h</span>
+          <span className="text-slate-400">·</span>
+          <span className="text-sky-300">{resolvedGear}</span>
+          <span className="text-slate-400">·</span>
+          <span className={fuelPct <= 15 ? 'text-rose-400' : 'text-emerald-400'}>
+            {Math.round(fuelPct)}%
+          </span>
+          <ChevronDown className="w-3 h-3 text-slate-300 shrink-0" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`pointer-events-auto select-none relative px-1 py-0.5 drop-shadow-[0_2px_4px_rgba(0,0,0,0.92)] ${className}`}
+      aria-label="Licznik samochodowy"
+    >
+      <div className="flex items-center gap-1.5">
+        {/* LEFT DIAL: TACHOMETER (RPM) */}
+        <ClusterGaugeWithNeedle
+          value={effectiveRpm / 1000}
+          max={maxRpmK}
+          title="RPM"
+          unit="x1000"
+          displayText={engineRunning ? `${Math.round(effectiveRpm)}` : 'OFF'}
+          needleColor="#f97316"
+          accentColor={accentHex}
+          dangerFromRatio={0.82}
+          size={48}
+          tickLabels={rpmTicks}
+          transparent
+        />
+
+        {/* CENTER DIGITAL INSTRUMENT COMPUTER */}
+        <div className="w-[86px] sm:w-[96px] flex flex-col items-center justify-between gap-0.5">
+          {/* Brand + Mode + Collapse */}
+          <div className="w-full flex items-center justify-between gap-0.5 text-[7.5px] font-mono">
+            <span className="font-bold text-slate-200 truncate uppercase">
+              {car.config.brand}
+            </span>
+            <div className="flex items-center gap-0.5 shrink-0">
+              {driveSystem.hasDriveModes && activeModeLabel && (
+                <span
+                  className="font-extrabold uppercase truncate max-w-[42px]"
+                  style={{ color: accentHex }}
+                >
+                  {activeModeLabel}
+                </span>
+              )}
+              {onToggleEngineAudio && (
+                <button
+                  type="button"
+                  onClick={onToggleEngineAudio}
+                  title={engineAudioMuted ? 'Włącz dźwięk silnika' : 'Wycisz dźwięk silnika'}
+                  aria-label={engineAudioMuted ? 'Włącz dźwięk silnika' : 'Wycisz dźwięk silnika'}
+                  className={`rounded p-0.5 cursor-pointer transition-colors ${
+                    engineAudioMuted
+                      ? 'text-rose-400 hover:text-rose-300'
+                      : 'text-emerald-300 hover:text-white'
+                  }`}
+                >
+                  {engineAudioMuted ? (
+                    <VolumeX className="w-2.5 h-2.5" />
+                  ) : (
+                    <Volume2 className="w-2.5 h-2.5" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setCollapsed(true)}
+                title="Zwiń licznik"
+                aria-label="Zwiń licznik samochodowy"
+                className="rounded p-0.5 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <ChevronUp className="w-2.5 h-2.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Primary Digital Speed + Gear + Speed Limit */}
+          <div className="w-full flex items-center justify-center gap-1">
+            <span
+              className={`font-mono text-[10px] font-black ${
+                gearbox === 'P'
+                  ? 'text-sky-300'
+                  : gearbox === 'R'
+                    ? 'text-rose-400'
+                    : gearbox === 'S'
+                      ? 'text-red-400'
+                      : 'text-emerald-400'
+              }`}
+              title={`Bieg: ${resolvedGear}`}
+            >
+              {resolvedGear}
+            </span>
+
+            <div className="text-center leading-none">
+              <div
+                className={`font-mono text-base sm:text-lg font-black tabular-nums tracking-tight ${
+                  isSpeedingNow ? 'text-rose-400' : 'text-white'
+                }`}
+              >
+                {roundedSpeed}
+              </div>
+              <div className="text-[6.5px] font-mono font-bold uppercase tracking-wider text-slate-200">
+                {isReversing ? 'km/h R' : 'km/h'}
+              </div>
+            </div>
+
+            {onClickSpeedLimit ? (
+              <button
+                type="button"
+                onClick={onClickSpeedLimit}
+                title={`Limit prędkości: ${speedLimitKmh} km/h (kliknij aby zmienić)`}
+                className={`inline-flex items-center justify-center w-5 h-5 rounded-full bg-white border-2 border-[#dc2626] text-[8px] font-black text-slate-950 leading-none shadow cursor-pointer shrink-0 ${
+                  isSpeedingNow ? 'animate-pulse ring-2 ring-rose-500/80' : ''
+                }`}
+              >
+                {speedLimitKmh}
+              </button>
+            ) : (
+              <span
+                title={`Limit prędkości: ${speedLimitKmh} km/h`}
+                className={`inline-flex items-center justify-center w-5 h-5 rounded-full bg-white border-2 border-[#dc2626] text-[8px] font-black text-slate-950 leading-none shadow shrink-0 ${
+                  isSpeedingNow ? 'animate-pulse ring-2 ring-rose-500/80' : ''
+                }`}
+              >
+                {speedLimitKmh}
+              </span>
+            )}
+          </div>
+
+          {/* Bottom Tell-Tales: Fuel, Temp, Lights & Odometer */}
+          <div className="w-full flex items-center justify-between gap-1 text-[7.5px] font-mono tabular-nums">
+            <span
+              className={`inline-flex items-center gap-0.5 font-bold ${
+                fuelPct <= 15
+                  ? 'text-rose-400 animate-pulse'
+                  : fuelPct <= 35
+                    ? 'text-amber-300'
+                    : 'text-emerald-400'
+              }`}
+              title={`Paliwo: ${Math.round(fuelPct)}%`}
+            >
+              <Fuel className="w-2 h-2 shrink-0" />
+              <span>{Math.round(fuelPct)}%</span>
+            </span>
+
+            <span
+              className={`font-bold ${engineTempC > 106 ? 'text-rose-400' : 'text-slate-200'}`}
+              title="Temperatura silnika"
+            >
+              {Math.round(engineTempC)}°C
+            </span>
+
+            <span
+              title={
+                headlightsMode === 'low'
+                  ? 'Światła mijania włączone'
+                  : headlightsMode === 'drl'
+                    ? 'Światła dzienne DRL'
+                    : 'Światła wyłączone!'
+              }
+              className={`inline-flex items-center ${
+                lightsMissingViolation
+                  ? 'text-rose-400 animate-pulse'
+                  : headlightsMode === 'low'
+                    ? 'text-emerald-400'
+                    : headlightsMode === 'drl'
+                      ? 'text-sky-300'
+                      : 'text-slate-400'
+              }`}
+            >
+              <Lightbulb className="w-2 h-2 shrink-0" />
+            </span>
+
+            <span className="hidden sm:inline text-[7px] text-slate-300 truncate" title="Przebieg całkowity">
+              {odoKm.toLocaleString('pl-PL')}km
+            </span>
+          </div>
+        </div>
+
+        {/* RIGHT DIAL: SPEEDOMETER (KM/H) */}
+        <ClusterGaugeWithNeedle
+          value={absSpeed}
+          max={speedDialMax}
+          title="KM/H"
+          unit="km/h"
+          displayText={String(roundedSpeed)}
+          needleColor={isSpeedingNow ? '#fb7185' : '#ef4444'}
+          accentColor={isSpeedingNow ? '#f43f5e' : '#38bdf8'}
+          dangerFromRatio={Math.min(0.94, Math.max(0.25, speedLimitKmh / speedDialMax))}
+          size={48}
+          tickLabels={speedTicks}
+          transparent
+        />
+      </div>
+
+      {onSelectSpeedPreset && (
+        <div
+          className="mt-1 flex flex-wrap items-center justify-center gap-1 max-w-[280px] sm:max-w-none mx-auto"
+          role="group"
+          aria-label="Skróty prędkości"
+        >
+          {speedPresets.map((preset) => {
+            const isActive = selectedSpeedPresetKmh === preset;
+            return (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => onSelectSpeedPreset(preset)}
+                title={`Ustaw prędkość / ogranicznik: ${preset} km/h`}
+                className={`px-1.5 py-0.5 rounded font-mono text-[9.5px] font-extrabold leading-none tabular-nums transition-all cursor-pointer drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] ${
+                  isActive
+                    ? 'border border-sky-300 bg-sky-500/85 text-white scale-105'
+                    : 'border border-white/30 bg-transparent hover:border-white/70 hover:bg-white/15 text-white'
+                }`}
+              >
+                {preset}
+              </button>
+            );
+          })}
+          {showAutoSpeedPreset && (
+            <button
+              type="button"
+              onClick={() => onSelectSpeedPreset(null)}
+              title="Automatyczna prędkość / bez ogranicznika"
+              className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-extrabold uppercase leading-none transition-all cursor-pointer drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] ${
+                selectedSpeedPresetKmh === null
+                  ? 'border border-amber-300 bg-amber-500/85 text-slate-950'
+                  : 'border border-white/30 bg-transparent hover:border-white/70 hover:bg-white/15 text-amber-200'
+              }`}
+            >
+              Auto
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

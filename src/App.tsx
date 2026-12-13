@@ -80,6 +80,7 @@ import {
   calculateJobPayroll,
   createNewSaveGame,
   dismissLegalNotice,
+  dismissParentCarPromiseNotice,
   executeScheduledWorkShift,
   formatLegalRemainingTime,
   formatPrisonDurationDaysPL,
@@ -1753,6 +1754,101 @@ export default function App() {
         onClose={() => setExportProjectModalOpen(false)}
         save={activeSave || undefined}
       />
+
+      {/* Parent Motivational Car Promise Speech & Graduation Reward Modal */}
+      {activeSave?.parentCarPromise?.offered && activeSave.parentCarPromise.noticePending && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-800 bg-slate-950 px-5 py-4">
+              <div className="flex items-center gap-3">
+                <img
+                  src={ASSETS_IMAGES.parentsAvatar}
+                  alt={activeSave.parentCarPromise.speaker}
+                  referrerPolicy="no-referrer"
+                  className="h-11 w-11 rounded-xl object-cover border border-slate-700"
+                />
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-400">
+                    {activeSave.parentCarPromise.status === 'fulfilled'
+                      ? 'Nagroda za efektywne ukończenie szkoły'
+                      : activeSave.parentCarPromise.status === 'missed'
+                        ? 'Rozliczenie umowy po szkole'
+                        : `Rozmowa motywacyjna · ${activeSave.parentCarPromise.speaker}`}
+                  </p>
+                  <h3 className="font-display text-base sm:text-lg font-bold text-white">
+                    {activeSave.parentCarPromise.status === 'fulfilled'
+                      ? `Obietnica spełniona! Auto czeka przed domem`
+                      : activeSave.parentCarPromise.status === 'missed'
+                        ? `${activeSave.parentCarPromise.speaker}: Tym razem zabrakło wyników`
+                        : `${activeSave.parentCarPromise.speaker} ma dla Ciebie ważną propozycję`}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = dismissParentCarPromiseNotice(activeSave);
+                  setStore((curr) => ({
+                    ...curr,
+                    slots: { ...curr.slots, [next.slotId]: next },
+                  }));
+                }}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4 text-sm text-slate-200 leading-relaxed">
+                {activeSave.parentCarPromise.status === 'fulfilled'
+                  ? `Brawo! Ukończyłeś szkołę z bardzo dobrymi wynikami (${activeSave.grades.toFixed(2)} średniej, ${activeSave.knowledge}/100 wiedzy). Dotrzymaliśmy słowa — ${activeSave.parentCarPromise.deliveredCarLabel || activeSave.parentCarPromise.promisedTierLabel} jest już zarejestrowane na Ciebie i zaparkowane pod domem!`
+                  : activeSave.parentCarPromise.status === 'missed'
+                    ? `Skończyłeś szkołę, ale nie udało się spełnić wymagań naszej umowy (wymagane: śr. ≥ ${activeSave.parentCarPromise.requiredGrades.toFixed(2)}, wiedza ≥ ${activeSave.parentCarPromise.requiredKnowledge}/100). Niestety tym razem nie kupimy obiecanego auta.`
+                    : `„${activeSave.parentCarPromise.speechText}”`}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                  <p className="text-slate-400">Wymagana średnia</p>
+                  <p className="mt-0.5 font-mono text-sm font-bold text-amber-300 tabular-nums">
+                    {activeSave.parentCarPromise.requiredGrades.toFixed(2)} / 6.00
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                  <p className="text-slate-400">Wymagana wiedza</p>
+                  <p className="mt-0.5 font-mono text-sm font-bold text-sky-300 tabular-nums">
+                    {activeSave.parentCarPromise.requiredKnowledge} / 100
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/25 px-3.5 py-2.5 text-xs text-emerald-200">
+                <span className="font-semibold">Nagroda:</span>{' '}
+                {activeSave.parentCarPromise.deliveredCarLabel || activeSave.parentCarPromise.promisedTierLabel}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = dismissParentCarPromiseNotice(activeSave);
+                  setStore((curr) => ({
+                    ...curr,
+                    slots: { ...curr.slots, [next.slotId]: next },
+                  }));
+                }}
+                className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-sm font-bold text-white transition-colors cursor-pointer"
+              >
+                {activeSave.parentCarPromise.status === 'fulfilled'
+                  ? 'Super, dziękuję! Odbieram kluczyki'
+                  : activeSave.parentCarPromise.status === 'missed'
+                    ? 'Rozumiem'
+                    : 'Rozumiem — dam z siebie wszystko!'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

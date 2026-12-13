@@ -10,12 +10,14 @@ import {
   JobOffer,
   LoanProduct,
   MarketAsset,
+  ParentsVehicleSpec,
   ParentsWealthId,
   ParentsWealthOption,
+  StartingHappinessMood,
 } from './types';
 
 export const STARTING_DATE = '2026-09-01';
-export const DEFAULT_BIRTH_DATE = '2011-09-01';
+export const DEFAULT_BIRTH_DATE = '2012-09-01';
 export const JUNIOR_INVEST_LIMIT = 2000;
 
 export const ATM_CATALOG: AtmMachineSpec[] = [
@@ -55,7 +57,7 @@ export const ASSETS_IMAGES = {
 };
 
 export const DEFAULT_START_PREFERENCES: CharacterStartPreferences = {
-  education: 'liceum',
+  education: 'podstawowe',
   familyRelation: 'normalne',
   parentsWealth: 'sredni',
   friendsRelation: 'wspierajacy',
@@ -342,6 +344,318 @@ export function getFriendsRelationOption(id?: FriendsRelationId): FriendsRelatio
   return FRIENDS_RELATION_OPTIONS.find((f) => f.id === id) ?? FRIENDS_RELATION_OPTIONS[3];
 }
 
+export const PARENTS_VEHICLE_CATALOG_BY_WEALTH: Record<ParentsWealthId, ParentsVehicleSpec[]> = {
+  zaden: [
+    {
+      id: 'parents_none',
+      hasCar: false,
+      brand: 'Brak',
+      modelName: 'samochodu',
+      year: 0,
+      carClass: 'hatchback',
+      paintHex: '#64748b',
+      paintName: 'Brak',
+      estimatedValuePln: 0,
+      label: 'Brak samochodu (komunikacja i pieszo)',
+      note: 'Rodzice nie posiadają własnego auta ze względu na trudną sytuację materialną.',
+    },
+  ],
+  niski: [
+    {
+      id: 'parents_fabia_2004',
+      hasCar: true,
+      brand: 'Skoda',
+      modelName: 'Fabia I 1.4',
+      year: 2004,
+      carClass: 'hatchback',
+      paintHex: '#b91c1c',
+      paintName: 'Wiśniowy',
+      estimatedValuePln: 6800,
+      label: 'Skoda Fabia I 1.4 (2004)',
+      note: 'Skromne, oszczędne auto na dojazdy do pracy i zakupy.',
+    },
+    {
+      id: 'parents_astra_2003',
+      hasCar: true,
+      brand: 'Opel',
+      modelName: 'Astra G Classic',
+      year: 2003,
+      carClass: 'hatchback',
+      paintHex: '#64748b',
+      paintName: 'Srebrnoszary',
+      estimatedValuePln: 6200,
+      label: 'Opel Astra G Classic (2003)',
+      note: 'Prosty, wysłużony hatchback utrzymywany niskim kosztem.',
+    },
+    {
+      id: 'parents_punto_2005',
+      hasCar: true,
+      brand: 'Fiat',
+      modelName: 'Punto II 1.2',
+      year: 2005,
+      carClass: 'hatchback',
+      paintHex: '#2563eb',
+      paintName: 'Niebieski',
+      estimatedValuePln: 5900,
+      label: 'Fiat Punto II 1.2 (2005)',
+      note: 'Małe miejskie auto rodziców — bez wygód, ale zawsze dowiezie na miejsce.',
+    },
+    {
+      id: 'parents_clio_2006',
+      hasCar: true,
+      brand: 'Renault',
+      modelName: 'Clio II 1.2',
+      year: 2006,
+      carClass: 'hatchback',
+      paintHex: '#475569',
+      paintName: 'Grafitowy',
+      estimatedValuePln: 7400,
+      label: 'Renault Clio II 1.2 (2006)',
+      note: 'Kompaktowe auto z podstawowym wyposażeniem na co dzień.',
+    },
+  ],
+  sredni: [
+    {
+      id: 'parents_corolla_2018',
+      hasCar: true,
+      brand: 'Toyota',
+      modelName: 'Corolla 1.6 Sedan',
+      year: 2018,
+      carClass: 'sedan',
+      paintHex: '#e2e8f0',
+      paintName: 'Perłowy Srebrny',
+      estimatedValuePln: 58000,
+      label: 'Toyota Corolla 1.6 Sedan (2018)',
+      note: 'Niezawodny rodzinny sedan klasy średniej — zadbany i regularnie serwisowany.',
+    },
+    {
+      id: 'parents_octavia_2017',
+      hasCar: true,
+      brand: 'Skoda',
+      modelName: 'Octavia III 1.4 TSI',
+      year: 2017,
+      carClass: 'sedan',
+      paintHex: '#0284c7',
+      paintName: 'Błękitny Metalik',
+      estimatedValuePln: 54000,
+      label: 'Skoda Octavia III 1.4 TSI (2017)',
+      note: 'Przestronne rodzinne auto na wyjazdy i codzienne obowiązki.',
+    },
+    {
+      id: 'parents_golf_2017',
+      hasCar: true,
+      brand: 'Volkswagen',
+      modelName: 'Golf VII Variant',
+      year: 2017,
+      carClass: 'hatchback',
+      paintHex: '#334155',
+      paintName: 'Stalowy Szary',
+      estimatedValuePln: 52000,
+      label: 'Volkswagen Golf VII Variant (2017)',
+      note: 'Solidny niemiecki kompakt rodzinny z niskim spalaniem.',
+    },
+    {
+      id: 'parents_sportage_2019',
+      hasCar: true,
+      brand: 'Kia',
+      modelName: 'Sportage 1.6 T-GDI',
+      year: 2019,
+      carClass: 'suv',
+      paintHex: '#475569',
+      paintName: 'Antracytowy',
+      estimatedValuePln: 69000,
+      label: 'Kia Sportage 1.6 T-GDI (2019)',
+      note: 'Wygodny rodzinny SUV klasy średniej.',
+    },
+  ],
+  wysoki: [
+    {
+      id: 'parents_xc60_2022',
+      hasCar: true,
+      brand: 'Volvo',
+      modelName: 'XC60 B5 AWD',
+      year: 2022,
+      carClass: 'suv',
+      paintHex: '#0f172a',
+      paintName: 'Czarny Onyx',
+      estimatedValuePln: 175000,
+      label: 'Volvo XC60 B5 AWD (2022)',
+      note: 'Nowoczesny SUV klasy premium z wysokim pakietem bezpieczeństwa.',
+    },
+    {
+      id: 'parents_bmw3_2022',
+      hasCar: true,
+      brand: 'BMW',
+      modelName: 'Seria 3 320d xDrive',
+      year: 2022,
+      carClass: 'sedan',
+      paintHex: '#1e3a8a',
+      paintName: 'Granatowy Tanzanite',
+      estimatedValuePln: 158000,
+      label: 'BMW Seria 3 320d xDrive (2022)',
+      note: 'Dynamiczna limuzyna biznesowa — rodzice dbają o wizerunek i komfort.',
+    },
+    {
+      id: 'parents_a4_2021',
+      hasCar: true,
+      brand: 'Audi',
+      modelName: 'A4 Avant 40 TFSI',
+      year: 2021,
+      carClass: 'sedan',
+      paintHex: '#cbd5e1',
+      paintName: 'Srebrny Floret',
+      estimatedValuePln: 146000,
+      label: 'Audi A4 Avant 40 TFSI (2021)',
+      note: 'Zamożne auto rodzinne w pakiecie S-line.',
+    },
+    {
+      id: 'parents_rav4_2023',
+      hasCar: true,
+      brand: 'Toyota',
+      modelName: 'RAV4 Hybrid Executive',
+      year: 2023,
+      carClass: 'suv',
+      paintHex: '#1e293b',
+      paintName: 'Ciemnogranatowy',
+      estimatedValuePln: 168000,
+      label: 'Toyota RAV4 Hybrid Executive (2023)',
+      note: 'Przestronny hybrydowy SUV w topowej wersji wyposażenia.',
+    },
+  ],
+  bardzo_wysoki: [
+    {
+      id: 'parents_x5_2024',
+      hasCar: true,
+      brand: 'BMW',
+      modelName: 'X5 xDrive40i M-Pakiet',
+      year: 2024,
+      carClass: 'suv',
+      paintHex: '#09090b',
+      paintName: 'Czarny Szafir',
+      estimatedValuePln: 390000,
+      label: 'BMW X5 xDrive40i M-Pakiet (2024)',
+      note: 'Luksusowy SUV przedsiębiorców z pełnym wyposażeniem.',
+    },
+    {
+      id: 'parents_eklasa_2024',
+      hasCar: true,
+      brand: 'Mercedes-Benz',
+      modelName: 'Klasa E 450 4MATIC',
+      year: 2024,
+      carClass: 'sedan',
+      paintHex: '#334155',
+      paintName: 'Grafitowy Selenit',
+      estimatedValuePln: 365000,
+      label: 'Mercedes-Benz Klasa E 450 4MATIC (2024)',
+      note: 'Prestiżowa limuzyna najwyższej klasy biznesowej.',
+    },
+    {
+      id: 'parents_macan_2024',
+      hasCar: true,
+      brand: 'Porsche',
+      modelName: 'Macan S',
+      year: 2024,
+      carClass: 'suv',
+      paintHex: '#7f1d1d',
+      paintName: 'Bordowy Carmine',
+      estimatedValuePln: 410000,
+      label: 'Porsche Macan S (2024)',
+      note: 'Sportowy SUV klasy luksusowej — od razu przyciąga wzrok sąsiadów.',
+    },
+  ],
+  milionerzy: [
+    {
+      id: 'parents_cayenne_2025',
+      hasCar: true,
+      brand: 'Porsche',
+      modelName: 'Cayenne Turbo GT',
+      year: 2025,
+      carClass: 'suv',
+      paintHex: '#09090b',
+      paintName: 'Czarny Jet',
+      estimatedValuePln: 890000,
+      label: 'Porsche Cayenne Turbo GT (2025)',
+      note: 'Flagowy, superszybki SUV z najdroższej półki.',
+    },
+    {
+      id: 'parents_sklasa_2025',
+      hasCar: true,
+      brand: 'Mercedes-Benz',
+      modelName: 'Klasa S 580 Maybach',
+      year: 2025,
+      carClass: 'sedan',
+      paintHex: '#18181b',
+      paintName: 'Obsydianowy Czarny',
+      estimatedValuePln: 980000,
+      label: 'Mercedes-Benz Klasa S 580 Maybach (2025)',
+      note: 'Limuzyna miliarderów zapewniająca pełen komfort i prestiż.',
+    },
+    {
+      id: 'parents_cullinan_2025',
+      hasCar: true,
+      brand: 'Rolls-Royce',
+      modelName: 'Cullinan Black Badge',
+      year: 2025,
+      carClass: 'boxy_suv',
+      paintHex: '#1e1b4b',
+      paintName: 'Nocny Granat',
+      estimatedValuePln: 1750000,
+      label: 'Rolls-Royce Cullinan Black Badge (2025)',
+      note: 'Absolutny szczyt luksusu motoryzacyjnego pod domem rodzinnym.',
+    },
+  ],
+};
+
+export function pickRandomParentsVehicle(wealthId: ParentsWealthId): ParentsVehicleSpec {
+  const pool = PARENTS_VEHICLE_CATALOG_BY_WEALTH[wealthId] ?? PARENTS_VEHICLE_CATALOG_BY_WEALTH.sredni;
+  return { ...pool[Math.floor(Math.random() * pool.length)] };
+}
+
+export function getDefaultParentsVehicleForWealth(wealthId: ParentsWealthId): ParentsVehicleSpec {
+  const pool = PARENTS_VEHICLE_CATALOG_BY_WEALTH[wealthId] ?? PARENTS_VEHICLE_CATALOG_BY_WEALTH.sredni;
+  return { ...pool[0] };
+}
+
+const CONCRETE_STARTING_MOOD_POOL: Exclude<StartingHappinessMood, 'random'>[] = [
+  'depressive',
+  'sad',
+  'moderate',
+  'neutral',
+  'improved',
+  'smiling',
+];
+
+export function randomizeStartProfileSetup(): {
+  familyRelation: FamilyRelationId;
+  parentsWealth: ParentsWealthId;
+  parentsVehicle: ParentsVehicleSpec;
+  friendsRelation: FriendsRelationId;
+  startingMood: Exclude<StartingHappinessMood, 'random'>;
+  preferences: CharacterStartPreferences;
+} {
+  const fam = FAMILY_RELATION_OPTIONS[Math.floor(Math.random() * FAMILY_RELATION_OPTIONS.length)];
+  const wealth = PARENTS_WEALTH_OPTIONS[Math.floor(Math.random() * PARENTS_WEALTH_OPTIONS.length)];
+  const friends = FRIENDS_RELATION_OPTIONS[Math.floor(Math.random() * FRIENDS_RELATION_OPTIONS.length)];
+  const parentsVehicle = pickRandomParentsVehicle(wealth.id);
+  const startingMood =
+    CONCRETE_STARTING_MOOD_POOL[Math.floor(Math.random() * CONCRETE_STARTING_MOOD_POOL.length)];
+
+  return {
+    familyRelation: fam.id,
+    parentsWealth: wealth.id,
+    parentsVehicle,
+    friendsRelation: friends.id,
+    startingMood,
+    preferences: {
+      education: 'podstawowe',
+      familyRelation: fam.id,
+      parentsWealth: wealth.id,
+      friendsRelation: friends.id,
+      parentsVehicle,
+    },
+  };
+}
+
 export function computeStartingPreview(
   startingAge: number,
   prefs: CharacterStartPreferences
@@ -359,17 +673,19 @@ export function computeStartingPreview(
   schoolYear: number;
   graduatedHighSchool: boolean;
 } {
-  const safeAge = Math.max(17, Math.min(45, Math.round(startingAge || 17)));
+  const safeAge = Math.max(14, Math.min(45, Math.round(startingAge || 14)));
   const edu = getEducationOption(prefs.education);
   const fam = getFamilyRelationOption(prefs.familyRelation);
   const wealth = getParentsWealthOption(prefs.parentsWealth);
 
-  const inSchool = safeAge <= 18 && edu.isSchoolInProgressAt17;
-  const schoolYear = safeAge === 17 ? 3 : 4;
+  const isTeenPost8th = safeAge <= 14;
+  const inSchool = isTeenPost8th ? false : safeAge <= 18 && edu.isSchoolInProgressAt17;
+  const schoolYear = isTeenPost8th ? 0 : safeAge === 17 ? 3 : 4;
   const graduatedHighSchool =
-    edu.id === 'studia_lic' ||
-    edu.id === 'studia_mgr' ||
-    ((edu.id === 'liceum' || edu.id === 'technikum') && safeAge >= 19);
+    !isTeenPost8th &&
+    (edu.id === 'studia_lic' ||
+      edu.id === 'studia_mgr' ||
+      ((edu.id === 'liceum' || edu.id === 'technikum') && safeAge >= 19));
 
   // Starting cash: parents wealth contribution scaled by family relationship + personal savings accumulated by age
   const parentCashMult = fam.allowsParentSupport
@@ -385,13 +701,16 @@ export function computeStartingPreview(
     : 0;
 
   const ownAgeSavings =
-    safeAge <= 17
-      ? 120
-      : safeAge === 18
-        ? 450
-        : Math.round((safeAge - 18) * (edu.id === 'studia_mgr' ? 1200 : edu.id === 'studia_lic' ? 950 : 650));
+    safeAge <= 14
+      ? 80
+      : safeAge <= 17
+        ? 120
+        : safeAge === 18
+          ? 450
+          : Math.round((safeAge - 18) * (edu.id === 'studia_mgr' ? 1200 : edu.id === 'studia_lic' ? 950 : 650));
 
-  const parentGiftCash = Math.round(wealth.startingCashBase * parentCashMult);
+  const teenWealthScale = isTeenPost8th ? 0.5 : 1.0;
+  const parentGiftCash = Math.round(wealth.startingCashBase * parentCashMult * teenWealthScale);
   const startingCash =
     wealth.id === 'zaden' && !fam.allowsParentSupport
       ? Math.max(0, safeAge >= 19 ? Math.round(ownAgeSavings * 0.4) : 0)
@@ -399,12 +718,18 @@ export function computeStartingPreview(
 
   const baseAllowance = 0;
 
-  const ageKnowledgeBonus = Math.min(24, Math.max(0, safeAge - 17) * 2);
-  const startingKnowledge = Math.max(8, Math.min(92, edu.knowledgeBase + ageKnowledgeBonus));
+  const ageKnowledgeBonus = isTeenPost8th ? 4 : Math.min(24, Math.max(0, safeAge - 17) * 2);
+  const startingKnowledge = Math.max(
+    8,
+    Math.min(92, (isTeenPost8th ? 16 : edu.knowledgeBase) + ageKnowledgeBonus)
+  );
   const startingTrust = Math.max(5, Math.min(100, fam.trustBase));
-  const startingGrades = edu.gradesBase;
+  const startingGrades = isTeenPost8th ? 4.0 : edu.gradesBase;
   const startingStress = Math.max(6, Math.min(60, 14 + fam.stressDelta));
-  const startingCreditScore = Math.max(520, Math.min(780, 620 + edu.bikBonus + (safeAge >= 25 ? 20 : 0)));
+  const startingCreditScore = Math.max(
+    520,
+    Math.min(780, 620 + (isTeenPost8th ? 0 : edu.bikBonus) + (safeAge >= 25 ? 20 : 0))
+  );
 
   const maxFamilyLoan =
     !fam.allowsParentSupport || wealth.maxFamilyLoanBase <= 0
@@ -1107,6 +1432,172 @@ export function getExactAge(birthDate: string, currentDate: string): {
   const daysUntil18 = Math.max(0, diffDaysISO(currentDate, eighteenthISO));
 
   return { years, months, days, daysUntil18 };
+}
+
+export type DrivingLicenseCategoryCode = 'AM' | 'A1' | 'B' | 'C' | 'CE';
+
+export interface DrivingLicenseCategorySpec {
+  code: DrivingLicenseCategoryCode;
+  shortLabel: string;
+  displayCode: string;
+  title: string;
+  vehicleLabel: string;
+  description: string;
+  minAgeYears: number;
+  earlyExamMonths: number;
+  prerequisiteCategory: DrivingLicenseCategoryCode | null;
+}
+
+export const LICENSE_EARLY_ENROLL_MONTHS = 3;
+
+export const DRIVING_LICENSE_CATEGORIES: Record<
+  DrivingLicenseCategoryCode,
+  DrivingLicenseCategorySpec
+> = {
+  AM: {
+    code: 'AM',
+    shortLabel: 'Kat. AM',
+    displayCode: 'AM',
+    title: 'Kategoria AM',
+    vehicleLabel: 'Motorowery i czterokołowce lekkie',
+    description:
+      'Motorowery (do 50 cm³ / 45 km/h) i czterokołowce lekkie. Bez testów teoretycznych — wyłącznie plac manewrowy WORD.',
+    minAgeYears: 14,
+    earlyExamMonths: LICENSE_EARLY_ENROLL_MONTHS,
+    prerequisiteCategory: null,
+  },
+  A1: {
+    code: 'A1',
+    shortLabel: 'Kat. A1',
+    displayCode: 'A1',
+    title: 'Kategoria A1',
+    vehicleLabel: 'Motocykle do 125 cm³',
+    description:
+      'Motocykle o pojemności skokowej do 125 cm³ (moc do 11 kW) i trójkołowce do 15 kW. Wyłącznie plac manewrowy WORD.',
+    minAgeYears: 16,
+    earlyExamMonths: LICENSE_EARLY_ENROLL_MONTHS,
+    prerequisiteCategory: null,
+  },
+  B: {
+    code: 'B',
+    shortLabel: 'Kat. B',
+    displayCode: 'B',
+    title: 'Kategoria B',
+    vehicleLabel: 'Samochód osobowy do 3,5 t',
+    description:
+      'Samochody osobowe do 3,5 t DMC. Egzamin obejmuje wyłącznie jazdę po łuku na placu manewrowym WORD (przodem i tyłem).',
+    minAgeYears: 18,
+    earlyExamMonths: LICENSE_EARLY_ENROLL_MONTHS,
+    prerequisiteCategory: null,
+  },
+  C: {
+    code: 'C',
+    shortLabel: 'Kat. C',
+    displayCode: 'C',
+    title: 'Kategoria C',
+    vehicleLabel: 'Ciężarówka powyżej 3,5 t',
+    description:
+      'Samochody ciężarowe powyżej 3,5 t DMC (wymaga kat. B). Egzamin obejmuje łuk oraz zadania manewrowe na placu WORD.',
+    minAgeYears: 21,
+    earlyExamMonths: LICENSE_EARLY_ENROLL_MONTHS,
+    prerequisiteCategory: 'B',
+  },
+  CE: {
+    code: 'CE',
+    shortLabel: 'Kat. C+E',
+    displayCode: 'C+E',
+    title: 'Kategoria C+E',
+    vehicleLabel: 'Ciągnik siodłowy z naczepą',
+    description:
+      'Zestawy członowe do 40 t (wymaga kat. C). Egzamin obejmuje sprzęganie naczepy, łuk oraz manewry na placu WORD.',
+    minAgeYears: 21,
+    earlyExamMonths: LICENSE_EARLY_ENROLL_MONTHS,
+    prerequisiteCategory: 'C',
+  },
+};
+
+export const DRIVING_LICENSE_CATEGORY_ORDER: DrivingLicenseCategoryCode[] = [
+  'AM',
+  'A1',
+  'B',
+  'C',
+  'CE',
+];
+
+export function formatLicenseCategoryCode(code: DrivingLicenseCategoryCode): string {
+  return DRIVING_LICENSE_CATEGORIES[code]?.displayCode ?? code;
+}
+
+export function formatExactAgePL(birthDate: string, currentDate: string): string {
+  const age = getExactAge(birthDate, currentDate);
+  const yearsWord =
+    age.years === 1 ? 'rok' : age.years % 10 >= 2 && age.years % 10 <= 4 && (age.years % 100 < 10 || age.years % 100 >= 20) ? 'lata' : 'lat';
+  if (age.months > 0) {
+    return `${age.years} ${yearsWord} i ${age.months} mies.`;
+  }
+  return `${age.years} ${yearsWord}`;
+}
+
+export interface LicenseAgeEligibility {
+  minAgeYears: number;
+  earlyExamMonths: number;
+  currentAge: ReturnType<typeof getExactAge>;
+  currentAgeLabel: string;
+  enrollMinAgeLabel: string;
+  fullMinAgeDate: string;
+  enrollEligibleDate: string;
+  canEnrollAndTakeExam: boolean;
+  canPickupDocument: boolean;
+  isInEarlyWindow: boolean;
+  daysUntilEnroll: number;
+  daysUntilFullAge: number;
+}
+
+/**
+ * Global driving license age validation:
+ * - Course enrollment & state exam allowed `earlyMonths` (default 3 months) before `minAgeYears`.
+ * - Finished document pickup requires reaching full `minAgeYears`.
+ */
+export function evaluateLicenseAgeEligibility(
+  birthDate: string,
+  currentDate: string,
+  minAgeYears: number,
+  earlyMonths = LICENSE_EARLY_ENROLL_MONTHS
+): LicenseAgeEligibility {
+  const safeBirth = /^\d{4}-\d{2}-\d{2}$/.test(birthDate) ? birthDate : DEFAULT_BIRTH_DATE;
+  const safeCurrent = /^\d{4}-\d{2}-\d{2}$/.test(currentDate) ? currentDate : STARTING_DATE;
+  const currentAge = getExactAge(safeBirth, safeCurrent);
+  const fullMinAgeDate = addYearsISO(safeBirth, minAgeYears);
+  const enrollEligibleDate =
+    earlyMonths > 0 ? addMonthsISO(fullMinAgeDate, -earlyMonths) : fullMinAgeDate;
+
+  const canEnrollAndTakeExam = safeCurrent >= enrollEligibleDate;
+  const canPickupDocument = safeCurrent >= fullMinAgeDate;
+  const isInEarlyWindow = canEnrollAndTakeExam && !canPickupDocument;
+  const daysUntilEnroll = Math.max(0, diffDaysISO(safeCurrent, enrollEligibleDate));
+  const daysUntilFullAge = Math.max(0, diffDaysISO(safeCurrent, fullMinAgeDate));
+
+  const enrollMinAgeLabel =
+    earlyMonths === 3
+      ? `${minAgeYears - 1} lat i 9 miesięcy`
+      : earlyMonths > 0
+        ? `${minAgeYears} lat minus ${earlyMonths} mies.`
+        : `${minAgeYears} lat`;
+
+  return {
+    minAgeYears,
+    earlyExamMonths: earlyMonths,
+    currentAge,
+    currentAgeLabel: formatExactAgePL(safeBirth, safeCurrent),
+    enrollMinAgeLabel,
+    fullMinAgeDate,
+    enrollEligibleDate,
+    canEnrollAndTakeExam,
+    canPickupDocument,
+    isInEarlyWindow,
+    daysUntilEnroll,
+    daysUntilFullAge,
+  };
 }
 
 export function generatePolishIBAN(): string {

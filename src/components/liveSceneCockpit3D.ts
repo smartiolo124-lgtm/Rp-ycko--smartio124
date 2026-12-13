@@ -1,0 +1,1679 @@
+import { BUSINESS_PLOTS_CATALOG } from '../game/business';
+import {
+  A2_Y_BOTTOM,
+  A2_Y_TOP,
+  CASINO_ROYAL_RECT,
+  CHOP_SHOP_DOCK_RECT,
+  CITY_PARK_RECT,
+  CITY_RESIDENTIAL_BUILDINGS,
+  CITY_ROAD_GRID,
+  CITY_TUNNEL_RECT,
+  CROSSWALK_XS,
+  DIRT_TRACK_RECTS,
+  EAST_CITY_PARK_RECT,
+  ENTERABLE_BUILDINGS,
+  FAR_SOUTH_Y_BOTTOM,
+  FAR_SOUTH_Y_TOP,
+  GAS_STATION_COAST_RECT,
+  GAS_STATION_EAST_CITY_RECT,
+  GAS_STATION_MOUNTAIN_RECT,
+  GAS_STATION_RECT,
+  GAS_STATION_SOUTH_RECT,
+  GAS_STATION_VILLAGE_RECT,
+  HIGHWAY_MOP_EAST_RECT,
+  HIGHWAY_MOP_RECT,
+  LIVE_DEALERSHIPS,
+  LUXURY_HOTEL_BUILDING_RECT,
+  MC_DX,
+  MC_DY,
+  MORD_BUILDING_RECT,
+  MTN_TUNNEL_EAST_RECT,
+  MTN_TUNNEL_WEST_RECT,
+  NIGHTCLUB_BUILDING_RECT,
+  PARENTS_HOME_WORLD_LAYOUT,
+  ROAD_SPEED_SIGNS,
+  Rect,
+  SEA_BEACH_Y_TOP,
+  SEA_WATER_Y_TOP,
+  SOUTH_BLVD_Y_BOTTOM,
+  SOUTH_BLVD_Y_TOP,
+  STREETLAMPS,
+  STREET_Y_BOTTOM,
+  STREET_Y_TOP,
+  TREES,
+  WORLD_BRIDGES,
+  WORLD_MOCKUP_BUILDINGS,
+  WORLD_MOUNTAIN_MASSIFS,
+  WORLD_PARKING_BAYS,
+  WORLD_POLICE_RADAR_SPOTS,
+  WORLD_RIVERS,
+  WORLD_ROAD_EVENTS,
+  WORLD_ROADSIDE_LAYBYS,
+  WORLD_ROUNDABOUTS,
+  WORLD_SPEED_CAMERAS,
+  WORLD_TOLL_BOOTHS,
+  isPointInCityTunnel,
+} from '../game/liveWorld';
+import type { RenderLiveWorldArgs } from './liveSceneCanvas';
+
+export interface Cockpit3DCameraState {
+  x: number;
+  y: number;
+  angle: number;
+  speedKmh: number;
+  steerInput: number;
+  braking: boolean;
+  gasPressed: boolean;
+  headlightsMode: 'off' | 'drl' | 'low';
+  inTunnel: boolean;
+  isSpeeding?: boolean;
+}
+
+interface Building3DSpec {
+  id: string;
+  rect: Rect;
+  height: number;
+  roofHex: string;
+  facadeHex: string;
+  facadeSideHex: string;
+  accentHex: string;
+  label?: string;
+  hasWindows: boolean;
+}
+
+interface CamPt {
+  lat: number;
+  fwd: number;
+}
+
+interface ScreenPt {
+  x: number;
+  y: number;
+}
+
+function shadeHex(hex: string, factor: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return hex;
+  const r = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(0, 2), 16) * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(2, 4), 16) * factor)));
+  const b = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(4, 6), 16) * factor)));
+  return `rgb(${r},${g},${b})`;
+}
+
+function getEnterableColors(theme: string): {
+  height: number;
+  roofHex: string;
+  facadeHex: string;
+  accentHex: string;
+} {
+  switch (theme) {
+    case 'zabka':
+      return { height: 68, roofHex: '#15803d', facadeHex: '#166534', accentHex: '#22c55e' };
+    case 'casino':
+      return { height: 125, roofHex: '#4c1d95', facadeHex: '#1e1b4b', accentHex: '#facc15' };
+    case 'bank':
+      return { height: 138, roofHex: '#1e293b', facadeHex: '#334155', accentHex: '#38bdf8' };
+    case 'hospital':
+      return { height: 122, roofHex: '#cbd5e1', facadeHex: '#e2e8f0', accentHex: '#ef4444' };
+    case 'police':
+      return { height: 96, roofHex: '#1e3a8a', facadeHex: '#1e293b', accentHex: '#3b82f6' };
+    case 'pharmacy':
+    case 'clinic':
+      return { height: 78, roofHex: '#e2e8f0', facadeHex: '#cbd5e1', accentHex: '#10b981' };
+    case 'hotel':
+      return { height: 162, roofHex: '#312e81', facadeHex: '#475569', accentHex: '#fbbf24' };
+    case 'club':
+      return { height: 84, roofHex: '#581c87', facadeHex: '#1f1635', accentHex: '#ec4899' };
+    case 'gym':
+      return { height: 88, roofHex: '#1e293b', facadeHex: '#334155', accentHex: '#f97316' };
+    case 'school':
+      return { height: 92, roofHex: '#9a3412', facadeHex: '#d6d3d1', accentHex: '#eab308' };
+    case 'inpost':
+      return { height: 76, roofHex: '#334155', facadeHex: '#475569', accentHex: '#facc15' };
+    case 'mord':
+      return { height: 86, roofHex: '#1e293b', facadeHex: '#334155', accentHex: '#f59e0b' };
+    case 'railway_station':
+      return { height: 90, roofHex: '#7c2d12', facadeHex: '#d6d3d1', accentHex: '#38bdf8' };
+    case 'workshop':
+      return { height: 72, roofHex: '#3f3f46', facadeHex: '#52525b', accentHex: '#f97316' };
+    default:
+      return { height: 82, roofHex: '#334155', facadeHex: '#64748b', accentHex: '#38bdf8' };
+  }
+}
+
+const COCKPIT_BUILDINGS_3D: Building3DSpec[] = (() => {
+  const list: Building3DSpec[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushBuilding = (spec: Building3DSpec) => {
+    const key = `${Math.round(spec.rect.x)}_${Math.round(spec.rect.y)}_${Math.round(spec.rect.w)}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    list.push(spec);
+  };
+
+  for (const res of CITY_RESIDENTIAL_BUILDINGS) {
+    const height =
+      res.kind === 'apartment_tower'
+        ? 172
+        : res.kind === 'prl_block' || res.kind === 'modern_block'
+          ? 116
+          : res.kind === 'dirty_block' || res.kind === 'loft' || res.kind === 'townhouse'
+            ? 88
+            : res.kind === 'palace' || res.kind === 'villa'
+              ? 68
+              : 54;
+    pushBuilding({
+      id: res.id,
+      rect: res.rect,
+      height,
+      roofHex: res.roofHex,
+      facadeHex: res.facadeHex,
+      facadeSideHex: shadeHex(res.facadeHex, 0.78),
+      accentHex: res.accentHex,
+      label: res.shortName,
+      hasWindows: true,
+    });
+  }
+
+  for (const eb of ENTERABLE_BUILDINGS) {
+    const col = getEnterableColors(eb.theme);
+    pushBuilding({
+      id: eb.id,
+      rect: eb.rect,
+      height: col.height,
+      roofHex: col.roofHex,
+      facadeHex: col.facadeHex,
+      facadeSideHex: shadeHex(col.facadeHex, 0.8),
+      accentHex: col.accentHex,
+      label: eb.name,
+      hasWindows: true,
+    });
+  }
+
+  for (const dl of LIVE_DEALERSHIPS) {
+    pushBuilding({
+      id: dl.id,
+      rect: dl.rect,
+      height: 82,
+      roofHex: dl.roofHex,
+      facadeHex: dl.facadeHex,
+      facadeSideHex: shadeHex(dl.facadeHex, 0.8),
+      accentHex: dl.accentHex,
+      label: dl.title,
+      hasWindows: true,
+    });
+  }
+
+  for (const mb of WORLD_MOCKUP_BUILDINGS) {
+    const height =
+      mb.kind === 'tower'
+        ? 185
+        : mb.kind === 'port_crane'
+          ? 145
+          : mb.kind === 'factory' || mb.kind === 'warehouse'
+            ? 84
+            : mb.kind === 'tenement'
+              ? 98
+              : 58;
+    pushBuilding({
+      id: mb.id,
+      rect: mb.rect,
+      height,
+      roofHex: mb.roofHex,
+      facadeHex: mb.facadeHex,
+      facadeSideHex: shadeHex(mb.facadeHex, 0.78),
+      accentHex: mb.accentHex,
+      label: mb.label,
+      hasWindows: mb.kind !== 'port_crane' && mb.kind !== 'warehouse',
+    });
+  }
+
+  for (const bp of BUSINESS_PLOTS_CATALOG) {
+    pushBuilding({
+      id: `plot_${bp.id}`,
+      rect: {
+        x: bp.rect.x + 28,
+        y: bp.rect.y + 32,
+        w: Math.round(bp.rect.w * 0.58),
+        h: bp.rect.h - 64,
+      },
+      height: 76,
+      roofHex: bp.roofHex,
+      facadeHex: '#475569',
+      facadeSideHex: '#334155',
+      accentHex: '#f59e0b',
+      label: bp.name,
+      hasWindows: true,
+    });
+  }
+
+  const extraLandmarks: Array<{
+    id: string;
+    rect: Rect;
+    height: number;
+    roof: string;
+    facade: string;
+    accent: string;
+    label: string;
+  }> = [
+    { id: 'parents_home', rect: PARENTS_HOME_WORLD_LAYOUT.bounds, height: 64, roof: PARENTS_HOME_WORLD_LAYOUT.roofHex, facade: PARENTS_HOME_WORLD_LAYOUT.facadeHex, accent: PARENTS_HOME_WORLD_LAYOUT.accentHex, label: PARENTS_HOME_WORLD_LAYOUT.shortName },
+    { id: 'gas_main', rect: GAS_STATION_RECT, height: 54, roof: '#b91c1c', facade: '#f1f5f9', accent: '#ef4444', label: 'ORLEN 24h' },
+    { id: 'gas_south', rect: GAS_STATION_SOUTH_RECT, height: 54, roof: '#15803d', facade: '#f1f5f9', accent: '#22c55e', label: 'BP / Stacja' },
+    { id: 'gas_vil', rect: GAS_STATION_VILLAGE_RECT, height: 50, roof: '#b91c1c', facade: '#e2e8f0', accent: '#ef4444', label: 'Stacja Paliw' },
+    { id: 'gas_east', rect: GAS_STATION_EAST_CITY_RECT, height: 54, roof: '#b91c1c', facade: '#f1f5f9', accent: '#ef4444', label: 'ORLEN Bursztyn' },
+    { id: 'gas_coast', rect: GAS_STATION_COAST_RECT, height: 50, roof: '#0369a1', facade: '#e2e8f0', accent: '#38bdf8', label: 'Stacja Bałtyk' },
+    { id: 'gas_mtn', rect: GAS_STATION_MOUNTAIN_RECT, height: 50, roof: '#b91c1c', facade: '#e2e8f0', accent: '#ef4444', label: 'Stacja Górska' },
+    { id: 'mop_w', rect: HIGHWAY_MOP_RECT, height: 48, roof: '#1d4ed8', facade: '#cbd5e1', accent: '#38bdf8', label: 'MOP Zachód' },
+    { id: 'mop_e', rect: HIGHWAY_MOP_EAST_RECT, height: 48, roof: '#1d4ed8', facade: '#cbd5e1', accent: '#38bdf8', label: 'MOP Wschód' },
+    { id: 'nightclub', rect: NIGHTCLUB_BUILDING_RECT, height: 84, roof: '#581c87', facade: '#1e1b4b', accent: '#ec4899', label: 'Klub Nocny' },
+    { id: 'lux_hotel', rect: LUXURY_HOTEL_BUILDING_RECT, height: 165, roof: '#312e81', facade: '#475569', accent: '#facc15', label: 'Hotel Royal' },
+    { id: 'casino', rect: CASINO_ROYAL_RECT, height: 132, roof: '#4c1d95', facade: '#1e1b4b', accent: '#fbbf24', label: 'Kasyno Royal' },
+    { id: 'dziupla', rect: CHOP_SHOP_DOCK_RECT, height: 74, roof: '#27272a', facade: '#3f3f46', accent: '#f59e0b', label: 'Dziupla Port' },
+    { id: 'mord_bld', rect: MORD_BUILDING_RECT, height: 86, roof: '#1e293b', facade: '#475569', accent: '#f59e0b', label: 'WORD / MORD' },
+  ];
+  for (const lm of extraLandmarks) {
+    pushBuilding({
+      id: lm.id,
+      rect: lm.rect,
+      height: lm.height,
+      roofHex: lm.roof,
+      facadeHex: lm.facade,
+      facadeSideHex: shadeHex(lm.facade, 0.8),
+      accentHex: lm.accent,
+      label: lm.label,
+      hasWindows: true,
+    });
+  }
+
+  return list;
+})();
+
+const SPATIAL_BUCKET = 900;
+
+function makePointGrid<T extends { x: number; y: number }>(items: T[]) {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const gx = Math.floor(item.x / SPATIAL_BUCKET);
+    const gy = Math.floor(item.y / SPATIAL_BUCKET);
+    const k = `${gx},${gy}`;
+    let arr = map.get(k);
+    if (!arr) {
+      arr = [];
+      map.set(k, arr);
+    }
+    arr.push(item);
+  }
+  return (x: number, y: number, radius: number): T[] => {
+    const minGx = Math.floor((x - radius) / SPATIAL_BUCKET);
+    const maxGx = Math.floor((x + radius) / SPATIAL_BUCKET);
+    const minGy = Math.floor((y - radius) / SPATIAL_BUCKET);
+    const maxGy = Math.floor((y + radius) / SPATIAL_BUCKET);
+    const out: T[] = [];
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      for (let gy = minGy; gy <= maxGy; gy++) {
+        const arr = map.get(`${gx},${gy}`);
+        if (arr) out.push(...arr);
+      }
+    }
+    return out;
+  };
+}
+
+function makeRectGrid<T extends { rect: Rect }>(items: T[]) {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const r = item.rect;
+    const minGx = Math.floor(r.x / SPATIAL_BUCKET);
+    const maxGx = Math.floor((r.x + r.w) / SPATIAL_BUCKET);
+    const minGy = Math.floor(r.y / SPATIAL_BUCKET);
+    const maxGy = Math.floor((r.y + r.h) / SPATIAL_BUCKET);
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      for (let gy = minGy; gy <= maxGy; gy++) {
+        const k = `${gx},${gy}`;
+        let arr = map.get(k);
+        if (!arr) {
+          arr = [];
+          map.set(k, arr);
+        }
+        arr.push(item);
+      }
+    }
+  }
+  return (x: number, y: number, radius: number): T[] => {
+    const minGx = Math.floor((x - radius) / SPATIAL_BUCKET);
+    const maxGx = Math.floor((x + radius) / SPATIAL_BUCKET);
+    const minGy = Math.floor((y - radius) / SPATIAL_BUCKET);
+    const maxGy = Math.floor((y + radius) / SPATIAL_BUCKET);
+    const seen = new Set<T>();
+    const out: T[] = [];
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      for (let gy = minGy; gy <= maxGy; gy++) {
+        const arr = map.get(`${gx},${gy}`);
+        if (!arr) continue;
+        for (const item of arr) {
+          if (!seen.has(item)) {
+            seen.add(item);
+            out.push(item);
+          }
+        }
+      }
+    }
+    return out;
+  };
+}
+
+const queryBuildings3D = makeRectGrid(COCKPIT_BUILDINGS_3D);
+const queryTrees3D = makePointGrid(TREES);
+const queryStreetlamps3D = makePointGrid(STREETLAMPS);
+const querySpeedSigns3D = makePointGrid(ROAD_SPEED_SIGNS);
+const querySpeedCameras3D = makePointGrid(WORLD_SPEED_CAMERAS);
+
+const NEAR_Z = 16;
+const MAX_VIEW_DIST = 1480;
+const EYE_HEIGHT = 18.5;
+
+function clipPolygonNearZ(pts: CamPt[], nearZ = NEAR_Z): CamPt[] {
+  if (pts.length === 0) return [];
+  const out: CamPt[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const aIn = a.fwd >= nearZ;
+    const bIn = b.fwd >= nearZ;
+    if (aIn && bIn) {
+      out.push(b);
+    } else if (aIn && !bIn) {
+      const t = (nearZ - a.fwd) / (b.fwd - a.fwd);
+      out.push({ lat: a.lat + (b.lat - a.lat) * t, fwd: nearZ });
+    } else if (!aIn && bIn) {
+      const t = (nearZ - a.fwd) / (b.fwd - a.fwd);
+      out.push({ lat: a.lat + (b.lat - a.lat) * t, fwd: nearZ });
+      out.push(b);
+    }
+  }
+  return out;
+}
+
+function clipSegmentNearZ(a: CamPt, b: CamPt, nearZ = NEAR_Z): [CamPt, CamPt] | null {
+  const aIn = a.fwd >= nearZ;
+  const bIn = b.fwd >= nearZ;
+  if (!aIn && !bIn) return null;
+  if (aIn && bIn) return [a, b];
+  const t = (nearZ - a.fwd) / (b.fwd - a.fwd);
+  const inter: CamPt = { lat: a.lat + (b.lat - a.lat) * t, fwd: nearZ };
+  return aIn ? [a, inter] : [inter, b];
+}
+
+export function renderLiveWorldCockpit3D(
+  args: RenderLiveWorldArgs,
+  camState: Cockpit3DCameraState
+): void {
+  const {
+    ctx,
+    cw,
+    chH,
+    dpr,
+    nowSec,
+    lighting,
+    weather,
+    parkedCars,
+    trafficCars,
+    policePatrol,
+    uber,
+    pedestrians = [],
+    cyclists = [],
+    cityBuses = [],
+    parkedBikes = [],
+    activeDriveWaypoints = [],
+    activeDestination,
+    liveTrains = [],
+  } = args;
+
+  const camX = camState.x;
+  const camY = camState.y;
+  const angle = camState.angle;
+  const fx = Math.cos(angle);
+  const fy = Math.sin(angle);
+  const rx = -fy;
+  const ry = fx;
+
+  const absSpeed = Math.abs(camState.speedKmh);
+  const speedNorm = Math.min(1, absSpeed / 160);
+  const focal = cw * (0.6 + speedNorm * 0.055);
+  const pitchShift =
+    (camState.braking ? 9 : camState.gasPressed ? -5 : 0) +
+    Math.sin(nowSec * (6 + speedNorm * 8)) * (absSpeed > 4 ? 0.65 * speedNorm : 0);
+  const horizonY = Math.max(72, chH * 0.295) + pitchShift;
+  const rollRad = -camState.steerInput * Math.min(1, absSpeed / 55) * 0.026;
+
+  const toCam = (wx: number, wy: number): CamPt => {
+    const dx = wx - camX;
+    const dy = wy - camY;
+    return {
+      lat: dx * rx + dy * ry,
+      fwd: dx * fx + dy * fy,
+    };
+  };
+
+  const proj = (lat: number, h: number, fwd: number): ScreenPt => ({
+    x: cw / 2 + (lat / fwd) * focal,
+    y: horizonY + ((EYE_HEIGHT - h) / fwd) * focal,
+  });
+
+  const drawGroundRect = (rect: Rect, fill: string, stroke?: string, lineWidth = 1) => {
+    const c0 = toCam(rect.x, rect.y);
+    const c1 = toCam(rect.x + rect.w, rect.y);
+    const c2 = toCam(rect.x + rect.w, rect.y + rect.h);
+    const c3 = toCam(rect.x, rect.y + rect.h);
+    if (c0.fwd < NEAR_Z && c1.fwd < NEAR_Z && c2.fwd < NEAR_Z && c3.fwd < NEAR_Z) return;
+    const clipped = clipPolygonNearZ([c0, c1, c2, c3]);
+    if (clipped.length < 3) return;
+    ctx.beginPath();
+    for (let i = 0; i < clipped.length; i++) {
+      const p = proj(clipped[i].lat, 0, clipped[i].fwd);
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+    }
+  };
+
+  const drawGroundLine = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    color: string,
+    widthPx: number
+  ) => {
+    const seg = clipSegmentNearZ(toCam(x1, y1), toCam(x2, y2));
+    if (!seg) return;
+    const p0 = proj(seg[0].lat, 0.15, seg[0].fwd);
+    const p1 = proj(seg[1].lat, 0.15, seg[1].fwd);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = widthPx;
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
+    ctx.stroke();
+  };
+
+  const seasonPalette = weather?.palette;
+  const isRainOrFog =
+    Boolean(weather) &&
+    ((weather?.rainIntensity ?? 0) > 0.15 ||
+      (weather?.fogDensity ?? 0) > 0.25 ||
+      (weather?.snowIntensity ?? 0) > 0.15);
+
+  const inTunnel =
+    camState.inTunnel ||
+    isPointInCityTunnel(camX, camY) ||
+    (camX >= MTN_TUNNEL_WEST_RECT.x &&
+      camX <= MTN_TUNNEL_WEST_RECT.x + MTN_TUNNEL_WEST_RECT.w &&
+      camY >= MTN_TUNNEL_WEST_RECT.y &&
+      camY <= MTN_TUNNEL_WEST_RECT.y + MTN_TUNNEL_WEST_RECT.h) ||
+    (camX >= MTN_TUNNEL_EAST_RECT.x &&
+      camX <= MTN_TUNNEL_EAST_RECT.x + MTN_TUNNEL_EAST_RECT.w &&
+      camY >= MTN_TUNNEL_EAST_RECT.y &&
+      camY <= MTN_TUNNEL_EAST_RECT.y + MTN_TUNNEL_EAST_RECT.h);
+
+  ctx.save();
+  ctx.scale(dpr, dpr);
+
+  // Subtle camera roll pivot around horizon center
+  ctx.save();
+  if (Math.abs(rollRad) > 0.0004) {
+    ctx.translate(cw / 2, horizonY);
+    ctx.rotate(rollRad);
+    ctx.translate(-cw / 2, -horizonY);
+  }
+
+  // 1. SKY DOME & HORIZON
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY + 18);
+  if (inTunnel) {
+    skyGrad.addColorStop(0, '#090d16');
+    skyGrad.addColorStop(1, '#1e293b');
+  } else if (lighting.phase === 'night') {
+    skyGrad.addColorStop(0, '#020617');
+    skyGrad.addColorStop(0.6, '#0b132b');
+    skyGrad.addColorStop(1, '#1e293b');
+  } else if (lighting.phase === 'dusk' || lighting.phase === 'dawn') {
+    skyGrad.addColorStop(0, '#1e1b4b');
+    skyGrad.addColorStop(0.55, '#7c2d12');
+    skyGrad.addColorStop(1, '#f97316');
+  } else if (isRainOrFog) {
+    skyGrad.addColorStop(0, '#334155');
+    skyGrad.addColorStop(0.7, '#64748b');
+    skyGrad.addColorStop(1, '#94a3b8');
+  } else {
+    skyGrad.addColorStop(0, '#1d4ed8');
+    skyGrad.addColorStop(0.6, '#60a5fa');
+    skyGrad.addColorStop(1, '#bae6fd');
+  }
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(-40, -40, cw + 80, horizonY + 60);
+
+  // Night stars & sun/moon orb
+  if (!inTunnel) {
+    if (lighting.phase === 'night') {
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+      for (let i = 0; i < 42; i++) {
+        const starAngle = (i * 0.41) % (Math.PI * 2);
+        const relA = Math.atan2(Math.sin(starAngle - angle), Math.cos(starAngle - angle));
+        if (Math.abs(relA) > 1.05) continue;
+        const sx = cw / 2 + Math.tan(relA) * focal;
+        const sy = ((i * 67) % Math.max(40, Math.round(horizonY * 0.78))) + 12;
+        ctx.fillRect(sx, sy, i % 3 === 0 ? 2 : 1.3, i % 3 === 0 ? 2 : 1.3);
+      }
+      // Moon
+      const moonRel = Math.atan2(Math.sin(-1.1 - angle), Math.cos(-1.1 - angle));
+      if (Math.abs(moonRel) < 0.9) {
+        const mx = cw / 2 + Math.tan(moonRel) * focal;
+        ctx.fillStyle = '#fef9c3';
+        ctx.beginPath();
+        ctx.arc(mx, horizonY * 0.28, 16, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (!isRainOrFog) {
+      const sunAngle = lighting.phase === 'dawn' ? -0.4 : lighting.phase === 'dusk' ? Math.PI + 0.35 : -0.9;
+      const sunRel = Math.atan2(Math.sin(sunAngle - angle), Math.cos(sunAngle - angle));
+      if (Math.abs(sunRel) < 1.05) {
+        const sx = cw / 2 + Math.tan(sunRel) * focal;
+        const sy = lighting.phase === 'day' ? horizonY * 0.24 : horizonY * 0.72;
+        const glow = ctx.createRadialGradient(sx, sy, 4, sx, sy, 68);
+        glow.addColorStop(0, 'rgba(254, 249, 195, 0.98)');
+        glow.addColorStop(0.3, 'rgba(253, 224, 71, 0.42)');
+        glow.addColorStop(1, 'rgba(253, 224, 71, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 68, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Distant horizon mountain ridge parallax (scales stronger when closer to northern massifs!)
+    const nearMassif = WORLD_MOUNTAIN_MASSIFS.some(
+      (m) => Math.hypot(m.rect.x + m.rect.w / 2 - camX, m.rect.y + m.rect.h / 2 - camY) < 7500
+    );
+    const mtnFactor = nearMassif || camY < 9000 ? 1.55 : 0.72;
+    ctx.fillStyle =
+      lighting.phase === 'night'
+        ? '#0f172a'
+        : isRainOrFog
+          ? '#475569'
+          : lighting.phase === 'dusk' || lighting.phase === 'dawn'
+            ? '#3b263c'
+            : '#3f5a6e';
+    ctx.beginPath();
+    ctx.moveTo(-40, horizonY + 4);
+    const stepPx = 28;
+    for (let sx = -40; sx <= cw + 60; sx += stepPx) {
+      const rayA = angle + Math.atan2(sx - cw / 2, focal);
+      const ridge =
+        (Math.sin(rayA * 5.0) * 14 +
+          Math.cos(rayA * 11.0 + 1.1) * 9 +
+          Math.sin(rayA * 23.0) * 4 +
+          22) *
+        mtnFactor;
+      ctx.lineTo(sx, horizonY - Math.max(4, ridge));
+    }
+    ctx.lineTo(cw + 60, horizonY + 4);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // 2. GROUND BASE PLANE
+  const groundTopHex =
+    inTunnel
+      ? '#1f2937'
+      : lighting.phase === 'night'
+        ? '#142617'
+        : seasonPalette?.countryGrassHex ?? '#3d6936';
+  const groundNearHex =
+    inTunnel
+      ? '#111827'
+      : lighting.phase === 'night'
+        ? '#0b160d'
+        : seasonPalette?.cityGrassHex ?? '#4a7a42';
+
+  const groundGrad = ctx.createLinearGradient(0, horizonY, 0, chH + 40);
+  groundGrad.addColorStop(0, groundTopHex);
+  groundGrad.addColorStop(1, groundNearHex);
+  ctx.fillStyle = groundGrad;
+  ctx.fillRect(-40, horizonY, cw + 80, chH - horizonY + 80);
+
+  // Baltic Sea & Beach on southern coast
+  if (camY > 36500) {
+    drawGroundRect(
+      { x: 0, y: SEA_BEACH_Y_TOP, w: 45000, h: SEA_WATER_Y_TOP - SEA_BEACH_Y_TOP },
+      lighting.phase === 'night' ? '#474337' : '#d6c192'
+    );
+    drawGroundRect(
+      { x: 0, y: SEA_WATER_Y_TOP, w: 45000, h: 4200 },
+      lighting.phase === 'night' ? '#082f49' : '#0284c7'
+    );
+  }
+
+  // Regional Rivers
+  for (const rv of WORLD_RIVERS) {
+    if (Math.abs(rv.rect.y + rv.rect.h / 2 - camY) > MAX_VIEW_DIST + rv.rect.h) continue;
+    drawGroundRect(rv.rect, lighting.phase === 'night' ? '#0c2a44' : '#0ea5e9');
+  }
+
+  // City parks green lawns
+  if (Math.hypot(camX - (CITY_PARK_RECT.x + 200), camY - (CITY_PARK_RECT.y + 130)) < MAX_VIEW_DIST + 300) {
+    drawGroundRect(CITY_PARK_RECT, '#2f6d34');
+  }
+  if (Math.hypot(camX - (EAST_CITY_PARK_RECT.x + 200), camY - (EAST_CITY_PARK_RECT.y + 130)) < MAX_VIEW_DIST + 300) {
+    drawGroundRect(EAST_CITY_PARK_RECT, '#2f6d34');
+  }
+
+  // 3. DIRT TRACKS & ASPHALT ROADS (Queried in O(1) via CITY_ROAD_GRID)
+  for (const dr of DIRT_TRACK_RECTS) {
+    const cx = dr.x + dr.w / 2;
+    const cy = dr.y + dr.h / 2;
+    if (Math.abs(cx - camX) > dr.w / 2 + MAX_VIEW_DIST) continue;
+    if (Math.abs(cy - camY) > dr.h / 2 + MAX_VIEW_DIST) continue;
+    drawGroundRect(dr, lighting.phase === 'night' ? '#3d3022' : '#856544');
+  }
+
+  const nearbyRoads = CITY_ROAD_GRID.query(camX, camY, MAX_VIEW_DIST);
+  const asphaltColor = lighting.phase === 'night' ? '#1c2330' : '#2f3745';
+  const sidewalkColor = lighting.phase === 'night' ? '#334155' : '#94a3b8';
+
+  // Sidewalks along main city avenues
+  if (camX >= MC_DX - 400 && camX <= MC_DX + 6400 && camY >= MC_DY - 400 && camY <= MC_DY + 2400) {
+    drawGroundRect({ x: MC_DX + 8, y: STREET_Y_TOP - 38, w: 6200, h: 38 }, sidewalkColor);
+    drawGroundRect({ x: MC_DX + 8, y: STREET_Y_BOTTOM, w: 6200, h: 38 }, sidewalkColor);
+    drawGroundRect({ x: MC_DX + 8, y: SOUTH_BLVD_Y_TOP - 32, w: 6200, h: 32 }, sidewalkColor);
+    drawGroundRect({ x: MC_DX + 8, y: SOUTH_BLVD_Y_BOTTOM, w: 6200, h: 32 }, sidewalkColor);
+    drawGroundRect({ x: MC_DX + 8, y: FAR_SOUTH_Y_TOP - 30, w: 6200, h: 30 }, sidewalkColor);
+    drawGroundRect({ x: MC_DX + 8, y: FAR_SOUTH_Y_BOTTOM, w: 6200, h: 30 }, sidewalkColor);
+  }
+
+  for (const rd of nearbyRoads) {
+    drawGroundRect(rd, asphaltColor, '#475569', 1.2);
+  }
+
+  for (const lb of WORLD_ROADSIDE_LAYBYS) {
+    if (Math.hypot(lb.x - camX, lb.y - camY) < MAX_VIEW_DIST + 200) {
+      drawGroundRect(lb, '#3b4454', '#94a3b8', 1);
+    }
+  }
+  for (const pb of WORLD_PARKING_BAYS) {
+    if (Math.hypot(pb.x - camX, pb.y - camY) < MAX_VIEW_DIST + 250) {
+      drawGroundRect(pb, '#333d4b', '#64748b', 1);
+    }
+  }
+  for (const br of WORLD_BRIDGES) {
+    if (Math.hypot(br.rect.x - camX, br.rect.y - camY) < MAX_VIEW_DIST + 300) {
+      drawGroundRect(br.rect, '#374151', '#cbd5e1', 2);
+    }
+  }
+
+  // Roundabouts
+  for (const rb of WORLD_ROUNDABOUTS) {
+    if (Math.hypot(rb.x - camX, rb.y - camY) > MAX_VIEW_DIST + rb.outerRadius) continue;
+    const segs = 20;
+    const outerPts: CamPt[] = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      outerPts.push(toCam(rb.x + Math.cos(a) * rb.outerRadius, rb.y + Math.sin(a) * rb.outerRadius));
+    }
+    const clippedOuter = clipPolygonNearZ(outerPts);
+    if (clippedOuter.length >= 3) {
+      ctx.beginPath();
+      clippedOuter.forEach((pt, idx) => {
+        const sp = proj(pt.lat, 0, pt.fwd);
+        if (idx === 0) ctx.moveTo(sp.x, sp.y);
+        else ctx.lineTo(sp.x, sp.y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = asphaltColor;
+      ctx.fill();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    const innerPts: CamPt[] = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      innerPts.push(toCam(rb.x + Math.cos(a) * rb.islandRadius, rb.y + Math.sin(a) * rb.islandRadius));
+    }
+    const clippedInner = clipPolygonNearZ(innerPts);
+    if (clippedInner.length >= 3) {
+      ctx.beginPath();
+      clippedInner.forEach((pt, idx) => {
+        const sp = proj(pt.lat, 0, pt.fwd);
+        if (idx === 0) ctx.moveTo(sp.x, sp.y);
+        else ctx.lineTo(sp.x, sp.y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = '#3b7a3c';
+      ctx.fill();
+    }
+  }
+
+  // Lane markings (dashed center lines & solid edge lines) for nearby roads
+  const lineCol = lighting.phase === 'night' ? 'rgba(241, 245, 249, 0.72)' : 'rgba(248, 250, 252, 0.85)';
+  for (const rd of nearbyRoads) {
+    const isEw = rd.w >= rd.h;
+    if (isEw) {
+      const midY = rd.y + rd.h / 2;
+      const startX = Math.max(rd.x, Math.floor((camX - MAX_VIEW_DIST) / 70) * 70);
+      const endX = Math.min(rd.x + rd.w, camX + MAX_VIEW_DIST);
+      for (let x = startX; x < endX; x += 70) {
+        drawGroundLine(x, midY, Math.min(x + 34, endX), midY, lineCol, 2.2);
+      }
+      drawGroundLine(startX, rd.y + 4, endX, rd.y + 4, 'rgba(226,232,240,0.45)', 1.4);
+      drawGroundLine(startX, rd.y + rd.h - 4, endX, rd.y + rd.h - 4, 'rgba(226,232,240,0.45)', 1.4);
+    } else {
+      const midX = rd.x + rd.w / 2;
+      const startY = Math.max(rd.y, Math.floor((camY - MAX_VIEW_DIST) / 70) * 70);
+      const endY = Math.min(rd.y + rd.h, camY + MAX_VIEW_DIST);
+      for (let y = startY; y < endY; y += 70) {
+        drawGroundLine(midX, y, midX, Math.min(y + 34, endY), lineCol, 2.2);
+      }
+      drawGroundLine(rd.x + 4, startY, rd.x + 4, endY, 'rgba(226,232,240,0.45)', 1.4);
+      drawGroundLine(rd.x + rd.w - 4, startY, rd.x + rd.w - 4, endY, 'rgba(226,232,240,0.45)', 1.4);
+    }
+  }
+
+  // City zebra crosswalks
+  if (Math.abs(camY - (MC_DY + 1000)) < 2200 && camX > MC_DX - 300 && camX < MC_DX + 6200) {
+    const aveBands: Array<[number, number]> = [
+      [STREET_Y_TOP + 12, STREET_Y_BOTTOM - 12],
+      [SOUTH_BLVD_Y_TOP + 10, SOUTH_BLVD_Y_BOTTOM - 10],
+      [FAR_SOUTH_Y_TOP + 10, FAR_SOUTH_Y_BOTTOM - 10],
+    ];
+    for (const cwx of CROSSWALK_XS) {
+      if (Math.abs(cwx - camX) > MAX_VIEW_DIST) continue;
+      for (const [y0, y1] of aveBands) {
+        if (Math.abs((y0 + y1) / 2 - camY) > MAX_VIEW_DIST) continue;
+        for (let zy = y0; zy < y1; zy += 26) {
+          drawGroundRect({ x: cwx - 14, y: zy, w: 28, h: 12 }, 'rgba(248, 250, 252, 0.85)');
+        }
+      }
+    }
+  }
+
+  // Active GPS Route projected onto the 3D road ahead
+  if (activeDriveWaypoints.length > 0) {
+    let prevX = camX;
+    let prevY = camY;
+    for (let i = 0; i < activeDriveWaypoints.length; i++) {
+      const wp = activeDriveWaypoints[i];
+      const seg = clipSegmentNearZ(toCam(prevX, prevY), toCam(wp.x, wp.y), 24);
+      if (seg) {
+        const p0 = proj(seg[0].lat, 1.5, seg[0].fwd);
+        const p1 = proj(seg[1].lat, 1.5, seg[1].fwd);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+        ctx.lineWidth = Math.max(3, Math.min(14, 180 / Math.max(25, seg[0].fwd)));
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+      }
+      prevX = wp.x;
+      prevY = wp.y;
+      if (Math.hypot(wp.x - camX, wp.y - camY) > MAX_VIEW_DIST) break;
+    }
+  }
+
+  // Headlight ground beams when lights are ON
+  if (camState.headlightsMode !== 'off') {
+    const beamStrength = lighting.isNight || inTunnel ? 0.28 : lighting.phase === 'day' ? 0.04 : 0.16;
+    const reach = camState.headlightsMode === 'low' ? 520 : 280;
+    const beamGrad = ctx.createLinearGradient(0, chH, 0, horizonY + 12);
+    beamGrad.addColorStop(
+      0,
+      camState.headlightsMode === 'low'
+        ? `rgba(224, 242, 254, ${beamStrength})`
+        : `rgba(254, 249, 195, ${beamStrength * 0.75})`
+    );
+    beamGrad.addColorStop(1, 'rgba(224, 242, 254, 0)');
+    const bPts = [
+      proj(-14, 1, 22),
+      proj(-68, 1, reach),
+      proj(68, 1, reach),
+      proj(14, 1, 22),
+    ];
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(bPts[0].x, bPts[0].y);
+    ctx.lineTo(bPts[1].x, bPts[1].y);
+    ctx.lineTo(bPts[2].x, bPts[2].y);
+    ctx.lineTo(bPts[3].x, bPts[3].y);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // 4. COLLECT ALL 3D OBJECTS & SORT BACK-TO-FRONT (PAINTER'S ALGORITHM)
+  interface Renderable3D {
+    depth: number;
+    draw: () => void;
+  }
+  const queue: Renderable3D[] = [];
+
+  const drawExtrudedRect3D = (
+    rect: Rect,
+    height: number,
+    roofHex: string,
+    facadeHex: string,
+    facadeSideHex: string,
+    accentHex: string,
+    label?: string,
+    hasWindows = true,
+    centerDist = 500
+  ) => {
+    const worldPts: [number, number][] = [
+      [rect.x, rect.y],
+      [rect.x + rect.w, rect.y],
+      [rect.x + rect.w, rect.y + rect.h],
+      [rect.x, rect.y + rect.h],
+    ];
+    const camCorners = worldPts.map(([wx, wy]) => toCam(wx, wy));
+    const darkFactor = lighting.phase === 'night' ? 0.44 : lighting.phase === 'dusk' || lighting.phase === 'dawn' ? 0.72 : 1;
+
+    // Draw visible vertical faces (where edge outward normal points toward camera)
+    const edges: Array<[number, number, boolean]> = [
+      [0, 1, true],
+      [1, 2, false],
+      [2, 3, true],
+      [3, 0, false],
+    ];
+    for (const [i0, i1, isHorizontalWall] of edges) {
+      const a = camCorners[i0];
+      const b = camCorners[i1];
+      // 2D cross product checks winding relative to origin (0, 0)
+      // Since corners are clockwise in world (+x right, +y down), front-facing edge satisfies:
+      // (b.lat - a.lat) * (-a.fwd) - (b.fwd - a.fwd) * (-a.lat) < 0
+      const cross = (b.lat - a.lat) * a.fwd - (b.fwd - a.fwd) * a.lat;
+      if (cross >= 0) continue;
+
+      const seg = clipSegmentNearZ(a, b, NEAR_Z);
+      if (!seg) continue;
+      const b0 = proj(seg[0].lat, 0, seg[0].fwd);
+      const b1 = proj(seg[1].lat, 0, seg[1].fwd);
+      const t1 = proj(seg[1].lat, height, seg[1].fwd);
+      const t0 = proj(seg[0].lat, height, seg[0].fwd);
+
+      ctx.beginPath();
+      ctx.moveTo(b0.x, b0.y);
+      ctx.lineTo(b1.x, b1.y);
+      ctx.lineTo(t1.x, t1.y);
+      ctx.lineTo(t0.x, t0.y);
+      ctx.closePath();
+      ctx.fillStyle = shadeHex(isHorizontalWall ? facadeHex : facadeSideHex, darkFactor);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Accent top trim / roof cornice
+      const trimH = Math.max(2, Math.min(7, height * 0.08));
+      const tr0 = proj(seg[0].lat, height - trimH, seg[0].fwd);
+      const tr1 = proj(seg[1].lat, height - trimH, seg[1].fwd);
+      ctx.beginPath();
+      ctx.moveTo(t0.x, t0.y);
+      ctx.lineTo(t1.x, t1.y);
+      ctx.lineTo(tr1.x, tr1.y);
+      ctx.lineTo(tr0.x, tr0.y);
+      ctx.closePath();
+      ctx.fillStyle = accentHex;
+      ctx.fill();
+
+      // Window rows on buildings when within reasonable distance
+      if (hasWindows && centerDist < 980) {
+        const floors = Math.max(1, Math.min(5, Math.floor(height / 32)));
+        const cols = 3;
+        for (let fl = 0; fl < floors; fl++) {
+          const wh0 = 10 + fl * ((height - 22) / floors);
+          const wh1 = wh0 + Math.min(12, (height - 24) / floors * 0.55);
+          for (let cl = 0; cl < cols; cl++) {
+            const u0 = (cl + 0.18) / cols;
+            const u1 = (cl + 0.82) / cols;
+            const wLat0 = seg[0].lat + (seg[1].lat - seg[0].lat) * u0;
+            const wFwd0 = seg[0].fwd + (seg[1].fwd - seg[0].fwd) * u0;
+            const wLat1 = seg[0].lat + (seg[1].lat - seg[0].lat) * u1;
+            const wFwd1 = seg[0].fwd + (seg[1].fwd - seg[0].fwd) * u1;
+            const wb0 = proj(wLat0, wh0, wFwd0);
+            const wb1 = proj(wLat1, wh0, wFwd1);
+            const wt1 = proj(wLat1, wh1, wFwd1);
+            const wt0 = proj(wLat0, wh1, wFwd0);
+            const lit = lighting.phase === 'night' && ((fl + cl + rect.x) % 3 !== 0);
+            ctx.beginPath();
+            ctx.moveTo(wb0.x, wb0.y);
+            ctx.lineTo(wb1.x, wb1.y);
+            ctx.lineTo(wt1.x, wt1.y);
+            ctx.lineTo(wt0.x, wt0.y);
+            ctx.closePath();
+            ctx.fillStyle = lit
+              ? 'rgba(253, 224, 71, 0.82)'
+              : lighting.phase === 'night'
+                ? 'rgba(15, 23, 42, 0.85)'
+                : 'rgba(148, 197, 240, 0.55)';
+            ctx.fill();
+          }
+        }
+      }
+    }
+
+    // Roof cap (visible if eye is above building height — usually buildings are taller than EYE_HEIGHT=18.5, so only low structures show roof)
+    if (height < EYE_HEIGHT) {
+      const clippedRoof = clipPolygonNearZ(camCorners, NEAR_Z);
+      if (clippedRoof.length >= 3) {
+        ctx.beginPath();
+        clippedRoof.forEach((pt, idx) => {
+          const sp = proj(pt.lat, height, pt.fwd);
+          if (idx === 0) ctx.moveTo(sp.x, sp.y);
+          else ctx.lineTo(sp.x, sp.y);
+        });
+        ctx.closePath();
+        ctx.fillStyle = shadeHex(roofHex, darkFactor);
+        ctx.fill();
+      }
+    }
+
+    // Floating crisp building name badge when close
+    if (label && centerDist < 720) {
+      const centerCam = toCam(rect.x + rect.w / 2, rect.y + rect.h / 2);
+      if (centerCam.fwd >= 40) {
+        const sp = proj(centerCam.lat, height + 10, centerCam.fwd);
+        if (sp.x > -40 && sp.x < cw + 40 && sp.y > 12 && sp.y < horizonY + 80) {
+          ctx.save();
+          ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
+          const tw = Math.min(150, ctx.measureText(label).width + 12);
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+          ctx.fillRect(sp.x - tw / 2, sp.y - 10, tw, 15);
+          ctx.strokeStyle = accentHex;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(sp.x - tw / 2, sp.y - 10, tw, 15);
+          ctx.fillStyle = '#f8fafc';
+          ctx.textAlign = 'center';
+          ctx.fillText(label.slice(0, 22), sp.x, sp.y + 1);
+          ctx.restore();
+        }
+      }
+    }
+  };
+
+  // Buildings within view frustum
+  const candBuildings = queryBuildings3D(camX, camY, MAX_VIEW_DIST + 260);
+  for (const b of candBuildings) {
+    const cx = b.rect.x + b.rect.w / 2;
+    const cy = b.rect.y + b.rect.h / 2;
+    const cCam = toCam(cx, cy);
+    const halfDiag = Math.hypot(b.rect.w, b.rect.h) * 0.5;
+    if (cCam.fwd + halfDiag < NEAR_Z || cCam.fwd - halfDiag > MAX_VIEW_DIST) continue;
+    if (Math.abs(cCam.lat) - halfDiag > (cCam.fwd + halfDiag) * 1.15) continue;
+    queue.push({
+      depth: cCam.fwd,
+      draw: () =>
+        drawExtrudedRect3D(
+          b.rect,
+          b.height,
+          b.roofHex,
+          b.facadeHex,
+          b.facadeSideHex,
+          b.accentHex,
+          b.label,
+          b.hasWindows,
+          cCam.fwd
+        ),
+    });
+  }
+
+  // Trees
+  const candTrees = queryTrees3D(camX, camY, MAX_VIEW_DIST);
+  const treeColors = seasonPalette?.treeBaseColors ?? ['#2f6830', '#275c28', '#357336'];
+  const treeHighlights = seasonPalette?.treeHighlightColors ?? ['#3f8440', '#4b944c'];
+  for (let i = 0; i < candTrees.length; i++) {
+    const tr = candTrees[i];
+    const c = toCam(tr.x, tr.y);
+    if (c.fwd < 22 || c.fwd > MAX_VIEW_DIST) continue;
+    if (Math.abs(c.lat) > c.fwd * 1.15) continue;
+    const baseHex = treeColors[Math.abs(Math.round(tr.x)) % treeColors.length];
+    const hiHex = treeHighlights[Math.abs(Math.round(tr.y)) % treeHighlights.length];
+    queue.push({
+      depth: c.fwd,
+      draw: () => {
+        const trunkW = Math.max(2, (5 / c.fwd) * focal);
+        const pBase = proj(c.lat, 0, c.fwd);
+        const pTopTrunk = proj(c.lat, tr.r * 1.15, c.fwd);
+        const pCrown = proj(c.lat, tr.r * 2.15, c.fwd);
+        const crownR = Math.max(4, ((tr.r * 1.05) / c.fwd) * focal);
+        // Trunk
+        ctx.fillStyle = lighting.phase === 'night' ? '#271a12' : '#5c3d28';
+        ctx.fillRect(pBase.x - trunkW / 2, pTopTrunk.y, trunkW, pBase.y - pTopTrunk.y);
+        // Canopy
+        ctx.fillStyle = lighting.phase === 'night' ? shadeHex(baseHex, 0.45) : baseHex;
+        ctx.beginPath();
+        ctx.arc(pCrown.x, pCrown.y, crownR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = lighting.phase === 'night' ? shadeHex(hiHex, 0.45) : hiHex;
+        ctx.beginPath();
+        ctx.arc(pCrown.x - crownR * 0.2, pCrown.y - crownR * 0.22, crownR * 0.62, 0, Math.PI * 2);
+        ctx.fill();
+      },
+    });
+  }
+
+  // Streetlamps
+  const candLamps = queryStreetlamps3D(camX, camY, MAX_VIEW_DIST);
+  for (const sl of candLamps) {
+    const c = toCam(sl.x, sl.y);
+    if (c.fwd < 22 || c.fwd > MAX_VIEW_DIST) continue;
+    if (Math.abs(c.lat) > c.fwd * 1.1) continue;
+    queue.push({
+      depth: c.fwd,
+      draw: () => {
+        const pBase = proj(c.lat, 0, c.fwd);
+        const pTop = proj(c.lat, 46, c.fwd);
+        const w = Math.max(1.2, (2.2 / c.fwd) * focal);
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.moveTo(pBase.x, pBase.y);
+        ctx.lineTo(pTop.x, pTop.y);
+        ctx.stroke();
+        if (lighting.lampIntensity > 0.1 || inTunnel) {
+          const glowR = Math.max(4, (14 / c.fwd) * focal);
+          const g = ctx.createRadialGradient(pTop.x, pTop.y, 1, pTop.x, pTop.y, glowR);
+          g.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
+          g.addColorStop(1, 'rgba(254, 240, 138, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(pTop.x, pTop.y, glowR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      },
+    });
+  }
+
+  // Speed Limit Signs
+  const candSigns = querySpeedSigns3D(camX, camY, MAX_VIEW_DIST);
+  for (const sg of candSigns) {
+    const c = toCam(sg.x, sg.y);
+    if (c.fwd < 20 || c.fwd > 1050) continue;
+    if (Math.abs(c.lat) > c.fwd * 1.1) continue;
+    queue.push({
+      depth: c.fwd,
+      draw: () => {
+        const pBase = proj(c.lat, 0, c.fwd);
+        const pSign = proj(c.lat, 25, c.fwd);
+        const rPx = Math.max(4, (7.5 / c.fwd) * focal);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = Math.max(1, rPx * 0.22);
+        ctx.beginPath();
+        ctx.moveTo(pBase.x, pBase.y);
+        ctx.lineTo(pSign.x, pSign.y);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = Math.max(1.5, rPx * 0.26);
+        ctx.beginPath();
+        ctx.arc(pSign.x, pSign.y, rPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (rPx >= 6.5) {
+          ctx.fillStyle = '#0f172a';
+          ctx.font = `900 ${Math.round(rPx * 0.95)}px monospace`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(sg.limitKmh), pSign.x, pSign.y + 0.5);
+        }
+      },
+    });
+  }
+
+  // Speed Cameras (Fotoradary)
+  const candCams = querySpeedCameras3D(camX, camY, MAX_VIEW_DIST);
+  for (const sc of candCams) {
+    const c = toCam(sc.x, sc.y);
+    if (c.fwd < 20 || c.fwd > 1100) continue;
+    if (Math.abs(c.lat) > c.fwd * 1.1) continue;
+    queue.push({
+      depth: c.fwd,
+      draw: () => {
+        const pBase = proj(c.lat, 0, c.fwd);
+        const pBox = proj(c.lat, 28, c.fwd);
+        const bw = Math.max(5, (10 / c.fwd) * focal);
+        const bh = Math.max(7, (14 / c.fwd) * focal);
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = Math.max(1.5, bw * 0.25);
+        ctx.beginPath();
+        ctx.moveTo(pBase.x, pBase.y);
+        ctx.lineTo(pBox.x, pBox.y);
+        ctx.stroke();
+        ctx.fillStyle = '#facc15';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1;
+        ctx.fillRect(pBox.x - bw / 2, pBox.y - bh / 2, bw, bh);
+        ctx.strokeRect(pBox.x - bw / 2, pBox.y - bh / 2, bw, bh);
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(pBox.x, pBox.y, Math.max(1.5, bw * 0.22), 0, Math.PI * 2);
+        ctx.fill();
+      },
+    });
+  }
+
+  // Highway Toll Booths (Bramki A1/A2)
+  for (const tb of WORLD_TOLL_BOOTHS) {
+    const cx = tb.rect.x + tb.rect.w / 2;
+    const cy = tb.rect.y + tb.rect.h / 2;
+    const c = toCam(cx, cy);
+    if (c.fwd < 25 || c.fwd > MAX_VIEW_DIST) continue;
+    if (Math.abs(c.lat) > c.fwd * 1.25) continue;
+    queue.push({
+      depth: c.fwd,
+      draw: () => {
+        drawExtrudedRect3D(
+          tb.rect,
+          44,
+          '#1e3a8a',
+          '#1e40af',
+          '#172554',
+          '#facc15',
+          `BRAMKA ${tb.highway} · ${tb.feePln} zł`,
+          false,
+          c.fwd
+        );
+      },
+    });
+  }
+
+  // Road Events (Roboty / Awaria)
+  for (const ev of WORLD_ROAD_EVENTS) {
+    const c = toCam(ev.x, ev.y);
+    if (c.fwd < 22 || c.fwd > 1050) continue;
+    if (Math.abs(c.lat) > c.fwd * 1.1) continue;
+    queue.push({
+      depth: c.fwd,
+      draw: () => {
+        const p = proj(c.lat, 5, c.fwd);
+        const s = Math.max(4, (11 / c.fwd) * focal);
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - s);
+        ctx.lineTo(p.x + s * 0.7, p.y + s * 0.5);
+        ctx.lineTo(p.x - s * 0.7, p.y + s * 0.5);
+        ctx.closePath();
+        ctx.fill();
+      },
+    });
+  }
+
+  // Helper to render any 3D vehicle oriented by its true world angle
+  const pushVehicle3D = (opts: {
+    x: number;
+    y: number;
+    vehAngle: number;
+    length: number;
+    width: number;
+    height: number;
+    paintHex: string;
+    braking?: boolean;
+    isPolice?: boolean;
+    isBus?: boolean;
+    busLine?: string;
+    isTruck?: boolean;
+  }) => {
+    const c = toCam(opts.x, opts.y);
+    if (c.fwd < 22 || c.fwd > MAX_VIEW_DIST) return;
+    if (Math.abs(c.lat) > c.fwd * 1.18 + opts.length) return;
+
+    queue.push({
+      depth: c.fwd,
+      draw: () => {
+        const cosV = Math.cos(opts.vehAngle);
+        const sinV = Math.sin(opts.vehAngle);
+        const hl = opts.length * 0.5;
+        const hw = opts.width * 0.5;
+
+        // 4 world base corners: front-right, front-left, rear-left, rear-right
+        const cornersWorld: [number, number][] = [
+          [opts.x + cosV * hl - sinV * hw, opts.y + sinV * hl + cosV * hw],
+          [opts.x + cosV * hl + sinV * hw, opts.y + sinV * hl - cosV * hw],
+          [opts.x - cosV * hl + sinV * hw, opts.y - sinV * hl - cosV * hw],
+          [opts.x - cosV * hl - sinV * hw, opts.y - sinV * hl + cosV * hw],
+        ];
+        const camC = cornersWorld.map(([wx, wy]) => toCam(wx, wy));
+        if (camC.some((pt) => pt.fwd < NEAR_Z)) return;
+
+        // Ground shadow
+        const shPts = camC.map((pt) => proj(pt.lat, 0.2, pt.fwd));
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+        ctx.beginPath();
+        ctx.moveTo(shPts[0].x, shPts[0].y);
+        ctx.lineTo(shPts[1].x, shPts[1].y);
+        ctx.lineTo(shPts[2].x, shPts[2].y);
+        ctx.lineTo(shPts[3].x, shPts[3].y);
+        ctx.closePath();
+        ctx.fill();
+
+        const bodyH = opts.isBus || opts.isTruck ? opts.height * 0.85 : opts.height * 0.56;
+        const darkF = lighting.phase === 'night' ? 0.58 : 1;
+        const bodyPaint = shadeHex(opts.paintHex, darkF);
+        const sidePaint = shadeHex(opts.paintHex, darkF * 0.78);
+
+        // Side faces (0-1 = front, 1-2 = left side, 2-3 = rear, 3-0 = right side)
+        const faces: Array<{ i0: number; i1: number; kind: 'front' | 'rear' | 'side' }> = [
+          { i0: 0, i1: 1, kind: 'front' },
+          { i0: 1, i1: 2, kind: 'side' },
+          { i0: 2, i1: 3, kind: 'rear' },
+          { i0: 3, i1: 0, kind: 'side' },
+        ];
+
+        for (const f of faces) {
+          const a = camC[f.i0];
+          const b = camC[f.i1];
+          const cross = (b.lat - a.lat) * a.fwd - (b.fwd - a.fwd) * a.lat;
+          // Note winding here: front-right -> front-left -> rear-left -> rear-right is CCW in screen coords;
+          // let's check both signs via vector from center to face midpoint!
+          const midLat = (a.lat + b.lat) * 0.5;
+          const midFwd = (a.fwd + b.fwd) * 0.5;
+          const edgeLat = b.lat - a.lat;
+          const edgeFwd = b.fwd - a.fwd;
+          // Check dot between outward normal and view vector (from cam to midpoint)
+          const toCenterLat = c.lat - midLat;
+          const toCenterFwd = c.fwd - midFwd;
+          // Normal is perpendicular to edge; pick normal pointing away from vehicle center
+          let nLat = -edgeFwd;
+          let nFwd = edgeLat;
+          if (nLat * toCenterLat + nFwd * toCenterFwd > 0) {
+            nLat = -nLat;
+            nFwd = -nFwd;
+          }
+          // Face is visible if normal points toward camera (0, 0)
+          if (nLat * -midLat + nFwd * -midFwd <= 0 || Math.abs(cross) < 0.01) continue;
+
+          const pB0 = proj(a.lat, 1.5, a.fwd);
+          const pB1 = proj(b.lat, 1.5, b.fwd);
+          const pT1 = proj(b.lat, bodyH, b.fwd);
+          const pT0 = proj(a.lat, bodyH, a.fwd);
+
+          ctx.beginPath();
+          ctx.moveTo(pB0.x, pB0.y);
+          ctx.lineTo(pB1.x, pB1.y);
+          ctx.lineTo(pT1.x, pT1.y);
+          ctx.lineTo(pT0.x, pT0.y);
+          ctx.closePath();
+          ctx.fillStyle = f.kind === 'side' ? sidePaint : bodyPaint;
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          // Upper cabin / glass for non-trucks
+          if (!opts.isBus && !opts.isTruck) {
+            const cT1 = proj(b.lat * 0.99 + c.lat * 0.01, opts.height, b.fwd * 0.99 + c.fwd * 0.01);
+            const cT0 = proj(a.lat * 0.99 + c.lat * 0.01, opts.height, a.fwd * 0.99 + c.fwd * 0.01);
+            ctx.beginPath();
+            ctx.moveTo(pT0.x, pT0.y);
+            ctx.lineTo(pT1.x, pT1.y);
+            ctx.lineTo(cT1.x, cT1.y);
+            ctx.lineTo(cT0.x, cT0.y);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.fill();
+          }
+
+          // Headlights on front, brake/tail lights on rear
+          if (f.kind === 'front') {
+            const hlL = proj(a.lat + (b.lat - a.lat) * 0.2, bodyH * 0.52, a.fwd + (b.fwd - a.fwd) * 0.2);
+            const hlR = proj(a.lat + (b.lat - a.lat) * 0.8, bodyH * 0.52, a.fwd + (b.fwd - a.fwd) * 0.8);
+            const lr = Math.max(1.8, (3.2 / c.fwd) * focal);
+            ctx.fillStyle = '#fef9c3';
+            ctx.beginPath();
+            ctx.arc(hlL.x, hlL.y, lr, 0, Math.PI * 2);
+            ctx.arc(hlR.x, hlR.y, lr, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (f.kind === 'rear') {
+            const tlL = proj(a.lat + (b.lat - a.lat) * 0.2, bodyH * 0.56, a.fwd + (b.fwd - a.fwd) * 0.2);
+            const tlR = proj(a.lat + (b.lat - a.lat) * 0.8, bodyH * 0.56, a.fwd + (b.fwd - a.fwd) * 0.8);
+            const lr = Math.max(1.8, (opts.braking ? 3.8 : 2.6) / c.fwd * focal);
+            ctx.fillStyle = opts.braking ? '#ff2d2d' : '#dc2626';
+            ctx.beginPath();
+            ctx.arc(tlL.x, tlL.y, lr, 0, Math.PI * 2);
+            ctx.arc(tlR.x, tlR.y, lr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Roof cap
+        const rPts = camC.map((pt) => proj(pt.lat, opts.isBus || opts.isTruck ? bodyH : opts.height, pt.fwd));
+        ctx.fillStyle = opts.isPolice ? '#f8fafc' : bodyPaint;
+        ctx.beginPath();
+        ctx.moveTo(rPts[0].x, rPts[0].y);
+        ctx.lineTo(rPts[1].x, rPts[1].y);
+        ctx.lineTo(rPts[2].x, rPts[2].y);
+        ctx.lineTo(rPts[3].x, rPts[3].y);
+        ctx.closePath();
+        ctx.fill();
+
+        // Police flashing roof lightbar
+        if (opts.isPolice) {
+          const pRoof = proj(c.lat, opts.height + 3, c.fwd);
+          const flash = Math.floor(nowSec * 9) % 2 === 0;
+          const barR = Math.max(2.5, (5 / c.fwd) * focal);
+          ctx.fillStyle = flash ? '#3b82f6' : '#ef4444';
+          ctx.beginPath();
+          ctx.arc(pRoof.x - barR * 0.6, pRoof.y, barR * 0.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = flash ? '#ef4444' : '#3b82f6';
+          ctx.beginPath();
+          ctx.arc(pRoof.x + barR * 0.6, pRoof.y, barR * 0.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Bus route badge
+        if (opts.isBus && opts.busLine && c.fwd < 620) {
+          const pTop = proj(c.lat, opts.height + 6, c.fwd);
+          ctx.font = '800 10px monospace';
+          ctx.fillStyle = '#facc15';
+          ctx.textAlign = 'center';
+          ctx.fillText(`BUS ${opts.busLine}`, pTop.x, pTop.y);
+        }
+      },
+    });
+  };
+
+  // Traffic cars
+  for (const tc of trafficCars) {
+    const tAngle =
+      typeof tc.customAngle === 'number'
+        ? tc.customAngle
+        : tc.axis === 'ns'
+          ? tc.lane === 0
+            ? -Math.PI / 2
+            : Math.PI / 2
+          : tc.lane === 0
+            ? Math.PI
+            : 0;
+    const isTruck =
+      Boolean(tc.trailerHex) ||
+      (tc.length || 0) >= 68 ||
+      tc.vehicleKind === 'bus' ||
+      tc.vehicleKind === 'van' ||
+      tc.vehicleKind === 'municipal';
+    pushVehicle3D({
+      x: tc.x,
+      y: tc.y,
+      vehAngle: tAngle,
+      length: tc.length || 52,
+      width: tc.width || 24,
+      height: isTruck ? 28 : 15.5,
+      paintHex: tc.paintHex || '#64748b',
+      braking: tc.braking,
+      isTruck,
+    });
+  }
+
+  // City buses
+  for (const bus of cityBuses) {
+    pushVehicle3D({
+      x: bus.x,
+      y: bus.y,
+      vehAngle: bus.angle,
+      length: 98,
+      width: 28,
+      height: 31,
+      paintHex: bus.paintHex || '#eab308',
+      braking: bus.doorsOpen,
+      isBus: true,
+      busLine: bus.lineNumber,
+    });
+  }
+
+  // Police patrol
+  if (policePatrol.active) {
+    const pAngle =
+      policePatrol.angle ??
+      (policePatrol.lane === 0 ? Math.PI : 0);
+    pushVehicle3D({
+      x: policePatrol.x,
+      y: policePatrol.y,
+      vehAngle: pAngle,
+      length: 54,
+      width: 24,
+      height: 16,
+      paintHex: '#1e3a8a',
+      isPolice: true,
+    });
+  }
+
+  // Stationary Police Radar Patrol Cars
+  for (const spot of WORLD_POLICE_RADAR_SPOTS) {
+    pushVehicle3D({
+      x: spot.carX,
+      y: spot.carY,
+      vehAngle: spot.carAngle,
+      length: 54,
+      width: 24,
+      height: 16,
+      paintHex: '#1e3a8a',
+      isPolice: true,
+    });
+  }
+
+  // Uber
+  if (uber.active) {
+    pushVehicle3D({
+      x: uber.x,
+      y: uber.y,
+      vehAngle: uber.angle,
+      length: 50,
+      width: 23,
+      height: 15.5,
+      paintHex: '#e2e8f0',
+    });
+  }
+
+  // Parked cars
+  for (const pc of parkedCars) {
+    pushVehicle3D({
+      x: pc.x,
+      y: pc.y,
+      vehAngle: pc.facingAngle,
+      length: Math.max(pc.w, pc.h),
+      width: Math.min(pc.w, pc.h),
+      height: 15,
+      paintHex: pc.paintHex || '#475569',
+    });
+  }
+
+  // PKP Trains
+  for (const tr of liveTrains) {
+    for (const car of tr.cars) {
+      pushVehicle3D({
+        x: car.x,
+        y: car.y,
+        vehAngle: car.angle,
+        length: car.length,
+        width: car.width,
+        height: 36,
+        paintHex: car.isLead ? '#1d4ed8' : '#e2e8f0',
+        isTruck: true,
+      });
+    }
+  }
+
+  // Pedestrians
+  for (const ped of pedestrians) {
+    const c = toCam(ped.x, ped.y);
+    if (c.fwd < 18 || c.fwd > 760) continue;
+    if (Math.abs(c.lat) > c.fwd * 1.1) continue;
+    queue.push({
+      depth: c.fwd,
+      draw: () => {
+        const pFoot = proj(c.lat, 0, c.fwd);
+        const pHead = proj(c.lat, 14, c.fwd);
+        const hPx = Math.max(4, pFoot.y - pHead.y);
+        const wPx = Math.max(2, hPx * 0.36);
+        // Body
+        ctx.fillStyle = ped.shirtHex || '#38bdf8';
+        ctx.fillRect(pHead.x - wPx / 2, pHead.y + hPx * 0.25, wPx, hPx * 0.45);
+        // Legs
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(pHead.x - wPx * 0.4, pHead.y + hPx * 0.7, wPx * 0.8, hPx * 0.3);
+        // Head
+        ctx.fillStyle = ped.headHex || '#f1c27d';
+        ctx.beginPath();
+        ctx.arc(pHead.x, pHead.y + hPx * 0.14, Math.max(1.5, wPx * 0.42), 0, Math.PI * 2);
+        ctx.fill();
+      },
+    });
+  }
+
+  // Cyclists & Parked Bikes
+  for (const cyc of cyclists) {
+    const c = toCam(cyc.x, cyc.y);
+    if (c.fwd < 18 || c.fwd > 820) continue;
+    if (Math.abs(c.lat) > c.fwd * 1.1) continue;
+    queue.push({
+      depth: c.fwd,
+      draw: () => {
+        const pFoot = proj(c.lat, 0, c.fwd);
+        const pTop = proj(c.lat, 14.5, c.fwd);
+        const hPx = Math.max(4, pFoot.y - pTop.y);
+        ctx.fillStyle = cyc.frameColor || '#10b981';
+        ctx.fillRect(pTop.x - hPx * 0.22, pTop.y + hPx * 0.45, hPx * 0.44, hPx * 0.45);
+        ctx.fillStyle = cyc.helmetHex || '#e2e8f0';
+        ctx.beginPath();
+        ctx.arc(pTop.x, pTop.y + hPx * 0.16, Math.max(1.8, hPx * 0.16), 0, Math.PI * 2);
+        ctx.fill();
+      },
+    });
+  }
+  for (const pb of parkedBikes) {
+    if (pb.stolen) continue;
+    const c = toCam(pb.x, pb.y);
+    if (c.fwd < 20 || c.fwd > 520) continue;
+    if (Math.abs(c.lat) > c.fwd * 1.1) continue;
+    queue.push({
+      depth: c.fwd,
+      draw: () => {
+        const pFoot = proj(c.lat, 0, c.fwd);
+        const pTop = proj(c.lat, 9, c.fwd);
+        const hPx = Math.max(3, pFoot.y - pTop.y);
+        ctx.strokeStyle = pb.frameColor || '#38bdf8';
+        ctx.lineWidth = Math.max(1.5, hPx * 0.18);
+        ctx.beginPath();
+        ctx.moveTo(pFoot.x - hPx * 0.3, pFoot.y);
+        ctx.lineTo(pFoot.x + hPx * 0.3, pTop.y);
+        ctx.stroke();
+      },
+    });
+  }
+
+  // Destination Beacon Pillar
+  if (activeDestination) {
+    const c = toCam(activeDestination.x, activeDestination.y);
+    if (c.fwd >= 24 && c.fwd <= MAX_VIEW_DIST + 200 && Math.abs(c.lat) < c.fwd * 1.2) {
+      queue.push({
+        depth: c.fwd,
+        draw: () => {
+          const pB = proj(c.lat, 0, c.fwd);
+          const pT = proj(c.lat, 180, c.fwd);
+          const grad = ctx.createLinearGradient(0, pB.y, 0, pT.y);
+          grad.addColorStop(0, 'rgba(16, 185, 129, 0.75)');
+          grad.addColorStop(1, 'rgba(16, 185, 129, 0)');
+          ctx.fillStyle = grad;
+          const bw = Math.max(4, (14 / c.fwd) * focal);
+          ctx.fillRect(pB.x - bw / 2, pT.y, bw, pB.y - pT.y);
+        },
+      });
+    }
+  }
+
+  // Sort back-to-front and draw all 3D entities
+  queue.sort((a, b) => b.depth - a.depth);
+  for (const item of queue) {
+    item.draw();
+  }
+
+  // 5. TUNNEL ARCH / CEILING WHEN DRIVING INSIDE TUNNELS
+  if (inTunnel) {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.fillRect(-40, -40, cw + 80, Math.max(60, horizonY - 24));
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
+    ctx.fillRect(-40, 0, Math.round(cw * 0.11), chH);
+    ctx.fillRect(cw - Math.round(cw * 0.11), 0, Math.round(cw * 0.11) + 40, chH);
+    // Warm sodium tunnel ceiling lights scrolling with speed
+    const scrollPhase = ((camX + camY) * 0.025) % 1;
+    for (let i = 0; i < 6; i++) {
+      const t = (i + (1 - scrollPhase)) / 6;
+      const ly = 16 + t * (horizonY - 38);
+      const lw = 38 * (1 - t * 0.72);
+      ctx.fillStyle = `rgba(251, 191, 36, ${0.85 * (1 - t * 0.55)})`;
+      ctx.fillRect(cw / 2 - lw / 2, ly, lw, Math.max(2, 6 * (1 - t * 0.65)));
+    }
+  }
+
+  // 6. HORIZON ATMOSPHERIC HAZE & WEATHER FOG
+  const fogDensity = weather?.fogDensity ?? 0;
+  const hazeAlpha = Math.min(0.88, 0.18 + fogDensity * 0.58 + (lighting.phase === 'night' ? 0.12 : 0));
+  const hazeColor =
+    inTunnel
+      ? `rgba(15, 23, 42, ${Math.min(0.6, hazeAlpha)})`
+      : lighting.phase === 'night'
+        ? `rgba(15, 23, 42, ${hazeAlpha})`
+        : isRainOrFog
+          ? `rgba(148, 163, 184, ${hazeAlpha})`
+          : `rgba(186, 230, 253, ${hazeAlpha * 0.55})`;
+  const hazeGrad = ctx.createLinearGradient(0, horizonY - 26, 0, horizonY + 52);
+  hazeGrad.addColorStop(0, 'rgba(0,0,0,0)');
+  hazeGrad.addColorStop(0.5, hazeColor);
+  hazeGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = hazeGrad;
+  ctx.fillRect(-40, horizonY - 28, cw + 80, 82);
+
+  ctx.restore(); // End roll transform
+
+  // 7. 3D PERSPECTIVE RAIN / SNOW PARTICLES IN FRONT OF WINDSHIELD
+  const rainInt = weather?.rainIntensity ?? 0;
+  const snowInt = weather?.snowIntensity ?? 0;
+  if (rainInt > 0.04 && !inTunnel) {
+    const count = Math.round(35 + rainInt * 85);
+    ctx.strokeStyle = `rgba(186, 230, 253, ${0.28 + rainInt * 0.25})`;
+    ctx.lineWidth = 1.1;
+    for (let i = 0; i < count; i++) {
+      const rxP = ((i * 197 + Math.floor(nowSec * (480 + absSpeed * 3))) % (cw + 120)) - 60;
+      const ryP = ((i * 313 + Math.floor(nowSec * (920 + absSpeed * 5))) % (chH + 80)) - 40;
+      const dxStreak = (rxP - cw / 2) * 0.05;
+      ctx.beginPath();
+      ctx.moveTo(rxP, ryP);
+      ctx.lineTo(rxP + dxStreak, ryP + 16 + rainInt * 14);
+      ctx.stroke();
+    }
+  }
+  if (snowInt > 0.04 && !inTunnel) {
+    const count = Math.round(30 + snowInt * 70);
+    ctx.fillStyle = `rgba(248, 250, 252, ${0.45 + snowInt * 0.4})`;
+    for (let i = 0; i < count; i++) {
+      const sxP = ((i * 223 + Math.sin(nowSec + i) * 35 + nowSec * 40) % cw + cw) % cw;
+      const syP = ((i * 149 + nowSec * (140 + absSpeed * 2.5)) % chH + chH) % chH;
+      const sr = 1.4 + (i % 3) * 0.8;
+      ctx.beginPath();
+      ctx.arc(sxP, syP, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // City tunnel indicator edge vignette when inside tunnel
+  if (inTunnel || CITY_TUNNEL_RECT.x < 0) {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+    ctx.fillRect(0, 0, cw, chH);
+  }
+
+  ctx.restore();
+}

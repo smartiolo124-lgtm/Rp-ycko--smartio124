@@ -205,14 +205,28 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Edukacja / Praca</p>
           <p className="mt-2 font-display text-lg font-semibold text-slate-900 dark:text-slate-100 truncate">
-            {save.inSchool ? `${eduOpt.shortLabel} (${save.schoolYear}. kl.)` : activeJob ? activeJob.title : `${eduOpt.shortLabel} · Bez pracy`}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            {activeJob
-              ? `${formatJobScheduleHours(activeJob)} (${activeJob.shiftHours}h · ${activeJob.workDaysLabel})`
+            {save.schoolEnrollmentPending
+              ? 'Po 8. klasie · wybierz szkołę'
               : save.inSchool
-                ? `Średnia ocen: ${save.grades.toFixed(2)} / 6.00`
-                : `Scoring BIK: ${save.creditScore} / 850 pkt`}
+                ? save.secondarySchoolProgramName
+                  ? `${save.secondarySchoolProgramName} (${save.schoolYear}/${save.secondarySchoolDurationYears ?? 4} kl.)`
+                  : `${eduOpt.shortLabel} (${save.schoolYear}. kl.)`
+                : activeJob
+                  ? activeJob.title
+                  : `${eduOpt.shortLabel} · Bez pracy`}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums truncate">
+            {save.schoolEnrollmentPending
+              ? 'Podejdź do Szkoły na mapie Na żywo'
+              : activeJob
+                ? `${formatJobScheduleHours(activeJob)} (${activeJob.shiftHours}h · ${activeJob.workDaysLabel})`
+                : save.inSchool
+                  ? `Średnia ocen: ${save.grades.toFixed(2)} / 6.00${
+                      save.parentCarPromise?.offered && save.parentCarPromise.status === 'active'
+                        ? ` · Cel na auto: ${save.parentCarPromise.requiredGrades.toFixed(2)}`
+                        : ''
+                    }`
+                  : `Scoring BIK: ${save.creditScore} / 850 pkt`}
           </p>
         </div>
       </div>

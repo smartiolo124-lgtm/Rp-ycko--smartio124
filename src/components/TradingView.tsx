@@ -8,6 +8,7 @@ import {
   sellMarketAsset,
 } from '../game/engine';
 import { MarketAsset, SaveGame } from '../game/types';
+import { FleetFuelAndOcStatusCard } from './FleetFuelAndOcStatusCard';
 
 interface TradingViewProps {
   save: SaveGame;
@@ -500,6 +501,20 @@ export const TradingView: React.FC<TradingViewProps> = ({ save, onUpdateSave, on
           </div>
         </div>
       </div>
+
+      {/* Fleet Fuel & OC Insurance Status Section */}
+      <FleetFuelAndOcStatusCard
+        save={save}
+        onUpdateSave={onUpdateSave}
+        title="Flota i aktywa transportowe — Stan paliwa i polisy OC"
+        description="Monitoruj zapasy paliwa oraz status ważności ubezpieczeń OC wszystkich posiadanych pojazdów powiązanych z Twoim majątkiem."
+        onSelectCar={(carId) => {
+          onUpdateSave({
+            ...save,
+            selectedCarId: carId,
+          });
+        }}
+      />
     </div>
   );
 };

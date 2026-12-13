@@ -12,6 +12,7 @@ import {
   CreditCard,
   Dices,
   Eye,
+  KeyRound,
   Landmark,
   Layers,
   Lock,
@@ -31,7 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import { getBrandAsset } from '../assets/cars/carAssetsRegistry';
-import { calculateMonthlyInstallment, formatPLN, getExactAge } from '../game/catalog';
+import { calculateMonthlyInstallment, formatPLN, formatShortDatePL, getExactAge } from '../game/catalog';
 import {
   BrandExtraOption,
   calculateModelConfiguration,
@@ -102,6 +103,8 @@ import {
   DrivingTripResult,
 } from './DrivingSceneAI';
 import { VehicleSpecsSummaryCard } from './VehicleSpecsSummaryCard';
+import { CarRentalHostModal } from './CarRentalHostModal';
+import { ensureP2PRentalState } from '../game/p2pCarRentalEngine';
 
 interface GarageShowroomViewProps {
   save: SaveGame;
@@ -259,7 +262,12 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
   const [impoundPayMethod, setImpoundPayMethod] = useState<'bank' | 'cash'>('bank');
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [perspectiveGalleryCar, setPerspectiveGalleryCar] = useState<OwnedCar | null>(null);
+  const [rentalHostModal, setRentalHostModal] = useState<{
+    carId?: string;
+    tab?: 'inquiries' | 'offers' | 'active' | 'history';
+  } | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const p2pState = useMemo(() => ensureP2PRentalState(save), [save]);
 
   useEffect(() => {
     if (inspectedOlxListing) {
@@ -856,6 +864,26 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
           >
             Salony i Konfigurator
           </button>
+          <button
+            type="button"
+            onClick={() =>
+              setRentalHostModal({
+                tab: p2pState.inquiries.length > 0 ? 'inquiries' : 'offers',
+                carId: activeOwnedCar?.id,
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span>Wynajmuj auta (AutoShare)</span>
+            {(p2pState.inquiries.length > 0 || p2pState.activeRentals.length > 0) && (
+              <span className="rounded-full bg-emerald-600 text-white px-1.5 py-0.2 font-mono text-[10px]">
+                {p2pState.inquiries.length > 0
+                  ? `${p2pState.inquiries.length} of.`
+                  : `${p2pState.activeRentals.length} w tr.`}
+              </span>
+            )}
+          </button>
           {liveOlxListing && (
             <button
               type="button"
@@ -1178,6 +1206,16 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                             ) : (c.isDeliveryVan || c.config.isDeliveryVan) && !(c.isPassengerVariant || c.config.isPassengerVariant) && (
                               <span className="rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 px-1.5 py-0.5 text-[9px] font-bold">
                                 Furgon {typeof (c.cargoVolumeM3 ?? c.config.cargoVolumeM3) === 'number' ? `${(c.cargoSpecsApproximate ?? c.config.cargoSpecsApproximate) ? 'ok. ' : ''}${(c.cargoVolumeM3 ?? c.config.cargoVolumeM3)!.toFixed(1).replace('.', ',')} m³` : ''}
+                              </span>
+                            )}
+                            {c.activeP2PRental?.status === 'active' && (
+                              <span className="rounded bg-sky-500/20 text-sky-700 dark:text-sky-300 px-1.5 py-0.5 text-[9px] font-bold">
+                                🔑 Wynajęte: {c.activeP2PRental.clientName}
+                              </span>
+                            )}
+                            {c.activeP2PRental?.status !== 'active' && p2pState.offers[c.id]?.isListed && (
+                              <span className="rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 text-[9px] font-bold">
+                                💰 Na wynajem: {p2pState.offers[c.id].dailyRatePln} zł/d
                               </span>
                             )}
                           </div>
@@ -1858,14 +1896,37 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                       </div>
                     </div>
 
+                    {activeOwnedCar.activeP2PRental?.status === 'active' && (
+                      <div className="rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 p-3 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
+                            <KeyRound className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                            Auto w trasie u klienta
+                          </span>
+                          <span className="font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                            +{formatPLN(activeOwnedCar.activeP2PRental.totalExpectedEarningsPln)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-sky-800 dark:text-sky-300">
+                          Najemca: <strong>{activeOwnedCar.activeP2PRental.clientName}</strong> · Zwrot:{' '}
+                          <strong className="font-mono">{formatShortDatePL(activeOwnedCar.activeP2PRental.endDate)}</strong>
+                        </p>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <button
                         type="button"
+                        disabled={activeOwnedCar.activeP2PRental?.status === 'active'}
                         onClick={() => setDestinationCar(activeOwnedCar)}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer whitespace-nowrap"
+                        className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2.5 text-xs font-semibold whitespace-nowrap ${
+                          activeOwnedCar.activeP2PRental?.status === 'active'
+                            ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                            : 'bg-emerald-700 text-white hover:bg-emerald-800 cursor-pointer'
+                        }`}
                       >
                         <Navigation className="w-3.5 h-3.5" />
-                        JAZDA
+                        {activeOwnedCar.activeP2PRental?.status === 'active' ? 'U klienta' : 'JAZDA'}
                       </button>
                       <button
                         type="button"
@@ -1876,6 +1937,29 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                         Menu / Sprzedaj
                       </button>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRentalHostModal({
+                          carId: activeOwnedCar.id,
+                          tab:
+                            activeOwnedCar.activeP2PRental?.status === 'active'
+                              ? 'active'
+                              : p2pState.inquiries.some((i) => i.carId === activeOwnedCar.id)
+                                ? 'inquiries'
+                                : 'offers',
+                        })
+                      }
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      {activeOwnedCar.activeP2PRental?.status === 'active'
+                        ? 'Zarządzaj aktywnym wynajmem (P2P)'
+                        : p2pState.offers[activeOwnedCar.id]?.isListed
+                          ? 'Zarządzaj ofertą wynajmu / Zapytania klientów'
+                          : 'Wynajmij ten samochód innym (AutoShare)'}
+                    </button>
                       </>
                     )}
                   </div>
@@ -3321,20 +3405,59 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
               <div className="space-y-2.5">
                 <button
                   type="button"
+                  disabled={actionMenuCar.activeP2PRental?.status === 'active'}
                   onClick={() => {
                     const target = actionMenuCar;
                     setActionMenuCar(null);
                     setDestinationCar(target);
                   }}
-                  className="w-full flex items-center justify-between rounded-xl bg-emerald-700 px-4 py-3.5 text-left text-white hover:bg-emerald-800 transition-colors cursor-pointer"
+                  className={`w-full flex items-center justify-between rounded-xl px-4 py-3.5 text-left transition-colors ${
+                    actionMenuCar.activeP2PRental?.status === 'active'
+                      ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 cursor-not-allowed'
+                      : 'bg-emerald-700 text-white hover:bg-emerald-800 cursor-pointer'
+                  }`}
                 >
                   <div>
-                    <p className="font-display text-sm font-semibold">JAZDA</p>
-                    <p className="text-xs text-emerald-100">
-                      Wybierz cel podróży i ruszaj na polskie drogi (Kamera 2D lub Kokpit POV)
+                    <p className="font-display text-sm font-semibold">
+                      {actionMenuCar.activeP2PRental?.status === 'active'
+                        ? `W TRASIE U KLIENTA (${actionMenuCar.activeP2PRental.clientName})`
+                        : 'JAZDA'}
+                    </p>
+                    <p className="text-xs opacity-90">
+                      {actionMenuCar.activeP2PRental?.status === 'active'
+                        ? `Samochód wróci do garażu ${formatShortDatePL(actionMenuCar.activeP2PRental.endDate)}`
+                        : 'Wybierz cel podróży i ruszaj na polskie drogi (Kamera 2D lub Kokpit POV)'}
                     </p>
                   </div>
                   <Navigation className="w-5 h-5 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = actionMenuCar;
+                    setActionMenuCar(null);
+                    setRentalHostModal({
+                      carId: target.id,
+                      tab:
+                        target.activeP2PRental?.status === 'active'
+                          ? 'active'
+                          : p2pState.inquiries.some((i) => i.carId === target.id)
+                            ? 'inquiries'
+                            : 'offers',
+                    });
+                  }}
+                  className="w-full flex items-center justify-between rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 px-4 py-3.5 text-left hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors cursor-pointer"
+                >
+                  <div>
+                    <p className="font-display text-sm font-semibold text-emerald-900 dark:text-emerald-200">
+                      Wynajmuj innym (AutoShare P2P)
+                    </p>
+                    <p className="text-xs text-emerald-700 dark:text-emerald-300">
+                      Złóż ofertę wynajmu tego auta lub przyjmij propozycję klienta
+                    </p>
+                  </div>
+                  <KeyRound className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 </button>
 
                 <button
@@ -3736,6 +3859,16 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
           onOpenImporter={() => {
             setImportModalOpen(true);
           }}
+        />
+      )}
+
+      {rentalHostModal && (
+        <CarRentalHostModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          initialCarId={rentalHostModal.carId}
+          initialTab={rentalHostModal.tab}
+          onClose={() => setRentalHostModal(null)}
         />
       )}
     </div>

@@ -1,11 +1,29 @@
-import { addDaysISO, formatDatePL, formatGameTime, formatPLN, getExactAge } from './catalog';
+import {
+  addDaysISO,
+  DRIVING_LICENSE_CATEGORIES,
+  DRIVING_LICENSE_CATEGORY_ORDER,
+  DrivingLicenseCategoryCode,
+  evaluateLicenseAgeEligibility,
+  formatDatePL,
+  formatExactAgePL,
+  formatGameTime,
+  formatLicenseCategoryCode,
+  formatPLN,
+} from './catalog';
 import { BankTransaction, SaveGame } from './types';
 
 // ============================================================================
 // MORD — WOJEWÓDZKI OŚRODEK RUCHU DROGOWEGO (NOWE MIASTO BURSZTYNOWE)
 // ============================================================================
 
-export type MordLicenseCategory = 'B' | 'C' | 'CE';
+export type MordLicenseCategory = DrivingLicenseCategoryCode;
+export {
+  DRIVING_LICENSE_CATEGORIES,
+  DRIVING_LICENSE_CATEGORY_ORDER,
+  evaluateLicenseAgeEligibility,
+  formatExactAgePL,
+  formatLicenseCategoryCode,
+};
 export type MordExamType = 'theory' | 'practical';
 export type MordBookingStatus =
   | 'scheduled'
@@ -62,7 +80,7 @@ export interface MordYardTaskDefinition {
 export const MORD_YARD_TASK_DEFINITIONS: Record<MordYardTaskId, MordYardTaskDefinition> = {
   luk_curve: {
     id: 'luk_curve',
-    category: ['B', 'C', 'CE'],
+    category: ['AM', 'A1', 'B', 'C', 'CE'],
     title: 'Jazda pasem ruchu do przodu i do tyłu (łuk WORD)',
     shortLabel: 'Jazda po łuku (przód i tył)',
     description:
@@ -108,8 +126,8 @@ export const MORD_YARD_TASK_DEFINITIONS: Record<MordYardTaskId, MordYardTaskDefi
 };
 
 export function drawMordYardTasksForCategory(category: MordLicenseCategory): MordYardTaskId[] {
-  if (category === 'B') {
-    // Kategoria B: wyłącznie jazda po łuku na placu manewrowym WORD
+  if (category === 'AM' || category === 'A1' || category === 'B') {
+    // Kategorie AM, A1 oraz B: wyłącznie jazda po łuku na placu manewrowym WORD
     return ['luk_curve'];
   }
   if (category === 'C') {
@@ -189,6 +207,7 @@ export interface MordState {
   history: MordExamHistoryRecord[];
   notifications: MordNotification[];
   documentB: MordDocumentRecord;
+  documents?: Partial<Record<MordLicenseCategory, MordDocumentRecord>>;
   /** Optional driving-school / road-safety prep flag (informational & C/C+E readiness) */
   drivingSchoolCompleted: boolean;
 }
@@ -1338,6 +1357,22 @@ export const MORD_THEORY_QUESTION_BANK: MordTheoryQuestion[] = [
 // STATE HELPERS & GAME-CLOCK UTILITIES
 // ============================================================================
 
+export function createEmptyMordDocument(
+  category: MordLicenseCategory
+): MordDocumentRecord {
+  return {
+    status: 'none',
+    category,
+    passedDate: null,
+    passedTimeMinutes: null,
+    examinerName: null,
+    startedTotalMinutes: null,
+    readyTotalMinutes: null,
+    issuedDate: null,
+    pickedUpInOffice: false,
+  };
+}
+
 export function createInitialMordState(): MordState {
   return {
     activeBookings: [],
@@ -1346,19 +1381,51 @@ export function createInitialMordState(): MordState {
     earnedCategories: [],
     history: [],
     notifications: [],
-    documentB: {
-      status: 'none',
-      category: 'B',
-      passedDate: null,
-      passedTimeMinutes: null,
-      examinerName: null,
-      startedTotalMinutes: null,
-      readyTotalMinutes: null,
-      issuedDate: null,
-      pickedUpInOffice: false,
-    },
+    documentB: createEmptyMordDocument('B'),
+    documents: {},
     drivingSchoolCompleted: false,
   };
+}
+
+function resolveSyncedSummaryDocument(
+  documents: Partial<Record<MordLicenseCategory, MordDocumentRecord>>,
+  fallbackDocB: MordDocumentRecord
+): MordDocumentRecord {
+  const orderedDocs = DRIVING_LICENSE_CATEGORY_ORDER.map((c) => documents[c]).filter(
+    (d): d is MordDocumentRecord => Boolean(d)
+  );
+  const processingDoc = orderedDocs.find((d) => d.status === 'processing');
+  if (processingDoc) return processingDoc;
+  const readyDoc = orderedDocs.find((d) => d.status === 'ready_for_pickup');
+  if (readyDoc) return readyDoc;
+  if (documents.B && documents.B.status !== 'none') return documents.B;
+  const issuedDoc = orderedDocs.find((d) => d.status === 'issued');
+  if (issuedDoc) return issuedDoc;
+  return fallbackDocB;
+}
+
+export function getMordDocumentForCategory(
+  mord: MordState,
+  category: MordLicenseCategory
+): MordDocumentRecord {
+  if (mord.documents?.[category]) {
+    return mord.documents[category]!;
+  }
+  if (mord.documentB && mord.documentB.category === category && mord.documentB.status !== 'none') {
+    return mord.documentB;
+  }
+  if (mord.earnedCategories.includes(category)) {
+    return {
+      ...createEmptyMordDocument(category),
+      status: 'issued',
+      issuedDate: mord.documentB?.issuedDate || null,
+    };
+  }
+  return createEmptyMordDocument(category);
+}
+
+export function getAllMordDocuments(mord: MordState): MordDocumentRecord[] {
+  return DRIVING_LICENSE_CATEGORY_ORDER.map((cat) => getMordDocumentForCategory(mord, cat));
 }
 
 export function getMordState(save: SaveGame): MordState {
@@ -1373,17 +1440,22 @@ export function getMordState(save: SaveGame): MordState {
     if (truckingCreds?.hasCatCE) initialEarned.push('CE');
 
     if (initialEarned.length > 0) {
+      const docs: Partial<Record<MordLicenseCategory, MordDocumentRecord>> = {};
+      initialEarned.forEach((cat) => {
+        docs[cat] = {
+          ...createEmptyMordDocument(cat),
+          status: 'issued',
+          issuedDate: save.drivingLicenseDate || save.currentDate,
+          pickedUpInOffice: cat === 'B' ? Boolean(save.hasDrivingLicense) : true,
+        };
+      });
       return {
         ...base,
         theoryPassedCategories: [...initialEarned],
         practicalPassedCategories: [...initialEarned],
         earnedCategories: [...initialEarned],
-        documentB: {
-          ...base.documentB,
-          status: save.hasDrivingLicense ? 'issued' : 'none',
-          issuedDate: save.drivingLicenseDate || save.currentDate,
-          pickedUpInOffice: Boolean(save.hasDrivingLicense),
-        },
+        documentB: docs.B || createEmptyMordDocument('B'),
+        documents: docs,
       };
     }
     return base;
@@ -1404,6 +1476,43 @@ export function getMordState(save: SaveGame): MordState {
     ? raw.activeBookings.filter((b) => b.examType === 'practical')
     : [];
 
+  const normalizedDocs: Partial<Record<MordLicenseCategory, MordDocumentRecord>> = {};
+  for (const cat of DRIVING_LICENSE_CATEGORY_ORDER) {
+    const fromMap = raw.documents?.[cat];
+    if (fromMap) {
+      normalizedDocs[cat] = {
+        ...createEmptyMordDocument(cat),
+        ...fromMap,
+        category: cat,
+      };
+    }
+  }
+  if (raw.documentB && raw.documentB.status !== 'none') {
+    const docBCat = raw.documentB.category || 'B';
+    if (!normalizedDocs[docBCat] || normalizedDocs[docBCat]!.status === 'none') {
+      normalizedDocs[docBCat] = {
+        ...createEmptyMordDocument(docBCat),
+        ...raw.documentB,
+        category: docBCat,
+      };
+    }
+  }
+  for (const cat of earned) {
+    if (!normalizedDocs[cat] || normalizedDocs[cat]!.status === 'none') {
+      normalizedDocs[cat] = {
+        ...createEmptyMordDocument(cat),
+        status: 'issued',
+        issuedDate: save.drivingLicenseDate || save.currentDate,
+        pickedUpInOffice: true,
+      };
+    }
+  }
+
+  const fallbackDocB: MordDocumentRecord = {
+    ...base.documentB,
+    ...(raw.documentB || {}),
+  };
+
   return {
     ...base,
     ...raw,
@@ -1413,10 +1522,8 @@ export function getMordState(save: SaveGame): MordState {
     earnedCategories: earned,
     history: Array.isArray(raw.history) ? raw.history : [],
     notifications: Array.isArray(raw.notifications) ? raw.notifications : [],
-    documentB: {
-      ...base.documentB,
-      ...(raw.documentB || {}),
-    },
+    documents: normalizedDocs,
+    documentB: resolveSyncedSummaryDocument(normalizedDocs, fallbackDocB),
   };
 }
 
@@ -1537,25 +1644,39 @@ export function checkMordBookingEligibility(
   examType: MordExamType,
   category: MordLicenseCategory = 'B'
 ): { ok: boolean; reason?: string } {
-  const age = getExactAge(save.birthDate, save.currentDate).years;
   const mord = getMordState(save);
+  const spec = DRIVING_LICENSE_CATEGORIES[category];
+  const ageCheck = evaluateLicenseAgeEligibility(
+    save.birthDate,
+    save.currentDate,
+    spec.minAgeYears,
+    spec.earlyExamMonths
+  );
+  const catDisplay = formatLicenseCategoryCode(category);
 
-  if (category === 'B' && age < 18) {
+  if (!ageCheck.canEnrollAndTakeExam) {
     return {
       ok: false,
-      reason: `Wymagane ukończone 18 lat (masz obecnie ${age} lat).`,
+      reason: `Kategoria ${catDisplay} wymaga ukończenia ${spec.minAgeYears} lat do odbioru dokumentu — zapis na kurs i egzamin jest możliwy na 3 miesiące wcześniej (od ${ageCheck.enrollMinAgeLabel}, tj. od ${formatDatePL(ageCheck.enrollEligibleDate)}). Obecny wiek: ${ageCheck.currentAgeLabel} (pozostało ${ageCheck.daysUntilEnroll} dni).`,
     };
   }
-  if (category === 'C' && (age < 21 || (!mord.earnedCategories.includes('B') && !save.hasDrivingLicense))) {
+
+  const hasCatB = mord.earnedCategories.includes('B') || Boolean(save.hasDrivingLicense);
+  const hasCatC =
+    mord.earnedCategories.includes('C') || Boolean(save.trucking?.credentials?.hasCatC);
+
+  if (category === 'C' && !hasCatB) {
     return {
       ok: false,
-      reason: 'Kategoria C wymaga ukończonych 21 lat oraz posiadania prawa jazdy kat. B.',
+      reason:
+        'Kategoria C wymaga wcześniejszego uzyskania i odbioru dokumentu prawa jazdy kat. B.',
     };
   }
-  if (category === 'CE' && (!mord.earnedCategories.includes('C') || age < 21)) {
+  if (category === 'CE' && !hasCatC) {
     return {
       ok: false,
-      reason: 'Kategoria C+E wymaga posiadania uprawnień kategorii C oraz ukończonych 21 lat.',
+      reason:
+        'Kategoria C+E wymaga wcześniejszego uzyskania i odbioru dokumentu prawa jazdy kat. C.',
     };
   }
 
@@ -1590,7 +1711,7 @@ export function checkMordBookingEligibility(
   if (mord.earnedCategories.includes(category)) {
     return {
       ok: false,
-      reason: `Posiadasz już ważne uprawnienia kategorii ${category}.`,
+      reason: `Posiadasz już ważne uprawnienia kategorii ${catDisplay}.`,
     };
   }
 
@@ -1604,7 +1725,7 @@ export function checkMordBookingEligibility(
   if (hasDuplicate) {
     return {
       ok: false,
-      reason: `Masz już aktywną rezerwację na egzamin ${examType === 'theory' ? 'teoretyczny' : 'praktyczny'} kat. ${category}.`,
+      reason: `Masz już aktywną rezerwację na egzamin ${examType === 'theory' ? 'teoretyczny' : 'praktyczny'} kat. ${catDisplay}.`,
     };
   }
 
@@ -1616,9 +1737,22 @@ export function checkMordBookingEligibility(
   }
 
   if (mord.practicalPassedCategories.includes(category)) {
+    const doc = getMordDocumentForCategory(mord, category);
+    if (!ageCheck.canPickupDocument) {
+      return {
+        ok: false,
+        reason: `Masz już zdany egzamin praktyczny kat. ${catDisplay}! Odbiór gotowego dokumentu w Biurze MORD odblokuje się po ukończeniu ${spec.minAgeYears} lat (od ${formatDatePL(ageCheck.fullMinAgeDate)}, pozostało ${ageCheck.daysUntilFullAge} dni).`,
+      };
+    }
+    if (doc.status === 'processing') {
+      return {
+        ok: false,
+        reason: `Masz już zdany egzamin kat. ${catDisplay} — trwa drukowanie dokumentu.`,
+      };
+    }
     return {
       ok: false,
-      reason: `Masz już pozytywnie zdany egzamin praktyczny na placu manewrowym kat. ${category}.`,
+      reason: `Masz już pozytywnie zdany egzamin praktyczny na placu manewrowym kat. ${catDisplay} — odbierz dokument w Biurze MORD lub mObywatelu.`,
     };
   }
   const bankBal = save.bankBalance ?? save.balance ?? 0;
@@ -1951,6 +2085,14 @@ export function finalizeMordPracticalExam(
   const mord = getMordState(save);
   const booking = mord.activeBookings.find((b) => b.id === params.bookingId);
   const category: MordLicenseCategory = booking?.category ?? 'B';
+  const spec = DRIVING_LICENSE_CATEGORIES[category];
+  const catLabel = formatLicenseCategoryCode(category);
+  const ageCheck = evaluateLicenseAgeEligibility(
+    save.birthDate,
+    save.currentDate,
+    spec.minAgeYears,
+    spec.earlyExamMonths
+  );
 
   const historyEntry: MordExamHistoryRecord = {
     id: `mord-hist-pr-${Date.now()}`,
@@ -1971,70 +2113,56 @@ export function finalizeMordPracticalExam(
       ? [...mord.practicalPassedCategories, category]
       : mord.practicalPassedCategories;
 
-  const nextEarnedCategories =
-    params.passed && category !== 'B' && !mord.earnedCategories.includes(category)
-      ? [...mord.earnedCategories, category]
-      : mord.earnedCategories;
+  const newDocRecord: MordDocumentRecord | null = params.passed
+    ? {
+        status: 'processing',
+        category,
+        passedDate: save.currentDate,
+        passedTimeMinutes: save.currentTimeMinutes,
+        examinerName: params.examinerName,
+        startedTotalMinutes: nowTotalMinutes,
+        readyTotalMinutes,
+        issuedDate: null,
+        pickedUpInOffice: false,
+      }
+    : null;
 
-  const nextDocumentB: MordDocumentRecord =
-    params.passed
-      ? {
-          status: 'processing',
-          category,
-          passedDate: save.currentDate,
-          passedTimeMinutes: save.currentTimeMinutes,
-          examinerName: params.examinerName,
-          startedTotalMinutes: nowTotalMinutes,
-          readyTotalMinutes,
-          issuedDate: null,
-          pickedUpInOffice: false,
-        }
-      : mord.documentB;
+  const nextDocuments: Partial<Record<MordLicenseCategory, MordDocumentRecord>> = {
+    ...(mord.documents || {}),
+    ...(newDocRecord ? { [category]: newDocRecord } : {}),
+  };
+
+  const nextDocumentB: MordDocumentRecord = newDocRecord
+    ? newDocRecord
+    : mord.documentB;
+
+  const pickupAgeNote = ageCheck.canPickupDocument
+    ? `Uruchomiono procedurę wydania prawa jazdy kat. ${catLabel} — dokument będzie gotowy za 30 minut czasu w grze.`
+    : `Blankiet kat. ${catLabel} zostanie wydrukowany za 30 minut czasu w grze, jednak zgodnie z przepisami jego odbiór i aktywacja uprawnień będą możliwe dopiero po ukończeniu ${spec.minAgeYears} lat (od ${formatDatePL(ageCheck.fullMinAgeDate)}).`;
 
   const notif: MordNotification = {
     id: `mord-notif-pr-${Date.now()}`,
     date: save.currentDate,
     timeMinutes: save.currentTimeMinutes,
     title: params.passed
-      ? `GRATULACJE! EGZAMIN PAŃSTWOWY KAT. ${category} ZDANY POZYTYWNIE`
-      : `Egzamin praktyczny kat. ${category}: NIEZDANY`,
+      ? `GRATULACJE! EGZAMIN PAŃSTWOWY KAT. ${catLabel} ZDANY POZYTYWNIE`
+      : `Egzamin praktyczny kat. ${catLabel}: NIEZDANY`,
     body: params.passed
-      ? `Egzaminator: ${params.examinerName}. Uruchomiono procedurę wydania prawa jazdy kat. ${category} — dokument będzie gotowy za 30 minut czasu w grze.`
+      ? `Egzaminator: ${params.examinerName}. ${pickupAgeNote}`
       : `Egzaminator: ${params.examinerName}. ${params.reasonNote} Możesz zapisać się ponownie w aplikacji MORD.`,
     read: false,
     kind: 'exam',
   };
 
-  const nextTrucking =
-    params.passed && save.trucking && (category === 'C' || category === 'CE')
-      ? {
-          ...save.trucking,
-          credentials: {
-            ...save.trucking.credentials,
-            hasCatC: category === 'C' || category === 'CE' ? true : save.trucking.credentials.hasCatC,
-            catCIssuedDate:
-              category === 'C'
-                ? save.currentDate
-                : save.trucking.credentials.catCIssuedDate,
-            hasCatCE: category === 'CE' ? true : save.trucking.credentials.hasCatCE,
-            catCEIssuedDate:
-              category === 'CE'
-                ? save.currentDate
-                : save.trucking.credentials.catCEIssuedDate,
-          },
-        }
-      : save.trucking;
-
   const nextState: SaveGame = {
     ...save,
-    trucking: nextTrucking,
     mord: {
       ...mord,
       activeBookings: mord.activeBookings.filter((b) => b.id !== params.bookingId),
       practicalPassedCategories: nextPracticalPassed,
-      earnedCategories: nextEarnedCategories,
       history: [historyEntry, ...mord.history].slice(0, 50),
       notifications: [notif, ...mord.notifications].slice(0, 40),
+      documents: nextDocuments,
       documentB: nextDocumentB,
     },
   };
@@ -2042,107 +2170,271 @@ export function finalizeMordPracticalExam(
   return {
     nextState,
     message: params.passed
-      ? `GRATULACJE! EGZAMIN PAŃSTWOWY KAT. ${category} ZDANY POZYTYWNIE. Dokument prawa jazdy kat. ${category} zostanie wygenerowany za 30 minut czasu w grze.`
-      : `Egzamin praktyczny kat. ${category} zakończony wynikiem negatywnym (${params.reasonNote}).`,
+      ? `GRATULACJE! EGZAMIN PAŃSTWOWY KAT. ${catLabel} ZDANY POZYTYWNIE. ${pickupAgeNote}`
+      : `Egzamin praktyczny kat. ${catLabel} zakończony wynikiem negatywnym (${params.reasonNote}).`,
   };
 }
 
 /**
  * Checks if the 30-minute in-game document issuance timer has elapsed.
- * Automatically transitions status to 'ready_for_pickup', adds earned categories to the
- * player's digital license wallet (mObywatel + police/vehicles integration),
- * and pushes a phone notification.
+ * - Transitions status to 'ready_for_pickup' once 30 minutes have passed.
+ * - Enforces full minimum age before activating earned license categories or allowing pickup!
  */
 export function syncMordDocumentIssuanceTimer(save: SaveGame): {
   changed: boolean;
   nextState: SaveGame;
   justBecameReady: boolean;
+  readyCategory?: MordLicenseCategory;
+  readyBlockedByAge?: boolean;
 } {
   const mord = getMordState(save);
-  const doc = mord.documentB;
-  if (doc.status !== 'processing' || doc.readyTotalMinutes === null) {
-    return { changed: false, nextState: save, justBecameReady: false };
-  }
-
   const nowTotal = getSaveTotalMinutes(save.currentDate, save.currentTimeMinutes);
-  if (nowTotal < doc.readyTotalMinutes) {
-    return { changed: false, nextState: save, justBecameReady: false };
-  }
-
-  const docCat = doc.category || 'B';
-  const nextEarned = mord.earnedCategories.includes(docCat)
-    ? mord.earnedCategories
-    : [...mord.earnedCategories, docCat];
-
-  const notif: MordNotification = {
-    id: `mord-notif-doc-${Date.now()}`,
-    date: save.currentDate,
-    timeMinutes: save.currentTimeMinutes,
-    title: `DOKUMENT GOTOWY DO ODBIORU — Prawo Jazdy kat. ${docCat}`,
-    body: `Minęło 30 minut od zdania egzaminu. Twoje prawo jazdy kat. ${docCat} zostało wygenerowane w portfelu dokumentów (mObywatel) i czeka również do odbioru w Biurze MORD.`,
-    read: false,
-    kind: 'document',
+  const docsMap: Partial<Record<MordLicenseCategory, MordDocumentRecord>> = {
+    ...(mord.documents || {}),
   };
 
-  const nextState: SaveGame = {
-    ...save,
-    hasDrivingLicense: docCat === 'B' ? true : save.hasDrivingLicense,
-    drivingLicenseDate: docCat === 'B' ? save.currentDate : save.drivingLicenseDate,
-    mord: {
-      ...mord,
-      earnedCategories: nextEarned,
-      documentB: {
+  let changed = false;
+  let justBecameReady = false;
+  let readyCategory: MordLicenseCategory | undefined;
+  let readyBlockedByAge = false;
+  let nextEarned = [...mord.earnedCategories];
+  let nextHasDrivingLicense = Boolean(save.hasDrivingLicense);
+  let nextDrivingLicenseDate = save.drivingLicenseDate;
+  let nextTrucking = save.trucking;
+  const newNotifs: MordNotification[] = [];
+
+  for (const cat of DRIVING_LICENSE_CATEGORY_ORDER) {
+    const doc = docsMap[cat];
+    if (!doc || doc.status !== 'processing' || doc.readyTotalMinutes === null) {
+      continue;
+    }
+    if (nowTotal < doc.readyTotalMinutes) {
+      continue;
+    }
+
+    const spec = DRIVING_LICENSE_CATEGORIES[cat];
+    const catLabel = formatLicenseCategoryCode(cat);
+    const ageCheck = evaluateLicenseAgeEligibility(
+      save.birthDate,
+      save.currentDate,
+      spec.minAgeYears,
+      spec.earlyExamMonths
+    );
+
+    changed = true;
+    justBecameReady = true;
+    readyCategory = cat;
+
+    if (ageCheck.canPickupDocument) {
+      docsMap[cat] = {
         ...doc,
         status: 'ready_for_pickup',
         issuedDate: save.currentDate,
-      },
-      notifications: [notif, ...mord.notifications].slice(0, 40),
-    },
-  };
+      };
+      if (!nextEarned.includes(cat)) {
+        nextEarned = [...nextEarned, cat];
+      }
+      if (cat === 'B') {
+        nextHasDrivingLicense = true;
+        nextDrivingLicenseDate = nextDrivingLicenseDate || save.currentDate;
+      }
+      if (nextTrucking && (cat === 'C' || cat === 'CE')) {
+        nextTrucking = {
+          ...nextTrucking,
+          credentials: {
+            ...nextTrucking.credentials,
+            hasCatC: cat === 'C' || cat === 'CE' ? true : nextTrucking.credentials.hasCatC,
+            catCIssuedDate:
+              cat === 'C'
+                ? nextTrucking.credentials.catCIssuedDate || save.currentDate
+                : nextTrucking.credentials.catCIssuedDate,
+            hasCatCE: cat === 'CE' ? true : nextTrucking.credentials.hasCatCE,
+            catCEIssuedDate:
+              cat === 'CE'
+                ? nextTrucking.credentials.catCEIssuedDate || save.currentDate
+                : nextTrucking.credentials.catCEIssuedDate,
+          },
+        };
+      }
+      newNotifs.push({
+        id: `mord-notif-doc-${cat}-${Date.now()}`,
+        date: save.currentDate,
+        timeMinutes: save.currentTimeMinutes,
+        title: `DOKUMENT GOTOWY DO ODBIORU — Prawo Jazdy kat. ${catLabel}`,
+        body: `Minęło 30 minut od zdania egzaminu. Twoje prawo jazdy kat. ${catLabel} zostało wygenerowane w portfelu dokumentów (mObywatel) i czeka również do odbioru w Biurze MORD.`,
+        read: false,
+        kind: 'document',
+      });
+    } else {
+      readyBlockedByAge = true;
+      docsMap[cat] = {
+        ...doc,
+        status: 'ready_for_pickup',
+        issuedDate: null,
+      };
+      newNotifs.push({
+        id: `mord-notif-doc-wait-${cat}-${Date.now()}`,
+        date: save.currentDate,
+        timeMinutes: save.currentTimeMinutes,
+        title: `BLANKIET WYDRUKOWANY (ODBIÓR OD ${spec.minAgeYears} LAT) — Kat. ${catLabel}`,
+        body: `Minęło 30 minut od zdania egzaminu kat. ${catLabel}. Gotowy dokument czeka w Biurze MORD, ale odbiór i aktywacja uprawnień będą możliwe dopiero po ukończeniu ${spec.minAgeYears} lat (od ${formatDatePL(ageCheck.fullMinAgeDate)}).`,
+        read: false,
+        kind: 'document',
+      });
+    }
+  }
 
-  return { changed: true, nextState, justBecameReady: true };
-}
+  if (!changed) {
+    return { changed: false, nextState: save, justBecameReady: false };
+  }
 
-export function getMordDocumentMinutesRemaining(save: SaveGame): number {
-  const doc = getMordState(save).documentB;
-  if (doc.status !== 'processing' || doc.readyTotalMinutes === null) return 0;
-  const nowTotal = getSaveTotalMinutes(save.currentDate, save.currentTimeMinutes);
-  return Math.max(0, doc.readyTotalMinutes - nowTotal);
-}
-
-export function collectMordLicenseDocument(
-  save: SaveGame,
-  via: 'office' | 'wallet'
-): { nextState: SaveGame; message: string } {
-  const synced = syncMordDocumentIssuanceTimer(save).nextState;
-  const mord = getMordState(synced);
-  const docCat = mord.documentB.category || 'B';
-  const nextEarned = mord.earnedCategories.includes(docCat)
-    ? mord.earnedCategories
-    : [...mord.earnedCategories, docCat];
+  const nextSummaryDoc = resolveSyncedSummaryDocument(docsMap, mord.documentB);
 
   const nextState: SaveGame = {
-    ...synced,
-    hasDrivingLicense: true,
-    drivingLicenseDate: synced.drivingLicenseDate || synced.currentDate,
+    ...save,
+    hasDrivingLicense: nextHasDrivingLicense,
+    drivingLicenseDate: nextDrivingLicenseDate,
+    trucking: nextTrucking,
     mord: {
       ...mord,
       earnedCategories: nextEarned,
-      documentB: {
-        ...mord.documentB,
-        status: 'issued',
-        issuedDate: mord.documentB.issuedDate || synced.currentDate,
-        pickedUpInOffice: via === 'office' ? true : mord.documentB.pickedUpInOffice,
-      },
+      documents: docsMap,
+      documentB: nextSummaryDoc,
+      notifications: [...newNotifs, ...mord.notifications].slice(0, 40),
     },
   };
 
   return {
+    changed: true,
+    nextState,
+    justBecameReady,
+    readyCategory,
+    readyBlockedByAge,
+  };
+}
+
+export function getMordDocumentMinutesRemaining(
+  save: SaveGame,
+  category?: MordLicenseCategory
+): number {
+  const mord = getMordState(save);
+  const targetDoc = category
+    ? getMordDocumentForCategory(mord, category)
+    : getAllMordDocuments(mord).find((d) => d.status === 'processing') || mord.documentB;
+  if (!targetDoc || targetDoc.status !== 'processing' || targetDoc.readyTotalMinutes === null) {
+    return 0;
+  }
+  const nowTotal = getSaveTotalMinutes(save.currentDate, save.currentTimeMinutes);
+  return Math.max(0, targetDoc.readyTotalMinutes - nowTotal);
+}
+
+export function collectMordLicenseDocument(
+  save: SaveGame,
+  via: 'office' | 'wallet',
+  category?: MordLicenseCategory
+): { ok: boolean; nextState: SaveGame; message: string } {
+  const synced = syncMordDocumentIssuanceTimer(save).nextState;
+  const mord = getMordState(synced);
+
+  const docCat: MordLicenseCategory =
+    category ||
+    getAllMordDocuments(mord).find((d) => d.status === 'ready_for_pickup')?.category ||
+    mord.documentB.category ||
+    'B';
+
+  const doc = getMordDocumentForCategory(mord, docCat);
+  const spec = DRIVING_LICENSE_CATEGORIES[docCat];
+  const catLabel = formatLicenseCategoryCode(docCat);
+
+  if (doc.status === 'none') {
+    return {
+      ok: false,
+      nextState: synced,
+      message: `Brak dokumentu prawa jazdy kat. ${catLabel} gotowego do odbioru.`,
+    };
+  }
+
+  if (doc.status === 'processing') {
+    const rem = getMordDocumentMinutesRemaining(synced, docCat);
+    return {
+      ok: false,
+      nextState: synced,
+      message: `Dokument prawa jazdy kat. ${catLabel} jest w trakcie przygotowania (pozostało ${rem} min).`,
+    };
+  }
+
+  const ageCheck = evaluateLicenseAgeEligibility(
+    synced.birthDate,
+    synced.currentDate,
+    spec.minAgeYears,
+    spec.earlyExamMonths
+  );
+  if (!ageCheck.canPickupDocument) {
+    return {
+      ok: false,
+      nextState: synced,
+      message: `Odbiór gotowego dokumentu prawa jazdy kat. ${catLabel} wymaga ukończenia pełnych ${spec.minAgeYears} lat (od ${formatDatePL(ageCheck.fullMinAgeDate)}, pozostało ${ageCheck.daysUntilFullAge} dni). Twój obecny wiek: ${ageCheck.currentAgeLabel}.`,
+    };
+  }
+
+  const nextEarned = mord.earnedCategories.includes(docCat)
+    ? mord.earnedCategories
+    : [...mord.earnedCategories, docCat];
+
+  const updatedDoc: MordDocumentRecord = {
+    ...doc,
+    status: 'issued',
+    issuedDate: doc.issuedDate || synced.currentDate,
+    pickedUpInOffice: via === 'office' ? true : doc.pickedUpInOffice,
+  };
+
+  const nextDocuments: Partial<Record<MordLicenseCategory, MordDocumentRecord>> = {
+    ...(mord.documents || {}),
+    [docCat]: updatedDoc,
+  };
+
+  const nextTrucking =
+    synced.trucking && (docCat === 'C' || docCat === 'CE')
+      ? {
+          ...synced.trucking,
+          credentials: {
+            ...synced.trucking.credentials,
+            hasCatC:
+              docCat === 'C' || docCat === 'CE' ? true : synced.trucking.credentials.hasCatC,
+            catCIssuedDate:
+              docCat === 'C'
+                ? synced.trucking.credentials.catCIssuedDate || synced.currentDate
+                : synced.trucking.credentials.catCIssuedDate,
+            hasCatCE: docCat === 'CE' ? true : synced.trucking.credentials.hasCatCE,
+            catCEIssuedDate:
+              docCat === 'CE'
+                ? synced.trucking.credentials.catCEIssuedDate || synced.currentDate
+                : synced.trucking.credentials.catCEIssuedDate,
+          },
+        }
+      : synced.trucking;
+
+  const nextState: SaveGame = {
+    ...synced,
+    hasDrivingLicense: docCat === 'B' ? true : synced.hasDrivingLicense,
+    drivingLicenseDate:
+      docCat === 'B' ? synced.drivingLicenseDate || synced.currentDate : synced.drivingLicenseDate,
+    trucking: nextTrucking,
+    mord: {
+      ...mord,
+      earnedCategories: nextEarned,
+      documents: nextDocuments,
+      documentB: resolveSyncedSummaryDocument(nextDocuments, updatedDoc),
+    },
+  };
+
+  return {
+    ok: true,
     nextState,
     message:
       via === 'office'
-        ? `Odebrałeś oficjalny blankiet prawa jazdy kat. ${docCat} w Biurze MORD! Dokument jest również aktywny w mObywatelu.`
-        : `Dodano i zsynchronizowano elektroniczne prawo jazdy kat. ${docCat} w portfelu mObywatel!`,
+        ? `Odebrałeś oficjalny blankiet prawa jazdy kat. ${catLabel} w Biurze MORD! Dokument jest również aktywny w mObywatelu.`
+        : `Dodano i zsynchronizowano elektroniczne prawo jazdy kat. ${catLabel} w portfelu mObywatel!`,
   };
 }
 

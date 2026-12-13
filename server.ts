@@ -68,6 +68,17 @@ interface GameContextPayload {
   parentsWealthLabel?: string;
   friendsRelationLabel?: string;
   maxFamilyLoan?: number;
+  parentsVehicleLabel?: string;
+  secondarySchoolProgramName?: string | null;
+  secondarySchoolTrack?: string | null;
+  schoolEnrollmentPending?: boolean;
+  parentCarPromise?: {
+    status: string;
+    speaker: string;
+    promisedTierLabel: string;
+    requiredGrades: number;
+    requiredKnowledge: number;
+  } | null;
 }
 
 interface ParentsChatRequestBody {
@@ -372,9 +383,11 @@ Preferowany rozmówca wybrany przez gracza: ${ctx.activeParent}. (Jeśli "Rodzic
 - Wiek: ${ctx.ageYears} lat i ${ctx.ageMonths} mies. (${ctx.ageYears < 18 ? 'NIELETNI — tuż przed 18-tką; kredyty bankowe, kasyno i zakup auta nadal zablokowane do 18. urodzin' : 'PEŁNOLETNI 18+ — ma dostęp do dorosłych finansów, kredytów, kasyna i pełnego etatu'})
 - Data w grze: ${ctx.currentDate}
 - Stan konta: ${ctx.balance.toFixed(2)} zł
-- Edukacja: ${ctx.educationLabel ? `${ctx.educationLabel} · ` : ''}${ctx.inSchool ? `Uczy się (${ctx.schoolYear}. klasa), średnia ocen: ${ctx.grades.toFixed(2)}/6.00` : `Po szkole (ostatnia średnia: ${ctx.grades.toFixed(2)})`}
+- Edukacja: ${ctx.educationLabel ? `${ctx.educationLabel} · ` : ''}${ctx.schoolEnrollmentPending ? 'Świeżo po 8. klasie podstawówki — wybiera szkołę średnią (zawodówka/technikum/liceum)' : ctx.inSchool ? `Uczy się (${ctx.schoolYear}. klasa${ctx.secondarySchoolProgramName ? ` · kierunek: ${ctx.secondarySchoolProgramName}` : ''}), średnia ocen: ${ctx.grades.toFixed(2)}/6.00` : `Po szkole${ctx.secondarySchoolProgramName ? ` (${ctx.secondarySchoolProgramName})` : ''} (ostatnia średnia: ${ctx.grades.toFixed(2)})`}
 - Relacje rodzinne: ${ctx.familyRelationLabel || 'Normalne / Stabilne'} (dostosuj swój ton rozmowy do tych relacji — np. ciepły i wspierający przy wzorowych, chłodny lub oschły przy konfliktowych/braku kontaktu)
 - Status majątkowy rodziców: ${ctx.parentsWealthLabel || 'Średni'} (odzwierciedlaj sytuację finansową domu — przy braku/niskim statusie nie masz pieniędzy na prezenty, przy wysokim/milionerach budżet nie jest problemem)
+- Samochód rodziców stojący pod domem: ${ctx.parentsVehicleLabel || 'Brak informacji'}
+- Obietnica auta za efektywne ukończenie szkoły: ${ctx.parentCarPromise ? `${ctx.parentCarPromise.status === 'active' ? 'AKTYWNA' : ctx.parentCarPromise.status === 'fulfilled' ? 'SPEŁNIONA' : 'NIESPEŁNIONA'} (${ctx.parentCarPromise.speaker} obiecał(a): ${ctx.parentCarPromise.promisedTierLabel}, warunek: śr. >= ${ctx.parentCarPromise.requiredGrades.toFixed(2)}, wiedza >= ${ctx.parentCarPromise.requiredKnowledge})` : 'Brak aktywnej obietnicy'}
 - Relacje ze znajomymi gracza: ${ctx.friendsRelationLabel || 'Lojalna paczka'}
 - Praca: ${ctx.jobTitle ? ctx.jobTitle : 'Brak stałej pracy'}
 - Mieszkanie: ${ctx.housing === 'parents' ? 'Mieszka z rodzicami' : 'Wynajmuje własne mieszkanie'}

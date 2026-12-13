@@ -13,7 +13,7 @@ import {
   Stethoscope,
   XCircle,
 } from 'lucide-react';
-import { formatPLN } from '../../game/catalog';
+import { evaluateLicenseAgeEligibility, formatDatePL, formatPLN } from '../../game/catalog';
 import {
   MEDICAL_EXAM_PRICE,
   PSYCH_EXAM_PRICE,
@@ -24,6 +24,7 @@ import {
 } from '../../game/truckingCatalog';
 import {
   checkCoursePrerequisites,
+  collectTruckingCourseCredential,
   completeCourseLesson,
   enrollTruckingCourse,
   getTruckingState,
@@ -36,6 +37,16 @@ import {
 } from '../../game/truckingEngine';
 import { TruckingCourseId } from '../../game/truckingTypes';
 import { SaveGame } from '../../game/types';
+
+function isCourseCredentialIssued(
+  t: ReturnType<typeof getTruckingState>,
+  courseId: TruckingCourseId
+): boolean {
+  if (courseId === 'cat_c') return t.credentials.hasCatC;
+  if (courseId === 'cat_ce') return t.credentials.hasCatCE;
+  if (courseId === 'kod_95') return t.credentials.hasKod95;
+  return t.credentials.hasAdr;
+}
 
 interface TabProps {
   save: SaveGame;
@@ -323,6 +334,12 @@ export const TruckingSchoolTab: React.FC<TabProps> = ({
   const spec = TRUCKING_COURSES[activeCourseId];
   const prog = t.courses[activeCourseId];
   const prereq = checkCoursePrerequisites(save, activeCourseId);
+  const activeCredentialIssued = isCourseCredentialIssued(t, activeCourseId);
+  const activeAgeCheck = evaluateLicenseAgeEligibility(
+    save.birthDate,
+    save.currentDate,
+    spec.minAge
+  );
 
   const refreshExamDraws = (courseId: TruckingCourseId) => {
     setDrawnPracticalTasks(drawRandomizedTruckingPracticalTasks(courseId));
@@ -366,6 +383,12 @@ export const TruckingSchoolTab: React.FC<TabProps> = ({
       setDrawnPracticalTasks(drawRandomizedTruckingPracticalTasks(activeCourseId));
       setPracticalAnswers({});
     }
+  };
+
+  const handleCollectCredential = () => {
+    const res = collectTruckingCourseCredential(save, activeCourseId);
+    onUpdateSave(res.nextState);
+    onNotify(res.ok ? 'ok' : 'err', res.message);
   };
 
   return (
@@ -437,6 +460,7 @@ export const TruckingSchoolTab: React.FC<TabProps> = ({
           const cSpec = TRUCKING_COURSES[cid];
           const cProg = t.courses[cid];
           const done = cProg.practicalPassed;
+          const cCredIssued = isCourseCredentialIssued(t, cid);
           const isSelected = activeCourseId === cid;
           return (
             <button
@@ -457,8 +481,10 @@ export const TruckingSchoolTab: React.FC<TabProps> = ({
                 <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
                   {cSpec.shortTitle}
                 </span>
-                {done ? (
+                {done && cCredIssued ? (
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : done ? (
+                  <Award className="w-4 h-4 text-amber-500 shrink-0" />
                 ) : cProg.enrolled ? (
                   <BookOpen className="w-4 h-4 text-blue-600 shrink-0" />
                 ) : (
@@ -466,7 +492,11 @@ export const TruckingSchoolTab: React.FC<TabProps> = ({
                 )}
               </div>
               <p className="mt-1 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                {done ? 'Zdany i wydany' : `${formatPLN(cSpec.price)} · ${cProg.completedLessons}/${cSpec.totalTheoryLessons} lekcji`}
+                {done && cCredIssued
+                  ? 'Zdany i wydany'
+                  : done
+                    ? `Zdany · odbiór od ${cSpec.minAge} lat`
+                    : `${formatPLN(cSpec.price)} · ${cProg.completedLessons}/${cSpec.totalTheoryLessons} lekcji`}
               </p>
             </button>
           );
@@ -481,6 +511,9 @@ export const TruckingSchoolTab: React.FC<TabProps> = ({
             <p className="text-xs text-slate-600 dark:text-slate-400">{spec.description}</p>
             <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
               Cena kursu: {formatPLN(spec.price)} · Poprawka egzaminu: {formatPLN(spec.retakeExamFee)} · Próg praktyczny (plac manewrowy): {spec.practicalPassPct}%
+            </p>
+            <p className="text-xs text-blue-700 dark:text-blue-400 font-medium">
+              Wiek odbioru uprawnień: {spec.minAge} lat (zapis na kurs i egzamin możliwy 3 mies. wcześniej — od {activeAgeCheck.enrollMinAgeLabel}).
             </p>
           </div>
           {!prog.enrolled ? (
@@ -606,12 +639,43 @@ export const TruckingSchoolTab: React.FC<TabProps> = ({
             {examMode === 'practical' && (
               <div className="space-y-4">
                 {prog.practicalPassed ? (
-                  <div className="rounded-lg border border-emerald-300 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/30 p-4 flex items-center gap-2.5 text-sm font-bold text-emerald-800 dark:text-emerald-300">
-                    <CheckCircle2 className="w-5 h-5" />
-                    <span>
-                      Egzamin praktyczny na placu manewrowym ZDANY ({prog.practicalBestScorePct}%) · Uprawnienia {spec.shortTitle} aktywne!
-                    </span>
-                  </div>
+                  activeCredentialIssued ? (
+                    <div className="rounded-lg border border-emerald-300 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/30 p-4 flex items-center gap-2.5 text-sm font-bold text-emerald-800 dark:text-emerald-300">
+                      <CheckCircle2 className="w-5 h-5 shrink-0" />
+                      <span>
+                        Egzamin praktyczny na placu manewrowym ZDANY ({prog.practicalBestScorePct}%) · Uprawnienia {spec.shortTitle} aktywne!
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 p-4 space-y-3 text-xs text-amber-900 dark:text-amber-200">
+                      <div className="flex items-start gap-2.5">
+                        <Award className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                          <p className="text-sm font-bold">
+                            Egzamin praktyczny ZDANY ({prog.practicalBestScorePct}%) — oczekiwanie na odbiór dokumentu
+                          </p>
+                          <p>
+                            {activeAgeCheck.canPickupDocument
+                              ? `Masz już ukończone ${spec.minAge} lat — możesz odebrać i aktywować uprawnienia ${spec.shortTitle}.`
+                              : `Egzamin został zdany w oknie wcześniejszego przystąpienia (-3 mies.). Wydanie dokumentu i aktywacja uprawnień ${spec.shortTitle} nastąpią po ukończeniu pełnych ${spec.minAge} lat (od ${formatDatePL(activeAgeCheck.fullMinAgeDate)}, pozostało ${activeAgeCheck.daysUntilFullAge} dni).`}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCollectCredential}
+                        className={`min-h-[42px] rounded-lg px-4 py-2 text-xs font-bold cursor-pointer ${
+                          activeAgeCheck.canPickupDocument
+                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                            : 'bg-amber-200 text-amber-950 hover:bg-amber-300'
+                        }`}
+                      >
+                        {activeAgeCheck.canPickupDocument
+                          ? `Odbierz uprawnienia ${spec.shortTitle}`
+                          : `Odbierz uprawnienia (wymagane ${spec.minAge} lat)`}
+                      </button>
+                    </div>
+                  )
                 ) : (
                   <>
                     <div className="rounded-lg border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/50 dark:bg-emerald-950/20 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200">

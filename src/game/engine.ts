@@ -13,6 +13,7 @@ import {
   formatGameTime,
   formatJobScheduleHours,
   formatPLN,
+  formatShortDatePL,
   generatePolishIBAN,
   getEducationOption,
   getExactAge,
@@ -27,8 +28,11 @@ import {
   JUNIOR_INVEST_LIMIT,
   LOAN_PRODUCTS,
   normalizeTimeMinutes,
+  pickRandomParentsVehicle,
 } from './catalog';
+import { getSecondarySchoolProgramById } from './school';
 import { isOwnedCarRental, processExpiredVehicleRentals } from './automotiveWebPortals';
+import { processP2PRentalsDayTick } from './p2pCarRentalEngine';
 import { generateUniquePesel } from './pesel';
 import {
   buildVehicleTheftRestitutionFine,
@@ -276,9 +280,12 @@ import {
   PrisonSentence,
   PrisonState,
   PropertyId,
+  ParentCarPromiseState,
+  ParentsVehicleSpec,
   RealEstateState,
   SaveGame,
   SchoolFriendCarCrewState,
+  SecondarySchoolTrackId,
   SlotId,
   SmugglingActiveRun,
   SmugglingBaronId,
@@ -374,18 +381,23 @@ function round2(val: number): number {
 export function createNewSaveGame(
   slotId: SlotId,
   playerName: string,
-  startingAge = 17,
+  startingAge = 14,
   startPreferences: CharacterStartPreferences = DEFAULT_START_PREFERENCES,
   startMonth?: number,
   birthMonth = 9,
   birthDay = 1,
   startingMood: StartingHappinessMood = 'random'
 ): SaveGame {
+  const wealthForVehicle = startPreferences?.parentsWealth ?? DEFAULT_START_PREFERENCES.parentsWealth;
+  const resolvedParentsVehicle: ParentsVehicleSpec =
+    startPreferences?.parentsVehicle ?? pickRandomParentsVehicle(wealthForVehicle);
+
   const prefs: CharacterStartPreferences = {
     education: startPreferences?.education ?? DEFAULT_START_PREFERENCES.education,
     familyRelation: startPreferences?.familyRelation ?? DEFAULT_START_PREFERENCES.familyRelation,
-    parentsWealth: startPreferences?.parentsWealth ?? DEFAULT_START_PREFERENCES.parentsWealth,
+    parentsWealth: wealthForVehicle,
     friendsRelation: startPreferences?.friendsRelation ?? DEFAULT_START_PREFERENCES.friendsRelation,
+    parentsVehicle: resolvedParentsVehicle,
   };
   const preview = computeStartingPreview(startingAge, prefs);
   const eduOpt = getEducationOption(prefs.education);
@@ -401,10 +413,13 @@ export function createNewSaveGame(
   const startStageInfo = getHappinessStageInfo(adjustedStartHappiness);
   const nowIso = new Date().toISOString();
   const safeAge = preview.safeAge;
+  const isTeenPost8th = safeAge <= 14;
   const safeStartMonth =
     typeof startMonth === 'number' && startMonth >= 1 && startMonth <= 12
       ? Math.round(startMonth)
-      : Math.floor(Math.random() * 12) + 1;
+      : isTeenPost8th
+        ? 9
+        : Math.floor(Math.random() * 12) + 1;
   const startYear = 2026;
   const startDay = 1;
   const startDate = `${startYear}-${String(safeStartMonth).padStart(2, '0')}-${String(startDay).padStart(2, '0')}`;
@@ -439,20 +454,32 @@ export function createNewSaveGame(
 
   let welcomeMessage: string;
   if (!famOpt.allowsParentSupport) {
-    welcomeMessage = `${firstNameOnly}, skoro poszedłeś swoją drogą i nie utrzymujemy kontaktu, radź sobie sam. Nie licz na przelewy ani pomoc finansową z naszej strony.`;
+    welcomeMessage = isTeenPost8th
+      ? `${firstNameOnly}, skończyłeś 8. klasę, ale w domu każdy idzie w swoją stronę. Masz ${formatPLN(startingCash)} — wybierz sobie szkołę średnią na mieście i radź sobie sam.`
+      : `${firstNameOnly}, skoro poszedłeś swoją drogą i nie utrzymujemy kontaktu, radź sobie sam. Nie licz na przelewy ani pomoc finansową z naszej strony.`;
   } else if (famOpt.id === 'toksyczne') {
-    welcomeMessage = `${firstNameOnly}, masz na koncie ${formatPLN(startingCash)} i nie przychodź co chwilę po więcej. Ogarnij w końcu swoje życie i nie rób wstydu rodzinie.`;
+    welcomeMessage = isTeenPost8th
+      ? `${firstNameOnly}, masz 14 lat i skończyłeś 8. klasę. Masz ${formatPLN(startingCash)} na koncie — idź wreszcie pod szkołę na mapie zapisać się do zawodówki, technikum albo liceum i nie rób wstydu.`
+      : `${firstNameOnly}, masz na koncie ${formatPLN(startingCash)} i nie przychodź co chwilę po więcej. Ogarnij w końcu swoje życie i nie rób wstydu rodzinie.`;
   } else if (wealthOpt.id === 'zaden') {
-    welcomeMessage = `Hej ${firstNameOnly}, wiesz że u nas się nie przelewa i nie możemy Ci teraz dać pieniędzy. Trzymamy za Ciebie kciuki — poradzisz sobie!`;
+    welcomeMessage = isTeenPost8th
+      ? `Hej ${firstNameOnly}, gratulacje ukończenia 8. klasy! Wiesz, że u nas jest bardzo skromnie i nie mamy nawet własnego auta, ale mocno Ci kibicujemy. Podejdź do szkoły na mapie i wybierz dobry kierunek!`
+      : `Hej ${firstNameOnly}, wiesz że u nas się nie przelewa i nie możemy Ci teraz dać pieniędzy. Trzymamy za Ciebie kciuki — poradzisz sobie!`;
   } else if (wealthOpt.id === 'milionerzy' || wealthOpt.id === 'bardzo_wysoki') {
-    welcomeMessage = `Cześć ${firstNameOnly}! Przelałam na start ${formatPLN(startingCash)} — zadbaliśmy, żebyś miał solidne zaplecze finansowe (${wealthOpt.shortLabel.toLowerCase()} status rodziny). Wykorzystaj ten kapitał z głową!`;
+    welcomeMessage = isTeenPost8th
+      ? `Cześć ${firstNameOnly}! Gratulujemy ukończenia 8. klasy podstawówki! Na start przelaliśmy Ci ${formatPLN(startingCash)}. Podejdź na mapie pod Kampus Szkolny, żeby wybrać liceum albo technikum — Tata właśnie zaparkował ${resolvedParentsVehicle.label} przed domem.`
+      : `Cześć ${firstNameOnly}! Przelałam na start ${formatPLN(startingCash)} — zadbaliśmy, żebyś miał solidne zaplecze finansowe (${wealthOpt.shortLabel.toLowerCase()} status rodziny). Wykorzystaj ten kapitał z głową!`;
   } else if (isAdultAtStart) {
     welcomeMessage = `Hej ${firstNameOnly}! Masz już ${safeAge} lat (${eduOpt.shortLabel}) i własne dorosłe konto w banku. Na start masz ${formatPLN(startingCash)} — pamiętaj o kosztach utrzymania i rozsądnym planowaniu. Jakby co, zawsze możesz napisać ;)`;
+  } else if (isTeenPost8th) {
+    welcomeMessage = `Hej ${firstNameOnly}! Masz 14 lat i właśnie ukończyłeś 8. klasę! Na koncie czeka ${formatPLN(startingCash)}. Podejdź do Kampusu Szkolnego na mapie, żeby wybrać szkołę średnią (Zawodówkę, Technikum lub Liceum) i konkretny kierunek!`;
   } else {
-    welcomeMessage = `Hej ${firstNameOnly}! Masz 17 lat (${eduOpt.shortLabel}), zaraz osiemnastka i dorosłość. Na start masz ${formatPLN(startingCash)}. Pilnuj szkoły, zarabiaj na siebie i odkładaj mądrze ;)`;
+    welcomeMessage = `Hej ${firstNameOnly}! Masz ${safeAge} lat (${eduOpt.shortLabel}), zaraz osiemnastka i dorosłość. Na start masz ${formatPLN(startingCash)}. Pilnuj szkoły, zarabiaj na siebie i odkładaj mądrze ;)`;
   }
 
-  const startEventDesc = `Start w wieku ${safeAge} lat · Edukacja: ${eduOpt.label} · Rodzina: ${famOpt.shortLabel} (status: ${wealthOpt.shortLabel}) · Znajomi: ${friendsOpt.shortLabel}. Kapitał startowy: ${formatPLN(startingCash)}.`;
+  const startEventDesc = isTeenPost8th
+    ? `Start w wieku 14 lat po ukończonej 8. klasie SP · Rodzina: ${famOpt.shortLabel} (${wealthOpt.shortLabel}) · Auto rodziców: ${resolvedParentsVehicle.label} · Znajomi: ${friendsOpt.shortLabel}. Podejdź do szkoły na mapie, aby wybrać kierunek!`
+    : `Start w wieku ${safeAge} lat · Edukacja: ${eduOpt.label} · Rodzina: ${famOpt.shortLabel} (status: ${wealthOpt.shortLabel}) · Znajomi: ${friendsOpt.shortLabel}. Kapitał startowy: ${formatPLN(startingCash)}.`;
 
   return {
     slotId,
@@ -532,6 +559,13 @@ export function createNewSaveGame(
     inSchool,
     schoolYear,
     graduatedHighSchool,
+    hasCompletedPrimarySchool: true,
+    schoolEnrollmentPending: isTeenPost8th,
+    schoolRecruitmentFirstPromptDone: !isTeenPost8th,
+    secondarySchoolTrack: null,
+    secondarySchoolProgramId: null,
+    secondarySchoolProgramName: null,
+    secondarySchoolDurationYears: 4,
     schoolActionCountToday: 0,
     currentJobId: null,
     monthsWorkedTotal: 0,
@@ -609,6 +643,21 @@ export function createNewSaveGame(
         date: startDate,
       },
     ],
+    parentsVehicle: resolvedParentsVehicle,
+    parentCarPromise: {
+      offered: false,
+      status: 'none',
+      speaker: 'Tata',
+      speechText: '',
+      offeredDate: null,
+      requiredGrades: 4.0,
+      requiredKnowledge: 50,
+      promisedTierLabel: '',
+      rewardMode: 'used',
+      rewardModelId: 'used_vw_golf_5',
+      rewardEstimatedPln: 0,
+      noticePending: false,
+    },
     legal: createInitialLegalState(),
     hasDrivingLicense: false,
     unlicensedStopsCount: 0,
@@ -903,9 +952,14 @@ export function calculateJobPayroll(
       ? 1 + totalStyleInterviewBonus
       : 1;
   const eduOpt = getEducationOption(state.startPreferences?.education);
+  const programSpec = getSecondarySchoolProgramById(state.secondarySchoolProgramId);
+  const effectiveSalaryBonusPct =
+    state.graduatedHighSchool && programSpec
+      ? Math.max(eduOpt.salaryBonusPct, programSpec.salaryBonusPct)
+      : eduOpt.salaryBonusPct;
   const eduSalaryMult =
-    job.category === 'etat' && eduOpt.salaryBonusPct > 0
-      ? 1 + eduOpt.salaryBonusPct / 100
+    job.category === 'etat' && effectiveSalaryBonusPct > 0
+      ? 1 + effectiveSalaryBonusPct / 100
       : 1;
   const moodInfo = getHappinessStageInfo(getHappinessValue(state), state.substances);
   const moodMult = 1 + moodInfo.workMotivationPct / 100;
@@ -1547,48 +1601,153 @@ export function advanceDays(
       }
 
       if (state.inSchool && monthNum === 6) {
-        if (state.schoolYear >= 4) {
+        const programSpec = getSecondarySchoolProgramById(state.secondarySchoolProgramId);
+        const targetYears = Math.max(
+          3,
+          state.secondarySchoolDurationYears ||
+            programSpec?.durationYears ||
+            (state.startPreferences?.education === 'zawodowa'
+              ? 3
+              : state.startPreferences?.education === 'technikum'
+                ? 5
+                : 4)
+        );
+        const trackLabel =
+          state.secondarySchoolTrack === 'zawodowka'
+            ? 'zawodówki'
+            : state.secondarySchoolTrack === 'technikum'
+              ? 'technikum'
+              : 'liceum';
+
+        if (state.schoolYear >= targetYears) {
           const keepContinuingAfter18 = Boolean(state.schoolSchedule?.continuingAfter18);
-          const passedMatura = state.grades >= 2.5 && state.knowledge >= 35;
+          const passedFinal = state.grades >= 2.5 && state.knowledge >= 35;
           state = {
             ...state,
             inSchool: keepContinuingAfter18,
-            graduatedHighSchool: state.graduatedHighSchool || passedMatura,
-            knowledge: clamp(state.knowledge + (passedMatura ? 8 : 2), 0, 100),
-            trust: clamp(state.trust + (passedMatura ? 10 : -8), 0, 100),
+            graduatedHighSchool: state.graduatedHighSchool || passedFinal,
+            knowledge: clamp(state.knowledge + (passedFinal ? 8 : 2), 0, 100),
+            trust: clamp(state.trust + (passedFinal ? 10 : -8), 0, 100),
           };
-          const gradBonus = passedMatura ? 600 : 0;
+          const gradBonus = passedFinal ? 600 : 0;
           if (gradBonus > 0) {
             state = appendTransaction(state, {
               date: nextDate,
-              title: keepContinuingAfter18 ? 'Stypendium za kontynuację nauki (18+)' : 'Gratulacje za zdaną maturę!',
+              title: keepContinuingAfter18
+                ? 'Stypendium za kontynuację nauki (18+)'
+                : `Gratulacje za ukończenie ${trackLabel}!`,
               counterparty: 'Rodzina',
               category: 'education',
               amount: gradBonus,
             });
           }
+
+          const schoolTitleText = programSpec
+            ? programSpec.graduationTitle
+            : passedFinal
+              ? `Ukończenie ${trackLabel}`
+              : 'Zakończenie szkoły średniej';
+
           highlights.push(
             keepContinuingAfter18
               ? `Ukończyłeś rok w szkole dla dorosłych / kontynuacji nauki (${state.grades.toFixed(2)}) i nadal uczęszczasz na zajęcia!`
-              : passedMatura
-                ? `Ukończyłeś liceum ze zdaną maturą (+${formatPLN(gradBonus)})! Jeśli chcesz, możesz kontynuować szkołę po 18-tce w Sekretariacie.`
-                : 'Zakończyłeś szkołę średnią — możesz jednak kontynuować naukę po 18-tce w budynku szkoły.'
+              : passedFinal
+                ? `${schoolTitleText} ze średnią ${state.grades.toFixed(2)} (+${formatPLN(gradBonus)})!`
+                : `Zakończyłeś ${trackLabel} — możesz jednak kontynuować naukę w budynku szkoły.`
           );
           state = addEvent(state, {
             date: nextDate,
             title: keepContinuingAfter18
               ? 'Kolejny rok nauki ukończony (18+)'
-              : passedMatura
-                ? 'Zdana Matura i koniec liceum'
+              : passedFinal
+                ? schoolTitleText
                 : 'Zakończenie szkoły średniej',
             description: keepContinuingAfter18
-              ? `Kontynuujesz edukację po 18-tce ze średnią ${state.grades.toFixed(2)}. Możesz dalej chodzić na lekcje na Kampusie Szkolnym.`
-              : passedMatura
-                ? `Świetna robota! Zdałeś maturę ze średnią ${state.grades.toFixed(2)}. Otrzymałeś ${formatPLN(gradBonus)} od rodziny. W każdej chwili możesz zapisać się na kontynuację nauki (18+) w Sekretariacie szkoły.`
-                : `Szkoła za Tobą (średnia ${state.grades.toFixed(2)}). Jeśli chcesz, w Sekretariacie szkoły możesz zapisać się na kontynuację nauki po 18-tce.`,
-            tone: passedMatura ? 'positive' : 'warning',
+              ? `Kontynuujesz edukację po 18-tce ze średnią ${state.grades.toFixed(2)}.`
+              : passedFinal
+                ? `Świetna robota! Ukończyłeś ${programSpec ? programSpec.name : trackLabel} ze średnią ${state.grades.toFixed(2)}. Otrzymałeś ${formatPLN(gradBonus)} od rodziny.`
+                : `Szkoła za Tobą (średnia ${state.grades.toFixed(2)}). W Sekretariacie szkoły możesz zapisać się na kontynuację nauki.`,
+            tone: passedFinal ? 'positive' : 'warning',
             amount: gradBonus || undefined,
           });
+
+          // Evaluate motivational graduation car promise!
+          const promise = state.parentCarPromise;
+          if (promise && promise.offered && promise.status === 'active') {
+            const metGrades = state.grades >= promise.requiredGrades;
+            const metKnowledge = state.knowledge >= promise.requiredKnowledge;
+            if (passedFinal && metGrades && metKnowledge) {
+              const carGiftRes =
+                promise.rewardMode === 'showroom'
+                  ? deliverParentShowroomCar(state, promise.rewardModelId, promise.speaker)
+                  : deliverParentUsedCar(
+                      state,
+                      { usedModelId: promise.rewardModelId },
+                      promise.speaker
+                    );
+              if (carGiftRes.ok) {
+                state = carGiftRes.nextState;
+                const giftedCar = state.ownedCars?.[0];
+                const giftedLabel = giftedCar
+                  ? `${giftedCar.config.brand} ${giftedCar.config.modelName} (${giftedCar.year})`
+                  : promise.promisedTierLabel;
+                const ahNow = getAdulthoodHousingState(state);
+                const homeLayoutNow =
+                  ahNow.livingStatus !== 'parents' && ahNow.livingStatus !== 'homeless' && state.realEstate?.propertyId
+                    ? getHomeLayoutForPropertyId(state.realEstate.propertyId)
+                    : PARENTS_HOME_WORLD_LAYOUT;
+                state = {
+                  ...state,
+                  parkedVehiclePos: state.parkedVehiclePos ?? {
+                    x: homeLayoutNow.drivewaySpot.x,
+                    y: homeLayoutNow.drivewaySpot.y,
+                    angle: homeLayoutNow.drivewaySpot.angle,
+                  },
+                  parentCarPromise: {
+                    ...promise,
+                    status: 'fulfilled',
+                    fulfilledDate: nextDate,
+                    deliveredCarLabel: giftedLabel,
+                    noticePending: true,
+                  },
+                  chatHistory: [
+                    ...(state.chatHistory || []),
+                    {
+                      id: uid('msg'),
+                      role: 'parent' as const,
+                      senderName: promise.speaker,
+                      text: `Dotrzymaliśmy słowa! Gratulujemy świetnego ukończenia szkoły (${state.grades.toFixed(2)})! Kupiliśmy Ci obiecane ${giftedLabel} — kluczyki i auto czekają już na Ciebie przed domem i w Garażu 3D!`,
+                      date: nextDate,
+                    },
+                  ].slice(-60),
+                };
+                highlights.push(`OBIETNICA RODZICÓW SPEŁNIONA! Otrzymałeś samochód: ${giftedLabel}!`);
+              }
+            } else {
+              state = {
+                ...state,
+                parentCarPromise: {
+                  ...promise,
+                  status: 'missed',
+                  fulfilledDate: nextDate,
+                  noticePending: true,
+                },
+                chatHistory: [
+                  ...(state.chatHistory || []),
+                  {
+                    id: uid('msg'),
+                    role: 'parent' as const,
+                    senderName: promise.speaker,
+                    text: `Szkoda — umawialiśmy się na minimum średnią ${promise.requiredGrades.toFixed(2)} i wiedzę ${promise.requiredKnowledge}/100 (wyszedłeś ze średnią ${state.grades.toFixed(2)} i wiedzą ${state.knowledge}). Tym razem nie możemy kupić Ci obiecanego samochodu.`,
+                    date: nextDate,
+                  },
+                ].slice(-60),
+              };
+              highlights.push(
+                `Obietnica auta od rodziców nie została spełniona (wymagana śr. ${promise.requiredGrades.toFixed(2)} i wiedza ${promise.requiredKnowledge}).`
+              );
+            }
+          }
         } else {
           const nextClass = state.schoolYear + 1;
           const bonus = state.grades >= 4.75 ? 250 : state.grades >= 4.0 ? 100 : 0;
@@ -1603,7 +1762,7 @@ export function advanceDays(
             });
           }
           highlights.push(
-            `Promocja do ${nextClass}. klasy liceum (średnia ${state.grades.toFixed(2)})${bonus > 0 ? ` · premia +${formatPLN(bonus)}` : ''}.`
+            `Promocja do ${nextClass}/${targetYears} klasy ${trackLabel} (średnia ${state.grades.toFixed(2)})${bonus > 0 ? ` · premia +${formatPLN(bonus)}` : ''}.`
           );
         }
       }
@@ -1659,6 +1818,15 @@ export function advanceDays(
       }
     }
 
+    // 2e. P2P Car Rental Host tick (outbound rentals of owned cars to clients)
+    {
+      const p2pTick = processP2PRentalsDayTick(state, nextDate);
+      state = p2pTick.nextSave;
+      for (const h of p2pTick.highlights) {
+        highlights.push(h);
+      }
+    }
+
     // 3. Check Family Loans due dates
     let updatedFamilyLoans = state.familyLoans;
     let familyChanged = false;
@@ -1687,6 +1855,25 @@ export function advanceDays(
     for (let i = 0; i < bankLoansUpdated.length; i++) {
       const loan = bankLoansUpdated[i];
       if (loan.status === 'paid') continue;
+
+      const daysToDue = diffDaysISO(nextDate, loan.nextDueDate);
+      if (daysToDue === 3) {
+        const reminderId = `loan_rem_${loan.id}_${loan.nextDueDate}`;
+        const alreadyNotified = (state.events || []).some(
+          (e) => e.id === reminderId || (e.title.includes(loan.name) && e.date === nextDate && e.description.includes('za 3 dni'))
+        );
+        if (!alreadyNotified) {
+          state = addEvent(state, {
+            date: nextDate,
+            title: `⏰ Przypomnienie: Rata pożyczki (${loan.name})`,
+            description: `Wyskakujące przypomnienie w kalendarzu mBank: Za 3 dni (${formatShortDatePL(loan.nextDueDate)}) nastąpi automatyczna spłata raty kredytu ${loan.name} w kwocie ${formatPLN(loan.monthlyInstallment)}. Upewnij się, że masz wystarczające środki na koncie mBank!`,
+            tone: 'warning',
+            amount: loan.monthlyInstallment,
+          });
+          highlights.push(`⏰ Przypomnienie w kalendarzu: Za 3 dni (termin ${formatShortDatePL(loan.nextDueDate)}) mBank pobierze ratę pożyczki ${loan.name} (${formatPLN(loan.monthlyInstallment)}).`);
+        }
+      }
+
       if (nextDate >= loan.nextDueDate) {
         const monthlyInterest = round2(loan.remainingBalance * (loan.apr / 100 / 12));
         const dueAmount = round2(
@@ -3096,7 +3283,7 @@ export function completeSchoolLesson(
     };
   }
 
-  const schedule = getDailySchoolSchedule(state.currentDate);
+  const schedule = getDailySchoolSchedule(state.currentDate, state.secondarySchoolProgramId);
   const slot = schedule.find((l) => l.id === lessonId);
   if (!slot) {
     return { nextState: state, message: '', error: 'Nie znaleziono wybranej lekcji w dzisiejszym harmonogramie.' };
@@ -3158,6 +3345,15 @@ export function completeSchoolLesson(
     markActive: true,
   });
 
+  if (
+    !next.parentCarPromise?.offered &&
+    next.schoolSchedule &&
+    next.schoolSchedule.totalLessonsCompleted >= 3 &&
+    next.grades >= 4.0
+  ) {
+    next = maybeTriggerParentCarPromise(next, 'progress');
+  }
+
   const approachText =
     approach === 'active'
       ? 'aktywny udział przy tablicy'
@@ -3183,7 +3379,7 @@ export function skipSchoolLesson(
     };
   }
 
-  const schedule = getDailySchoolSchedule(state.currentDate);
+  const schedule = getDailySchoolSchedule(state.currentDate, state.secondarySchoolProgramId);
   const slot = schedule.find((l) => l.id === lessonId);
   if (!slot) {
     return { nextState: state, message: '', error: 'Nie znaleziono wybranej lekcji w planie.' };
@@ -5800,6 +5996,12 @@ export function sellOwnedCarInstant(
       error: '🔑 To pojazd wynajęty! Nie możesz go sprzedać — użyj opcji „Zwróć pojazd szybciej”.',
     };
   }
+  if (car.activeP2PRental && car.activeP2PRental.status === 'active') {
+    return {
+      nextState: state,
+      error: `🔑 Auto jest aktualnie wynajęte klientowi (${car.activeP2PRental.clientName}) do ${car.activeP2PRental.endDate}. Odbierz je w panelu AutoShare P2P przed sprzedażą.`,
+    };
+  }
   if (car.linkedTruckUid && state.trucking?.activeOrder?.truckUid === car.linkedTruckUid) {
     return {
       nextState: state,
@@ -5889,6 +6091,12 @@ export function listOwnedCarOnOlx(
     return {
       nextState: state,
       error: '🔑 To pojazd wynajęty! Nie możesz go wystawić na sprzedaż — użyj opcji „Zwróć pojazd szybciej”.',
+    };
+  }
+  if (car.activeP2PRental && car.activeP2PRental.status === 'active') {
+    return {
+      nextState: state,
+      error: `🔑 Auto jest aktualnie wynajęte klientowi (${car.activeP2PRental.clientName}). Zakończ najem przed wystawieniem na OLX.`,
     };
   }
 
@@ -28717,5 +28925,241 @@ export function buyCarSafetyPackage(
     message: `🛡️ Zainstalowano „${pkg.name}” (${pkg.systems.map((s) => s.code).join(', ')}) w ${car.config.brand} ${car.config.modelName}!`,
   };
 }
+
+// ============================================================================
+// SECONDARY SCHOOL RECRUITMENT & PARENTS MOTIVATIONAL CAR PROMISE
+// ============================================================================
+
+export function maybeTriggerParentCarPromise(
+  state: SaveGame,
+  triggerReason: 'enrollment' | 'progress'
+): SaveGame {
+  if (state.parentCarPromise?.offered) return state;
+
+  const famOpt = getFamilyRelationOption(state.startPreferences?.familyRelation);
+  const wealthId = state.startPreferences?.parentsWealth ?? 'sredni';
+  if (!famOpt.allowsParentSupport || famOpt.id === 'brak_kontaktu') return state;
+  if (wealthId === 'zaden' || wealthId === 'niski') return state;
+
+  const chanceByRelation: Record<string, number> =
+    triggerReason === 'enrollment'
+      ? {
+          toksyczne: 0.2,
+          chlodne: 0.42,
+          normalne: 0.65,
+          bliskie: 0.8,
+          wzorowe: 0.9,
+        }
+      : {
+          toksyczne: 0.12,
+          chlodne: 0.25,
+          normalne: 0.42,
+          bliskie: 0.55,
+          wzorowe: 0.65,
+        };
+
+  const chance = chanceByRelation[famOpt.id] ?? 0.5;
+  if (Math.random() > chance) return state;
+
+  const speaker: 'Mama' | 'Tata' = Math.random() < 0.52 ? 'Tata' : 'Mama';
+  const firstNameOnly = (state.playerName || 'Młody').trim().split(/\s+/)[0] || 'Młody';
+  const schoolName = state.secondarySchoolProgramName || 'wybranej szkole średniej';
+
+  let rewardMode: 'used' | 'showroom' = 'used';
+  let rewardModelId = 'used_vw_golf_5';
+  let promisedTierLabel = 'Zadbane auto kompaktowe (np. VW Golf V / Toyota Corolla)';
+  let rewardEstimatedPln = 24000;
+  let requiredGrades = 4.0;
+  let requiredKnowledge = 50;
+
+  if (wealthId === 'sredni') {
+    const pool = ['used_vw_golf_5', 'used_toyota_corolla', 'used_mazda_3', 'used_skoda_octavia_2'];
+    rewardModelId = pool[Math.floor(Math.random() * pool.length)];
+    rewardMode = 'used';
+    promisedTierLabel = 'Zadbany pierwszy samochód kompaktowy (wartość ~20–28 tys. zł)';
+    rewardEstimatedPln = 24000;
+    requiredGrades = 4.0;
+    requiredKnowledge = 50;
+  } else if (wealthId === 'wysoki') {
+    const pool = ['used_bmw_3_e90', 'used_audi_a3_8p', 'used_mercedes_c_w204', 'used_audi_a5_8t'];
+    rewardModelId = pool[Math.floor(Math.random() * pool.length)];
+    rewardMode = 'used';
+    promisedTierLabel = 'Solidne auto klasy średniej premium (wartość ~45–65 tys. zł)';
+    rewardEstimatedPln = 55000;
+    requiredGrades = 4.0;
+    requiredKnowledge = 52;
+  } else if (wealthId === 'bardzo_wysoki') {
+    const pool = ['vw_golf', 'vw_golf_gti', 'bmw_i4'];
+    rewardModelId = pool[Math.floor(Math.random() * pool.length)];
+    rewardMode = 'showroom';
+    promisedTierLabel = 'Nowy samochód prosto z salonu (np. VW Golf / Golf GTI / BMW i4)';
+    rewardEstimatedPln = 155000;
+    requiredGrades = 4.1;
+    requiredKnowledge = 55;
+  } else if (wealthId === 'milionerzy') {
+    const pool = ['bmw_m2', 'bmw_m3', 'bmw_z4'];
+    rewardModelId = pool[Math.floor(Math.random() * pool.length)];
+    rewardMode = 'showroom';
+    promisedTierLabel = 'Luksusowe sportowe auto z salonu (np. BMW M2 / M3 / Z4)';
+    rewardEstimatedPln = 360000;
+    requiredGrades = 4.1;
+    requiredKnowledge = 55;
+  }
+
+  const introBySpeaker =
+    speaker === 'Mama'
+      ? `Słuchaj, ${firstNameOnly} — rozmawialiśmy z tatą o Twojej nauce w kierunku „${schoolName}”. Bardzo nam zależy, żebyś wykorzystał te lata w 100%.`
+      : `Chodź na chwilę, ${firstNameOnly}. Patrzymy z mamą, jak podchodzisz do nauki (${schoolName}) i chcemy dać Ci konkretny cel, o który warto powalczyć.`;
+
+  const promiseLine =
+    wealthId === 'milionerzy' || wealthId === 'bardzo_wysoki'
+      ? `Umowa jest prosta: jeśli ukończysz tę szkołę efektywnie — ze średnią na koniec co najmniej ${requiredGrades.toFixed(2)} i wiedzą minimum ${requiredKnowledge}/100 — idziemy razem do salonu i kupujemy Ci własny samochód! Nas na to stać, teraz pokaż determinację.`
+      : `Mamy dla Ciebie ważną motywację: jeśli przyłożysz się do lekcji i ukończysz szkołę efektywnie (średnia końcowa min. ${requiredGrades.toFixed(2)} i wiedza min. ${requiredKnowledge}/100), to odłożymy budżet i kupimy Ci na start Twój pierwszy samochód (${promisedTierLabel})!`;
+
+  const speechText = `${introBySpeaker} ${promiseLine}`;
+
+  const promiseState: ParentCarPromiseState = {
+    offered: true,
+    status: 'active',
+    speaker,
+    speechText,
+    offeredDate: state.currentDate,
+    requiredGrades,
+    requiredKnowledge,
+    promisedTierLabel,
+    rewardMode,
+    rewardModelId,
+    rewardEstimatedPln,
+    noticePending: true,
+  };
+
+  let next: SaveGame = {
+    ...state,
+    parentCarPromise: promiseState,
+    chatHistory: [
+      ...(state.chatHistory || []),
+      {
+        id: uid('msg'),
+        role: 'parent' as const,
+        senderName: speaker,
+        text: speechText,
+        date: state.currentDate,
+      },
+    ].slice(-60),
+  };
+
+  next = applyHappinessDelta(
+    next,
+    7,
+    `Mowa motywacyjna (${speaker}): obietnica samochodu za ukończenie szkoły!`,
+    { notify: false, markActive: true }
+  );
+
+  next = addEvent(next, {
+    date: state.currentDate,
+    title: `Obietnica od ${speaker === 'Mama' ? 'Mamy' : 'Taty'}: samochód za szkołę!`,
+    description: `${speaker} obiecał(a) zakup auta (${promisedTierLabel}) po efektywnym ukończeniu szkoły (wymagana śr. ≥ ${requiredGrades.toFixed(2)}, wiedza ≥ ${requiredKnowledge}).`,
+    tone: 'positive',
+  });
+
+  return next;
+}
+
+export function markSchoolRecruitmentPromptShown(state: SaveGame): SaveGame {
+  if (state.schoolRecruitmentFirstPromptDone) return state;
+  return {
+    ...state,
+    schoolRecruitmentFirstPromptDone: true,
+  };
+}
+
+export function dismissParentCarPromiseNotice(state: SaveGame): SaveGame {
+  if (!state.parentCarPromise?.noticePending) return state;
+  return {
+    ...state,
+    parentCarPromise: {
+      ...state.parentCarPromise,
+      noticePending: false,
+    },
+  };
+}
+
+export function enrollInSecondarySchool(
+  state: SaveGame,
+  programId: string
+): { nextState: SaveGame; message: string; error?: string } {
+  const program = getSecondarySchoolProgramById(programId);
+  if (!program) {
+    return {
+      nextState: state,
+      message: '',
+      error: 'Nie znaleziono wybranego kierunku szkoły średniej.',
+    };
+  }
+
+  const mappedEducation =
+    program.track === 'zawodowka'
+      ? 'zawodowa'
+      : program.track === 'technikum'
+        ? 'technikum'
+        : 'liceum';
+
+  const nextPrefs: CharacterStartPreferences = {
+    education: mappedEducation,
+    familyRelation: state.startPreferences?.familyRelation ?? 'normalne',
+    parentsWealth: state.startPreferences?.parentsWealth ?? 'sredni',
+    friendsRelation: state.startPreferences?.friendsRelation ?? 'wspierajacy',
+    parentsVehicle: state.parentsVehicle ?? state.startPreferences?.parentsVehicle,
+  };
+
+  const trackTitle =
+    program.track === 'zawodowka'
+      ? 'Szkoła Branżowa (Zawodówka)'
+      : program.track === 'technikum'
+        ? 'Technikum'
+        : 'Liceum Ogólnokształcące';
+
+  let next: SaveGame = {
+    ...state,
+    startPreferences: nextPrefs,
+    hasCompletedPrimarySchool: true,
+    schoolEnrollmentPending: false,
+    schoolRecruitmentFirstPromptDone: true,
+    secondarySchoolTrack: program.track as SecondarySchoolTrackId,
+    secondarySchoolProgramId: program.id,
+    secondarySchoolProgramName: program.name,
+    secondarySchoolDurationYears: program.durationYears,
+    inSchool: true,
+    schoolYear: Math.max(1, state.schoolYear || 1),
+    graduatedHighSchool: false,
+    knowledge: clamp(state.knowledge + Math.round(program.knowledgeBonus * 0.6), 0, 100),
+    creditScore: clamp(state.creditScore + Math.round(program.bikBonus * 0.5), 300, 850),
+    trust: clamp(state.trust + 4, 0, 100),
+  };
+
+  next = applyHappinessDelta(next, 4, `Zapis do szkoły: ${program.name}`, {
+    notify: false,
+    markActive: true,
+  });
+
+  next = addEvent(next, {
+    date: state.currentDate,
+    title: `Przyjęcie do szkoły: ${program.shortName}`,
+    description: `Po 8. klasie wybrałeś ${trackTitle} — kierunek: ${program.name} (${program.durationYears} lata nauki). Przedmioty wiodące: ${program.keySubjects.join(', ')}.`,
+    tone: 'positive',
+  });
+
+  next = maybeTriggerParentCarPromise(next, 'enrollment');
+
+  const promiseNote = next.parentCarPromise?.offered
+    ? ` ${next.parentCarPromise.speaker} wygłosił(a) mowę motywacyjną i złożył(a) obietnicę zakupu auta po ukończeniu szkoły!`
+    : '';
+
+  return {
+    nextState: next,
+    message: `Zapisano do ${trackTitle}: ${program.name} (${program.durationYears} lata, 1. klasa).${promiseNote}`,
+  };
+}
+
 
 

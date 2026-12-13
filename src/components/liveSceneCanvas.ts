@@ -1,6 +1,7 @@
 import { ShowroomBrandName } from '../game/cars';
 import { ActiveCarjackingScene } from '../game/carjackingSystem';
 import { InPostParcelItem } from '../game/interactiveJobs';
+import { ParentsVehicleSpec } from '../game/types';
 import { ActiveUberDriverRide } from '../game/uberDriverSystem';
 import { LiveWeatherState } from '../game/weatherSeasons';
 import {
@@ -112,6 +113,7 @@ import {
   INDUSTRIAL_LOGISTICS_RECT,
   LIVE_DEALERSHIPS,
   LIVE_LOCATIONS,
+  PARENTS_CAR_PARKING_SPOT,
   PARENTS_HOME_ID,
   PARENTS_HOME_WORLD_LAYOUT,
   getHomeLayoutForBuildingId,
@@ -1620,20 +1622,21 @@ function drawHomeInterior(
   const b = layout.bounds;
   const isNorthDoor = layout.doorSide === 'north';
 
-  // Parents' home side-yard: Driveway + Garden Patio (x: 514..624 beside HOUSE_BOUNDS)
+  // Parents' home side-yard: Two-bay Driveway + Garden Patio (x: 514..672 beside HOUSE_BOUNDS)
   if (layout.isParentsHome) {
-    // Private cobblestone driveway
+    // Private cobblestone driveway (2 stalls: left = player, right = parents' car)
     ctx.fillStyle = '#475569';
-    drawRoundedRect(ctx, 514 + MC_DX, 178 + MC_DY, 108, 138, 6);
+    drawRoundedRect(ctx, 514 + MC_DX, 178 + MC_DY, 158, 138, 6);
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.22)';
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(524 + MC_DX, 192 + MC_DY, 88, 106);
+    ctx.strokeRect(524 + MC_DX, 194 + MC_DY, 70, 106);
+    ctx.strokeRect(598 + MC_DX, 194 + MC_DY, 68, 106);
 
     ctx.fillStyle = 'rgba(241,245,249,0.72)';
     ctx.font = '700 8.5px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('PODJAZD RODZINNY', 568 + MC_DX, 190 + MC_DY);
+    ctx.fillText('PODJAZD RODZINNY', 593 + MC_DX, 190 + MC_DY);
 
     // Garden & Patio
     ctx.fillStyle = '#3f7a38';
@@ -7447,6 +7450,7 @@ export interface RenderLiveWorldArgs {
   policePatrol: DrawablePolicePatrol;
   uber: DrawableUberVehicle;
   playerVehicle: DrawablePlayerVehicle | null;
+  parentsVehicle?: ParentsVehicleSpec | null;
   activeDestination: { x: number; y: number; label: string } | null;
   nearHomeFridge?: boolean;
   nearHomeBed?: boolean;
@@ -9683,6 +9687,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     policePatrol,
     uber,
     playerVehicle,
+    parentsVehicle = null,
     activeDestination,
     nearHomeFridge = false,
     nearHomeBed = false,
@@ -10897,6 +10902,54 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
 
   // 12 High-Security 4K CCTV Cameras sweeping Casino Royal & VIP Night Parking
   drawCasinoCctvCameras(ctx, nowSec, isCasinoVipNight);
+
+  // Parents' Family Car parked on the right stall outside Dom Rodziców
+  if (parentsVehicle?.hasCar) {
+    drawTopDownCar(ctx, {
+      x: PARENTS_CAR_PARKING_SPOT.x,
+      y: PARENTS_CAR_PARKING_SPOT.y,
+      length: 78,
+      width: 38,
+      angle: PARENTS_CAR_PARKING_SPOT.angle,
+      paintHex: parentsVehicle.paintHex || '#64748b',
+      carClass:
+        parentsVehicle.carClass === 'hatchback'
+          ? 'compact'
+          : parentsVehicle.carClass === 'coupe' || parentsVehicle.carClass === 'supercar'
+            ? 'sport'
+            : parentsVehicle.carClass === 'boxy_suv' || parentsVehicle.carClass === 'suv'
+              ? 'suv'
+              : 'sedan',
+      headlightsOn: false,
+      drlOn: false,
+      braking: false,
+      reversing: false,
+    });
+    const distToParentsCar = Math.hypot(
+      player.x - PARENTS_CAR_PARKING_SPOT.x,
+      player.y - PARENTS_CAR_PARKING_SPOT.y
+    );
+    if (distToParentsCar < 320) {
+      ctx.save();
+      const label = `Auto Rodziców · ${parentsVehicle.brand} ${parentsVehicle.modelName}`;
+      ctx.font = '700 9.5px "Plus Jakarta Sans", sans-serif';
+      const tw = Math.min(220, Math.max(120, ctx.measureText(label).width + 16));
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      drawRoundedRect(
+        ctx,
+        PARENTS_CAR_PARKING_SPOT.x - tw / 2,
+        PARENTS_CAR_PARKING_SPOT.y - 54,
+        tw,
+        18,
+        5
+      );
+      ctx.fill();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, PARENTS_CAR_PARKING_SPOT.x, PARENTS_CAR_PARKING_SPOT.y - 42);
+      ctx.restore();
+    }
+  }
 
   // Player's Own Vehicle (pure vector car without floating rectangle label on roadway)
   if (playerVehicle) {

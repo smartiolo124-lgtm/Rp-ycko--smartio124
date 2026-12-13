@@ -135,10 +135,10 @@ export const SceneryQuickInventory: React.FC<SceneryQuickInventoryProps> = ({
           ref={triggerRef}
           type="button"
           onClick={handleToggleInlineOpen}
-          className={`h-7 inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[10px] font-bold shadow cursor-pointer whitespace-nowrap transition-colors ${
+          className={`h-8 inline-flex items-center gap-1.5 rounded-xl px-2.5 text-[10.5px] font-bold shadow cursor-pointer whitespace-nowrap transition-all active:scale-[0.98] ring-1 ${
             isOpen
-              ? 'border-amber-400 bg-amber-600/90 text-white'
-              : 'border-amber-500/60 bg-slate-900/90 hover:bg-slate-800 text-amber-200'
+              ? 'ring-amber-400 bg-amber-600/90 text-white'
+              : 'ring-amber-400/45 bg-white/[0.06] hover:bg-white/[0.12] text-amber-200'
           }`}
           title="Otwórz podręczny ekwipunek (Klawisz I / B)"
         >

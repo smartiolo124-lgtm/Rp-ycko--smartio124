@@ -46,6 +46,7 @@ import {
   playKeyFobChirpAudio,
   SidewalkPedestrianNpc,
   stepSidewalkPedestrians,
+  TopCarSpeedometerCluster,
   TouchInputDirection,
 } from './DrivingCockpitAndTouchHUD';
 
@@ -186,6 +187,14 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
     steering: 'sport',
     exhaust: 'loud',
   });
+
+  useEffect(() => {
+    const def =
+      brandModeSystem.modes.find((m) => m.style === 'normal') || brandModeSystem.modes[0];
+    setActiveModeId(def.id);
+    setExhaustFlapsOpen(def.autoOpenExhaustFlaps && brandModeSystem.hasExhaustFlaps);
+    setAmbientHexOverride(def.ambientHex);
+  }, [car.id, brandModeSystem]);
 
   const [keyFobState, setKeyFobState] = useState<KeyFobState>({
     isLocked: false,
@@ -2243,22 +2252,22 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             {activeAdas.hasIsaTsr && (
               <div
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-0.5 font-mono text-[11px] font-bold ${
+                className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${
                   Math.abs(telemetry.speedKmh) > telemetry.speedLimitKmh + 2
-                    ? 'border-red-500 bg-red-950/90 text-red-200 animate-pulse'
+                    ? 'border-red-500 bg-red-950/90 text-red-200'
                     : 'border-emerald-500/50 bg-slate-900/90 text-emerald-300'
                 }`}
                 title="TSR + ISA: Rozpoznawanie polskich znaków i ochrona przed fotoradarem"
               >
-                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-white border-2 border-red-600 text-[9px] font-black text-slate-950">
+                <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-white border border-red-600 text-[7px] font-black text-slate-950">
                   {telemetry.speedLimitKmh}
                 </span>
                 <span>
                   {Math.abs(telemetry.speedKmh) > telemetry.speedLimitKmh + 2
-                    ? 'ISA LIMIT!'
+                    ? 'LIMIT!'
                     : telemetry.fotoradarAheadM !== null && telemetry.fotoradarAheadM <= 260
-                    ? `ISA RADAR ${Math.round(telemetry.fotoradarAheadM)}m`
-                    : 'ISA/TSR'}
+                    ? `Radar ${Math.round(telemetry.fotoradarAheadM)}m`
+                    : 'ISA'}
                 </span>
               </div>
             )}
@@ -2387,9 +2396,49 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
           }}
         />
 
+        {/* Top Car Speedometer & Tachometer Instrument Cluster */}
+        <div
+          className={`pointer-events-none absolute top-2 z-25 flex ${
+            cameraMode === 'cockpit_pov'
+              ? 'right-2 justify-end'
+              : 'left-1/2 -translate-x-1/2 justify-center'
+          }`}
+        >
+          <TopCarSpeedometerCluster
+            car={car}
+            speedKmh={telemetry.speedKmh}
+            rpm={telemetry.rpm}
+            maxRpm={telemetry.maxRpm}
+            gearbox={gearbox}
+            activeGearLabel={telemetry.gear}
+            engineRunning={engineRunning}
+            fuelPct={fuelPct}
+            engineTempC={telemetry.engineTempC}
+            speedLimitKmh={telemetry.speedLimitKmh}
+            activeModeLabel={brandModeSystem.hasDriveModes ? activeMode.label : undefined}
+            activeModeAccentHex={
+              brandModeSystem.hasDriveModes ? ambientHexOverride || activeMode.accentHex : undefined
+            }
+            selectedSpeedPresetKmh={cruiseSpeedKmh}
+            onSelectSpeedPreset={(v) => {
+              const nextKmh =
+                v === null
+                  ? roadType === 'highway'
+                    ? 120
+                    : roadType === 'national'
+                      ? 90
+                      : 50
+                  : v;
+              setCruiseSpeedKmh(nextKmh);
+              cruiseSpeedRef.current = nextKmh;
+            }}
+            showAutoSpeedPreset
+          />
+        </div>
+
         {impairedHudRisk?.hudSummaryLabel && (
           <div
-            className={`pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20 max-w-[92vw] rounded-xl border px-3 py-1 text-[10px] sm:text-[11px] font-bold shadow-2xl text-center ${
+            className={`pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20 max-w-[92vw] rounded-full border px-2.5 py-0.5 text-[9.5px] font-bold shadow-md text-center ${
               impairedHudRisk.effectiveStopChance === 0
                 ? 'border-emerald-500/60 bg-emerald-950/92 text-emerald-200'
                 : impairedHudRisk.effectiveStopChance <= 0.2
@@ -2425,8 +2474,13 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
             evasiveActive={telemetry.evasiveActive}
             fotoradarAheadM={telemetry.fotoradarAheadM}
             nightVisionTargets={telemetry.nightVisionTargets}
-            brandModeLabel={`${brandModeSystem.systemName}: ${activeMode.label}`}
-            ambientHexOverride={ambientHexOverride}
+            hasDriveModes={brandModeSystem.hasDriveModes}
+            brandModeLabel={
+              brandModeSystem.hasDriveModes
+                ? `${brandModeSystem.systemName}: ${activeMode.label}`
+                : undefined
+            }
+            ambientHexOverride={brandModeSystem.hasDriveModes ? ambientHexOverride : null}
             exhaustFlapsOpen={exhaustFlapsOpen}
             popsBangsActive={telemetry.popsBangsActive}
             engineRunning={engineRunning}

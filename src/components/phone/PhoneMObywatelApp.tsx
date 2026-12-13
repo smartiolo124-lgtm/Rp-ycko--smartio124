@@ -19,7 +19,18 @@ import {
   ShieldCheck,
   Siren,
 } from 'lucide-react';
-import { ASSETS_IMAGES, formatPLN, formatShortDatePL, getExactAge } from '../../game/catalog';
+import {
+  ASSETS_IMAGES,
+  DRIVING_LICENSE_CATEGORIES,
+  DRIVING_LICENSE_CATEGORY_ORDER,
+  evaluateLicenseAgeEligibility,
+  formatDatePL,
+  formatExactAgePL,
+  formatLicenseCategoryCode,
+  formatPLN,
+  formatShortDatePL,
+  getExactAge,
+} from '../../game/catalog';
 import {
   clearJudicialDrivingBanAndCase,
   formatLegalRemainingTime,
@@ -39,7 +50,11 @@ import {
   payAllCourtFines,
   payCourtFine,
 } from '../../game/engine';
-import { getMordDocumentMinutesRemaining, getMordState } from '../../game/mordSystem';
+import {
+  getAllMordDocuments,
+  getMordDocumentMinutesRemaining,
+  getMordState,
+} from '../../game/mordSystem';
 import { getAdulthoodHousingState, LIVING_STATUS_LABELS } from '../../game/adulthoodHousing';
 import { ensureUniqueProfilePesel, isValidPesel } from '../../game/pesel';
 import { CourtFine, SaveGame, VerdictTabStatus } from '../../game/types';
@@ -73,7 +88,35 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
   const copyTimerRef = useRef<number | null>(null);
 
   const mordState = useMemo(() => getMordState(save), [save]);
-  const mordDocMinutesLeft = getMordDocumentMinutesRemaining(save);
+  const earnedCategories = useMemo(() => {
+    const set = new Set(mordState.earnedCategories);
+    if (save.hasDrivingLicense) set.add('B');
+    if (save.trucking?.credentials?.hasCatC) set.add('C');
+    if (save.trucking?.credentials?.hasCatCE) set.add('CE');
+    return DRIVING_LICENSE_CATEGORY_ORDER.filter((cat) => set.has(cat));
+  }, [
+    mordState.earnedCategories,
+    save.hasDrivingLicense,
+    save.trucking?.credentials?.hasCatC,
+    save.trucking?.credentials?.hasCatCE,
+  ]);
+  const hasAnyLicense = earnedCategories.length > 0;
+  const allMordDocs = useMemo(() => getAllMordDocuments(mordState), [mordState]);
+  const processingDocs = useMemo(
+    () => allMordDocs.filter((d) => d.status === 'processing'),
+    [allMordDocs]
+  );
+  const readyDocs = useMemo(
+    () => allMordDocs.filter((d) => d.status === 'ready_for_pickup'),
+    [allMordDocs]
+  );
+  const latestIssuedDate = useMemo(() => {
+    const dates = allMordDocs
+      .filter((d) => d.status === 'issued' && d.issuedDate)
+      .map((d) => d.issuedDate as string)
+      .sort();
+    return dates[dates.length - 1] || save.drivingLicenseDate || save.currentDate;
+  }, [allMordDocs, save.drivingLicenseDate, save.currentDate]);
 
   const legal = getLegalState(save);
   const activeDrivingBan = getActiveDrivingBan(save);
@@ -111,6 +154,7 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
 
   const bankBal = typeof save.bankBalance === 'number' ? save.bankBalance : save.balance;
   const ageYears = getExactAge(save.birthDate, save.currentDate).years;
+  const exactAgeLabel = formatExactAgePL(save.birthDate, save.currentDate);
   const ah = getAdulthoodHousingState(save);
   const pesel = isValidPesel(save.pesel) ? save.pesel : '';
 
@@ -490,25 +534,31 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                           ? 'bg-red-600 text-white'
                           : activeSuspension
                             ? 'bg-amber-600 text-white'
-                            : save.hasDrivingLicense
+                            : hasAnyLicense
                               ? 'bg-emerald-100 text-emerald-700'
-                              : 'bg-slate-100 text-slate-600'
+                              : readyDocs.length > 0
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-slate-100 text-slate-600'
                       }`}
                     >
                       {activeDrivingBan
                         ? '🚫 COFNIĘTE'
                         : activeSuspension
                           ? '⏸️ ZATRZYMANE'
-                          : save.hasDrivingLicense
-                            ? 'Kat. B'
-                            : 'Brak'}
+                          : hasAnyLicense
+                            ? `Kat. ${earnedCategories.map((c) => formatLicenseCategoryCode(c)).join(', ')}`
+                            : readyDocs.length > 0
+                              ? 'Do odbioru'
+                              : processingDocs.length > 0
+                                ? 'Wydawanie'
+                                : 'Brak'}
                     </span>
                   </div>
                   <div>
                     <p className={`text-xs font-bold leading-tight ${activeDrivingBan || activeSuspension ? 'text-red-900' : 'text-slate-900'}`}>
                       {activeDrivingBan || activeSuspension
-                        ? 'mPrawo jazdy Kat. B'
-                        : save.hasDrivingLicense
+                        ? 'mPrawo jazdy'
+                        : hasAnyLicense
                           ? 'mPrawo jazdy'
                           : 'Zdobądź uprawnienia'}
                     </p>
@@ -519,9 +569,13 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                           : `Zakaz do ${formatShortDatePL(activeDrivingBan.untilDate || save.currentDate)}`
                         : activeSuspension
                           ? `Zatrzymane 3 mies. (do ${formatShortDatePL(activeSuspension.untilDate)})`
-                          : save.hasDrivingLicense
+                          : hasAnyLicense
                             ? 'Dokument aktywny'
-                            : 'Egzamin kat. B'}
+                            : readyDocs.length > 0
+                              ? 'Sprawdź odbiór w MORD'
+                              : processingDocs.length > 0
+                                ? 'Trwa drukowanie'
+                                : 'Kat. AM, A1, B, C, C+E'}
                     </p>
                   </div>
                 </button>
@@ -1389,7 +1443,7 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                   <strong>Powód:</strong> {activeSuspension.reason}. Uprawnienia zostaną automatycznie przywrócone po upływie 3 miesięcy. Do tego czasu nie możesz przystępować do egzaminu WORD ani legalnie prowadzić auta.
                 </p>
               </div>
-            ) : save.hasDrivingLicense ? (
+            ) : hasAnyLicense ? (
               <div className="rounded-2xl bg-gradient-to-br from-white via-rose-50/40 to-blue-50/60 border border-slate-300 shadow-sm p-4 space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                   <div className="flex items-center gap-2">
@@ -1428,7 +1482,7 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                   <div>
                     <p className="text-[10px] text-slate-500">4a. Data wydania</p>
                     <p className="font-mono font-bold text-slate-800">
-                      {formatShortDatePL(save.drivingLicenseDate || save.currentDate)}
+                      {formatShortDatePL(latestIssuedDate)}
                     </p>
                   </div>
                   <div className="col-span-2 flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
@@ -1466,7 +1520,7 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                   <div>
                     <span className="text-[10px] text-slate-500 block">9. Kategorie</span>
                     <span className="font-mono font-black text-[#0b4ea2]">
-                      {['AM', 'B1', ...mordState.earnedCategories].filter((v, i, a) => a.indexOf(v) === i).join(' · ')}
+                      {earnedCategories.map((c) => formatLicenseCategoryCode(c)).join(' · ')}
                     </span>
                   </div>
                   <div className="text-right">
@@ -1490,41 +1544,92 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                       Uprawnienia kierowcy — System MORD
                     </h4>
                     <p className="text-[10px] text-slate-500">
-                      Egzaminy państwowe odbywają się wyłącznie w budynku MORD
+                      Twój dokładny wiek: <strong className="text-slate-700">{exactAgeLabel}</strong>
                     </p>
                   </div>
                 </div>
 
-                {ageYears < 18 ? (
-                  <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-[11px] text-amber-800">
-                    Masz obecnie <strong>{ageYears} lat</strong>. Zapis na egzamin na prawo jazdy kat. B w aplikacji MORD odblokuje się po ukończeniu 18 roku życia.
-                  </div>
-                ) : mordState.documentB.status === 'processing' ? (
-                  <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-1 text-[11px] text-amber-900">
-                    <p className="font-extrabold">
-                      Trwa wydawanie dokumentu Prawa Jazdy kat. B
-                    </p>
-                    <p>
-                      Egzamin państwowy zdany! Pozostało{' '}
-                      <strong className="font-mono">{mordDocMinutesLeft} min</strong> czasu w grze do pojawienia się dokumentu w mObywatelu.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5 rounded-xl bg-slate-50 border border-slate-200 p-3 text-[11px] text-slate-700">
-                    <p className="font-bold text-slate-900">
-                      Zdawanie egzaminów na telefonie zostało wyłączone.
-                    </p>
-                    <p className="leading-snug">
-                      Aby zdobyć prawo jazdy kat. B: zapisz się w aplikacji <strong>MORD</strong>, a w dniu egzaminu udaj się osobiście do ośrodka <strong>MORD</strong> w Centrum Nowego Miasta Bursztynowego na <strong>plac manewrowy</strong>.
-                    </p>
-                    <div className="flex items-center justify-between pt-1 text-[10px] font-bold text-[#0b4ea2]">
-                      <span>
-                        Plac manewrowy kat. B:{' '}
-                        {mordState.practicalPassedCategories.includes('B') ? 'ZDANY' : 'Do zdania'}
-                      </span>
+                {readyDocs.map((doc) => {
+                  const spec = DRIVING_LICENSE_CATEGORIES[doc.category];
+                  const ageCheck = evaluateLicenseAgeEligibility(
+                    save.birthDate,
+                    save.currentDate,
+                    spec.minAgeYears
+                  );
+                  return (
+                    <div
+                      key={doc.category}
+                      className={`rounded-xl border p-3 space-y-1 text-[11px] ${
+                        ageCheck.canPickupDocument
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                      }`}
+                    >
+                      <p className="font-extrabold">
+                        {ageCheck.canPickupDocument
+                          ? `Dokument kat. ${spec.displayCode} gotowy do odbioru!`
+                          : `Blankiet kat. ${spec.displayCode} wydrukowany — oczekiwanie na ${spec.minAgeYears}. urodziny`}
+                      </p>
+                      <p>
+                        {ageCheck.canPickupDocument
+                          ? 'Odbierz dokument w aplikacji MORD lub w Biurze MORD, aby pojawił się w mObywatelu.'
+                          : `Egzamin zdany! Odbiór gotowego dokumentu odblokuje się po ukończeniu ${spec.minAgeYears} lat (od ${formatDatePL(ageCheck.fullMinAgeDate)}, pozostało ${ageCheck.daysUntilFullAge} dni).`}
+                      </p>
                     </div>
-                  </div>
-                )}
+                  );
+                })}
+
+                {processingDocs.map((doc) => {
+                  const minsLeft = getMordDocumentMinutesRemaining(save, doc.category);
+                  const spec = DRIVING_LICENSE_CATEGORIES[doc.category];
+                  return (
+                    <div
+                      key={doc.category}
+                      className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-1 text-[11px] text-amber-900"
+                    >
+                      <p className="font-extrabold">
+                        Trwa wydawanie dokumentu Prawa Jazdy kat. {spec.displayCode}
+                      </p>
+                      <p>
+                        Egzamin państwowy zdany! Pozostało{' '}
+                        <strong className="font-mono">{minsLeft} min</strong> czasu w grze do zakończenia druku blankietu.
+                      </p>
+                    </div>
+                  );
+                })}
+
+                <div className="space-y-2 rounded-xl bg-slate-50 border border-slate-200 p-3 text-[11px] text-slate-700">
+                  <p className="font-bold text-slate-900">
+                    Zasady zapisu na kurs/egzamin (-3 miesiące przed wiekiem minimalnym):
+                  </p>
+                  <ul className="space-y-1 text-[10.5px] leading-snug">
+                    {DRIVING_LICENSE_CATEGORY_ORDER.map((cat) => {
+                      const spec = DRIVING_LICENSE_CATEGORIES[cat];
+                      const ageCheck = evaluateLicenseAgeEligibility(
+                        save.birthDate,
+                        save.currentDate,
+                        spec.minAgeYears
+                      );
+                      return (
+                        <li key={cat} className="flex items-center justify-between gap-2">
+                          <span>
+                            <strong>Kat. {spec.displayCode}</strong> (od {spec.minAgeYears} lat)
+                          </span>
+                          <span className={ageCheck.canEnrollAndTakeExam ? 'text-emerald-700 font-bold' : 'text-slate-500'}>
+                            {ageCheck.canPickupDocument
+                              ? 'Pełny wiek ✓'
+                              : ageCheck.canEnrollAndTakeExam
+                                ? `Kurs/egzamin OK (od ${ageCheck.enrollMinAgeLabel})`
+                                : `Zapis od ${ageCheck.enrollMinAgeLabel}`}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <p className="text-[10px] text-slate-500 pt-1 border-t border-slate-200">
+                    Kurs i egzamin państwowy możesz rozpocząć na 3 miesiące przed wymaganym wiekiem, a odbiór dokumentu w MORD następuje po ukończeniu pełnego wieku minimalnego.
+                  </p>
+                </div>
 
                 {onOpenMordApp && (
                   <button

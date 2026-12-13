@@ -153,6 +153,21 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
             parentsWealthLabel: wealthOpt.label,
             friendsRelationLabel: friendsOpt.label,
             maxFamilyLoan: maxFamilyLimit,
+            parentsVehicleLabel: save.parentsVehicle?.hasCar
+              ? `${save.parentsVehicle.label} (${save.parentsVehicle.paintName})`
+              : 'Brak samochodu w domu',
+            secondarySchoolProgramName: save.secondarySchoolProgramName || null,
+            secondarySchoolTrack: save.secondarySchoolTrack || null,
+            schoolEnrollmentPending: Boolean(save.schoolEnrollmentPending),
+            parentCarPromise: save.parentCarPromise?.offered
+              ? {
+                  status: save.parentCarPromise.status,
+                  speaker: save.parentCarPromise.speaker,
+                  promisedTierLabel: save.parentCarPromise.promisedTierLabel,
+                  requiredGrades: save.parentCarPromise.requiredGrades,
+                  requiredKnowledge: save.parentCarPromise.requiredKnowledge,
+                }
+              : null,
           },
         }),
       });
@@ -295,7 +310,76 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
                 {ah.currentAddress} · {ah.livingStatus === 'parents' ? 'Mieszkacie razem (ul. Słoneczna 12)' : 'Dom Rodziców: ul. Słoneczna 12'}
               </p>
             </div>
+            <div className="col-span-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <p className="text-slate-500 dark:text-slate-400">Pojazd rodziców przed domem</p>
+              {save.parentsVehicle?.hasCar ? (
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="h-3.5 w-3.5 rounded-full border border-slate-300 dark:border-slate-600 shrink-0"
+                      style={{ backgroundColor: save.parentsVehicle.paintHex }}
+                    />
+                    <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                      {save.parentsVehicle.label}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                    ~{formatPLN(save.parentsVehicle.estimatedValuePln)}
+                  </span>
+                </div>
+              ) : (
+                <p className="mt-0.5 font-medium text-slate-700 dark:text-slate-300">
+                  {save.parentsVehicle?.label || 'Brak samochodu (rodzina korzysta z komunikacji miejskiej)'}
+                </p>
+              )}
+              {save.parentsVehicle?.note && (
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  {save.parentsVehicle.note}
+                </p>
+              )}
+            </div>
           </div>
+
+          {save.parentCarPromise?.offered && (
+            <div
+              className={`rounded-lg border p-3.5 text-xs space-y-2 ${
+                save.parentCarPromise.status === 'fulfilled'
+                  ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40'
+                  : save.parentCarPromise.status === 'missed'
+                    ? 'border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30'
+                    : 'border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  Obietnica auta za szkołę ({save.parentCarPromise.speaker})
+                </span>
+                <span className="font-mono text-[11px] font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
+                  {save.parentCarPromise.status === 'fulfilled'
+                    ? 'Spełniona'
+                    : save.parentCarPromise.status === 'missed'
+                      ? 'Niespełniona'
+                      : 'Aktywna'}
+                </span>
+              </div>
+              <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                „{save.parentCarPromise.speechText}”
+              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                <span>
+                  Średnia: {save.grades.toFixed(2)} / {save.parentCarPromise.requiredGrades.toFixed(2)}
+                </span>
+                <span>
+                  Wiedza: {save.knowledge} / {save.parentCarPromise.requiredKnowledge}
+                </span>
+              </div>
+              {save.parentCarPromise.deliveredCarLabel && (
+                <p className="font-medium text-emerald-800 dark:text-emerald-300">
+                  Przekazane auto: {save.parentCarPromise.deliveredCarLabel}
+                </p>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Small Family Loan Request Form */}

@@ -1,19 +1,22 @@
 import React, { useRef, useState } from 'react';
-import { Dices, Download, Palette, Play, Plus, RotateCcw, Save, Upload } from 'lucide-react';
+import { Car, Dices, Download, GraduationCap, Palette, Play, Plus, RefreshCw, RotateCcw, Save, Upload } from 'lucide-react';
 import {
   ASSETS_IMAGES,
   computeStartingPreview,
-  DEFAULT_START_PREFERENCES,
-  EDUCATION_BACKGROUND_OPTIONS,
   FAMILY_RELATION_OPTIONS,
   formatDatePL,
   formatPLN,
   FRIENDS_RELATION_OPTIONS,
   generateRandomPolishName,
+  getDefaultParentsVehicleForWealth,
   getEducationOption,
   getExactAge,
+  getFamilyRelationOption,
+  getFriendsRelationOption,
+  getParentsWealthOption,
   JOBS_CATALOG,
   PARENTS_WEALTH_OPTIONS,
+  randomizeStartProfileSetup,
 } from '../game/catalog';
 import { getNetWorth, getTotalBankDebt, getTotalFamilyDebt } from '../game/engine';
 import { STARTING_MOOD_OPTIONS } from '../game/happiness';
@@ -21,9 +24,9 @@ import { exportSlotToJson, parseImportedSlotJson } from '../game/storage';
 import { THEME_OPTIONS, ThemeId } from '../game/theme';
 import {
   CharacterStartPreferences,
-  EducationBackgroundId,
   FamilyRelationId,
   FriendsRelationId,
+  ParentsVehicleSpec,
   ParentsWealthId,
   SaveGame,
   SaveSlotsStore,
@@ -67,7 +70,7 @@ const MONTHS_PL = [
   'Grudzień',
 ];
 
-const QUICK_AGE_PRESETS = [17, 18, 20, 22, 25, 30, 35];
+const FIXED_STARTING_AGE = 14;
 
 export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
   store,
@@ -83,43 +86,40 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
   const [creatingSlot, setCreatingSlot] = useState<SlotId | null>(null);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
-  const [startingAge, setStartingAge] = useState<number>(17);
-  const [education, setEducation] = useState<EducationBackgroundId>(DEFAULT_START_PREFERENCES.education);
-  const [familyRelation, setFamilyRelation] = useState<FamilyRelationId>(DEFAULT_START_PREFERENCES.familyRelation);
-  const [parentsWealth, setParentsWealth] = useState<ParentsWealthId>(DEFAULT_START_PREFERENCES.parentsWealth);
-  const [friendsRelation, setFriendsRelation] = useState<FriendsRelationId>(DEFAULT_START_PREFERENCES.friendsRelation);
-  const [startMonthChoice, setStartMonthChoice] = useState<string>('random');
+  const [familyRelation, setFamilyRelation] = useState<FamilyRelationId>('normalne');
+  const [parentsWealth, setParentsWealth] = useState<ParentsWealthId>('sredni');
+  const [parentsVehicle, setParentsVehicle] = useState<ParentsVehicleSpec>(() =>
+    getDefaultParentsVehicleForWealth('sredni')
+  );
+  const [friendsRelation, setFriendsRelation] = useState<FriendsRelationId>('wspierajacy');
   const [birthMonth, setBirthMonth] = useState(9);
   const [birthDay, setBirthDay] = useState(1);
-  const [startingMood, setStartingMood] = useState<StartingHappinessMood>('random');
+  const [startingMood, setStartingMood] = useState<Exclude<StartingHappinessMood, 'random'>>('moderate');
   const [confirmResetSlot, setConfirmResetSlot] = useState<SlotId | null>(null);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importTargetSlot, setImportTargetSlot] = useState<SlotId | null>(null);
 
-  const handleStartCreate = (slotId: SlotId) => {
-    setCreatingSlot(slotId);
-    setFirstName('');
-    setLastName('');
-    setStartingAge(17);
-    setEducation(DEFAULT_START_PREFERENCES.education);
-    setFamilyRelation(DEFAULT_START_PREFERENCES.familyRelation);
-    setParentsWealth(DEFAULT_START_PREFERENCES.parentsWealth);
-    setFriendsRelation(DEFAULT_START_PREFERENCES.friendsRelation);
-    setStartMonthChoice('random');
-    setBirthMonth(9);
-    setBirthDay(1);
-    setStartingMood('random');
+  const rollStartFate = (alsoRollName = false) => {
+    const rolled = randomizeStartProfileSetup();
+    setFamilyRelation(rolled.familyRelation);
+    setParentsWealth(rolled.parentsWealth);
+    setParentsVehicle(rolled.parentsVehicle);
+    setFriendsRelation(rolled.friendsRelation);
+    setStartingMood(rolled.startingMood);
+    if (alsoRollName) {
+      const generated = generateRandomPolishName();
+      setFirstName(generated.firstName);
+      setLastName(generated.lastName);
+    }
     setNotice(null);
   };
 
-  const handleAgeChange = (nextAgeRaw: number) => {
-    const safeAge = Math.max(17, Math.min(45, Math.round(nextAgeRaw || 17)));
-    setStartingAge(safeAge);
-    const currentEdu = EDUCATION_BACKGROUND_OPTIONS.find((e) => e.id === education);
-    if (currentEdu && safeAge < currentEdu.minAge) {
-      setEducation('liceum');
-    }
+  const handleStartCreate = (slotId: SlotId) => {
+    setCreatingSlot(slotId);
+    setBirthMonth(9);
+    setBirthDay(1);
+    rollStartFate(true);
   };
 
   const handleRandomizeName = () => {
@@ -130,13 +130,19 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
   };
 
   const currentPreferences: CharacterStartPreferences = {
-    education,
+    education: 'podstawowe',
     familyRelation,
     parentsWealth,
     friendsRelation,
+    parentsVehicle,
   };
 
-  const livePreview = computeStartingPreview(startingAge, currentPreferences);
+  const livePreview = computeStartingPreview(FIXED_STARTING_AGE, currentPreferences);
+  const famOpt = getFamilyRelationOption(familyRelation);
+  const wealthOpt = getParentsWealthOption(parentsWealth);
+  const friendsOpt = getFriendsRelationOption(friendsRelation);
+  const moodOpt =
+    STARTING_MOOD_OPTIONS.find((m) => m.id === startingMood) ?? STARTING_MOOD_OPTIONS[3];
 
   const handleSubmitCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -152,14 +158,12 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
       return;
     }
     const fullName = `${trimmedFirst} ${trimmedLast}`;
-    const safeAge = Math.max(17, Math.min(45, Math.round(startingAge || 17)));
-    const parsedStartMonth = startMonthChoice === 'random' ? undefined : Number(startMonthChoice);
     onCreateSlot(
       creatingSlot,
       fullName,
-      safeAge,
+      FIXED_STARTING_AGE,
       currentPreferences,
-      parsedStartMonth,
+      9,
       birthMonth,
       birthDay,
       startingMood
@@ -230,7 +234,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
               {isFullScreen ? 'Wybierz slot i stwórz własną historię od zera' : 'Zapisy gry i 3 niezależne sloty'}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Samodzielnie ustaw wiek startowy, ukończoną szkołę, relacje z rodziną, status majątkowy rodziców oraz otoczenie znajomych. Każdy z 3 slotów zapisuje odrębne konto bankowe, auta, nieruchomości i historię życia.
+              Każda nowa postać zaczyna w wieku 14 lat świeżo po ukończeniu 8. klasy, z wylosowanymi relacjami rodzinnymi, majątkiem domu, autem rodziców, ekipą znajomych oraz nastrojem. Wybór szkoły średniej i kierunku otwiera się przy pierwszym podejściu do szkoły na mapie.
             </p>
           </div>
 
@@ -334,12 +338,16 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
             const totalDebt = getTotalBankDebt(save) + getTotalFamilyDebt(save);
             const netWorth = getNetWorth(save);
             const job = JOBS_CATALOG.find((j) => j.id === save.currentJobId);
-            const eduLabel = getEducationOption(save.startPreferences?.education).shortLabel;
-            const statusText = save.inSchool
-              ? `${eduLabel} (klasa ${save.schoolYear}) · śr. ${save.grades.toFixed(2)}`
-              : job
-                ? job.title
-                : `${eduLabel} · szuka pracy`;
+            const eduLabel = save.secondarySchoolProgramName
+              ? save.secondarySchoolProgramName
+              : getEducationOption(save.startPreferences?.education).shortLabel;
+            const statusText = save.schoolEnrollmentPending
+              ? 'Po 8. klasie · rekrutacja do szkoły'
+              : save.inSchool
+                ? `${eduLabel} (klasa ${save.schoolYear}) · śr. ${save.grades.toFixed(2)}`
+                : job
+                  ? job.title
+                  : `${eduLabel} · szuka pracy`;
 
             return (
               <div
@@ -501,96 +509,51 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
               <div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">Kreator nowej postaci · Slot {creatingSlot}</p>
                 <h2 className="font-display text-2xl font-semibold text-slate-900 dark:text-slate-100">
-                  Ustaw własne preferencje startowe
+                  Start 14-latka po 8. klasie
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => setCreatingSlot(null)}
-                className="rounded-lg border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-              >
-                Zamknij
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => rollStartFate(false)}
+                  className="inline-flex items-center gap-2 rounded-lg bg-amber-500 hover:bg-amber-400 px-3.5 py-2 text-xs font-semibold text-slate-950 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Przeroluj los startowy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreatingSlot(null)}
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                >
+                  Zamknij
+                </button>
+              </div>
             </div>
 
-            {/* 01. Wiek startowy i kalendarz */}
+            {/* 01. Stały start: 14 lat i ukończona 8. klasa */}
             <section className="space-y-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div>
                   <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                    01. Od jakiego wieku chcesz zacząć grę?
+                    01. Wiek startowy i etap edukacji
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {startingAge < 18
-                      ? 'Start jako nieletni uczeń — szkoła i prace dorywcze, a w 18. urodziny pełne odblokowanie funkcji 18+.'
-                      : 'Start jako osoba pełnoletnia (18+) — od razu dostęp do pracy na etacie, zakupu aut, kredytów, giełdy i kasyna.'}
+                    Każdy nowy profil startuje zawsze w wieku 14 lat z ukończoną 8. klasą szkoły podstawowej. Po wejściu do gry podejdź do szkoły na mapie, aby wybrać zawodówkę, technikum lub liceum i swój kierunek.
                   </p>
                 </div>
                 <span className="font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                  {startingAge} lat
+                  14 lat · po 8. klasie
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {QUICK_AGE_PRESETS.map((presetAge) => (
-                  <button
-                    key={presetAge}
-                    type="button"
-                    onClick={() => handleAgeChange(presetAge)}
-                    className={`rounded-lg px-3.5 py-2 text-xs font-medium font-mono tabular-nums transition-colors cursor-pointer whitespace-nowrap ${
-                      startingAge === presetAge
-                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                        : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-500'
-                    }`}
-                  >
-                    {presetAge} lat
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 items-end">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300" htmlFor="startingAgeInput">
-                    Dokładny wiek (17–45 lat)
-                  </label>
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="range"
-                      min={17}
-                      max={45}
-                      value={startingAge}
-                      onChange={(e) => handleAgeChange(Number(e.target.value))}
-                      className="flex-1 accent-slate-900 dark:accent-emerald-500"
-                    />
-                    <input
-                      id="startingAgeInput"
-                      type="number"
-                      min={17}
-                      max={45}
-                      value={startingAge}
-                      onChange={(e) => handleAgeChange(Number(e.target.value))}
-                      className="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300" htmlFor="startMonthSelect">
-                    Miesiąc startu w grze
-                  </label>
-                  <select
-                    id="startMonthSelect"
-                    value={startMonthChoice}
-                    onChange={(e) => setStartMonthChoice(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
-                  >
-                    <option value="random">Losowy miesiąc</option>
-                    {MONTHS_PL.map((m, idx) => (
-                      <option key={m} value={String(idx + 1)}>
-                        {m} 2026
-                      </option>
-                    ))}
-                  </select>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 items-end">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-4 py-3">
+                  <p className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">Wykształcenie startowe</p>
+                  <p className="mt-1 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <GraduationCap className="w-4 h-4 text-amber-500" />
+                    Ukończona 8. klasa SP
+                  </p>
                 </div>
 
                 <div className="space-y-1.5">
@@ -636,7 +599,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                     02. Imię i nazwisko postaci
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Wpisz własne dane albo wylosuj losowe polskie imię i nazwisko jednym kliknięciem.
+                    Imię zostało wstępnie wylosowane — możesz je zmienić ręcznie lub wylosować nowe.
                   </p>
                 </div>
                 <button
@@ -683,202 +646,110 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
               </div>
             </section>
 
-            {/* 03. Szkoła / wykształcenie */}
-            <section className="space-y-3 pt-6 border-t border-slate-200 dark:border-slate-800">
-              <div>
-                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                  03. {startingAge <= 18 ? 'Do jakiej szkoły chodzisz / co ukończyłeś?' : 'Jaką szkołę ukończyłeś?'}
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Wpływa na wiedzę startową, wiarygodność BIK oraz dodatek do wypłat na pełnym etacie.
-                </p>
+            {/* 03. Automatycznie wylosowany los startowy */}
+            <section className="space-y-4 pt-6 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                    03. Wylosowana sytuacja rodzinna, auto rodziców i samopoczucie
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    System automatycznie losuje relacje rodzinne, majątek, samochód rodziców przed domem, znajomych oraz humor (od depresyjnego po uśmiechniętego).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => rollStartFate(false)}
+                  className="inline-flex items-center gap-2 rounded-lg border border-amber-400/70 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2 text-xs font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Przeroluj los
+                </button>
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {EDUCATION_BACKGROUND_OPTIONS.map((opt) => {
-                  const locked = startingAge < opt.minAge;
-                  const selected = education === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={locked}
-                      onClick={() => setEducation(opt.id)}
-                      className={`text-left rounded-xl border p-4 transition-colors ${
-                        locked
-                          ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 opacity-50 cursor-not-allowed'
-                          : selected
-                            ? 'border-slate-900 dark:border-slate-100 bg-slate-50 dark:bg-slate-800 cursor-pointer'
-                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-slate-400 dark:hover:border-slate-600 cursor-pointer'
-                      }`}
-                    >
-                      <div className="flex items-baseline justify-between gap-2">
-                        <p className="font-semibold text-sm text-slate-900 dark:text-slate-100">{opt.label}</p>
-                        {locked && (
-                          <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
-                            Od {opt.minAge} lat
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{opt.subtitle}</p>
-                      <p className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
-                        Wiedza baza: {opt.knowledgeBase} · Premia etat: +{opt.salaryBonusPct}%
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
 
-            {/* 04. Relacje rodzinne */}
-            <section className="space-y-3 pt-6 border-t border-slate-200 dark:border-slate-800">
-              <div>
-                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                  04. Relacje rodzinne
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Decyduje o zaufaniu rodziców, tonie ich wiadomości na czacie i gotowości do pożyczek rodzinnych.
-                </p>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {FAMILY_RELATION_OPTIONS.map((opt) => {
-                  const selected = familyRelation === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setFamilyRelation(opt.id)}
-                      className={`text-left rounded-xl border p-4 transition-colors cursor-pointer ${
-                        selected
-                          ? 'border-slate-900 dark:border-slate-100 bg-slate-50 dark:bg-slate-800'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-slate-400 dark:hover:border-slate-600'
-                      }`}
-                    >
-                      <p className="font-semibold text-sm text-slate-900 dark:text-slate-100">{opt.label}</p>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{opt.subtitle}</p>
-                      <p className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
-                        Zaufanie: {opt.trustBase}/100 · Stres: {opt.stressDelta >= 0 ? `+${opt.stressDelta}` : opt.stressDelta}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-1.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Relacje rodzinne
+                  </p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{famOpt.label}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{famOpt.subtitle}</p>
+                  <p className="pt-2 border-t border-slate-200/70 dark:border-slate-800 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
+                    Zaufanie: {famOpt.trustBase}/100 · Stres: {famOpt.stressDelta >= 0 ? `+${famOpt.stressDelta}` : famOpt.stressDelta}
+                  </p>
+                </div>
 
-            {/* 05. Status majątkowy u rodziców */}
-            <section className="space-y-3 pt-6 border-t border-slate-200 dark:border-slate-800">
-              <div>
-                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                  05. Status majątkowy u rodziców
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Określa zamożność domu rodzinnego — wpływa na kapitał startowy i limit pomocy od rodziny.
-                </p>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {PARENTS_WEALTH_OPTIONS.map((opt) => {
-                  const selected = parentsWealth === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setParentsWealth(opt.id)}
-                      className={`text-left rounded-xl border p-4 transition-colors cursor-pointer ${
-                        selected
-                          ? 'border-slate-900 dark:border-slate-100 bg-slate-50 dark:bg-slate-800'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-slate-400 dark:hover:border-slate-600'
-                      }`}
-                    >
-                      <p className="font-semibold text-sm text-slate-900 dark:text-slate-100">{opt.label}</p>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{opt.subtitle}</p>
-                      <p className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
-                        Baza start: {formatPLN(opt.startingCashBase)} · Limit pożyczki: {formatPLN(opt.maxFamilyLoanBase)}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-1.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Status majątkowy rodziców
+                  </p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{wealthOpt.label}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{wealthOpt.subtitle}</p>
+                  <p className="pt-2 border-t border-slate-200/70 dark:border-slate-800 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
+                    Limit pożyczki: {formatPLN(livePreview.maxFamilyLoan)}
+                  </p>
+                </div>
 
-            {/* 06. Relacje ze znajomymi */}
-            <section className="space-y-3 pt-6 border-t border-slate-200 dark:border-slate-800">
-              <div>
-                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                  06. Relacje ze znajomymi
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Kształtuje efekty spotkań na mieście, komentarze i zasięgi na Instagramie oraz możliwość proszenia znajomych o BLIK.
-                </p>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {FRIENDS_RELATION_OPTIONS.map((opt) => {
-                  const selected = friendsRelation === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setFriendsRelation(opt.id)}
-                      className={`text-left rounded-xl border p-4 transition-colors cursor-pointer ${
-                        selected
-                          ? 'border-slate-900 dark:border-slate-100 bg-slate-50 dark:bg-slate-800'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-slate-400 dark:hover:border-slate-600'
-                      }`}
-                    >
-                      <p className="font-semibold text-sm text-slate-900 dark:text-slate-100">{opt.label}</p>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{opt.subtitle}</p>
-                      <p className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
-                        IG start: {opt.initialFollowers} obs. · BLIK znajomi: {opt.blikAllowed ? 'Tak' : 'Brak'}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-1.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Pojazd rodziców przed domem
+                  </p>
+                  <p className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <Car className="w-4 h-4 text-sky-500 shrink-0" />
+                    <span>{parentsVehicle.label}</span>
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{parentsVehicle.note}</p>
+                  {parentsVehicle.hasCar && (
+                    <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 flex items-center gap-2 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
+                      <span
+                        className="inline-block h-3 w-3 rounded-sm border border-slate-400/50"
+                        style={{ backgroundColor: parentsVehicle.paintHex }}
+                      />
+                      <span>{parentsVehicle.paintName} · ok. {formatPLN(parentsVehicle.estimatedValuePln)}</span>
+                    </div>
+                  )}
+                </div>
 
-            {/* 07. Początkowe samopoczucie */}
-            <section className="space-y-3 pt-6 border-t border-slate-200 dark:border-slate-800">
-              <div>
-                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                  07. Początkowe samopoczucie / Szczęście
-                </h3>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {STARTING_MOOD_OPTIONS.map((opt) => {
-                  const selected = startingMood === opt.id;
-                  return (
-                    <button
-                      type="button"
-                      key={opt.id}
-                      onClick={() => setStartingMood(opt.id)}
-                      className={`text-left rounded-xl border p-3.5 transition-colors cursor-pointer ${
-                        selected
-                          ? 'border-slate-900 dark:border-slate-100 bg-slate-50 dark:bg-slate-800'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-slate-300 dark:hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-base">{opt.emoji}</span>
-                        {opt.initialValue !== null && (
-                          <span className="font-mono text-xs font-semibold tabular-nums text-slate-500 dark:text-slate-400">
-                            {opt.initialValue}%
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {opt.title}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
-                        {opt.subtitle}
-                      </p>
-                    </button>
-                  );
-                })}
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-1.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Relacje ze znajomymi
+                  </p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{friendsOpt.label}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{friendsOpt.subtitle}</p>
+                  <p className="pt-2 border-t border-slate-200/70 dark:border-slate-800 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
+                    IG start: {friendsOpt.initialFollowers} obs. · BLIK: {friendsOpt.blikAllowed ? 'Tak' : 'Brak'}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-1.5 md:col-span-2 lg:col-span-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Wylosowane samopoczucie startowe
+                    </p>
+                    <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                      {moodOpt.initialValue ?? 35}%
+                    </span>
+                  </div>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {moodOpt.emoji} {moodOpt.title}
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{moodOpt.subtitle}</p>
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-sky-500 transition-all"
+                        style={{ width: `${moodOpt.initialValue ?? 35}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
             </section>
 
             {/* Live Computed Starting Summary */}
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-5 space-y-3">
               <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Podsumowanie parametrów startowych (wyliczone z Twoich wyborów)
+                Podsumowanie parametrów startowych 14-latka
               </p>
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5 text-xs">
                 <div>
@@ -888,7 +759,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                   </p>
                 </div>
                 <div>
-                  <p className="text-slate-500 dark:text-slate-400">Wiedza</p>
+                  <p className="text-slate-500 dark:text-slate-400">Wiedza po 8. kl.</p>
                   <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                     {livePreview.startingKnowledge} / 100
                   </p>
@@ -914,20 +785,30 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => setCreatingSlot(null)}
-                className="rounded-lg border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                onClick={() => rollStartFate(true)}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
               >
-                Anuluj
+                <RefreshCw className="w-4 h-4" />
+                Wylosuj wszystko od nowa
               </button>
-              <button
-                type="submit"
-                className="rounded-lg bg-slate-900 dark:bg-slate-100 px-5 py-2.5 text-sm font-medium text-white dark:text-slate-900 hover:opacity-90 cursor-pointer whitespace-nowrap"
-              >
-                Stwórz postać ({startingAge} lat) i zacznij grę
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setCreatingSlot(null)}
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                >
+                  Anuluj
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-slate-900 dark:bg-slate-100 px-5 py-2.5 text-sm font-medium text-white dark:text-slate-900 hover:opacity-90 cursor-pointer whitespace-nowrap"
+                >
+                  Stwórz 14-latka i zacznij grę
+                </button>
+              </div>
             </div>
           </form>
         )}
@@ -935,15 +816,15 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
         {/* Footer Info */}
         <div className="border-t border-slate-200 dark:border-slate-800 pt-6 grid grid-cols-1 gap-4 md:grid-cols-3 text-xs text-slate-600 dark:text-slate-400">
           <div>
-            <p className="font-semibold text-slate-800 dark:text-slate-200 mb-1">Pełna swoboda startu</p>
+            <p className="font-semibold text-slate-800 dark:text-slate-200 mb-1">Start 14-latka po 8. klasie</p>
             <p>
-              Zamiast gotowych szablonów sam składasz swoją historię: od 17-latka bez grosza i bez znajomych po 30-letniego absolwenta z zamożnej rodziny.
+              Rozpoczynasz dokładnie w wieku 14 lat z losowym bagażem życiowym. Gdy pierwszy raz podejdziesz do szkoły na mapie, wybierzesz zawodówkę, technikum lub liceum i swój kierunek.
             </p>
           </div>
           <div>
-            <p className="font-semibold text-slate-800 dark:text-slate-200 mb-1">Realny wpływ na rozgrywkę</p>
+            <p className="font-semibold text-slate-800 dark:text-slate-200 mb-1">Rodzina, auto rodziców i motywacja</p>
             <p>
-              Wykształcenie podnosi zarobki na etacie, status rodziców kształtuje wsparcie i rozmowy AI, a znajomi wpływają na spotkania, BLIK i Instagram.
+              Zamożność rodziców wpływa na ich auto pod domem, wsparcie i rozmowy AI. Czasami rodzice potrafią też obiecać zakup pierwszego auta za efektywne ukończenie szkoły!
             </p>
           </div>
           <div>

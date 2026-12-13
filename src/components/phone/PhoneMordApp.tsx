@@ -15,13 +15,20 @@ import {
   Truck,
   XCircle,
 } from 'lucide-react';
-import { formatDatePL, formatGameTime, formatPLN, getExactAge } from '../../game/catalog';
+import { formatDatePL, formatGameTime, formatPLN } from '../../game/catalog';
 import {
   bookMordExam,
   checkMordBookingEligibility,
   collectMordLicenseDocument,
+  DRIVING_LICENSE_CATEGORIES,
+  DRIVING_LICENSE_CATEGORY_ORDER,
+  evaluateLicenseAgeEligibility,
+  formatExactAgePL,
+  formatLicenseCategoryCode,
   generateAvailableMordSlots,
+  getAllMordDocuments,
   getDaysUntilIso,
+  getMordDocumentForCategory,
   getMordDocumentMinutesRemaining,
   getMordState,
   getUnreadMordNotificationsCount,
@@ -71,7 +78,13 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
   onAdvanceTime,
 }) => {
   const [tab, setTab] = useState<MordAppTab>('book');
-  const [selectedCategory, setSelectedCategory] = useState<MordLicenseCategory>('B');
+  const [selectedCategory, setSelectedCategory] = useState<MordLicenseCategory>(() => {
+    const canB = evaluateLicenseAgeEligibility(save.birthDate, save.currentDate, 18).canEnrollAndTakeExam;
+    if (canB) return 'B';
+    const canA1 = evaluateLicenseAgeEligibility(save.birthDate, save.currentDate, 16).canEnrollAndTakeExam;
+    if (canA1) return 'A1';
+    return 'AM';
+  });
   const [slotSeed, setSlotSeed] = useState<number>(() => Date.now());
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -85,25 +98,35 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
 
   const mord = useMemo(() => getMordState(save), [save]);
   const unreadCount = useMemo(() => getUnreadMordNotificationsCount(save), [save]);
-  const ageYears = getExactAge(save.birthDate, save.currentDate).years;
+  const ageLabel = useMemo(
+    () => formatExactAgePL(save.birthDate, save.currentDate),
+    [save.birthDate, save.currentDate]
+  );
   const bankBalance = typeof save.bankBalance === 'number' ? save.bankBalance : save.balance;
 
-  const hasLicenseB = Boolean(save.hasDrivingLicense) || mord.earnedCategories.includes('B');
-  const hasLicenseC =
-    mord.earnedCategories.includes('C') || Boolean(save.trucking?.credentials?.hasCatC);
-  const hasLicenseCE =
-    mord.earnedCategories.includes('CE') || Boolean(save.trucking?.credentials?.hasCatCE);
+  const hasCategoryLicense = (cat: MordLicenseCategory): boolean => {
+    if (mord.earnedCategories.includes(cat)) return true;
+    if (cat === 'B' && Boolean(save.hasDrivingLicense)) return true;
+    if (cat === 'C' && Boolean(save.trucking?.credentials?.hasCatC)) return true;
+    if (cat === 'CE' && Boolean(save.trucking?.credentials?.hasCatCE)) return true;
+    return false;
+  };
 
+  const hasSelectedLicense = hasCategoryLicense(selectedCategory);
   const practicalPassedSelected =
-    mord.practicalPassedCategories.includes(selectedCategory) ||
-    (selectedCategory === 'B' && hasLicenseB) ||
-    (selectedCategory === 'C' && hasLicenseC) ||
-    (selectedCategory === 'CE' && hasLicenseCE);
+    mord.practicalPassedCategories.includes(selectedCategory) || hasSelectedLicense;
 
-  const hasSelectedLicense =
-    (selectedCategory === 'B' && hasLicenseB) ||
-    (selectedCategory === 'C' && hasLicenseC) ||
-    (selectedCategory === 'CE' && hasLicenseCE);
+  const selectedSpec = DRIVING_LICENSE_CATEGORIES[selectedCategory];
+  const selectedAgeCheck = useMemo(
+    () =>
+      evaluateLicenseAgeEligibility(
+        save.birthDate,
+        save.currentDate,
+        selectedSpec.minAgeYears,
+        selectedSpec.earlyExamMonths
+      ),
+    [save.birthDate, save.currentDate, selectedSpec.minAgeYears, selectedSpec.earlyExamMonths]
+  );
 
   const practicalEligibility = useMemo(
     () => checkMordBookingEligibility(save, 'practical', selectedCategory),
@@ -115,7 +138,20 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
     [save.currentDate, slotSeed]
   );
 
-  const minutesRemaining = getMordDocumentMinutesRemaining(save);
+  const allDocs = useMemo(() => getAllMordDocuments(mord), [mord]);
+  const processingDocs = useMemo(
+    () => allDocs.filter((d) => d.status === 'processing'),
+    [allDocs]
+  );
+  const readyDocs = useMemo(
+    () => allDocs.filter((d) => d.status === 'ready_for_pickup'),
+    [allDocs]
+  );
+  const selectedDoc = useMemo(
+    () => getMordDocumentForCategory(mord, selectedCategory),
+    [mord, selectedCategory]
+  );
+  const selectedDocMinutesRemaining = getMordDocumentMinutesRemaining(save, selectedCategory);
 
   const handleSelectTab = (nextTab: MordAppTab) => {
     setTab(nextTab);
@@ -140,10 +176,10 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
     setTab('bookings');
   };
 
-  const handleSyncToWallet = () => {
-    const res = collectMordLicenseDocument(save, 'wallet');
+  const handleSyncToWallet = (category: MordLicenseCategory) => {
+    const res = collectMordLicenseDocument(save, 'wallet', category);
     onUpdateSave(res.nextState);
-    setFeedback({ ok: true, text: res.message });
+    setFeedback({ ok: res.ok, text: res.message });
   };
 
   const activeEligibility = practicalEligibility;
@@ -169,7 +205,7 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
                 </span>
               </div>
               <p className="text-[10px] text-blue-100/85 truncate mt-0.5">
-                Nowe Miasto Bursztynowe · Kat. B / C / C+E
+                Nowe Miasto Bursztynowe · Kat. AM / A1 / B / C / C+E
               </p>
             </div>
           </div>
@@ -252,72 +288,98 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
               </p>
             </div>
 
-            {/* Document status banner if practical passed */}
-            {mord.documentB.status === 'processing' && (
-              <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 space-y-1">
-                <div className="flex items-center justify-between text-xs font-extrabold text-amber-900">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 text-amber-700" />
-                    Generowanie Prawa Jazdy kat. B
-                  </span>
-                  <span className="font-mono tabular-nums">{minutesRemaining} min</span>
+            {/* Document status banners if practical passed */}
+            {processingDocs.map((doc) => {
+              const docLabel = formatLicenseCategoryCode(doc.category);
+              const remMin = getMordDocumentMinutesRemaining(save, doc.category);
+              return (
+                <div key={`proc-${doc.category}`} className="rounded-xl bg-amber-50 border border-amber-300 p-3 space-y-1">
+                  <div className="flex items-center justify-between text-xs font-extrabold text-amber-900">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-amber-700" />
+                      Generowanie Prawa Jazdy kat. {docLabel}
+                    </span>
+                    <span className="font-mono tabular-nums">{remMin} min</span>
+                  </div>
+                  <p className="text-[11px] text-amber-800">
+                    Egzamin zdany pozytywnie! Blankiet będzie gotowy za{' '}
+                    <strong className="font-mono">{remMin} min</strong> czasu w grze.
+                  </p>
                 </div>
-                <p className="text-[11px] text-amber-800">
-                  Egzamin zdany pozytywnie! Dokument zostanie wydany automatycznie za{' '}
-                  <strong className="font-mono">{minutesRemaining} min</strong> czasu w grze.
-                </p>
-              </div>
-            )}
+              );
+            })}
 
-            {mord.documentB.status === 'ready_for_pickup' && (
-              <div className="rounded-xl bg-emerald-50 border border-emerald-300 p-3 space-y-2">
-                <p className="text-xs font-black text-emerald-900">
-                  DOKUMENT GOTOWY DO ODBIORU — Prawo Jazdy kat. B
-                </p>
-                <p className="text-[11px] text-emerald-800">
-                  Uprawnienia są już aktywne w systemie. Możesz je zsynchronizować w mObywatelu lub odebrać blankiet w Biurze MORD.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleSyncToWallet}
-                  className="w-full min-h-[42px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
-                >
-                  Potwierdź odbiór w portfelu mObywatel
-                </button>
-              </div>
-            )}
+            {readyDocs.map((doc) => {
+              const docSpec = DRIVING_LICENSE_CATEGORIES[doc.category];
+              const docLabel = formatLicenseCategoryCode(doc.category);
+              const docAgeCheck = evaluateLicenseAgeEligibility(
+                save.birthDate,
+                save.currentDate,
+                docSpec.minAgeYears,
+                docSpec.earlyExamMonths
+              );
+              return docAgeCheck.canPickupDocument ? (
+                <div key={`ready-${doc.category}`} className="rounded-xl bg-emerald-50 border border-emerald-300 p-3 space-y-2">
+                  <p className="text-xs font-black text-emerald-900">
+                    DOKUMENT GOTOWY DO ODBIORU — Prawo Jazdy kat. {docLabel}
+                  </p>
+                  <p className="text-[11px] text-emerald-800">
+                    Uprawnienia są już aktywne w systemie. Możesz je zsynchronizować w mObywatelu lub odebrać blankiet w Biurze MORD.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleSyncToWallet(doc.category)}
+                    className="w-full min-h-[42px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Potwierdź odbiór w portfelu mObywatel (kat. {docLabel})
+                  </button>
+                </div>
+              ) : (
+                <div key={`wait-age-${doc.category}`} className="rounded-xl bg-amber-50 border border-amber-300 p-3 space-y-2">
+                  <p className="text-xs font-black text-amber-900">
+                    BLANKIET GOTOWY (ODBIÓR OD {docSpec.minAgeYears} LAT) — Kat. {docLabel}
+                  </p>
+                  <p className="text-[11px] text-amber-800 leading-snug">
+                    Egzamin kat. {docLabel} zdany w oknie 3 mies. przed wymaganym wiekiem! Odbiór gotowego dokumentu i aktywacja uprawnień będą możliwe od{' '}
+                    <strong className="font-mono">{formatDatePL(docAgeCheck.fullMinAgeDate)}</strong> (pozostało {docAgeCheck.daysUntilFullAge} dni).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleSyncToWallet(doc.category)}
+                    className="w-full min-h-[40px] rounded-xl bg-amber-700/90 hover:bg-amber-800 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Odbierz dokument (wymagane ukończenie {docSpec.minAgeYears} lat)
+                  </button>
+                </div>
+              );
+            })}
 
-            {/* Category Selector Tabs: B / C / C+E */}
-            <div className="grid grid-cols-3 gap-1.5 bg-white border border-slate-200 rounded-xl p-1">
-              {(
-                [
-                  { id: 'B', label: 'Kat. B', sub: 'Samochód osob.' },
-                  { id: 'C', label: 'Kat. C', sub: 'Ciężarówka >3.5t' },
-                  { id: 'CE', label: 'Kat. C+E', sub: 'Zestaw TIR' },
-                ] as const
-              ).map((cat) => {
-                const active = selectedCategory === cat.id;
+            {/* Category Selector Tabs: AM / A1 / B / C / C+E */}
+            <div className="grid grid-cols-5 gap-1 bg-white border border-slate-200 rounded-xl p-1">
+              {DRIVING_LICENSE_CATEGORY_ORDER.map((catId) => {
+                const spec = DRIVING_LICENSE_CATEGORIES[catId];
+                const active = selectedCategory === catId;
                 return (
                   <button
-                    key={cat.id}
+                    key={catId}
                     type="button"
                     onClick={() => {
-                      setSelectedCategory(cat.id);
+                      setSelectedCategory(catId);
                       setFeedback(null);
                     }}
-                    className={`rounded-lg py-2 px-2 text-center transition-colors cursor-pointer ${
+                    className={`rounded-lg py-2 px-1 text-center transition-colors cursor-pointer ${
                       active
                         ? 'bg-[#0d3b8e] text-white'
                         : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
                     }`}
                   >
-                    <p className="text-[11px] font-black leading-none">{cat.label}</p>
+                    <p className="text-[10px] font-black leading-none">{spec.shortLabel}</p>
                     <p
                       className={`text-[9px] mt-0.5 truncate ${
                         active ? 'text-blue-200' : 'text-slate-500'
                       }`}
                     >
-                      {cat.sub}
+                      od {spec.minAgeYears} lat
                     </p>
                   </button>
                 );
@@ -326,22 +388,23 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
 
             {/* Category Card */}
             <div className="rounded-2xl bg-white border border-slate-200 shadow-xs p-3.5 space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                <div>
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 gap-2">
+                <div className="min-w-0">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-[#0d3b8e]">
-                    {selectedCategory === 'B'
-                      ? 'Kategoria B · Samochód osobowy (wyłącznie łuk na placu)'
-                      : selectedCategory === 'C'
-                      ? 'Kategoria C · Samochód ciężarowy (manewry na placu WORD)'
-                      : 'Kategoria C+E · Ciągnik siodłowy z naczepą (plac WORD)'}
+                    {selectedSpec.title} · {selectedSpec.vehicleLabel}
                   </p>
                   <p className="text-xs font-bold text-slate-900 mt-0.5">
-                    Wiek: <span className="font-mono tabular-nums">{ageYears} lat</span> ·{' '}
+                    Wiek: <span className="font-mono tabular-nums">{ageLabel}</span> ·{' '}
                     {hasSelectedLicense
                       ? 'Uprawnienia aktywne'
                       : practicalPassedSelected
-                      ? 'Egzamin na placu zdany'
-                      : 'Wymagany wyłącznie plac manewrowy'}
+                      ? selectedAgeCheck.canPickupDocument
+                        ? 'Egzamin zdany — gotowy do odbioru'
+                        : `Egzamin zdany · odbiór od ${selectedSpec.minAgeYears} lat`
+                      : `Odbiór od ${selectedSpec.minAgeYears} lat`}
+                  </p>
+                  <p className="text-[10px] text-slate-500 mt-0.5">
+                    Zapis i egzamin od {selectedAgeCheck.enrollMinAgeLabel} (3 mies. przed {selectedSpec.minAgeYears}. urodzinami)
                   </p>
                 </div>
                 <ShieldCheck
@@ -351,21 +414,23 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
                 />
               </div>
 
+              {selectedAgeCheck.isInEarlyWindow && !practicalPassedSelected && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-[11px] text-emerald-900">
+                  <strong>Okno wcześniejszego zapisu (-3 mies.):</strong> możesz już zapisać się i zdać egzamin kat. {selectedSpec.displayCode}. Odbiór gotowego prawa jazdy nastąpi po ukończeniu {selectedSpec.minAgeYears} lat (od <strong className="font-mono">{formatDatePL(selectedAgeCheck.fullMinAgeDate)}</strong>).
+                </div>
+              )}
+
               <div className="rounded-xl bg-blue-50 border border-blue-200 px-3 py-2">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-black text-[#0d3b8e]">
-                    Egzamin praktyczny kat. {selectedCategory} — wyłącznie plac manewrowy WORD
+                    Egzamin praktyczny kat. {selectedSpec.displayCode} — wyłącznie plac manewrowy WORD
                   </p>
                   <span className="font-mono text-[11px] font-black text-[#0d3b8e] shrink-0">
                     {formatPLN(MORD_PRACTICAL_FEE_PLN)}
                   </span>
                 </div>
                 <p className="text-[10px] text-slate-600 mt-0.5">
-                  {selectedCategory === 'B'
-                    ? 'Bez testów teoretycznych i bez jazdy po mieście! Egzamin kat. B obejmuje wyłącznie jazdę po łuku na placu manewrowym WORD (przodem i tyłem).'
-                    : selectedCategory === 'C'
-                    ? 'Bez testów teoretycznych! Egzamin kat. C obejmuje wyłącznie zadania na placu manewrowym WORD (łuk oraz parkowanie skośne, ruszanie na wzniesieniu lub cofanie pod rampę).'
-                    : 'Bez testów teoretycznych! Egzamin kat. C+E obejmuje sprzęganie naczepy, jazdę po łuku oraz cofanie zestawem pod rampę na placu manewrowym.'}
+                  {selectedSpec.description}
                 </p>
               </div>
 
@@ -425,53 +490,55 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
               <div className="flex items-center gap-2">
                 <Truck className="w-4 h-4 text-[#0d3b8e] shrink-0" />
                 <p className="text-xs font-extrabold text-slate-900">
-                  Twoje uprawnienia w MORD (Kat. B, C, C+E)
+                  Twoje uprawnienia w MORD (Kat. AM, A1, B, C, C+E)
                 </p>
               </div>
               <div className="divide-y divide-slate-100 text-[11px]">
-                <div className="py-1.5 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="font-bold text-slate-800">Kategoria B (Samochody osobowe)</p>
-                    <p className="text-[10px] text-slate-500">Egzamin praktyczny: wyłącznie łuk</p>
-                  </div>
-                  <span
-                    className={`text-[10px] font-bold shrink-0 ${
-                      hasLicenseB ? 'text-emerald-700' : 'text-slate-500'
-                    }`}
-                  >
-                    {hasLicenseB ? 'AKTYWNA' : 'Dostępna od 18 lat'}
-                  </span>
-                </div>
-                <div className="py-1.5 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="font-bold text-slate-800">Kategoria C (Ciężarówki)</p>
-                    <p className="text-[10px] text-slate-500">Wymagane: kat. B oraz 21 lat · Plac WORD</p>
-                  </div>
-                  <span
-                    className={`text-[10px] font-bold shrink-0 ${
-                      hasLicenseC ? 'text-emerald-700' : 'text-slate-500'
-                    }`}
-                  >
-                    {hasLicenseC
-                      ? 'AKTYWNA'
-                      : hasLicenseB && ageYears >= 21
-                      ? 'Gotowa do zapisu'
-                      : 'Wymaga kat. B i 21 lat'}
-                  </span>
-                </div>
-                <div className="py-1.5 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="font-bold text-slate-800">Kategoria C+E (Zestawy TIR)</p>
-                    <p className="text-[10px] text-slate-500">Wymagane: kat. C · Sprzęganie i plac WORD</p>
-                  </div>
-                  <span
-                    className={`text-[10px] font-bold shrink-0 ${
-                      hasLicenseCE ? 'text-emerald-700' : 'text-slate-500'
-                    }`}
-                  >
-                    {hasLicenseCE ? 'AKTYWNA' : hasLicenseC ? 'Gotowa do zapisu' : 'Wymaga kat. C'}
-                  </span>
-                </div>
+                {DRIVING_LICENSE_CATEGORY_ORDER.map((catCode) => {
+                  const catSpec = DRIVING_LICENSE_CATEGORIES[catCode];
+                  const hasCat = hasCategoryLicense(catCode);
+                  const passedCat = mord.practicalPassedCategories.includes(catCode);
+                  const catAge = evaluateLicenseAgeEligibility(
+                    save.birthDate,
+                    save.currentDate,
+                    catSpec.minAgeYears,
+                    catSpec.earlyExamMonths
+                  );
+                  const catElig = checkMordBookingEligibility(save, 'practical', catCode);
+                  let statusLabel = `Zapis od ${catAge.enrollMinAgeLabel} · odbiór ${catSpec.minAgeYears} lat`;
+                  let statusColor = 'text-slate-500';
+                  if (hasCat) {
+                    statusLabel = 'AKTYWNA';
+                    statusColor = 'text-emerald-700';
+                  } else if (passedCat && !catAge.canPickupDocument) {
+                    statusLabel = `Odbiór od ${catSpec.minAgeYears} lat`;
+                    statusColor = 'text-amber-700';
+                  } else if (passedCat) {
+                    statusLabel = 'Do odbioru w MORD';
+                    statusColor = 'text-emerald-700';
+                  } else if (catElig.ok) {
+                    statusLabel = 'Gotowa do zapisu';
+                    statusColor = 'text-[#0d3b8e]';
+                  } else if (catSpec.prerequisiteCategory && !hasCategoryLicense(catSpec.prerequisiteCategory)) {
+                    statusLabel = `Wymaga kat. ${formatLicenseCategoryCode(catSpec.prerequisiteCategory)}`;
+                  }
+
+                  return (
+                    <div key={catCode} className="py-1.5 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-slate-800">
+                          {catSpec.title} ({catSpec.vehicleLabel})
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          Odbiór od {catSpec.minAgeYears} lat · zapis na 3 mies. przed ({catAge.enrollMinAgeLabel})
+                        </p>
+                      </div>
+                      <span className={`text-[10px] font-bold shrink-0 text-right ${statusColor}`}>
+                        {statusLabel}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -582,21 +649,21 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
         {/* TAB 3: RESULTS & DOCUMENT STATUS */}
         {tab === 'results' && (
           <div className="space-y-3">
-            {/* Document Status Card */}
-            <div className="rounded-2xl bg-white border border-slate-200 p-3.5 space-y-2">
+            {/* Document Status Card for selected / active categories */}
+            <div className="rounded-2xl bg-white border border-slate-200 p-3.5 space-y-2.5">
               <p className="text-[10px] font-bold uppercase tracking-wider text-[#0d3b8e]">
-                Status dokumentu — Prawo Jazdy kat. B
+                Status dokumentu — {selectedSpec.title} ({selectedSpec.shortLabel})
               </p>
-              {mord.documentB.status === 'none' && !hasLicenseB && (
+              {selectedDoc.status === 'none' && !hasSelectedLicense && (
                 <p className="text-xs text-slate-600">
-                  Brak wniosku w realizacji. Zdaj egzamin na placu manewrowym w ośrodku MORD.
+                  Brak wniosku w realizacji dla kat. {selectedSpec.displayCode}. Zdaj egzamin na placu manewrowym w ośrodku MORD.
                 </p>
               )}
-              {mord.documentB.status === 'processing' && (
+              {selectedDoc.status === 'processing' && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs font-black text-amber-800">
-                    <span>W TRAKCIE GENEROWANIA</span>
-                    <span className="font-mono tabular-nums">{minutesRemaining} min</span>
+                    <span>W TRAKCIE GENEROWANIA (KAT. {selectedSpec.displayCode})</span>
+                    <span className="font-mono tabular-nums">{selectedDocMinutesRemaining} min</span>
                   </div>
                   <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                     <div
@@ -604,51 +671,75 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
                       style={{
                         width: `${Math.max(
                           6,
-                          Math.min(100, Math.round(((30 - minutesRemaining) / 30) * 100))
+                          Math.min(100, Math.round(((30 - selectedDocMinutesRemaining) / 30) * 100))
                         )}%`,
                       }}
                     />
                   </div>
                   <p className="text-[10px] text-slate-600">
-                    Zdano: {mord.documentB.passedDate ? formatDatePL(mord.documentB.passedDate) : '—'}{' '}
-                    · Egzaminator: {mord.documentB.examinerName || 'MORD'}
+                    Zdano: {selectedDoc.passedDate ? formatDatePL(selectedDoc.passedDate) : '—'}{' '}
+                    · Egzaminator: {selectedDoc.examinerName || 'MORD'}
                   </p>
                 </div>
               )}
-              {mord.documentB.status === 'ready_for_pickup' && (
+              {selectedDoc.status === 'ready_for_pickup' && (
                 <div className="space-y-2">
-                  <p className="text-xs font-black text-emerald-700">
-                    DOKUMENT GOTOWY DO ODBIORU
-                  </p>
-                  <p className="text-[11px] text-slate-600">
-                    Prawo jazdy kat. B jest aktywne w mObywatelu i gotowe do fizycznego odbioru w Biurze Administracyjnym MORD.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleSyncToWallet}
-                    className="w-full min-h-[40px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
-                  >
-                    Oznacz jako odebrane w portfelu
-                  </button>
+                  {selectedAgeCheck.canPickupDocument ? (
+                    <>
+                      <p className="text-xs font-black text-emerald-700">
+                        DOKUMENT GOTOWY DO ODBIORU — KAT. {selectedSpec.displayCode}
+                      </p>
+                      <p className="text-[11px] text-slate-600">
+                        Prawo jazdy kat. {selectedSpec.displayCode} jest gotowe do odbioru w Biurze Administracyjnym MORD oraz aktywne w mObywatelu.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleSyncToWallet(selectedCategory)}
+                        className="w-full min-h-[40px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Oznacz jako odebrane w portfelu
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-xs font-black text-amber-800">
+                        BLANKIET WYDRUKOWANY — ODBIÓR PO UKOŃCZENIU {selectedSpec.minAgeYears} LAT
+                      </p>
+                      <p className="text-[11px] text-slate-600">
+                        Dokument kat. {selectedSpec.displayCode} czeka w MORD, ale odbiór jest możliwy dopiero od{' '}
+                        <strong className="font-mono">{formatDatePL(selectedAgeCheck.fullMinAgeDate)}</strong> (pozostało {selectedAgeCheck.daysUntilFullAge} dni).
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleSyncToWallet(selectedCategory)}
+                        className="w-full min-h-[40px] rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Odbierz dokument (wymagane {selectedSpec.minAgeYears} lat)
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
-              {(mord.documentB.status === 'issued' || hasLicenseB) &&
-                mord.documentB.status !== 'ready_for_pickup' &&
-                mord.documentB.status !== 'processing' && (
+              {(selectedDoc.status === 'issued' || hasSelectedLicense) &&
+                selectedDoc.status !== 'ready_for_pickup' &&
+                selectedDoc.status !== 'processing' && (
                   <div className="space-y-1 text-xs">
                     <p className="font-black text-emerald-700 flex items-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4" />
-                      WYDANY I AKTYWNY (Kat. {mord.earnedCategories.join(', ') || 'B'})
+                      WYDANY I AKTYWNY (Posiadane kat.:{' '}
+                      {mord.earnedCategories.map((c) => formatLicenseCategoryCode(c)).join(', ') ||
+                        selectedSpec.displayCode}
+                      )
                     </p>
                     <p className="text-[11px] text-slate-600">
                       Data wydania:{' '}
                       <span className="font-mono font-bold">
                         {formatDatePL(
-                          mord.documentB.issuedDate || save.drivingLicenseDate || save.currentDate
+                          selectedDoc.issuedDate || save.drivingLicenseDate || save.currentDate
                         )}
                       </span>
-                      {mord.documentB.examinerName
-                        ? ` · Egzaminator: ${mord.documentB.examinerName}`
+                      {selectedDoc.examinerName
+                        ? ` · Egzaminator: ${selectedDoc.examinerName}`
                         : ''}
                     </p>
                   </div>

@@ -1,4 +1,13 @@
-import { addDaysISO, addYearsISO, calculateMonthlyInstallment, diffDaysISO, formatPLN, getExactAge } from './catalog';
+import {
+  addDaysISO,
+  addYearsISO,
+  calculateMonthlyInstallment,
+  diffDaysISO,
+  evaluateLicenseAgeEligibility,
+  formatDatePL,
+  formatPLN,
+  getExactAge,
+} from './catalog';
 import { calculateLeasingQuote } from './carService';
 import {
   AI_DRIVER_POOL_TEMPLATES,
@@ -463,14 +472,16 @@ export function checkCoursePrerequisites(
 ): { ok: boolean; missing: string[] } {
   const spec = TRUCKING_COURSES[courseId];
   const t = getTruckingState(save);
-  const age = getExactAge(save.birthDate, save.currentDate).years;
+  const ageCheck = evaluateLicenseAgeEligibility(save.birthDate, save.currentDate, spec.minAge);
   const missing: string[] = [];
 
-  if (age < spec.minAge) {
-    missing.push(`Wiek min. ${spec.minAge} lat (obecnie ${age} lat)`);
+  if (!ageCheck.canEnrollAndTakeExam) {
+    missing.push(
+      `Wiek do zapisu: min. ${ageCheck.enrollMinAgeLabel} (3 mies. przed ukończeniem ${spec.minAge} lat — od ${formatDatePL(ageCheck.enrollEligibleDate)}; masz ${ageCheck.currentAgeLabel})`
+    );
   }
   if (spec.requiresCatB && !playerHasCatB(save)) {
-    missing.push('Prawo jazdy kat. B (zdaj w MORD)');
+    missing.push('Prawo jazdy kat. B (zdaj i odbierz w MORD)');
   }
   if (spec.requiresMedical && !t.credentials.hasMedicalExam) {
     missing.push('Aktualne badania lekarskie');
@@ -486,7 +497,7 @@ export function checkCoursePrerequisites(
       (pre === 'kod_95' && t.credentials.hasKod95) ||
       (pre === 'adr' && t.credentials.hasAdr);
     if (!hasPre) {
-      missing.push(`Zdany kurs: ${preSpec.shortTitle}`);
+      missing.push(`Odebrane uprawnienia: ${preSpec.shortTitle}`);
     }
   }
   return { ok: missing.length === 0, missing };
@@ -584,12 +595,21 @@ function maybeGrantCourseCredential(
   save: SaveGame,
   t: TruckingState,
   courseId: TruckingCourseId
-): { nextT: TruckingState; granted: boolean } {
+): { nextT: TruckingState; granted: boolean; blockedByMinAge?: boolean; fullMinAgeDate?: string } {
   const prog = t.courses[courseId];
   if (!prog.practicalPassed) {
     return { nextT: t, granted: false };
   }
   const spec = TRUCKING_COURSES[courseId];
+  const ageCheck = evaluateLicenseAgeEligibility(save.birthDate, save.currentDate, spec.minAge);
+  if (!ageCheck.canPickupDocument) {
+    return {
+      nextT: t,
+      granted: false,
+      blockedByMinAge: true,
+      fullMinAgeDate: ageCheck.fullMinAgeDate,
+    };
+  }
   const exp = addYearsISO(save.currentDate, spec.validityYears);
   const cred = { ...t.credentials };
   let newlyGranted = false;
@@ -630,6 +650,62 @@ function maybeGrantCourseCredential(
         },
       },
     },
+  };
+}
+
+export function collectTruckingCourseCredential(
+  save: SaveGame,
+  courseId: TruckingCourseId
+): { ok: boolean; nextState: SaveGame; message: string } {
+  const t = getTruckingState(save);
+  const spec = TRUCKING_COURSES[courseId];
+  const prog = t.courses[courseId];
+
+  if (!prog.practicalPassed) {
+    return {
+      ok: false,
+      nextState: save,
+      message: `Najpierw zdaj egzamin praktyczny na placu manewrowym kursu ${spec.shortTitle}.`,
+    };
+  }
+
+  const ageCheck = evaluateLicenseAgeEligibility(save.birthDate, save.currentDate, spec.minAge);
+  if (!ageCheck.canPickupDocument) {
+    return {
+      ok: false,
+      nextState: save,
+      message: `Odbiór uprawnień ${spec.shortTitle} wymaga ukończenia pełnych ${spec.minAge} lat (możliwy od ${formatDatePL(ageCheck.fullMinAgeDate)}, pozostało ${ageCheck.daysUntilFullAge} dni). Twój obecny wiek: ${ageCheck.currentAgeLabel}.`,
+    };
+  }
+
+  const grantRes = maybeGrantCourseCredential(save, t, courseId);
+  if (!grantRes.granted) {
+    return {
+      ok: false,
+      nextState: save,
+      message: `Uprawnienia ${spec.shortTitle} są już aktywne na Twoim koncie kierowcy.`,
+    };
+  }
+
+  const nextSave: SaveGame = {
+    ...save,
+    trucking: grantRes.nextT,
+    events: [
+      {
+        id: uid('ev_trk_cred'),
+        date: save.currentDate,
+        title: `Odebrano uprawnienia zawodowe: ${spec.shortTitle}`,
+        description: `Po osiągnięciu wymaganego wieku (${spec.minAge} lat) wydano oficjalne uprawnienia ${spec.title}.`,
+        tone: 'positive' as const,
+      },
+      ...(save.events || []),
+    ].slice(0, 120),
+  };
+
+  return {
+    ok: true,
+    nextState: nextSave,
+    message: `Odebrano oficjalne uprawnienia: ${spec.shortTitle}!`,
   };
 }
 
@@ -792,7 +868,9 @@ export function submitCoursePracticalExam(
     scorePct,
     nextState: nextSave,
     message: passed
-      ? `Egzamin praktyczny ZDANY (${scorePct}%)! Przyznano oficjalne uprawnienia: ${spec.shortTitle}.`
+      ? grantRes.blockedByMinAge && grantRes.fullMinAgeDate
+        ? `Egzamin praktyczny ZDANY (${scorePct}%)! Zgodnie z przepisami odbiór uprawnień ${spec.shortTitle} będzie możliwy po ukończeniu pełnych ${spec.minAge} lat (od ${formatDatePL(grantRes.fullMinAgeDate)}).`
+        : `Egzamin praktyczny ZDANY (${scorePct}%)! Przyznano oficjalne uprawnienia: ${spec.shortTitle}.`
       : `Egzamin praktyczny NIEZDANY (${scorePct}%, wymagane ${spec.practicalPassPct}%). Możesz podejść ponownie za ${formatPLN(spec.retakeExamFee)}.`,
   };
 }

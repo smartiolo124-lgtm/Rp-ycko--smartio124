@@ -204,29 +204,50 @@ export const STARTING_MOOD_OPTIONS: StartingMoodChoiceMeta[] = [
     id: 'random',
     emoji: '🎲',
     title: 'Losowy start',
-    subtitle: 'Domyślnie wylosuje jeden z 3 stanów startowych (10%–35%)',
+    subtitle: 'Automatycznie losuje samopoczucie od depresyjnego (10%) po uśmiechniętego (72%)',
     initialValue: null,
   },
   {
     id: 'depressive',
     emoji: '🖤',
     title: 'Depresyjny (10%)',
-    subtitle: 'Trudny start: ciężkie przygnębienie i walka o odbicie',
+    subtitle: 'Trudny start: głębokie przygnębienie i walka o poprawę nastroju',
     initialValue: 10,
   },
   {
     id: 'sad',
     emoji: '😔',
     title: 'Smutny (22%)',
-    subtitle: 'Obniżony nastrój na starcie dorosłości',
+    subtitle: 'Obniżony nastrój na początku szkoły średniej',
     initialValue: 22,
   },
   {
     id: 'moderate',
     emoji: '😐',
     title: 'Umiarkowany (35%)',
-    subtitle: 'Lekki niedosyt — potrzebujesz pieniędzy lub celu',
+    subtitle: 'Przeciętny nastrój — szukasz celu i motywacji',
     initialValue: 35,
+  },
+  {
+    id: 'neutral',
+    emoji: '🙂',
+    title: 'Neutralny (48%)',
+    subtitle: 'Spokojna równowaga emocjonalna i otwarta głowa',
+    initialValue: 48,
+  },
+  {
+    id: 'improved',
+    emoji: '😊',
+    title: 'Lepszy nastrój (59%)',
+    subtitle: 'Dobra energia i pozytywne nastawienie do startu',
+    initialValue: 59,
+  },
+  {
+    id: 'smiling',
+    emoji: '😄',
+    title: 'Uśmiechnięty (72%)',
+    subtitle: 'Świetny humor, optymizm i motywacja do działania',
+    initialValue: 72,
   },
 ];
 
@@ -237,10 +258,16 @@ export function resolveStartingHappiness(choice: StartingHappinessMood = 'random
   if (choice === 'depressive') return { value: 10, resolvedStageId: 'depressive' };
   if (choice === 'sad') return { value: 22, resolvedStageId: 'sad' };
   if (choice === 'moderate') return { value: 35, resolvedStageId: 'moderate' };
+  if (choice === 'neutral') return { value: 48, resolvedStageId: 'neutral' };
+  if (choice === 'improved') return { value: 59, resolvedStageId: 'improved' };
+  if (choice === 'smiling') return { value: 72, resolvedStageId: 'smiling' };
   const pool: Array<{ value: number; id: HappinessStageId }> = [
     { value: 10, id: 'depressive' },
     { value: 22, id: 'sad' },
     { value: 35, id: 'moderate' },
+    { value: 48, id: 'neutral' },
+    { value: 59, id: 'improved' },
+    { value: 72, id: 'smiling' },
   ];
   const pick = pool[Math.floor(Math.random() * pool.length)];
   return { value: pick.value, resolvedStageId: pick.id };

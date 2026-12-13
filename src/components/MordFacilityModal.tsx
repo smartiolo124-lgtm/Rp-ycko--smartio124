@@ -12,12 +12,17 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { formatDatePL, formatGameTime, formatPLN, getExactAge } from '../game/catalog';
+import { formatDatePL, formatGameTime, formatPLN } from '../game/catalog';
 import {
   buyMordCafeItem,
   callMordBookingInWaitingRoom,
   checkInMordBookingAtReception,
   collectMordLicenseDocument,
+  DRIVING_LICENSE_CATEGORIES,
+  evaluateLicenseAgeEligibility,
+  formatExactAgePL,
+  formatLicenseCategoryCode,
+  getAllMordDocuments,
   getDaysUntilIso,
   getMordDocumentMinutesRemaining,
   getMordState,
@@ -25,6 +30,7 @@ import {
   MORD_CAFE_MENU,
   MORD_CENTER_NAME,
   MordExamBooking,
+  MordLicenseCategory,
   MordRoomId,
   syncMordDocumentIssuanceTimer,
 } from '../game/mordSystem';
@@ -75,8 +81,23 @@ export const MordFacilityModal: React.FC<MordFacilityModalProps> = ({
   }, [save.currentDate, save.currentTimeMinutes]);
 
   const mord = useMemo(() => getMordState(save), [save]);
-  const ageYears = getExactAge(save.birthDate, save.currentDate).years;
-  const minutesLeft = getMordDocumentMinutesRemaining(save);
+  const ageLabel = useMemo(
+    () => formatExactAgePL(save.birthDate, save.currentDate),
+    [save.birthDate, save.currentDate]
+  );
+  const allDocs = useMemo(() => getAllMordDocuments(mord), [mord]);
+  const processingDocs = useMemo(
+    () => allDocs.filter((d) => d.status === 'processing'),
+    [allDocs]
+  );
+  const readyDocs = useMemo(
+    () => allDocs.filter((d) => d.status === 'ready_for_pickup'),
+    [allDocs]
+  );
+  const issuedDocs = useMemo(
+    () => allDocs.filter((d) => d.status === 'issued'),
+    [allDocs]
+  );
 
   const dueBookings = useMemo(
     () => mord.activeBookings.filter((b) => isBookingDueOrReady(save, b)),
@@ -119,10 +140,10 @@ export const MordFacilityModal: React.FC<MordFacilityModalProps> = ({
     setFeedback({ ok: true, text: res.message });
   };
 
-  const handleOfficePickup = () => {
-    const res = collectMordLicenseDocument(save, 'office');
+  const handleOfficePickup = (category?: MordLicenseCategory) => {
+    const res = collectMordLicenseDocument(save, 'office', category);
     onUpdateSave(res.nextState);
-    setFeedback({ ok: true, text: res.message });
+    setFeedback({ ok: res.ok, text: res.message });
   };
 
   const cashBalance = save.cashBalance ?? 0;
@@ -143,7 +164,7 @@ export const MordFacilityModal: React.FC<MordFacilityModalProps> = ({
               </h2>
               <p className="text-xs text-blue-100/90 truncate">
                 {formatDatePL(save.currentDate)} · {formatGameTime(save.currentTimeMinutes)} ·{' '}
-                {save.playerName} ({ageYears} lat)
+                {save.playerName} ({ageLabel})
               </p>
             </div>
           </div>
@@ -230,11 +251,17 @@ export const MordFacilityModal: React.FC<MordFacilityModalProps> = ({
                 {receptionInfoOpen && (
                   <div className="rounded-xl bg-blue-50/80 border border-blue-200 p-3 text-xs text-slate-800 space-y-1.5">
                     <p className="font-extrabold text-[#0d3b8e]">
-                      Zasady zdawania prawa jazdy w MORD Nowe Miasto Bursztynowe (Kat. B, C, C+E):
+                      Zasady zdawania prawa jazdy w MORD Nowe Miasto Bursztynowe (Kat. AM, A1, B, C, C+E):
                     </p>
-                    <p>1. Zapisu dokonujesz bezpośrednio w aplikacji <strong>MORD</strong> na telefonie (opłata z mBanku).</p>
-                    <p>2. <strong>Wyłącznie plac manewrowy WORD (222 zł):</strong> brak testów teoretycznych i brak jazdy po mieście! Kat. B obejmuje wyłącznie rzeczywistą jazdę po łuku (przodem i tyłem, z drugą próbą przy błędzie powtarzalnym). Kat. C i C+E obejmują zadania manewrowe na placu (łuk, parkowanie skośne, ruszanie na wzniesieniu, cofanie pod rampę, sprzęganie naczepy).</p>
-                    <p>3. Po zdaniu egzaminu na placu manewrowym dokument prawa jazdy generuje się w <strong>30 minut czasu w grze</strong>.</p>
+                    <p>
+                      1. Zapisu dokonujesz bezpośrednio w aplikacji <strong>MORD</strong> na telefonie (opłata z mBanku). <strong>Zapis i przystąpienie do egzaminu możliwe są na 3 miesiące przed osiągnięciem wymaganego wieku minimalnego</strong>: kat. <strong>AM</strong> od 13 lat i 9 mies. (odbiór od <strong>14 lat</strong>), kat. <strong>A1</strong> od 15 lat i 9 mies. (odbiór od <strong>16 lat</strong>), kat. <strong>B</strong> od 17 lat i 9 mies. (odbiór od <strong>18 lat</strong>), kat. <strong>C / C+E</strong> od 20 lat i 9 mies. (odbiór od <strong>21 lat</strong>).
+                    </p>
+                    <p>
+                      2. <strong>Wyłącznie plac manewrowy WORD (222 zł):</strong> brak testów teoretycznych i brak jazdy po mieście! Kat. AM, A1 oraz B obejmują rzeczywistą jazdę po łuku (przodem i tyłem, z drugą próbą przy błędzie powtarzalnym). Kat. C i C+E obejmują zadania manewrowe na placu (łuk, parkowanie skośne, ruszanie na wzniesieniu, cofanie pod rampę, sprzęganie naczepy).
+                    </p>
+                    <p>
+                      3. Po zdaniu egzaminu na placu manewrowym dokument prawa jazdy drukuje się w <strong>30 minut czasu w grze</strong>, a odbiór gotowego dokumentu wymaga ukończenia pełnego wieku minimalnego dla danej kategorii.
+                    </p>
                   </div>
                 )}
               </div>
@@ -501,71 +528,114 @@ export const MordFacilityModal: React.FC<MordFacilityModalProps> = ({
                   </div>
                 </div>
 
-                {mord.documentB.status === 'processing' && (
-                  <div className="rounded-xl bg-amber-50 border border-amber-300 p-3.5 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs font-black text-amber-900">
-                      <span>Trwa drukowanie i rejestracja Prawa Jazdy kat. B</span>
-                      <span className="font-mono">Pozostało {minutesLeft} min</span>
+                {processingDocs.map((doc) => {
+                  const docLabel = formatLicenseCategoryCode(doc.category);
+                  const rem = getMordDocumentMinutesRemaining(save, doc.category);
+                  return (
+                    <div key={`office-proc-${doc.category}`} className="rounded-xl bg-amber-50 border border-amber-300 p-3.5 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-black text-amber-900">
+                        <span>Trwa drukowanie i rejestracja Prawa Jazdy kat. {docLabel}</span>
+                        <span className="font-mono">Pozostało {rem} min</span>
+                      </div>
+                      <p className="text-xs text-amber-800">
+                        Egzaminator: <strong>{doc.examinerName}</strong>. Po upływie 30 minut czasu w grze dokument zmieni status na „DOKUMENT GOTOWY DO ODBIORU”.
+                      </p>
                     </div>
-                    <p className="text-xs text-amber-800">
-                      Egzaminator: <strong>{mord.documentB.examinerName}</strong>. Po upływie 30 minut czasu w grze dokument zmieni status na „DOKUMENT GOTOWY DO ODBIORU”.
+                  );
+                })}
+
+                {readyDocs.map((doc) => {
+                  const spec = DRIVING_LICENSE_CATEGORIES[doc.category];
+                  const docLabel = formatLicenseCategoryCode(doc.category);
+                  const docAgeCheck = evaluateLicenseAgeEligibility(
+                    save.birthDate,
+                    save.currentDate,
+                    spec.minAgeYears,
+                    spec.earlyExamMonths
+                  );
+                  return (
+                    <div
+                      key={`office-ready-${doc.category}`}
+                      className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        docAgeCheck.canPickupDocument
+                          ? 'bg-emerald-50 border-emerald-300'
+                          : 'bg-amber-50 border-amber-300'
+                      }`}
+                    >
+                      <div>
+                        <p
+                          className={`text-xs font-black ${
+                            docAgeCheck.canPickupDocument ? 'text-emerald-900' : 'text-amber-900'
+                          }`}
+                        >
+                          {docAgeCheck.canPickupDocument
+                            ? `DOKUMENT GOTOWY DO ODBIORU — Prawo Jazdy kat. ${docLabel}`
+                            : `BLANKIET WYDRUKOWANY (ODBIÓR OD ${spec.minAgeYears} LAT) — Kat. ${docLabel}`}
+                        </p>
+                        <p
+                          className={`text-xs mt-0.5 ${
+                            docAgeCheck.canPickupDocument ? 'text-emerald-800' : 'text-amber-800'
+                          }`}
+                        >
+                          {docAgeCheck.canPickupDocument
+                            ? 'Blankiet czeka w okienku administracyjnym MORD. Uprawnienia działają też w mObywatelu.'
+                            : `Zgodnie z przepisami odbiór gotowego dokumentu wymaga ukończenia pełnych ${spec.minAgeYears} lat (od ${formatDatePL(docAgeCheck.fullMinAgeDate)}, pozostało ${docAgeCheck.daysUntilFullAge} dni).`}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleOfficePickup(doc.category)}
+                        className={`min-h-[42px] px-4 rounded-xl text-white text-xs font-black shrink-0 cursor-pointer ${
+                          docAgeCheck.canPickupDocument
+                            ? 'bg-emerald-700 hover:bg-emerald-800'
+                            : 'bg-amber-700 hover:bg-amber-800'
+                        }`}
+                      >
+                        Odbierz Prawo Jazdy kat. {docLabel}
+                      </button>
+                    </div>
+                  );
+                })}
+
+                {issuedDocs.length > 0 && (
+                  <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3.5 text-xs text-emerald-900 space-y-1">
+                    <p>
+                      <strong>Wydane i aktywne kategorie prawa jazdy:</strong>{' '}
+                      <strong className="font-mono">
+                        {mord.earnedCategories.map((c) => formatLicenseCategoryCode(c)).join(', ') ||
+                          issuedDocs.map((d) => formatLicenseCategoryCode(d.category)).join(', ')}
+                      </strong>
+                    </p>
+                    <p className="text-[11px] text-emerald-800">
+                      Ostatnie wydanie:{' '}
+                      <span className="font-mono">
+                        {formatDatePL(
+                          issuedDocs[issuedDocs.length - 1]?.issuedDate ||
+                            save.drivingLicenseDate ||
+                            save.currentDate
+                        )}
+                      </span>
                     </p>
                   </div>
                 )}
 
-                {mord.documentB.status === 'ready_for_pickup' && (
-                  <div className="rounded-xl bg-emerald-50 border border-emerald-300 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <p className="text-xs font-black text-emerald-900">
-                        DOKUMENT GOTOWY DO ODBIORU — Prawo Jazdy kat. B
-                      </p>
-                      <p className="text-xs text-emerald-800 mt-0.5">
-                        Blankiet czeka w okienku administracyjnym MORD. Uprawnienia działają też w mObywatelu.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleOfficePickup}
-                      className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black shrink-0 cursor-pointer"
-                    >
-                      Odbierz Prawo Jazdy kat. B
-                    </button>
-                  </div>
-                )}
-
-                {mord.documentB.status === 'issued' && (
-                  <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3.5 text-xs text-emerald-900">
-                    <strong>Prawo jazdy kat. B wydane i aktywne</strong> (data wydania:{' '}
-                    <span className="font-mono">
-                      {formatDatePL(
-                        mord.documentB.issuedDate || save.drivingLicenseDate || save.currentDate
-                      )}
-                    </span>
-                    ). Posiadane kategorie:{' '}
-                    <strong className="font-mono">
-                      {mord.earnedCategories.join(', ') || 'B'}
-                    </strong>
-                    .
-                  </div>
-                )}
-
-                {mord.documentB.status === 'none' && !save.hasDrivingLicense && (
+                {processingDocs.length === 0 && readyDocs.length === 0 && issuedDocs.length === 0 && (
                   <p className="text-xs text-slate-600">
-                    Brak gotowych dokumentów do odbioru. Po zdaniu egzaminu na placu manewrowym kat. B tutaj odbierzesz swój dokument.
+                    Brak gotowych dokumentów do odbioru. Po zdaniu egzaminu na placu manewrowym (kat. AM, A1, B, C lub C+E) tutaj odbierzesz swój dokument po osiągnięciu wymaganego wieku minimalnego.
                   </p>
                 )}
               </div>
 
-              {/* Truck Driver Future Categories C / C+E */}
+              {/* All License Categories Age Guide */}
               <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2.5">
                 <div className="flex items-center gap-2">
                   <Truck className="w-5 h-5 text-[#0d3b8e]" />
                   <h4 className="text-sm font-black text-slate-900">
-                    Kwalifikacje kierowcy zawodowego (kat. C oraz C+E)
+                    Kategorie prawa jazdy w MORD (AM, A1, B, C, C+E)
                   </h4>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Ośrodek MORD jest przygotowany do rozszerzenia o egzaminy na pojazdy ciężarowe. Zdobycie <strong>kategorii B</strong> otwiera drogę do kategorii <strong>C</strong> (od 21 lat) oraz <strong>C+E</strong> w nadchodzącej karierze kierowcy ciężarówki.
+                  <strong>Kategoria AM</strong> (od 14 lat) i <strong>Kategoria A1</strong> (od 16 lat) otwierają drogę do jednośladów, <strong>kategoria B</strong> (od 18 lat) do aut osobowych oraz dalej do <strong>C</strong> i <strong>C+E</strong> (od 21 lat). Dla każdej kategorii zapis na kurs i egzamin są możliwe <strong>na 3 miesiące wcześniej</strong>, a odbiór dokumentu po ukończeniu pełnego wieku minimalnego.
                 </p>
               </div>
             </div>

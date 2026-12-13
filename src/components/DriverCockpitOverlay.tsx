@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { getCarAdasCapabilities, OwnedCar } from '../game/cars';
+import { carHasFactoryDriveModes, getCarAdasCapabilities, OwnedCar } from '../game/cars';
 
 export type PolishRoadType = 'city' | 'national' | 'village' | 'highway';
 export type DriveStyle = 'eco' | 'normal' | 'sport';
@@ -35,11 +35,16 @@ export interface DriverCockpitOverlayProps {
   evasiveActive?: boolean;
   fotoradarAheadM?: number | null;
   nightVisionTargets?: NightVisionTarget[];
+  hasDriveModes?: boolean;
   brandModeLabel?: string;
   ambientHexOverride?: string | null;
   exhaustFlapsOpen?: boolean;
   popsBangsActive?: boolean;
   engineRunning?: boolean;
+  wiperMode?: 'off' | 'auto' | 'slow' | 'fast';
+  rainIntensity?: number;
+  snowIntensity?: number;
+  policeBehind?: boolean;
   onToggleEngine?: () => void;
   onOpenInfotainment?: () => void;
 }
@@ -77,7 +82,11 @@ interface BrandCockpitProfile {
   flatBottomWheel: boolean;
 }
 
-function resolveCockpitProfile(car: OwnedCar, driveMode: DriveStyle): BrandCockpitProfile {
+function resolveCockpitProfile(
+  car: OwnedCar,
+  driveMode: DriveStyle,
+  hasDriveModes: boolean
+): BrandCockpitProfile {
   const b = car.config.brand.toLowerCase();
   const m = car.config.modelName.toLowerCase();
   const t = car.config.trimName.toLowerCase();
@@ -107,7 +116,7 @@ function resolveCockpitProfile(car: OwnedCar, driveMode: DriveStyle): BrandCockp
   else if (b.includes('opel')) key = 'opel';
   else if (b.includes('renault')) key = 'renault';
 
-  const sportTint = driveMode === 'sport';
+  const sportTint = hasDriveModes && driveMode === 'sport';
   let ambientHex = '#38bdf8';
   let accentHex = car.config.interiorAccentHex || '#e2e8f0';
   let clusterLabel = `${car.config.brand} ${car.config.modelName}`;
@@ -496,15 +505,21 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   evasiveActive = false,
   fotoradarAheadM = null,
   nightVisionTargets = [],
+  hasDriveModes,
   brandModeLabel,
   ambientHexOverride = null,
   exhaustFlapsOpen = false,
   popsBangsActive = false,
   engineRunning = true,
+  wiperMode = 'auto',
+  rainIntensity = 0,
+  snowIntensity = 0,
+  policeBehind = false,
   onToggleEngine,
   onOpenInfotainment,
 }) => {
-  const baseProfile = resolveCockpitProfile(car, driveMode);
+  const resolvedHasDriveModes = hasDriveModes ?? carHasFactoryDriveModes(car);
+  const baseProfile = resolveCockpitProfile(car, driveMode, resolvedHasDriveModes);
   const profile = ambientHexOverride ? { ...baseProfile, ambientHex: ambientHexOverride } : baseProfile;
   const adas = getCarAdasCapabilities(car);
   const rpmRatio = Math.max(0, Math.min(1, rpm / maxRpm));
@@ -559,11 +574,88 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   }, [isOverSpeedLimit, Math.floor(Math.abs(speedKmh) / 4)]);
 
   const interiorLeather = car.config.interiorHex || '#1e293b';
-  const modeDisplayLabel =
-    brandModeLabel || (driveMode === 'eco' ? 'EKO' : driveMode === 'sport' ? 'SPORT' : 'NORMAL');
+  const modeDisplayLabel = resolvedHasDriveModes
+    ? brandModeLabel || (driveMode === 'eco' ? 'EKO' : driveMode === 'sport' ? 'SPORT' : 'NORMAL')
+    : null;
+
+  const isWiperActive =
+    wiperMode === 'slow' ||
+    wiperMode === 'fast' ||
+    (wiperMode === 'auto' && (rainIntensity > 0.04 || snowIntensity > 0.04));
+  const [wiperSweepPhase, setWiperSweepPhase] = React.useState(0);
+  useEffect(() => {
+    if (!isWiperActive) {
+      setWiperSweepPhase(0);
+      return;
+    }
+    let rafId = 0;
+    const started = performance.now();
+    const speedHz = wiperMode === 'fast' || rainIntensity > 0.65 ? 1.15 : 0.68;
+    const tick = (now: number) => {
+      const elapsedSec = (now - started) / 1000;
+      const wave = 0.5 - 0.5 * Math.cos(elapsedSec * Math.PI * 2 * speedHz);
+      setWiperSweepPhase(wave);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isWiperActive, wiperMode, rainIntensity > 0.65]);
+
+  const wiperArmDeg = wiperSweepPhase * 76;
+  const hasGlassMoisture = rainIntensity > 0.04 || snowIntensity > 0.04;
+  const glassDropOpacity = hasGlassMoisture
+    ? Math.max(0.14, Math.min(0.75, Math.max(rainIntensity, snowIntensity * 0.7) * (isWiperActive ? 0.42 : 0.88)))
+    : 0;
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 select-none overflow-hidden">
+      {/* Windshield Glass Moisture Droplets (Rain / Snow) */}
+      {hasGlassMoisture && (
+        <div
+          className="absolute inset-x-6 top-6 bottom-[174px] sm:bottom-[200px] pointer-events-none transition-opacity duration-300"
+          style={{ opacity: glassDropOpacity }}
+        >
+          {[
+            [14, 18], [22, 34], [31, 16], [42, 28], [56, 20], [68, 32], [79, 15], [86, 40],
+            [18, 56], [29, 64], [47, 52], [61, 66], [74, 54], [83, 72], [38, 76], [53, 38],
+          ].map(([lp, tp], idx) => (
+            <span
+              key={idx}
+              className="absolute rounded-full border border-white/35 bg-sky-200/25"
+              style={{
+                left: `${lp}%`,
+                top: `${tp}%`,
+                width: idx % 3 === 0 ? 5 : 3.5,
+                height: idx % 3 === 0 ? 8 : 5.5,
+              }}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Dual Articulated Windshield Wipers (Wycieraczki) */}
+      <div className="absolute inset-x-0 bottom-[134px] sm:bottom-[154px] h-36 sm:h-44 pointer-events-none overflow-hidden">
+        {/* Left Driver-Side Wiper */}
+        <div
+          className="absolute left-[26%] bottom-1 w-[34%] max-w-[230px] h-2 origin-left"
+          style={{
+            transform: `rotate(${-6 - wiperArmDeg}deg)`,
+          }}
+        >
+          <div className="w-full h-[3px] rounded-full bg-slate-900 border border-slate-700/80 shadow" />
+          <div className="absolute right-0 -top-0.5 w-[56%] h-[5px] rounded-full bg-slate-950 border-t border-slate-500/70" />
+        </div>
+        {/* Right Passenger-Side Wiper */}
+        <div
+          className="absolute left-[58%] bottom-1 w-[33%] max-w-[220px] h-2 origin-left"
+          style={{
+            transform: `rotate(${-6 - wiperArmDeg * 0.94}deg)`,
+          }}
+        >
+          <div className="w-full h-[3px] rounded-full bg-slate-900 border border-slate-700/80 shadow" />
+          <div className="absolute right-0 -top-0.5 w-[56%] h-[5px] rounded-full bg-slate-950 border-t border-slate-500/70" />
+        </div>
+      </div>
       {/* Matrix LED Night High-Beam Cone Enhancement on Windshield */}
       {isNight && adas.hasMatrixLed && (
         <div
@@ -601,62 +693,50 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
         </div>
       )}
 
-      {/* Windshield Head-Up Display (HUD) for ISA/TSR, FCW/AEB, Night Vision Pre-Safe, and Pops & Bangs */}
+      {/* Windshield Minimal Head-Up Display (HUD) for ISA/TSR, FCW/AEB, Night Vision & Pops & Bangs — Clean top placement */}
       {(adas.hasIsaTsr || fcwWarning || evasiveActive || popsBangsActive || (isNight && adas.hasNightVision)) && (
-        <div className="absolute left-1/2 -translate-x-1/2 bottom-[202px] sm:bottom-[228px] flex flex-wrap items-center justify-center gap-2 px-2.5 py-1 rounded-xl border border-cyan-400/30 bg-slate-950/65 backdrop-blur-xs shadow-lg">
-          {adas.hasIsaTsr && (
-            <div className="flex items-center gap-1.5">
-              <div
-                className={`w-6 h-6 rounded-full bg-white border-[2.5px] border-red-600 flex items-center justify-center shadow ${
-                  isOverSpeedLimit ? 'animate-bounce ring-2 ring-red-500' : ''
+        <div className="absolute left-1/2 -translate-x-1/2 top-10 sm:top-12 z-25 flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/75 backdrop-blur-xs shadow-md">
+          {adas.hasIsaTsr && (isOverSpeedLimit || (fotoradarAheadM !== null && fotoradarAheadM <= 350)) && (
+            <div className="flex items-center gap-1">
+              <span
+                className={`w-4 h-4 rounded-full bg-white border border-red-600 flex items-center justify-center shrink-0 ${
+                  isOverSpeedLimit ? 'ring-1 ring-red-500' : ''
                 }`}
               >
-                <span className="font-mono text-[9px] font-black text-slate-950 leading-none">
+                <span className="font-mono text-[7px] font-black text-slate-950 leading-none">
                   {activeLimit}
                 </span>
-              </div>
-              <div className="leading-tight">
-                <p className="text-[7px] font-mono uppercase tracking-wider text-cyan-300">
-                  TSR / ISA PL
-                </p>
-                <p
-                  className={`text-[9px] font-mono font-bold ${
-                    isOverSpeedLimit ? 'text-red-400 animate-pulse' : 'text-emerald-300'
-                  }`}
-                >
-                  {isOverSpeedLimit
-                    ? `PRZEKROCZONO (+${Math.round(Math.abs(speedKmh) - activeLimit)} km/h)!`
-                    : fotoradarAheadM !== null && fotoradarAheadM <= 350
-                    ? `FOTORADAR ${Math.round(fotoradarAheadM)}m (ISA OK)`
-                    : `Limit ${activeLimit} km/h`}
-                </p>
-              </div>
+              </span>
+              <span
+                className={`text-[8.5px] font-mono font-bold whitespace-nowrap ${
+                  isOverSpeedLimit ? 'text-red-400' : 'text-emerald-300'
+                }`}
+              >
+                {isOverSpeedLimit
+                  ? `+${Math.round(Math.abs(speedKmh) - activeLimit)} km/h`
+                  : fotoradarAheadM !== null
+                  ? `Radar ${Math.round(fotoradarAheadM)}m`
+                  : 'Radar'}
+              </span>
             </div>
           )}
 
           {popsBangsActive && (
-            <div className="flex items-center gap-1 rounded-lg bg-orange-600/90 border border-amber-300 px-2 py-0.5 animate-pulse">
-              <span className="text-[9px] font-mono font-black text-white">
-                💥 POPS & BANGS! STRZAŁY Z WYDECHU
-              </span>
-            </div>
+            <span className="text-[8px] font-mono font-bold text-amber-300">
+              💥 Pops
+            </span>
           )}
 
           {adas.hasNightSafetyPkg && isNight && (
-            <div className="flex items-center gap-1 rounded-lg bg-red-950/75 border border-red-500/60 px-2 py-0.5">
-              <span className="w-2 h-2 rounded-full bg-red-500 animate-ping" />
-              <span className="text-[9px] font-mono font-bold text-red-200">
-                MATRIX LED + NIGHT VISION IR
-              </span>
-            </div>
+            <span className="text-[8px] font-mono font-bold text-red-300">
+              IR
+            </span>
           )}
 
           {(fcwWarning || evasiveActive) && (
-            <div className="flex items-center gap-1 rounded-lg bg-red-600 border border-white px-2.5 py-0.5 animate-pulse">
-              <span className="text-[9px] font-mono font-black text-white">
-                {evasiveActive ? '⚠️ EVASIVE STEER: OMIJANIE PRZESZKODY!' : '⚠️ FCW / AEB: HAMOWANIE AWARYJNE!'}
-              </span>
-            </div>
+            <span className="text-[8.5px] font-mono font-black text-white bg-red-600 rounded px-1.5 py-0.5 animate-pulse">
+              {evasiveActive ? '⚠️ Omijanie' : '⚠️ Hamowanie'}
+            </span>
           )}
         </div>
       )}
@@ -738,14 +818,21 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
             <span className="text-[7px] font-mono text-emerald-400">DDAW EYE✓</span>
           )}
         </div>
-        <div className="w-32 sm:w-40 h-8 rounded-xl border-2 border-slate-800 bg-slate-950/90 shadow-lg overflow-hidden flex items-center justify-between px-3">
+        <div className="relative w-32 sm:w-40 h-8 rounded-xl border-2 border-slate-800 bg-slate-950/90 shadow-lg overflow-hidden flex items-center justify-between px-3">
           <div
-            className="w-full h-full rounded-lg opacity-85"
+            className="w-full h-full rounded-lg opacity-90"
             style={{
-              background:
-                'linear-gradient(180deg, #475569 0%, #334155 46%, #1e293b 48%, #0f172a 100%)',
+              background: isNight
+                ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 48%, #020617 50%, #0b1120 100%)'
+                : 'linear-gradient(180deg, #60a5fa 0%, #93c5fd 46%, #334155 48%, #1e293b 100%)',
             }}
           />
+          {policeBehind && (
+            <div className="absolute inset-0 flex items-center justify-center gap-2 pointer-events-none">
+              <span className="w-3 h-2 rounded-full bg-blue-500/90 animate-ping" />
+              <span className="w-3 h-2 rounded-full bg-red-500/90 animate-pulse" />
+            </div>
+          )}
           {braking && (
             <div className="absolute inset-x-4 bottom-1 h-1 rounded-full bg-red-500/80" />
           )}
@@ -754,7 +841,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
       {/* Painted Hood Peek (matches exact bought car paint + G-Class corner blinkers / Porsche fender humps) */}
       <div
-        className="absolute inset-x-0 bottom-[160px] sm:bottom-[186px] h-12 sm:h-14"
+        className="absolute inset-x-0 bottom-[132px] sm:bottom-[152px] h-9 sm:h-11"
         style={{
           background: `linear-gradient(180deg, ${car.config.paintHex} 0%, #090d16 100%)`,
           clipPath:
@@ -791,7 +878,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
       {/* MAIN DASHBOARD BODY (Fits cleanly inside flex-1 viewport above DrivingBottomCockpitDock) */}
       <div
-        className="absolute inset-x-0 bottom-0 h-[168px] sm:h-[194px] border-t-2 border-slate-700/80 shadow-2xl"
+        className="absolute inset-x-0 bottom-0 h-[136px] sm:h-[156px] border-t-2 border-slate-700/80 shadow-2xl"
         style={{
           background: `linear-gradient(180deg, #151922 0%, #0d1118 46%, #070a10 100%)`,
           borderTopLeftRadius: '44% 16px',
@@ -914,9 +1001,11 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                   />
                   <div className="hidden sm:flex flex-col items-center justify-center w-13 h-13 rounded-full border border-slate-700 bg-slate-950 text-center px-1">
                     <span className="font-mono text-xs font-bold text-amber-400">{gear}</span>
-                    <span className="text-[6px] text-slate-300 uppercase truncate max-w-[44px]">
-                      {modeDisplayLabel}
-                    </span>
+                    {modeDisplayLabel && (
+                      <span className="text-[6px] text-slate-300 uppercase truncate max-w-[44px]">
+                        {modeDisplayLabel}
+                      </span>
+                    )}
                   </div>
                 </div>
               ) : profile.isDigital ? (
@@ -926,9 +1015,11 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                     <span className="truncate" style={{ color: profile.ambientHex }}>
                       {profile.clusterLabel}
                     </span>
-                    <span className="uppercase font-bold text-amber-300 truncate max-w-[110px]">
-                      {modeDisplayLabel}
-                    </span>
+                    {modeDisplayLabel && (
+                      <span className="uppercase font-bold text-amber-300 truncate max-w-[110px]">
+                        {modeDisplayLabel}
+                      </span>
+                    )}
                   </div>
 
                   {/* RPM Digital Bar */}
@@ -993,7 +1084,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                   />
                   <div className="flex-1 rounded-md border border-slate-700/80 bg-[#0c111b] px-1.5 py-1.5 text-center space-y-0.5">
                     <p className="font-mono text-xs font-bold leading-none" style={{ color: profile.accentHex }}>
-                      {gear} · {modeDisplayLabel}
+                      {modeDisplayLabel ? `${gear} · ${modeDisplayLabel}` : gear}
                     </p>
                     <p className="font-mono text-[9px] text-slate-300 tabular-nums">
                       {Math.round(Math.abs(speedKmh))} km/h
@@ -1173,7 +1264,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                 >
                   <div className="flex items-center justify-between text-[7px] font-mono text-slate-400 mb-0.5">
                     <span className="truncate font-bold" style={{ color: profile.ambientHex }}>
-                      {car.config.brand} MMI · {modeDisplayLabel}
+                      {modeDisplayLabel ? `${car.config.brand} MMI · ${modeDisplayLabel}` : `${car.config.brand} Audio`}
                     </span>
                     <span className="text-cyan-300">{onOpenInfotainment ? '🖥️ MENU' : `${fuelLitersUsed.toFixed(1)}L`}</span>
                   </div>

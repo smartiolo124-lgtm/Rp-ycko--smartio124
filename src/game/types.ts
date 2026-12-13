@@ -1309,11 +1309,73 @@ export type FriendsRelationId =
   | 'wspierajacy'
   | 'pelni_podziwu';
 
+export type SecondarySchoolTrackId = 'zawodowka' | 'technikum' | 'liceum';
+
+export type SecondarySchoolFocusArea =
+  | 'auto_tech'
+  | 'it'
+  | 'finance'
+  | 'trade'
+  | 'gastro'
+  | 'medical'
+  | 'humanities'
+  | 'sport'
+  | 'logistics'
+  | 'construction';
+
+export interface SecondarySchoolProgramSpec {
+  id: string;
+  track: SecondarySchoolTrackId;
+  trackLabel: string;
+  name: string;
+  shortName: string;
+  durationYears: 3 | 4 | 5;
+  subtitle: string;
+  keySubjects: string[];
+  knowledgeBonus: number;
+  salaryBonusPct: number;
+  bikBonus: number;
+  focusArea: SecondarySchoolFocusArea;
+  graduationTitle: string;
+}
+
+export interface ParentsVehicleSpec {
+  id: string;
+  hasCar: boolean;
+  brand: string;
+  modelName: string;
+  year: number;
+  carClass: 'hatchback' | 'sedan' | 'coupe' | 'suv' | 'supercar' | 'boxy_suv';
+  paintHex: string;
+  paintName: string;
+  estimatedValuePln: number;
+  label: string;
+  note: string;
+}
+
+export interface ParentCarPromiseState {
+  offered: boolean;
+  status: 'none' | 'active' | 'fulfilled' | 'missed';
+  speaker: 'Mama' | 'Tata';
+  speechText: string;
+  offeredDate: string | null;
+  requiredGrades: number;
+  requiredKnowledge: number;
+  promisedTierLabel: string;
+  rewardMode: 'used' | 'showroom';
+  rewardModelId: string;
+  rewardEstimatedPln: number;
+  fulfilledDate?: string | null;
+  deliveredCarLabel?: string | null;
+  noticePending?: boolean;
+}
+
 export interface CharacterStartPreferences {
   education: EducationBackgroundId;
   familyRelation: FamilyRelationId;
   parentsWealth: ParentsWealthId;
   friendsRelation: FriendsRelationId;
+  parentsVehicle?: ParentsVehicleSpec;
 }
 
 export interface EducationBackgroundOption {
@@ -1530,7 +1592,14 @@ export type HappinessStageId =
   | 'fulfilled'
   | 'euphoria';
 
-export type StartingHappinessMood = 'random' | 'depressive' | 'sad' | 'moderate';
+export type StartingHappinessMood =
+  | 'random'
+  | 'depressive'
+  | 'sad'
+  | 'moderate'
+  | 'neutral'
+  | 'improved'
+  | 'smiling';
 
 export interface HappinessHistoryEntry {
   id: string;
@@ -1627,8 +1696,21 @@ export interface SaveGame {
   trust: number; // 0-100 (Parents trust)
   grades: number; // 1.0 - 6.0
   inSchool: boolean;
-  schoolYear: number; // 1 to 4 (Liceum)
+  schoolYear: number; // 0 (przed wyborem po 8. klasie) lub 1..5 (Szkoła średnia)
+  schoolTypeId?: 'primary' | 'liceum' | 'technikum' | 'zawodowka_1' | 'zawodowka_2' | 'policealna';
+  schoolAttitude?: number; // 0-100 (Nastawienie do szkoły)
+  schoolAttendanceDaysLeftInYear?: number; // Pozostałe dni realnej obecności (np. 3 dni)
+  schoolHistory?: any[];
+  schoolDiplomas?: any[];
+  schoolSubjectGrades?: Record<string, number>;
   graduatedHighSchool: boolean;
+  hasCompletedPrimarySchool?: boolean;
+  schoolEnrollmentPending?: boolean;
+  schoolRecruitmentFirstPromptDone?: boolean;
+  secondarySchoolTrack?: SecondarySchoolTrackId | null;
+  secondarySchoolProgramId?: string | null;
+  secondarySchoolProgramName?: string | null;
+  secondarySchoolDurationYears?: number;
   schoolActionCountToday: number;
   schoolSchedule?: SchoolDailyScheduleState;
 
@@ -1650,6 +1732,7 @@ export interface SaveGame {
   trucking?: import('./truckingTypes').TruckingState;
   uberDriver?: import('./uberDriverSystem').UberDriverState;
   automotivePortals?: import('./automotiveWebPortals').AutomotivePortalsState;
+  p2pCarRental?: import('./p2pCarRentalTypes').P2PCarRentalState;
   healthAndWelfare?: import('./healthWelfare').HealthAndWelfareState;
 
   // Loans
@@ -1695,6 +1778,8 @@ export interface SaveGame {
 
   // Family Messages & Support Tracking
   chatHistory: ChatMessage[];
+  parentsVehicle?: ParentsVehicleSpec;
+  parentCarPromise?: ParentCarPromiseState;
   lastParentGiftDate?: string;
   lastParentCarGiftDate?: string;
   lastParentCheckinTrustDate?: string;

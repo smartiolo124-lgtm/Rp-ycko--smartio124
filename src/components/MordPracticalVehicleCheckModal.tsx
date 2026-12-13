@@ -147,9 +147,15 @@ export const MordPracticalVehicleCheckModal: React.FC<
                 <p>
                   1. <strong>Obsługa pojazdu</strong> — losowe pytanie przy pojeździe (wskazanie właściwego elementu bez podpowiedzi).
                 </p>
-                {booking.category === 'B' ? (
+                {booking.category === 'AM' || booking.category === 'A1' || booking.category === 'B' ? (
                   <p>
-                    2. <strong>Wyłącznie jazda po łuku na placu manewrowym WORD</strong> — rzeczywista jazda samochodem pasem ruchu przodem do Koperty B, zatrzymanie, a następnie cofanie po łuku do Koperty A z obowiązkową obserwacją lusterek i otoczenia. Przy pierwszym powtarzalnym błędzie przysługuje druga próba od początku łuku.
+                    2. <strong>Wyłącznie jazda po łuku na placu manewrowym WORD</strong> — rzeczywista jazda{' '}
+                    {booking.category === 'AM'
+                      ? 'motorowerem egzaminacyjnym'
+                      : booking.category === 'A1'
+                        ? 'motocyklem 125 cm³'
+                        : 'samochodem'}{' '}
+                    pasem ruchu przodem do Koperty B, zatrzymanie, a następnie manewr powrotny po łuku do Koperty A z obowiązkową obserwacją lusterek i otoczenia. Przy pierwszym powtarzalnym błędzie przysługuje druga próba od początku łuku.
                   </p>
                 ) : (
                   <div className="space-y-1">
@@ -180,7 +186,13 @@ export const MordPracticalVehicleCheckModal: React.FC<
                   onClick={() => setStep('vehicle_check')}
                   className="min-h-[44px] px-5 rounded-xl bg-[#0d3b8e] hover:bg-[#092b69] text-white text-xs font-black cursor-pointer"
                 >
-                  Podejdź do samochodu egzaminacyjnego „L” →
+                  {booking.category === 'AM'
+                    ? 'Podejdź do motoroweru egzaminacyjnego „L” →'
+                    : booking.category === 'A1'
+                      ? 'Podejdź do motocykla 125 cm³ „L” →'
+                      : booking.category === 'B'
+                        ? 'Podejdź do samochodu egzaminacyjnego „L” →'
+                        : 'Podejdź do pojazdu egzaminacyjnego „L” →'}
                 </button>
               </div>
             </div>
@@ -462,7 +474,11 @@ export const MordPracticalVehicleCheckModal: React.FC<
                   className="w-full min-h-[46px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <ShieldCheck className="w-4 h-4" />
-                  Wsiądź do samochodu „L” i rozpocznij jazdę po łuku →
+                  {booking.category === 'AM'
+                    ? 'Wsiądź na motorower „L” i rozpocznij jazdę po łuku →'
+                    : booking.category === 'A1'
+                      ? 'Wsiądź na motocykl „L” i rozpocznij jazdę po łuku →'
+                      : 'Wsiądź do pojazdu „L” i rozpocznij jazdę po łuku →'}
                 </button>
               )}
 

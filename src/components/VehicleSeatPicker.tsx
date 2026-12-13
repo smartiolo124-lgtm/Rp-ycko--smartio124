@@ -7,7 +7,7 @@ import {
 import type { LiveCarClass, LiveTrafficVehicleKind } from '../game/liveWorld';
 
 interface VehicleSeatPickerProps {
-  selectedSeat: VehicleSeatId;
+  selectedSeat: VehicleSeatId | null;
   onSelectSeat: (seatId: VehicleSeatId) => void;
   seatsCount?: number;
   doorsCount?: number;
@@ -17,8 +17,65 @@ interface VehicleSeatPickerProps {
   allowDriverSeat: boolean;
   driverLabel?: string;
   compact?: boolean;
+  /** Kept for compatibility with callers; icon always renders without a background. */
   accentTone?: 'sky' | 'emerald' | 'amber';
+  /** 'white' renders pure white (for top-right map HUD); 'contrast' adapts to light/dark drawer surfaces. */
+  tone?: 'white' | 'contrast';
+  className?: string;
 }
+
+const TopDownSeatSvg: React.FC<{
+  selected: boolean;
+  occupiedNpc: boolean;
+  isDriver: boolean;
+  compactRear?: boolean;
+}> = ({ selected, occupiedNpc, isDriver, compactRear }) => (
+  <svg
+    viewBox="0 0 20 22"
+    fill="none"
+    aria-hidden="true"
+    className={compactRear ? 'w-3 h-3.5' : 'w-3.5 h-4'}
+  >
+    {/* Steering wheel cue directly in front of driver seat */}
+    {isDriver && (
+      <path
+        d="M 4.5 2.8 Q 10 0.6 15.5 2.8"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        opacity={occupiedNpc ? 0.45 : 0.95}
+      />
+    )}
+    {/* Seat cushion + side bolsters seen from above */}
+    <rect
+      x="3"
+      y="5.5"
+      width="14"
+      height="11.5"
+      rx="3.2"
+      fill={selected ? 'currentColor' : 'none'}
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeDasharray={occupiedNpc ? '2.5 1.8' : undefined}
+    />
+    {/* Backrest & headrest top contour at bottom of seat (facing upward) */}
+    <rect
+      x="4.5"
+      y="16.2"
+      width="11"
+      height="3.6"
+      rx="1.8"
+      fill={selected ? 'currentColor' : 'none'}
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeDasharray={occupiedNpc ? '2 1.5' : undefined}
+    />
+    {/* Tiny center dot when occupied by NPC driver */}
+    {occupiedNpc && (
+      <circle cx="10" cy="11.2" r="2.2" fill="currentColor" opacity="0.85" />
+    )}
+  </svg>
+);
 
 export const VehicleSeatPicker: React.FC<VehicleSeatPickerProps> = ({
   selectedSeat,
@@ -30,7 +87,8 @@ export const VehicleSeatPicker: React.FC<VehicleSeatPickerProps> = ({
   allowDriverSeat,
   driverLabel = 'Kierowca',
   compact = false,
-  accentTone = 'sky',
+  tone = 'white',
+  className = '',
 }) => {
   const layout = getVehicleSeatLayout({
     seatsCount,
@@ -42,15 +100,15 @@ export const VehicleSeatPicker: React.FC<VehicleSeatPickerProps> = ({
   const frontLeft = layout.find((s) => s.id === 'driver');
   const frontRight = layout.find((s) => s.id === 'front_right');
   const rearSeats = layout.filter((s) => s.row === 'rear');
+  const isTruck = vehicleKind === 'semi_truck';
+  const isSport = carClass === 'sport';
 
-  const activeBorder =
-    accentTone === 'emerald'
-      ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
-      : accentTone === 'amber'
-        ? 'border-amber-400 bg-amber-500/25 text-amber-100 shadow-[0_0_12px_rgba(245,158,11,0.35)]'
-        : 'border-sky-400 bg-sky-500/25 text-sky-100 shadow-[0_0_12px_rgba(56,189,248,0.35)]';
+  const colorClass =
+    tone === 'contrast'
+      ? 'text-slate-900 dark:text-white'
+      : 'text-white drop-shadow-[0_1.5px_3px_rgba(0,0,0,0.9)]';
 
-  const renderSeatButton = (seat: VehicleSeatSpec) => {
+  const renderSeatButton = (seat: VehicleSeatSpec, compactRear = false) => {
     const isSelected = selectedSeat === seat.id;
     const isNpcDriver = seat.isDriver && !allowDriverSeat;
 
@@ -61,80 +119,120 @@ export const VehicleSeatPicker: React.FC<VehicleSeatPickerProps> = ({
         disabled={isNpcDriver}
         onClick={() => onSelectSeat(seat.id)}
         title={isNpcDriver ? `Zajęte: ${driverLabel}` : seat.label}
-        className={`relative rounded-xl border transition-all text-left flex flex-col justify-between ${
-          compact ? 'px-2 py-1.5 min-h-[42px]' : 'px-2.5 py-2 min-h-[54px]'
-        } ${
+        aria-label={isNpcDriver ? `Zajęte: ${driverLabel}` : seat.label}
+        className={`relative flex items-center justify-center rounded transition-transform duration-150 bg-transparent border-0 p-0 ${
           isNpcDriver
-            ? 'border-slate-700/80 bg-slate-900/75 text-slate-400 cursor-not-allowed opacity-85'
+            ? 'opacity-40 cursor-not-allowed'
             : isSelected
-              ? `${activeBorder} cursor-pointer ring-1 ring-white/30`
-              : 'border-white/15 bg-slate-900/85 hover:bg-slate-800 hover:border-white/30 text-slate-200 cursor-pointer'
+              ? 'opacity-100 scale-110 cursor-pointer drop-shadow-[0_0_4px_rgba(255,255,255,0.85)]'
+              : 'opacity-80 hover:opacity-100 hover:scale-110 cursor-pointer'
         }`}
       >
-        <div className="flex items-center justify-between gap-1 w-full">
-          <span className={compact ? 'text-xs' : 'text-sm'}>{seat.icon}</span>
-          {isNpcDriver ? (
-            <span className="text-[9px] font-bold uppercase tracking-wider px-1 py-0.5 rounded bg-slate-800 text-slate-300">
-              Zajęte
-            </span>
-          ) : isSelected ? (
-            <span className="text-[9px] font-black uppercase tracking-wider px-1 py-0.5 rounded bg-white text-slate-950">
-              Ty
-            </span>
-          ) : (
-            <span className="text-[9px] font-semibold text-slate-400">Wolne</span>
-          )}
-        </div>
-        <div className="mt-1">
-          <div className={`${compact ? 'text-[10px]' : 'text-[11px]'} font-bold leading-tight truncate`}>
-            {isNpcDriver ? driverLabel : seat.shortLabel}
-          </div>
-          {!compact && (
-            <div className="text-[9px] text-slate-400 truncate">
-              {seat.isDriver ? 'Kierowanie' : 'Pasażer'}
-            </div>
-          )}
-        </div>
+        <TopDownSeatSvg
+          selected={isSelected}
+          occupiedNpc={isNpcDriver}
+          isDriver={seat.isDriver}
+          compactRear={compactRear}
+        />
       </button>
     );
   };
 
   return (
-    <div className="rounded-2xl border border-white/15 bg-slate-950/90 p-2.5 space-y-2">
-      {/* Windshield top visual bar */}
-      <div className="flex items-center justify-between px-1">
-        <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-300">
-          💺 Wybór siedzenia w pojeździe
-        </span>
-        <span className="text-[10px] text-slate-400">
-          {layout.length} {layout.length === 2 ? 'miejsca' : 'miejsc'}
-        </span>
-      </div>
+    <div
+      role="group"
+      aria-label="Wybierz siedzenie w pojeździe"
+      className={`relative inline-block select-none bg-transparent ${colorClass} ${
+        compact ? 'w-[48px] h-[72px]' : 'w-[54px] h-[82px]'
+      } ${className}`}
+    >
+      {/* Top-down white vehicle outline SVG (transparent background) */}
+      <svg
+        viewBox="0 0 64 96"
+        fill="none"
+        aria-hidden="true"
+        className="w-full h-full pointer-events-none"
+      >
+        {/* Left & Right Side Mirrors */}
+        <path
+          d="M 8 27 L 3 29 L 3 32 L 8 31 M 56 27 L 61 29 L 61 32 L 56 31"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
 
-      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-2 space-y-2">
-        <div className="h-1.5 w-3/4 mx-auto rounded-full bg-gradient-to-r from-sky-500/20 via-sky-300/60 to-sky-500/20" />
-        <div className="text-[9px] text-center uppercase tracking-widest text-slate-500 font-bold -mt-1">
-          Przód / Szyba czołowa
-        </div>
+        {isTruck ? (
+          /* Top-down truck cab outline */
+          <path
+            d="M 14 7 Q 32 4 50 7 Q 55 10 55 18 L 55 82 Q 55 90 48 92 L 16 92 Q 9 90 9 82 L 9 18 Q 9 10 14 7 Z"
+            stroke="currentColor"
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+        ) : (
+          /* Top-down sleek passenger / sport car outline */
+          <path
+            d={
+              isSport
+                ? 'M 17 6 C 25 2, 39 2, 47 6 C 53 10, 56 18, 56 29 L 55 77 C 55 86, 52 91, 46 93 C 38 95, 26 95, 18 93 C 12 91, 9 86, 9 77 L 8 29 C 8 18, 11 10, 17 6 Z'
+                : 'M 16 6 C 24 2, 40 2, 48 6 C 53 10, 56 17, 56 27 L 56 77 C 56 86, 53 91, 47 93 C 39 95, 25 95, 17 93 C 11 91, 8 86, 8 77 L 8 27 C 8 17, 11 10, 16 6 Z'
+            }
+            stroke="currentColor"
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+        )}
 
+        {/* Front windshield arc (top = front of car) */}
+        <path
+          d="M 13.5 23 Q 32 16 50.5 23"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          opacity="0.85"
+        />
+
+        {/* Rear window arc */}
+        {!isTruck && (
+          <path
+            d="M 15 79 Q 32 85 49 79"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            opacity="0.6"
+          />
+        )}
+      </svg>
+
+      {/* Clickable top-down seats positioned inside cabin */}
+      <div className="pointer-events-auto absolute inset-0">
         {/* Front Row */}
-        <div className="grid grid-cols-2 gap-1.5">
-          {frontLeft && renderSeatButton(frontLeft)}
-          {frontRight && renderSeatButton(frontRight)}
+        <div
+          className={`absolute inset-x-[15%] flex items-center justify-between ${
+            rearSeats.length === 0 ? 'top-[40%]' : 'top-[28%]'
+          }`}
+        >
+          <div className="flex justify-center flex-1">
+            {frontLeft && renderSeatButton(frontLeft, false)}
+          </div>
+          <div className="flex justify-center flex-1">
+            {frontRight && renderSeatButton(frontRight, false)}
+          </div>
         </div>
 
-        {/* Rear Row (if 3+ seats) */}
+        {/* Rear Row (when 3+ seats) */}
         {rearSeats.length > 0 && (
           <div
-            className={`grid gap-1.5 ${
-              rearSeats.length === 1
-                ? 'grid-cols-1'
-                : rearSeats.length === 2
-                  ? 'grid-cols-2'
-                  : 'grid-cols-3'
+            className={`absolute top-[56%] inset-x-[14%] flex items-center ${
+              rearSeats.length === 1 ? 'justify-center' : 'justify-between'
             }`}
           >
-            {rearSeats.map((seat) => renderSeatButton(seat))}
+            {rearSeats.map((seat) => (
+              <div key={seat.id} className="flex justify-center flex-1">
+                {renderSeatButton(seat, rearSeats.length >= 3)}
+              </div>
+            ))}
           </div>
         )}
       </div>

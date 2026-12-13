@@ -39,6 +39,7 @@ import {
 } from '../../game/truckingEngine';
 import { CargoTypeId, TruckingSubTab } from '../../game/truckingTypes';
 import { SaveGame } from '../../game/types';
+import { FleetFuelAndOcStatusCard } from '../FleetFuelAndOcStatusCard';
 
 interface SharedTabProps {
   save: SaveGame;
@@ -496,6 +497,20 @@ export const TruckingExchangeTab: React.FC<SharedTabProps> = ({
           })}
         </div>
       )}
+
+      {/* Fleet Fuel & OC Insurance Status Section for Freight Exchange */}
+      <FleetFuelAndOcStatusCard
+        save={save}
+        onUpdateSave={onUpdateSave}
+        title="Flota i ciągniki — Stan paliwa i polisy OC"
+        description="Sprawdź stan paliwa oraz ważność polis OC pojazdów przed podjęciem frachtu z giełdy."
+        onSelectCar={(carId) => {
+          onUpdateSave({
+            ...save,
+            selectedCarId: carId,
+          });
+        }}
+      />
     </div>
   );
 };

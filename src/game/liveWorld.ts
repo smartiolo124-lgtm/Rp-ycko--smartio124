@@ -3417,6 +3417,12 @@ export const PARENTS_HOME_WORLD_LAYOUT: HomeWorldLayout = {
   hasGarden: true,
 };
 
+export const PARENTS_CAR_PARKING_SPOT = {
+  x: MC_DX + 632,
+  y: MC_DY + 262,
+  angle: Math.PI / 2,
+};
+
 function buildResidentialHomeLayout(b: CityResidentialBuilding): HomeWorldLayout {
   const propId = b.propertyIds[0];
   const spec = getPropertyById(propId);

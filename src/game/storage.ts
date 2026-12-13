@@ -1,4 +1,4 @@
-import { addDaysISO, clampTimeSpeed, normalizeTimeMinutes } from './catalog';
+import { addDaysISO, clampTimeSpeed, normalizeTimeMinutes, pickRandomParentsVehicle } from './catalog';
 import { calculateMonthlyAcPremium, generateOlxListings, OwnedCar } from './cars';
 import { generateMissingCommercialVanListings } from './usedCars';
 import {
@@ -87,6 +87,8 @@ import {
   VerdictTabStatus,
   HappinessHistoryEntry,
   HappinessNotice,
+  ParentCarPromiseState,
+  ParentsVehicleSpec,
   StartingHappinessMood,
   SaveGame,
   SaveSlotsStore,
@@ -1561,11 +1563,81 @@ export function normalizeSaveGame(
     extraOccupiedPesels
   );
 
+  const normalizedParentsVehicle: ParentsVehicleSpec =
+    raw.parentsVehicle && typeof raw.parentsVehicle === 'object' && typeof raw.parentsVehicle.id === 'string'
+      ? (raw.parentsVehicle as ParentsVehicleSpec)
+      : rawPrefs?.parentsVehicle && typeof rawPrefs.parentsVehicle === 'object' && typeof rawPrefs.parentsVehicle.id === 'string'
+        ? (rawPrefs.parentsVehicle as ParentsVehicleSpec)
+        : pickRandomParentsVehicle(normalizedStartPreferences.parentsWealth);
+
+  const normalizedParentCarPromise: ParentCarPromiseState | undefined =
+    raw.parentCarPromise && typeof raw.parentCarPromise === 'object'
+      ? {
+          offered: Boolean(raw.parentCarPromise.offered),
+          status:
+            raw.parentCarPromise.status === 'active' ||
+            raw.parentCarPromise.status === 'fulfilled' ||
+            raw.parentCarPromise.status === 'missed'
+              ? raw.parentCarPromise.status
+              : 'none',
+          speaker: raw.parentCarPromise.speaker === 'Mama' ? 'Mama' : 'Tata',
+          speechText: typeof raw.parentCarPromise.speechText === 'string' ? raw.parentCarPromise.speechText : '',
+          offeredDate: typeof raw.parentCarPromise.offeredDate === 'string' ? raw.parentCarPromise.offeredDate : null,
+          requiredGrades:
+            typeof raw.parentCarPromise.requiredGrades === 'number' && Number.isFinite(raw.parentCarPromise.requiredGrades)
+              ? raw.parentCarPromise.requiredGrades
+              : 4.0,
+          requiredKnowledge:
+            typeof raw.parentCarPromise.requiredKnowledge === 'number' && Number.isFinite(raw.parentCarPromise.requiredKnowledge)
+              ? raw.parentCarPromise.requiredKnowledge
+              : 50,
+          promisedTierLabel:
+            typeof raw.parentCarPromise.promisedTierLabel === 'string' ? raw.parentCarPromise.promisedTierLabel : '',
+          rewardMode: raw.parentCarPromise.rewardMode === 'showroom' ? 'showroom' : 'used',
+          rewardModelId:
+            typeof raw.parentCarPromise.rewardModelId === 'string' ? raw.parentCarPromise.rewardModelId : 'used_vw_golf_5',
+          rewardEstimatedPln:
+            typeof raw.parentCarPromise.rewardEstimatedPln === 'number' && Number.isFinite(raw.parentCarPromise.rewardEstimatedPln)
+              ? raw.parentCarPromise.rewardEstimatedPln
+              : 0,
+          fulfilledDate: typeof raw.parentCarPromise.fulfilledDate === 'string' ? raw.parentCarPromise.fulfilledDate : null,
+          deliveredCarLabel:
+            typeof raw.parentCarPromise.deliveredCarLabel === 'string' ? raw.parentCarPromise.deliveredCarLabel : null,
+          noticePending: Boolean(raw.parentCarPromise.noticePending),
+        }
+      : undefined;
+
   return {
     ...raw,
     playerName: normalizedPlayerName,
     pesel: resolvedPesel,
-    startPreferences: normalizedStartPreferences,
+    startPreferences: {
+      ...normalizedStartPreferences,
+      parentsVehicle: normalizedParentsVehicle,
+    },
+    parentsVehicle: normalizedParentsVehicle,
+    parentCarPromise: normalizedParentCarPromise,
+    hasCompletedPrimarySchool:
+      typeof raw.hasCompletedPrimarySchool === 'boolean' ? raw.hasCompletedPrimarySchool : true,
+    schoolEnrollmentPending: Boolean(raw.schoolEnrollmentPending),
+    schoolRecruitmentFirstPromptDone:
+      typeof raw.schoolRecruitmentFirstPromptDone === 'boolean'
+        ? raw.schoolRecruitmentFirstPromptDone
+        : !Boolean(raw.schoolEnrollmentPending),
+    secondarySchoolTrack:
+      raw.secondarySchoolTrack === 'zawodowka' ||
+      raw.secondarySchoolTrack === 'technikum' ||
+      raw.secondarySchoolTrack === 'liceum'
+        ? raw.secondarySchoolTrack
+        : null,
+    secondarySchoolProgramId:
+      typeof raw.secondarySchoolProgramId === 'string' ? raw.secondarySchoolProgramId : null,
+    secondarySchoolProgramName:
+      typeof raw.secondarySchoolProgramName === 'string' ? raw.secondarySchoolProgramName : null,
+    secondarySchoolDurationYears:
+      typeof raw.secondarySchoolDurationYears === 'number' && Number.isFinite(raw.secondarySchoolDurationYears)
+        ? Math.max(3, Math.min(5, Math.round(raw.secondarySchoolDurationYears)))
+        : undefined,
     schoolSchedule:
       raw.schoolSchedule && typeof raw.schoolSchedule === 'object'
         ? {
@@ -1639,6 +1711,18 @@ export function normalizeSaveGame(
         }
       : undefined,
     automotivePortals: raw.automotivePortals,
+    p2pCarRental: raw.p2pCarRental
+      ? {
+          offers: typeof raw.p2pCarRental.offers === 'object' && raw.p2pCarRental.offers ? raw.p2pCarRental.offers : {},
+          inquiries: Array.isArray(raw.p2pCarRental.inquiries) ? raw.p2pCarRental.inquiries : [],
+          activeRentals: Array.isArray(raw.p2pCarRental.activeRentals) ? raw.p2pCarRental.activeRentals : [],
+          completedHistory: Array.isArray(raw.p2pCarRental.completedHistory) ? raw.p2pCarRental.completedHistory : [],
+          totalEarningsAllTime:
+            typeof raw.p2pCarRental.totalEarningsAllTime === 'number'
+              ? Math.max(0, raw.p2pCarRental.totalEarningsAllTime)
+              : 0,
+        }
+      : undefined,
     healthAndWelfare: getHealthAndWelfareState(raw),
     suspiciousBankDepositCount:
       typeof raw.suspiciousBankDepositCount === 'number' && Number.isFinite(raw.suspiciousBankDepositCount)
@@ -2128,6 +2212,9 @@ export function normalizeSaveGame(
       raw.startingHappinessMood === 'depressive' ||
       raw.startingHappinessMood === 'sad' ||
       raw.startingHappinessMood === 'moderate' ||
+      raw.startingHappinessMood === 'neutral' ||
+      raw.startingHappinessMood === 'improved' ||
+      raw.startingHappinessMood === 'smiling' ||
       raw.startingHappinessMood === 'random'
         ? raw.startingHappinessMood
         : 'random'
