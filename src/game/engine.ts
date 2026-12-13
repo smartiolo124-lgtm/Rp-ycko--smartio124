@@ -155,7 +155,22 @@ import {
   ZabkaItemSpec,
   getWatchSpecById,
 } from './realEstate';
-import { getHomeLayoutForPropertyId, PARENTS_HOME_WORLD_LAYOUT } from './liveWorld';
+import { getHomeLayoutForPropertyId, getParentsHomeWorldLayout, PARENTS_HOME_WORLD_LAYOUT } from './liveWorld';
+import {
+  FAMILY_RESIDENCE_ZONE_META,
+  FAMILY_WEALTH_TIER_META,
+  generateRandomFamilyProfile,
+  getParentsAvailableVehicles,
+  getParentsHomeFormattedAddress,
+  getParentsHomeLayout,
+} from './familySystem';
+import {
+  computeVehicleParkingZoneContext,
+  getTotalGameMinutesForSave,
+  tickParkedVehicleThefts,
+  tickPoliceTheftReports,
+} from './vehicleTheftSystem';
+import { tickVehicleTheftInsuranceDaily } from './vehicleInsuranceSystem';
 import {
   CICHY_PRISON_TRADES,
   getPrisonBehaviorSpec,
@@ -392,11 +407,41 @@ export function createNewSaveGame(
   birthDay = 1,
   startingMood: StartingHappinessMood = 'random'
 ): SaveGame {
-  const wealthForVehicle = startPreferences?.parentsWealth ?? DEFAULT_START_PREFERENCES.parentsWealth;
-  const resolvedParentsVehicle: ParentsVehicleSpec = hydrateParentsVehicleSpec(
-    startPreferences?.parentsVehicle ?? pickRandomParentsVehicle(wealthForVehicle),
-    wealthForVehicle
+  const cleanName = playerName.trim() || 'Jan Kowalski';
+  const firstNameOnly = cleanName.split(/\s+/)[0] || cleanName;
+  const safeAgePreview = Math.max(14, Math.min(45, Math.round(startingAge || 14)));
+
+  const generatedFamily = startPreferences?.familyProfile
+    ? null
+    : generateRandomFamilyProfile({
+        legacyWealthId: startPreferences?.parentsVehicle
+          ? startPreferences?.parentsWealth
+          : undefined,
+        playerAge: safeAgePreview,
+        playerName: cleanName,
+        existingPrimaryVehicle: startPreferences?.parentsVehicle,
+      });
+
+  const familyProfile = startPreferences?.familyProfile ?? generatedFamily!.familyProfile;
+  const parentsVehicles: ParentsVehicleSpec[] = (
+    startPreferences?.parentsVehicles ??
+    generatedFamily?.parentsVehicles ??
+    (startPreferences?.parentsVehicle?.hasCar ? [startPreferences.parentsVehicle] : [])
+  ).map((v) =>
+    hydrateParentsVehicleSpec(
+      { ...v, isLoanedToPlayer: false, vehicleStatus: v.vehicleStatus ?? 'active' },
+      familyProfile.legacyWealthId
+    )
   );
+
+  const wealthForVehicle: ParentsWealthId =
+    familyProfile.legacyWealthId ?? startPreferences?.parentsWealth ?? DEFAULT_START_PREFERENCES.parentsWealth;
+  const resolvedParentsVehicle: ParentsVehicleSpec =
+    parentsVehicles[0] ??
+    hydrateParentsVehicleSpec(
+      startPreferences?.parentsVehicle ?? getDefaultParentsVehicleForWealth('zaden'),
+      wealthForVehicle
+    );
 
   const prefs: CharacterStartPreferences = {
     education: startPreferences?.education ?? DEFAULT_START_PREFERENCES.education,
@@ -410,6 +455,10 @@ export function createNewSaveGame(
   const famOpt = getFamilyRelationOption(prefs.familyRelation);
   const wealthOpt = getParentsWealthOption(prefs.parentsWealth);
   const friendsOpt = getFriendsRelationOption(prefs.friendsRelation);
+  const parentsHomeLayout = getParentsHomeLayout({ familyProfile });
+  const parentsHomeAddressFormatted = getParentsHomeFormattedAddress({ familyProfile });
+  const zoneMeta = FAMILY_RESIDENCE_ZONE_META[familyProfile.residenceZone];
+  const tierMeta = FAMILY_WEALTH_TIER_META[familyProfile.wealthTier];
 
   const resolvedMood = resolveStartingHappiness(startingMood);
   const adjustedStartHappiness =
@@ -443,9 +492,6 @@ export function createNewSaveGame(
   const graduatedHighSchool = preview.graduatedHighSchool;
   const startingCash = preview.startingCash;
 
-  const cleanName = playerName.trim() || 'Jan Kowalski';
-  const firstNameOnly = cleanName.split(/\s+/)[0] || cleanName;
-
   const initialTx: BankTransaction = {
     id: uid('tx'),
     date: startDate,
@@ -467,25 +513,34 @@ export function createNewSaveGame(
     welcomeMessage = isTeenPost8th
       ? `${firstNameOnly}, masz 14 lat i skończyłeś 8. klasę. Masz ${formatPLN(startingCash)} na koncie — idź wreszcie pod szkołę na mapie zapisać się do zawodówki, technikum albo liceum i nie rób wstydu.`
       : `${firstNameOnly}, masz na koncie ${formatPLN(startingCash)} i nie przychodź co chwilę po więcej. Ogarnij w końcu swoje życie i nie rób wstydu rodzinie.`;
-  } else if (wealthOpt.id === 'zaden') {
+  } else if (parentsVehicles.length === 0) {
     welcomeMessage = isTeenPost8th
-      ? `Hej ${firstNameOnly}, gratulacje ukończenia 8. klasy! Wiesz, że u nas jest bardzo skromnie i nie mamy nawet własnego auta, ale mocno Ci kibicujemy. Podejdź do szkoły na mapie i wybierz dobry kierunek!`
+      ? `Hej ${firstNameOnly}, gratulacje ukończenia 8. klasy! Mieszkamy tutaj (${familyProfile.residence.address}, ${zoneMeta.label}) — wiesz, że w domu trzeba liczyć każdą złotówkę i nie mamy własnego auta, ale mocno Ci kibicujemy. Podejdź do szkoły na mapie i wybierz dobry kierunek!`
       : `Hej ${firstNameOnly}, wiesz że u nas się nie przelewa i nie możemy Ci teraz dać pieniędzy. Trzymamy za Ciebie kciuki — poradzisz sobie!`;
-  } else if (wealthOpt.id === 'milionerzy' || wealthOpt.id === 'bardzo_wysoki') {
+  } else if (familyProfile.wealthTier === 'bardzo_bogata' || familyProfile.wealthTier === 'zamozna') {
     welcomeMessage = isTeenPost8th
-      ? `Cześć ${firstNameOnly}! Gratulujemy ukończenia 8. klasy podstawówki! Na start przelaliśmy Ci ${formatPLN(startingCash)}. Podejdź na mapie pod Kampus Szkolny, żeby wybrać liceum albo technikum — Tata właśnie zaparkował ${resolvedParentsVehicle.label} przed domem.`
-      : `Cześć ${firstNameOnly}! Przelałam na start ${formatPLN(startingCash)} — zadbaliśmy, żebyś miał solidne zaplecze finansowe (${wealthOpt.shortLabel.toLowerCase()} status rodziny). Wykorzystaj ten kapitał z głową!`;
+      ? `Cześć ${firstNameOnly}! Gratulujemy ukończenia 8. klasy! Na start przelaliśmy Ci ${formatPLN(startingCash)}. W garażu pod naszym adresem (${familyProfile.residence.address}, ${zoneMeta.label}) stoi już ${resolvedParentsVehicle.label} — podejdź do Kampusu Szkolnego na mapie, żeby wybrać szkołę średnią!`
+      : `Cześć ${firstNameOnly}! Przelałam na start ${formatPLN(startingCash)} — zadbaliśmy o solidne zaplecze (${tierMeta.label.toLowerCase()}). Wykorzystaj ten kapitał z głową!`;
   } else if (isAdultAtStart) {
     welcomeMessage = `Hej ${firstNameOnly}! Masz już ${safeAge} lat (${eduOpt.shortLabel}) i własne dorosłe konto w banku. Na start masz ${formatPLN(startingCash)} — pamiętaj o kosztach utrzymania i rozsądnym planowaniu. Jakby co, zawsze możesz napisać ;)`;
   } else if (isTeenPost8th) {
-    welcomeMessage = `Hej ${firstNameOnly}! Masz 14 lat i właśnie ukończyłeś 8. klasę! Na koncie czeka ${formatPLN(startingCash)}. Podejdź do Kampusu Szkolnego na mapie, żeby wybrać szkołę średnią (Zawodówkę, Technikum lub Liceum) i konkretny kierunek!`;
+    welcomeMessage = `Hej ${firstNameOnly}! Masz 14 lat i właśnie ukończyłeś 8. klasę! Na koncie czeka ${formatPLN(startingCash)}. Mieszkamy w strefie ${zoneMeta.label} (${familyProfile.residence.address}). Podejdź do Kampusu Szkolnego na mapie, żeby wybrać szkołę średnią!`;
   } else {
     welcomeMessage = `Hej ${firstNameOnly}! Masz ${safeAge} lat (${eduOpt.shortLabel}), zaraz osiemnastka i dorosłość. Na start masz ${formatPLN(startingCash)}. Pilnuj szkoły, zarabiaj na siebie i odkładaj mądrze ;)`;
   }
 
+  const businessSummary =
+    familyProfile.businesses.length > 0
+      ? ` · Firmy rodziców: ${familyProfile.businesses.map((b) => `${b.icon} ${b.name}`).join(', ')}`
+      : '';
+  const carsSummary =
+    parentsVehicles.length > 0
+      ? parentsVehicles.map((v) => v.label).join(', ')
+      : 'Brak samochodu w domu';
+
   const startEventDesc = isTeenPost8th
-    ? `Start w wieku 14 lat po ukończonej 8. klasie SP · Rodzina: ${famOpt.shortLabel} (${wealthOpt.shortLabel}) · Auto rodziców: ${resolvedParentsVehicle.label} · Znajomi: ${friendsOpt.shortLabel}. Podejdź do szkoły na mapie, aby wybrać kierunek!`
-    : `Start w wieku ${safeAge} lat · Edukacja: ${eduOpt.label} · Rodzina: ${famOpt.shortLabel} (status: ${wealthOpt.shortLabel}) · Znajomi: ${friendsOpt.shortLabel}. Kapitał startowy: ${formatPLN(startingCash)}.`;
+    ? `Start w wieku 14 lat po 8. klasie SP · Dom rodzinny (${zoneMeta.label}): ${familyProfile.residence.address} · Sytuacja rodziny: ${tierMeta.label} · Auta rodziców: ${carsSummary}${businessSummary} · Znajomi: ${friendsOpt.shortLabel}.`
+    : `Start w wieku ${safeAge} lat · Dom rodzinny: ${familyProfile.residence.address} · Rodzina: ${famOpt.shortLabel} (${tierMeta.label}) · Znajomi: ${friendsOpt.shortLabel}. Kapitał startowy: ${formatPLN(startingCash)}.`;
 
   return {
     slotId,
@@ -545,7 +600,7 @@ export function createNewSaveGame(
             adulthoodChoicePending: false,
             adulthoodChoiceCompleted: isAdultAtStart,
             adulthoodChoiceDate: isAdultAtStart ? startDate : null,
-            currentAddress: PARENTS_HOME_ADDRESS,
+            currentAddress: parentsHomeAddressFormatted,
             activeRentalPropertyId: null,
             homelessSinceDate: null,
             homelessWarningPending: false,
@@ -621,7 +676,20 @@ export function createNewSaveGame(
     phoneBatteryPct: 100,
     phoneCharging: false,
     phoneChargeSource: 'brak',
-    playerLocation: { zone: 'dom', x: 186, y: 120 },
+    playerLocation:
+      !famOpt.allowsParentSupport && isAdultAtStart
+        ? {
+            zone: 'zewnatrz',
+            label: 'Na ulicy (Bezdomny)',
+            x: parentsHomeLayout.doorOutsidePos.x,
+            y: parentsHomeLayout.doorOutsidePos.y,
+          }
+        : {
+            zone: 'dom',
+            label: parentsHomeLayout.address,
+            x: parentsHomeLayout.couchSeatPos.x,
+            y: parentsHomeLayout.couchSeatPos.y,
+          },
     carsCatalogVersion: 2,
     ownedCars: [],
     ownedBikes: [],
@@ -644,12 +712,17 @@ export function createNewSaveGame(
       {
         id: uid('msg'),
         role: 'parent',
-        senderName: 'Mama',
+        senderName: familyProfile.mama.firstName || 'Mama',
         text: welcomeMessage,
         date: startDate,
       },
     ],
+    familyProfile,
+    parentsVehicles,
     parentsVehicle: resolvedParentsVehicle,
+    policeTheftReports: [],
+    vehicleTheftPolicies: [],
+    vehicleTheftClaims: [],
     parentCarPromise: {
       offered: false,
       status: 'none',
@@ -1382,8 +1455,8 @@ export function advanceDays(
                 : {
                     zone: 'zewnatrz',
                     label: 'Na ulicy (Bezdomny)',
-                    x: PARENTS_HOME_WORLD_LAYOUT.doorOutsidePos.x,
-                    y: PARENTS_HOME_WORLD_LAYOUT.doorOutsidePos.y,
+                    x: getParentsHomeWorldLayout(state).doorOutsidePos.x,
+                    y: getParentsHomeWorldLayout(state).doorOutsidePos.y,
                   },
               parkedVehiclePos:
                 fallbackLayout && hasOwnedCars
@@ -1708,7 +1781,7 @@ export function advanceDays(
                 const homeLayoutNow =
                   ahNow.livingStatus !== 'parents' && ahNow.livingStatus !== 'homeless' && state.realEstate?.propertyId
                     ? getHomeLayoutForPropertyId(state.realEstate.propertyId)
-                    : PARENTS_HOME_WORLD_LAYOUT;
+                    : getParentsHomeWorldLayout(state);
                 state = {
                   ...state,
                   parkedVehiclePos: state.parkedVehiclePos ?? {
@@ -1790,40 +1863,76 @@ export function advanceDays(
       }
     }
 
-    // 2c. Return expired borrowed family cars automatically and sync stats back to parents' vehicle
-    if ((state.ownedCars || []).some((c) => c.isFamilyLoaner && c.familyLoanerDueDate && nextDate > c.familyLoanerDueDate)) {
+    // 2c. Return expired borrowed family cars automatically and sync stats back to parentsVehicles & parentsVehicle
+    if (
+      (state.ownedCars || []).some(
+        (c) =>
+          c.isFamilyLoaner &&
+          c.vehicleStatus !== 'skradziony' &&
+          c.familyLoanerDueDate &&
+          nextDate > c.familyLoanerDueDate
+      )
+    ) {
       const expiredLoaners = (state.ownedCars || []).filter(
-        (c) => c.isFamilyLoaner && c.familyLoanerDueDate && nextDate > c.familyLoanerDueDate
+        (c) =>
+          c.isFamilyLoaner &&
+          c.vehicleStatus !== 'skradziony' &&
+          c.familyLoanerDueDate &&
+          nextDate > c.familyLoanerDueDate
       );
-      const remainingCars = (state.ownedCars || []).filter(
-        (c) => !(c.isFamilyLoaner && c.familyLoanerDueDate && nextDate > c.familyLoanerDueDate)
-      );
+      const expiredIds = new Set(expiredLoaners.map((c) => c.id));
+      const remainingCars = (state.ownedCars || []).filter((c) => !expiredIds.has(c.id));
       const nextSelected =
         state.selectedCarId && remainingCars.some((c) => c.id === state.selectedCarId)
           ? state.selectedCarId
-          : remainingCars[0]?.id ?? null;
-      let syncedParents = state.parentsVehicle;
+          : remainingCars.find((c) => c.vehicleStatus !== 'skradziony')?.id ?? null;
+
+      let nextParentsFleet = getParentsAvailableVehicles(state);
+      let syncedPrimary = state.parentsVehicle;
+
       for (const expCar of expiredLoaners) {
-        if (syncedParents?.hasCar) {
-          syncedParents = {
-            ...syncedParents,
-            fuelPct: typeof expCar.fuelPct === 'number' ? expCar.fuelPct : syncedParents.fuelPct,
-            mileageKm: typeof expCar.mileageKm === 'number' ? expCar.mileageKm : syncedParents.mileageKm,
-            techPct: typeof expCar.techPct === 'number' ? expCar.techPct : syncedParents.techPct,
-            keyProfile: expCar.keyProfile ?? syncedParents.keyProfile,
-            plateNumber: expCar.plateNumber || syncedParents.plateNumber,
+        const expVehId = expCar.parentsVehicleId || expCar.id;
+        nextParentsFleet = nextParentsFleet.map((pv) => {
+          const pvVehId = pv.vehicleId || `parents_veh_${pv.id}`;
+          if (pvVehId !== expVehId && pv.id !== expVehId) return pv;
+          return {
+            ...pv,
+            vehicleId: expVehId,
+            fuelPct: typeof expCar.fuelPct === 'number' ? expCar.fuelPct : pv.fuelPct,
+            mileageKm: typeof expCar.mileageKm === 'number' ? expCar.mileageKm : pv.mileageKm,
+            techPct: typeof expCar.techPct === 'number' ? expCar.techPct : pv.techPct,
+            trunkItems: expCar.trunkItems ? [...expCar.trunkItems] : pv.trunkItems,
+            keyProfile: expCar.keyProfile ? { ...expCar.keyProfile, provenance: 'own' } : pv.keyProfile,
+            plateNumber: expCar.plateNumber || pv.plateNumber,
             isLoanedToPlayer: false,
           };
+        });
+        if (syncedPrimary?.hasCar) {
+          const pId = syncedPrimary.vehicleId || `parents_veh_${syncedPrimary.id}`;
+          if (pId === expVehId || syncedPrimary.id === expVehId || nextParentsFleet.length <= 1) {
+            syncedPrimary = {
+              ...syncedPrimary,
+              fuelPct: typeof expCar.fuelPct === 'number' ? expCar.fuelPct : syncedPrimary.fuelPct,
+              mileageKm: typeof expCar.mileageKm === 'number' ? expCar.mileageKm : syncedPrimary.mileageKm,
+              techPct: typeof expCar.techPct === 'number' ? expCar.techPct : syncedPrimary.techPct,
+              trunkItems: expCar.trunkItems ? [...expCar.trunkItems] : syncedPrimary.trunkItems,
+              keyProfile: expCar.keyProfile ? { ...expCar.keyProfile, provenance: 'own' } : syncedPrimary.keyProfile,
+              plateNumber: expCar.plateNumber || syncedPrimary.plateNumber,
+              isLoanedToPlayer: false,
+            };
+          }
         }
       }
+
       state = {
         ...state,
         ownedCars: remainingCars,
         selectedCarId: nextSelected,
-        parentsVehicle: syncedParents,
+        parentsVehicles: nextParentsFleet,
+        parentsVehicle: nextParentsFleet[0] ?? syncedPrimary,
         startPreferences:
-          syncedParents && state.startPreferences
-            ? { ...state.startPreferences, parentsVehicle: syncedParents }
+          (nextParentsFleet[0] ?? syncedPrimary) && state.startPreferences
+            ? { ...state.startPreferences, parentsVehicle: nextParentsFleet[0] ?? syncedPrimary }
             : state.startPreferences,
       };
       for (const expCar of expiredLoaners) {
@@ -2272,6 +2381,21 @@ export function advanceDays(
     for (const h of motoDay.highlights) {
       highlights.push(h);
     }
+
+    // 10. Parked vehicle theft simulation (unwitnessed; zero automatic notifications!) & police case progress
+    state = tickParkedVehicleThefts(state, 1440);
+    const policeRepDay = tickPoliceTheftReports(state, nextDate);
+    state = policeRepDay.nextState;
+    for (const h of policeRepDay.highlights) {
+      highlights.push(h);
+    }
+
+    // 11. Optional vehicle theft insurance expiry & claim verification/payouts
+    const theftInsDay = tickVehicleTheftInsuranceDaily(state, nextDate);
+    state = theftInsDay.nextState;
+    for (const h of theftInsDay.highlights) {
+      highlights.push(h);
+    }
   }
 
   const netCashChange = round2(state.balance - startBalance);
@@ -2465,7 +2589,8 @@ export function advanceGameMinutes(
     const afterLegal = advanceLegalTimers(afterMechanic, safeAdd).nextState;
     const afterTrucking = tickTruckingMinutes(afterLegal, safeAdd);
     const afterMoto = tickMotoOrdersAndServices(afterTrucking, safeAdd).nextState;
-    return applyPrisonFatigueBehaviorCheck(afterMoto);
+    const afterPrisonCheck = applyPrisonFatigueBehaviorCheck(afterMoto);
+    return tickParkedVehicleThefts(afterPrisonCheck, safeAdd);
   }
 
   const advanced = advanceDays(
@@ -15691,7 +15816,33 @@ export function selectActiveVehicle(state: SaveGame, carId: string): SaveGame {
 }
 
 export function updateParkedVehiclePos(state: SaveGame, pos: LiveVehiclePosition | null): SaveGame {
-  return { ...state, parkedVehiclePos: pos };
+  if (!pos) {
+    return { ...state, parkedVehiclePos: null };
+  }
+  const zoneCtx = computeVehicleParkingZoneContext(state, pos);
+  const nowTotalMins = getTotalGameMinutesForSave(state);
+  const targetId =
+    state.selectedCarId ||
+    (state.ownedCars || []).find(
+      (c) => !c.confiscatedByPolice && c.vehicleStatus !== 'skradziony'
+    )?.id;
+
+  return {
+    ...state,
+    parkedVehiclePos: pos,
+    ownedCars: (state.ownedCars || []).map((c) => {
+      if (c.id !== targetId) return c;
+      return {
+        ...c,
+        parkedAtZoneLabel: zoneCtx.zoneLabel,
+        parkedHasCctv: zoneCtx.hasCctv,
+        parkedWellLit: zoneCtx.wellLit,
+        parkedPedestrianTraffic: zoneCtx.pedestrianTraffic,
+        parkedSinceDate: state.currentDate,
+        parkedSinceTotalMinutes: nowTotalMins,
+      };
+    }),
+  };
 }
 
 export type FuelQualityType = 'standard' | 'premium';
@@ -18710,6 +18861,172 @@ export function withdrawCashFromCar(
       ),
     },
     message: `🚘 Wyjęto ${formatPLN(cleanAmount)} ze schowka auta do portfela (przy sobie: ${formatPLN(nextCash)}).`,
+  };
+}
+
+export const MAX_CAR_TRUNK_ITEMS = 12;
+
+export function getCarTrunkItems(car: OwnedCar | null | undefined): BackpackItemStack[] {
+  if (!car || !Array.isArray(car.trunkItems)) return [];
+  return car.trunkItems.filter((s) => s.quantity > 0);
+}
+
+export function getCarTrunkItemCount(car: OwnedCar | null | undefined): number {
+  return getCarTrunkItems(car).reduce((sum, s) => sum + Math.max(0, s.quantity), 0);
+}
+
+export function depositItemInCarTrunk(
+  state: SaveGame,
+  carId: string,
+  itemId: string,
+  quantity = 1
+): { nextState: SaveGame; error?: string; message?: string } {
+  const qtyReq = Math.max(1, Math.floor(quantity));
+  const car = (state.ownedCars || []).find(
+    (c) => c.id === carId && !c.confiscatedByPolice && c.vehicleStatus !== 'skradziony'
+  );
+  if (!car) {
+    return { nextState: state, error: 'Nie znaleziono wybranego pojazdu.' };
+  }
+  if (car.keyProfile?.isLocked && !car.keyProfile?.trunkOpen) {
+    return { nextState: state, error: '🔒 Pojazd jest zamknięty — otwórz drzwi lub bagażnik kluczykiem.' };
+  }
+
+  const currentBackpack = getPlayerBackpack(state).map((s) => ({ ...s }));
+  const bIdx = currentBackpack.findIndex((s) => s.itemId === itemId);
+  if (bIdx === -1 || currentBackpack[bIdx].quantity <= 0) {
+    return { nextState: state, error: 'Nie masz tego przedmiotu w plecaku.' };
+  }
+
+  const trunkCount = getCarTrunkItemCount(car);
+  const freeTrunk = Math.max(0, MAX_CAR_TRUNK_ITEMS - trunkCount);
+  if (freeTrunk <= 0) {
+    return {
+      nextState: state,
+      error: `Bagażnik jest pełny (${trunkCount}/${MAX_CAR_TRUNK_ITEMS} szt.).`,
+    };
+  }
+
+  const sourceStack = currentBackpack[bIdx];
+  const moveQty = Math.min(qtyReq, sourceStack.quantity, freeTrunk);
+  const spec = getZabkaItemById(sourceStack.itemId);
+
+  if (sourceStack.quantity > moveQty) {
+    sourceStack.quantity -= moveQty;
+  } else {
+    currentBackpack.splice(bIdx, 1);
+  }
+
+  const nextTrunk = getCarTrunkItems(car).map((s) => ({ ...s }));
+  const tIdx = nextTrunk.findIndex((s) => s.itemId === sourceStack.itemId);
+  if (tIdx !== -1) {
+    nextTrunk[tIdx].quantity += moveQty;
+  } else {
+    nextTrunk.push({
+      itemId: sourceStack.itemId,
+      quantity: moveQty,
+      ...(typeof sourceStack.packUnitsLeft === 'number'
+        ? { packUnitsLeft: sourceStack.packUnitsLeft }
+        : {}),
+      ...(sourceStack.purchasedPaymentMethod
+        ? { purchasedPaymentMethod: sourceStack.purchasedPaymentMethod }
+        : {}),
+    });
+  }
+
+  const stillInBackpack = currentBackpack.some((s) => s.itemId === itemId && s.quantity > 0);
+  const currentGear = state.equippedGear ?? { glovesId: null, balaclavaId: null, weaponId: null };
+  const nextGear: EquippedMilitariaGear = stillInBackpack
+    ? currentGear
+    : {
+        glovesId: currentGear.glovesId === itemId ? null : currentGear.glovesId,
+        balaclavaId: currentGear.balaclavaId === itemId ? null : currentGear.balaclavaId,
+        weaponId: currentGear.weaponId === itemId ? null : currentGear.weaponId,
+      };
+
+  return {
+    nextState: {
+      ...state,
+      backpack: currentBackpack,
+      inventory: syncLegacyInventoryFromBackpack(currentBackpack),
+      equippedGear: nextGear,
+      ownedCars: (state.ownedCars || []).map((c) =>
+        c.id === carId ? { ...c, trunkItems: nextTrunk } : c
+      ),
+    },
+    message: `🧳 Włożono do bagażnika: ${spec?.icon || '📦'} ${spec?.name || itemId}${moveQty > 1 ? ` ×${moveQty}` : ''}.`,
+  };
+}
+
+export function withdrawItemFromCarTrunk(
+  state: SaveGame,
+  carId: string,
+  itemId: string,
+  quantity = 1
+): { nextState: SaveGame; error?: string; message?: string } {
+  const qtyReq = Math.max(1, Math.floor(quantity));
+  const car = (state.ownedCars || []).find(
+    (c) => c.id === carId && !c.confiscatedByPolice && c.vehicleStatus !== 'skradziony'
+  );
+  if (!car) {
+    return { nextState: state, error: 'Nie znaleziono wybranego pojazdu.' };
+  }
+  if (car.keyProfile?.isLocked && !car.keyProfile?.trunkOpen) {
+    return { nextState: state, error: '🔒 Bagażnik jest zamknięty — odblokuj auto lub otwórz klapę kluczykiem.' };
+  }
+
+  const nextTrunk = getCarTrunkItems(car).map((s) => ({ ...s }));
+  const tIdx = nextTrunk.findIndex((s) => s.itemId === itemId);
+  if (tIdx === -1 || nextTrunk[tIdx].quantity <= 0) {
+    return { nextState: state, error: 'Tego przedmiotu nie ma już w bagażniku.' };
+  }
+
+  const backpackCount = getBackpackCount(state);
+  const freeBackpack = Math.max(0, MAX_BACKPACK_CAPACITY - backpackCount);
+  if (freeBackpack <= 0) {
+    return {
+      nextState: state,
+      error: `Plecak jest pełny (${backpackCount}/${MAX_BACKPACK_CAPACITY} szt.).`,
+    };
+  }
+
+  const sourceStack = nextTrunk[tIdx];
+  const moveQty = Math.min(qtyReq, sourceStack.quantity, freeBackpack);
+  const spec = getZabkaItemById(sourceStack.itemId);
+
+  if (sourceStack.quantity > moveQty) {
+    sourceStack.quantity -= moveQty;
+  } else {
+    nextTrunk.splice(tIdx, 1);
+  }
+
+  const nextBackpack = getPlayerBackpack(state).map((s) => ({ ...s }));
+  const bIdx = nextBackpack.findIndex((s) => s.itemId === sourceStack.itemId);
+  if (bIdx !== -1) {
+    nextBackpack[bIdx].quantity += moveQty;
+  } else {
+    nextBackpack.push({
+      itemId: sourceStack.itemId,
+      quantity: moveQty,
+      ...(typeof sourceStack.packUnitsLeft === 'number'
+        ? { packUnitsLeft: sourceStack.packUnitsLeft }
+        : {}),
+      ...(sourceStack.purchasedPaymentMethod
+        ? { purchasedPaymentMethod: sourceStack.purchasedPaymentMethod }
+        : {}),
+    });
+  }
+
+  return {
+    nextState: {
+      ...state,
+      backpack: nextBackpack,
+      inventory: syncLegacyInventoryFromBackpack(nextBackpack),
+      ownedCars: (state.ownedCars || []).map((c) =>
+        c.id === carId ? { ...c, trunkItems: nextTrunk } : c
+      ),
+    },
+    message: `🎒 Wyjęto z bagażnika do plecaka: ${spec?.icon || '📦'} ${spec?.name || itemId}${moveQty > 1 ? ` ×${moveQty}` : ''}.`,
   };
 }
 
@@ -28046,12 +28363,14 @@ function mapParentClassToBodyType(
 function buildFamilyLoanerCarFromParentsVehicle(
   state: SaveGame,
   pvRaw: ParentsVehicleSpec,
-  lender: 'Mama' | 'Tata' | 'Rodzice'
+  lender: 'Mama' | 'Tata' | 'Rodzice',
+  durationDays = 2
 ): OwnedCar {
-  const wealthId = state.startPreferences?.parentsWealth ?? 'sredni';
+  const wealthId = state.familyProfile?.legacyWealthId ?? state.startPreferences?.parentsWealth ?? 'sredni';
   const pv = hydrateParentsVehicleSpec(pvRaw, wealthId);
   const sharedVehicleId = pv.vehicleId || `parents_veh_${pv.id}`;
   const bodyType = mapParentClassToBodyType(pv.carClass);
+  const safeDays = clamp(Math.round(durationDays || 2), 1, 5);
 
   const showroomMatch =
     pv.catalogSource === 'showroom' && pv.catalogModelId
@@ -28135,6 +28454,9 @@ function buildFamilyLoanerCarFromParentsVehicle(
   if (pv.year >= 2018) {
     normalizedEquipment.push('System bezkluczykowy Keyless');
   }
+  if (pv.hasAlarm) {
+    normalizedEquipment.push('Autoalarm z syreną');
+  }
 
   const normalizedFuelType = (pv.fuelType as OwnedCar['fuelType']) || 'Benzyna';
   const normalizedGearbox = pv.gearbox || 'Manualna 6-biegowa';
@@ -28161,12 +28483,17 @@ function buildFamilyLoanerCarFromParentsVehicle(
     fuelPct: typeof pv.fuelPct === 'number' ? pv.fuelPct : 84,
     techPct: typeof pv.techPct === 'number' ? pv.techPct : 95,
     isStolenUnregistered: false,
+    vehicleStatus: 'active',
+    hasAlarm: pv.hasAlarm ?? pv.year >= 2010,
+    alarmArmed: false,
+    hasImmobilizer: pv.hasImmobilizer ?? pv.year >= 2002,
+    trunkItems: pv.trunkItems ? [...pv.trunkItems] : [],
     acPolicyActive: true,
     acPaidUntilDate: addMonthsISO(state.currentDate, 6),
     acMonthlyPremium: 0,
     acAutoRenew: false,
     isFamilyLoaner: true,
-    familyLoanerDueDate: addDaysISO(state.currentDate, 2),
+    familyLoanerDueDate: addDaysISO(state.currentDate, safeDays),
     familyLoanerLender: lender,
     keyProfile: pv.keyProfile
       ? {
@@ -28183,26 +28510,39 @@ function buildFamilyLoanerCarFromParentsVehicle(
 
 export function borrowFamilyCar(
   state: SaveGame,
-  lender: 'Mama' | 'Tata' | 'Rodzice' = 'Tata'
-): { ok: boolean; nextState: SaveGame; feedback: string; carLabel?: string; dueDate?: string } {
-  const existingLoaner = (state.ownedCars || []).find((c) => c.isFamilyLoaner);
+  lender: 'Mama' | 'Tata' | 'Rodzice' = 'Tata',
+  targetVehicleId?: string,
+  durationDays = 2
+): {
+  ok: boolean;
+  nextState: SaveGame;
+  feedback: string;
+  carLabel?: string;
+  dueDate?: string;
+  vehicleId?: string;
+  keyId?: string;
+  plateNumber?: string;
+} {
+  const existingLoaner = (state.ownedCars || []).find(
+    (c) => c.isFamilyLoaner && c.vehicleStatus !== 'skradziony'
+  );
   if (existingLoaner) {
     return {
       ok: false,
       nextState: state,
-      feedback: `Masz już obecnie pożyczone auto rodzinne (${existingLoaner.config.brand} ${existingLoaner.config.modelName})!`,
+      feedback: `Masz już obecnie pożyczone auto rodzinne (${existingLoaner.config.brand} ${existingLoaner.config.modelName})! Oddaj je najpierw właścicielowi.`,
     };
   }
   const fam = getFamilyRelationOption(state.startPreferences?.familyRelation);
-  const wealth = getParentsWealthOption(state.startPreferences?.parentsWealth);
+  const wealthId = state.familyProfile?.legacyWealthId ?? state.startPreferences?.parentsWealth ?? 'sredni';
   const age = getExactAge(state.birthDate, state.currentDate).years;
-  const rawPv = state.parentsVehicle ?? state.startPreferences?.parentsVehicle;
+  const fleet = getParentsAvailableVehicles(state);
 
-  if (!rawPv || !rawPv.hasCar || wealth.id === 'zaden') {
+  if (fleet.length === 0) {
     return {
       ok: false,
       nextState: state,
-      feedback: 'Rodzice nie posiadają obecnie samochodu, który można pożyczyć.',
+      feedback: 'Rodzice nie posiadają obecnie żadnego samochodu, który można pożyczyć.',
     };
   }
   if (!fam.allowsParentSupport) {
@@ -28210,6 +28550,13 @@ export function borrowFamilyCar(
       ok: false,
       nextState: state,
       feedback: 'Nie utrzymujecie kontaktu — nie ma mowy o pożyczeniu samochodu rodzinnego.',
+    };
+  }
+  if (isPlayerInPrison(state)) {
+    return {
+      ok: false,
+      nextState: state,
+      feedback: 'Podczas odbywania kary nie możesz pożyczyć samochodu rodzinnego.',
     };
   }
   if (age < 18 || !state.hasDrivingLicense) {
@@ -28234,18 +28581,87 @@ export function borrowFamilyCar(
     };
   }
 
-  const hydratedPv = hydrateParentsVehicleSpec(rawPv, wealth.id);
-  const car = buildFamilyLoanerCarFromParentsVehicle(state, hydratedPv, lender);
-  const updatedParentsVehicle: ParentsVehicleSpec = {
-    ...hydratedPv,
-    vehicleId: car.id,
-    plateNumber: car.plateNumber,
-    fuelPct: car.fuelPct,
-    techPct: car.techPct,
-    mileageKm: car.mileageKm,
-    keyProfile: car.keyProfile,
-    isLoanedToPlayer: true,
-  };
+  const chosenRaw = targetVehicleId
+    ? fleet.find((v) => v.vehicleId === targetVehicleId || v.id === targetVehicleId)
+    : fleet.find((v) => v.vehicleStatus !== 'skradziony' && !v.isLoanedToPlayer) ?? fleet[0];
+
+  if (!chosenRaw) {
+    return {
+      ok: false,
+      nextState: state,
+      feedback: 'Nie znaleziono wskazanego pojazdu w garażu rodziców.',
+    };
+  }
+  if (chosenRaw.vehicleStatus === 'skradziony') {
+    return {
+      ok: false,
+      nextState: state,
+      feedback: `${chosenRaw.brand} ${chosenRaw.modelName} (${chosenRaw.plateNumber}) widnieje jako skradzione — nie ma go w domu!`,
+    };
+  }
+  if (chosenRaw.isLoanedToPlayer) {
+    return {
+      ok: false,
+      nextState: state,
+      feedback: `${chosenRaw.brand} ${chosenRaw.modelName} jest już wypożyczone.`,
+    };
+  }
+
+  // Check whether requested parent needs that specific car for their work shift right now
+  if (state.familyProfile && (lender === 'Mama' || lender === 'Tata')) {
+    const parentSpec = lender === 'Mama' ? state.familyProfile.mama : state.familyProfile.tata;
+    const utcDay = new Date(`${state.currentDate}T12:00:00Z`).getUTCDay();
+    const monSunDay = utcDay === 0 ? 7 : utcDay;
+    const nowMin = state.currentTimeMinutes ?? 480;
+    const workingStatus =
+      parentSpec.employmentStatus === 'company' || parentSpec.employmentStatus === 'business_owner';
+    const inWorkWindow =
+      workingStatus &&
+      parentSpec.workDays.includes(monSunDay) &&
+      nowMin >= parentSpec.workStartMinutes - 45 &&
+      nowMin <= parentSpec.workEndMinutes;
+    const activeNonStolenCount = fleet.filter((v) => v.vehicleStatus !== 'skradziony').length;
+    const isParentPersonalCar =
+      chosenRaw.primaryOwnerRole === parentSpec.role || activeNonStolenCount === 1;
+
+    if (inWorkWindow && isParentPersonalCar && state.trust < 72) {
+      const endHh = String(Math.floor(parentSpec.workEndMinutes / 60)).padStart(2, '0');
+      const endMm = String(parentSpec.workEndMinutes % 60).padStart(2, '0');
+      const altCar = fleet.find(
+        (v) =>
+          v.vehicleStatus !== 'skradziony' &&
+          !v.isLoanedToPlayer &&
+          v.vehicleId !== chosenRaw.vehicleId
+      );
+      return {
+        ok: false,
+        nextState: state,
+        feedback: altCar
+          ? `${parentSpec.firstName} (${lender}): Teraz potrzebuję ${chosenRaw.brand} ${chosenRaw.modelName} na dojazd do ${parentSpec.employerOrCompanyName} (do ${endHh}:${endMm}). Poproś o drugie auto (${altCar.brand} ${altCar.modelName}) albo odezwij się po pracy.`
+          : `${parentSpec.firstName} (${lender}): Teraz potrzebuję ${chosenRaw.brand} ${chosenRaw.modelName} na zmianę w ${parentSpec.employerOrCompanyName} (do ${endHh}:${endMm}). Wróć po pracy lub popraw nasze relacje!`,
+      };
+    }
+  }
+
+  const safeDays = clamp(Math.round(durationDays || 2), 1, 5);
+  const hydratedPv = hydrateParentsVehicleSpec(chosenRaw, wealthId);
+  const car = buildFamilyLoanerCarFromParentsVehicle(state, hydratedPv, lender, safeDays);
+  const nextParentsFleet = fleet.map((pv) => {
+    const pvId = pv.vehicleId || `parents_veh_${pv.id}`;
+    if (pvId !== car.id && pv.id !== car.id) return pv;
+    return {
+      ...hydrateParentsVehicleSpec(pv, wealthId),
+      vehicleId: car.id,
+      plateNumber: car.plateNumber,
+      fuelPct: car.fuelPct,
+      techPct: car.techPct,
+      mileageKm: car.mileageKm,
+      trunkItems: car.trunkItems ? [...car.trunkItems] : pv.trunkItems,
+      keyProfile: car.keyProfile,
+      isLoanedToPlayer: true,
+    };
+  });
+  const primaryAfter = nextParentsFleet[0] ?? hydratedPv;
   const carLabel = `${car.config.brand} ${car.config.modelName} (${car.year})`;
   const filteredCars = (state.ownedCars || []).filter((c) => c.id !== car.id);
 
@@ -28253,60 +28669,84 @@ export function borrowFamilyCar(
     ...state,
     ownedCars: [car, ...filteredCars],
     selectedCarId: car.id,
-    parentsVehicle: updatedParentsVehicle,
+    parentsVehicles: nextParentsFleet,
+    parentsVehicle: primaryAfter,
     startPreferences: state.startPreferences
-      ? { ...state.startPreferences, parentsVehicle: updatedParentsVehicle }
+      ? { ...state.startPreferences, parentsVehicle: primaryAfter }
       : state.startPreferences,
   };
   next = addEvent(next, {
     date: state.currentDate,
     title: `Pożyczono auto rodzinne: ${carLabel}`,
-    description: `${lender} pożyczył Ci rodzinne ${carLabel} na 2 dni (do ${car.familyLoanerDueDate}). Pamiętaj, że nie wolno go sprzedać.`,
+    description: `${lender} przekazał Ci kluczyk (${car.keyProfile?.keyId}) do ${carLabel} [${car.plateNumber}] na ${safeDays} dni (zwrot do ${car.familyLoanerDueDate}).`,
     tone: 'positive',
   });
 
   return {
     ok: true,
     nextState: next,
-    feedback: `${lender} przekazał kluczyki do: ${carLabel} (nr rej. ${car.plateNumber})! Auto jest w Garażu i możesz nim jeździć przez 2 dni.`,
+    feedback: `${lender} przekazał Ci kluczyki do: ${carLabel} (nr rej. ${car.plateNumber}, termin zwrotu: ${car.familyLoanerDueDate})!`,
     carLabel,
     dueDate: car.familyLoanerDueDate,
+    vehicleId: car.id,
+    keyId: car.keyProfile?.keyId,
+    plateNumber: car.plateNumber,
   };
 }
 
 export function returnFamilyCarEarly(
-  state: SaveGame
+  state: SaveGame,
+  targetCarId?: string
 ): { ok: boolean; nextState: SaveGame; feedback: string } {
-  const existing = (state.ownedCars || []).find((c) => c.isFamilyLoaner);
+  const existing = (state.ownedCars || []).find(
+    (c) =>
+      c.isFamilyLoaner &&
+      c.vehicleStatus !== 'skradziony' &&
+      (!targetCarId || c.id === targetCarId || c.parentsVehicleId === targetCarId)
+  );
   if (!existing) {
     return {
       ok: false,
       nextState: state,
-      feedback: 'Nie masz obecnie pożyczonego samochodu rodzinnego.',
+      feedback: 'Nie masz obecnie aktywnego pożyczonego samochodu rodzinnego do zwrotu.',
     };
   }
+  const existingVehId = existing.parentsVehicleId || existing.id;
   const remaining = (state.ownedCars || []).filter((c) => c.id !== existing.id);
   const nextSelected =
-    state.selectedCarId === existing.id ? remaining[0]?.id ?? null : state.selectedCarId;
-  const basePv = state.parentsVehicle ?? state.startPreferences?.parentsVehicle;
+    state.selectedCarId === existing.id
+      ? remaining.find((c) => c.vehicleStatus !== 'skradziony')?.id ?? null
+      : state.selectedCarId;
+
+  const fleet = getParentsAvailableVehicles(state);
+  const nextFleet = fleet.map((pv) => {
+    const pvId = pv.vehicleId || `parents_veh_${pv.id}`;
+    if (pvId !== existingVehId && pv.id !== existingVehId) return pv;
+    return {
+      ...pv,
+      vehicleId: existingVehId,
+      plateNumber: existing.plateNumber || pv.plateNumber,
+      mileageKm: typeof existing.mileageKm === 'number' ? existing.mileageKm : pv.mileageKm,
+      fuelPct: typeof existing.fuelPct === 'number' ? existing.fuelPct : pv.fuelPct,
+      techPct: typeof existing.techPct === 'number' ? existing.techPct : pv.techPct,
+      trunkItems: existing.trunkItems ? [...existing.trunkItems] : pv.trunkItems,
+      keyProfile: existing.keyProfile
+        ? { ...existing.keyProfile, provenance: 'own' as const, isLocked: true }
+        : pv.keyProfile,
+      isLoanedToPlayer: false,
+    };
+  });
+
+  const basePv = nextFleet[0] ?? state.parentsVehicle ?? state.startPreferences?.parentsVehicle;
   const syncedParentsVehicle: ParentsVehicleSpec | undefined =
-    basePv && basePv.hasCar
-      ? {
-          ...basePv,
-          vehicleId: existing.parentsVehicleId || basePv.vehicleId || existing.id,
-          plateNumber: existing.plateNumber || basePv.plateNumber,
-          mileageKm: typeof existing.mileageKm === 'number' ? existing.mileageKm : basePv.mileageKm,
-          fuelPct: typeof existing.fuelPct === 'number' ? existing.fuelPct : basePv.fuelPct,
-          techPct: typeof existing.techPct === 'number' ? existing.techPct : basePv.techPct,
-          keyProfile: existing.keyProfile ?? basePv.keyProfile,
-          isLoanedToPlayer: false,
-        }
-      : basePv;
+    basePv && basePv.hasCar ? basePv : state.parentsVehicle;
 
   const next: SaveGame = {
     ...state,
     ownedCars: remaining,
     selectedCarId: nextSelected,
+    activeDrive: state.activeDrive?.carId === existing.id ? null : state.activeDrive,
+    parentsVehicles: nextFleet,
     parentsVehicle: syncedParentsVehicle,
     startPreferences:
       syncedParentsVehicle && state.startPreferences
@@ -28317,7 +28757,7 @@ export function returnFamilyCarEarly(
   return {
     ok: true,
     nextState: next,
-    feedback: `Oddano rodzinne ${existing.config.brand} ${existing.config.modelName} do garażu rodziców! Zaufanie +2 pkt.`,
+    feedback: `Oddano ${existing.config.brand} ${existing.config.modelName} [${existing.plateNumber}] wraz z kluczykiem właścicielowi! Zaufanie +2 pkt.`,
   };
 }
 

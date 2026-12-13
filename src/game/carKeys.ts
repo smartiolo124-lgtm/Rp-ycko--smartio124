@@ -639,7 +639,10 @@ export function resolveActivePlayerKeyVehicle(
   }
 
   const usable = (save.ownedCars || []).filter(
-    (c) => !c.confiscatedByPolice && c.activeP2PRental?.status !== 'active'
+    (c) =>
+      !c.confiscatedByPolice &&
+      c.vehicleStatus !== 'skradziony' &&
+      c.activeP2PRental?.status !== 'active'
   );
 
   // If the player is actively driving a freight order in a trucking rig (and it's not linked to an OwnedCar), prefer the truck's key!
@@ -670,7 +673,10 @@ export function resolveActivePlayerKeyVehicle(
     if (activeTruck) {
       if (activeTruck.linkedOwnedCarId) {
         const linkedCar = (save.ownedCars || []).find(
-          (c) => c.id === activeTruck.linkedOwnedCarId && !c.confiscatedByPolice
+          (c) =>
+            c.id === activeTruck.linkedOwnedCarId &&
+            !c.confiscatedByPolice &&
+            c.vehicleStatus !== 'skradziony'
         );
         if (linkedCar) return ensureCarKeyProfile(linkedCar);
       }

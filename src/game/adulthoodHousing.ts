@@ -1,5 +1,5 @@
 import { getExactAge } from './catalog';
-import { getHomeLayoutForPropertyId, PARENTS_HOME_WORLD_LAYOUT } from './liveWorld';
+import { getHomeLayoutForBuildingId, getHomeLayoutForPropertyId, getParentsHomeWorldLayout, PARENTS_HOME_ID, PARENTS_HOME_WORLD_LAYOUT } from './liveWorld';
 import { DEFAULT_PROPERTY_ID, getPropertyById } from './realEstate';
 import { PropertyId, SaveGame } from './types';
 
@@ -61,6 +61,20 @@ export function getPropertyFormattedAddress(propertyId: PropertyId): string {
   return `${prop.address} · ${prop.district}`;
 }
 
+function resolveParentsAddressForSave(save: Partial<SaveGame>): string {
+  const addr = save.familyProfile?.residence?.address;
+  return addr ? `Dom rodzinny · ${addr}` : PARENTS_HOME_ADDRESS;
+}
+
+function resolveParentsLayoutForSave(save: Partial<SaveGame>) {
+  const bId = save.familyProfile?.residence?.buildingId;
+  if (bId && bId !== PARENTS_HOME_ID) {
+    const l = getHomeLayoutForBuildingId(bId);
+    if (l) return l;
+  }
+  return PARENTS_HOME_WORLD_LAYOUT;
+}
+
 /**
  * Safely returns or migrates AdulthoodHousingState for any save (including legacy saves).
  * Per user preference: existing saves already >= 18 default to living with parents
@@ -69,6 +83,7 @@ export function getPropertyFormattedAddress(propertyId: PropertyId): string {
  */
 export function getAdulthoodHousingState(save: SaveGame): AdulthoodHousingState {
   const existing = save.adulthoodHousing;
+  const parentsAddr = resolveParentsAddressForSave(save);
   if (existing && typeof existing.livingStatus === 'string') {
     return {
       livingStatus: existing.livingStatus,
@@ -76,12 +91,12 @@ export function getAdulthoodHousingState(save: SaveGame): AdulthoodHousingState 
       adulthoodChoiceCompleted: Boolean(existing.adulthoodChoiceCompleted),
       adulthoodChoiceDate: existing.adulthoodChoiceDate ?? null,
       currentAddress:
-        existing.currentAddress ||
-        (existing.livingStatus === 'homeless'
-          ? HOMELESS_ADDRESS
-          : existing.livingStatus === 'parents'
-            ? PARENTS_HOME_ADDRESS
-            : getPropertyFormattedAddress(save.realEstate?.propertyId || DEFAULT_PROPERTY_ID)),
+        existing.livingStatus === 'parents'
+          ? parentsAddr
+          : existing.currentAddress ||
+            (existing.livingStatus === 'homeless'
+              ? HOMELESS_ADDRESS
+              : getPropertyFormattedAddress(save.realEstate?.propertyId || DEFAULT_PROPERTY_ID)),
       activeRentalPropertyId: existing.activeRentalPropertyId ?? null,
       homelessSinceDate: existing.homelessSinceDate ?? null,
       homelessWarningPending: Boolean(existing.homelessWarningPending),
@@ -135,7 +150,7 @@ export function getAdulthoodHousingState(save: SaveGame): AdulthoodHousingState 
     adulthoodChoicePending: false,
     adulthoodChoiceCompleted: isAdult,
     adulthoodChoiceDate: isAdult ? save.currentDate : null,
-    currentAddress: PARENTS_HOME_ADDRESS,
+    currentAddress: parentsAddr,
     activeRentalPropertyId: null,
     homelessSinceDate: null,
     homelessWarningPending: false,
@@ -242,7 +257,7 @@ export function chooseStayWithParents(save: SaveGame): {
     adulthoodChoicePending: false,
     adulthoodChoiceCompleted: true,
     adulthoodChoiceDate: ah.adulthoodChoiceDate || save.currentDate,
-    currentAddress: PARENTS_HOME_ADDRESS,
+    currentAddress: resolveParentsAddressForSave(save),
     homelessSinceDate: null,
     homelessWarningPending: false,
   };
@@ -380,8 +395,8 @@ export function chooseMoveOutFromParents(
       playerLocation: {
         zone: 'zewnatrz',
         label: 'Na ulicy (Bezdomny)',
-        x: PARENTS_HOME_WORLD_LAYOUT.doorOutsidePos.x,
-        y: PARENTS_HOME_WORLD_LAYOUT.doorOutsidePos.y,
+        x: getParentsHomeWorldLayout(save).doorOutsidePos.x,
+        y: getParentsHomeWorldLayout(save).doorOutsidePos.y,
       },
       stress: Math.min(100, Math.round((save.stress || 0) + 12)),
       happiness: Math.max(0, Math.round((save.happiness ?? 65) - 10)),
@@ -476,10 +491,12 @@ export function returnToParentsHome(save: SaveGame): {
   }
 
   const ah = getAdulthoodHousingState(save);
+  const parentsAddr = resolveParentsAddressForSave(save);
+  const parentsLayout = resolveParentsLayoutForSave(save);
   const nextAh: AdulthoodHousingState = {
     ...ah,
     livingStatus: 'parents',
-    currentAddress: PARENTS_HOME_ADDRESS,
+    currentAddress: parentsAddr,
     homelessSinceDate: null,
     homelessWarningPending: false,
     kickedOutByParents: false,
@@ -497,15 +514,15 @@ export function returnToParentsHome(save: SaveGame): {
       adulthoodHousing: nextAh,
       playerLocation: {
         zone: 'zewnatrz',
-        label: PARENTS_HOME_ADDRESS,
-        x: PARENTS_HOME_WORLD_LAYOUT.doorOutsidePos.x,
-        y: PARENTS_HOME_WORLD_LAYOUT.doorOutsidePos.y,
+        label: parentsAddr,
+        x: parentsLayout.doorOutsidePos.x,
+        y: parentsLayout.doorOutsidePos.y,
       },
       parkedVehiclePos: hasOwnedCars
         ? {
-            x: PARENTS_HOME_WORLD_LAYOUT.drivewaySpot.x,
-            y: PARENTS_HOME_WORLD_LAYOUT.drivewaySpot.y,
-            angle: PARENTS_HOME_WORLD_LAYOUT.drivewaySpot.angle,
+            x: parentsLayout.drivewaySpot.x,
+            y: parentsLayout.drivewaySpot.y,
+            angle: parentsLayout.drivewaySpot.angle,
             locationId: 'home',
           }
         : save.parkedVehiclePos,
@@ -621,8 +638,8 @@ export function evaluateParentsAutoEviction(
       : {
           zone: 'zewnatrz',
           label: 'Na ulicy (Bezdomny)',
-          x: PARENTS_HOME_WORLD_LAYOUT.doorOutsidePos.x,
-          y: PARENTS_HOME_WORLD_LAYOUT.doorOutsidePos.y,
+          x: getParentsHomeWorldLayout(save).doorOutsidePos.x,
+          y: getParentsHomeWorldLayout(save).doorOutsidePos.y,
         },
     parkedVehiclePos:
       targetLayout && hasOwnedCars

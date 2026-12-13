@@ -16,7 +16,8 @@ import {
   useHospitalService,
 } from '../game/engine';
 import type { FriendHangoutSpotSpec } from '../game/liveWorld';
-import type { SaveGame } from '../game/types';
+import type { PoliceTheftKind, SaveGame } from '../game/types';
+import { formatTimeMinutesClock, submitPoliceTheftReport } from '../game/vehicleTheftSystem';
 
 export type RestaurantKind =
   | 'restaurant_bistro'
@@ -578,12 +579,96 @@ export const PoliceStationModal: React.FC<{
   onToast: (type: 'ok' | 'err', text: string) => void;
   onClose: () => void;
 }> = ({ save, onUpdateSave, onToast, onClose }) => {
+  const [activeTab, setActiveTab] = useState<'kartoteka' | 'kradziez'>('kartoteka');
   const [payMethod, setPayMethod] = useState<'bank' | 'cash'>('bank');
   const [confirmSurrender, setConfirmSurrender] = useState(false);
+
+  const reportableVehicles = [
+    ...(save.ownedCars || [])
+      .filter((c) => c.vehicleStatus === 'skradziony' || Boolean(c.lastContentsTheft))
+      .map((c) => ({
+        vehicleId: c.id,
+        label: `${c.config.brand} ${c.config.modelName} (${c.plateNumber})${c.vehicleStatus === 'skradziony' ? ' — SKRADZIONY' : ' — Kradzież zawartości'}`,
+        kind: (c.vehicleStatus === 'skradziony'
+          ? 'caly_pojazd'
+          : c.lastContentsTheft && c.lastContentsTheft.stolenCash > 0 && c.lastContentsTheft.stolenItemsSummary.length > 0
+            ? 'zawartosc_i_gotowka'
+            : c.lastContentsTheft && c.lastContentsTheft.stolenCash > 0
+              ? 'gotowka_ze_schowka'
+              : 'przedmioty_z_bagaznika') as PoliceTheftKind,
+        brand: c.config.brand,
+        model: c.config.modelName,
+        plateNumber: c.plateNumber,
+        color: c.colorName || 'Czarny',
+        location: c.stolenLocation || c.lastContentsTheft?.location || c.parkedAtZoneLabel || 'Miasto',
+        approxTime:
+          typeof c.stolenTimeMinutes === 'number'
+            ? formatTimeMinutesClock(c.stolenTimeMinutes)
+            : c.lastContentsTheft
+              ? formatTimeMinutesClock(c.lastContentsTheft.timeMinutes)
+              : formatTimeMinutesClock(save.currentTimeMinutes),
+        itemsDesc:
+          c.vehicleStatus === 'skradziony'
+            ? [
+                c.lastContentsTheft ? '' : 'Cały pojazd',
+                c.stashedCash ? `Gotówka w schowku: ${formatPLN(c.stashedCash)}` : '',
+                c.trunkItems?.length ? `Przedmioty w bagażniku (${c.trunkItems.length} poz.)` : '',
+              ]
+                .filter(Boolean)
+                .join(', ')
+            : [
+                c.lastContentsTheft?.stolenCash ? `Gotówka: ${formatPLN(c.lastContentsTheft.stolenCash)}` : '',
+                c.lastContentsTheft?.stolenItemsSummary?.join(', ') || '',
+              ]
+                .filter(Boolean)
+                .join('; '),
+      })),
+    ...(save.familyProfile?.parentsVehicles || [])
+      .filter((pv) => pv.vehicleStatus === 'skradziony')
+      .map((pv) => ({
+        vehicleId: pv.id,
+        label: `[Rodzice] ${pv.brand} ${pv.modelName} (${pv.plateNumber}) — SKRADZIONY`,
+        kind: 'caly_pojazd' as PoliceTheftKind,
+        brand: pv.brand,
+        model: pv.modelName,
+        plateNumber: pv.plateNumber,
+        color: pv.colorName || 'Srebrny',
+        location: pv.stolenLocation || 'Miasto',
+        approxTime: formatTimeMinutesClock(save.currentTimeMinutes),
+        itemsDesc: 'Pojazd rodziców skradziony z postoju',
+      })),
+  ];
+
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string>(reportableVehicles[0]?.vehicleId || '');
+  const [theftKind, setTheftKind] = useState<PoliceTheftKind>(reportableVehicles[0]?.kind || 'caly_pojazd');
+  const [brandInput, setBrandInput] = useState<string>(reportableVehicles[0]?.brand || '');
+  const [modelInput, setModelInput] = useState<string>(reportableVehicles[0]?.model || '');
+  const [plateInput, setPlateInput] = useState<string>(reportableVehicles[0]?.plateNumber || '');
+  const [colorInput, setColorInput] = useState<string>(reportableVehicles[0]?.color || '');
+  const [locationInput, setLocationInput] = useState<string>(reportableVehicles[0]?.location || '');
+  const [timeInput, setTimeInput] = useState<string>(reportableVehicles[0]?.approxTime || formatTimeMinutesClock(save.currentTimeMinutes));
+  const [itemsInput, setItemsInput] = useState<string>(reportableVehicles[0]?.itemsDesc || '');
+
+  const applyAutofillVehicle = (vehId: string) => {
+    setSelectedVehicleId(vehId);
+    const match = reportableVehicles.find((v) => v.vehicleId === vehId);
+    if (match) {
+      setTheftKind(match.kind);
+      setBrandInput(match.brand);
+      setModelInput(match.model);
+      setPlateInput(match.plateNumber);
+      setColorInput(match.color);
+      setLocationInput(match.location);
+      setTimeInput(match.approxTime);
+      setItemsInput(match.itemsDesc);
+    }
+  };
+
   const legal = getLegalState(save);
   const unpaidFines = (legal.courtFines || []).filter((f) => !f.paid);
   const bankBal = typeof save.bankBalance === 'number' ? save.bankBalance : save.balance;
   const cashBal = save.cashBalance ?? 0;
+  const theftReports = save.policeTheftReports || [];
 
   return (
     <div
@@ -598,7 +683,7 @@ export const PoliceStationModal: React.FC<{
           <div>
             <h3 className="text-lg font-black text-white">🚔 Komenda Miejska Policji</h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Aleja Szpitalna · Kartoteka policyjna, opłacanie mandatów i zgłoszenia
+              Aleja Szpitalna · Kartoteka policyjna, opłacanie mandatów i zgłoszenia kradzieży
             </p>
           </div>
           <button
@@ -610,142 +695,369 @@ export const PoliceStationModal: React.FC<{
           </button>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3.5 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-[11px] text-slate-400 uppercase font-bold">Twój status w bazie KSIP</div>
-              <div
-                className={`text-base font-black mt-0.5 ${
-                  legal.status === 'POSZUKIWANY' || legal.status === 'SKAZANY'
-                    ? 'text-rose-400'
-                    : legal.status === 'PODEJRZANY' || legal.status === 'GRZYWNA_DO_ZAPLATY'
-                      ? 'text-amber-400'
-                      : 'text-emerald-400'
-                }`}
-              >
-                {legal.status === 'POSZUKIWANY'
-                  ? '🚨 POSZUKIWANY LISTEM GOŃCZYM'
-                  : legal.status === 'SKAZANY'
-                    ? '⚖️ SKAZANY PRAWOMOCNYM WYROKIEM'
-                    : legal.status === 'PODEJRZANY'
-                      ? '⚠️ PODEJRZANY W POSTĘPOWANIU'
-                      : legal.status === 'GRZYWNA_DO_ZAPLATY'
-                        ? '💳 ZALEGŁA GRZYWNA DO ZAPŁATY'
-                        : '✅ CZYSTA KARTOTEKA'}
-              </div>
-            </div>
-            {legal.status === 'POSZUKIWANY' && !confirmSurrender && (
-              <button
-                type="button"
-                onClick={() => setConfirmSurrender(true)}
-                className="rounded-xl bg-sky-600 hover:bg-sky-500 px-3.5 py-2 text-xs font-black text-white cursor-pointer shrink-0"
-              >
-                🏢 Zgłoś się dobrowolnie
-              </button>
-            )}
-          </div>
-
-          {legal.status === 'POSZUKIWANY' && confirmSurrender && (
-            <div className="rounded-xl border border-sky-500/50 bg-sky-950/40 p-3 space-y-2.5 text-xs">
-              <p className="font-bold text-sky-200">
-                Potwierdzenie dobrowolnego stawiennictwa na Komendzie Policji
-              </p>
-              <p className="text-[11px] text-slate-300 leading-relaxed">
-                Złożysz wyjaśnienia bez zatrzymania siłą — list gończy zostanie zdjęty, zachowasz gotówkę z portfela, a w aktach mSĄD pojawi się okoliczność łagodząca (+35% szansy na ugodę i złagodzenie wyroku).
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const arrest = resolvePoliceArrest(save, 'surrender', 'station');
-                    onUpdateSave(arrest.nextState);
-                    onToast('ok', arrest.message);
-                    onClose();
-                  }}
-                  className="rounded-xl bg-sky-600 hover:bg-sky-500 px-3 py-2 text-xs font-black text-white cursor-pointer"
-                >
-                  Potwierdź i złóż wyjaśnienia
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmSurrender(false)}
-                  className="rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-bold text-slate-200 cursor-pointer"
-                >
-                  Anuluj
-                </button>
-              </div>
-            </div>
-          )}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('kartoteka')}
+            className={`min-h-[38px] rounded-xl px-3 py-1.5 text-xs font-black cursor-pointer transition-colors ${
+              activeTab === 'kartoteka'
+                ? 'bg-sky-600 text-white'
+                : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+            }`}
+          >
+            📋 Kartoteka i mandaty
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('kradziez')}
+            className={`min-h-[38px] rounded-xl px-3 py-1.5 text-xs font-black cursor-pointer transition-colors ${
+              activeTab === 'kradziez'
+                ? 'bg-rose-600 text-white'
+                : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+            }`}
+          >
+            🚨 Zgłoś kradzież ({theftReports.length})
+          </button>
         </div>
 
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/25 p-3 text-xs text-emerald-200">
-          🕶️ <strong>Wskazówka miejska:</strong> Jeśli jesteś poszukiwany przez patrol na ulicach,
-          możesz schować się w jednym z <strong>8 ciemnych zaułków</strong> oznaczonych na mapie —
-          radiowozy nie widzą Cię, gdy ukrywasz się w zaułku.
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <h4 className="text-xs font-black uppercase tracking-wider text-sky-300">
-              Nieopłacone mandaty i grzywny ({unpaidFines.length})
-            </h4>
-            <div className="flex gap-1.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setPayMethod('bank')}
-                className={`px-2.5 py-1 rounded font-bold cursor-pointer ${
-                  payMethod === 'bank' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300'
-                }`}
-              >
-                💳 Bank ({formatPLN(bankBal)})
-              </button>
-              <button
-                type="button"
-                onClick={() => setPayMethod('cash')}
-                className={`px-2.5 py-1 rounded font-bold cursor-pointer ${
-                  payMethod === 'cash' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'
-                }`}
-              >
-                💵 Gotówka ({formatPLN(cashBal)})
-              </button>
-            </div>
-          </div>
-
-          {unpaidFines.length === 0 ? (
-            <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 text-center text-xs text-slate-400">
-              Brak nieopłaconych grzywien i mandatów do uregulowania.
-            </div>
-          ) : (
-            unpaidFines.map((fine) => (
-              <div
-                key={fine.id}
-                className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 flex items-center justify-between gap-3"
-              >
+        {activeTab === 'kartoteka' ? (
+          <>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs font-bold text-white">{fine.reason}</div>
-                  <div className="text-[11px] text-slate-400">
-                    Termin płatności: {fine.dueDate}
+                  <div className="text-[11px] text-slate-400 uppercase font-bold">Twój status w bazie KSIP</div>
+                  <div
+                    className={`text-base font-black mt-0.5 ${
+                      legal.status === 'POSZUKIWANY' || legal.status === 'SKAZANY'
+                        ? 'text-rose-400'
+                        : legal.status === 'PODEJRZANY' || legal.status === 'GRZYWNA_DO_ZAPLATY'
+                          ? 'text-amber-400'
+                          : 'text-emerald-400'
+                    }`}
+                  >
+                    {legal.status === 'POSZUKIWANY'
+                      ? '🚨 POSZUKIWANY LISTEM GOŃCZYM'
+                      : legal.status === 'SKAZANY'
+                        ? '⚖️ SKAZANY PRAWOMOCNYM WYROKIEM'
+                        : legal.status === 'PODEJRZANY'
+                          ? '⚠️ PODEJRZANY W POSTĘPOWANIU'
+                          : legal.status === 'GRZYWNA_DO_ZAPLATY'
+                            ? '💳 ZALEGŁA GRZYWNA DO ZAPŁATY'
+                            : '✅ CZYSTA KARTOTEKA'}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const res = payCourtFine(save, fine.id, payMethod);
-                    if (res.error) {
-                      onToast('err', res.error);
-                    } else {
-                      onUpdateSave(res.nextState);
-                      onToast('ok', res.message || 'Opłacono grzywnę na komendzie.');
-                    }
-                  }}
-                  className="shrink-0 rounded-xl bg-sky-600 hover:bg-sky-500 px-3.5 py-2 text-xs font-black text-white cursor-pointer"
-                >
-                  Opłać ({formatPLN(fine.amount)})
-                </button>
+                {legal.status === 'POSZUKIWANY' && !confirmSurrender && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmSurrender(true)}
+                    className="rounded-xl bg-sky-600 hover:bg-sky-500 px-3.5 py-2 text-xs font-black text-white cursor-pointer shrink-0"
+                  >
+                    🏢 Zgłoś się dobrowolnie
+                  </button>
+                )}
               </div>
-            ))
-          )}
-        </div>
+
+              {legal.status === 'POSZUKIWANY' && confirmSurrender && (
+                <div className="rounded-xl border border-sky-500/50 bg-sky-950/40 p-3 space-y-2.5 text-xs">
+                  <p className="font-bold text-sky-200">
+                    Potwierdzenie dobrowolnego stawiennictwa na Komendzie Policji
+                  </p>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    Złożysz wyjaśnienia bez zatrzymania siłą — list gończy zostanie zdjęty, zachowasz gotówkę z portfela, a w aktach mSĄD pojawi się okoliczność łagodząca (+35% szansy na ugodę i złagodzenie wyroku).
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const arrest = resolvePoliceArrest(save, 'surrender', 'station');
+                        onUpdateSave(arrest.nextState);
+                        onToast('ok', arrest.message);
+                        onClose();
+                      }}
+                      className="rounded-xl bg-sky-600 hover:bg-sky-500 px-3 py-2 text-xs font-black text-white cursor-pointer"
+                    >
+                      Potwierdź i złóż wyjaśnienia
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmSurrender(false)}
+                      className="rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-bold text-slate-200 cursor-pointer"
+                    >
+                      Anuluj
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/25 p-3 text-xs text-emerald-200">
+              🕶️ <strong>Wskazówka miejska:</strong> Jeśli jesteś poszukiwany przez patrol na ulicach,
+              możesz schować się w jednym z <strong>8 ciemnych zaułków</strong> oznaczonych na mapie —
+              radiowozy nie widzą Cię, gdy ukrywasz się w zaułku.
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-black uppercase tracking-wider text-sky-300">
+                  Nieopłacone mandaty i grzywny ({unpaidFines.length})
+                </h4>
+                <div className="flex gap-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setPayMethod('bank')}
+                    className={`px-2.5 py-1 rounded font-bold cursor-pointer ${
+                      payMethod === 'bank' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    💳 Bank ({formatPLN(bankBal)})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPayMethod('cash')}
+                    className={`px-2.5 py-1 rounded font-bold cursor-pointer ${
+                      payMethod === 'cash' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    💵 Gotówka ({formatPLN(cashBal)})
+                  </button>
+                </div>
+              </div>
+
+              {unpaidFines.length === 0 ? (
+                <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 text-center text-xs text-slate-400">
+                  Brak nieopłaconych grzywien i mandatów do uregulowania.
+                </div>
+              ) : (
+                unpaidFines.map((fine) => (
+                  <div
+                    key={fine.id}
+                    className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="text-xs font-bold text-white">{fine.reason}</div>
+                      <div className="text-[11px] text-slate-400">
+                        Termin płatności: {fine.dueDate}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = payCourtFine(save, fine.id, payMethod);
+                        if (res.error) {
+                          onToast('err', res.error);
+                        } else {
+                          onUpdateSave(res.nextState);
+                          onToast('ok', res.message || 'Opłacono grzywnę na komendzie.');
+                        }
+                      }}
+                      className="shrink-0 rounded-xl bg-sky-600 hover:bg-sky-500 px-3.5 py-2 text-xs font-black text-white cursor-pointer"
+                    >
+                      Opłać ({formatPLN(fine.amount)})
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3.5 space-y-3">
+              <div className="text-xs font-black text-rose-300 uppercase tracking-wider">
+                Formularz przyjęcia zawiadomienia o kradzieży
+              </div>
+
+              {reportableVehicles.length > 0 && (
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                    Wykryte zdarzenia do zgłoszenia (auto-uzupełnianie)
+                  </label>
+                  <select
+                    value={selectedVehicleId}
+                    onChange={(e) => applyAutofillVehicle(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  >
+                    <option value="">-- Wpisz dane ręcznie --</option>
+                    {reportableVehicles.map((rv) => (
+                      <option key={rv.vehicleId} value={rv.vehicleId}>
+                        {rv.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Rodzaj kradzieży</label>
+                  <select
+                    value={theftKind}
+                    onChange={(e) => setTheftKind(e.target.value as PoliceTheftKind)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  >
+                    <option value="caly_pojazd">Kradzież całego pojazdu</option>
+                    <option value="zawartosc_i_gotowka">Kradzież gotówki i przedmiotów</option>
+                    <option value="gotowka_ze_schowka">Kradzież gotówki ze schowka</option>
+                    <option value="przedmioty_z_bagaznika">Kradzież przedmiotów z bagażnika</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Nr rejestracyjny</label>
+                  <input
+                    type="text"
+                    value={plateInput}
+                    onChange={(e) => setPlateInput(e.target.value)}
+                    placeholder="np. WA 4829K"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Marka</label>
+                  <input
+                    type="text"
+                    value={brandInput}
+                    onChange={(e) => setBrandInput(e.target.value)}
+                    placeholder="np. Volkswagen"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Model</label>
+                  <input
+                    type="text"
+                    value={modelInput}
+                    onChange={(e) => setModelInput(e.target.value)}
+                    placeholder="np. Passat"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Kolor</label>
+                  <input
+                    type="text"
+                    value={colorInput}
+                    onChange={(e) => setColorInput(e.target.value)}
+                    placeholder="np. Srebrny"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Przybliżony czas</label>
+                  <input
+                    type="text"
+                    value={timeInput}
+                    onChange={(e) => setTimeInput(e.target.value)}
+                    placeholder="np. 23:40"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="text-xs">
+                <label className="block text-[11px] text-slate-400 mb-1">Miejsce zdarzenia</label>
+                <input
+                  type="text"
+                  value={locationInput}
+                  onChange={(e) => setLocationInput(e.target.value)}
+                  placeholder="np. Parking przy ul. Głównej"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <div className="text-xs">
+                <label className="block text-[11px] text-slate-400 mb-1">
+                  Opis skradzionych rzeczy / gotówki / okoliczności
+                </label>
+                <textarea
+                  rows={2}
+                  value={itemsInput}
+                  onChange={(e) => setItemsInput(e.target.value)}
+                  placeholder="Opisz skradziony pojazd, gotówkę ze schowka lub rzeczy z bagażnika..."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const res = submitPoliceTheftReport(save, {
+                    reportChannel: 'komisariat',
+                    theftKind,
+                    vehicleId: selectedVehicleId || undefined,
+                    brand: brandInput,
+                    model: modelInput,
+                    plateNumber: plateInput,
+                    color: colorInput,
+                    location: locationInput,
+                    approxTime: timeInput,
+                    stolenItemsDescription: itemsInput,
+                  });
+                  if (res.error) {
+                    onToast('err', res.error);
+                    return;
+                  }
+                  onUpdateSave(res.nextState);
+                  onToast('ok', res.message || 'Złożono zawiadomienie o kradzieży.');
+                }}
+                className="w-full min-h-[42px] rounded-xl bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-black text-white cursor-pointer"
+              >
+                Złóż zawiadomienie na Komendzie
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <h4 className="text-xs font-black uppercase tracking-wider text-slate-400">
+                Twoje zgłoszenia kradzieży ({theftReports.length})
+              </h4>
+              {theftReports.length === 0 ? (
+                <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 text-center text-xs text-slate-400">
+                  Brak zarejestrowanych spraw o kradzież.
+                </div>
+              ) : (
+                theftReports.map((rep) => (
+                  <div
+                    key={rep.id}
+                    className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 space-y-1 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-black text-sky-300">{rep.caseNumber}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          rep.status === 'odnaleziono'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : rep.status === 'nieodnaleziono'
+                              ? 'bg-slate-700 text-slate-300'
+                              : 'bg-amber-500/20 text-amber-300'
+                        }`}
+                      >
+                        {rep.status === 'przyjete'
+                          ? 'Przyjęte'
+                          : rep.status === 'w_toku'
+                            ? 'Dochodzenie w toku'
+                            : rep.status === 'odnaleziono'
+                              ? 'Odnaleziono'
+                              : 'Umorzono (nie odnaleziono)'}
+                      </span>
+                    </div>
+                    <div className="font-bold text-white">
+                      {rep.brand} {rep.model} ({rep.plateNumber}) · {rep.color}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {rep.location} · {rep.reportedDate} {rep.approxTime}
+                    </div>
+                    {rep.stolenItemsDescription && (
+                      <div className="text-[11px] text-slate-300">
+                        Skradziono: {rep.stolenItemsDescription}
+                      </div>
+                    )}
+                    {rep.policeNote && (
+                      <div className="text-[10px] text-slate-400 italic">{rep.policeNote}</div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

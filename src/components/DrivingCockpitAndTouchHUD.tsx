@@ -572,6 +572,63 @@ export function playKeyFobChirpAudio(lock: boolean) {
   }
 }
 
+export function playTrunkLatchAudio() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(160, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(75, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.17);
+    setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 250);
+  } catch {
+    // Ignore
+  }
+}
+
+export function playCarAlarmSirenAudio(cycles = 4) {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const count = Math.max(2, Math.min(6, cycles));
+    for (let i = 0; i < count; i++) {
+      const t0 = ctx.currentTime + i * 0.38;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(840, t0);
+      osc.frequency.linearRampToValueAtTime(1320, t0 + 0.16);
+      osc.frequency.linearRampToValueAtTime(780, t0 + 0.32);
+      gain.gain.setValueAtTime(0.055, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.34);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.35);
+    }
+    setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, count * 390 + 120);
+  } catch {
+    // Ignore
+  }
+}
+
 // ============================================================================
 // REACTIVE SIDEWALK PEDESTRIANS (NPC) & EXHAUST POPS RENDERING
 // ============================================================================
@@ -1733,8 +1790,10 @@ export interface DrivingBottomCockpitDockProps {
   radioLabel?: string;
   radioActive?: boolean;
   radioMuted?: boolean;
+  radioVolumePct?: number;
   onCycleRadio?: () => void;
   onToggleRadioMute?: () => void;
+  onChangeRadioVolume?: (volPct: number) => void;
   isCarCharging?: boolean;
   phoneBatteryPct?: number;
   phoneMaxChargeCap?: number;
@@ -1797,8 +1856,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   radioLabel = 'Radio',
   radioActive = false,
   radioMuted = false,
+  radioVolumePct = 55,
   onCycleRadio,
   onToggleRadioMute,
+  onChangeRadioVolume,
   isCarCharging = false,
   phoneBatteryPct = 100,
   phoneMaxChargeCap = 100,
@@ -2061,6 +2122,30 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             )}
             <span>{radioMuted ? 'Odcisz radio' : 'Wycisz radio'}</span>
           </button>
+        )}
+
+        {radioActive && onChangeRadioVolume && (
+          <div className="h-8 inline-flex items-center gap-1 rounded-lg border border-sky-400/40 bg-[#121a28] px-2 text-[10px] font-bold text-sky-200">
+            <button
+              type="button"
+              onClick={() => onChangeRadioVolume(Math.max(0, radioVolumePct - 15))}
+              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
+              title="Ścisz radio"
+            >
+              −
+            </button>
+            <span className="font-mono tabular-nums min-w-[34px] text-center">
+              🔊 {Math.round(radioVolumePct)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => onChangeRadioVolume(Math.min(100, radioVolumePct + 15))}
+              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
+              title="Podgłośnij radio"
+            >
+              +
+            </button>
+          </div>
         )}
 
         {onToggleEngineAudio && (

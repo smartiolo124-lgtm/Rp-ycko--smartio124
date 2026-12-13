@@ -5,6 +5,7 @@ import {
   normalizeTimeMinutes,
   pickRandomParentsVehicle,
 } from './catalog';
+import { hydrateFamilyProfileForSave } from './familySystem';
 import { calculateMonthlyAcPremium, generateOlxListings, OwnedCar } from './cars';
 import { ensureCarKeyProfile, normalizeCarKeySettings } from './carKeys';
 import { generateMissingCommercialVanListings } from './usedCars';
@@ -98,7 +99,10 @@ import {
   HappinessNotice,
   ParentCarPromiseState,
   ParentsVehicleSpec,
+  PoliceTheftReport,
   StartingHappinessMood,
+  VehicleTheftClaim,
+  VehicleTheftPolicy,
   SaveGame,
   SaveSlotsStore,
   SlotId,
@@ -860,6 +864,58 @@ export function normalizeSaveGame(
               typeof c.stashedCash === 'number' && Number.isFinite(c.stashedCash)
                 ? Math.max(0, Math.min(100000, Math.round(c.stashedCash * 100) / 100))
                 : 0,
+            vehicleStatus: (c.vehicleStatus === 'skradziony' ? 'skradziony' : 'active') as 'active' | 'skradziony',
+            stolenDate: typeof c.stolenDate === 'string' ? c.stolenDate : undefined,
+            stolenTimeMinutes:
+              typeof c.stolenTimeMinutes === 'number' && Number.isFinite(c.stolenTimeMinutes)
+                ? normalizeTimeMinutes(c.stolenTimeMinutes)
+                : undefined,
+            stolenLocation: typeof c.stolenLocation === 'string' ? c.stolenLocation : undefined,
+            stolenReportedDate: typeof c.stolenReportedDate === 'string' ? c.stolenReportedDate : undefined,
+            trunkItems: Array.isArray(c.trunkItems)
+              ? c.trunkItems
+                  .filter(
+                    (it): it is BackpackItemStack =>
+                      Boolean(
+                        it &&
+                          typeof it.itemId === 'string' &&
+                          getZabkaItemById(it.itemId) &&
+                          typeof it.quantity === 'number' &&
+                          it.quantity > 0
+                      )
+                  )
+                  .map((it) => ({
+                    itemId: it.itemId,
+                    quantity: Math.max(1, Math.floor(it.quantity)),
+                    ...(typeof it.packUnitsLeft === 'number' ? { packUnitsLeft: Math.max(1, Math.floor(it.packUnitsLeft)) } : {}),
+                    ...(it.purchasedPaymentMethod === 'cash' || it.purchasedPaymentMethod === 'bank'
+                      ? { purchasedPaymentMethod: it.purchasedPaymentMethod }
+                      : {}),
+                  }))
+              : [],
+            hasAlarm:
+              typeof c.hasAlarm === 'boolean'
+                ? c.hasAlarm
+                : Boolean(c.currentValue >= 35000 || c.year >= 2014),
+            alarmArmed: typeof c.alarmArmed === 'boolean' ? c.alarmArmed : Boolean(c.keyProfile?.isLocked),
+            hasImmobilizer:
+              typeof c.hasImmobilizer === 'boolean'
+                ? c.hasImmobilizer
+                : Boolean(c.currentValue >= 8000 || c.year >= 2002),
+            parkedAtZoneLabel: typeof c.parkedAtZoneLabel === 'string' ? c.parkedAtZoneLabel : undefined,
+            parkedHasCctv: typeof c.parkedHasCctv === 'boolean' ? c.parkedHasCctv : undefined,
+            parkedWellLit: typeof c.parkedWellLit === 'boolean' ? c.parkedWellLit : undefined,
+            parkedPedestrianTraffic:
+              c.parkedPedestrianTraffic === 'low' ||
+              c.parkedPedestrianTraffic === 'medium' ||
+              c.parkedPedestrianTraffic === 'high'
+                ? c.parkedPedestrianTraffic
+                : undefined,
+            parkedSinceDate: typeof c.parkedSinceDate === 'string' ? c.parkedSinceDate : undefined,
+            parkedSinceTotalMinutes:
+              typeof c.parkedSinceTotalMinutes === 'number' && Number.isFinite(c.parkedSinceTotalMinutes)
+                ? Math.max(0, Math.round(c.parkedSinceTotalMinutes))
+                : undefined,
           };
         }).map((c) => ensureCarKeyProfile(c))
       : [];
@@ -868,9 +924,9 @@ export function normalizeSaveGame(
 
   const normalizedSelectedCarId =
     typeof raw.selectedCarId === 'string' &&
-    rawOwnedCars.some((c) => c.id === raw.selectedCarId && !c.confiscatedByPolice)
+    rawOwnedCars.some((c) => c.id === raw.selectedCarId && !c.confiscatedByPolice && c.vehicleStatus !== 'skradziony')
       ? raw.selectedCarId
-      : rawOwnedCars.find((c) => !c.confiscatedByPolice)?.id ?? null;
+      : rawOwnedCars.find((c) => !c.confiscatedByPolice && c.vehicleStatus !== 'skradziony')?.id ?? null;
 
   const rawParkedPos = raw.parkedVehiclePos as Partial<LiveVehiclePosition> | null | undefined;
   const normalizedParkedPos: LiveVehiclePosition | null =
@@ -1577,49 +1633,68 @@ export function normalizeSaveGame(
     extraOccupiedPesels
   );
 
+  const hydratedFamily = hydrateFamilyProfileForSave({
+    ...raw,
+    playerName: normalizedPlayerName,
+    pesel: resolvedPesel,
+    startPreferences: normalizedStartPreferences,
+  });
+
   const rawParentsVehicle: ParentsVehicleSpec =
     raw.parentsVehicle && typeof raw.parentsVehicle === 'object' && typeof raw.parentsVehicle.id === 'string'
       ? (raw.parentsVehicle as ParentsVehicleSpec)
       : rawPrefs?.parentsVehicle && typeof rawPrefs.parentsVehicle === 'object' && typeof rawPrefs.parentsVehicle.id === 'string'
         ? (rawPrefs.parentsVehicle as ParentsVehicleSpec)
-        : pickRandomParentsVehicle(normalizedStartPreferences.parentsWealth);
+        : hydratedFamily.parentsVehicles[0] ?? pickRandomParentsVehicle(normalizedStartPreferences.parentsWealth);
   const normalizedParentsVehicle: ParentsVehicleSpec = hydrateParentsVehicleSpec(
     rawParentsVehicle,
     normalizedStartPreferences.parentsWealth
   );
+
+  let reconciledParentsVehicles: ParentsVehicleSpec[] =
+    hydratedFamily.parentsVehicles.length > 0
+      ? hydratedFamily.parentsVehicles
+      : normalizedParentsVehicle.hasCar
+        ? [normalizedParentsVehicle]
+        : [];
 
   let reconciledOwnedCars = rawOwnedCars;
   let reconciledSelectedCarId = normalizedSelectedCarId;
   let finalParentsVehicle = normalizedParentsVehicle;
   const legacyLoaner = reconciledOwnedCars.find((c) => c.isFamilyLoaner);
   if (legacyLoaner) {
-    if (!finalParentsVehicle.hasCar) {
+    const matchedParentCar =
+      reconciledParentsVehicles.find(
+        (pv) => pv.vehicleId === (legacyLoaner.parentsVehicleId || legacyLoaner.id)
+      ) ?? finalParentsVehicle;
+    if (!matchedParentCar.hasCar) {
       reconciledOwnedCars = reconciledOwnedCars.filter((c) => c.id !== legacyLoaner.id);
       if (reconciledSelectedCarId === legacyLoaner.id) {
-        reconciledSelectedCarId = reconciledOwnedCars.find((c) => !c.confiscatedByPolice)?.id ?? null;
+        reconciledSelectedCarId =
+          reconciledOwnedCars.find((c) => !c.confiscatedByPolice && c.vehicleStatus !== 'skradziony')?.id ?? null;
       }
     } else {
-      const targetId = finalParentsVehicle.vehicleId || legacyLoaner.id;
+      const targetId = matchedParentCar.vehicleId || legacyLoaner.id;
       const needsSpecRepair =
         legacyLoaner.parentsVehicleId !== targetId ||
-        legacyLoaner.config.brand !== finalParentsVehicle.brand ||
-        legacyLoaner.config.modelName !== finalParentsVehicle.modelName;
+        legacyLoaner.config.brand !== matchedParentCar.brand ||
+        legacyLoaner.config.modelName !== matchedParentCar.modelName;
       if (needsSpecRepair) {
         const repairedConfig = {
           ...legacyLoaner.config,
-          brand: finalParentsVehicle.brand,
-          modelId: finalParentsVehicle.catalogModelId || finalParentsVehicle.id,
-          modelName: finalParentsVehicle.modelName,
-          bodyType: finalParentsVehicle.carClass || legacyLoaner.config.bodyType,
-          engineLabel: finalParentsVehicle.engineLabel || legacyLoaner.config.engineLabel,
-          displacementCc: finalParentsVehicle.displacementCc ?? legacyLoaner.config.displacementCc,
-          hp: finalParentsVehicle.hp ?? legacyLoaner.config.hp,
-          baseStockHp: finalParentsVehicle.hp ?? legacyLoaner.config.baseStockHp,
-          drive: finalParentsVehicle.drive || legacyLoaner.config.drive,
-          fuelType: (finalParentsVehicle.fuelType as OwnedCar['fuelType']) || legacyLoaner.config.fuelType,
-          paintName: finalParentsVehicle.paintName || legacyLoaner.config.paintName,
-          paintHex: finalParentsVehicle.paintHex || legacyLoaner.config.paintHex,
-          photoUrl: finalParentsVehicle.photoUrl || legacyLoaner.config.photoUrl,
+          brand: matchedParentCar.brand,
+          modelId: matchedParentCar.catalogModelId || matchedParentCar.id,
+          modelName: matchedParentCar.modelName,
+          bodyType: matchedParentCar.carClass || legacyLoaner.config.bodyType,
+          engineLabel: matchedParentCar.engineLabel || legacyLoaner.config.engineLabel,
+          displacementCc: matchedParentCar.displacementCc ?? legacyLoaner.config.displacementCc,
+          hp: matchedParentCar.hp ?? legacyLoaner.config.hp,
+          baseStockHp: matchedParentCar.hp ?? legacyLoaner.config.baseStockHp,
+          drive: matchedParentCar.drive || legacyLoaner.config.drive,
+          fuelType: (matchedParentCar.fuelType as OwnedCar['fuelType']) || legacyLoaner.config.fuelType,
+          paintName: matchedParentCar.paintName || legacyLoaner.config.paintName,
+          paintHex: matchedParentCar.paintHex || legacyLoaner.config.paintHex,
+          photoUrl: matchedParentCar.photoUrl || legacyLoaner.config.photoUrl,
         };
         const repairedLoaner = ensureCarKeyProfile(
           {
@@ -1627,13 +1702,13 @@ export function normalizeSaveGame(
             id: targetId,
             parentsVehicleId: targetId,
             config: repairedConfig,
-            year: finalParentsVehicle.year,
-            plateNumber: finalParentsVehicle.plateNumber || legacyLoaner.plateNumber,
-            fuelType: (finalParentsVehicle.fuelType as OwnedCar['fuelType']) || legacyLoaner.fuelType,
-            displacementCc: finalParentsVehicle.displacementCc ?? legacyLoaner.displacementCc,
-            gearbox: finalParentsVehicle.gearbox || legacyLoaner.gearbox,
-            currentValue: finalParentsVehicle.estimatedValuePln,
-            purchasePrice: finalParentsVehicle.estimatedValuePln,
+            year: matchedParentCar.year,
+            plateNumber: matchedParentCar.plateNumber || legacyLoaner.plateNumber,
+            fuelType: (matchedParentCar.fuelType as OwnedCar['fuelType']) || legacyLoaner.fuelType,
+            displacementCc: matchedParentCar.displacementCc ?? legacyLoaner.displacementCc,
+            gearbox: matchedParentCar.gearbox || legacyLoaner.gearbox,
+            currentValue: matchedParentCar.estimatedValuePln,
+            purchasePrice: matchedParentCar.estimatedValuePln,
             keyProfile: undefined,
           },
           { provenanceOverride: 'borrowed', randomRoll: true }
@@ -1646,18 +1721,28 @@ export function normalizeSaveGame(
         }
       }
       const activeLoaner = reconciledOwnedCars.find((c) => c.isFamilyLoaner);
-      finalParentsVehicle = {
-        ...finalParentsVehicle,
-        vehicleId: activeLoaner?.parentsVehicleId || activeLoaner?.id || finalParentsVehicle.vehicleId,
-        mileageKm: activeLoaner?.mileageKm ?? finalParentsVehicle.mileageKm,
-        fuelPct: activeLoaner?.fuelPct ?? finalParentsVehicle.fuelPct,
-        techPct: activeLoaner?.techPct ?? finalParentsVehicle.techPct,
-        keyProfile: activeLoaner?.keyProfile ?? finalParentsVehicle.keyProfile,
-        isLoanedToPlayer: true,
+      const syncedLoanerVehicle: ParentsVehicleSpec = {
+        ...matchedParentCar,
+        vehicleId: activeLoaner?.parentsVehicleId || activeLoaner?.id || matchedParentCar.vehicleId,
+        mileageKm: activeLoaner?.mileageKm ?? matchedParentCar.mileageKm,
+        fuelPct: activeLoaner?.fuelPct ?? matchedParentCar.fuelPct,
+        techPct: activeLoaner?.techPct ?? matchedParentCar.techPct,
+        keyProfile: activeLoaner?.keyProfile ?? matchedParentCar.keyProfile,
+        vehicleStatus: activeLoaner?.vehicleStatus === 'skradziony' ? 'skradziony' : matchedParentCar.vehicleStatus,
+        isLoanedToPlayer: activeLoaner?.vehicleStatus !== 'skradziony',
       };
+      finalParentsVehicle = syncedLoanerVehicle;
+      reconciledParentsVehicles = reconciledParentsVehicles.map((pv) =>
+        pv.vehicleId === syncedLoanerVehicle.vehicleId ? syncedLoanerVehicle : pv
+      );
     }
-  } else if (finalParentsVehicle.hasCar && finalParentsVehicle.isLoanedToPlayer) {
-    finalParentsVehicle = { ...finalParentsVehicle, isLoanedToPlayer: false };
+  } else {
+    reconciledParentsVehicles = reconciledParentsVehicles.map((pv) =>
+      pv.isLoanedToPlayer ? { ...pv, isLoanedToPlayer: false } : pv
+    );
+    if (finalParentsVehicle.hasCar && finalParentsVehicle.isLoanedToPlayer) {
+      finalParentsVehicle = { ...finalParentsVehicle, isLoanedToPlayer: false };
+    }
   }
 
   const normalizedParentCarPromise: ParentCarPromiseState | undefined =
@@ -1697,6 +1782,24 @@ export function normalizeSaveGame(
         }
       : undefined;
 
+  const normalizedPoliceTheftReports: PoliceTheftReport[] = Array.isArray(raw.policeTheftReports)
+    ? raw.policeTheftReports
+        .filter((r): r is PoliceTheftReport => Boolean(r && typeof r.id === 'string' && typeof r.caseNumber === 'string'))
+        .slice(0, 40)
+    : [];
+
+  const normalizedVehicleTheftPolicies: VehicleTheftPolicy[] = Array.isArray(raw.vehicleTheftPolicies)
+    ? raw.vehicleTheftPolicies
+        .filter((p): p is VehicleTheftPolicy => Boolean(p && typeof p.id === 'string' && typeof p.vehicleId === 'string'))
+        .slice(0, 60)
+    : [];
+
+  const normalizedVehicleTheftClaims: VehicleTheftClaim[] = Array.isArray(raw.vehicleTheftClaims)
+    ? raw.vehicleTheftClaims
+        .filter((c): c is VehicleTheftClaim => Boolean(c && typeof c.id === 'string' && typeof c.policyId === 'string'))
+        .slice(0, 60)
+    : [];
+
   return {
     ...raw,
     playerName: normalizedPlayerName,
@@ -1705,7 +1808,12 @@ export function normalizeSaveGame(
       ...normalizedStartPreferences,
       parentsVehicle: finalParentsVehicle,
     },
+    familyProfile: hydratedFamily.familyProfile,
     parentsVehicle: finalParentsVehicle,
+    parentsVehicles: reconciledParentsVehicles,
+    policeTheftReports: normalizedPoliceTheftReports,
+    vehicleTheftPolicies: normalizedVehicleTheftPolicies,
+    vehicleTheftClaims: normalizedVehicleTheftClaims,
     parentCarPromise: normalizedParentCarPromise,
     hasCompletedPrimarySchool:
       typeof raw.hasCompletedPrimarySchool === 'boolean' ? raw.hasCompletedPrimarySchool : true,

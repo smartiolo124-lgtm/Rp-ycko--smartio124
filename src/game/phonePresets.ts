@@ -16,7 +16,7 @@ import {
   isPlayerInPrison,
   returnFamilyCarEarly,
 } from './engine';
-import { ParentMoneyOffer, SaveGame } from './types';
+import { ParentMoneyOffer, ParentsVehicleSpec, SaveGame } from './types';
 import { USED_CAR_MODELS, UsedCarModelDef } from './usedCars';
 
 export type ParentPresetCategoryId =
@@ -68,6 +68,8 @@ export interface PresetMessageDef {
     showroomModel: CarModelSpec;
     usedCar: UsedCarChoice;
     listing?: OlxCarListing;
+    parentVehicle?: ParentsVehicleSpec | null;
+    loanCarDays?: number;
   }) => string;
 }
 
@@ -242,33 +244,54 @@ export const PARENT_MESSAGE_PRESETS: PresetMessageDef[] = [
     id: 'p_famcar_today',
     role: 'parent',
     category: 'family_car',
-    badge: 'Na dzisiaj',
-    renderText: () =>
-      'Hej, czy mogę pożyczyć na dzisiaj samochód rodzinny? Muszę załatwić kilka ważnych spraw w mieście.',
+    badge: 'Na krótki termin',
+    renderText: ({ parentVehicle, loanCarDays }) => {
+      const carTxt = parentVehicle
+        ? `${parentVehicle.brand} ${parentVehicle.modelName} (${parentVehicle.plateNumber})`
+        : 'samochód rodzinny';
+      const d = loanCarDays || 1;
+      const dLabel = d === 1 ? '1 dzień' : `${d} dni`;
+      return `Hej, czy mogę pożyczyć na ${dLabel} Wasze ${carTxt}? Muszę załatwić kilka ważnych spraw w mieście.`;
+    },
   },
   {
     id: 'p_famcar_errands',
     role: 'parent',
     category: 'family_car',
     badge: 'Zakupy / dojazd',
-    renderText: () =>
-      'Czy pożyczycie mi auto rodzinne na zakupy i dojazd? Obiecuję jeździć bardzo ostrożnie i zatankować.',
+    renderText: ({ parentVehicle, loanCarDays }) => {
+      const carTxt = parentVehicle
+        ? `${parentVehicle.brand} ${parentVehicle.modelName}`
+        : 'auto rodzinne';
+      const d = loanCarDays || 2;
+      return `Czy pożyczycie mi ${carTxt} na ${d === 1 ? '1 dzień' : `${d} dni`} na zakupy i dojazd? Oddam z takim samym paliwem.`;
+    },
   },
   {
     id: 'p_famcar_work',
     role: 'parent',
     category: 'family_car',
     badge: 'Do pracy / szkoły',
-    renderText: () =>
-      'Autobus dziś nie pasuje — czy mogę wziąć na 2 dni nasz samochód rodzinny do pracy i na załatwienia?',
+    renderText: ({ parentVehicle, loanCarDays }) => {
+      const carTxt = parentVehicle
+        ? `${parentVehicle.brand} ${parentVehicle.modelName}`
+        : 'samochód rodzinny';
+      const d = loanCarDays || 2;
+      return `Autobus dziś nie pasuje — czy mogę wziąć ${carTxt} na ${d === 1 ? '1 dzień' : `${d} dni`} do pracy i na załatwienia?`;
+    },
   },
   {
     id: 'p_famcar_evening',
     role: 'parent',
     category: 'family_car',
-    badge: 'Wieczorny wyjazd',
-    renderText: () =>
-      'Potrzebuję pilnie gdzieś podjechać — zgodzicie się pożyczyć mi kluczyki do auta rodzinnego?',
+    badge: 'Pilny wyjazd',
+    renderText: ({ parentVehicle, loanCarDays }) => {
+      const carTxt = parentVehicle
+        ? `${parentVehicle.brand} ${parentVehicle.modelName}`
+        : 'auto rodzinne';
+      const d = loanCarDays || 2;
+      return `Potrzebuję pilnie podjechać w parę miejsc — przekażecie mi kluczyki do ${carTxt} na ${d === 1 ? '1 dzień' : `${d} dni`}?`;
+    },
   },
   {
     id: 'p_famcar_return',
@@ -276,7 +299,7 @@ export const PARENT_MESSAGE_PRESETS: PresetMessageDef[] = [
     category: 'family_car',
     badge: 'Zwrot auta',
     renderText: () =>
-      'Wróciłem bezpiecznie i odstawiam samochód rodzinny na miejsce — dzięki za pożyczenie kluczyków!',
+      'Wróciłem bezpiecznie i odstawiam samochód na miejsce — oddaję kluczyki i dzięki za użyczenie!',
   },
 
   // --- 4. ZAKUP KONKRETNEGO NOWEGO AUTA Z SALONU [4] ---
@@ -743,7 +766,7 @@ export interface PresetEvaluationResult {
 }
 
 function getPreferredParentName(activeContactName: string): 'Mama' | 'Tata' {
-  return activeContactName === 'Tata' ? 'Tata' : 'Mama';
+  return activeContactName.startsWith('Tata') ? 'Tata' : 'Mama';
 }
 
 function evaluateShowroomBudgetForWealth(wealthId: string, trust: number, hasJob: boolean, grades: number): number {
@@ -784,6 +807,8 @@ export function evaluatePresetPhoneMessage(
     amount: number;
     showroomModel: CarModelSpec;
     usedCar: UsedCarChoice;
+    parentVehicleId?: string;
+    loanCarDays?: number;
   }
 ): PresetEvaluationResult {
   const { preset, contactRole, contactName, listing, amount, showroomModel, usedCar } = params;
@@ -974,7 +999,9 @@ export function evaluatePresetPhoneMessage(
         };
       }
 
-      const existingLoaner = (save.ownedCars || []).find((c) => c.isFamilyLoaner);
+      const existingLoaner = (save.ownedCars || []).find(
+        (c) => c.isFamilyLoaner && c.vehicleStatus !== 'skradziony'
+      );
       if (existingLoaner) {
         return {
           senderName: parentSender,
@@ -982,8 +1009,9 @@ export function evaluatePresetPhoneMessage(
         };
       }
 
+      const requestedDays = Math.max(1, Math.min(5, Math.round(params.loanCarDays || 2)));
       // Dry-run check via borrowFamilyCar on current save to decide whether to grant or explain refusal
-      const checkRes = borrowFamilyCar(save, parentSender);
+      const checkRes = borrowFamilyCar(save, parentSender, params.parentVehicleId, requestedDays);
       if (!checkRes.ok) {
         return {
           senderName: parentSender,
@@ -993,12 +1021,13 @@ export function evaluatePresetPhoneMessage(
 
       return {
         senderName: parentSender,
-        replyText: `Jasne, kluczyki do naszego auta rodzinnego (${checkRes.carLabel}) są gotowe. Pożyczamy na 2 dni (do ${checkRes.dueDate}) — jedź ostrożnie i nie zapomnij oddać!`,
+        replyText: `Jasne, kluczyki do ${checkRes.carLabel} (${checkRes.plateNumber}) są gotowe. Ustaliliśmy zwrot za ${requestedDays === 1 ? '1 dzień' : `${requestedDays} dni`} (do ${checkRes.dueDate}) — kliknij poniżej, żeby odebrać kluczyk.`,
         offer: {
           type: 'family_car_loan',
           amount: 0,
-          reason: `Auto rodzinne na 2 dni (${checkRes.carLabel})`,
-          dueDays: 2,
+          reason: `Auto rodzinne na ${requestedDays === 1 ? '1 dzień' : `${requestedDays} dni`} (${checkRes.carLabel} · ${checkRes.plateNumber})`,
+          dueDays: requestedDays,
+          vehicleId: checkRes.vehicleId,
           carLabel: checkRes.carLabel,
           dueDate: checkRes.dueDate,
         },

@@ -6,7 +6,12 @@ import {
   getCarKeyDisplayGraphicUrl,
   getCarKeyProvenanceBadgeText,
 } from '../game/carKeys';
-import { playCarHornAudio, playKeyFobChirpAudio } from './DrivingCockpitAndTouchHUD';
+import {
+  playCarAlarmSirenAudio,
+  playCarHornAudio,
+  playKeyFobChirpAudio,
+  playTrunkLatchAudio,
+} from './DrivingCockpitAndTouchHUD';
 
 export interface CarKeyFobHudProps {
   car: OwnedCar;
@@ -183,6 +188,7 @@ export const CarKeyFobHud: React.FC<CarKeyFobHudProps> = ({
     }
     if (settings.lockSoundEnabled) {
       playKeyFobChirpAudio(false);
+      playTrunkLatchAudio();
     }
     const nextOpen = !profile.trunkOpen;
     onKeyActionVisual?.('trunk', car.id, true);
@@ -439,6 +445,21 @@ export const CarKeyFobHud: React.FC<CarKeyFobHudProps> = ({
               >
                 <span>🚨</span>
                 <span>{profile.hazardLightsOn ? 'Wył. awaryjne' : 'Awaryjne'}</span>
+              </button>
+            )}
+
+            {car.hasAlarm && (
+              <button
+                type="button"
+                onClick={() => {
+                  playCarAlarmSirenAudio(4);
+                  onKeyActionVisual?.('hazard_on', car.id, true);
+                  showToast('📢 Syrena alarmu samochodowego!');
+                }}
+                className="col-span-2 min-h-[34px] rounded-xl border border-rose-500/50 bg-rose-950/70 hover:bg-rose-900/80 px-2 py-1 text-[11px] font-bold text-rose-200 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+              >
+                <span>📢</span>
+                <span>{profile.isLocked ? 'Alarm uzbrojony (Test)' : 'Test syreny alarmu'}</span>
               </button>
             )}
           </div>

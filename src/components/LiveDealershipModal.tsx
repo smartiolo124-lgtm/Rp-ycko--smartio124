@@ -75,6 +75,12 @@ import { CarLoanApplication, SaveGame } from '../game/types';
 import { Car2DThumbnail, Car2DViewer, Wheel2DPreview } from './Car2DViewer';
 import { CarPerspectiveImportModal } from './CarPerspectiveImportModal';
 import { VehicleSpecsSummaryCard } from './VehicleSpecsSummaryCard';
+import {
+  DEFAULT_OPTIONAL_THEFT_ADDON,
+  OptionalPurchaseTheftAddonState,
+  OptionalPurchaseTheftInsuranceBox,
+} from './VehicleTheftInsurancePanel';
+import { purchaseVehicleTheftPolicy } from '../game/vehicleInsuranceSystem';
 
 interface LiveDealershipModalProps {
   dealership: LiveDealershipSpec;
@@ -299,6 +305,9 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
     [dealershipApps]
   );
 
+  const [purchaseTheftAddon, setPurchaseTheftAddon] = useState<OptionalPurchaseTheftAddonState>(
+    DEFAULT_OPTIONAL_THEFT_ADDON
+  );
   const age = getExactAge(save.birthDate, save.currentDate).years;
   const isAdult = age >= 18;
   const bankBal = typeof save.bankBalance === 'number' ? save.bankBalance : save.balance;
@@ -391,6 +400,19 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
     angle: dealership.customerParkSpot.angle,
   };
 
+  const enrollOptionalDealershipTheft = (nextState: SaveGame, carId?: string): { state: SaveGame; note?: string } => {
+    if (!purchaseTheftAddon.enabled || !carId) return { state: nextState };
+    const polRes = purchaseVehicleTheftPolicy(nextState, {
+      vehicleId: carId,
+      insurerId: purchaseTheftAddon.insurerId,
+      durationMonths: purchaseTheftAddon.durationMonths,
+      coversContents: purchaseTheftAddon.coversContents,
+      payMethod: purchaseTheftAddon.payMethod,
+    });
+    if (polRes.error) return { state: nextState, note: ` (Polisa kradzieżowa nieaktywna: ${polRes.error})` };
+    return { state: polRes.nextState, note: ` + ${polRes.message}` };
+  };
+
   const handleDirectBuy = (model: CarModelSpec, customDraft?: SavedModelDraftConfig) => {
     const method: LiveDealershipDirectMethod =
       paymentTab === 'mixed_card_cash' ? 'mixed_card_cash' : 'bank_full';
@@ -403,8 +425,11 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
       setFeedback({ type: 'err', text: res.error });
       return;
     }
-    onUpdateSave(res.nextState);
-    const msg = res.message || `Kupiono ${model.brand} ${model.model}!`;
+    const newCarId = res.nextState.ownedCars[0]?.id;
+    const withPol = enrollOptionalDealershipTheft(res.nextState, newCarId);
+    onUpdateSave(withPol.state);
+    setPurchaseTheftAddon(DEFAULT_OPTIONAL_THEFT_ADDON);
+    const msg = (res.message || `Kupiono ${model.brand} ${model.model}!`) + (withPol.note || '');
     setFeedback({ type: 'ok', text: msg });
     onCarPurchased?.(msg);
   };
@@ -431,14 +456,17 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
       setFeedback({ type: 'err', text: res.error });
       return;
     }
-    const parkedState: SaveGame = {
-      ...res.nextState,
-      parkedVehiclePos: parkSpot,
-    };
-    onUpdateSave(parkedState);
+    const newCarId = res.nextState.ownedCars[0]?.id;
+    const withPol = enrollOptionalDealershipTheft(
+      { ...res.nextState, parkedVehiclePos: parkSpot },
+      newCarId
+    );
+    onUpdateSave(withPol.state);
+    setPurchaseTheftAddon(DEFAULT_OPTIONAL_THEFT_ADDON);
     const msg =
-      res.message ||
-      `Odebrano ${model.brand} ${model.model} w finansowaniu salonowym (${salonLoanTerm} mies.)! Auto czeka przed salonem.`;
+      (res.message ||
+        `Odebrano ${model.brand} ${model.model} w finansowaniu salonowym (${salonLoanTerm} mies.)! Auto czeka przed salonem.`) +
+      (withPol.note || '');
     setFeedback({ type: 'ok', text: msg });
     onCarPurchased?.(msg);
   };
@@ -2503,6 +2531,21 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                           </span>
                           <span className="text-sky-300 font-semibold">mBank: {formatPLN(bankBal)}</span>
                         </div>
+
+                        <OptionalPurchaseTheftInsuranceBox
+                          value={purchaseTheftAddon}
+                          onChange={setPurchaseTheftAddon}
+                          vehicleValuePln={price}
+                          vehicleKind="car"
+                          hasAlarm
+                          hasImmobilizer
+                          isLuxuryOrSport={
+                            activeModel.segment === 'Supersamochód' ||
+                            activeModel.segment === 'Coupé' ||
+                            price >= 220000
+                          }
+                          ownerAgeYears={age}
+                        />
 
                         {/* Direct Buy CTA (Przelew / Karta+Gotówka) */}
                         <button

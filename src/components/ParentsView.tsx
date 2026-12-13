@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Car, Check, Send, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Building2, Car, Check, Home, KeyRound, MapPin, Send, ShieldAlert, Users, X } from 'lucide-react';
 import {
   ASSETS_IMAGES,
   formatPLN,
@@ -12,6 +12,12 @@ import {
   JOBS_CATALOG,
 } from '../game/catalog';
 import {
+  FAMILY_RESIDENCE_ZONE_META,
+  FAMILY_WEALTH_TIER_META,
+  getParentsAvailableVehicles,
+  PARENT_EMPLOYMENT_STATUS_LABELS,
+} from '../game/familySystem';
+import {
   appendTransaction,
   borrowFamilyCar,
   getMaxFamilyLoanLimit,
@@ -21,7 +27,7 @@ import {
   requestFamilyLoan,
   returnFamilyCarEarly,
 } from '../game/engine';
-import { getAdulthoodHousingState, LIVING_STATUS_LABELS } from '../game/adulthoodHousing';
+import { getAdulthoodHousingState } from '../game/adulthoodHousing';
 import { ChatMessage, ParentMoneyOffer, SaveGame } from '../game/types';
 
 interface ParentsViewProps {
@@ -38,6 +44,169 @@ const LOAN_REASONS = [
   'Pilne podreperowanie budżetu',
 ];
 
+function buildLocalParentReply(
+  save: SaveGame,
+  text: string,
+  speakerChoice: 'Rodzice' | 'Mama' | 'Tata',
+  selectedVehicleId: string,
+  carLoanDays: number
+): {
+  senderName: string;
+  replyText: string;
+  trustDelta: number;
+  offer?: ParentMoneyOffer;
+} {
+  const fam = getFamilyRelationOption(save.startPreferences?.familyRelation);
+  const wealth = getParentsWealthOption(save.startPreferences?.parentsWealth);
+  const mamaName = save.familyProfile?.mama.firstName || 'Mama';
+  const tataName = save.familyProfile?.tata.firstName || 'Tata';
+  const senderLabel: 'Mama' | 'Tata' = speakerChoice === 'Tata' ? 'Tata' : 'Mama';
+  const displaySender =
+    speakerChoice === 'Tata'
+      ? `Tata (${tataName})`
+      : speakerChoice === 'Mama'
+        ? `Mama (${mamaName})`
+        : `${mamaName} i ${tataName}`;
+
+  if (!fam.allowsParentSupport) {
+    return {
+      senderName: displaySender,
+      replyText:
+        'Nie utrzymujemy bliższego kontaktu i od dawna funkcjonujesz na własny rachunek. Trzymaj się z dala od naszych spraw.',
+      trustDelta: 0,
+    };
+  }
+
+  const lower = text.toLowerCase();
+  const age = getExactAge(save.birthDate, save.currentDate);
+  const activeJob = JOBS_CATALOG.find((j) => j.id === save.currentJobId);
+  const totalFamDebt = getTotalFamilyDebt(save);
+  const totalBankDebt = getTotalBankDebt(save);
+
+  // 1) Car borrowing intent
+  if (
+    lower.includes('auto') ||
+    lower.includes('samochód') ||
+    lower.includes('samochod') ||
+    lower.includes('kluczyk') ||
+    lower.includes('pożyczyć auto') ||
+    lower.includes('pożyczysz auto') ||
+    lower.includes('pożyczycie auto')
+  ) {
+    const existingLoaner = (save.ownedCars || []).find(
+      (c) => c.isFamilyLoaner && c.vehicleStatus !== 'skradziony'
+    );
+    if (existingLoaner) {
+      return {
+        senderName: displaySender,
+        replyText: `Masz już obecnie pożyczone nasze ${existingLoaner.config.brand} ${existingLoaner.config.modelName} [${existingLoaner.plateNumber}] do ${existingLoaner.familyLoanerDueDate}. Oddaj je najpierw, zanim weźmiesz kolejne.`,
+        trustDelta: 0,
+      };
+    }
+
+    const res = borrowFamilyCar(save, senderLabel, selectedVehicleId || undefined, carLoanDays);
+    if (!res.ok) {
+      return {
+        senderName: displaySender,
+        replyText: res.feedback,
+        trustDelta: 0,
+      };
+    }
+
+    return {
+      senderName: displaySender,
+      replyText: `W porządku, zgadzamy się pożyczyć ${res.carLabel} [${res.plateNumber}] na ${carLoanDays === 1 ? '1 dzień' : `${carLoanDays} dni`} (zwrot do ${res.dueDate}). Odbierz kluczyk poniżej!`,
+      trustDelta: 1,
+      offer: {
+        type: 'family_car_loan',
+        amount: 0,
+        reason: `Pożyczenie auta rodzinnego: ${res.carLabel} (${res.plateNumber})`,
+        dueDays: carLoanDays,
+        vehicleId: res.vehicleId,
+        carLabel: res.carLabel,
+        dueDate: res.dueDate,
+      },
+    };
+  }
+
+  // 2) Money / loan intent
+  const numMatch = text.match(/(\d[\d\s]{1,7})/);
+  if (lower.includes('pożycz') || lower.includes('pozycz') || lower.includes('kas') || lower.includes('zł')) {
+    const requestedAmt = numMatch ? Math.max(50, Math.min(25000, Number(numMatch[1].replace(/\s+/g, '')) || 200)) : 200;
+    const maxLim = getMaxFamilyLoanLimit(save);
+    if (wealth.maxFamilyLoanBase <= 0 || maxLim < 50) {
+      return {
+        senderName: displaySender,
+        replyText:
+          'W domu bardzo pilnujemy budżetu i nie damy rady teraz pożyczyć dodatkowej gotówki. Spróbuj odłożyć z dorywczej pracy.',
+        trustDelta: 0,
+      };
+    }
+    const offeredAmt = Math.min(requestedAmt, Math.max(50, maxLim - totalFamDebt));
+    if (offeredAmt < 50) {
+      return {
+        senderName: displaySender,
+        replyText: `Masz już u nas ${formatPLN(totalFamDebt)} długu przy limicie ${formatPLN(maxLim)}. Spłać najpierw bieżące zobowiązania.`,
+        trustDelta: -1,
+      };
+    }
+    return {
+      senderName: displaySender,
+      replyText: `Dobrze, możemy pożyczyć Ci ${formatPLN(offeredAmt)} bez odsetek na 30 dni. Potwierdź przelew poniżej.`,
+      trustDelta: 0,
+      offer: {
+        type: 'loan',
+        amount: offeredAmt,
+        reason: 'Pożyczka ustalona w rozmowie z rodzicami',
+        dueDays: 30,
+      },
+    };
+  }
+
+  // 3) School & stress
+  if (lower.includes('szkoł') || lower.includes('ocen') || lower.includes('stres') || lower.includes('egzamin')) {
+    if (save.inSchool) {
+      return {
+        senderName: displaySender,
+        replyText:
+          save.grades >= 4.2
+            ? `Twoja średnia ${save.grades.toFixed(2)} wygląda naprawdę solidnie! Nie przemęczaj się ponad siły, wyśpij się i trzymaj ten kurs.`
+            : `Widzimy, że masz średnią ${save.grades.toFixed(2)} i stres ${save.stress}/100. Skup się na najważniejszych lekcjach, odpocznij w domu i nie zostawiaj wszystkiego na ostatnią chwilę.`,
+        trustDelta: 1,
+      };
+    }
+    return {
+      senderName: displaySender,
+      replyText: `Szkołę masz już za sobą — w wieku ${age.years} lat najważniejsze jest teraz stabilne zajęcie i mądre zarządzanie czasem.`,
+      trustDelta: 1,
+    };
+  }
+
+  // 4) Finances / career / businesses
+  if (lower.includes('finans') || lower.includes('plan') || lower.includes('prac') || lower.includes('firm')) {
+    const bizCount = save.familyProfile?.businesses.length ?? 0;
+    const bizNote =
+      bizCount > 0
+        ? ` Wiesz jak prowadzimy własną działalność (${save.familyProfile!.businesses.map((b) => b.name).join(', ')}) — najważniejsza jest rezerwa gotówki.`
+        : '';
+    return {
+      senderName: displaySender,
+      replyText: `${activeJob ? `Dobrze, że pracujesz jako ${activeJob.title}. ` : ''}Masz obecnie ${formatPLN(save.bankBalance + save.cashBalance)} płynnych środków${totalBankDebt > 0 ? ` i ${formatPLN(totalBankDebt)} kredytów bankowych` : ''}.${bizNote} Odkładaj regularnie na konto oszczędnościowe.`,
+      trustDelta: 1,
+    };
+  }
+
+  // 5) Default warm/realistic reply
+  return {
+    senderName: displaySender,
+    replyText:
+      save.trust >= 60
+        ? `U nas w domu przy ${save.familyProfile?.residence.address || 'ul. Słonecznej 12'} wszystko spokojnie. Zawsze pamiętaj, że w ważnych sprawach możesz na nas liczyć!`
+        : `Mamy sporo obowiązków na głowie, ale doceniamy że się odzywasz. Dbaj o swoje sprawy, oceny i relacje w domu (zaufanie: ${save.trust}/100).`,
+    trustDelta: 1,
+  };
+}
+
 export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) => {
   const [loanAmount, setLoanAmount] = useState(100);
   const [loanReason, setLoanReason] = useState(LOAN_REASONS[0]);
@@ -45,29 +214,38 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
   const [lenderChoice, setLenderChoice] = useState<'Mama' | 'Tata' | 'Rodzice'>('Rodzice');
   const [loanNotice, setLoanNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Chat state
+  const [carLoanLender, setCarLoanLender] = useState<'Mama' | 'Tata' | 'Rodzice'>('Tata');
+  const [carLoanDays, setCarLoanDays] = useState<number>(2);
+  const [keyHandoffCard, setKeyHandoffCard] = useState<{
+    carLabel: string;
+    plateNumber: string;
+    keyId: string;
+    dueDate: string;
+    lender: string;
+  } | null>(null);
+
+  // Local deterministic chat state (zero AI calls)
   const [activeParent, setActiveParent] = useState<'Rodzice' | 'Mama' | 'Tata'>('Rodzice');
   const [inputMsg, setInputMsg] = useState('');
-  const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
-  const chatInFlightRef = useRef(false);
-  const lastChatKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [save.chatHistory.length, sending]);
+  }, [save.chatHistory.length]);
 
   const activeLoans = save.familyLoans.filter((l) => !l.repaid);
-  const overdueCount = activeLoans.filter((l) => l.overdue).length;
   const totalFamilyDebt = getTotalFamilyDebt(save);
   const maxFamilyLimit = getMaxFamilyLoanLimit(save);
   const sliderMax = Math.max(500, Math.min(35000, maxFamilyLimit));
-  const eduOpt = getEducationOption(save.startPreferences?.education);
   const famOpt = getFamilyRelationOption(save.startPreferences?.familyRelation);
   const wealthOpt = getParentsWealthOption(save.startPreferences?.parentsWealth);
-  const friendsOpt = getFriendsRelationOption(save.startPreferences?.friendsRelation);
   const ah = getAdulthoodHousingState(save);
+  const fp = save.familyProfile;
+  const parentsFleet = useMemo(() => getParentsAvailableVehicles(save), [save]);
+
+  const zoneMeta = fp ? FAMILY_RESIDENCE_ZONE_META[fp.residenceZone] : null;
+  const tierMeta = fp ? FAMILY_WEALTH_TIER_META[fp.wealthTier] : null;
 
   const handleRequestLoan = (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,18 +268,25 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
     setLoanNotice({ type: 'ok', text: res.message || 'Spłacono pożyczkę rodzinną.' });
   };
 
-  const sendChatMessage = async (textOverride?: string) => {
-    const text = (textOverride ?? inputMsg).trim();
-    if (!text || sending || chatInFlightRef.current) return;
-
-    const dedupeKey = `${activeParent}|${save.currentDate}|${text.toLowerCase()}`;
-    if (lastChatKeyRef.current === dedupeKey) {
-      setChatError('Wysłano już przed chwilą tę samą wiadomość.');
-      return;
+  const handleBorrowVehicle = (vehicleId: string, lender: 'Mama' | 'Tata' | 'Rodzice') => {
+    const res = borrowFamilyCar(save, lender, vehicleId, carLoanDays);
+    setLoanNotice({ type: res.ok ? 'ok' : 'err', text: res.feedback });
+    if (res.ok) {
+      setKeyHandoffCard({
+        carLabel: res.carLabel || 'Samochód rodzinny',
+        plateNumber: res.plateNumber || '—',
+        keyId: res.keyId || `key_${vehicleId}`,
+        dueDate: res.dueDate || '',
+        lender,
+      });
+      onUpdateSave(res.nextState);
     }
+  };
 
-    chatInFlightRef.current = true;
-    lastChatKeyRef.current = dedupeKey;
+  const sendChatMessage = (textOverride?: string) => {
+    const text = (textOverride ?? inputMsg).trim();
+    if (!text) return;
+
     setChatError(null);
     setInputMsg('');
 
@@ -113,110 +298,26 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
       date: save.currentDate,
     };
 
-    const withPlayerMsg: SaveGame = {
-      ...save,
-      chatHistory: [...save.chatHistory, playerMsg].slice(-60),
+    const firstAvailableCarId =
+      parentsFleet.find((v) => v.hasCar && !v.isLoanedToPlayer && v.vehicleStatus !== 'skradziony')
+        ?.vehicleId ?? '';
+
+    const reply = buildLocalParentReply(save, text, activeParent, firstAvailableCarId, carLoanDays);
+    const parentMsg: ChatMessage = {
+      id: `msg_${Date.now() + 1}_r`,
+      role: 'parent',
+      senderName: reply.senderName,
+      text: reply.replyText,
+      date: save.currentDate,
+      offer: reply.offer,
     };
-    onUpdateSave(withPlayerMsg);
-    setSending(true);
 
-    try {
-      const age = getExactAge(save.birthDate, save.currentDate);
-      const activeJob = JOBS_CATALOG.find((j) => j.id === save.currentJobId);
-      const response = await fetch('/api/parents-chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: text,
-          history: save.chatHistory.slice(-14),
-          context: {
-            playerName: save.playerName,
-            ageYears: age.years,
-            ageMonths: age.months,
-            currentDate: save.currentDate,
-            balance: save.balance,
-            familyDebt: totalFamilyDebt,
-            overdueFamilyLoans: overdueCount,
-            bankDebt: getTotalBankDebt(save),
-            overdueBankLoans: save.bankLoans.filter((l) => l.status === 'overdue' || l.status === 'collection').length,
-            trust: save.trust,
-            grades: save.grades,
-            inSchool: save.inSchool,
-            schoolYear: save.schoolYear,
-            knowledge: save.knowledge,
-            stress: save.stress,
-            energy: save.energy,
-            jobTitle: activeJob ? activeJob.title : null,
-            housing: `${save.housing} (${LIVING_STATUS_LABELS[ah.livingStatus]}, ${ah.currentAddress})`,
-            allowance: 0,
-            savingsBalance: save.savingsBalance,
-            ownedCars: save.ownedCars.map((c) => `${c.config.brand} ${c.config.modelName} (${c.year})`),
-            casinoNetProfit: save.casinoWon - save.casinoWagered,
-            recentTransactions: save.transactions.slice(0, 6).map((t) => ({
-              date: t.date,
-              title: t.title,
-              amount: t.amount,
-              category: t.category,
-            })),
-            recentEvents: save.events.slice(0, 5).map((e) => `${e.date}: ${e.title}`),
-            activeParent,
-            educationLabel: eduOpt.label,
-            familyRelationLabel: famOpt.label,
-            parentsWealthLabel: wealthOpt.label,
-            friendsRelationLabel: friendsOpt.label,
-            maxFamilyLoan: maxFamilyLimit,
-            parentsVehicleLabel: save.parentsVehicle?.hasCar
-              ? `${save.parentsVehicle.label} (${save.parentsVehicle.paintName})`
-              : 'Brak samochodu w domu',
-            secondarySchoolProgramName: save.secondarySchoolProgramName || null,
-            secondarySchoolTrack: save.secondarySchoolTrack || null,
-            schoolEnrollmentPending: Boolean(save.schoolEnrollmentPending),
-            parentCarPromise: save.parentCarPromise?.offered
-              ? {
-                  status: save.parentCarPromise.status,
-                  speaker: save.parentCarPromise.speaker,
-                  promisedTierLabel: save.parentCarPromise.promisedTierLabel,
-                  requiredGrades: save.parentCarPromise.requiredGrades,
-                  requiredKnowledge: save.parentCarPromise.requiredKnowledge,
-                }
-              : null,
-          },
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || `Błąd serwera (${response.status})`);
-      }
-
-      const replies: string[] = Array.isArray(data.messages) ? data.messages : [];
-      const senderName: string = data.sender || 'Mama';
-      const trustDelta: number = Number(data.trustDelta) || 0;
-      const offer: ParentMoneyOffer | undefined = data.offer || undefined;
-
-      const newMessages: ChatMessage[] = replies.map((replyText, idx) => ({
-        id: `msg_${Date.now()}_r_${idx}`,
-        role: 'parent',
-        senderName,
-        text: replyText,
-        date: save.currentDate,
-        offer: idx === replies.length - 1 ? offer : undefined,
-      }));
-
-      const nextTrust = Math.max(0, Math.min(100, withPlayerMsg.trust + trustDelta));
-      onUpdateSave({
-        ...withPlayerMsg,
-        trust: nextTrust,
-        chatHistory: [...withPlayerMsg.chatHistory, ...newMessages].slice(-60),
-      });
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : 'Błąd połączenia z AI.';
-      setChatError(errMsg);
-      lastChatKeyRef.current = null;
-    } finally {
-      chatInFlightRef.current = false;
-      setSending(false);
-    }
+    const nextTrust = Math.max(0, Math.min(100, save.trust + reply.trustDelta));
+    onUpdateSave({
+      ...save,
+      trust: nextTrust,
+      chatHistory: [...save.chatHistory, playerMsg, parentMsg].slice(-60),
+    });
   };
 
   const handleOfferDecision = (msgId: string, accept: boolean) => {
@@ -224,6 +325,7 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
     if (!targetMsg?.offer || targetMsg.offer.accepted || targetMsg.offer.declined) return;
 
     const offer = targetMsg.offer;
+    const senderLender: 'Mama' | 'Tata' = targetMsg.senderName.includes('Tata') ? 'Tata' : 'Mama';
     let next: SaveGame = {
       ...save,
       chatHistory: save.chatHistory.map((m) =>
@@ -234,7 +336,26 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
     };
 
     if (accept) {
-      if (offer.type === 'gift') {
+      if (offer.type === 'family_car_loan') {
+        const res = borrowFamilyCar(save, senderLender, offer.vehicleId, offer.dueDays || 2);
+        if (res.ok) {
+          next = {
+            ...res.nextState,
+            chatHistory: next.chatHistory,
+          };
+          setKeyHandoffCard({
+            carLabel: res.carLabel || offer.carLabel || 'Auto rodzinne',
+            plateNumber: res.plateNumber || '—',
+            keyId: res.keyId || `key_${res.vehicleId}`,
+            dueDate: res.dueDate || offer.dueDate || '',
+            lender: senderLender,
+          });
+          setLoanNotice({ type: 'ok', text: res.feedback });
+        } else {
+          setLoanNotice({ type: 'err', text: res.feedback });
+          return;
+        }
+      } else if (offer.type === 'gift') {
         next = appendTransaction(next, {
           title: `Wsparcie z rozmowy (${targetMsg.senderName}): ${offer.reason}`,
           counterparty: targetMsg.senderName,
@@ -248,13 +369,14 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
           offer.amount,
           offer.reason,
           offer.dueDays || 30,
-          targetMsg.senderName === 'Tata' ? 'Tata' : 'Mama'
+          senderLender
         );
         if (res.approved) {
           next = res.nextState;
           setLoanNotice({ type: 'ok', text: res.feedback });
         } else {
           setLoanNotice({ type: 'err', text: res.feedback });
+          return;
         }
       }
     }
@@ -264,16 +386,17 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
 
   const quickPrompts = [
     'Hej, jak tam w domu? Miałem dziś intensywny dzień',
-    'Mogę pożyczyć 100 zł na kurs? Oddam w przyszłym miesiącu',
+    'Czy mogę pożyczyć samochód na dzisiaj?',
+    'Mogę pożyczyć 200 zł na rozwój? Oddam za miesiąc',
     'Chciałem pogadać o moich finansach i planach',
     'Trochę się stresuję szkołą i ocenami...',
   ];
 
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 items-start">
-      {/* Left Column: Family Loans & Trust */}
+      {/* Left Column: Family Profile, Home, Businesses, Vehicles & Loans */}
       <div className="xl:col-span-5 space-y-6">
-        {/* Relationship Overview */}
+        {/* Relationship & Full Family Profile Overview */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
           <div className="flex items-center gap-3.5">
             <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
@@ -284,10 +407,16 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
                 className="h-full w-full object-cover"
               />
             </div>
-            <div>
-              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">Mama i Tata</h2>
+            <div className="min-w-0">
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100 truncate">
+                {fp ? `Rodzina ${fp.surname}` : 'Mama i Tata'}
+              </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Relacje: <span className="text-slate-800 dark:text-slate-200 font-medium">{famOpt.shortLabel}</span> · Status: <span className="text-slate-800 dark:text-slate-200 font-medium">{wealthOpt.shortLabel}</span> · Limit: <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200">{formatPLN(maxFamilyLimit)}</span>
+                Relacje: <span className="text-slate-800 dark:text-slate-200 font-medium">{famOpt.shortLabel}</span> ·{' '}
+                Sytuacja:{' '}
+                <span className="text-slate-800 dark:text-slate-200 font-medium">
+                  {tierMeta?.label ?? wealthOpt.shortLabel}
+                </span>
               </p>
             </div>
           </div>
@@ -295,7 +424,9 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-slate-700 dark:text-slate-300">Zaufanie rodziców</span>
-              <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{save.trust} / 100</span>
+              <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                {save.trust} / 100
+              </span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
               <div
@@ -305,49 +436,181 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-            <div>
-              <p className="text-slate-500 dark:text-slate-400">Limit pożyczki rodzinnej</p>
-              <p className="mt-0.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                {formatPLN(maxFamilyLimit)}
+          {/* Parents Individuals & Finances */}
+          {fp && (
+            <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+              <p className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
+                <Users className="w-3.5 h-3.5 text-indigo-500" />
+                Rodzice, praca i finanse domu
               </p>
-            </div>
-            <div>
-              <p className="text-slate-500 dark:text-slate-400">Dług wobec rodziny</p>
-              <p className={`mt-0.5 font-mono font-semibold tabular-nums ${totalFamilyDebt > 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-slate-100'}`}>
-                {formatPLN(totalFamilyDebt)}
-              </p>
-            </div>
-            <div className="col-span-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <p className="text-slate-500 dark:text-slate-400">Adres zamieszkania</p>
-              <p className="mt-0.5 font-medium text-slate-900 dark:text-slate-100">
-                {ah.currentAddress} · {ah.livingStatus === 'parents' ? 'Mieszkacie razem (ul. Słoneczna 12)' : 'Dom Rodziców: ul. Słoneczna 12'}
-              </p>
-            </div>
-            <div className="col-span-2 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-slate-500 dark:text-slate-400">Pojazd rodziców</p>
-                {save.parentsVehicle?.hasCar && (
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                      (save.ownedCars || []).some((c) => c.isFamilyLoaner)
-                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                        : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                    }`}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {[fp.mama, fp.tata].map((p) => (
+                  <div
+                    key={p.role}
+                    className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-2.5 space-y-1"
                   >
-                    {(save.ownedCars || []).some((c) => c.isFamilyLoaner) ? 'Pożyczony przez Ciebie' : 'W garażu rodziców'}
-                  </span>
-                )}
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {p.role === 'mama' ? 'Mama' : 'Tata'}: {p.firstName}
+                      </span>
+                      <span className="font-mono text-[10px] text-slate-500">{p.age} l.</span>
+                    </div>
+                    <p className="text-[11px] text-slate-700 dark:text-slate-300 truncate">{p.occupation}</p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      {PARENT_EMPLOYMENT_STATUS_LABELS[p.employmentStatus]} · {p.employerOrCompanyName}
+                    </p>
+                    <p className="font-mono text-[11px] tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {formatPLN(p.monthlySalaryPln)}/mies.
+                    </p>
+                  </div>
+                ))}
               </div>
-              {save.parentsVehicle?.hasCar ? (
-                (() => {
-                  const pv = save.parentsVehicle;
-                  const activeLoaner = (save.ownedCars || []).find((c) => c.isFamilyLoaner);
-                  const liveMileage = activeLoaner ? activeLoaner.mileageKm : (pv.mileageKm ?? 0);
-                  const liveFuel = activeLoaner ? (activeLoaner.fuelPct ?? 100) : (pv.fuelPct ?? 84);
-                  const liveTech = activeLoaner ? (activeLoaner.techPct ?? 100) : (pv.techPct ?? 95);
+              <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 dark:bg-slate-800/40 p-2.5 text-[11px] font-mono tabular-nums">
+                <span>Oszczędności: {formatPLN(fp.householdSavingsPln)}</span>
+                <span>Wydatki: {formatPLN(fp.totalMonthlyExpensesPln)}/m</span>
+                <span>Kredyty domu: {formatPLN(fp.householdDebtPln)}</span>
+                <span>Limit pożyczki: {formatPLN(maxFamilyLimit)}</span>
+              </div>
+            </div>
+          )}
+
+          {/* Residence & Property Details */}
+          <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+            <p className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+              <MapPin className="w-3.5 h-3.5 text-amber-500" />
+              Adres i nieruchomość rodziców {zoneMeta ? `(${zoneMeta.label})` : ''}
+            </p>
+            {fp ? (
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-2.5 space-y-1">
+                <p className="font-semibold text-slate-900 dark:text-slate-100">
+                  {fp.residence.propertyTypeLabel} · {fp.residence.address}
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  {fp.residence.district} · {fp.residence.areaSqm} m² · {fp.residence.roomsCount} pok. · Stan:{' '}
+                  {fp.residence.conditionLabel} ({fp.residence.conditionPct}%)
+                </p>
+                <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  Wartość: {formatPLN(fp.residence.marketValuePln)}
+                  {fp.residence.hasMortgage
+                    ? ` · Hipoteka: ${formatPLN(fp.residence.mortgageRemainingPln)} (${formatPLN(fp.residence.monthlyMortgagePln)}/m)`
+                    : ' · Własność bez hipoteki'}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Twój status: {ah.livingStatus === 'parents' ? 'Mieszkasz z rodzicami' : ah.currentAddress}
+                </p>
+              </div>
+            ) : (
+              <p className="font-medium text-slate-900 dark:text-slate-100">{ah.currentAddress}</p>
+            )}
+          </div>
+
+          {/* Parents' Businesses */}
+          {fp && fp.businesses.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+              <p className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                <Building2 className="w-3.5 h-3.5 text-emerald-500" />
+                Firmy rodziców na mapie ({fp.businesses.length})
+              </p>
+              <div className="space-y-2">
+                {fp.businesses.map((biz) => (
+                  <div
+                    key={biz.id}
+                    className="rounded-lg border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-2.5 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {biz.icon} {biz.name}
+                      </span>
+                      <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
+                        +{formatPLN(biz.ownerMonthlyIncomePln)}/m
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                      {biz.industryLabel} · Właściciel: {biz.ownerName} · {biz.employeesCount} prac.
+                    </p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Lokal na mapie: {biz.address} ({biz.district}) · Przychód: {formatPLN(biz.monthlyRevenuePln)} · Koszty: {formatPLN(biz.monthlyCostsPln)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Parents' Vehicle Fleet */}
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <Car className="w-3.5 h-3.5 text-sky-500" />
+                Samochody rodziców ({parentsFleet.length})
+              </p>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={carLoanLender}
+                  onChange={(e) => setCarLoanLender(e.target.value as 'Mama' | 'Tata' | 'Rodzice')}
+                  className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 text-[11px]"
+                >
+                  <option value="Tata">Pytaj Tatę</option>
+                  <option value="Mama">Pytaj Mamę</option>
+                  <option value="Rodzice">Rodzice</option>
+                </select>
+                <select
+                  value={carLoanDays}
+                  onChange={(e) => setCarLoanDays(Number(e.target.value))}
+                  className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 text-[11px]"
+                >
+                  <option value={1}>1 dzień</option>
+                  <option value={2}>2 dni</option>
+                  <option value={3}>3 dni</option>
+                  <option value={5}>5 dni</option>
+                </select>
+              </div>
+            </div>
+
+            {keyHandoffCard && (
+              <div className="rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 p-2.5 flex items-center justify-between gap-2 animate-pulse">
+                <div className="flex items-center gap-2 min-w-0">
+                  <KeyRound className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <div className="min-w-0 text-[11px]">
+                    <p className="font-bold text-emerald-900 dark:text-emerald-200 truncate">
+                      Przekazano kluczyki: {keyHandoffCard.carLabel} [{keyHandoffCard.plateNumber}]
+                    </p>
+                    <p className="text-emerald-700 dark:text-emerald-300 truncate">
+                      Od: {keyHandoffCard.lender} · Zwrot do {keyHandoffCard.dueDate}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setKeyHandoffCard(null)}
+                  className="text-xs font-bold px-1 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            {parentsFleet.length === 0 ? (
+              <p className="font-medium text-slate-700 dark:text-slate-300">
+                Rodzice nie posiadają obecnie samochodu w gospodarstwie domowym.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {parentsFleet.map((pv) => {
+                  const vid = pv.vehicleId || `parents_veh_${pv.id}`;
+                  const activeLoaner = (save.ownedCars || []).find(
+                    (c) => (c.parentsVehicleId === vid || c.id === vid) && c.isFamilyLoaner
+                  );
+                  const isStolen = pv.vehicleStatus === 'skradziony' || activeLoaner?.vehicleStatus === 'skradziony';
+                  const liveMileage = activeLoaner ? activeLoaner.mileageKm : pv.mileageKm ?? 0;
+                  const liveFuel = activeLoaner ? activeLoaner.fuelPct ?? 100 : pv.fuelPct ?? 84;
+                  const liveTech = activeLoaner ? activeLoaner.techPct ?? 100 : pv.techPct ?? 95;
+
                   return (
-                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-2.5 space-y-2">
+                    <div
+                      key={vid}
+                      className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-2.5 space-y-2"
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span
@@ -355,67 +618,70 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
                             style={{ backgroundColor: pv.paintHex }}
                           />
                           <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                            {pv.label}
+                            {pv.brand} {pv.modelName} ({pv.year})
                           </span>
                         </div>
-                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
-                          ~{formatPLN(pv.estimatedValuePln)}
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold shrink-0 ${
+                            isStolen
+                              ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                              : activeLoaner
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          }`}
+                        >
+                          {isStolen ? 'Skradziony' : activeLoaner ? 'Pożyczony' : 'W domu'}
                         </span>
                       </div>
                       <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
-                        <span className="truncate">Silnik: {pv.engineLabel || '—'} ({pv.hp ?? '—'} KM)</span>
-                        <span className="truncate">Skrzynia: {pv.gearbox || '—'}</span>
-                        <span className="truncate">Napęd: {pv.drive || '—'} · {pv.paintName}</span>
+                        <span className="truncate">Silnik: {pv.engineSpec || pv.engineLabel || '—'} ({pv.powerHp ?? pv.hp ?? '—'} KM)</span>
+                        <span className="truncate">Skrzynia: {pv.transmission || pv.gearbox || '—'}</span>
+                        <span className="truncate">Napęd: {pv.drivetrain || pv.drive || '—'} · {pv.paintName}</span>
                         <span className="font-mono tabular-nums truncate">Przebieg: {Math.round(liveMileage).toLocaleString('pl-PL')} km</span>
                         <span className="font-mono tabular-nums">Paliwo: {Math.round(liveFuel)}%</span>
-                        <span className="font-mono tabular-nums">Stan tech.: {Math.round(liveTech)}%</span>
+                        <span className="font-mono tabular-nums">Stan: {Math.round(liveTech)}%</span>
                       </div>
                       <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/60">
                         <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                          {pv.plateNumber ? `Tablice: ${pv.plateNumber}` : `ID: ${pv.vehicleId || pv.id}`}
+                          {pv.plateNumber} · ~{formatPLN(pv.estimatedValuePln)}
                         </span>
-                        {activeLoaner ? (
+                        {isStolen ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-red-600 dark:text-red-400">
+                            <ShieldAlert className="h-3.5 w-3.5" />
+                            Zgłoś kradzież na Policji
+                          </span>
+                        ) : activeLoaner ? (
                           <button
                             type="button"
                             onClick={() => {
-                              const res = returnFamilyCarEarly(save);
+                              const res = returnFamilyCarEarly(save, activeLoaner.id);
                               setLoanNotice({ type: res.ok ? 'ok' : 'err', text: res.feedback });
-                              if (res.ok) onUpdateSave(res.nextState);
+                              if (res.ok) {
+                                setKeyHandoffCard(null);
+                                onUpdateSave(res.nextState);
+                              }
                             }}
                             className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer shrink-0"
                           >
-                            <Car className="h-3.5 w-3.5" />
-                            Zwróć auto
+                            <KeyRound className="h-3.5 w-3.5" />
+                            Zwróć kluczyki
                           </button>
                         ) : (
                           <button
                             type="button"
-                            onClick={() => {
-                              const res = borrowFamilyCar(save, 'Rodzice');
-                              setLoanNotice({ type: res.ok ? 'ok' : 'err', text: res.feedback });
-                              if (res.ok) onUpdateSave(res.nextState);
-                            }}
+                            onClick={() => handleBorrowVehicle(vid, carLoanLender)}
                             className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-500 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer shrink-0"
                           >
                             <Car className="h-3.5 w-3.5" />
-                            Pożycz samochód
+                            Pożycz ({carLoanDays}d)
                           </button>
                         )}
                       </div>
                     </div>
                   );
-                })()
-              ) : (
-                <p className="mt-0.5 font-medium text-slate-700 dark:text-slate-300">
-                  Rodzice nie posiadają obecnie samochodu, który można pożyczyć.
-                </p>
-              )}
-              {save.parentsVehicle?.note && (
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {save.parentsVehicle.note}
-                </p>
-              )}
-            </div>
+                })}
+              </div>
+            )}
           </div>
 
           {save.parentCarPromise?.offered && (
@@ -484,8 +750,12 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
           <form onSubmit={handleRequestLoan} className="space-y-4">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
-                <label className="font-medium text-slate-700 dark:text-slate-300" htmlFor="famLoanRange">Kwota pożyczki</label>
-                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{formatPLN(loanAmount)}</span>
+                <label className="font-medium text-slate-700 dark:text-slate-300" htmlFor="famLoanRange">
+                  Kwota pożyczki
+                </label>
+                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                  {formatPLN(loanAmount)}
+                </span>
               </div>
               <input
                 id="famLoanRange"
@@ -506,7 +776,9 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300" htmlFor="lenderSelect">Kogo pytasz</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300" htmlFor="lenderSelect">
+                  Kogo pytasz
+                </label>
                 <select
                   id="lenderSelect"
                   value={lenderChoice}
@@ -519,7 +791,9 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300" htmlFor="dueDaysSelect">Termin zwrotu</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300" htmlFor="dueDaysSelect">
+                  Termin zwrotu
+                </label>
                 <select
                   id="dueDaysSelect"
                   value={loanDays}
@@ -534,7 +808,9 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
             </div>
 
             <div className="space-y-1">
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300" htmlFor="reasonSelect">Cel pożyczki</label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300" htmlFor="reasonSelect">
+                Cel pożyczki
+              </label>
               <select
                 id="reasonSelect"
                 value={loanReason}
@@ -592,9 +868,8 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
         </section>
       </div>
 
-      {/* Right Column: Messenger-style AI Chat with Parents */}
-      <section className="xl:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col h-[680px] overflow-hidden">
-        {/* Chat Header */}
+      {/* Right Column: Local Messenger with Parents */}
+      <section className="xl:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col h-[720px] overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <img
@@ -604,9 +879,11 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
               className="h-10 w-10 rounded-full object-cover border border-slate-200 dark:border-slate-700"
             />
             <div>
-              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">Czat rodzinny (AI)</h2>
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                Wiadomości rodzinne
+              </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Rodzice znają Twój wiek, oceny, długi, auta i ostatnie wydatki
+                Rozmowy z rodzicami, pożyczki oraz prośby o samochód i kluczyki
               </p>
             </div>
           </div>
@@ -629,7 +906,6 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
           </div>
         </div>
 
-        {/* Messages Stream */}
         <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4 bg-slate-50/50 dark:bg-slate-950/60">
           {save.chatHistory.map((msg) => {
             const isPlayer = msg.role === 'player';
@@ -648,23 +924,36 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
                   {msg.text}
                 </div>
 
-                {/* Optional interactive transfer offer from AI parent */}
                 {msg.offer && (
                   <div className="mt-2 max-w-[82%] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-3.5 text-xs space-y-2">
                     <div className="flex items-center justify-between gap-4">
                       <span className="font-semibold text-slate-900 dark:text-slate-100">
-                        {msg.offer.type === 'gift' ? 'Propozycja wsparcia' : 'Propozycja pożyczki'} od: {msg.senderName}
+                        {msg.offer.type === 'family_car_loan'
+                          ? `Kluczyki do auta (${msg.offer.carLabel || 'Auto rodzinne'})`
+                          : msg.offer.type === 'gift'
+                            ? 'Propozycja wsparcia'
+                            : 'Propozycja pożyczki'}
                       </span>
-                      <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                        +{formatPLN(msg.offer.amount)}
-                      </span>
+                      {msg.offer.type !== 'family_car_loan' && (
+                        <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                          +{formatPLN(msg.offer.amount)}
+                        </span>
+                      )}
                     </div>
                     <p className="text-slate-600 dark:text-slate-300">
                       {msg.offer.reason}
-                      {msg.offer.type === 'loan' ? ` · zwrot w ${msg.offer.dueDays} dni` : ' · bez zwrotu'}
+                      {msg.offer.type === 'family_car_loan'
+                        ? ` · zwrot do ${msg.offer.dueDate}`
+                        : msg.offer.type === 'loan'
+                          ? ` · zwrot w ${msg.offer.dueDays} dni`
+                          : ' · bez zwrotu'}
                     </p>
                     {msg.offer.accepted ? (
-                      <p className="font-medium text-emerald-700 dark:text-emerald-400">Zaakceptowano — przelew zaksięgowany na koncie.</p>
+                      <p className="font-medium text-emerald-700 dark:text-emerald-400">
+                        {msg.offer.type === 'family_car_loan'
+                          ? 'Odebrano kluczyki i przypisano pojazd.'
+                          : 'Zaakceptowano — przelew zaksięgowany na koncie.'}
+                      </p>
                     ) : msg.offer.declined ? (
                       <p className="text-slate-500 dark:text-slate-400">Odrzucono propozycję.</p>
                     ) : (
@@ -675,7 +964,7 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
                           className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-3 py-1.5 font-medium text-white hover:bg-emerald-800 cursor-pointer whitespace-nowrap"
                         >
                           <Check className="w-3.5 h-3.5" />
-                          Przyjmij przelew
+                          {msg.offer.type === 'family_car_loan' ? 'Odbierz kluczyki' : 'Przyjmij przelew'}
                         </button>
                         <button
                           type="button"
@@ -693,17 +982,8 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
             );
           })}
 
-          {sending && (
-            <div className="flex items-start">
-              <div className="rounded-2xl rounded-bl-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs text-slate-500 dark:text-slate-400">
-                {activeParent === 'Tata' ? 'Tata pisze...' : activeParent === 'Mama' ? 'Mama pisze...' : 'Rodzice piszą...'}
-              </div>
-            </div>
-          )}
-
           {chatError && (
             <div className="flex items-start gap-2 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/50 p-3 text-xs text-red-800 dark:text-red-200">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{chatError}</span>
             </div>
           )}
@@ -711,16 +991,14 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
           <div ref={chatBottomRef} />
         </div>
 
-        {/* Quick prompts + Input bar */}
         <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
             {quickPrompts.map((prompt) => (
               <button
                 key={prompt}
                 type="button"
-                disabled={sending}
                 onClick={() => sendChatMessage(prompt)}
-                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {prompt}
               </button>
@@ -737,14 +1015,13 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
             <input
               type="text"
               value={inputMsg}
-              disabled={sending}
               onChange={(e) => setInputMsg(e.target.value)}
               placeholder={`Napisz wiadomość do: ${activeParent}...`}
-              className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none disabled:bg-slate-50 dark:disabled:bg-slate-900"
+              className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none"
             />
             <button
               type="submit"
-              disabled={sending || !inputMsg.trim()}
+              disabled={!inputMsg.trim()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 px-4 py-2.5 text-sm font-medium text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Send className="w-4 h-4" />

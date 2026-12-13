@@ -21,6 +21,7 @@ import {
   WORLD_ROAD_EVENTS,
   buildRoadDrivePath,
   getActiveHomeWorldLayout,
+  getParentsHomeWorldLayout,
   getResolvedLiveLocations,
   RAILWAY_LOOP_WAYPOINTS,
   RAILWAY_STATIONS,
@@ -286,6 +287,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
 
   const resolvedLocations = useMemo(() => getResolvedLiveLocations(save), [save]);
   const activeHomeLayout = useMemo(() => getActiveHomeWorldLayout(save), [save]);
+  const parentsHomeLayout = useMemo(() => getParentsHomeWorldLayout(save), [save]);
 
   const inpostParcels = useMemo(() => {
     const inpost = save?.interactiveJobs?.inpost;
@@ -1124,10 +1126,10 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                     );
                   })}
                   <rect
-                    x={PARENTS_HOME_WORLD_LAYOUT.bounds.x}
-                    y={PARENTS_HOME_WORLD_LAYOUT.bounds.y}
-                    width={PARENTS_HOME_WORLD_LAYOUT.bounds.w}
-                    height={PARENTS_HOME_WORLD_LAYOUT.bounds.h}
+                    x={parentsHomeLayout.bounds.x}
+                    y={parentsHomeLayout.bounds.y}
+                    width={parentsHomeLayout.bounds.w}
+                    height={parentsHomeLayout.bounds.h}
                     rx={40}
                     fill="#f59e0b"
                     stroke="#fef3c7"

@@ -4,6 +4,7 @@ import {
   Car,
   Check,
   Delete,
+  KeyRound,
   MessageCircle,
   Phone,
   PhoneCall,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import { formatPLN, formatShortDatePL } from '../../game/catalog';
 import { SHOWROOM_MODELS } from '../../game/cars';
+import { getParentsAvailableVehicles } from '../../game/familySystem';
 import {
   acceptSchoolFriendCarCrewOffer,
   borrowFamilyCar,
@@ -127,6 +129,15 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
   const [selectedAmountInput, setSelectedAmountInput] = useState<string>('500');
   const [selectedShowroomId, setSelectedShowroomId] = useState<string>(SORTED_SHOWROOM_MODELS[0]?.id || 'renault_clio');
   const [selectedUsedCarKey, setSelectedUsedCarKey] = useState<string>('');
+  const [selectedParentVehicleId, setSelectedParentVehicleId] = useState<string>('');
+  const [loanCarDays, setLoanCarDays] = useState<number>(2);
+  const [keyHandoffNotice, setKeyHandoffNotice] = useState<{
+    carLabel: string;
+    plateNumber: string;
+    keyId: string;
+    lender: string;
+    dueDate: string;
+  } | null>(null);
   const [statusNotice, setStatusNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [show112SurrenderConfirm, setShow112SurrenderConfirm] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -134,6 +145,10 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
   const legal = getLegalState(save);
   const isWantedByPolice = legal.status === 'POSZUKIWANY';
   const usedCarChoices = useMemo(() => getUsedCarChoices(save), [save]);
+  const parentsVehiclesList = useMemo(
+    () => getParentsAvailableVehicles(save).filter((v) => v.hasCar && v.vehicleStatus !== 'skradziony'),
+    [save]
+  );
 
   useEffect(() => {
     if (!selectedUsedCarKey || !usedCarChoices.some((u) => u.key === selectedUsedCarKey)) {
@@ -142,6 +157,19 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
       }
     }
   }, [usedCarChoices, selectedUsedCarKey]);
+
+  useEffect(() => {
+    if (
+      !selectedParentVehicleId ||
+      !parentsVehiclesList.some((v) => (v.vehicleId || `parents_veh_${v.id}`) === selectedParentVehicleId)
+    ) {
+      if (parentsVehiclesList.length > 0) {
+        setSelectedParentVehicleId(parentsVehiclesList[0].vehicleId || `parents_veh_${parentsVehiclesList[0].id}`);
+      } else {
+        setSelectedParentVehicleId('');
+      }
+    }
+  }, [parentsVehiclesList, selectedParentVehicleId]);
 
   useEffect(() => {
     if (initialTarget) {
@@ -185,6 +213,16 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
   const activeUsedCar = useMemo(
     () => usedCarChoices.find((u) => u.key === selectedUsedCarKey) ?? usedCarChoices[0],
     [usedCarChoices, selectedUsedCarKey]
+  );
+
+  const activeParentVehicle = useMemo(
+    () =>
+      parentsVehiclesList.find(
+        (v) => (v.vehicleId || `parents_veh_${v.id}`) === selectedParentVehicleId
+      ) ??
+      parentsVehiclesList[0] ??
+      null,
+    [parentsVehiclesList, selectedParentVehicleId]
   );
 
   const logCall = (state: SaveGame, target: ActiveContactTarget, summary: string): SaveGame => {
@@ -299,6 +337,8 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
       showroomModel: activeShowroomModel,
       usedCar: activeUsedCar,
       listing,
+      parentVehicle: activeParentVehicle,
+      loanCarDays,
     });
 
     if (activeTarget.role === 'parent') {
@@ -322,6 +362,10 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
         amount: parsedAmount,
         showroomModel: activeShowroomModel,
         usedCar: activeUsedCar,
+        parentVehicleId: activeParentVehicle
+          ? activeParentVehicle.vehicleId || `parents_veh_${activeParentVehicle.id}`
+          : undefined,
+        loanCarDays,
       });
 
       if (evalRes.nextStatePatch) {
@@ -491,10 +535,19 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
       feedbackMsg = res.feedback;
       if (res.approved) nextState = res.nextState;
     } else if (offer.type === 'family_car_loan') {
-      const res = borrowFamilyCar(save, senderParent);
+      const res = borrowFamilyCar(save, senderParent, offer.vehicleId, offer.dueDays || 2);
       success = res.ok;
       feedbackMsg = res.feedback;
-      if (res.ok) nextState = res.nextState;
+      if (res.ok) {
+        nextState = res.nextState;
+        setKeyHandoffNotice({
+          carLabel: res.carLabel || offer.carLabel || 'Auto rodzinne',
+          plateNumber: res.plateNumber || '—',
+          keyId: res.keyId || `key_${res.vehicleId || 'family'}`,
+          lender: senderParent,
+          dueDate: res.dueDate || offer.dueDate || '',
+        });
+      }
     } else if (offer.type === 'help_parents') {
       const res = sendSupportMoneyToParents(save, offer.amount, senderParent);
       success = res.ok;
@@ -538,7 +591,9 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
       ? (save.olxListings || []).find((l) => l.id === activeTarget.listingId)
       : undefined;
 
-    const familyLoanerCar = isParent ? (save.ownedCars || []).find((c) => c.isFamilyLoaner) : undefined;
+    const familyLoanerCar = isParent
+      ? (save.ownedCars || []).find((c) => c.isFamilyLoaner && c.vehicleStatus !== 'skradziony')
+      : undefined;
 
     const visibleParentPresets =
       parentCategory === 'all'
@@ -552,7 +607,8 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
         parentCategory === 'gift' ||
         parentCategory === 'need_money');
 
-    const showCarSelectors = isParent && (parentCategory === 'all' || parentCategory === 'buy_car');
+    const showFamilyCarSelector = isParent && parentCategory === 'family_car';
+    const showCarSelectors = isParent && parentCategory === 'buy_car';
 
     const otherPresets: PresetMessageDef[] =
       activeTarget.role !== 'parent'
@@ -637,19 +693,47 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
           <div className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-950/40 border-b border-indigo-200 dark:border-indigo-900/60 flex items-center justify-between gap-2 text-[10px] shrink-0">
             <span className="truncate font-medium text-indigo-950 dark:text-indigo-200 flex items-center gap-1">
               <Car className="w-3 h-3 shrink-0" />
-              Pożyczone: {familyLoanerCar.config.brand} {familyLoanerCar.config.modelName} (do{' '}
+              Pożyczone: {familyLoanerCar.config.brand} {familyLoanerCar.config.modelName} [{familyLoanerCar.plateNumber}] (do{' '}
               {familyLoanerCar.familyLoanerDueDate})
             </span>
             <button
               type="button"
               onClick={() => {
-                const res = returnFamilyCarEarly(save);
+                const res = returnFamilyCarEarly(save, familyLoanerCar.id);
                 setStatusNotice({ tone: res.ok ? 'ok' : 'err', text: res.feedback });
-                if (res.ok) onUpdateSave(res.nextState);
+                if (res.ok) {
+                  setKeyHandoffNotice(null);
+                  onUpdateSave(res.nextState);
+                }
               }}
               className="rounded bg-indigo-600 hover:bg-indigo-700 text-white px-2 py-0.5 font-semibold shrink-0 cursor-pointer"
             >
               Zwróć auto
+            </button>
+          </div>
+        )}
+
+        {/* Key Handoff Animation Banner */}
+        {keyHandoffNotice && (
+          <div className="px-3 py-2 bg-emerald-50 dark:bg-emerald-950/50 border-b border-emerald-300 dark:border-emerald-800 flex items-center justify-between gap-2 text-[10px] shrink-0 animate-pulse">
+            <div className="flex items-center gap-2 min-w-0">
+              <KeyRound className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="font-bold text-emerald-900 dark:text-emerald-200 truncate">
+                  Przekazano kluczyk: {keyHandoffNotice.carLabel} ({keyHandoffNotice.plateNumber})
+                </p>
+                <p className="text-emerald-700 dark:text-emerald-300 truncate">
+                  Od: {keyHandoffNotice.lender} · Kluczyk przypisany · Zwrot do {keyHandoffNotice.dueDate}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setKeyHandoffNotice(null)}
+              className="text-emerald-700 dark:text-emerald-300 font-bold px-1 cursor-pointer"
+              aria-label="Zamknij"
+            >
+              ✕
             </button>
           </div>
         )}
@@ -868,8 +952,8 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
                 ))}
               </div>
 
-              {/* Dynamic Amount / Specific Car Selectors */}
-              {(showAmountControl || showCarSelectors) && (
+              {/* Dynamic Amount / Family Car / Buy Car Selectors */}
+              {(showAmountControl || showFamilyCarSelector || showCarSelectors) && (
                 <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-2 space-y-1.5 shrink-0">
                   {showAmountControl && (
                     <div className="space-y-1">
@@ -906,6 +990,60 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
                           </button>
                         ))}
                       </div>
+                    </div>
+                  )}
+
+                  {showFamilyCarSelector && (
+                    <div className="space-y-1.5">
+                      {parentsVehiclesList.length === 0 ? (
+                        <p className="text-[10px] text-amber-700 dark:text-amber-300">
+                          Rodzice nie mają obecnie żadnego dostępnego auta w garażu.
+                        </p>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 w-16 shrink-0">
+                              Auto:
+                            </span>
+                            <select
+                              value={selectedParentVehicleId}
+                              onChange={(e) => setSelectedParentVehicleId(e.target.value)}
+                              className="flex-1 min-w-0 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-1 text-[10px] focus:outline-none"
+                            >
+                              {parentsVehiclesList.map((pv) => {
+                                const vid = pv.vehicleId || `parents_veh_${pv.id}`;
+                                return (
+                                  <option key={vid} value={vid}>
+                                    {pv.brand} {pv.modelName} ({pv.year}) · {pv.plateNumber}
+                                    {pv.isLoanedToPlayer ? ' [Pożyczone]' : ''}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 w-16 shrink-0">
+                              Zwrot za:
+                            </span>
+                            <div className="flex gap-1">
+                              {[1, 2, 3, 5].map((d) => (
+                                <button
+                                  key={d}
+                                  type="button"
+                                  onClick={() => setLoanCarDays(d)}
+                                  className={`rounded px-2 py-0.5 text-[10px] font-mono cursor-pointer ${
+                                    loanCarDays === d
+                                      ? 'bg-sky-600 text-white font-semibold'
+                                      : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {d === 1 ? '1 dzień' : `${d} dni`}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
 
@@ -957,6 +1095,8 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
                           amount: parsedAmount,
                           showroomModel: activeShowroomModel,
                           usedCar: activeUsedCar,
+                          parentVehicle: activeParentVehicle,
+                          loanCarDays,
                         })
                       : preset.badge;
                   return (
@@ -1196,11 +1336,19 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
                 Główne kontakty
               </p>
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {STATIC_CONTACTS.map((c) => (
+                {STATIC_CONTACTS.map((c) => {
+                  const resolvedName =
+                    c.id === 'parent_mama' && save.familyProfile?.mama?.firstName
+                      ? `Mama (${save.familyProfile.mama.firstName})`
+                      : c.id === 'parent_tata' && save.familyProfile?.tata?.firstName
+                        ? `Tata (${save.familyProfile.tata.firstName})`
+                        : c.contactName;
+                  const resolvedTarget = { ...c, contactName: resolvedName };
+                  return (
                   <div key={c.id} className="px-3 py-2.5 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <p className="text-xs font-medium truncate">{c.contactName}</p>
+                        <p className="text-xs font-medium truncate">{resolvedName}</p>
                         {c.role === 'emergency_112' && isWantedByPolice && (
                           <span className="rounded bg-red-600 px-1.5 py-0.5 text-[9px] font-bold text-white uppercase shrink-0">
                             Zgłoś się
@@ -1217,7 +1365,7 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setActiveTarget(c);
+                          setActiveTarget(resolvedTarget);
                           setInCallMode(true);
                           setShow112SurrenderConfirm(false);
                         }}
@@ -1230,7 +1378,7 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            setActiveTarget(c);
+                            setActiveTarget(resolvedTarget);
                             setInCallMode(false);
                           }}
                           className="rounded-lg border border-slate-200 dark:border-slate-700 p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"

@@ -534,6 +534,32 @@ export interface OwnedCar {
   linkedTruckUid?: string;
   motoSpec?: import('./types').OwnedMotoMetadata;
   keyProfile?: import('./carKeys').CarKeyProfile;
+  // Theft status, trunk item storage, alarm & parking security metadata
+  vehicleStatus?: 'active' | 'skradziony';
+  stolenDate?: string;
+  stolenTimeMinutes?: number;
+  stolenLocation?: string;
+  stolenReportedDate?: string;
+  stolenWasLocked?: boolean;
+  lastContentsTheft?: {
+    date: string;
+    timeMinutes: number;
+    location: string;
+    stolenCashPln: number;
+    stolenItemsSummary: string;
+    stolenItemsCount: number;
+    wasLocked: boolean;
+  };
+  trunkItems?: import('./types').BackpackItemStack[];
+  hasAlarm?: boolean;
+  alarmArmed?: boolean;
+  hasImmobilizer?: boolean;
+  parkedAtZoneLabel?: string;
+  parkedHasCctv?: boolean;
+  parkedWellLit?: boolean;
+  parkedPedestrianTraffic?: 'low' | 'medium' | 'high';
+  parkedSinceDate?: string;
+  parkedSinceTotalMinutes?: number;
 }
 
 export interface CarAdasCapabilities {

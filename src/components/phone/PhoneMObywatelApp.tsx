@@ -57,9 +57,11 @@ import {
 } from '../../game/mordSystem';
 import { getAdulthoodHousingState, LIVING_STATUS_LABELS } from '../../game/adulthoodHousing';
 import { ensureUniqueProfilePesel, isValidPesel } from '../../game/pesel';
-import { CourtFine, SaveGame, VerdictTabStatus } from '../../game/types';
+import { CourtFine, PoliceTheftKind, SaveGame, VerdictTabStatus } from '../../game/types';
+import { formatTimeMinutesClock, submitPoliceTheftReport } from '../../game/vehicleTheftSystem';
+import { VehicleTheftInsurancePanel } from '../VehicleTheftInsurancePanel';
 
-export type MObywatelView = 'home' | 'fines' | 'vehicles' | 'verdicts' | 'license';
+export type MObywatelView = 'home' | 'fines' | 'vehicles' | 'verdicts' | 'license' | 'theft_report' | 'theft_insurance';
 
 interface PhoneMObywatelAppProps {
   save: SaveGame;
@@ -85,6 +87,15 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
   const [verdictsTab, setVerdictsTab] = useState<VerdictTabStatus>('new');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [peselCopied, setPeselCopied] = useState(false);
+  const [reportVehicleId, setReportVehicleId] = useState<string>('');
+  const [reportKind, setReportKind] = useState<PoliceTheftKind>('caly_pojazd');
+  const [reportBrand, setReportBrand] = useState<string>('');
+  const [reportModel, setReportModel] = useState<string>('');
+  const [reportPlate, setReportPlate] = useState<string>('');
+  const [reportColor, setReportColor] = useState<string>('');
+  const [reportLocation, setReportLocation] = useState<string>('');
+  const [reportTime, setReportTime] = useState<string>('');
+  const [reportItems, setReportItems] = useState<string>('');
   const copyTimerRef = useRef<number | null>(null);
 
   const mordState = useMemo(() => getMordState(save), [save]);
@@ -624,6 +635,63 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                   </div>
                 </button>
               </div>
+
+              {/* 5. 🚨 Zgłoś kradzież (Policja online) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setView('theft_report');
+                  setFeedback(null);
+                  if (!reportTime) {
+                    setReportTime(formatTimeMinutesClock(save.currentTimeMinutes));
+                  }
+                }}
+                className="w-full rounded-2xl bg-white border border-rose-200 hover:border-rose-400 p-3 text-left shadow-xs transition-all cursor-pointer flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-50 text-rose-600 shrink-0">
+                    <ShieldAlert className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 leading-tight truncate">
+                      🚔 Zgłoś kradzież (e-Policja)
+                    </p>
+                    <p className="text-[10px] text-slate-500 truncate">
+                      Zgłoszenia pojazdu, gotówki ze schowka i zawartości bagażnika
+                    </p>
+                  </div>
+                </div>
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700 shrink-0">
+                  {(save.policeTheftReports || []).length} spraw
+                </span>
+              </button>
+
+              {/* 6. 🛡️ Nieobowiązkowe ubezpieczenie od kradzieży */}
+              <button
+                type="button"
+                onClick={() => {
+                  setView('theft_insurance');
+                  setFeedback(null);
+                }}
+                className="w-full rounded-2xl bg-white border border-sky-200 hover:border-sky-400 p-3 text-left shadow-xs transition-all cursor-pointer flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-50 text-sky-600 shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 leading-tight truncate">
+                      🛡️ Ubezpieczenie kradzieżowe
+                    </p>
+                    <p className="text-[10px] text-slate-500 truncate">
+                      Polisy dobrowolne (PZU, Warta, Allianz, Link4) i zgłoszenia szkód
+                    </p>
+                  </div>
+                </div>
+                <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-700 shrink-0">
+                  {(save.vehicleTheftPolicies || []).filter((p) => p.status === 'active').length} akt.
+                </span>
+              </button>
             </div>
           </>
         )}
@@ -897,6 +965,44 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                     </div>
                   )}
 
+                  {c.vehicleStatus === 'skradziony' && !c.confiscatedByPolice && (
+                    <div className="rounded-lg bg-rose-100 border border-rose-400 px-2.5 py-2 space-y-1.5 text-[10px] text-rose-900">
+                      <p className="font-extrabold">
+                        🚨 STATUS CEPiK: SKRADZIONY {c.stolenDate ? `(${formatShortDatePL(c.stolenDate)})` : ''}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReportVehicleId(c.id);
+                          setReportKind('caly_pojazd');
+                          setReportBrand(c.config.brand);
+                          setReportModel(c.config.modelName);
+                          setReportPlate(c.plateNumber);
+                          setReportColor(c.colorName || 'Czarny');
+                          setReportLocation(c.stolenLocation || c.parkedAtZoneLabel || 'Miasto');
+                          setReportTime(
+                            typeof c.stolenTimeMinutes === 'number'
+                              ? formatTimeMinutesClock(c.stolenTimeMinutes)
+                              : formatTimeMinutesClock(save.currentTimeMinutes)
+                          );
+                          setReportItems(
+                            [
+                              'Cały pojazd',
+                              c.stashedCash ? `Gotówka: ${formatPLN(c.stashedCash)}` : '',
+                              c.trunkItems?.length ? `Przedmioty (${c.trunkItems.length} poz.)` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(', ')
+                          );
+                          setView('theft_report');
+                        }}
+                        className="w-full rounded-lg bg-rose-600 hover:bg-rose-700 text-white px-2.5 py-1.5 text-[10px] font-extrabold cursor-pointer"
+                      >
+                        🚔 Zgłoś kradzież na Policję
+                      </button>
+                    </div>
+                  )}
+
                   {c.isStolenUnregistered && !c.confiscatedByPolice && (
                     <div className="rounded-lg bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[10px] font-bold text-rose-700 flex items-center gap-1.5">
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -947,6 +1053,236 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                 </div>
               ))
             )}
+          </div>
+        )}
+
+        {/* ============================================================ */}
+        {/* ZGŁOŚ KRADZIEŻ (E-POLICJA) VIEW */}
+        {/* ============================================================ */}
+        {view === 'theft_report' && (
+          <div className="space-y-3">
+            <div className="rounded-2xl bg-white border border-slate-200 shadow-xs p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-extrabold text-slate-900">
+                  🚔 Zgłoszenie kradzieży (e-Policja)
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setView('home')}
+                  className="text-[11px] font-bold text-blue-600 cursor-pointer inline-flex items-center gap-0.5"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  Wróć
+                </button>
+              </div>
+
+              {(save.ownedCars || []).some((c) => c.vehicleStatus === 'skradziony' || Boolean(c.lastContentsTheft)) && (
+                <select
+                  value={reportVehicleId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setReportVehicleId(id);
+                    const match = (save.ownedCars || []).find((c) => c.id === id);
+                    if (match) {
+                      setReportKind(match.vehicleStatus === 'skradziony' ? 'caly_pojazd' : 'zawartosc_i_gotowka');
+                      setReportBrand(match.config.brand);
+                      setReportModel(match.config.modelName);
+                      setReportPlate(match.plateNumber);
+                      setReportColor(match.colorName || 'Czarny');
+                      setReportLocation(match.stolenLocation || match.lastContentsTheft?.location || match.parkedAtZoneLabel || 'Miasto');
+                      setReportTime(
+                        typeof match.stolenTimeMinutes === 'number'
+                          ? formatTimeMinutesClock(match.stolenTimeMinutes)
+                          : match.lastContentsTheft
+                            ? formatTimeMinutesClock(match.lastContentsTheft.timeMinutes)
+                            : formatTimeMinutesClock(save.currentTimeMinutes)
+                      );
+                      setReportItems(
+                        match.vehicleStatus === 'skradziony'
+                          ? 'Cały pojazd'
+                          : [
+                              match.lastContentsTheft?.stolenCash ? `Gotówka: ${formatPLN(match.lastContentsTheft.stolenCash)}` : '',
+                              match.lastContentsTheft?.stolenItemsSummary?.join(', ') || '',
+                            ]
+                              .filter(Boolean)
+                              .join('; ')
+                      );
+                    }
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-2 text-[11px] text-slate-900"
+                >
+                  <option value="">-- Wybierz pojazd do auto-uzupełnienia --</option>
+                  {(save.ownedCars || [])
+                    .filter((c) => c.vehicleStatus === 'skradziony' || Boolean(c.lastContentsTheft))
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.config.brand} {c.config.modelName} ({c.plateNumber})
+                      </option>
+                    ))}
+                </select>
+              )}
+
+              <select
+                value={reportKind}
+                onChange={(e) => setReportKind(e.target.value as PoliceTheftKind)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-[11px] text-slate-900"
+              >
+                <option value="caly_pojazd">Kradzież całego pojazdu</option>
+                <option value="zawartosc_i_gotowka">Kradzież gotówki i przedmiotów</option>
+                <option value="gotowka_ze_schowka">Kradzież gotówki ze schowka</option>
+                <option value="przedmioty_z_bagaznika">Kradzież przedmiotów z bagażnika</option>
+              </select>
+
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={reportBrand}
+                  onChange={(e) => setReportBrand(e.target.value)}
+                  placeholder="Marka"
+                  className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-[11px] text-slate-900"
+                />
+                <input
+                  type="text"
+                  value={reportModel}
+                  onChange={(e) => setReportModel(e.target.value)}
+                  placeholder="Model"
+                  className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-[11px] text-slate-900"
+                />
+                <input
+                  type="text"
+                  value={reportPlate}
+                  onChange={(e) => setReportPlate(e.target.value)}
+                  placeholder="Rejestracja"
+                  className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-[11px] font-mono text-slate-900"
+                />
+                <input
+                  type="text"
+                  value={reportColor}
+                  onChange={(e) => setReportColor(e.target.value)}
+                  placeholder="Kolor"
+                  className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-[11px] text-slate-900"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  value={reportLocation}
+                  onChange={(e) => setReportLocation(e.target.value)}
+                  placeholder="Miejsce kradzieży"
+                  className="col-span-2 rounded-xl border border-slate-300 px-2.5 py-1.5 text-[11px] text-slate-900"
+                />
+                <input
+                  type="text"
+                  value={reportTime}
+                  onChange={(e) => setReportTime(e.target.value)}
+                  placeholder="Godzina"
+                  className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-[11px] text-slate-900"
+                />
+              </div>
+
+              <textarea
+                rows={2}
+                value={reportItems}
+                onChange={(e) => setReportItems(e.target.value)}
+                placeholder="Opis skradzionego mienia / gotówki..."
+                className="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-[11px] text-slate-900"
+              />
+
+              <button
+                type="button"
+                onClick={() => {
+                  const res = submitPoliceTheftReport(save, {
+                    reportChannel: 'telefon_mobywatel',
+                    theftKind: reportKind,
+                    vehicleId: reportVehicleId || undefined,
+                    brand: reportBrand,
+                    model: reportModel,
+                    plateNumber: reportPlate,
+                    color: reportColor,
+                    location: reportLocation,
+                    approxTime: reportTime,
+                    stolenItemsDescription: reportItems,
+                  });
+                  if (res.error) {
+                    setFeedback({ ok: false, text: res.error });
+                    return;
+                  }
+                  onUpdateSave(res.nextState);
+                  setFeedback({
+                    ok: true,
+                    text: res.message || 'Złożono elektroniczne zawiadomienie o kradzieży.',
+                  });
+                }}
+                className="w-full rounded-xl bg-[#0b4ea2] hover:bg-blue-800 px-3 py-2 text-xs font-bold text-white cursor-pointer"
+              >
+                Wyślij zgłoszenie na Policję
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Rejestr zgłoszonych spraw ({(save.policeTheftReports || []).length})
+              </p>
+              {(save.policeTheftReports || []).length === 0 ? (
+                <div className="rounded-2xl bg-white border border-slate-200 p-4 text-center text-xs text-slate-500">
+                  Brak złożonych zgłoszeń kradzieży.
+                </div>
+              ) : (
+                (save.policeTheftReports || []).map((rep) => (
+                  <div
+                    key={rep.id}
+                    className="rounded-2xl bg-white border border-slate-200 p-3 space-y-1 text-[11px]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-[#0b4ea2]">{rep.caseNumber}</span>
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-bold text-slate-700">
+                        {rep.status === 'przyjete'
+                          ? 'Przyjęte'
+                          : rep.status === 'w_toku'
+                            ? 'W toku'
+                            : rep.status === 'odnaleziono'
+                              ? 'Odnaleziono'
+                              : 'Nie odnaleziono'}
+                      </span>
+                    </div>
+                    <p className="font-bold text-slate-900">
+                      {rep.brand} {rep.model} ({rep.plateNumber})
+                    </p>
+                    <p className="text-slate-500">
+                      {rep.location} · {formatShortDatePL(rep.reportedDate)}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================ */}
+        {/* UBEZPIECZENIE OD KRADZIEŻY VIEW */}
+        {/* ============================================================ */}
+        {view === 'theft_insurance' && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-extrabold text-slate-900">
+                🛡️ Polisy od kradzieży i szkody
+              </p>
+              <button
+                type="button"
+                onClick={() => setView('home')}
+                className="text-[11px] font-bold text-blue-600 cursor-pointer inline-flex items-center gap-0.5"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                Wróć
+              </button>
+            </div>
+            <VehicleTheftInsurancePanel
+              save={save}
+              onUpdateSave={onUpdateSave}
+              onNotify={(ok, text) => setFeedback({ ok, text })}
+              compact
+            />
           </div>
         )}
 

@@ -1241,6 +1241,7 @@ export interface ParentMoneyOffer {
   amount: number;
   reason: string;
   dueDays: number;
+  vehicleId?: string;
   carModelId?: string;
   listingId?: string;
   carLabel?: string;
@@ -1367,6 +1368,215 @@ export interface ParentsVehicleSpec {
   catalogModelId?: string;
   keyProfile?: import('./carKeys').CarKeyProfile;
   isLoanedToPlayer?: boolean;
+  vehicleStatus?: 'active' | 'skradziony';
+  stolenDate?: string;
+  stolenLocation?: string;
+  hasAlarm?: boolean;
+  hasImmobilizer?: boolean;
+  primaryOwnerRole?: 'Mama' | 'Tata' | 'Rodzice';
+}
+
+export type FamilyResidenceZone =
+  | 'centrum'
+  | 'miasto'
+  | 'przedmiescia'
+  | 'obrzeza'
+  | 'wies';
+
+export type FamilyWealthTier =
+  | 'biedna'
+  | 'przecietna'
+  | 'dobra'
+  | 'zamozna'
+  | 'zadluzona'
+  | 'bardzo_bogata';
+
+export type Rect = { x: number; y: number; w: number; h: number };
+
+export type ParentEmploymentStatus =
+  | 'company'
+  | 'unemployed'
+  | 'casual'
+  | 'business_owner';
+
+export interface ParentBusinessSpec {
+  id: string;
+  ownerRole: 'Mama' | 'Tata';
+  ownerName: string;
+  name: string;
+  industry: string;
+  industryLabel?: string;
+  industryCategory:
+    | 'handel'
+    | 'gastronomia'
+    | 'warsztat'
+    | 'uslugi'
+    | 'it_biuro'
+    | 'transport'
+    | 'budownictwo'
+    | 'produkcja';
+  icon: string;
+  buildingId: string;
+  buildingLabel: string;
+  district: string;
+  address: string;
+  rect: { x: number; y: number; w: number; h: number };
+  walkPoint: { x: number; y: number };
+  curbPoint: { x: number; y: number };
+  revenueMonthlyPln: number;
+  costsMonthlyPln: number;
+  ownerIncomeMonthlyPln: number;
+  employeesCount: number;
+}
+
+export interface ParentProfileSpec {
+  role: 'Mama' | 'Tata';
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  age: number;
+  profession: string;
+  employmentStatus: ParentEmploymentStatus;
+  employerName: string;
+  monthlySalaryNet: number;
+  monthlySalaryPln?: number;
+  savingsPln?: number;
+  loanDebtPln?: number;
+  monthlyExpensesPln?: number;
+  businessId?: string | null;
+}
+
+export interface FamilyPropertySpec {
+  zone: FamilyResidenceZone;
+  zoneLabel: string;
+  buildingId: string;
+  propertyId: PropertyId | null;
+  propertyType: string;
+  propertyTypeLabel?: string;
+  address: string;
+  district: string;
+  areaSqm: number;
+  roomsCount: number;
+  conditionLabel: string;
+  conditionPct: number;
+  valuePln: number;
+  hasMortgage: boolean;
+  mortgageRemainingPln: number;
+  monthlyMortgagePln: number;
+  monthlyUpkeepPln: number;
+  isRented: boolean;
+  monthlyRentPln: number;
+}
+
+export interface FamilyProfileState {
+  seed: number;
+  surname: string;
+  wealthTier: FamilyWealthTier;
+  wealthTierLabel: string;
+  mappedParentsWealth: ParentsWealthId;
+  legacyWealthId?: ParentsWealthId;
+  residenceZone?: FamilyResidenceZone;
+  residence: FamilyPropertySpec;
+  mother: ParentProfileSpec;
+  father: ParentProfileSpec;
+  mama?: ParentProfileSpec;
+  tata?: ParentProfileSpec;
+  businesses: ParentBusinessSpec[];
+  familySavingsPln: number;
+  familyDebtPln: number;
+  monthlyExpensesPln: number;
+  monthlyNetIncomePln: number;
+  householdSavingsPln?: number;
+  householdDebtPln?: number;
+  totalMonthlyIncomePln?: number;
+  totalMonthlyExpensesPln?: number;
+}
+
+export type PoliceTheftKind = 'whole_vehicle' | 'cash_stash' | 'trunk_items' | 'cash_and_items';
+export type PoliceTheftReportStatus =
+  | 'przyjete'
+  | 'w_toku'
+  | 'nieodnaleziono'
+  | 'odnaleziono';
+
+export interface PoliceTheftReport {
+  id: string;
+  caseNumber: string;
+  reportChannel: 'komisariat' | 'telefon_mobywatel';
+  filedDate: string;
+  filedTimeMinutes: number;
+  theftKind: PoliceTheftKind;
+  vehicleId?: string;
+  brand: string;
+  modelName: string;
+  plateNumber: string;
+  colorName: string;
+  incidentLocation: string;
+  incidentTimeLabel: string;
+  stolenDescription: string;
+  stolenCashPln: number;
+  stolenVehicleValuePln: number;
+  stolenItemsCount: number;
+  status: PoliceTheftReportStatus;
+  statusNote: string;
+  lastUpdatedDate: string;
+  expectedResolveDate: string;
+  recoveryChance: number;
+  recoveredProcessed?: boolean;
+}
+
+export type TheftInsurerId = 'pzu_autoprotect' | 'warta_kradziez' | 'allianz_mobilnosc' | 'link4_safedrive';
+export type TheftPolicyDurationMonths = 1 | 6 | 12;
+
+export interface VehicleTheftPolicy {
+  id: string;
+  policyNumber: string;
+  vehicleId: string;
+  vehicleLabel: string;
+  vehicleKind: 'car' | 'moto' | 'quad' | 'truck';
+  plateNumber: string;
+  insurerId: TheftInsurerId;
+  insurerName: string;
+  durationMonths: TheftPolicyDurationMonths;
+  premiumPaidPln: number;
+  coverageLimitPln: number;
+  deductiblePct: number;
+  deductiblePln: number;
+  coversContents: boolean;
+  contentsCoverageLimitPln: number;
+  exclusions: string[];
+  startDate: string;
+  endDate: string;
+  status: 'active' | 'expired' | 'cancelled' | 'claimed';
+  cancelledDate?: string;
+}
+
+export type VehicleTheftClaimStatus =
+  | 'zlozone'
+  | 'weryfikacja'
+  | 'wyplacone'
+  | 'odmowa';
+
+export interface VehicleTheftClaim {
+  id: string;
+  claimNumber: string;
+  policyId: string;
+  policyNumber: string;
+  insurerName: string;
+  vehicleId: string;
+  vehicleLabel: string;
+  theftKind: PoliceTheftKind;
+  policeCaseNumber?: string;
+  submittedDate: string;
+  resolveDate: string;
+  claimedAmountPln: number;
+  deductibleAppliedPln: number;
+  approvedPayoutPln: number;
+  status: VehicleTheftClaimStatus;
+  decisionReason: string;
+  wasUnlockedAtTheft?: boolean;
+  vehicleRecovered?: boolean;
+  paidDate?: string;
 }
 
 export interface ParentCarPromiseState {
@@ -1392,6 +1602,8 @@ export interface CharacterStartPreferences {
   parentsWealth: ParentsWealthId;
   friendsRelation: FriendsRelationId;
   parentsVehicle?: ParentsVehicleSpec;
+  familyProfile?: FamilyProfileState;
+  parentsVehicles?: ParentsVehicleSpec[];
 }
 
 export interface EducationBackgroundOption {
@@ -1794,11 +2006,16 @@ export interface SaveGame {
 
   // Family Messages & Support Tracking
   chatHistory: ChatMessage[];
+  familyProfile?: FamilyProfileState;
   parentsVehicle?: ParentsVehicleSpec;
+  parentsVehicles?: ParentsVehicleSpec[];
   parentCarPromise?: ParentCarPromiseState;
   lastParentGiftDate?: string;
   lastParentCarGiftDate?: string;
   lastParentCheckinTrustDate?: string;
+  policeTheftReports?: PoliceTheftReport[];
+  vehicleTheftPolicies?: VehicleTheftPolicy[];
+  vehicleTheftClaims?: VehicleTheftClaim[];
 
   // Illegal Work ("Kradzież na walizkę"), Drug Smuggling & Criminal Record
   hasRelaySuitcasePro?: boolean;

@@ -20,8 +20,11 @@ import {
   consumeFridgeItem,
   depositCashInCar,
   depositCashUnderBed,
+  depositItemInCarTrunk,
   getBackpackCount,
   getCarStashedCash,
+  getCarTrunkItemCount,
+  getCarTrunkItems,
   getEnergolUsageToday,
   getFridgeCount,
   getPlayerBackpack,
@@ -32,6 +35,7 @@ import {
   getUnderBedGear,
   getUnderBedGearCount,
   MAX_CAR_STASH_CASH,
+  MAX_CAR_TRUNK_ITEMS,
   MAX_UNDER_BED_CASH,
   moveBackpackItemToFridge,
   moveFridgeItemToBackpack,
@@ -42,6 +46,7 @@ import {
   transferSubstanceStash,
   withdrawCashFromCar,
   withdrawCashFromUnderBed,
+  withdrawItemFromCarTrunk,
 } from '../game/engine';
 import { playLiveSfx } from '../game/liveWorld';
 import {
@@ -926,11 +931,16 @@ export function CarCashStashModal({
   onClose: () => void;
   onToast: (type: 'ok' | 'err', text: string) => void;
 }) {
+  const [activeTab, setActiveTab] = useState<'cash' | 'trunk'>('cash');
   const walletCash = Math.max(0, save.cashBalance || 0);
   const carStash = getCarStashedCash(car);
   const freeSpace = Math.max(0, MAX_CAR_STASH_CASH - carStash);
   const fillCap = Math.min(walletCash, freeSpace);
   const stashPct = Math.min(100, Math.round((carStash / MAX_CAR_STASH_CASH) * 100));
+  const trunkItems = getCarTrunkItems(car);
+  const trunkCount = getCarTrunkItemCount(car);
+  const backpackStacks = getPlayerBackpack(save);
+  const isVehicleUnlocked = !car.keyProfile?.isLocked;
 
   const [amountInput, setAmountInput] = useState<string>(
     fillCap > 0 ? String(Math.floor(fillCap)) : carStash > 0 ? String(Math.floor(carStash)) : '2000'
@@ -973,10 +983,10 @@ export function CarCashStashModal({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                Schowek na gotówkę w aucie
+                Schowek i bagażnik auta
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {car.config.brand} {car.config.modelName} · Limit {formatPLN(MAX_CAR_STASH_CASH)}
+                {car.config.brand} {car.config.modelName} · Bagażnik {trunkCount}/{MAX_CAR_TRUNK_ITEMS}
               </p>
             </div>
           </div>
@@ -990,136 +1000,274 @@ export function CarCashStashModal({
           </button>
         </div>
 
+        <div className="px-4 pt-3 flex gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5 bg-slate-50/70 dark:bg-slate-950/30">
+          <button
+            type="button"
+            onClick={() => setActiveTab('cash')}
+            className={`flex-1 min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer transition-colors ${
+              activeTab === 'cash'
+                ? 'bg-emerald-600 text-white'
+                : 'bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            💵 Schowek ({formatPLN(carStash)})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('trunk')}
+            className={`flex-1 min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer transition-colors ${
+              activeTab === 'trunk'
+                ? 'bg-sky-600 text-white'
+                : 'bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            🧳 Bagażnik ({trunkCount}/{MAX_CAR_TRUNK_ITEMS})
+          </button>
+        </div>
+
         <div className="p-4 space-y-4 overflow-y-auto">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div className="rounded-xl border border-amber-500/35 bg-amber-50 dark:bg-amber-950/25 p-3">
-              <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
-                <Wallet className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                Portfel przy sobie
-              </p>
-              <p className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-white">
-                {formatPLN(walletCash)}
-              </p>
-              <p className="mt-0.5 text-[10px] text-amber-800/80 dark:text-amber-200/75 leading-snug">
-                Gotówka noszona przy sobie podczas chodzenia po mieście.
-              </p>
+          {isVehicleUnlocked && (
+            <div className="rounded-xl border border-rose-500/45 bg-rose-50 dark:bg-rose-950/35 px-3 py-2 text-[11px] text-rose-800 dark:text-rose-200 leading-snug">
+              <strong>⚠️ Auto niezabezpieczone:</strong> drzwi pojazdu są otwarte! Zostawienie gotówki lub przedmiotów w otwartym samochodzie zwiększa ryzyko kradzieży.
             </div>
+          )}
 
-            <div className="rounded-xl border border-emerald-500/35 bg-emerald-50 dark:bg-emerald-950/25 p-3">
-              <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                Schowek auta
-              </p>
-              <p className="mt-1 font-mono text-base font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
-                {formatPLN(carStash)}{' '}
-                <span className="text-[11px] font-medium text-emerald-700/75 dark:text-emerald-300/75">
-                  / {formatPLN(MAX_CAR_STASH_CASH)}
-                </span>
-              </p>
-              <div className="mt-1.5 h-1.5 w-full rounded-full bg-emerald-200 dark:bg-emerald-950 overflow-hidden">
-                <div
-                  className={`h-full transition-all ${stashPct >= 100 ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                  style={{ width: `${stashPct}%` }}
-                />
+          {activeTab === 'cash' ? (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="rounded-xl border border-amber-500/35 bg-amber-50 dark:bg-amber-950/25 p-3">
+                  <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
+                    <Wallet className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                    Portfel przy sobie
+                  </p>
+                  <p className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-white">
+                    {formatPLN(walletCash)}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-amber-800/80 dark:text-amber-200/75 leading-snug">
+                    Gotówka noszona przy sobie podczas chodzenia po mieście.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-emerald-500/35 bg-emerald-50 dark:bg-emerald-950/25 p-3">
+                  <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    Schowek auta
+                  </p>
+                  <p className="mt-1 font-mono text-base font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                    {formatPLN(carStash)}{' '}
+                    <span className="text-[11px] font-medium text-emerald-700/75 dark:text-emerald-300/75">
+                      / {formatPLN(MAX_CAR_STASH_CASH)}
+                    </span>
+                  </p>
+                  <div className="mt-1.5 h-1.5 w-full rounded-full bg-emerald-200 dark:bg-emerald-950 overflow-hidden">
+                    <div
+                      className={`h-full transition-all ${stashPct >= 100 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                      style={{ width: `${stashPct}%` }}
+                    />
+                  </div>
+                  <p className="mt-1 text-[10px] text-emerald-800/80 dark:text-emerald-200/75 leading-snug">
+                    Ukryty schowek pod podłogą bagażnika (przypisany do tego auta).
+                  </p>
+                </div>
               </div>
-              <p className="mt-1 text-[10px] text-emerald-800/80 dark:text-emerald-200/75 leading-snug">
-                Ukryty schowek pod podłogą bagażnika (przypisany do tego auta).
-              </p>
-            </div>
-          </div>
 
-          <div className="rounded-xl border border-amber-500/30 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 leading-snug">
-            <strong>Uwaga:</strong> gotówka ukryta w aucie wraca przy sprzedaży, ale w przypadku konfiskaty pojazdu przez policję (np. za ucieczkę lub jazdę po użyciu) zostaje zatrzymana razem z autem do czasu wykupu.
-          </div>
+              <div className="rounded-xl border border-amber-500/30 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 leading-snug">
+                <strong>Uwaga:</strong> gotówka ukryta w aucie wraca przy sprzedaży, ale w przypadku konfiskaty pojazdu przez policję lub kradzieży auta zostaje utracona razem z zawartością.
+              </div>
 
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="car-stash-amount"
-                className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"
-              >
-                Kwota transferu (PLN)
-              </label>
-              <span className="font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                Wolne miejsce: {formatPLN(freeSpace)}
-              </span>
-            </div>
-            <div className="relative">
-              <input
-                id="car-stash-amount"
-                type="number"
-                min={1}
-                step="100"
-                value={amountInput}
-                onChange={(e) => setAmountInput(e.target.value)}
-                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2 pr-14 font-mono text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                placeholder="Wpisz kwotę..."
-              />
-              <span className="absolute right-3.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-slate-400">
-                PLN
-              </span>
-            </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="car-stash-amount"
+                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+                  >
+                    Kwota transferu (PLN)
+                  </label>
+                  <span className="font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                    Wolne miejsce: {formatPLN(freeSpace)}
+                  </span>
+                </div>
+                <div className="relative">
+                  <input
+                    id="car-stash-amount"
+                    type="number"
+                    min={1}
+                    step="100"
+                    value={amountInput}
+                    onChange={(e) => setAmountInput(e.target.value)}
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2 pr-14 font-mono text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                    placeholder="Wpisz kwotę..."
+                  />
+                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-slate-400">
+                    PLN
+                  </span>
+                </div>
 
-            <div className="flex flex-wrap gap-1.5">
-              {[500, 2000, 10000, 25000, 50000].map((preset) => (
+                <div className="flex flex-wrap gap-1.5">
+                  {[500, 2000, 10000, 25000, 50000].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setAmountInput(String(preset))}
+                      className="min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-800 px-2.5 py-1 font-mono text-[11px] font-bold text-slate-800 dark:text-slate-200 cursor-pointer tabular-nums"
+                    >
+                      {preset.toLocaleString('pl-PL')} zł
+                    </button>
+                  ))}
+                  {walletCash > 0 && freeSpace > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeposit(fillCap)}
+                      className="min-h-[34px] rounded-lg border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1 text-[11px] font-bold text-emerald-800 dark:text-emerald-200 cursor-pointer whitespace-nowrap"
+                    >
+                      {walletCash <= freeSpace
+                        ? `Schowaj WSZYSTKO (${formatPLN(walletCash)})`
+                        : `Dopełnij do 100 tys. (+${formatPLN(fillCap)})`}
+                    </button>
+                  )}
+                  {carStash > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleWithdraw(carStash)}
+                      className="min-h-[34px] rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-200 cursor-pointer whitespace-nowrap"
+                    >
+                      Wyjmij WSZYSTKO ({formatPLN(carStash)})
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
                 <button
-                  key={preset}
                   type="button"
-                  onClick={() => setAmountInput(String(preset))}
-                  className="min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-800 px-2.5 py-1 font-mono text-[11px] font-bold text-slate-800 dark:text-slate-200 cursor-pointer tabular-nums"
+                  disabled={
+                    walletCash <= 0 ||
+                    freeSpace <= 0 ||
+                    !Number.isFinite(parsedAmount) ||
+                    parsedAmount <= 0 ||
+                    parsedAmount > freeSpace
+                  }
+                  onClick={() => handleDeposit()}
+                  className="min-h-[46px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-500 px-3 py-2 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  {preset.toLocaleString('pl-PL')} zł
+                  <ArrowDownToLine className="w-4 h-4 shrink-0" />
+                  <span>{freeSpace <= 0 ? 'Limit 100 000 zł osiągnięty' : 'Schowaj w aucie'}</span>
                 </button>
-              ))}
-              {walletCash > 0 && freeSpace > 0 && (
                 <button
                   type="button"
-                  onClick={() => handleDeposit(fillCap)}
-                  className="min-h-[34px] rounded-lg border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1 text-[11px] font-bold text-emerald-800 dark:text-emerald-200 cursor-pointer whitespace-nowrap"
+                  disabled={carStash <= 0 || !Number.isFinite(parsedAmount) || parsedAmount <= 0}
+                  onClick={() => handleWithdraw()}
+                  className="min-h-[46px] rounded-xl border border-amber-500/50 bg-amber-500/15 dark:bg-amber-600/25 hover:bg-amber-500/25 dark:hover:bg-amber-600/40 disabled:border-slate-200 dark:disabled:border-slate-800 disabled:bg-slate-100 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-500 px-3 py-2 text-xs font-bold text-amber-900 dark:text-amber-100 inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  {walletCash <= freeSpace
-                    ? `Schowaj WSZYSTKO (${formatPLN(walletCash)})`
-                    : `Dopełnij do 100 tys. (+${formatPLN(fillCap)})`}
+                  <Banknote className="w-4 h-4 shrink-0" />
+                  <span>Wyjmij do portfela</span>
                 </button>
-              )}
-              {carStash > 0 && (
-                <button
-                  type="button"
-                  onClick={() => handleWithdraw(carStash)}
-                  className="min-h-[34px] rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-200 cursor-pointer whitespace-nowrap"
-                >
-                  Wyjmij WSZYSTKO ({formatPLN(carStash)})
-                </button>
-              )}
-            </div>
-          </div>
+              </div>
+            </>
+          ) : (
+            <div className="space-y-3">
+              <div className="space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Przedmioty w bagażniku ({trunkCount}/{MAX_CAR_TRUNK_ITEMS})
+                </p>
+                {trunkItems.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 text-center text-xs text-slate-500">
+                    Bagażnik jest pusty.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {trunkItems.map((stack) => {
+                      const spec = getZabkaItemById(stack.itemId);
+                      return (
+                        <div
+                          key={stack.itemId}
+                          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 px-3 py-2 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                              {spec?.icon ?? '📦'} {spec?.name ?? stack.itemId}
+                            </p>
+                            <p className="text-[10px] text-slate-500 font-mono">
+                              Ilość w bagażniku: {stack.qty} szt.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = withdrawItemFromCarTrunk(save, car.id, stack.itemId, 1);
+                              if (res.error) {
+                                playLiveSfx('lock_miss');
+                                onToast('err', res.error);
+                              } else {
+                                onUpdateSave(res.nextState);
+                                playLiveSfx('cash');
+                                onToast('ok', res.message || 'Wyjęto przedmiot z bagażnika.');
+                              }
+                            }}
+                            className="shrink-0 rounded-lg bg-amber-600 hover:bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <ArrowUpFromLine className="w-3.5 h-3.5" />
+                            <span>Do plecaka</span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-            <button
-              type="button"
-              disabled={
-                walletCash <= 0 ||
-                freeSpace <= 0 ||
-                !Number.isFinite(parsedAmount) ||
-                parsedAmount <= 0 ||
-                parsedAmount > freeSpace
-              }
-              onClick={() => handleDeposit()}
-              className="min-h-[46px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-500 px-3 py-2 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <ArrowDownToLine className="w-4 h-4 shrink-0" />
-              <span>{freeSpace <= 0 ? 'Limit 100 000 zł osiągnięty' : 'Schowaj w aucie'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={carStash <= 0 || !Number.isFinite(parsedAmount) || parsedAmount <= 0}
-              onClick={() => handleWithdraw()}
-              className="min-h-[46px] rounded-xl border border-amber-500/50 bg-amber-500/15 dark:bg-amber-600/25 hover:bg-amber-500/25 dark:hover:bg-amber-600/40 disabled:border-slate-200 dark:disabled:border-slate-800 disabled:bg-slate-100 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-500 px-3 py-2 text-xs font-bold text-amber-900 dark:text-amber-100 inline-flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Banknote className="w-4 h-4 shrink-0" />
-              <span>Wyjmij do portfela</span>
-            </button>
-          </div>
+              <div className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Przenieś z plecaka ({backpackStacks.reduce((s, i) => s + i.qty, 0)} szt.)
+                </p>
+                {backpackStacks.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 text-center text-xs text-slate-500">
+                    Twój plecak jest pusty.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {backpackStacks.map((stack) => {
+                      const spec = getZabkaItemById(stack.itemId);
+                      return (
+                        <div
+                          key={stack.itemId}
+                          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                              {spec?.icon ?? '📦'} {spec?.name ?? stack.itemId}
+                            </p>
+                            <p className="text-[10px] text-slate-500 font-mono">
+                              W plecaku: {stack.qty} szt.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={trunkCount >= MAX_CAR_TRUNK_ITEMS}
+                            onClick={() => {
+                              const res = depositItemInCarTrunk(save, car.id, stack.itemId, 1);
+                              if (res.error) {
+                                playLiveSfx('lock_miss');
+                                onToast('err', res.error);
+                              } else {
+                                onUpdateSave(res.nextState);
+                                playLiveSfx('cash');
+                                onToast('ok', res.message || 'Schowano przedmiot w bagażniku.');
+                              }
+                            }}
+                            className="shrink-0 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:bg-slate-700 disabled:text-slate-400 px-2.5 py-1.5 text-[11px] font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <ArrowDownToLine className="w-3.5 h-3.5" />
+                            <span>Do bagażnika</span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

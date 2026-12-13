@@ -44,6 +44,12 @@ import {
   startMotoServiceOrder,
   updateMotoCartQty,
 } from '../../game/motoEngine';
+import {
+  DEFAULT_OPTIONAL_THEFT_ADDON,
+  OptionalPurchaseTheftAddonState,
+  OptionalPurchaseTheftInsuranceBox,
+} from '../VehicleTheftInsurancePanel';
+import { purchaseVehicleTheftPolicy } from '../../game/vehicleInsuranceSystem';
 import type {
   MotoDeliveryMethod,
   MotoPaymentMethod,
@@ -111,6 +117,9 @@ export const MotoCenterModal: React.FC<MotoCenterModalProps> = ({
   const [negoReply, setNegoReply] = useState<string | null>(null);
   const [usedPayMethod, setUsedPayMethod] = useState<'bank' | 'cash'>(
     inPhysicalSalon ? 'cash' : 'bank'
+  );
+  const [motoTheftAddon, setMotoTheftAddon] = useState<OptionalPurchaseTheftAddonState>(
+    DEFAULT_OPTIONAL_THEFT_ADDON
   );
 
   // Service & Swap state
@@ -812,6 +821,16 @@ export const MotoCenterModal: React.FC<MotoCenterModalProps> = ({
                     {negoReply && <p className="text-[11px] text-amber-200 italic">{negoReply}</p>}
                   </div>
 
+                  <OptionalPurchaseTheftInsuranceBox
+                    value={motoTheftAddon}
+                    onChange={setMotoTheftAddon}
+                    vehicleValuePln={inspectedUsed.currentPrice}
+                    vehicleKind={inspectedUsed.category?.toLowerCase().includes('quad') ? 'quad' : 'moto'}
+                    hasAlarm={false}
+                    hasImmobilizer={inspectedUsed.year >= 2012}
+                    isLuxuryOrSport={inspectedUsed.currentPrice >= 45000}
+                  />
+
                   {/* Buy Used */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <div className="flex gap-1.5">
@@ -846,9 +865,26 @@ export const MotoCenterModal: React.FC<MotoCenterModalProps> = ({
                           notify(res.error, true);
                           return;
                         }
-                        onUpdateSave(res.nextState);
+                        let finalState = res.nextState;
+                        let extraNote = '';
+                        const newMotoId = res.nextState.ownedCars[0]?.id;
+                        if (motoTheftAddon.enabled && newMotoId) {
+                          const polRes = purchaseVehicleTheftPolicy(finalState, {
+                            vehicleId: newMotoId,
+                            insurerId: motoTheftAddon.insurerId,
+                            durationMonths: motoTheftAddon.durationMonths,
+                            coversContents: motoTheftAddon.coversContents,
+                            payMethod: usedPayMethod,
+                          });
+                          if (!polRes.error) {
+                            finalState = polRes.nextState;
+                            extraNote = ` + ${polRes.message}`;
+                          }
+                        }
+                        onUpdateSave(finalState);
+                        setMotoTheftAddon(DEFAULT_OPTIONAL_THEFT_ADDON);
                         setInspectedUsed(null);
-                        notify(res.message || 'Kupiono pojazd!');
+                        notify((res.message || 'Kupiono pojazd!') + extraNote);
                       }}
                       className="min-h-[40px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black"
                     >

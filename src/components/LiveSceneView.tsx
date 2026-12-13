@@ -433,6 +433,7 @@ import {
   InfotainmentScreenModal,
   GearboxPosition,
   getBrandDriveModeSystem,
+  playCarAlarmSirenAudio,
   playCarHornAudio,
   playKeyFobChirpAudio,
   TopCarSpeedometerCluster,
@@ -686,7 +687,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const usableOwnedCars = useMemo(
     () =>
       (save.ownedCars || []).filter(
-        (c) => !c.confiscatedByPolice && c.activeP2PRental?.status !== 'active'
+        (c) =>
+          !c.confiscatedByPolice &&
+          c.vehicleStatus !== 'skradziony' &&
+          c.activeP2PRental?.status !== 'active'
       ),
     [save.ownedCars]
   );
@@ -703,10 +707,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       (c) =>
         c.id === save.selectedCarId &&
         !c.confiscatedByPolice &&
+        c.vehicleStatus !== 'skradziony' &&
         c.activeP2PRental?.status !== 'active'
     ) ??
     (save.ownedCars || []).find(
-      (c) => !c.confiscatedByPolice && c.activeP2PRental?.status !== 'active'
+      (c) =>
+        !c.confiscatedByPolice &&
+        c.vehicleStatus !== 'skradziony' &&
+        c.activeP2PRental?.status !== 'active'
     ) ??
     null;
   const initialHomeLayout = getActiveHomeWorldLayout(save);
@@ -1089,6 +1097,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [wiperMode, setWiperMode] = useState<'off' | 'auto' | 'slow' | 'fast'>('auto');
   const [radioStation, setRadioStation] = useState<RadioStationId>('off');
   const [radioMuted, setRadioMuted] = useState<boolean>(false);
+  const [radioVolumePct, setRadioVolumePct] = useState<number>(55);
 
   // Speed Limiter, Headlights (OFF/DRL/LOW) & Realistic ADAS States
   const [customSpeedLimitKmh, setCustomSpeedLimitKmh] = useState<number | null>(50);
@@ -2618,6 +2627,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     const car = activeOwnedCarRef.current;
     if (!car) return;
     if (car.keyProfile?.isLocked) {
+      if (car.hasAlarm) {
+        playCarAlarmSirenAudio(3);
+      }
       showToast('err', '🔒 Pojazd jest zamknięty! Otwórz drzwi pilotem lub kluczykiem.');
       return;
     }
@@ -5124,7 +5136,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       carRadioAudio.setState({
         station: radioStation,
         trackIdx: 0,
-        volumePct: 55,
+        volumePct: radioVolumePct,
         playing: true,
       });
     } else {
@@ -5136,7 +5148,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     return () => {
       carRadioAudio.stopAll();
     };
-  }, [isDrivingModeAudio, mode, radioStation, radioMuted]);
+  }, [isDrivingModeAudio, mode, radioStation, radioMuted, radioVolumePct]);
 
   useEffect(() => {
     return () => {
@@ -9796,6 +9808,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     const isFatigued = (saveRef.current.restLevel ?? 92) < 40;
     const res = resolveLiveBreakInFailure(saveRef.current, car, wasDaylight, isFatigued);
     onUpdateSave(res.nextState);
+    playCarAlarmSirenAudio(5);
     const alarmUntil = performance.now() + 14000;
     parkedCarsRef.current = parkedCarsRef.current.map((c) =>
       c.id === car.id ? { ...c, alarmUntilMs: alarmUntil } : c
@@ -13798,8 +13811,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   radioLabel={radioStation === 'off' ? 'Radio' : curRadio.label}
                   radioActive={radioStation !== 'off'}
                   radioMuted={radioMuted}
+                  radioVolumePct={radioVolumePct}
                   onCycleRadio={handleCycleCarRadio}
                   onToggleRadioMute={() => setRadioMuted((m) => !m)}
+                  onChangeRadioVolume={(vol) => setRadioVolumePct(Math.max(0, Math.min(100, vol)))}
                   isCarCharging={isCarChargingNow}
                   phoneBatteryPct={batteryPctNow}
                   phoneMaxChargeCap={maxCapNow}

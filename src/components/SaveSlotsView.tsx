@@ -1,12 +1,10 @@
 import React, { useRef, useState } from 'react';
-import { Car, Dices, Download, GraduationCap, Palette, Play, Plus, RefreshCw, RotateCcw, Save, Upload } from 'lucide-react';
+import { Briefcase, Building2, Car, Dices, Download, GraduationCap, Home, MapPin, Palette, Play, Plus, RefreshCw, RotateCcw, Save, Upload, Users } from 'lucide-react';
 import {
   ASSETS_IMAGES,
   computeStartingPreview,
-  FAMILY_RELATION_OPTIONS,
   formatDatePL,
   formatPLN,
-  FRIENDS_RELATION_OPTIONS,
   generateRandomPolishName,
   getDefaultParentsVehicleForWealth,
   getEducationOption,
@@ -15,15 +13,21 @@ import {
   getFriendsRelationOption,
   getParentsWealthOption,
   JOBS_CATALOG,
-  PARENTS_WEALTH_OPTIONS,
   randomizeStartProfileSetup,
 } from '../game/catalog';
+import {
+  FAMILY_RESIDENCE_ZONE_META,
+  FAMILY_WEALTH_TIER_META,
+  generateRandomFamilyProfile,
+  PARENT_EMPLOYMENT_STATUS_LABELS,
+} from '../game/familySystem';
 import { getNetWorth, getTotalBankDebt, getTotalFamilyDebt } from '../game/engine';
 import { STARTING_MOOD_OPTIONS } from '../game/happiness';
 import { exportSlotToJson, parseImportedSlotJson } from '../game/storage';
 import { THEME_OPTIONS, ThemeId } from '../game/theme';
 import {
   CharacterStartPreferences,
+  FamilyProfileState,
   FamilyRelationId,
   FriendsRelationId,
   ParentsVehicleSpec,
@@ -88,6 +92,10 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
   const [lastName, setLastName] = useState('');
   const [familyRelation, setFamilyRelation] = useState<FamilyRelationId>('normalne');
   const [parentsWealth, setParentsWealth] = useState<ParentsWealthId>('sredni');
+  const [familyProfile, setFamilyProfile] = useState<FamilyProfileState>(() =>
+    generateRandomFamilyProfile({ playerAge: FIXED_STARTING_AGE }).familyProfile
+  );
+  const [parentsVehicles, setParentsVehicles] = useState<ParentsVehicleSpec[]>([]);
   const [parentsVehicle, setParentsVehicle] = useState<ParentsVehicleSpec>(() =>
     getDefaultParentsVehicleForWealth('sredni')
   );
@@ -102,13 +110,24 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
 
   const rollStartFate = (alsoRollName = false) => {
     const rolled = randomizeStartProfileSetup();
+    const generated = alsoRollName ? generateRandomPolishName() : null;
+    const targetName = generated
+      ? `${generated.firstName} ${generated.lastName}`
+      : `${firstName.trim()} ${lastName.trim()}`.trim();
+
+    const famGen = generateRandomFamilyProfile({
+      playerAge: FIXED_STARTING_AGE,
+      playerName: targetName || undefined,
+    });
+
     setFamilyRelation(rolled.familyRelation);
-    setParentsWealth(rolled.parentsWealth);
-    setParentsVehicle(rolled.parentsVehicle);
+    setFamilyProfile(famGen.familyProfile);
+    setParentsVehicles(famGen.parentsVehicles);
+    setParentsWealth(famGen.familyProfile.legacyWealthId);
+    setParentsVehicle(famGen.primaryParentsVehicle);
     setFriendsRelation(rolled.friendsRelation);
     setStartingMood(rolled.startingMood);
-    if (alsoRollName) {
-      const generated = generateRandomPolishName();
+    if (generated) {
       setFirstName(generated.firstName);
       setLastName(generated.lastName);
     }
@@ -126,6 +145,14 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     const generated = generateRandomPolishName();
     setFirstName(generated.firstName);
     setLastName(generated.lastName);
+    const famGen = generateRandomFamilyProfile({
+      playerAge: FIXED_STARTING_AGE,
+      playerName: `${generated.firstName} ${generated.lastName}`,
+    });
+    setFamilyProfile(famGen.familyProfile);
+    setParentsVehicles(famGen.parentsVehicles);
+    setParentsWealth(famGen.familyProfile.legacyWealthId);
+    setParentsVehicle(famGen.primaryParentsVehicle);
     setNotice(null);
   };
 
@@ -135,6 +162,8 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     parentsWealth,
     friendsRelation,
     parentsVehicle,
+    familyProfile,
+    parentsVehicles,
   };
 
   const livePreview = computeStartingPreview(FIXED_STARTING_AGE, currentPreferences);
@@ -143,6 +172,8 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
   const friendsOpt = getFriendsRelationOption(friendsRelation);
   const moodOpt =
     STARTING_MOOD_OPTIONS.find((m) => m.id === startingMood) ?? STARTING_MOOD_OPTIONS[3];
+  const zoneMeta = FAMILY_RESIDENCE_ZONE_META[familyProfile.residenceZone];
+  const tierMeta = FAMILY_WEALTH_TIER_META[familyProfile.wealthTier];
 
   const handleSubmitCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,11 +189,32 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
       return;
     }
     const fullName = `${trimmedFirst} ${trimmedLast}`;
+    const alignedFamily: FamilyProfileState = {
+      ...familyProfile,
+      surname: trimmedLast,
+      mama: {
+        ...familyProfile.mama,
+        lastName:
+          trimmedLast.endsWith('ski') || trimmedLast.endsWith('cki') || trimmedLast.endsWith('dzki')
+            ? `${trimmedLast.slice(0, -1)}a`
+            : trimmedLast,
+      },
+      tata: {
+        ...familyProfile.tata,
+        lastName:
+          trimmedLast.endsWith('ska') || trimmedLast.endsWith('cka') || trimmedLast.endsWith('dzka')
+            ? `${trimmedLast.slice(0, -1)}i`
+            : trimmedLast,
+      },
+    };
     onCreateSlot(
       creatingSlot,
       fullName,
       FIXED_STARTING_AGE,
-      currentPreferences,
+      {
+        ...currentPreferences,
+        familyProfile: alignedFamily,
+      },
       9,
       birthMonth,
       birthDay,
@@ -681,34 +733,135 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
 
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-1.5">
                   <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Status majątkowy rodziców
+                    Sytuacja finansowa rodziny
                   </p>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{wealthOpt.label}</p>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{wealthOpt.subtitle}</p>
-                  <p className="pt-2 border-t border-slate-200/70 dark:border-slate-800 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
-                    Limit pożyczki: {formatPLN(livePreview.maxFamilyLoan)}
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {tierMeta.label} <span className="text-xs font-normal text-slate-500">({wealthOpt.shortLabel})</span>
                   </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{tierMeta.description}</p>
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400 space-y-0.5">
+                    <p>Dochód rodziców: {formatPLN(familyProfile.totalMonthlyIncomePln)}/mies.</p>
+                    <p>Oszczędności: {formatPLN(familyProfile.householdSavingsPln)} · Długi: {formatPLN(familyProfile.householdDebtPln)}</p>
+                  </div>
                 </div>
 
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-1.5">
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Pojazd rodziców przed domem
+                  <p className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <MapPin className="w-3.5 h-3.5 text-amber-500" />
+                    Dom rodzinny ({zoneMeta.label})
                   </p>
-                  <p className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    <Car className="w-4 h-4 text-sky-500 shrink-0" />
-                    <span>{parentsVehicle.label}</span>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {familyProfile.residence.propertyTypeLabel}
                   </p>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{parentsVehicle.note}</p>
-                  {parentsVehicle.hasCar && (
-                    <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 flex items-center gap-2 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
-                      <span
-                        className="inline-block h-3 w-3 rounded-sm border border-slate-400/50"
-                        style={{ backgroundColor: parentsVehicle.paintHex }}
-                      />
-                      <span>{parentsVehicle.paintName} · ok. {formatPLN(parentsVehicle.estimatedValuePln)}</span>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    {familyProfile.residence.address} · {familyProfile.residence.district}
+                  </p>
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400 space-y-0.5">
+                    <p>{familyProfile.residence.areaSqm} m² · {familyProfile.residence.roomsCount} pok. · Stan: {familyProfile.residence.conditionLabel}</p>
+                    <p>
+                      Wartość: {formatPLN(familyProfile.residence.marketValuePln)}
+                      {familyProfile.residence.hasMortgage
+                        ? ` · Hipoteka: ${formatPLN(familyProfile.residence.mortgageRemainingPln)}`
+                        : ' · Bez hipoteki'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2 md:col-span-2">
+                  <p className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <Users className="w-3.5 h-3.5 text-indigo-500" />
+                    Rodzice ({familyProfile.surname})
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    {[familyProfile.mama, familyProfile.tata].map((p) => (
+                      <div key={p.role} className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">
+                            {p.role === 'mama' ? 'Mama' : 'Tata'}: {p.firstName} {p.lastName}
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-500">{p.age} lat</span>
+                        </div>
+                        <p className="text-slate-700 dark:text-slate-300">{p.occupation}</p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {PARENT_EMPLOYMENT_STATUS_LABELS[p.employmentStatus]} · {p.employerOrCompanyName}
+                        </p>
+                        <p className="font-mono text-[11px] tabular-nums text-emerald-700 dark:text-emerald-400">
+                          {formatPLN(p.monthlySalaryPln)}/mies. netto
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2">
+                  <p className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <Car className="w-3.5 h-3.5 text-sky-500" />
+                    Flota rodziców ({parentsVehicles.length} szt.)
+                  </p>
+                  {parentsVehicles.length === 0 ? (
+                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      Rodzice nie posiadają własnego samochodu — poruszają się komunikacją miejską lub rowerem.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {parentsVehicles.map((pv, idx) => (
+                        <div
+                          key={pv.vehicleId || `${pv.id}_${idx}`}
+                          className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 text-xs space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {pv.brand} {pv.modelName} ({pv.year})
+                            </span>
+                            <span
+                              className="inline-block h-3 w-3 shrink-0 rounded-sm border border-slate-400/50"
+                              style={{ backgroundColor: pv.paintHex }}
+                              title={pv.paintName}
+                            />
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {pv.engineSpec} · {pv.powerHp} KM · {pv.transmission} · {pv.drivetrain}
+                          </p>
+                          <p className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
+                            {pv.plateNumber} · {(pv.mileageKm ?? 0).toLocaleString('pl-PL')} km · ~{formatPLN(pv.estimatedValuePln)}
+                          </p>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
+
+                {familyProfile.businesses.length > 0 && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2 md:col-span-2 lg:col-span-3">
+                    <p className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <Building2 className="w-3.5 h-3.5 text-emerald-500" />
+                      Firmy rodziców na mapie ({familyProfile.businesses.length})
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      {familyProfile.businesses.map((biz) => (
+                        <div
+                          key={biz.id}
+                          className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 flex items-start justify-between gap-3"
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {biz.icon} {biz.name}
+                            </p>
+                            <p className="text-slate-600 dark:text-slate-400">
+                              {biz.industryLabel} · Właściciel: {biz.ownerName}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {biz.address} ({biz.district})
+                            </p>
+                          </div>
+                          <div className="text-right font-mono text-[11px] tabular-nums shrink-0 text-emerald-700 dark:text-emerald-400">
+                            +{formatPLN(biz.ownerMonthlyIncomePln)}/mies.
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-1.5">
                   <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -721,7 +874,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-1.5 md:col-span-2 lg:col-span-2">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-1.5 md:col-span-2">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Wylosowane samopoczucie startowe
@@ -822,15 +975,15 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
             </p>
           </div>
           <div>
-            <p className="font-semibold text-slate-800 dark:text-slate-200 mb-1">Rodzina, auto rodziców i motywacja</p>
+            <p className="font-semibold text-slate-800 dark:text-slate-200 mb-1">Rodzina, dom i firmy na mapie</p>
             <p>
-              Zamożność rodziców wpływa na ich auto pod domem, wsparcie i rozmowy AI. Czasami rodzice potrafią też obiecać zakup pierwszego auta za efektywne ukończenie szkoły!
+              Każdy profil losuje lokalizację domu na mapie, zawody rodziców, ewentualne własne firmy oraz flotę pojazdów. Możesz prosić rodziców o pożyczkę auta z kluczykami.
             </p>
           </div>
           <div>
             <p className="font-semibold text-slate-800 dark:text-slate-200 mb-1">Smartfon & Garaż 3D</p>
             <p>
-              Bank, połączenia i czaty AI, OLX, przeglądarka salonów i Sklep GSM działają w wyskakującym smartfonie. Kolekcjonuj i konfiguruj auta w 3D.
+              Bank, Wiadomości i połączenia, OLX, Policja, Ubezpieczenia, MORD oraz konfigurator pojazdów 3D działają bezpośrednio w grze.
             </p>
           </div>
         </div>

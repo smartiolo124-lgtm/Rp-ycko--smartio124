@@ -106,6 +106,13 @@ import {
 import { VehicleSpecsSummaryCard } from './VehicleSpecsSummaryCard';
 import { CarRentalHostModal } from './CarRentalHostModal';
 import { ensureP2PRentalState } from '../game/p2pCarRentalEngine';
+import {
+  DEFAULT_OPTIONAL_THEFT_ADDON,
+  OptionalPurchaseTheftAddonState,
+  OptionalPurchaseTheftInsuranceBox,
+  VehicleTheftInsurancePanel,
+} from './VehicleTheftInsurancePanel';
+import { purchaseVehicleTheftPolicy } from '../game/vehicleInsuranceSystem';
 
 interface GarageShowroomViewProps {
   save: SaveGame;
@@ -269,6 +276,9 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
     tab?: 'inquiries' | 'offers' | 'active' | 'history';
   } | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [purchaseTheftAddon, setPurchaseTheftAddon] = useState<OptionalPurchaseTheftAddonState>(
+    DEFAULT_OPTIONAL_THEFT_ADDON
+  );
   const p2pState = useMemo(() => ensureP2PRentalState(save), [save]);
 
   useEffect(() => {
@@ -660,6 +670,21 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
     }
   };
 
+  const applyOptionalPurchaseTheftPolicy = (nextState: SaveGame, newCarId?: string): { state: SaveGame; extraNote?: string } => {
+    if (!purchaseTheftAddon.enabled || !newCarId) return { state: nextState };
+    const polRes = purchaseVehicleTheftPolicy(nextState, {
+      vehicleId: newCarId,
+      insurerId: purchaseTheftAddon.insurerId,
+      durationMonths: purchaseTheftAddon.durationMonths,
+      coversContents: purchaseTheftAddon.coversContents,
+      payMethod: purchaseTheftAddon.payMethod,
+    });
+    if (polRes.error) {
+      return { state: nextState, extraNote: ` (Polisa kradzieżowa nieaktywna: ${polRes.error})` };
+    }
+    return { state: polRes.nextState, extraNote: ` + ${polRes.message}` };
+  };
+
   const handleBuyShowroom = (financingMonths: number) => {
     if (!configured) return;
     const res = buyShowroomCar(
@@ -673,13 +698,16 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
       setNotice({ ok: false, text: res.error });
       return;
     }
-    onUpdateSave(res.nextState);
+    const newCarId = res.nextState.ownedCars[0]?.id;
+    const withPol = applyOptionalPurchaseTheftPolicy(res.nextState, newCarId);
+    onUpdateSave(withPol.state);
+    setPurchaseTheftAddon(DEFAULT_OPTIONAL_THEFT_ADDON);
     setNotice({
       ok: true,
-      text: res.message || 'Auto zostało dodane do Mojego Garażu!',
+      text: (res.message || 'Auto zostało dodane do Mojego Garażu!') + (withPol.extraNote || ''),
     });
-    if (res.nextState.ownedCars.length > 0) {
-      setSelectedOwnedCarId(res.nextState.ownedCars[0].id);
+    if (withPol.state.ownedCars.length > 0) {
+      setSelectedOwnedCarId(withPol.state.ownedCars[0].id);
       setMode('garage');
     }
   };
@@ -701,13 +729,16 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
       setNotice({ ok: false, text: res.error });
       return;
     }
-    onUpdateSave(res.nextState);
+    const newCarId = res.nextState.ownedCars[0]?.id;
+    const withPol = applyOptionalPurchaseTheftPolicy(res.nextState, newCarId);
+    onUpdateSave(withPol.state);
+    setPurchaseTheftAddon(DEFAULT_OPTIONAL_THEFT_ADDON);
     setNotice({
       ok: true,
-      text: res.message || 'Podpisano leasing i dodano auto do Mojego Garażu!',
+      text: (res.message || 'Podpisano leasing i dodano auto do Mojego Garażu!') + (withPol.extraNote || ''),
     });
-    if (res.nextState.ownedCars.length > 0) {
-      setSelectedOwnedCarId(res.nextState.ownedCars[0].id);
+    if (withPol.state.ownedCars.length > 0) {
+      setSelectedOwnedCarId(withPol.state.ownedCars[0].id);
       setMode('garage');
     }
   };
@@ -719,10 +750,13 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
       setNotice({ ok: false, text: res.error });
       return;
     }
-    onUpdateSave(res.nextState);
-    setNotice({ ok: true, text: res.message || 'Kupiono auto z OLX!' });
-    if (res.nextState.ownedCars.length > 0) {
-      setSelectedOwnedCarId(res.nextState.ownedCars[0].id);
+    const newCarId = res.nextState.ownedCars[0]?.id;
+    const withPol = applyOptionalPurchaseTheftPolicy(res.nextState, newCarId);
+    onUpdateSave(withPol.state);
+    setPurchaseTheftAddon(DEFAULT_OPTIONAL_THEFT_ADDON);
+    setNotice({ ok: true, text: (res.message || 'Kupiono auto z OLX!') + (withPol.extraNote || '') });
+    if (withPol.state.ownedCars.length > 0) {
+      setSelectedOwnedCarId(withPol.state.ownedCars[0].id);
       setMode('garage');
     }
   };
@@ -1678,6 +1712,13 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                               </div>
                             </div>
                           )}
+
+                          <VehicleTheftInsurancePanel
+                            save={save}
+                            onUpdateSave={onUpdateSave}
+                            focusVehicleId={activeOwnedCar.id}
+                            onNotify={(ok, text) => setNotice({ ok, text })}
+                          />
 
                           <div className="rounded-xl border border-emerald-500/35 bg-emerald-50/50 dark:bg-emerald-950/20 p-3.5 space-y-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3185,6 +3226,21 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                         </span>
                       </div>
 
+                      <OptionalPurchaseTheftInsuranceBox
+                        value={purchaseTheftAddon}
+                        onChange={setPurchaseTheftAddon}
+                        vehicleValuePln={configured.totalPrice}
+                        vehicleKind={configured.config.isTruckCatC ? 'truck' : 'car'}
+                        hasAlarm
+                        hasImmobilizer
+                        isLuxuryOrSport={
+                          activeModel.segment === 'Supersamochód' ||
+                          activeModel.segment === 'Coupé' ||
+                          configured.totalPrice >= 220000
+                        }
+                        ownerAgeYears={age}
+                      />
+
                       <button
                         type="button"
                         disabled={!isAdult || save.balance < configured.totalPrice}
@@ -3425,6 +3481,20 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                   : bankBal >= liveOlxListing.currentPrice - 0.001;
                 return (
                   <div className="space-y-2 pt-1">
+                    <OptionalPurchaseTheftInsuranceBox
+                      value={purchaseTheftAddon}
+                      onChange={setPurchaseTheftAddon}
+                      vehicleValuePln={liveOlxListing.currentPrice}
+                      vehicleKind={liveOlxListing.config.isTruckCatC ? 'truck' : 'car'}
+                      hasAlarm={liveOlxListing.year >= 2008}
+                      hasImmobilizer={liveOlxListing.year >= 2002}
+                      isLuxuryOrSport={
+                        liveOlxListing.config.bodyType === 'coupe' ||
+                        liveOlxListing.config.bodyType === 'supercar' ||
+                        liveOlxListing.currentPrice >= 200000
+                      }
+                      ownerAgeYears={age}
+                    />
                     <button
                       type="button"
                       disabled={!isAdult || !canAfford}

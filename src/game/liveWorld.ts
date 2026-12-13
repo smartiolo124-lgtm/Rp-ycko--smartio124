@@ -3642,6 +3642,31 @@ export function getAllHomeLayouts(): HomeWorldLayout[] {
   return [PARENTS_HOME_WORLD_LAYOUT, ...RESIDENTIAL_HOME_LAYOUTS];
 }
 
+export function getParentsHomeWorldLayout(
+  save?: {
+    familyProfile?: {
+      residence?: {
+        buildingId?: string;
+        address?: string;
+      };
+    };
+  } | null
+): HomeWorldLayout {
+  const bId = save?.familyProfile?.residence?.buildingId;
+  if (bId && bId !== PARENTS_HOME_ID) {
+    const l = getHomeLayoutForBuildingId(bId);
+    if (l) {
+      return {
+        ...l,
+        isParentsHome: true,
+        shortName: `🏡 Dom Rodziców`,
+        name: `Dom Rodziców · ${save?.familyProfile?.residence?.address || l.address}`,
+      };
+    }
+  }
+  return PARENTS_HOME_WORLD_LAYOUT;
+}
+
 export function getActiveHomeWorldLayout(
   save?: {
     adulthoodHousing?: {
@@ -3654,13 +3679,20 @@ export function getActiveHomeWorldLayout(
       mode?: string;
       ownedPropertyIds?: PropertyId[];
     };
+    familyProfile?: {
+      residence?: {
+        buildingId?: string;
+        address?: string;
+      };
+    };
   } | null
 ): HomeWorldLayout {
   if (!save) return PARENTS_HOME_WORLD_LAYOUT;
+  const resolveParentsLayout = (): HomeWorldLayout => getParentsHomeWorldLayout(save);
   const ah = save.adulthoodHousing;
   const re = save.realEstate;
   if (ah?.livingStatus === 'parents') {
-    return PARENTS_HOME_WORLD_LAYOUT;
+    return resolveParentsLayout();
   }
   if (ah?.livingStatus === 'rented') {
     const pid = ah.activeRentalPropertyId || re?.propertyId;
@@ -3671,12 +3703,12 @@ export function getActiveHomeWorldLayout(
     return getHomeLayoutForPropertyId(pid);
   }
   if (ah?.livingStatus === 'homeless') {
-    return PARENTS_HOME_WORLD_LAYOUT;
+    return resolveParentsLayout();
   }
   if (re && (re.mode === 'owned' || (re.propertyId && re.propertyId !== 'dirty_old_block'))) {
     return getHomeLayoutForPropertyId(re.propertyId);
   }
-  return PARENTS_HOME_WORLD_LAYOUT;
+  return resolveParentsLayout();
 }
 
 export function isPointInsideHomeLayout(x: number, y: number, layout: HomeWorldLayout): boolean {
@@ -3712,6 +3744,11 @@ export function getAccessibleHomeBuildingIds(
       mode?: string;
       ownedPropertyIds?: PropertyId[];
     };
+    familyProfile?: {
+      residence?: {
+        buildingId?: string;
+      };
+    };
   } | null
 ): Set<string> {
   const ids = new Set<string>();
@@ -3719,7 +3756,8 @@ export function getAccessibleHomeBuildingIds(
   const re = save?.realEstate;
   // Parents' home remains permanently visitable unless homeless or kicked out without reconciliation
   if (ah?.livingStatus !== 'homeless' && (!ah?.kickedOutByParents || ah?.livingStatus === 'parents')) {
-    ids.add(PARENTS_HOME_ID);
+    const parentsBuildingId = save?.familyProfile?.residence?.buildingId || PARENTS_HOME_ID;
+    ids.add(parentsBuildingId);
   }
   if (ah?.livingStatus === 'rented') {
     const pid = ah.activeRentalPropertyId || re?.propertyId;
@@ -5045,13 +5083,20 @@ export function resolveHomeLocationSpec(
       mode?: string;
       ownedPropertyIds?: PropertyId[];
     };
+    familyProfile?: {
+      residence?: {
+        buildingId?: string;
+        address?: string;
+      };
+    };
   } | null
 ): LiveLocationSpec {
   const layout = getActiveHomeWorldLayout(save);
+  const parentsAddr = save?.familyProfile?.residence?.address || layout.address;
   return {
     id: 'home',
     name: layout.isParentsHome
-      ? 'Mój Dom · Dom Rodziców (ul. Słoneczna 12)'
+      ? `Mój Dom · Dom Rodziców (${parentsAddr})`
       : `Mój Dom · ${layout.shortName} (${layout.address})`,
     shortName: layout.isParentsHome ? 'Mój Dom (Rodzice)' : `Mój Dom (${layout.address})`,
     category: 'home',
@@ -5061,6 +5106,32 @@ export function resolveHomeLocationSpec(
     curbPoint: layout.curbPoint,
     carParkSpot: layout.drivewaySpot,
     icon: '🏠',
+  };
+}
+
+export function resolveParentsHomeLocationSpec(
+  save?: {
+    familyProfile?: {
+      residence?: {
+        buildingId?: string;
+        address?: string;
+      };
+    };
+  } | null
+): LiveLocationSpec {
+  const layout = getParentsHomeWorldLayout(save);
+  const addr = save?.familyProfile?.residence?.address || layout.address;
+  return {
+    id: 'parents_home',
+    name: `Dom Rodziców · ${addr}`,
+    shortName: '🏡 Dom Rodziców',
+    category: 'home',
+    side: layout.doorSide === 'south' ? 'north' : 'south',
+    buildingRect: layout.bounds,
+    walkPoint: layout.walkPoint,
+    curbPoint: layout.curbPoint,
+    carParkSpot: layout.drivewaySpot,
+    icon: '🏡',
   };
 }
 
@@ -5076,10 +5147,19 @@ export function getResolvedLiveLocations(
       mode?: string;
       ownedPropertyIds?: PropertyId[];
     };
+    familyProfile?: {
+      residence?: {
+        buildingId?: string;
+        address?: string;
+      };
+    };
   } | null
 ): LiveLocationSpec[] {
   const dynamicHome = resolveHomeLocationSpec(save);
-  return LIVE_LOCATIONS.map((loc) => (loc.id === 'home' ? dynamicHome : loc));
+  const dynamicParents = resolveParentsHomeLocationSpec(save);
+  return LIVE_LOCATIONS.map((loc) =>
+    loc.id === 'home' ? dynamicHome : loc.id === 'parents_home' ? dynamicParents : loc
+  );
 }
 
 export function getLiveLocationByIdResolved(
@@ -5095,9 +5175,16 @@ export function getLiveLocationByIdResolved(
       mode?: string;
       ownedPropertyIds?: PropertyId[];
     };
+    familyProfile?: {
+      residence?: {
+        buildingId?: string;
+        address?: string;
+      };
+    };
   } | null
 ): LiveLocationSpec | undefined {
   if (id === 'home') return resolveHomeLocationSpec(save);
+  if (id === 'parents_home') return resolveParentsHomeLocationSpec(save);
   return LIVE_LOCATIONS.find((l) => l.id === id);
 }
 
