@@ -3,6 +3,7 @@ import {
   Check,
   Compass,
   Dumbbell,
+  FileText,
   Footprints,
   Laptop,
   Plus,
@@ -12,7 +13,9 @@ import {
   User,
   Watch,
   X,
+  Zap,
 } from 'lucide-react';
+import { getCharacterEnergyVisualState, getPlayerAppearance } from '../game/characterAppearance';
 import { formatPLN, getExactAge } from '../game/catalog';
 import {
   equipWatch,
@@ -28,8 +31,6 @@ import {
 } from '../game/engine';
 import { getHappinessStageInfo } from '../game/happiness';
 import {
-  DEFAULT_BOTTOM_ID,
-  DEFAULT_TOP_ID,
   ELECTRONICS_CATALOG,
   equipModularClothingItem,
   getEquippedClothingCombo,
@@ -42,14 +43,16 @@ import {
   MODULAR_CLOTHING_TIER_META,
   MODULAR_SHOES,
   MODULAR_TOPS,
-  type ModularClothingItem,
 } from '../game/mallAndWardrobe';
 import {
   MILITARIA_ITEMS,
   WATCH_SHOP_CATALOG,
   ZabkaItemSpec,
 } from '../game/realEstate';
-import { SaveGame, WatchId, WatchSpec } from '../game/types';
+import { getPoliceSystemState, saveMandatToDocuments } from '../game/policeSystem';
+import { IssuedMandatDocument, SaveGame, WatchId } from '../game/types';
+import { PlayerCharacterSprite, SaveCharacterAvatar } from './PlayerCharacterSprite';
+import { MandatDocumentModal } from './police/MandatDocumentModal';
 
 interface MeCharacterViewProps {
   save: SaveGame;
@@ -59,415 +62,6 @@ interface MeCharacterViewProps {
 
 type CharacterSlot = 'head' | 'top' | 'bottom' | 'shoes' | 'watch' | 'hands';
 
-const CHARACTER_SILHOUETTE_SRC =
-  '/assets/aistudio/IMG_c148a0c3-2972-4ea1-87a0-41a772520b36_9d65f727.jpg';
-
-function CharacterModularClothingOverlay({
-  top,
-  bottom,
-}: {
-  top: ModularClothingItem;
-  bottom: ModularClothingItem;
-}) {
-  const isDefaultStart = top.id === DEFAULT_TOP_ID && bottom.id === DEFAULT_BOTTOM_ID;
-  if (isDefaultStart) {
-    return null;
-  }
-
-  const lowerTopName = top.name.toLowerCase();
-  const lowerTopTag = top.styleTag.toLowerCase();
-  const lowerBotTag = bottom.styleTag.toLowerCase();
-  const isLuxuryCoat =
-    top.tier === 'luxury' ||
-    lowerTopTag.includes('biznes') ||
-    lowerTopTag.includes('formal') ||
-    lowerTopName.includes('marynarka') ||
-    lowerTopName.includes('płaszcz') ||
-    lowerTopName.includes('garnitur');
-  const isHoodie =
-    lowerTopName.includes('bluza') ||
-    lowerTopName.includes('hoodie') ||
-    lowerTopName.includes('polar') ||
-    lowerTopName.includes('dres');
-  const isShortSleeve =
-    top.id === DEFAULT_TOP_ID ||
-    lowerTopName.includes('t-shirt') ||
-    lowerTopName.includes('koszulka') ||
-    lowerTopName.includes('polo');
-
-  const topFill = top.primaryHex;
-  const topAccent = top.accentHex || '#cbd5e1';
-  const bottomFill = bottom.primaryHex;
-  const bottomAccent = bottom.accentHex || '#475569';
-  const isFormalBottom =
-    bottom.tier === 'luxury' ||
-    bottom.tier === 'premium' ||
-    lowerBotTag.includes('biznes') ||
-    lowerBotTag.includes('formal');
-
-  return (
-    <g>
-      {bottom.id !== DEFAULT_BOTTOM_ID && (
-        <g>
-          <path
-            d="M107 564 Q180 572 253 564 L254 640 L186 640 L182 606 L178 606 L174 640 L106 640 Z"
-            fill={bottomFill}
-          />
-          <rect x="108" y="560" width="144" height="10" rx="2" fill={bottomAccent} opacity="0.72" />
-          <line x1="115" y1="572" x2="115" y2="640" stroke={bottomAccent} strokeWidth="2" opacity="0.6" />
-          <line x1="245" y1="572" x2="245" y2="640" stroke={bottomAccent} strokeWidth="2" opacity="0.6" />
-          {isFormalBottom && (
-            <rect x="171" y="560" width="18" height="10" rx="2" fill="#facc15" opacity="0.85" />
-          )}
-        </g>
-      )}
-
-      {top.id !== DEFAULT_TOP_ID && (
-        <g>
-          {isShortSleeve ? (
-            <>
-              <path
-                d="M94 311 C82 325 76 355 78 395 L112 396 L114 318 Z"
-                fill={topFill}
-              />
-              <path
-                d="M266 311 C278 325 284 355 282 395 L248 396 L246 318 Z"
-                fill={topFill}
-              />
-            </>
-          ) : (
-            <>
-              <path
-                d="M94 311 C80 326 70 375 74 432 L80 572 L109 572 L115 432 L114 318 Z"
-                fill={topFill}
-              />
-              <path
-                d="M266 311 C280 326 290 375 286 432 L280 572 L251 572 L245 432 L246 318 Z"
-                fill={topFill}
-              />
-              <rect x="79" y="556" width="31" height="15" rx="4" fill={topAccent} opacity="0.45" />
-              <rect x="250" y="556" width="31" height="15" rx="4" fill={topAccent} opacity="0.45" />
-            </>
-          )}
-
-          <path
-            d="M148 289 Q180 308 212 289 L266 311 L252 430 L254 566 Q180 576 106 566 L108 430 L94 311 Z"
-            fill={topFill}
-          />
-
-          {isLuxuryCoat ? (
-            <>
-              <path d="M158 292 L202 292 L180 426 Z" fill="#f8fafc" />
-              <path
-                d="M148 289 L180 428 L134 388 L143 364 L132 348 Z"
-                fill={topFill}
-                stroke={topAccent}
-                strokeWidth="1.8"
-              />
-              <path
-                d="M212 289 L180 428 L226 388 L217 364 L228 348 Z"
-                fill={topFill}
-                stroke={topAccent}
-                strokeWidth="1.8"
-              />
-              <circle cx="174" cy="446" r="4" fill={topAccent} />
-              <circle cx="174" cy="488" r="4" fill={topAccent} />
-            </>
-          ) : isHoodie ? (
-            <>
-              <path
-                d="M138 292 Q180 322 222 292 Q212 276 180 282 Q148 276 138 292 Z"
-                fill={topFill}
-                stroke={topAccent}
-                strokeWidth="2"
-              />
-              <path d="M167 308 L164 366" stroke={topAccent} strokeWidth="2.4" strokeLinecap="round" />
-              <path d="M193 308 L196 366" stroke={topAccent} strokeWidth="2.4" strokeLinecap="round" />
-              <path
-                d="M132 480 L228 480 L236 544 Q180 550 124 544 Z"
-                fill={topFill}
-                stroke={topAccent}
-                strokeWidth="1.6"
-                opacity="0.82"
-              />
-            </>
-          ) : (
-            <>
-              <path
-                d="M150 291 Q180 315 210 291"
-                fill="none"
-                stroke={topAccent}
-                strokeWidth="3"
-                strokeLinecap="round"
-              />
-              {!isShortSleeve && (
-                <line x1="180" y1="304" x2="180" y2="564" stroke={topAccent} strokeWidth="2" opacity="0.65" />
-              )}
-            </>
-          )}
-
-          {(top.tier === 'premium' || top.tier === 'luxury') && (
-            <circle cx="218" cy="364" r="5" fill={topAccent} opacity="0.88" />
-          )}
-        </g>
-      )}
-    </g>
-  );
-}
-
-function CharacterWatchOverlay({ watch }: { watch: WatchSpec | null }) {
-  if (!watch) return null;
-
-  return (
-    <g>
-      {/* Strap wrapping around character's left wrist (viewer left arm) */}
-      <rect
-        x="79"
-        y="559"
-        width="30"
-        height="8"
-        rx="2.5"
-        fill={watch.strapHex}
-        stroke="#09090b"
-        strokeWidth="0.9"
-      />
-      {/* Watch bezel & case */}
-      <circle
-        cx="94"
-        cy="563"
-        r="8.5"
-        fill={watch.caseHex}
-        stroke="#0f172a"
-        strokeWidth="1.1"
-      />
-      {/* Watch dial */}
-      <circle cx="94" cy="563" r="5.8" fill={watch.dialHex} />
-      {/* Crown */}
-      <rect x="102" y="561.5" width="2.8" height="3" rx="0.8" fill={watch.caseHex} />
-      {/* Watch hands */}
-      <line x1="94" y1="563" x2="94" y2="558.8" stroke="#f8fafc" strokeWidth="1.2" strokeLinecap="round" />
-      <line x1="94" y1="563" x2="97.5" y2="564.2" stroke="#fde047" strokeWidth="1.1" strokeLinecap="round" />
-      {/* Diamond bezel studs + sparkle glints for luxury diamond watches */}
-      {watch.hasDiamonds && (
-        <g>
-          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
-            const rad = (i * Math.PI) / 4;
-            return (
-              <circle
-                key={i}
-                cx={94 + Math.cos(rad) * 7.2}
-                cy={563 + Math.sin(rad) * 7.2}
-                r="1.15"
-                fill="#e0f2fe"
-              />
-            );
-          })}
-          <path d="M84 551 L86 554 L89 554 L86.5 556 L87.5 559 L84 557 L80.5 559 L81.5 556 L79 554 L82 554 Z" fill="#fef08a" opacity="0.92" />
-        </g>
-      )}
-    </g>
-  );
-}
-
-function CharacterBalaclavaOverlay({ balaclavaId }: { balaclavaId: string | null }) {
-  if (!balaclavaId) return null;
-
-  if (balaclavaId === 'balaclava_neck_gaiter') {
-    // Tactical Neck Gaiter / Half-face mask (covers nose bridge down to neck, eyes/hair stay visible!)
-    return (
-      <g>
-        <path
-          d="M119 196 Q180 185 241 196 C243 224 236 254 206 274 L206 303 Q180 315 154 303 L154 274 C124 254 117 224 119 196 Z"
-          fill="#18181b"
-          stroke="#27272a"
-          strokeWidth="2"
-        />
-        {/* Breathable mesh vent lines */}
-        <path d="M150 226 Q180 232 210 226" fill="none" stroke="#3f3f46" strokeWidth="2" strokeLinecap="round" />
-        <path d="M156 237 Q180 242 204 237" fill="none" stroke="#3f3f46" strokeWidth="2" strokeLinecap="round" />
-        <path d="M162 248 Q180 252 198 248" fill="none" stroke="#3f3f46" strokeWidth="1.8" strokeLinecap="round" />
-        <path d="M156 286 Q180 294 204 286" fill="none" stroke="#27272a" strokeWidth="2.5" />
-      </g>
-    );
-  }
-
-  if (balaclavaId === 'balaclava_thermo_3h') {
-    // 3-hole Thermoactive Balaclava (two separate eye holes + mouth slit)
-    return (
-      <g>
-        <path
-          fillRule="evenodd"
-          d="
-            M180 76
-            C126 76 105 114 106 168
-            C102 184 102 206 115 216
-            C122 246 138 264 154 272
-            L152 304
-            Q180 316 208 304
-            L206 272
-            C222 264 238 246 245 216
-            C258 206 258 184 254 168
-            C255 114 234 76 180 76 Z
-            M152 174 A17 11 0 1 0 152 196 A17 11 0 1 0 152 174 Z
-            M208 174 A17 11 0 1 0 208 196 A17 11 0 1 0 208 174 Z
-            M180 228 A15 6.5 0 1 0 180 241 A15 6.5 0 1 0 180 228 Z
-          "
-          fill="#111318"
-        />
-        {/* Stitched eye/mouth rims & center tactical seam */}
-        <ellipse cx="152" cy="185" rx="17" ry="11" fill="none" stroke="#3f3f46" strokeWidth="2.2" />
-        <ellipse cx="208" cy="185" rx="17" ry="11" fill="none" stroke="#3f3f46" strokeWidth="2.2" />
-        <ellipse cx="180" cy="234.5" rx="15" ry="6.5" fill="none" stroke="#3f3f46" strokeWidth="2" />
-        <path d="M180 82 L180 165" stroke="#27272a" strokeWidth="1.6" strokeDasharray="4 3" />
-      </g>
-    );
-  }
-
-  if (balaclavaId === 'balaclava_neoprene_skull') {
-    // Neoprene Tactical Balaclava with Skull Jaw Print
-    return (
-      <g>
-        <path
-          fillRule="evenodd"
-          d="
-            M180 76
-            C126 76 105 114 106 168
-            C102 184 102 206 115 216
-            C122 246 138 264 154 272
-            L152 304
-            Q180 316 208 304
-            L206 272
-            C222 264 238 246 245 216
-            C258 206 258 184 254 168
-            C255 114 234 76 180 76 Z
-            M132 174 Q180 167 228 174 Q233 185 227 197 Q180 202 133 197 Q127 185 132 174 Z
-          "
-          fill="#09090b"
-        />
-        {/* Stylized white tactical skull nose + jaw print */}
-        <path d="M174 214 L180 203 L186 214 Z" fill="#e4e4e7" opacity="0.92" />
-        <path
-          d="M144 226 Q180 232 216 226 L211 254 Q180 264 149 254 Z"
-          fill="none"
-          stroke="#e4e4e7"
-          strokeWidth="2.2"
-          opacity="0.9"
-        />
-        {/* Teeth bars */}
-        {[157, 166, 175, 185, 194, 203].map((tx) => (
-          <line
-            key={tx}
-            x1={tx}
-            y1="229"
-            x2={tx}
-            y2="253"
-            stroke="#e4e4e7"
-            strokeWidth="3.2"
-            strokeLinecap="round"
-            opacity="0.92"
-          />
-        ))}
-        <path d="M146 241 Q180 245 214 241" stroke="#09090b" strokeWidth="2.2" fill="none" />
-      </g>
-    );
-  }
-
-  // Default: balaclava_cotton_1h (1-hole classic cotton balaclava)
-  return (
-    <g>
-      <path
-        fillRule="evenodd"
-        d="
-          M180 76
-          C126 76 105 114 106 168
-          C102 184 102 206 115 216
-          C122 246 138 264 154 272
-          L152 304
-          Q180 316 208 304
-          L206 272
-          C222 264 238 246 245 216
-          C258 206 258 184 254 168
-          C255 114 234 76 180 76 Z
-          M132 172 Q180 165 228 172 Q233 185 227 198 Q180 204 133 198 Q127 185 132 172 Z
-        "
-        fill="#18181b"
-      />
-      <path
-        d="M132 172 Q180 165 228 172 Q233 185 227 198 Q180 204 133 198 Q127 185 132 172 Z"
-        fill="none"
-        stroke="#3f3f46"
-        strokeWidth="2.2"
-      />
-    </g>
-  );
-}
-
-function CharacterGlovesOverlay({ glovesId }: { glovesId: string | null }) {
-  if (!glovesId) return null;
-
-  const palette: Record<
-    string,
-    { fill: string; cuff: string; accent: string; stroke: string }
-  > = {
-    gloves_nitrile: {
-      fill: '#1e293b',
-      cuff: '#0f172a',
-      accent: '#38bdf8',
-      stroke: '#334155',
-    },
-    gloves_work: {
-      fill: '#475569',
-      cuff: '#eab308',
-      accent: '#facc15',
-      stroke: '#1e293b',
-    },
-    gloves_mechanix: {
-      fill: '#18181b',
-      cuff: '#09090b',
-      accent: '#e4e4e7',
-      stroke: '#3f3f46',
-    },
-    gloves_leather: {
-      fill: '#1c1917',
-      cuff: '#0c0a09',
-      accent: '#78716c',
-      stroke: '#44403c',
-    },
-    gloves_kevlar: {
-      fill: '#27272a',
-      cuff: '#365314',
-      accent: '#a3e635',
-      stroke: '#52525b',
-    },
-  };
-
-  const c = palette[glovesId] || palette.gloves_mechanix;
-
-  return (
-    <g>
-      {/* Left Hand Glove */}
-      <path
-        d="M80 572 L108 572 L113 594 C118 604 121 618 117 627 C113 632 107 624 103 614 L102 640 L76 640 C75 620 75 596 80 572 Z"
-        fill={c.fill}
-        stroke={c.stroke}
-        strokeWidth="1.5"
-      />
-      <rect x="78" y="569" width="31" height="10" rx="3" fill={c.cuff} />
-      <rect x="81" y="592" width="23" height="5" rx="2.5" fill={c.accent} opacity="0.82" />
-
-      {/* Right Hand Glove */}
-      <path
-        d="M280 572 L252 572 L247 594 C242 604 239 618 243 627 C247 632 253 624 257 614 L258 640 L284 640 C285 620 285 596 280 572 Z"
-        fill={c.fill}
-        stroke={c.stroke}
-        strokeWidth="1.5"
-      />
-      <rect x="251" y="569" width="31" height="10" rx="3" fill={c.cuff} />
-      <rect x="256" y="592" width="23" height="5" rx="2.5" fill={c.accent} opacity="0.82" />
-    </g>
-  );
-}
-
 export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
   save,
   onUpdateSave,
@@ -475,9 +69,15 @@ export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
 }) => {
   const [selectedSlot, setSelectedSlot] = useState<CharacterSlot>('top');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [previewMandat, setPreviewMandat] = useState<IssuedMandatDocument | null>(null);
 
   const age = getExactAge(save.birthDate, save.currentDate);
   const legal = getLegalState(save);
+  const policeState = useMemo(() => getPoliceSystemState(save), [save]);
+  const savedMandaty = useMemo(
+    () => policeState.issuedMandaty.filter((m) => m.savedToDocuments),
+    [policeState.issuedMandaty]
+  );
   const backpack = useMemo(() => getPlayerBackpack(save), [save]);
   const equippedGear = useMemo(() => getEquippedGear(save), [save]);
   const wardrobe = useMemo(() => getPlayerModularWardrobe(save), [save]);
@@ -574,6 +174,11 @@ export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
     () => getHappinessStageInfo(save.happiness, save.substances),
     [save.happiness, save.substances]
   );
+  const appearance = useMemo(() => getPlayerAppearance(save), [save]);
+  const energyVisual = useMemo(
+    () => getCharacterEnergyVisualState(save.energy),
+    [save.energy]
+  );
 
   const maskingBreakdownParts: string[] = [];
   if (masking.balaclavaSpec) maskingBreakdownParts.push('Kominiarka');
@@ -668,160 +273,147 @@ export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
             />
 
             {/* Interactive Stage Frame */}
-            <div className="relative w-full max-w-[470px] flex items-center justify-center">
-              {/* Connecting Thin SVG Leader Lines from the 3 "+" buttons to Head / Torso / Hands */}
+            <div className="relative w-full max-w-[470px] aspect-[470/480] flex items-center justify-center">
+              {/* Connecting Thin SVG Leader Lines from the 6 "+" buttons to anatomical slots */}
               <svg
-                viewBox="0 0 470 540"
+                viewBox="0 0 470 480"
                 className="pointer-events-none absolute inset-0 w-full h-full z-10"
                 preserveAspectRatio="xMidYMid meet"
                 aria-hidden="true"
               >
                 {/* Head leader line (right "+" -> head) */}
                 <line
-                  x1="382"
-                  y1="142"
-                  x2="285"
-                  y2="162"
+                  x1="410"
+                  y1="84"
+                  x2="260"
+                  y2="105"
                   stroke={selectedSlot === 'head' ? '#38bdf8' : 'rgba(226,232,240,0.55)'}
                   strokeWidth={selectedSlot === 'head' ? '2' : '1.4'}
                   strokeDasharray={selectedSlot === 'head' ? undefined : '4 3'}
                 />
                 <circle
-                  cx="285"
-                  cy="162"
+                  cx="260"
+                  cy="105"
                   r="4"
                   fill={selectedSlot === 'head' ? '#38bdf8' : '#e2e8f0'}
                 />
 
                 {/* Top / Bluza leader line (left "+" -> chest) */}
                 <line
-                  x1="88"
-                  y1="260"
-                  x2="188"
-                  y2="305"
+                  x1="60"
+                  y1="166"
+                  x2="214"
+                  y2="195"
                   stroke={selectedSlot === 'top' ? '#fbbf24' : 'rgba(226,232,240,0.55)'}
                   strokeWidth={selectedSlot === 'top' ? '2' : '1.4'}
                   strokeDasharray={selectedSlot === 'top' ? undefined : '4 3'}
                 />
                 <circle
-                  cx="188"
-                  cy="305"
+                  cx="214"
+                  cy="195"
                   r="4"
                   fill={selectedSlot === 'top' ? '#fbbf24' : '#e2e8f0'}
                 />
 
-                {/* Bottom / Spodnie leader line (left "+" -> waist/legs) */}
+                {/* Bottom / Spodnie leader line (left "+" -> trouser leg) */}
                 <line
-                  x1="88"
-                  y1="382"
-                  x2="196"
-                  y2="465"
+                  x1="60"
+                  y1="372"
+                  x2="216"
+                  y2="345"
                   stroke={selectedSlot === 'bottom' ? '#818cf8' : 'rgba(226,232,240,0.55)'}
                   strokeWidth={selectedSlot === 'bottom' ? '2' : '1.4'}
                   strokeDasharray={selectedSlot === 'bottom' ? undefined : '4 3'}
                 />
                 <circle
-                  cx="196"
-                  cy="465"
+                  cx="216"
+                  cy="345"
                   r="4"
                   fill={selectedSlot === 'bottom' ? '#818cf8' : '#e2e8f0'}
                 />
 
                 {/* Hands leader line (right "+" -> right hand) */}
                 <line
-                  x1="382"
-                  y1="330"
-                  x2="301"
-                  y2="445"
+                  x1="410"
+                  y1="252"
+                  x2="294"
+                  y2="280"
                   stroke={selectedSlot === 'hands' ? '#34d399' : 'rgba(226,232,240,0.55)'}
                   strokeWidth={selectedSlot === 'hands' ? '2' : '1.4'}
                   strokeDasharray={selectedSlot === 'hands' ? undefined : '4 3'}
                 />
                 <circle
-                  cx="301"
-                  cy="445"
+                  cx="294"
+                  cy="280"
                   r="4"
                   fill={selectedSlot === 'hands' ? '#34d399' : '#e2e8f0'}
                 />
 
                 {/* Watch leader line (left "+" -> left wrist) */}
                 <line
-                  x1="88"
-                  y1="485"
-                  x2="174"
-                  y2="478"
+                  x1="60"
+                  y1="267"
+                  x2="176"
+                  y2="266"
                   stroke={selectedSlot === 'watch' ? '#eab308' : 'rgba(226,232,240,0.55)'}
                   strokeWidth={selectedSlot === 'watch' ? '2' : '1.4'}
                   strokeDasharray={selectedSlot === 'watch' ? undefined : '4 3'}
                 />
                 <circle
-                  cx="174"
-                  cy="478"
+                  cx="176"
+                  cy="266"
                   r="4"
                   fill={selectedSlot === 'watch' ? '#eab308' : '#e2e8f0'}
                 />
 
-                {/* Shoes leader line (right "+" -> bottom) */}
+                {/* Shoes leader line (right "+" -> right shoe) */}
                 <line
-                  x1="382"
-                  y1="485"
-                  x2="265"
-                  y2="518"
+                  x1="410"
+                  y1="392"
+                  x2="260"
+                  y2="424"
                   stroke={selectedSlot === 'shoes' ? '#f97316' : 'rgba(226,232,240,0.55)'}
                   strokeWidth={selectedSlot === 'shoes' ? '2' : '1.4'}
                   strokeDasharray={selectedSlot === 'shoes' ? undefined : '4 3'}
                 />
                 <circle
-                  cx="265"
-                  cy="518"
+                  cx="260"
+                  cy="424"
                   r="4"
                   fill={selectedSlot === 'shoes' ? '#f97316' : '#e2e8f0'}
                 />
               </svg>
 
-              {/* Character Portrait + Live Layered SVG Gear (exact 9:16 coordinate lock) */}
-              <div className="relative w-[200px] sm:w-[216px] aspect-[9/16] select-none">
-                <img
-                  src={CHARACTER_SILHOUETTE_SRC}
-                  alt="Sylwetka postaci"
-                  className="w-full h-full object-contain block"
-                  draggable={false}
+              {/* Customizable Character Portrait + Live Layered Clothes, Shoes, Gear, Mood & Energy */}
+              <div className="relative h-[92%] aspect-[9/16] select-none flex items-center justify-center">
+                <PlayerCharacterSprite
+                  appearance={appearance}
+                  top={combo.top}
+                  bottom={combo.bottom}
+                  shoes={combo.shoes}
+                  watch={equippedWatch}
+                  balaclavaId={equippedGear.balaclavaId}
+                  glovesId={equippedGear.glovesId}
+                  energy={save.energy}
+                  happiness={moodInfo.value}
+                  isSyntheticEuphoria={moodInfo.isSyntheticEuphoria}
+                  variant="full"
+                  className="w-full h-full"
                 />
 
-                <svg
-                  viewBox="0 0 360 640"
-                  className="pointer-events-none absolute inset-0 w-full h-full"
-                  preserveAspectRatio="xMidYMid meet"
-                  aria-label="Podgląd założonego wyposażenia"
-                >
-                  {/* Subtle facial expression mood overlay when face is visible */}
-                  {!equippedGear.balaclavaId && moodInfo.value <= 25 && (
-                    <g opacity="0.82">
-                      <path d="M161 134 L173 139" stroke="#1e293b" strokeWidth="2.4" strokeLinecap="round" />
-                      <path d="M199 134 L187 139" stroke="#1e293b" strokeWidth="2.4" strokeLinecap="round" />
-                      <path d="M169 170 Q180 162 191 170" fill="none" stroke="#334155" strokeWidth="2.2" strokeLinecap="round" />
-                    </g>
-                  )}
-                  {!equippedGear.balaclavaId && moodInfo.value >= 67 && (
-                    <g opacity="0.82">
-                      <path d="M169 165 Q180 174 191 165" fill="none" stroke="#9f1239" strokeWidth="2.3" strokeLinecap="round" />
-                    </g>
-                  )}
-                  <CharacterModularClothingOverlay top={combo.top} bottom={combo.bottom} />
-                  <CharacterWatchOverlay watch={equippedWatch} />
-                  <CharacterBalaclavaOverlay balaclavaId={equippedGear.balaclavaId} />
-                  <CharacterGlovesOverlay glovesId={equippedGear.glovesId} />
-                </svg>
-
-                {/* Subtle portrait facial mood tag */}
-                <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 rounded-lg bg-slate-950/80 border border-white/15 px-2.5 py-0.5 text-[10px] font-semibold text-slate-100 whitespace-nowrap shadow">
+                {/* Subtle live mood + energy tag */}
+                <div className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 rounded-lg bg-slate-950/85 border border-white/15 px-2.5 py-0.5 text-[10px] font-semibold text-slate-100 whitespace-nowrap shadow">
                   <span>{moodInfo.emoji}</span>
                   <span>{equippedGear.balaclavaId ? moodInfo.displayLabel : moodInfo.facialMoodText}</span>
+                  <span className="text-slate-500">·</span>
+                  <span className="font-mono tabular-nums text-emerald-300">
+                    ⚡ {Math.round(save.energy)}%
+                  </span>
                 </div>
               </div>
 
               {/* 1. HEAD "+" BUTTON (Top-Right) */}
-              <div className="absolute right-1 sm:right-2 top-[18%] z-20 flex flex-col items-center gap-1">
+              <div className="absolute right-1 sm:right-2 top-[13%] z-20 flex flex-col items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setSelectedSlot('head')}
@@ -846,7 +438,7 @@ export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
               </div>
 
               {/* 2. TOP / BLUZA "+" BUTTON (Upper-Left) */}
-              <div className="absolute left-1 sm:left-2 top-[40%] z-20 flex flex-col items-center gap-1">
+              <div className="absolute left-1 sm:left-2 top-[30%] z-20 flex flex-col items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setSelectedSlot('top')}
@@ -864,52 +456,8 @@ export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
                 </span>
               </div>
 
-              {/* 3. BOTTOM / SPODNIE "+" BUTTON (Mid-Left) */}
-              <div className="absolute left-1 sm:left-2 top-[62%] z-20 flex flex-col items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setSelectedSlot('bottom')}
-                  aria-label="Spodnie"
-                  className={`relative w-11 h-11 rounded-full border-2 flex items-center justify-center transition-all cursor-pointer shadow-lg ${
-                    selectedSlot === 'bottom'
-                      ? 'border-indigo-400 bg-indigo-500 text-white scale-105'
-                      : 'border-indigo-400/80 bg-slate-900/90 text-indigo-300 hover:bg-slate-800'
-                  }`}
-                >
-                  <span className="text-base leading-none">{combo.bottom.icon}</span>
-                </button>
-                <span className="text-[10px] font-semibold tracking-wide text-slate-100 bg-slate-950/75 px-2 py-0.5 rounded-md whitespace-nowrap">
-                  Spodnie
-                </span>
-              </div>
-
-              {/* 4. HANDS "+" BUTTON (Mid-Right) */}
-              <div className="absolute right-1 sm:right-2 top-[53%] z-20 flex flex-col items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setSelectedSlot('hands')}
-                  aria-label="Ręce i rękawiczki"
-                  className={`relative w-11 h-11 rounded-full border-2 flex items-center justify-center transition-all cursor-pointer shadow-lg ${
-                    selectedSlot === 'hands'
-                      ? 'border-emerald-400 bg-emerald-500 text-slate-950 scale-105'
-                      : equippedGear.glovesId
-                        ? 'border-emerald-400 bg-slate-900/90 text-emerald-300 hover:bg-slate-800'
-                        : 'border-white/75 bg-slate-900/80 text-white hover:bg-slate-800 hover:border-emerald-300'
-                  }`}
-                >
-                  {equippedGear.glovesId ? (
-                    <span className="text-base leading-none">🧤</span>
-                  ) : (
-                    <Plus className="w-4 h-4" />
-                  )}
-                </button>
-                <span className="text-[10px] font-semibold tracking-wide text-slate-100 bg-slate-950/75 px-2 py-0.5 rounded-md whitespace-nowrap">
-                  Ręce
-                </span>
-              </div>
-
-              {/* 5. WATCH "+" BUTTON (Lower-Left) */}
-              <div className="absolute left-1 sm:left-2 bottom-[6%] z-20 flex flex-col items-center gap-1">
+              {/* 3. WATCH "+" BUTTON (Mid-Left) */}
+              <div className="absolute left-1 sm:left-2 top-[51%] z-20 flex flex-col items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setSelectedSlot('watch')}
@@ -933,8 +481,52 @@ export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
                 </span>
               </div>
 
+              {/* 4. HANDS "+" BUTTON (Mid-Right) */}
+              <div className="absolute right-1 sm:right-2 top-[48%] z-20 flex flex-col items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedSlot('hands')}
+                  aria-label="Ręce i rękawiczki"
+                  className={`relative w-11 h-11 rounded-full border-2 flex items-center justify-center transition-all cursor-pointer shadow-lg ${
+                    selectedSlot === 'hands'
+                      ? 'border-emerald-400 bg-emerald-500 text-slate-950 scale-105'
+                      : equippedGear.glovesId
+                        ? 'border-emerald-400 bg-slate-900/90 text-emerald-300 hover:bg-slate-800'
+                        : 'border-white/75 bg-slate-900/80 text-white hover:bg-slate-800 hover:border-emerald-300'
+                  }`}
+                >
+                  {equippedGear.glovesId ? (
+                    <span className="text-base leading-none">🧤</span>
+                  ) : (
+                    <Plus className="w-4 h-4" />
+                  )}
+                </button>
+                <span className="text-[10px] font-semibold tracking-wide text-slate-100 bg-slate-950/75 px-2 py-0.5 rounded-md whitespace-nowrap">
+                  Ręce
+                </span>
+              </div>
+
+              {/* 5. BOTTOM / SPODNIE "+" BUTTON (Lower-Left) */}
+              <div className="absolute left-1 sm:left-2 top-[73%] z-20 flex flex-col items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedSlot('bottom')}
+                  aria-label="Spodnie"
+                  className={`relative w-11 h-11 rounded-full border-2 flex items-center justify-center transition-all cursor-pointer shadow-lg ${
+                    selectedSlot === 'bottom'
+                      ? 'border-indigo-400 bg-indigo-500 text-white scale-105'
+                      : 'border-indigo-400/80 bg-slate-900/90 text-indigo-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="text-base leading-none">{combo.bottom.icon}</span>
+                </button>
+                <span className="text-[10px] font-semibold tracking-wide text-slate-100 bg-slate-950/75 px-2 py-0.5 rounded-md whitespace-nowrap">
+                  Spodnie
+                </span>
+              </div>
+
               {/* 6. SHOES / BUTY "+" BUTTON (Lower-Right) */}
-              <div className="absolute right-1 sm:right-2 bottom-[6%] z-20 flex flex-col items-center gap-1">
+              <div className="absolute right-1 sm:right-2 top-[77%] z-20 flex flex-col items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setSelectedSlot('shoes')}
@@ -1052,6 +644,46 @@ export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
                   </strong>
                 </span>
               </div>
+            </div>
+
+            {/* Energy & Posture State Bar */}
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+                  <Zap
+                    className={`w-3.5 h-3.5 ${
+                      energyVisual.level === 'high'
+                        ? 'text-emerald-500'
+                        : energyVisual.level === 'normal'
+                          ? 'text-sky-500'
+                          : energyVisual.level === 'low'
+                            ? 'text-amber-500'
+                            : 'text-rose-500'
+                    }`}
+                  />
+                  <span>Energia i postawa: {energyVisual.label}</span>
+                </span>
+                <span className="font-mono font-extrabold tabular-nums text-slate-900 dark:text-white">
+                  {Math.round(save.energy)}%
+                </span>
+              </div>
+              <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    energyVisual.level === 'high'
+                      ? 'bg-emerald-500'
+                      : energyVisual.level === 'normal'
+                        ? 'bg-sky-500'
+                        : energyVisual.level === 'low'
+                          ? 'bg-amber-500'
+                          : 'bg-rose-500'
+                  }`}
+                  style={{ width: `${Math.max(save.energy, 3)}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                {energyVisual.postureText}
+              </p>
             </div>
 
             {/* Emotional Mood & Happiness Stage Panel */}
@@ -1539,6 +1171,69 @@ export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Dokumenty postaci — Zapisane Mandaty Karne */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <FileText className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+            <h3 className="font-display text-base font-bold text-slate-950 dark:text-white">
+              Dokumenty postaci · Mandaty Karne ({savedMandaty.length})
+            </h3>
+          </div>
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            Wszystkie wydane blankiety: {policeState.issuedMandaty.length}
+          </span>
+        </div>
+
+        {savedMandaty.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Brak zapisanych mandatów w dokumentach postaci. Przyjęte mandaty możesz zapisać bezpośrednio po kontroli lub w aplikacji mObywatel.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {savedMandaty.map((mandat) => (
+              <div
+                key={mandat.id}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-mono text-xs font-bold text-slate-900 dark:text-white">
+                    Seria {mandat.series} nr {mandat.number} · {formatPLN(mandat.amountPln)}
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                    {mandat.offenseDescription}
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    {mandat.issuedDate} {mandat.issuedTime} · {mandat.location}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMandat(mandat)}
+                  className="shrink-0 whitespace-nowrap rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-950 px-3 py-1.5 text-xs font-bold cursor-pointer hover:opacity-90"
+                >
+                  Otwórz dokument
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {previewMandat && (
+        <MandatDocumentModal
+          mandat={
+            policeState.issuedMandaty.find((m) => m.id === previewMandat.id) || previewMandat
+          }
+          onSaveToDocuments={(mId) => {
+            const res = saveMandatToDocuments(save, mId);
+            onUpdateSave(res.nextState);
+            showFeedback('ok', res.message);
+          }}
+          onClose={() => setPreviewMandat(null)}
+        />
+      )}
     </div>
   );
 };
@@ -1547,32 +1242,12 @@ export const CharacterAvatarThumb: React.FC<{
   save: SaveGame;
   className?: string;
 }> = ({ save, className = 'w-16 h-16' }) => {
-  const combo = getEquippedClothingCombo(save);
-  const equippedGear = getEquippedGear(save);
-
   return (
-    <div
-      className={`relative overflow-hidden rounded-full bg-[#223747] select-none shrink-0 ${className}`}
-      aria-label={`Awatar postaci ${save.playerName}`}
-    >
-      <div className="absolute left-1/2 -translate-x-1/2 -top-[14%] w-[162%] aspect-[9/16]">
-        <img
-          src={CHARACTER_SILHOUETTE_SRC}
-          alt={save.playerName}
-          className="w-full h-full object-contain block"
-          draggable={false}
-        />
-        <svg
-          viewBox="0 0 360 640"
-          className="pointer-events-none absolute inset-0 w-full h-full"
-          preserveAspectRatio="xMidYMid meet"
-          aria-hidden="true"
-        >
-          <CharacterModularClothingOverlay top={combo.top} bottom={combo.bottom} />
-          <CharacterBalaclavaOverlay balaclavaId={equippedGear.balaclavaId} />
-        </svg>
-      </div>
-    </div>
+    <SaveCharacterAvatar
+      save={save}
+      variant="portrait"
+      className={`rounded-full ${className}`}
+    />
   );
 };
 

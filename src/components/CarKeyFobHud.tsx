@@ -232,7 +232,9 @@ export const CarKeyFobHud: React.FC<CarKeyFobHudProps> = ({
 
   const stylePosition: React.CSSProperties = clampedCustom
     ? { left: `${clampedCustom.x}px`, top: `${clampedCustom.y}px`, position: 'fixed' }
-    : { right: '12px', top: '124px', position: 'fixed' };
+    : isDriving
+      ? { left: '8px', top: '82px', position: 'fixed' }
+      : { right: '12px', top: '124px', position: 'fixed' };
 
   const keyGraphicUrl = getCarKeyDisplayGraphicUrl(profile);
 
@@ -252,13 +254,13 @@ export const CarKeyFobHud: React.FC<CarKeyFobHudProps> = ({
         ? 'text-rose-400'
         : 'text-emerald-400';
 
-  const transformOrigin = isCustomPositioned ? 'top left' : 'top right';
+  const transformOrigin = isCustomPositioned || isDriving ? 'top left' : 'top right';
 
   return (
     <div
       style={stylePosition}
       className={`pointer-events-auto z-40 select-none touch-none flex flex-col ${
-        isCustomPositioned ? 'items-start' : 'items-end'
+        isCustomPositioned || isDriving ? 'items-start' : 'items-end'
       }`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -288,22 +290,24 @@ export const CarKeyFobHud: React.FC<CarKeyFobHudProps> = ({
             src={keyGraphicUrl}
             alt={`Kluczyk ${profile.brandLabel}`}
             draggable={false}
-            className="w-14 h-14 sm:w-16 sm:h-16 object-contain pointer-events-none select-none"
+            className={`${isDriving ? 'w-8 h-8 sm:w-9 sm:h-9 opacity-85' : 'w-14 h-14 sm:w-16 sm:h-16'} object-contain pointer-events-none select-none`}
             style={{
               background: 'transparent',
               filter: 'drop-shadow(0 5px 10px rgba(0, 0, 0, 0.72))',
             }}
             referrerPolicy="no-referrer"
           />
-          <span
-            className={`mt-0.5 text-[10px] font-black uppercase tracking-wider font-mono whitespace-nowrap pointer-events-none ${statusTextColorClass}`}
-            style={{
-              textShadow: '0 1px 4px rgba(0,0,0,0.96), 0 0 2px rgba(0,0,0,0.96)',
-            }}
-          >
-            {statusText}
-          </span>
-          {profile.hasKeyless && (
+          {!isDriving && (
+            <span
+              className={`mt-0.5 text-[10px] font-black uppercase tracking-wider font-mono whitespace-nowrap pointer-events-none ${statusTextColorClass}`}
+              style={{
+                textShadow: '0 1px 4px rgba(0,0,0,0.96), 0 0 2px rgba(0,0,0,0.96)',
+              }}
+            >
+              {statusText}
+            </span>
+          )}
+          {profile.hasKeyless && !isDriving && (
             <span
               className="text-[8px] font-extrabold uppercase tracking-widest text-sky-300/95 pointer-events-none"
               style={{

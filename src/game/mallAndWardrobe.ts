@@ -2302,9 +2302,11 @@ export function pickupHomeOnlineOrders(
   let nextState: SaveGame = { ...state };
   const unpackedNames: string[] = [];
 
+  let hasClothing = false;
   for (const ord of targetOrders) {
     for (const item of ord.items) {
-      nextState = grantPurchasedItemToPlayer(nextState, item.kind, item.itemId, false);
+      if (item.kind === 'clothing') hasClothing = true;
+      nextState = grantPurchasedItemToPlayer(nextState, item.kind, item.itemId, true);
       unpackedNames.push(item.name);
     }
   }
@@ -2330,7 +2332,7 @@ export function pickupHomeOnlineOrders(
         id: `ev_pkg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         date: state.currentDate,
         title: `📦 Odebrano paczki w domu (${targetOrders.length})`,
-        description: `Rozpakowano: ${unpackedNames.join(', ')}. Przedmioty są już dostępne w szafie i w domu.`,
+        description: `Rozpakowano: ${unpackedNames.join(', ')}.${hasClothing ? ' Nowe ubrania od razu założono!' : ' Przedmioty są już dostępne w szafie i w domu.'}`,
         tone: 'positive' as const,
       },
       ...(nextState.events || []),
@@ -2340,7 +2342,7 @@ export function pickupHomeOnlineOrders(
   return {
     nextState,
     count: targetOrders.length,
-    message: `📦 Odebrano i rozpakowano: ${unpackedNames.join(', ')}!`,
+    message: `📦 Odebrano i rozpakowano: ${unpackedNames.join(', ')}!${hasClothing ? ' Od razu założono!' : ''}`,
   };
 }
 

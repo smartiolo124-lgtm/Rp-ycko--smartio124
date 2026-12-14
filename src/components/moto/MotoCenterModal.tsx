@@ -825,7 +825,7 @@ export const MotoCenterModal: React.FC<MotoCenterModalProps> = ({
                     value={motoTheftAddon}
                     onChange={setMotoTheftAddon}
                     vehicleValuePln={inspectedUsed.currentPrice}
-                    vehicleKind={inspectedUsed.category?.toLowerCase().includes('quad') ? 'quad' : 'moto'}
+                    vehicleKind={inspectedUsed.motoCategory?.toLowerCase().includes('quad') ? 'quad' : 'moto'}
                     hasAlarm={false}
                     hasImmobilizer={inspectedUsed.year >= 2012}
                     isLuxuryOrSport={inspectedUsed.currentPrice >= 45000}

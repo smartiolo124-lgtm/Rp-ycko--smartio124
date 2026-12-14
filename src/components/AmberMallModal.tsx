@@ -25,7 +25,11 @@ import {
   MODULAR_TOPS,
   type ModularClothingItem,
 } from '../game/mallAndWardrobe';
+import { getPlayerAppearance } from '../game/characterAppearance';
+import { getEquippedGear, getEquippedWatch } from '../game/engine';
+import { getHappinessStageInfo } from '../game/happiness';
 import type { ModularClothingTier, SaveGame } from '../game/types';
+import { PlayerCharacterSprite } from './PlayerCharacterSprite';
 
 export type ShoppingModalMode = 'amber_mall' | 'standard_clothing' | 'prestige_clothing';
 
@@ -52,10 +56,18 @@ export const AmberMallModal: React.FC<AmberMallModalProps> = ({
   const [tierFilter, setTierFilter] = useState<'all' | ModularClothingTier>('all');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [searchQuery, setSearchQuery] = useState('');
+  const [hoveredClothingItem, setHoveredClothingItem] = useState<ModularClothingItem | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const wardrobe = useMemo(() => getPlayerModularWardrobe(save), [save]);
   const combo = useMemo(() => getEquippedClothingCombo(save), [save]);
+  const appearance = useMemo(() => getPlayerAppearance(save), [save]);
+  const equippedGear = useMemo(() => getEquippedGear(save), [save]);
+  const equippedWatch = useMemo(() => getEquippedWatch(save), [save]);
+  const moodInfo = useMemo(
+    () => getHappinessStageInfo(save.happiness, save.substances),
+    [save.happiness, save.substances]
+  );
   const electronics = useMemo(() => getPlayerElectronics(save), [save]);
   const homeGym = useMemo(() => getPlayerHomeGym(save), [save]);
 
@@ -490,108 +502,147 @@ export const AmberMallModal: React.FC<AmberMallModalProps> = ({
           )}
 
           {(resolvedTab === 'top' || resolvedTab === 'bottom' || resolvedTab === 'shoes') && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {clothingItemsForTab.map((item) => {
-                const ownedList =
-                  item.slot === 'top'
-                    ? wardrobe.ownedTopIds
-                    : item.slot === 'bottom'
-                      ? wardrobe.ownedBottomIds
-                      : wardrobe.ownedShoeIds;
-                const equippedId =
-                  item.slot === 'top'
-                    ? wardrobe.equippedTopId
-                    : item.slot === 'bottom'
-                      ? wardrobe.equippedBottomId
-                      : wardrobe.equippedShoeId;
-                const owned = ownedList.includes(item.id);
-                const equipped = equippedId === item.id;
-                const tierMeta = MODULAR_CLOTHING_TIER_META[item.tier];
+            <div className="flex flex-col lg:flex-row gap-4 items-start">
+              {/* Live Character Outfit Preview Panel */}
+              <div className="w-full lg:w-60 shrink-0 rounded-2xl border border-slate-700/80 bg-[#223747] p-3 flex flex-row lg:flex-col items-center gap-3 lg:sticky lg:top-0">
+                <div className="w-24 sm:w-28 lg:w-44 aspect-[9/16] shrink-0">
+                  <PlayerCharacterSprite
+                    appearance={appearance}
+                    top={hoveredClothingItem?.slot === 'top' ? hoveredClothingItem : combo.top}
+                    bottom={hoveredClothingItem?.slot === 'bottom' ? hoveredClothingItem : combo.bottom}
+                    shoes={hoveredClothingItem?.slot === 'shoes' ? hoveredClothingItem : combo.shoes}
+                    watch={equippedWatch}
+                    balaclavaId={equippedGear.balaclavaId}
+                    glovesId={equippedGear.glovesId}
+                    energy={save.energy}
+                    happiness={moodInfo.value}
+                    isSyntheticEuphoria={moodInfo.isSyntheticEuphoria}
+                    variant="full"
+                    className="w-full h-full"
+                  />
+                </div>
+                <div className="min-w-0 flex-1 lg:w-full space-y-1 text-left lg:text-center">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                    {hoveredClothingItem ? 'Przymierzalnia (Podgląd)' : 'Twój aktualny strój'}
+                  </p>
+                  <p className="text-xs font-bold text-white truncate">
+                    {(hoveredClothingItem?.slot === 'top' ? hoveredClothingItem : combo.top).shortName}
+                  </p>
+                  <p className="text-[11px] text-slate-300 truncate">
+                    {(hoveredClothingItem?.slot === 'bottom' ? hoveredClothingItem : combo.bottom).shortName} ·{' '}
+                    {(hoveredClothingItem?.slot === 'shoes' ? hoveredClothingItem : combo.shoes).shortName}
+                  </p>
+                  <p className="text-[10px] text-slate-300/90">
+                    {moodInfo.emoji} {moodInfo.displayLabel} · ⚡ {Math.round(save.energy)}%
+                  </p>
+                </div>
+              </div>
 
-                const statParts: string[] = [];
-                if (item.prestigeBonus > 0) statParts.push(`+${item.prestigeBonus} prestiżu`);
-                if (item.jobInterviewBonus > 0)
-                  statParts.push(`+${Math.round(item.jobInterviewBonus * 100)}% etat`);
-                if (item.courtBonus > 0) statParts.push(`+${Math.round(item.courtBonus * 100)}% sąd`);
-                if (item.nightStealthBonus > 0)
-                  statParts.push(`-${Math.round(item.nightStealthBonus * 100)}% wykrycie nocą`);
+              <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+                {clothingItemsForTab.map((item) => {
+                  const ownedList =
+                    item.slot === 'top'
+                      ? wardrobe.ownedTopIds
+                      : item.slot === 'bottom'
+                        ? wardrobe.ownedBottomIds
+                        : wardrobe.ownedShoeIds;
+                  const equippedId =
+                    item.slot === 'top'
+                      ? wardrobe.equippedTopId
+                      : item.slot === 'bottom'
+                        ? wardrobe.equippedBottomId
+                        : wardrobe.equippedShoeId;
+                  const owned = ownedList.includes(item.id);
+                  const equipped = equippedId === item.id;
+                  const tierMeta = MODULAR_CLOTHING_TIER_META[item.tier];
 
-                return (
-                  <div
-                    key={item.id}
-                    className={`flex flex-col justify-between rounded-xl border p-3.5 transition ${
-                      equipped
-                        ? 'border-emerald-400/60 bg-emerald-950/20'
-                        : owned
-                          ? 'border-sky-500/35 bg-slate-950/80'
-                          : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className="w-6 h-6 rounded-lg border border-white/20 flex items-center justify-center text-sm shadow-inner"
-                            style={{ backgroundColor: item.primaryHex }}
-                          >
-                            {item.icon}
-                          </span>
-                          <span className={`text-[11px] font-bold ${tierMeta.accentClass}`}>
-                            {item.conditionLabel} · {tierMeta.shortLabel}
+                  const statParts: string[] = [];
+                  if (item.prestigeBonus > 0) statParts.push(`+${item.prestigeBonus} prestiżu`);
+                  if (item.jobInterviewBonus > 0)
+                    statParts.push(`+${Math.round(item.jobInterviewBonus * 100)}% etat`);
+                  if (item.courtBonus > 0) statParts.push(`+${Math.round(item.courtBonus * 100)}% sąd`);
+                  if (item.nightStealthBonus > 0)
+                    statParts.push(`-${Math.round(item.nightStealthBonus * 100)}% wykrycie nocą`);
+
+                  return (
+                    <div
+                      key={item.id}
+                      onMouseEnter={() => setHoveredClothingItem(item)}
+                      onMouseLeave={() => setHoveredClothingItem((cur) => (cur?.id === item.id ? null : cur))}
+                      className={`flex flex-col justify-between rounded-xl border p-3.5 transition ${
+                        equipped
+                          ? 'border-emerald-400/60 bg-emerald-950/20'
+                          : owned
+                            ? 'border-sky-500/35 bg-slate-950/80'
+                            : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="w-6 h-6 rounded-lg border border-white/20 flex items-center justify-center text-sm shadow-inner"
+                              style={{ backgroundColor: item.primaryHex }}
+                            >
+                              {item.icon}
+                            </span>
+                            <span className={`text-[11px] font-bold ${tierMeta.accentClass}`}>
+                              {item.conditionLabel} · {tierMeta.shortLabel}
+                            </span>
+                          </div>
+                          <span className="font-mono tabular-nums text-sm font-black text-white">
+                            {formatPLN(item.price)}
                           </span>
                         </div>
-                        <span className="font-mono tabular-nums text-sm font-black text-white">
-                          {formatPLN(item.price)}
-                        </span>
+
+                        <div className="text-[11px] text-slate-400">
+                          {item.brand} · {item.styleTag}
+                        </div>
+                        <h3 className="text-sm font-bold text-white leading-snug">{item.name}</h3>
+                        <p className="text-[11px] text-slate-400 leading-relaxed">{item.description}</p>
+                        {statParts.length > 0 && (
+                          <p className="text-[11px] font-semibold text-emerald-300">
+                            {statParts.join(' · ')}
+                          </p>
+                        )}
                       </div>
 
-                      <div className="text-[11px] text-slate-400">
-                        {item.brand} · {item.styleTag}
-                      </div>
-                      <h3 className="text-sm font-bold text-white leading-snug">{item.name}</h3>
-                      <p className="text-[11px] text-slate-400 leading-relaxed">{item.description}</p>
-                      {statParts.length > 0 && (
-                        <p className="text-[11px] font-semibold text-emerald-300">
-                          {statParts.join(' · ')}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-slate-500">
-                        {item.slot === 'top' ? 'Góra' : item.slot === 'bottom' ? 'Spodnie' : 'Buty'}
-                      </span>
-                      {equipped ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-400">
-                          <Check className="w-3.5 h-3.5" /> Założono
+                      <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-slate-500">
+                          {item.slot === 'top' ? 'Góra' : item.slot === 'bottom' ? 'Spodnie' : 'Buty'}
                         </span>
-                      ) : owned ? (
-                        <button
-                          type="button"
-                          onClick={() => handleEquip(item.id)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-emerald-500 hover:text-slate-950 text-slate-100 text-xs font-bold cursor-pointer whitespace-nowrap transition"
-                        >
-                          Załóż
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleBuy('clothing', item.id)}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black cursor-pointer whitespace-nowrap"
-                        >
-                          Kup i załóż
-                        </button>
-                      )}
+                        {equipped ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-400">
+                            <Check className="w-3.5 h-3.5" /> Założono
+                          </span>
+                        ) : owned ? (
+                          <button
+                            type="button"
+                            onClick={() => handleEquip(item.id)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-emerald-500 hover:text-slate-950 text-slate-100 text-xs font-bold cursor-pointer whitespace-nowrap transition"
+                          >
+                            Załóż
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleBuy('clothing', item.id)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black cursor-pointer whitespace-nowrap"
+                          >
+                            Kup i załóż
+                          </button>
+                        )}
+                      </div>
                     </div>
+                  );
+                })}
+
+                {clothingItemsForTab.length === 0 && (
+                  <div className="col-span-full py-10 text-center text-sm text-slate-400">
+                    Brak ubrań spełniających wybrane filtry. Zmień półkę cenową lub wyczyść wyszukiwanie.
                   </div>
-                );
-              })}
-
-              {clothingItemsForTab.length === 0 && (
-                <div className="col-span-full py-10 text-center text-sm text-slate-400">
-                  Brak ubrań spełniających wybrane filtry. Zmień półkę cenową lub wyczyść wyszukiwanie.
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
         </div>

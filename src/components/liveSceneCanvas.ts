@@ -1,7 +1,7 @@
 import { ShowroomBrandName } from '../game/cars';
 import { ActiveCarjackingScene } from '../game/carjackingSystem';
 import { InPostParcelItem } from '../game/interactiveJobs';
-import { ParentsVehicleSpec } from '../game/types';
+import { ParentsVehicleSpec, PoliceOfficerUnit } from '../game/types';
 import { ActiveUberDriverRide } from '../game/uberDriverSystem';
 import { LiveWeatherState } from '../game/weatherSeasons';
 import {
@@ -147,6 +147,7 @@ import {
   PODGORZYN_COTTAGE_1_RECT,
   PODGORZYN_COTTAGE_2_RECT,
   PODGORZYN_INN_RECT,
+  POLICE_STATION_INTERIOR_ROOMS,
   POLICE_STATION_RECT,
   REAL_ESTATE_RECT,
   Rect,
@@ -276,11 +277,14 @@ import {
   samplePrisonGuardPose,
 } from '../game/prison';
 import { BUSINESS_PLOTS_CATALOG, getBusinessIndustryById } from '../game/business';
+import { darkenHex } from '../game/characterAppearance';
 import { getPropertyById } from '../game/realEstate';
 import {
   BusinessPlotId,
+  CharacterHairStyle,
   MBiznesState,
   MotoVehicleCategory,
+  PlayerGender,
   PrisonInmateId,
   PrisonState,
   PropertyId,
@@ -299,7 +303,18 @@ export interface DrawableCharacter {
   bikeColorHex?: string;
   wearingBalaclava?: boolean;
   wearingGloves?: boolean;
+  gender?: PlayerGender;
+  skinHex?: string;
+  hairHex?: string;
+  hairStyle?: CharacterHairStyle;
   outfitShirtHex?: string;
+  outfitShirtAccentHex?: string;
+  outfitShortSleeves?: boolean;
+  outfitPantsHex?: string;
+  outfitShoesHex?: string;
+  watchCaseHex?: string | null;
+  energyPct?: number;
+  happinessPct?: number;
   smokingActive?: boolean;
   smokingIsVape?: boolean;
   smokingIsCannabis?: boolean;
@@ -1231,22 +1246,64 @@ function drawTopDownCharacter(
   const chuckleBounce =
     chuckleAmt > 0.05 ? Math.sin(exprProg * Math.PI * 7) * 0.75 * chuckleAmt : 0;
 
-  // More relaxed, slightly looser breathing & gentle sway when high
+  const skinHex = char.skinHex || '#f1c27d';
+  const skinLidHex = darkenHex(skinHex, 0.16);
+  const hairHex = char.hairHex || '#291d14';
+  const hairDarkHex = darkenHex(hairHex, 0.25);
+  const hairStyle = char.hairStyle || 'short_fade';
+  const isFemale = char.gender === 'female';
+
+  const shirtHex = char.outfitShirtHex || '#2563eb';
+  const shirtAccentHex = char.outfitShirtAccentHex || darkenHex(shirtHex, 0.25);
+  const pantsHex = char.outfitPantsHex || '#1e3a8a';
+  const shoesHex = char.outfitShoesHex || '#0f172a';
+  const isShortSleeves = Boolean(char.outfitShortSleeves);
+
+  const energy = char.energyPct ?? 80;
+  const happiness = char.happinessPct ?? 65;
+  const isExhausted = energy <= 22;
+  const isLowEnergy = energy > 22 && energy <= 40;
+  const isHighEnergy = energy >= 72;
+  const isDepressed = happiness <= 22;
+  const isSad = happiness > 22 && happiness <= 38;
+  const isHappy = happiness >= 66;
+  const isEuphoric = happiness >= 85;
+
+  // More relaxed, slightly looser breathing & gentle sway when high or exhausted
   const relaxSwayAngle =
-    ci > 0.06 && !isRidingBike ? Math.sin(nowSec * 1.45) * 0.075 * ci : 0;
+    ci > 0.06 && !isRidingBike
+      ? Math.sin(nowSec * 1.45) * 0.075 * ci
+      : isExhausted && char.isMoving && !isRidingBike
+        ? Math.sin(nowSec * 2.1) * 0.035
+        : 0;
   if (relaxSwayAngle !== 0) {
     ctx.rotate(relaxSwayAngle);
   }
   const breath =
     (isSeated ? Math.sin(nowSec * 2.4) * 0.045 : 0) +
     (ci > 0.06 ? (0.018 + Math.sin(nowSec * 1.65) * 0.026) * ci : 0) +
+    (isExhausted ? Math.sin(nowSec * 3.1) * 0.03 : 0) +
     yawnAmt * 0.055;
-  const strideFreq = isRidingBike ? 16 : 11 - ci * 2.2;
+  const energyStrideScale = isExhausted ? 0.84 : isHighEnergy ? 1.06 : 1;
+  const strideFreq = isRidingBike ? 16 : (11 - ci * 2.2) * energyStrideScale;
   const stride = char.isMoving ? Math.sin(char.walkPhase * strideFreq) : 0;
 
   if (isRidingBike) {
     drawTopDownBikeGeometry(ctx, char.bikeColorHex || '#10b981');
   } else {
+    // Subtle mood/energy floor aura
+    if (isEuphoric || (isHighEnergy && isHappy)) {
+      ctx.fillStyle = isEuphoric ? 'rgba(251, 191, 36, 0.20)' : 'rgba(52, 211, 153, 0.16)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 14.5, 15.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (isDepressed || isExhausted) {
+      ctx.fillStyle = 'rgba(71, 85, 105, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 13.5, 14.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.fillStyle = 'rgba(0,0,0,0.28)';
     ctx.beginPath();
     ctx.ellipse(1, 3, isSeated ? 12 : 11, isSeated ? 13 : 12, 0, 0, Math.PI * 2);
@@ -1254,17 +1311,17 @@ function drawTopDownCharacter(
   }
 
   if (isSeated) {
-    ctx.fillStyle = '#1e3a8a';
+    ctx.fillStyle = pantsHex;
     drawRoundedRect(ctx, 4, -8, 12, 6, 3);
     ctx.fill();
     drawRoundedRect(ctx, 4, 2, 12, 6, 3);
     ctx.fill();
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = shoesHex;
     ctx.fillRect(14, -7.5, 4, 5);
     ctx.fillRect(14, 2.5, 4, 5);
   } else if (isRidingBike) {
     // Pedaling feet on bike pedals
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = shoesHex;
     ctx.beginPath();
     ctx.ellipse(1 + stride * 3.5, -5.5, 4.5, 2.5, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -1272,7 +1329,17 @@ function drawTopDownCharacter(
     ctx.ellipse(1 - stride * 3.5, 5.5, 4.5, 2.5, 0, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    ctx.fillStyle = '#0f172a';
+    // Subtle trouser cuffs peeking with stride
+    ctx.fillStyle = pantsHex;
+    ctx.beginPath();
+    ctx.ellipse(stride * 5.2, -5.5, 4.4, 2.9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(-stride * 5.2, 5.5, 4.4, 2.9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Shoes matching equipped footwear
+    ctx.fillStyle = shoesHex;
     ctx.beginPath();
     ctx.ellipse(stride * 7, -5.5, 5.2, 3, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -1281,63 +1348,89 @@ function drawTopDownCharacter(
     ctx.fill();
   }
 
-  // Looser, more relaxed arm posture when under cannabis influence; hand lifts softly during yawn
-  const armSwing = isSeated || isRidingBike ? 0 : -stride * (6.5 - ci * 1.8);
-  const relaxShoulderSpread = ci * 1.15;
+  // Arm posture & swing reflecting outfit sleeves + energy/cannabis
+  const armSwingAmt = (isExhausted ? 4.8 : isHighEnergy ? 7.2 : 6.5) - ci * 1.8;
+  const armSwing = isSeated || isRidingBike ? 0 : -stride * armSwingAmt;
+  const relaxShoulderSpread = ci * 1.15 - (isExhausted ? 0.55 : 0);
   const rightHandYawnX = !isRidingBike ? yawnAmt * 4.2 : 0;
   const rightHandYawnY = !isRidingBike ? -yawnAmt * 5.2 : 0;
-  ctx.fillStyle = '#334155';
-  drawRoundedRect(
-    ctx,
-    (isRidingBike ? -1 : -4) + armSwing + chuckleBounce * 0.4,
-    -13.5 - relaxShoulderSpread,
-    11,
-    4.5,
-    2.2
-  );
+  const armYSpread = isFemale ? 12.6 : 13.5;
+
+  const leftArmX = (isRidingBike ? -1 : -4) + armSwing + chuckleBounce * 0.4;
+  const leftArmY = -armYSpread - relaxShoulderSpread;
+  const rightArmX = (isRidingBike ? -1 : -4) - armSwing + rightHandYawnX * 0.45 + chuckleBounce * 0.4;
+  const rightArmY = (isFemale ? 8.1 : 9) + relaxShoulderSpread + rightHandYawnY * 0.45;
+
+  // Draw sleeves or bare skin forearms (short-sleeve t-shirts show skin arms + short sleeve cap)
+  ctx.fillStyle = isShortSleeves ? skinHex : shirtHex;
+  drawRoundedRect(ctx, leftArmX, leftArmY, 11, 4.5, 2.2);
   ctx.fill();
-  drawRoundedRect(
-    ctx,
-    (isRidingBike ? -1 : -4) - armSwing + rightHandYawnX * 0.45 + chuckleBounce * 0.4,
-    9 + relaxShoulderSpread + rightHandYawnY * 0.45,
-    11,
-    4.5,
-    2.2
-  );
+  drawRoundedRect(ctx, rightArmX, rightArmY, 11, 4.5, 2.2);
   ctx.fill();
 
-  ctx.fillStyle = char.wearingGloves ? '#111827' : '#f1c27d';
+  if (isShortSleeves) {
+    ctx.fillStyle = shirtHex;
+    drawRoundedRect(ctx, leftArmX, leftArmY, 4.8, 4.7, 2);
+    ctx.fill();
+    drawRoundedRect(ctx, rightArmX, rightArmY, 4.8, 4.7, 2);
+    ctx.fill();
+  }
+
+  // Hands (gloves or skin tone)
+  ctx.fillStyle = char.wearingGloves ? '#111827' : skinHex;
   ctx.beginPath();
   ctx.arc(
     (isRidingBike ? 9 : 6.5) + armSwing,
-    (isRidingBike ? -8 : -11.2) - relaxShoulderSpread,
+    (isRidingBike ? -8 : isFemale ? -10.4 : -11.2) - relaxShoulderSpread,
     2.4,
     0,
     Math.PI * 2
   );
   ctx.arc(
     (isRidingBike ? 9 : 6.5) - armSwing + rightHandYawnX,
-    (isRidingBike ? 8 : 11.2) + relaxShoulderSpread + rightHandYawnY,
+    (isRidingBike ? 8 : isFemale ? 10.4 : 11.2) + relaxShoulderSpread + rightHandYawnY,
     2.4,
     0,
     Math.PI * 2
   );
   ctx.fill();
 
-  // Slightly slouched/relaxed torso silhouette when high
+  // Wristwatch on left arm
+  if (char.watchCaseHex) {
+    ctx.fillStyle = char.watchCaseHex;
+    ctx.beginPath();
+    ctx.arc(
+      (isRidingBike ? 6.5 : 4.2) + armSwing,
+      (isRidingBike ? -8 : isFemale ? -10.4 : -11.2) - relaxShoulderSpread,
+      1.65,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+  }
+
+  // Torso silhouette (gender width + energy/cannabis posture)
   ctx.save();
-  ctx.scale(1 + breath - ci * 0.03, 1 + breath + ci * 0.045);
-  ctx.translate(chuckleBounce * 0.45 - ci * 0.35, 0);
-  ctx.fillStyle = char.outfitShirtHex || '#2563eb';
+  const torsoLenScale = 1 + breath - ci * 0.03 - (isExhausted ? 0.04 : isHighEnergy ? -0.02 : 0);
+  const torsoWidthScale =
+    (isFemale ? 0.91 : 1) * (1 + breath + ci * 0.045);
+  ctx.scale(torsoLenScale, torsoWidthScale);
+  ctx.translate(chuckleBounce * 0.45 - ci * 0.35 - (isExhausted ? 0.3 : 0), 0);
+  ctx.fillStyle = shirtHex;
   drawRoundedRect(ctx, -7, -11, 14, 22, 6);
+  ctx.fill();
+  // Subtle collar / hood stripe in top accent color
+  ctx.fillStyle = shirtAccentHex;
+  drawRoundedRect(ctx, -5.8, -5.5, 4.2, 11, 2);
   ctx.fill();
   ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.restore();
 
-  // Head position shifts subtly during yawn / chuckle / relaxed posture
-  const headShiftX = ci * 0.45 - yawnAmt * 0.7 + chuckleBounce * 0.35;
+  // Head position shifts subtly during yawn / chuckle / exhausted slump
+  const headShiftX =
+    ci * 0.45 - yawnAmt * 0.7 + chuckleBounce * 0.35 - (isExhausted ? 0.55 : isHighEnergy ? -0.25 : 0);
   const headShiftY = ci > 0.12 ? Math.sin(nowSec * 1.15) * 0.45 * ci : 0;
 
   if (char.wearingBalaclava) {
@@ -1346,7 +1439,7 @@ function drawTopDownCharacter(
     ctx.beginPath();
     ctx.arc(1.5 + headShiftX, headShiftY, 7.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#f1c27d';
+    ctx.fillStyle = skinHex;
     drawRoundedRect(ctx, 4.2 + headShiftX, -3.6 + headShiftY, 2.6, 7.2, 1);
     ctx.fill();
 
@@ -1361,8 +1454,7 @@ function drawTopDownCharacter(
         ctx.beginPath();
         ctx.arc(5.7 + headShiftX, eyeY + headShiftY, 0.45, 0, Math.PI * 2);
         ctx.fill();
-        // Droopy upper eyelid
-        ctx.fillStyle = '#e5b26c';
+        ctx.fillStyle = skinLidHex;
         ctx.fillRect(
           4.55 + headShiftX,
           eyeY - 1.2 + headShiftY,
@@ -1372,31 +1464,72 @@ function drawTopDownCharacter(
       }
     }
   } else {
-    ctx.fillStyle = '#f1c27d';
+    // Long back hair layers underneath head circle for long styles
+    if (hairStyle === 'long_straight' || hairStyle === 'layered_waves') {
+      ctx.fillStyle = hairDarkHex;
+      ctx.beginPath();
+      ctx.ellipse(-2.8 + headShiftX, headShiftY, 7.2, 8.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (hairStyle === 'high_ponytail') {
+      ctx.fillStyle = hairDarkHex;
+      ctx.beginPath();
+      ctx.ellipse(-8.4 + headShiftX, headShiftY, 4.8, 3.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = hairHex;
+      ctx.beginPath();
+      ctx.arc(-5.2 + headShiftX, headShiftY, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Head base in character skin color
+    ctx.fillStyle = skinHex;
     ctx.beginPath();
     ctx.arc(1.5 + headShiftX, headShiftY, 7.2, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#291d14';
-    ctx.beginPath();
-    ctx.arc(-0.8 + headShiftX, headShiftY, 7.2, Math.PI * 0.42, Math.PI * 1.58);
-    ctx.closePath();
-    ctx.fill();
+    // Top-down hair cap matching selected hair color & style
+    ctx.fillStyle = hairHex;
+    if (hairStyle === 'curly_top') {
+      ctx.beginPath();
+      ctx.arc(-0.8 + headShiftX, headShiftY, 7.3, Math.PI * 0.36, Math.PI * 1.64);
+      ctx.closePath();
+      ctx.fill();
+      for (const [cxOff, cyOff] of [
+        [-2.5, -4.4],
+        [-4.2, 0],
+        [-2.5, 4.4],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(cxOff + headShiftX, cyOff + headShiftY, 2.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      const startAng =
+        hairStyle === 'long_straight' || hairStyle === 'layered_waves' || hairStyle === 'wavy_bob'
+          ? Math.PI * 0.34
+          : Math.PI * 0.42;
+      const endAng =
+        hairStyle === 'long_straight' || hairStyle === 'layered_waves' || hairStyle === 'wavy_bob'
+          ? Math.PI * 1.66
+          : Math.PI * 1.58;
+      ctx.beginPath();
+      ctx.arc(-0.8 + headShiftX, headShiftY, 7.25, startAng, endAng);
+      ctx.closePath();
+      ctx.fill();
+    }
 
-    // Character face details (reddened eyes, half-closed eyelids & relaxed / yawn / chuckle expression)
+    // Character face details (cannabis expressions OR normal energy & mood visuals)
     if (ci > 0.1) {
       const eyeX = 5.1 + headShiftX;
       const eyelidDrop = Math.min(0.86, 0.28 + ci * 0.44 + yawnAmt * 0.34 + chuckleAmt * 0.22);
 
       for (const eyeY of [-2.35, 2.35]) {
         const cy = eyeY + headShiftY;
-        // Subtle reddish eye-rim & bloodshot sclera
         ctx.fillStyle = `rgba(220, 38, 38, ${0.24 + ci * 0.36})`;
         ctx.beginPath();
         ctx.ellipse(eyeX, cy, 1.45, 1.65, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Pinkish-reddened sclera
         const rMix = Math.round(255 - ci * 12);
         const gMix = Math.round(232 - ci * 88);
         const bMix = Math.round(232 - ci * 92);
@@ -1405,15 +1538,13 @@ function drawTopDownCharacter(
         ctx.ellipse(eyeX + 0.15, cy, 1.05, 1.25, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Pupil (partially covered by heavy eyelid)
         ctx.fillStyle = '#1e293b';
         ctx.beginPath();
         ctx.arc(eyeX + 0.35, cy, 0.52, 0, Math.PI * 2);
         ctx.fill();
 
-        // Half-closed droopy upper eyelid (skin-toned lid + thin dark lash line)
         const lidWidth = 2.2 * eyelidDrop;
-        ctx.fillStyle = '#e5b06b';
+        ctx.fillStyle = skinLidHex;
         ctx.beginPath();
         ctx.rect(eyeX - 1.05, cy - 1.4, lidWidth, 2.8);
         ctx.fill();
@@ -1426,11 +1557,9 @@ function drawTopDownCharacter(
         ctx.stroke();
       }
 
-      // Facial expression (mouth): yawn, chuckle, or mellow relaxed half-smile
       const mouthX = 7.1 + headShiftX;
       const mouthY = headShiftY;
       if (yawnAmt > 0.12) {
-        // Open oval yawn
         ctx.fillStyle = '#5c1d24';
         ctx.beginPath();
         ctx.ellipse(
@@ -1447,19 +1576,71 @@ function drawTopDownCharacter(
         ctx.lineWidth = 0.5;
         ctx.stroke();
       } else if (chuckleAmt > 0.12) {
-        // Relaxed amused grin / laugh
         ctx.strokeStyle = '#7c2d12';
         ctx.lineWidth = 0.9;
         ctx.beginPath();
         ctx.arc(mouthX - 1.1, mouthY, 2.05, -0.58, 0.58);
         ctx.stroke();
       } else {
-        // Subtle mellow relaxed expression
         ctx.strokeStyle = `rgba(124, 45, 18, ${0.4 + ci * 0.42})`;
         ctx.lineWidth = 0.75;
         ctx.beginPath();
         ctx.arc(mouthX - 0.9, mouthY, 1.55, -0.42, 0.42);
         ctx.stroke();
+      }
+    } else {
+      // Crisp non-cannabis top-down face showing energy (eyelid heaviness) & mood (smile/frown)
+      const eyeX = 5.2 + headShiftX;
+      const eyelidDrop = isExhausted ? 0.58 : isLowEnergy ? 0.34 : isDepressed ? 0.24 : 0;
+
+      for (const eyeY of [-2.15, 2.15]) {
+        const cy = eyeY + headShiftY;
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.ellipse(eyeX, cy, 0.95, 1.12, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(eyeX + 0.25, cy, 0.52, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (eyelidDrop > 0.05) {
+          const lidWidth = 2.0 * eyelidDrop;
+          ctx.fillStyle = skinLidHex;
+          ctx.fillRect(eyeX - 0.95, cy - 1.2, lidWidth, 2.4);
+          ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
+          ctx.lineWidth = 0.6;
+          ctx.beginPath();
+          ctx.moveTo(eyeX - 0.95 + lidWidth, cy - 1.1);
+          ctx.lineTo(eyeX - 0.95 + lidWidth, cy + 1.1);
+          ctx.stroke();
+        }
+      }
+
+      // Mood mouth expression
+      const mouthX = 7.1 + headShiftX;
+      const mouthY = headShiftY;
+      if (isDepressed || isSad) {
+        ctx.strokeStyle = '#7c2d12';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.arc(mouthX + 0.9, mouthY, 1.75, Math.PI - 0.52, Math.PI + 0.52);
+        ctx.stroke();
+      } else if (isHappy || isEuphoric) {
+        ctx.strokeStyle = isEuphoric ? '#be123c' : '#884a39';
+        ctx.lineWidth = isEuphoric ? 1.05 : 0.85;
+        ctx.beginPath();
+        ctx.arc(mouthX - 1.05, mouthY, isEuphoric ? 2.1 : 1.75, -0.55, 0.55);
+        ctx.stroke();
+      }
+
+      // Sweat drop when exhausted
+      if (isExhausted) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(4.2 + headShiftX, -4.8 + headShiftY, 1.05, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
   }
@@ -7923,6 +8104,8 @@ export interface RenderLiveWorldArgs {
   liveTrains?: LiveTrainSnapshot[];
   /** Current in-game clock in minutes from midnight (for live platform arrival boards) */
   currentTimeMinutes?: number;
+  /** Autonomous Komenda Policji officer patrol units operating in the live city */
+  policeUnits?: PoliceOfficerUnit[];
 }
 
 function drawBusinessPlotsLayer(
@@ -8444,21 +8627,111 @@ function drawEnterableBuildingInterior(
     drawRoundedRect(ctx, counterX, counterY, counterW, 18, 4);
     ctx.fill();
   } else if (b.theme === 'police') {
-    // Holding cells bars on left & duty counter
+    // 5 realistycznych pomieszczeń Komendy Policji:
+    // Recepcja i dyżurny, Poczekalnia, Pokój przesłuchań, Biura funkcjonariuszy, Gabinet przełożonego
+    for (const rm of POLICE_STATION_INTERIOR_ROOMS) {
+      ctx.strokeStyle =
+        rm.id === 'commander_office'
+          ? 'rgba(234, 179, 8, 0.55)'
+          : rm.id === 'interrogation'
+            ? 'rgba(239, 68, 68, 0.45)'
+            : 'rgba(29, 78, 216, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(rm.rect.x, rm.rect.y, rm.rect.w, rm.rect.h);
+      ctx.fillStyle =
+        rm.id === 'commander_office'
+          ? '#a16207'
+          : rm.id === 'interrogation'
+            ? '#b91c1c'
+            : '#1e3a8a';
+      ctx.font = '800 7.2px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(rm.shortLabel.toUpperCase(), rm.rect.x + rm.rect.w / 2, rm.rect.y + 11);
+    }
+
+    // 1. Recepcja i Stanowisko Dyżurnego (holding bars + duty counter + monitors)
+    const rec = POLICE_STATION_INTERIOR_ROOMS[0].rect;
     ctx.fillStyle = '#1e293b';
-    drawRoundedRect(ctx, r.x + 20, r.y + 20, 88, 66, 4);
+    drawRoundedRect(ctx, rec.x + 8, rec.y + 18, 64, 56, 4);
     ctx.fill();
     ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 2;
-    for (let bx = r.x + 30; bx <= r.x + 98; bx += 14) {
+    ctx.lineWidth = 1.6;
+    for (let bx = rec.x + 15; bx <= rec.x + 65; bx += 12) {
       ctx.beginPath();
-      ctx.moveTo(bx, r.y + 86);
-      ctx.lineTo(bx, r.y + 20);
+      ctx.moveTo(bx, rec.y + 74);
+      ctx.lineTo(bx, rec.y + 18);
       ctx.stroke();
     }
     ctx.fillStyle = '#1d4ed8';
     drawRoundedRect(ctx, counterX, counterY, counterW, 18, 4);
     ctx.fill();
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(counterX + 14, counterY + 4, 18, 9);
+    ctx.fillRect(counterX + counterW - 32, counterY + 4, 18, 9);
+
+    // 2. Poczekalnia (benches & waiting citizen NPC)
+    const wait = POLICE_STATION_INTERIOR_ROOMS[1].rect;
+    for (let s = 0; s < 2; s++) {
+      ctx.fillStyle = '#1e40af';
+      drawRoundedRect(ctx, wait.x + 12 + s * 36, wait.y + 34, 28, 16, 4);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#475569';
+    drawRoundedRect(ctx, wait.x + 18, wait.y + 35, 16, 12, 5);
+    ctx.fill();
+    ctx.fillStyle = '#f1c27d';
+    ctx.beginPath();
+    ctx.arc(wait.x + 26, wait.y + 40, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 3. Pokój Przesłuchań (table + recorder lamp + suspect chair + interrogator)
+    const inter = POLICE_STATION_INTERIOR_ROOMS[2].rect;
+    ctx.fillStyle = '#334155';
+    drawRoundedRect(ctx, inter.x + 24, inter.y + 36, 66, 38, 4);
+    ctx.fill();
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(inter.x + 57, inter.y + 54, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1e3a8a';
+    drawRoundedRect(ctx, inter.x + 48, inter.y + 18, 18, 12, 5);
+    ctx.fill();
+    ctx.fillStyle = '#f1c27d';
+    ctx.beginPath();
+    ctx.arc(inter.x + 57, inter.y + 24, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 4. Biura Funkcjonariuszy (2 officer desks + monitors + NPC)
+    const off = POLICE_STATION_INTERIOR_ROOMS[3].rect;
+    ctx.fillStyle = '#1e293b';
+    drawRoundedRect(ctx, off.x + 10, off.y + 26, 40, 20, 3);
+    ctx.fill();
+    drawRoundedRect(ctx, off.x + 62, off.y + 26, 40, 20, 3);
+    ctx.fill();
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(off.x + 18, off.y + 30, 14, 9);
+    ctx.fillRect(off.x + 70, off.y + 30, 14, 9);
+    ctx.fillStyle = '#1d4ed8';
+    drawRoundedRect(ctx, off.x + 21, off.y + 50, 18, 11, 4);
+    ctx.fill();
+    ctx.fillStyle = '#f1c27d';
+    ctx.beginPath();
+    ctx.arc(off.x + 30, off.y + 55, 4.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 5. Gabinet Przełożonego (executive desk + command computer + Polish flag emblem)
+    const cmd = POLICE_STATION_INTERIOR_ROOMS[4].rect;
+    ctx.fillStyle = '#78350f';
+    drawRoundedRect(ctx, cmd.x + 14, cmd.y + 32, cmd.w - 28, 26, 4);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(cmd.x + 30, cmd.y + 36, 26, 14);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(cmd.x + 32, cmd.y + 38, 22, 10);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(cmd.x + cmd.w - 24, cmd.y + 18, 12, 4);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(cmd.x + cmd.w - 24, cmd.y + 22, 12, 4);
   } else if (b.theme === 'gym') {
     // 6 Cardio Treadmills on left zone
     for (let i = 0; i < 6; i++) {
@@ -10196,6 +10469,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     mordVisual,
     liveTrains = [],
     currentTimeMinutes = 480,
+    policeUnits = [],
   } = args;
 
   const railVisHalfW = (cw / Math.max(0.12, scale)) * 0.65 + 420;
@@ -11822,6 +12096,39 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
 
   if (policePatrol.active) {
     drawPoliceCruiser(ctx, policePatrol, nowSec, lighting.headlightsOn);
+  }
+
+  // Autonomous Komenda Policji patrol units operating across the city
+  for (const unit of policeUnits) {
+    if (unit.dutyStatus === 'na_komendzie' || unit.dutyStatus === 'przerwa') continue;
+    if (!Number.isFinite(unit.x) || !Number.isFinite(unit.y)) continue;
+    const angle = Math.abs(unit.vx) + Math.abs(unit.vy) > 0.01 ? Math.atan2(unit.vy, unit.vx) : 0;
+    const flashEmergency = unit.dutyStatus === 'interwencja' || unit.dutyStatus === 'kontrola_drogowa';
+    drawPoliceCruiser(
+      ctx,
+      {
+        active: true,
+        x: unit.x,
+        y: unit.y,
+        lane: 0,
+        angle,
+      },
+      nowSec,
+      lighting.headlightsOn || flashEmergency
+    );
+    ctx.save();
+    ctx.font = '800 9px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    const badgeW = 92;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+    drawRoundedRect(ctx, unit.x - badgeW / 2, unit.y - 34, badgeW, 17, 4);
+    ctx.fill();
+    ctx.strokeStyle = flashEmergency ? 'rgba(248, 113, 113, 0.85)' : 'rgba(59, 130, 246, 0.75)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = flashEmergency ? '#fca5a5' : '#93c5fd';
+    ctx.fillText(`🚔 ${unit.callsign}`, unit.x, unit.y - 22.5);
+    ctx.restore();
   }
 
   // ========================

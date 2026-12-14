@@ -8,13 +8,11 @@ import {
   ShieldCheck,
   Siren,
   UserCheck,
-  Wind,
 } from 'lucide-react';
 import { OwnedCar } from '../game/cars';
 import { formatPLN } from '../game/catalog';
 import {
   calculateSpeedingTicket2026,
-  computeBreathalyzerPromile,
   getActiveDrivingBan,
   getLegalState,
   getSubstancesState,
@@ -22,7 +20,24 @@ import {
   InteractiveTrafficStopReason,
   resolveInteractiveTrafficStop,
 } from '../game/engine';
-import { SaveGame } from '../game/types';
+import {
+  generateRadarEvidence,
+  getPoliceSystemState,
+  issueGraphicalMandat,
+  logControlWarningOrEvent,
+  refuseMandatToCourt,
+} from '../game/policeSystem';
+import {
+  IssuedMandatDocument,
+  PoliceBreathTestRecord,
+  PoliceDrugTestRecord,
+  PoliceRadarEvidence,
+  SaveGame,
+} from '../game/types';
+import { AlcoSensorDevice } from './police/AlcoSensorDevice';
+import { HandheldRadarPanel } from './police/HandheldRadarPanel';
+import { MandatDocumentModal } from './police/MandatDocumentModal';
+import { WipeAlyserDevice } from './police/WipeAlyserDevice';
 
 export interface ActivePoliceStopContext {
   carId: string;
@@ -46,6 +61,17 @@ interface PoliceStopModalProps {
   save: SaveGame;
   car: OwnedCar | null;
   stopCtx: ActivePoliceStopContext;
+  onAdvanceGameMinutes?: (minutes: number) => void;
+  onTransportToStation?: (params: {
+    nextState: SaveGame;
+    reason: string;
+    officerName: string;
+    handcuffed: boolean;
+    carLabel: string;
+    plateNumber: string;
+    breathReadingLabel?: string;
+    drugSummaryLabel?: string;
+  }) => void;
   onComplete: (result: {
     nextState: SaveGame;
     message: string;
@@ -54,7 +80,16 @@ interface PoliceStopModalProps {
   }) => void;
 }
 
-type StopStage = 'approach' | 'documents' | 'cepik_scan' | 'sobriety' | 'breath_scan' | 'outcome';
+type StopStage =
+  | 'approach'
+  | 'radar_check'
+  | 'documents'
+  | 'cepik_scan'
+  | 'sobriety'
+  | 'drug_scan'
+  | 'mandat_offer'
+  | 'outcome';
+
 type AttitudeChoice = 'calm' | 'explain' | 'hostile' | 'escape';
 type DocumentActionChoice =
   | 'show_valid'
@@ -101,6 +136,8 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
   save,
   car,
   stopCtx,
+  onAdvanceGameMinutes,
+  onTransportToStation,
   onComplete,
 }) => {
   const [stage, setStage] = useState<StopStage>('approach');
@@ -118,6 +155,43 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
   const [officerLine, setOfficerLine] = useState<string>('');
   const [cepikNotes, setCepikNotes] = useState<string[]>([]);
   const [escapeVisual, setEscapeVisual] = useState<'none' | 'escaping' | 'blocked'>('none');
+
+  // New realistic police system evidence state
+  const [radarEvidence, setRadarEvidence] = useState<PoliceRadarEvidence | null>(() =>
+    stopCtx.reason === 'speeding'
+      ? generateRadarEvidence(save, {
+          speedKmh: stopCtx.speedKmh,
+          limitKmh: stopCtx.speedLimitKmh,
+          plateNumber: car?.plateNumber || 'WA 00000',
+          carLabel: stopCtx.carLabel,
+          carColor: stopCtx.carColor,
+          locationLabel: stopCtx.locationLabel,
+        })
+      : null
+  );
+  const [radarDiscountMult, setRadarDiscountMult] = useState<number>(1);
+  const [breathRecords, setBreathRecords] = useState<PoliceBreathTestRecord[]>([]);
+  const [highestPromile, setHighestPromile] = useState<number>(0);
+  const [drugRecord, setDrugRecord] = useState<PoliceDrugTestRecord | null>(null);
+
+  // Mandat Karny proposal + graphical viewer state
+  const [pendingMandatOffer, setPendingMandatOffer] = useState<{
+    offenseKey: string;
+    offenseDescription: string;
+    amountPln: number;
+    penaltyPoints: number;
+    shouldExitCar: boolean;
+  } | null>(null);
+  const [paymentChoice, setPaymentChoice] = useState<'gotówkowy' | 'kredytowany'>('kredytowany');
+  const [paymentSource, setPaymentSource] = useState<'cash' | 'bank'>('cash');
+  const [refuseMode, setRefuseMode] = useState(false);
+  const [playerStatement, setPlayerStatement] = useState('');
+  const [issuedMandatModal, setIssuedMandatModal] = useState<{
+    mandat: IssuedMandatDocument;
+    nextState: SaveGame;
+    shouldExitCar: boolean;
+  } | null>(null);
+
   const [finalResult, setFinalResult] = useState<{
     nextState: SaveGame;
     message: string;
@@ -127,12 +201,20 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
     severity: 'ok' | 'warn' | 'crit';
     outcomeTitle: string;
     outcomeSubtitle: string;
+    offerTransport?: boolean;
+    handcuffed?: boolean;
   } | null>(null);
 
   const officerName = useMemo(() => {
     const idx = Math.abs(Math.floor(stopCtx.carX + stopCtx.speedKmh)) % OFFICER_NAMES.length;
     return OFFICER_NAMES[idx];
   }, [stopCtx.carX, stopCtx.speedKmh]);
+
+  const offenseKey = useMemo(
+    () =>
+      `${save.currentDate}_${Math.floor(save.currentTimeMinutes)}_${stopCtx.carId}_${stopCtx.reason}_${Math.round(stopCtx.carX)}`,
+    [save.currentDate, save.currentTimeMinutes, stopCtx.carId, stopCtx.reason, stopCtx.carX]
+  );
 
   const legal = useMemo(() => getLegalState(save), [save]);
   const activeBan = useMemo(() => getActiveDrivingBan(save), [save]);
@@ -144,10 +226,6 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
   const hasAlcohol = (save.intoxicationLevel || 0) >= 10;
   const hasDrugs =
     substances.cannabisPhaseMinutesLeft > 0 || substances.powderPhaseMinutesLeft > 0;
-  const breathInfo = useMemo(
-    () => (hasAlcohol ? computeBreathalyzerPromile(save.intoxicationLevel || 0) : null),
-    [hasAlcohol, save.intoxicationLevel]
-  );
 
   const overSpeed = Math.max(0, stopCtx.speedKmh - stopCtx.speedLimitKmh);
   const speedTicketPreview = useMemo(
@@ -166,14 +244,11 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
   }, [stopCtx.carHp, stopCtx.isHighway, stopCtx.reason]);
 
   const bribeAmount = stopCtx.reason === 'speeding' && overSpeed > 40 ? 2500 : 1500;
-  const canAttemptBribe =
-    stopCtx.reason !== 'stolen' &&
-    (save.cashBalance || 0) >= bribeAmount;
+  const canAttemptBribe = stopCtx.reason !== 'stolen' && (save.cashBalance || 0) >= bribeAmount;
 
-  // Trigger smooth officer walk-up animation right after modal opens
   useEffect(() => {
     setOfficerLine(
-      `Dzień dobry, ${officerName}, Wydział Ruchu Drogowego. Powód zatrzymania: ${getReasonHeadline(stopCtx)}. Proszę zgasić silnik i położyć ręce na kierownicy.`
+      `Dzień dobry, ${officerName}, Wydział Ruchu Drogowego. Powód zatrzymania: ${getReasonHeadline(stopCtx)}. Proszę zgasić silnik i przygotować dokumenty.`
     );
     const t = window.setTimeout(() => setOfficerArrived(true), 120);
     return () => window.clearTimeout(t);
@@ -188,15 +263,31 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
     outcomeTitle: string;
     outcomeSubtitle: string;
     closingLine: string;
+    offerTransport?: boolean;
+    handcuffed?: boolean;
   }) => {
     const resolved = resolveInteractiveTrafficStop(save, {
       carId: stopCtx.carId,
       reason:
-        hasAlcohol && (stopCtx.reason === 'dui' || opts.chosenAttitude === 'hostile' || opts.chosenDoc === 'bluff' || opts.refusedTest || stage === 'sobriety' || stage === 'breath_scan')
+        hasAlcohol &&
+        (stopCtx.reason === 'dui' ||
+          opts.chosenAttitude === 'hostile' ||
+          opts.chosenDoc === 'bluff' ||
+          opts.refusedTest)
           ? 'dui'
-          : hasDrugs && (stopCtx.reason === 'drug_dui' || opts.chosenAttitude === 'hostile' || opts.chosenDoc === 'bluff' || opts.refusedTest || stage === 'sobriety' || stage === 'breath_scan')
+          : hasDrugs &&
+              (stopCtx.reason === 'drug_dui' ||
+                opts.chosenAttitude === 'hostile' ||
+                opts.chosenDoc === 'bluff' ||
+                opts.refusedTest)
             ? 'drug_dui'
-            : !hasValidLicense && (stopCtx.reason === 'no_license' || opts.chosenDoc === 'admit_no_license' || opts.chosenDoc === 'admit_suspended' || opts.chosenDoc === 'admit_ban' || opts.chosenDoc === 'bluff' || opts.chosenDoc === 'forgot_cepik')
+            : !hasValidLicense &&
+                (stopCtx.reason === 'no_license' ||
+                  opts.chosenDoc === 'admit_no_license' ||
+                  opts.chosenDoc === 'admit_suspended' ||
+                  opts.chosenDoc === 'admit_ban' ||
+                  opts.chosenDoc === 'bluff' ||
+                  opts.chosenDoc === 'forgot_cepik')
               ? 'no_license'
               : stopCtx.reason,
       outcome: opts.outcome,
@@ -213,16 +304,41 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
         locationLabel: stopCtx.locationLabel,
       },
     });
+
+    const logged = logControlWarningOrEvent(resolved.nextState, {
+      offenseKey,
+      locationLabel: stopCtx.locationLabel,
+      officerName,
+      carLabel: stopCtx.carLabel,
+      plateNumber: car?.plateNumber || 'WA 00000',
+      reason: getReasonHeadline(stopCtx),
+      radar: radarEvidence ?? undefined,
+      breathTests: breathRecords,
+      drugTest: drugRecord ?? undefined,
+      resolution:
+        opts.outcome === 'warning'
+          ? 'warning'
+          : opts.outcome === 'bribe_success' || opts.outcome === 'bribe_caught'
+            ? 'bribe'
+            : opts.outcome === 'escape_success' || opts.outcome === 'escape_failed'
+              ? 'escape'
+              : 'arrest_station',
+      summaryText: opts.outcomeTitle,
+    });
+
     setOfficerLine(opts.closingLine);
     setFinalResult({
       ...resolved,
+      nextState: logged,
       outcomeTitle: opts.outcomeTitle,
       outcomeSubtitle: opts.outcomeSubtitle,
+      offerTransport: opts.offerTransport,
+      handcuffed: opts.handcuffed,
     });
     setStage('outcome');
   };
 
-  // ETAP 1: Wybór zachowania kierowcy
+  // ETAP 1: Reakcja kierowcy na zatrzymanie
   const handleAttitudeChoice = (choice: AttitudeChoice) => {
     setAttitude(choice);
 
@@ -237,7 +353,8 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
             chosenDoc: 'none',
             outcomeTitle: 'Udało się odjechać patrolowi!',
             outcomeSubtitle: 'Wcisnąłeś gaz i zniknąłeś w ruchu zanim radiowóz zdążył zablokować pas.',
-            closingLine: '„Uwaga centrala! Kierujący oddalił się z miejsca kontroli — przekazuję rysopis pojazdu!”',
+            closingLine:
+              '„Uwaga centrala! Kierujący oddalił się z miejsca kontroli — przekazuję rysopis pojazdu!”',
           });
         } else {
           finalizeStop({
@@ -246,8 +363,12 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
             chosenDoc: 'none',
             fineModifierMult: 1.25,
             outcomeTitle: 'Radiowóz zablokował ucieczkę — Art. 178b KK',
-            outcomeSubtitle: 'Próba ucieczki zakończyła się natychmiastowym zatrzymaniem i surowymi konsekwencjami.',
-            closingLine: '„Natychmiast wysiadać z pojazdu! Ręce na dach! Próba ucieczki z kontroli to przestępstwo z art. 178b KK!”',
+            outcomeSubtitle:
+              'Próba ucieczki zakończyła się natychmiastowym zatrzymaniem i użyciem kajdanek.',
+            closingLine:
+              '„Natychmiast wysiadać z pojazdu! Ręce na dach! Próba ucieczki to przestępstwo z art. 178b KK!”',
+            offerTransport: true,
+            handcuffed: true,
           });
         }
       }, 950);
@@ -257,20 +378,25 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
     if (choice === 'calm') {
       setSuspicion((s) => Math.max(8, s - 16));
       setOfficerLine(
-        'Dziękuję za spokój i współpracę. Przejdźmy do formalności — proszę okazać prawo jazdy lub mObywatel oraz dokumenty pojazdu.'
+        stopCtx.reason === 'speeding'
+          ? 'Dziękuję za współpracę. Najpierw okażę Panu pomiar z ręcznego radaru i zdjęcia z rejestratora.'
+          : 'Dziękuję za spokój i współpracę. Przejdźmy do weryfikacji dokumentów i systemu CEPIK.'
       );
     } else if (choice === 'explain') {
       setSuspicion((s) => Math.max(14, s - 4));
       setOfficerLine(
-        'Rozumiem pośpiech, ale przepisy obowiązują każdego. Najpierw zweryfikuję Pana uprawnienia i dane w systemie CEPIK.'
+        stopCtx.reason === 'speeding'
+          ? 'Rozumiem tłumaczenie, ale rejestrator zapisał przekroczenie prędkości. Proszę zapoznać się z wynikiem radaru.'
+          : 'Rozumiem pośpiech, ale przepisy obowiązują każdego. Zweryfikuję dokumenty w systemie CEPIK.'
       );
     } else {
       setSuspicion((s) => Math.min(98, s + 40));
       setOfficerLine(
-        'Proszę zachować spokój i nie utrudniać czynności służbowych. W tej sytuacji przeprowadzę pełną kontrolę w KSIP/CEPIK oraz badanie alkomatem.'
+        'Proszę zachować spokój i nie utrudniać czynności służbowych. Przeprowadzimy pełną kontrolę dokumentów, alkomat i testy!'
       );
     }
-    setStage('documents');
+
+    setStage(stopCtx.reason === 'speeding' && radarEvidence ? 'radar_check' : 'documents');
   };
 
   // ETAP 2: Dokumenty i CEPIK
@@ -282,7 +408,8 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
         (stopCtx.reason === 'speeding' && overSpeed <= 35) ||
         stopCtx.reason === 'no_lights' ||
         stopCtx.reason === 'no_ac';
-      const bribeSuccessChance = lowOffense && suspicion < 40 && !hasAlcohol && !hasDrugs ? 0.28 : 0.08;
+      const bribeSuccessChance =
+        lowOffense && suspicion < 40 && !hasAlcohol && !hasDrugs ? 0.28 : 0.08;
       if (Math.random() < bribeSuccessChance) {
         finalizeStop({
           outcome: 'bribe_success',
@@ -290,7 +417,8 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
           chosenDoc: 'bribe',
           outcomeTitle: 'Kontrola zakończona bez mandatu',
           outcomeSubtitle: `Zapłacono ${formatPLN(bribeAmount)} w gotówce bez wystawiania protokołu.`,
-          closingLine: '„Dobra... dzisiaj przymknę oko, ale niech Cię tu więcej nie widzę z taką jazdą. Odjeżdżaj.”',
+          closingLine:
+            '„Dobra... dzisiaj przymknę oko, ale niech Cię tu więcej nie widzę z taką jazdą. Odjeżdżaj.”',
         });
       } else {
         finalizeStop({
@@ -298,14 +426,17 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
           chosenAttitude: attitude,
           chosenDoc: 'bribe',
           outcomeTitle: 'Zarzut próby wręczenia łapówki (Art. 229 KK)',
-          outcomeSubtitle: 'Funkcjonariusz miał włączoną kamerę nasobną — sprawa została skierowana do mSĄD.',
-          closingLine: '„Kamera nasobna rejestruje całą rozmowę! Zaproponował Pan korzyść majątkową — jest Pan zatrzymany z art. 229 KK!”',
+          outcomeSubtitle:
+            'Funkcjonariusz miał włączoną kamerę nasobną — zatrzymanie i sprawa w mSĄD.',
+          closingLine:
+            '„Kamera nasobna rejestruje całą rozmowę! Jest Pan zatrzymany z art. 229 KK!”',
+          offerTransport: true,
+          handcuffed: true,
         });
       }
       return;
     }
 
-    // Animated CEPIK scan phase (900ms)
     const nextSuspicion =
       choice === 'bluff'
         ? Math.min(100, suspicion + 38)
@@ -342,143 +473,251 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
         hasDrugs ||
         attitude === 'hostile' ||
         choice === 'bluff' ||
-        nextSuspicion >= 60;
+        nextSuspicion >= 55;
 
       if (needsSobrietyCheck) {
         setOfficerLine(
           choice === 'bluff'
-            ? 'System CEPIK wykazał niezgodność z tym, co Pan mówił! Proszę przygotować się jeszcze do badania alkomatem.'
-            : choice === 'admit_no_license' || choice === 'admit_suspended' || choice === 'admit_ban'
-              ? 'Doceniam szczerość przed weryfikacją w CEPIK — odnotuję to w protokole. Wykonamy jeszcze standardowe badanie trzeźwości.'
-              : 'Dane w CEPIK sprawdzone. Teraz proszę dmuchnąć w alkomat — standardowa procedura.'
+            ? 'System CEPIK wykazał niezgodność z Pana słowami! Przystępujemy do badania AlcoSensorem iBlow.'
+            : 'Dane w CEPIK zweryfikowane. Proszę dmuchnąć w alkomat AlcoSensor.'
         );
         setStage('sobriety');
         return;
       }
 
-      // Compute final decision directly when sobriety check is not required
-      computeAndFinishDecision(choice, false);
-    }, 950);
+      prepareMandatOrOutcome(choice, false, [], 0, null);
+    }, 900);
   };
 
-  const computeAndFinishDecision = (chosenDoc: DocumentActionChoice, refusedTest: boolean) => {
-    // Warning (Pouczenie) eligible for minor speeding (<=18 km/h) or daytime no_lights with valid license, calm/explain attitude, and clean sobriety
+  // ETAP 4/5: Przygotowanie decyzji mandatowej albo zatrzymania
+  const prepareMandatOrOutcome = (
+    chosenDoc: DocumentActionChoice,
+    refusedBreath: boolean,
+    latestBreaths: PoliceBreathTestRecord[],
+    maxPromile: number,
+    latestDrug: PoliceDrugTestRecord | null
+  ) => {
     const minorSpeeding = stopCtx.reason === 'speeding' && overSpeed <= 18;
     const minorLights = stopCtx.reason === 'no_lights' && stopCtx.lightingContext !== 'tunnel';
     const eligibleForWarning =
-      hasValidLicense &&
-      !hasAlcohol &&
-      !hasDrugs &&
-      !refusedTest &&
-      !car?.isStolenUnregistered &&
-      (minorSpeeding || minorLights) &&
-      (attitude === 'calm' || attitude === 'explain');
+      radarDiscountMult === 0 ||
+      (hasValidLicense &&
+        maxPromile < 0.2 &&
+        latestDrug?.overallOutcome !== 'POS' &&
+        !refusedBreath &&
+        !car?.isStolenUnregistered &&
+        (minorSpeeding || minorLights) &&
+        (attitude === 'calm' || attitude === 'explain') &&
+        Math.random() < (attitude === 'calm' ? 0.55 : 0.3));
 
-    const warningChance = attitude === 'calm' ? 0.65 : 0.35;
-    if (eligibleForWarning && Math.random() < warningChance) {
+    if (eligibleForWarning) {
       finalizeStop({
         outcome: 'warning',
         chosenAttitude: attitude,
         chosenDoc,
-        refusedTest,
-        outcomeTitle: 'Zakończono pouczeniem (0 zł · 0 pkt)',
-        outcomeSubtitle: 'Funkcjonariusz odstąpił od wypisania mandatu ze względu na współpracę i czyste dokumenty.',
-        closingLine: '„Dokumenty są w porządku, zachował się Pan z kulturą — dzisiaj kończymy na pouczeniu. Proszę uważać na drodze!”',
+        refusedTest: refusedBreath,
+        outcomeTitle:
+          radarDiscountMult === 0
+            ? 'Odstąpiono od ukarania (nieczytelne zdjęcia radarowe)'
+            : 'Zakończono pouczeniem (0 zł · 0 pkt)',
+        outcomeSubtitle:
+          radarDiscountMult === 0
+            ? 'Funkcjonariusz uwzględnił zastrzeżenie do nieczytelnych dowodów i odstąpił od mandatu.'
+            : 'Dokumenty w porządku i kulturalna postawa — zakończono na pouczeniu.',
+        closingLine:
+          radarDiscountMult === 0
+            ? '„Faktycznie rejestracja na obu kadrach jest nieczytelna — odstępuję od ukarania. Szerokiej drogi.”'
+            : '„Dokumenty się zgadzają, zachował się Pan wzorowo — dzisiaj pouczenie. Proszę zwolnić!”',
       });
       return;
     }
 
-    // Calculate modifier based on attitude, honesty, bluffing, and sobriety cooperation
-    let modifier = 1.0;
-    if (attitude === 'calm') modifier -= 0.1;
-    if (
-      chosenDoc === 'admit_no_license' ||
-      chosenDoc === 'admit_suspended' ||
-      chosenDoc === 'admit_ban'
-    ) {
-      modifier -= 0.15;
+    // Check serious arrest/custody grounds (Alcohol >= 0.20‰, Drug POS, Ban, Stolen, Refused Sobriety)
+    const isSeriousCustody =
+      maxPromile >= 0.2 ||
+      latestDrug?.overallOutcome === 'POS' ||
+      Boolean(activeBan) ||
+      Boolean(car?.isStolenUnregistered) ||
+      refusedBreath;
+
+    if (isSeriousCustody) {
+      let modifier = 1.0;
+      if (attitude === 'hostile') modifier += 0.2;
+      if (chosenDoc === 'bluff') modifier += 0.22;
+      if (refusedBreath) modifier += 0.25;
+      if (chosenDoc === 'admit_ban' || chosenDoc === 'admit_suspended') modifier -= 0.15;
+
+      const promileTxt = maxPromile >= 0.2 ? `${maxPromile.toFixed(2).replace('.', ',')}‰` : '';
+      const title =
+        maxPromile >= 0.2
+          ? `AlcoSensor wykazał ${promileTxt} — Zatrzymanie i konwój na Komendę`
+          : latestDrug?.overallOutcome === 'POS'
+            ? 'Pozytywny wynik WipeAlyser — Zatrzymanie i konwój'
+            : refusedBreath
+              ? 'Odmowa badania alkomatem — Doprowadzenie na Komendę'
+              : activeBan
+                ? 'Złamanie sądowego zakazu prowadzenia (Art. 244 KK)'
+                : 'Pojazd zabezpieczony — Konwój na Komendę';
+
+      finalizeStop({
+        outcome: 'standard',
+        chosenAttitude: attitude,
+        chosenDoc,
+        refusedTest: refusedBreath,
+        fineModifierMult: modifier,
+        outcomeTitle: title,
+        outcomeSubtitle:
+          'Wobec ujawnionego czynu zabronionego pojazd zostaje zabezpieczony, a zatrzymany podlega doprowadzeniu na Komendę Policji.',
+        closingLine:
+          '„Proszę opuścić pojazd. Zakładam kajdanki i przewozimy Pana radiowozem na Komendę Miejską Policji.”',
+        offerTransport: true,
+        handcuffed: attitude === 'hostile' || refusedBreath || maxPromile >= 0.5 || Boolean(activeBan),
+      });
+      return;
     }
-    if (attitude === 'hostile') modifier += 0.2;
-    if (chosenDoc === 'bluff') modifier += 0.22;
-    if (refusedTest) modifier += 0.25;
 
-    const isSerious =
-      stopCtx.reason === 'dui' ||
-      stopCtx.reason === 'drug_dui' ||
-      hasAlcohol ||
-      hasDrugs ||
-      !hasValidLicense ||
-      Boolean(car?.isStolenUnregistered);
+    // Standard Mandat Karny Offer -> Player chooses Przyjmuję / Nie przyjmuję!
+    let mult = radarDiscountMult;
+    if (attitude === 'calm') mult -= 0.1;
+    if (chosenDoc === 'admit_no_license' || chosenDoc === 'admit_suspended') mult -= 0.15;
+    if (attitude === 'hostile') mult += 0.2;
+    if (chosenDoc === 'bluff') mult += 0.22;
+    mult = Math.max(0.5, mult);
 
-    const title =
-      hasAlcohol || stopCtx.reason === 'dui'
-        ? `Alkomat wykazał ${breathInfo?.formatted ?? '0.50'}‰ — Zatrzymanie i konfiskata`
-        : hasDrugs || stopCtx.reason === 'drug_dui'
-          ? 'Pozytywny narkotest — Zatrzymanie pojazdu i sprawa karna'
-          : activeBan
-            ? 'Złamanie sądowego zakazu prowadzenia (Art. 244 KK)'
-            : hasSuspendedLicense
-              ? 'Jazda na zatrzymanym prawie jazdy — Odholowanie i mandat'
-              : !hasValidLicense
-                ? 'Kierowanie bez prawa jazdy Kat. B — Mandat i laweta'
-                : stopCtx.reason === 'stolen'
-                  ? 'Pojazd zabezpieczony przez Policję'
-                  : stopCtx.reason === 'speeding'
-                    ? `Mandat za przekroczenie prędkości (+${overSpeed} km/h)`
-                    : 'Mandat karny z kontroli drogowej';
+    let baseAmount = 300;
+    let basePoints = 3;
+    let desc = 'Wykroczenie w ruchu drogowym';
+    let shouldExit = false;
 
-    const subtitle =
-      chosenDoc === 'admit_no_license' || chosenDoc === 'admit_suspended' || chosenDoc === 'admit_ban'
-        ? 'Szczere przyznanie się zostało odnotowane w protokole — zastosowano łagodniejszy wymiar mandatu.'
-        : chosenDoc === 'bluff' || attitude === 'hostile' || refusedTest
-          ? 'Brak współpracy podczas kontroli wpłynął na zaostrzenie wymiaru kary.'
-          : isSerious
-            ? 'Funkcjonariusz sporządził protokół i przekazał sprawę do dalszych czynności.'
-            : 'Mandat został dopisany do Twojego konta w aplikacji mObywatel (Moje mandaty).';
+    if (stopCtx.reason === 'speeding' && speedTicketPreview) {
+      baseAmount = speedTicketPreview.finalFine;
+      basePoints = speedTicketPreview.penaltyPoints;
+      desc = `Przekroczenie dopuszczalnej prędkości o ${overSpeed} km/h (${stopCtx.speedKmh}/${stopCtx.speedLimitKmh} km/h)`;
+    } else if (stopCtx.reason === 'no_lights') {
+      baseAmount = stopCtx.lightingContext === 'tunnel' ? 300 : stopCtx.lightingContext === 'night' ? 300 : 100;
+      basePoints = stopCtx.lightingContext === 'day' ? 2 : 6;
+      desc =
+        stopCtx.lightingContext === 'tunnel'
+          ? 'Jazda bez wymaganych świateł w tunelu'
+          : 'Jazda bez wymaganych świateł zewnętrznych';
+    } else if (!hasValidLicense) {
+      baseAmount = 1500;
+      basePoints = 0;
+      desc = hasSuspendedLicense
+        ? 'Kierowanie pojazdem na zatrzymanym prawie jazdy'
+        : 'Kierowanie pojazdem bez uprawnień Kat. B';
+      shouldExit = true;
+    } else if (stopCtx.reason === 'no_ac') {
+      baseAmount = 600;
+      basePoints = 0;
+      desc = 'Brak wymaganych dokumentów / polisy pojazdu podczas kontroli';
+    }
 
-    const closing =
-      chosenDoc === 'admit_no_license' || chosenDoc === 'admit_suspended' || chosenDoc === 'admit_ban'
-        ? '„Doceniam, że od razu powiedział Pan prawdę. Obniżyłem stawkę mandatu, ale dalszej jazdy bez ważnych uprawnień nie mogę dopuścić.”'
-        : isSerious
-          ? '„W świetle ujawnionych naruszeń pojazd zostaje wyłączony z ruchu. Protokół trafił do systemu i mObywatela.”'
-          : '„Mandat został wystawiony elektronicznie w mObywatelu. Proszę stosować się do przepisów — może Pan ostrożnie włączyć się do ruchu.”';
+    // Deduplicate check: prevent issuing the same ticket twice
+    const ps = getPoliceSystemState(save);
+    if (ps.issuedMandaty.some((m) => m.offenseKey === offenseKey)) {
+      finalizeStop({
+        outcome: 'warning',
+        chosenAttitude: attitude,
+        chosenDoc,
+        outcomeTitle: 'Mandat za to wykroczenie został już wystawiony',
+        outcomeSubtitle: 'System nie zezwala na ponowne ukaranie za to samo zdarzenie.',
+        closingLine: '„Ten mandat figuruje już w systemie — może Pan odjechać.”',
+      });
+      return;
+    }
 
-    finalizeStop({
-      outcome: 'standard',
-      chosenAttitude: attitude,
-      chosenDoc,
-      refusedTest,
-      fineModifierMult: modifier,
-      outcomeTitle: title,
-      outcomeSubtitle: subtitle,
-      closingLine: closing,
+    const finalAmount = Math.max(100, Math.round((baseAmount * mult) / 50) * 50);
+    setPendingMandatOffer({
+      offenseKey,
+      offenseDescription: desc,
+      amountPln: finalAmount,
+      penaltyPoints: basePoints,
+      shouldExitCar: shouldExit,
+    });
+    setOfficerLine(
+      `Za stwierdzone wykroczenie (${desc}) proponuję mandat karny w wysokości ${formatPLN(finalAmount)} oraz ${basePoints} pkt karnych. Czy przyjmuje Pan mandat?`
+    );
+    setStage('mandat_offer');
+  };
+
+  const handleAcceptMandat = () => {
+    if (!pendingMandatOffer) return;
+    const res = issueGraphicalMandat(save, {
+      offenseKey: pendingMandatOffer.offenseKey,
+      carId: car?.id || 'car_unknown',
+      carBrandModel: stopCtx.carLabel,
+      carData: car ? `${car.year} · ${car.config.hp} KM · ${car.config.engineLabel}` : 'Samochód osobowy Kat. B',
+      plateNumber: car?.plateNumber || 'WA 00000',
+      offenseDescription: pendingMandatOffer.offenseDescription,
+      location: stopCtx.locationLabel,
+      amountPln: pendingMandatOffer.amountPln,
+      penaltyPoints: pendingMandatOffer.penaltyPoints,
+      officerName,
+      paymentType: paymentChoice,
+      cashOrBankSource: paymentSource,
+      radar: radarEvidence ?? undefined,
+      breathTests: breathRecords,
+      drugTest: drugRecord ?? undefined,
+    });
+    setIssuedMandatModal({
+      mandat: res.mandat,
+      nextState: res.nextState,
+      shouldExitCar: pendingMandatOffer.shouldExitCar,
     });
   };
 
-  // ETAP 3: Alkomat / Narkotest
-  const handleSobrietyChoice = (cooperate: boolean) => {
-    setRefusedSobriety(!cooperate);
-    if (!cooperate) {
-      computeAndFinishDecision(docAction, true);
-      return;
-    }
-    setStage('breath_scan');
-    window.setTimeout(() => {
-      computeAndFinishDecision(docAction, false);
-    }, 1050);
+  const handleRefuseMandatToCourt = () => {
+    const desc =
+      pendingMandatOffer?.offenseDescription || getReasonHeadline(stopCtx);
+    const amount =
+      pendingMandatOffer?.amountPln || speedTicketPreview?.finalFine || 500;
+    const points =
+      pendingMandatOffer?.penaltyPoints || speedTicketPreview?.penaltyPoints || 4;
+
+    const courtRes = refuseMandatToCourt(save, {
+      offenseKey,
+      carBrandModel: stopCtx.carLabel,
+      plateNumber: car?.plateNumber || 'WA 00000',
+      offenseDescription: desc,
+      location: stopCtx.locationLabel,
+      proposedAmountPln: amount,
+      penaltyPoints: points,
+      officerName,
+      playerStatement:
+        playerStatement.trim() ||
+        'Nie zgadzam się z ustaleniami kontroli i odmawiam przyjęcia mandatu — wnoszę o skierowanie sprawy do sądu.',
+      radar: radarEvidence ?? undefined,
+      breathTests: breathRecords,
+      drugTest: drugRecord ?? undefined,
+    });
+
+    setOfficerLine(
+      `Przyjąłem odmowę przyjęcia mandatu. Zabezpieczyliśmy pomiary, zdjęcia i Pana wyjaśnienia — sprawa ${courtRes.courtCase.caseNumber} trafiła do sądu mSĄD.`
+    );
+    setFinalResult({
+      nextState: courtRes.nextState,
+      message: `⚖️ Odmówiłeś przyjęcia mandatu — sprawa ${courtRes.courtCase.caseNumber} wraz z dowodami trafiła do mSĄD.`,
+      shouldExitCar: Boolean(pendingMandatOffer?.shouldExitCar),
+      fineTotal: 0,
+      pointsAdded: 0,
+      severity: 'warn',
+      outcomeTitle: `Wniosek o ukaranie w mSĄD (${courtRes.courtCase.caseNumber})`,
+      outcomeSubtitle:
+        'Mandat NIE został przyjęty. Zdjęcia, pomiary urządzeń oraz Twoje wyjaśnienia przekazano do Sądu.',
+    });
+    setStage('outcome');
   };
 
-  // Step index for editorial progress bar
   const activeStepNum =
     stage === 'approach'
       ? 1
-      : stage === 'documents' || stage === 'cepik_scan'
+      : stage === 'radar_check' || stage === 'documents' || stage === 'cepik_scan'
         ? 2
-        : stage === 'sobriety' || stage === 'breath_scan'
+        : stage === 'sobriety' || stage === 'drug_scan'
           ? 3
           : 4;
 
-  // Officer X position inside SVG scene (0..640)
   const officerSvgX =
     escapeVisual === 'escaping'
       ? 210
@@ -494,7 +733,7 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
     <div className="fixed inset-0 z-[70] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
       <div className="w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-[#0b1120] text-slate-100 shadow-2xl">
         {/* TOP ANIMATED ROADSIDE POLICE STOP SCENE */}
-        <div className="relative h-44 sm:h-48 w-full shrink-0 overflow-hidden border-b border-slate-800 bg-slate-950">
+        <div className="relative h-40 sm:h-44 w-full shrink-0 overflow-hidden border-b border-slate-800 bg-slate-950">
           <svg
             viewBox="0 0 640 190"
             className="w-full h-full block select-none"
@@ -514,18 +753,13 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                 <stop offset="100%" stopColor="#ef4444" stopOpacity="0" />
               </radialGradient>
             </defs>
-
-            {/* Sky & background */}
             <rect x="0" y="0" width="640" height="82" fill="url(#stopSky)" />
-            {/* Distant skyline / trees */}
             <path
               d="M0 82 L0 56 L36 56 L36 42 L74 42 L74 60 L122 60 L122 36 L168 36 L168 62 L240 62 L240 48 L292 48 L292 64 L380 64 L380 44 L434 44 L434 62 L515 62 L515 40 L578 40 L578 58 L640 58 L640 82 Z"
               fill={stopCtx.isNight ? '#091022' : '#1e293b'}
             />
-            {/* Guardrail / roadside verge */}
             <rect x="0" y="76" width="640" height="16" fill={stopCtx.isNight ? '#111d16' : '#1e3a29'} />
             <rect x="0" y="84" width="640" height="4" fill="#64748b" />
-            {/* Asphalt road & shoulder */}
             <rect x="0" y="90" width="640" height="100" fill="#1e2430" />
             <line x1="0" y1="94" x2="640" y2="94" stroke="#e2e8f0" strokeWidth="2" strokeOpacity="0.65" />
             <line
@@ -538,81 +772,34 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
               strokeDasharray="24 18"
               strokeOpacity="0.45"
             />
-            <line x1="0" y1="186" x2="640" y2="186" stroke="#94a3b8" strokeWidth="2" strokeOpacity="0.35" />
-
-            {/* Streetlight posts */}
-            {[95, 315, 535].map((lx) => (
-              <g key={lx}>
-                <rect x={lx} y="24" width="3" height="60" fill="#475569" />
-                <rect x={lx} y="24" width="16" height="3" fill="#64748b" />
-                {stopCtx.isNight && (
-                  <ellipse cx={lx + 14} cy="34" rx="22" ry="12" fill="#fde68a" opacity="0.18" />
-                )}
-              </g>
-            ))}
-
-            {/* Animated Red & Blue Siren Glows on Asphalt */}
             <ellipse cx="176" cy="118" rx="95" ry="44" fill="url(#blueGlow)">
               <animate attributeName="opacity" values="0.85;0.08;0.85" dur="0.55s" repeatCount="indefinite" />
             </ellipse>
             <ellipse cx="196" cy="118" rx="95" ry="44" fill="url(#redGlow)">
               <animate attributeName="opacity" values="0.08;0.85;0.08" dur="0.55s" repeatCount="indefinite" />
             </ellipse>
-
-            {/* POLICE CRUISER (POLICJA) */}
             <g transform="translate(88, 102)">
-              {/* Headlight cones */}
-              <polygon points="154,10 245,-4 245,42 154,32" fill="#fef9c3" opacity={stopCtx.isNight ? '0.24' : '0.1'} />
-              {/* Chassis */}
               <rect x="0" y="6" width="156" height="38" rx="10" fill="#cbd5e1" stroke="#334155" strokeWidth="1.5" />
-              {/* Police blue side stripe */}
               <rect x="6" y="21" width="144" height="10" rx="2" fill="#1d4ed8" />
-              {/* Windshield & cabin */}
               <rect x="34" y="10" width="76" height="28" rx="6" fill="#0f172a" />
               <rect x="44" y="13" width="52" height="22" rx="4" fill="#e2e8f0" />
-              {/* POLICJA label */}
-              <text
-                x="70"
-                y="27"
-                textAnchor="middle"
-                fontSize="8.5"
-                fontWeight="800"
-                letterSpacing="1"
-                fill="#1e3a8a"
-                fontFamily="monospace"
-              >
+              <text x="70" y="27" textAnchor="middle" fontSize="8.5" fontWeight="800" fill="#1e3a8a" fontFamily="monospace">
                 POLICJA
               </text>
-              {/* Lightbar (Koguty) */}
               <rect x="64" y="13" width="6" height="11" rx="2" fill="#3b82f6">
                 <animate attributeName="opacity" values="1;0.25;1" dur="0.55s" repeatCount="indefinite" />
               </rect>
               <rect x="70" y="13" width="6" height="11" rx="2" fill="#ef4444">
                 <animate attributeName="opacity" values="0.25;1;0.25" dur="0.55s" repeatCount="indefinite" />
               </rect>
-              {/* Headlights */}
-              <rect x="150" y="10" width="5" height="8" rx="2" fill="#fef08a" />
-              <rect x="150" y="30" width="5" height="8" rx="2" fill="#fef08a" />
             </g>
-
-            {/* PLAYER CAR ON SHOULDER */}
             <g
               style={{
                 transform: `translate(${340 + playerCarOffsetX}px, 101px)`,
                 transition: 'transform 850ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
             >
-              {/* Tire smoke when escaping */}
-              {escapeVisual === 'escaping' && (
-                <g opacity="0.6">
-                  <circle cx="-14" cy="14" r="10" fill="#cbd5e1" />
-                  <circle cx="-26" cy="24" r="13" fill="#94a3b8" />
-                  <circle cx="-12" cy="34" r="9" fill="#cbd5e1" />
-                </g>
-              )}
-              {/* Car shadow */}
               <rect x="4" y="10" width="160" height="40" rx="12" fill="#020617" opacity="0.45" />
-              {/* Car body */}
               <rect
                 x="0"
                 y="5"
@@ -623,59 +810,21 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                 stroke="#0f172a"
                 strokeWidth="1.5"
               />
-              {/* Cabin & glass */}
               <rect x="34" y="10" width="84" height="30" rx="7" fill="#0f172a" opacity="0.86" />
               <rect x="52" y="13" width="46" height="24" rx="4" fill={stopCtx.carColor || '#38bdf8'} opacity="0.88" />
-              {/* Flashing amber hazard lights (Światła awaryjne) */}
-              <circle cx="4" cy="11" r="3.5" fill="#f59e0b">
-                <animate attributeName="opacity" values="1;0.1;1" dur="0.7s" repeatCount="indefinite" />
-              </circle>
-              <circle cx="4" cy="39" r="3.5" fill="#f59e0b">
-                <animate attributeName="opacity" values="1;0.1;1" dur="0.7s" repeatCount="indefinite" />
-              </circle>
-              <circle cx="158" cy="11" r="3.5" fill="#f59e0b">
-                <animate attributeName="opacity" values="1;0.1;1" dur="0.7s" repeatCount="indefinite" />
-              </circle>
-              <circle cx="158" cy="39" r="3.5" fill="#f59e0b">
-                <animate attributeName="opacity" values="1;0.1;1" dur="0.7s" repeatCount="indefinite" />
-              </circle>
             </g>
-
-            {/* ANIMATED POLICE OFFICER WALKING TO WINDOW */}
             <g
               style={{
                 transform: `translate(${officerSvgX}px, 86px)`,
                 transition: 'transform 750ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
             >
-              {/* Subtle flashlight / tablet glow */}
-              {(stage === 'cepik_scan' || stage === 'documents') && (
-                <ellipse cx="12" cy="16" rx="18" ry="11" fill="#38bdf8" opacity="0.28">
-                  <animate attributeName="opacity" values="0.16;0.42;0.16" dur="0.9s" repeatCount="indefinite" />
-                </ellipse>
-              )}
-              {(stage === 'sobriety' || stage === 'breath_scan') && (
-                <ellipse cx="14" cy="16" rx="18" ry="11" fill="#facc15" opacity="0.32">
-                  <animate attributeName="opacity" values="0.18;0.5;0.18" dur="0.65s" repeatCount="indefinite" />
-                </ellipse>
-              )}
-              {/* Shoulders / high-vis vest */}
               <rect x="-8" y="4" width="16" height="12" rx="5" fill="#1e3a8a" stroke="#0f172a" strokeWidth="1" />
               <rect x="-6" y="6" width="12" height="8" rx="3" fill="#eab308" />
-              {/* Cap / head */}
               <circle cx="0" cy="8" r="5.5" fill="#0f172a" />
               <circle cx="0" cy="7.5" r="4" fill="#1d4ed8" />
-              {/* Tablet or AlcoBlow device in hand */}
-              {(stage === 'documents' || stage === 'cepik_scan') && (
-                <rect x="6" y="11" width="7" height="5" rx="1" fill="#38bdf8" />
-              )}
-              {(stage === 'sobriety' || stage === 'breath_scan') && (
-                <rect x="6" y="11" width="9" height="4" rx="1.5" fill="#facc15" />
-              )}
             </g>
           </svg>
-
-          {/* Clean overlaid scene caption (no pills) */}
           <div className="absolute top-3 left-4 right-4 flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 font-semibold text-white drop-shadow">
               <Siren className="w-4 h-4 text-sky-400 animate-pulse shrink-0" />
@@ -695,15 +844,15 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
             </span>
             <span aria-hidden="true">·</span>
             <span className={activeStepNum === 2 ? 'text-sky-300 font-semibold' : activeStepNum > 2 ? 'text-emerald-400' : ''}>
-              02. Dokumenty i CEPIK
+              02. Radar i CEPIK
             </span>
             <span aria-hidden="true">·</span>
             <span className={activeStepNum === 3 ? 'text-sky-300 font-semibold' : activeStepNum > 3 ? 'text-emerald-400' : ''}>
-              03. Badanie stanu
+              03. AlcoSensor / WipeAlyser
             </span>
             <span aria-hidden="true">·</span>
             <span className={activeStepNum === 4 ? 'text-sky-300 font-semibold' : ''}>
-              04. Decyzja
+              04. Mandat / Sąd
             </span>
           </div>
           <div className="font-mono text-slate-400">
@@ -713,7 +862,6 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
 
         {/* BODY CONTENT */}
         <div className="p-5 overflow-y-auto space-y-4">
-          {/* Officer speech & live status metadata */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
               <span className="font-semibold text-slate-200">{officerName}</span>
@@ -732,12 +880,11 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                 </strong>
               </span>
             </div>
-            <p className="text-sm sm:text-[15px] leading-relaxed text-slate-100 bg-slate-900/70 border border-slate-800 rounded-xl px-4 py-3">
+            <p className="text-sm leading-relaxed text-slate-100 bg-slate-900/70 border border-slate-800 rounded-xl px-4 py-3">
               „{officerLine}”
             </p>
           </div>
 
-          {/* Quiet factual metadata line about player's real legal/document status */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 border-b border-slate-800/80 pb-3">
             <span>
               Kierowca: <strong className="text-slate-200">{save.playerName}</strong>
@@ -747,11 +894,7 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
               Prawo jazdy:{' '}
               <strong
                 className={
-                  hasValidLicense
-                    ? 'text-emerald-400'
-                    : activeBan
-                      ? 'text-rose-400'
-                      : 'text-amber-300'
+                  hasValidLicense ? 'text-emerald-400' : activeBan ? 'text-rose-400' : 'text-amber-300'
                 }
               >
                 {hasValidLicense
@@ -773,7 +916,7 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
             )}
           </div>
 
-          {/* STAGE 1: APPROACH / BEHAVIOR CHOICES */}
+          {/* STAGE 1: APPROACH */}
           {stage === 'approach' && (
             <div className="space-y-2.5">
               <div className="text-xs font-semibold text-slate-300">
@@ -826,7 +969,7 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                       <AlertTriangle className="w-4 h-4 shrink-0" />
                       Podważaj kontrolę / odpowiadaj nerwowo
                     </span>
-                    <span className="text-[11px] text-amber-300/90">Ryzyko pełnej kontroli i +20% kary</span>
+                    <span className="text-[11px] text-amber-300/90">Pełne badanie AlcoSensor & WipeAlyser</span>
                   </div>
                   <p className="text-xs text-slate-300 mt-0.5">
                     „Z jakiej racji mnie zatrzymujecie?! Nie popełniłem żadnego wykroczenia!”
@@ -849,14 +992,35 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                     </span>
                   </div>
                   <p className="text-xs text-slate-300 mt-0.5">
-                    Porażka oznacza zarzut Art. 178b KK (+3 000 zł, +15 pkt karnych).
+                    Porażka oznacza zarzut Art. 178b KK (+3 000 zł, +15 pkt karnych) i kajdanki.
                   </p>
                 </button>
               </div>
             </div>
           )}
 
-          {/* STAGE 2: DOCUMENTS & CEPIK CHOICES */}
+          {/* STAGE 1B: HANDHELD RADAR & 1-2 PHOTO EVIDENCE */}
+          {stage === 'radar_check' && radarEvidence && (
+            <HandheldRadarPanel
+              evidence={radarEvidence}
+              carLabel={stopCtx.carLabel}
+              onAcceptMeasurement={() => {
+                setOfficerLine('Przyjęto pomiar z radaru. Teraz proszę o dokumenty do kontroli w CEPIK.');
+                setStage('documents');
+              }}
+              onContestResolved={({ updatedEvidence, discountMult, note }) => {
+                setRadarEvidence(updatedEvidence);
+                setRadarDiscountMult(discountMult);
+                setOfficerLine(note);
+              }}
+              onRefuseMandat={() => {
+                setRefuseMode(true);
+                setStage('mandat_offer');
+              }}
+            />
+          )}
+
+          {/* STAGE 2: DOCUMENTS & CEPIK */}
           {stage === 'documents' && (
             <div className="space-y-2.5">
               <div className="text-xs font-semibold text-slate-300">
@@ -877,11 +1041,7 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                         </span>
                         <span className="text-[11px] text-emerald-300">Dokumenty ważne</span>
                       </div>
-                      <p className="text-xs text-slate-300 mt-0.5">
-                        Przekazujesz komplet dokumentów do szybkiej weryfikacji w systemie CEPIK.
-                      </p>
                     </button>
-
                     <button
                       type="button"
                       onClick={() => handleDocumentChoice('forgot_cepik')}
@@ -893,63 +1053,34 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                         </span>
                         <span className="text-[11px] text-slate-400">Weryfikacja po PESEL</span>
                       </div>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        Policjant weryfikuje Twoje uprawnienia elektronicznie w bazie danych.
-                      </p>
                     </button>
                   </>
                 ) : (
                   <>
-                    {activeBan ? (
-                      <button
-                        type="button"
-                        onClick={() => handleDocumentChoice('admit_ban')}
-                        className="min-h-[48px] w-full text-left rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-4 py-3 transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-amber-200">
-                            Przyznaj się szczerze: „Mam sądowy zakaz prowadzenia”
-                          </span>
-                          <span className="text-[11px] text-emerald-300">-15% grzywny za współpracę</span>
-                        </div>
-                        <p className="text-xs text-slate-300 mt-0.5">
-                          Od razu informujesz patrol o aktywnym zakazie ({activeBan.caseNumber}) przed sprawdzeniem w KSIP.
-                        </p>
-                      </button>
-                    ) : hasSuspendedLicense ? (
-                      <button
-                        type="button"
-                        onClick={() => handleDocumentChoice('admit_suspended')}
-                        className="min-h-[48px] w-full text-left rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-4 py-3 transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-amber-200">
-                            Przyznaj się: „Mam zatrzymane prawo jazdy”
-                          </span>
-                          <span className="text-[11px] text-emerald-300">-15% mandatu za szczerość</span>
-                        </div>
-                        <p className="text-xs text-slate-300 mt-0.5">
-                          Informujesz policjanta o zatrzymaniu dokumentu do {legal.licenseSuspensionUntilDate}.
-                        </p>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleDocumentChoice('admit_no_license')}
-                        className="min-h-[48px] w-full text-left rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-4 py-3 transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-amber-200">
-                            Przyznaj się szczerze: „Nie mam prawa jazdy”
-                          </span>
-                          <span className="text-[11px] text-emerald-300">-15% mandatu za współpracę</span>
-                        </div>
-                        <p className="text-xs text-slate-300 mt-0.5">
-                          Nie kręcisz — od razu informujesz funkcjonariusza, że nie posiadasz uprawnień Kat. B.
-                        </p>
-                      </button>
-                    )}
-
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleDocumentChoice(
+                          activeBan
+                            ? 'admit_ban'
+                            : hasSuspendedLicense
+                              ? 'admit_suspended'
+                              : 'admit_no_license'
+                        )
+                      }
+                      className="min-h-[48px] w-full text-left rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-4 py-3 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-amber-200">
+                          {activeBan
+                            ? 'Przyznaj się szczerze: „Mam sądowy zakaz prowadzenia”'
+                            : hasSuspendedLicense
+                              ? 'Przyznaj się: „Mam zatrzymane prawo jazdy”'
+                              : 'Przyznaj się szczerze: „Nie mam prawa jazdy”'}
+                        </span>
+                        <span className="text-[11px] text-emerald-300">-15% kary za współpracę</span>
+                      </div>
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleDocumentChoice('bluff')}
@@ -957,13 +1088,10 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-semibold text-rose-200">
-                          Próbuj ukryć brak uprawnień („Zapomniałem portfela w domu”)
+                          Próbuj ukryć brak uprawnień („Zapomniałem portfela”)
                         </span>
                         <span className="text-[11px] text-rose-300">CEPIK wykryje · +22% kary</span>
                       </div>
-                      <p className="text-xs text-slate-300 mt-0.5">
-                        Funkcjonariusz sprawdzi bazę CEPIK i wykryje wprowadzanie w błąd.
-                      </p>
                     </button>
                   </>
                 )}
@@ -978,18 +1106,15 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                       <span className="text-sm font-semibold text-slate-200">
                         Zaproponuj „dogadanie się” ({formatPLN(bribeAmount)} w gotówce)
                       </span>
-                      <span className="text-[11px] text-rose-300">Wysokie ryzyko Art. 229 KK</span>
+                      <span className="text-[11px] text-rose-300">Ryzyko Art. 229 KK</span>
                     </div>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      Ryzykowna próba uniknięcia mandatu — w przypadku kamery nasobnej grozi sprawa karna.
-                    </p>
                   </button>
                 )}
               </div>
             </div>
           )}
 
-          {/* MICRO-STAGE: ANIMATED CEPIK / KSIP DATABASE CHECK */}
+          {/* MICRO-STAGE: CEPIK SCAN */}
           {stage === 'cepik_scan' && (
             <div className="rounded-xl border border-sky-500/35 bg-sky-950/30 p-4 space-y-3">
               <div className="flex items-center justify-between text-xs font-semibold text-sky-300">
@@ -999,9 +1124,6 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                 </span>
                 <span className="font-mono">ŁĄCZENIE</span>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-                <div className="h-full bg-sky-400 rounded-full animate-pulse w-3/4" />
-              </div>
               <div className="space-y-1 text-xs font-mono text-slate-300">
                 {cepikNotes.map((note, idx) => (
                   <div key={idx}>{note}</div>
@@ -1010,81 +1132,238 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
             </div>
           )}
 
-          {/* STAGE 3: SOBRIETY / BREATHALYZER */}
+          {/* STAGE 3A: ALCOSENSOR iBLOW */}
           {stage === 'sobriety' && (
             <div className="space-y-3">
-              {cepikNotes.length > 0 && (
-                <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 text-xs font-mono text-slate-300 space-y-1">
-                  {cepikNotes.map((note, idx) => (
-                    <div key={idx}>{note}</div>
-                  ))}
+              <AlcoSensorDevice
+                intoxicationLevel={save.intoxicationLevel || 0}
+                currentTimeMinutes={save.currentTimeMinutes}
+                onAdvanceGameMinutes={onAdvanceGameMinutes}
+                onResultReady={(records, maxProm) => {
+                  setBreathRecords(records);
+                  setHighestPromile(maxProm);
+                }}
+                onRefuseBlow={() => {
+                  setRefusedSobriety(true);
+                  prepareMandatOrOutcome(docAction, true, breathRecords, 0, drugRecord);
+                }}
+                onGoToStation={() => {
+                  if (onTransportToStation) {
+                    const logged = logControlWarningOrEvent(save, {
+                      offenseKey,
+                      locationLabel: stopCtx.locationLabel,
+                      officerName,
+                      carLabel: stopCtx.carLabel,
+                      plateNumber: car?.plateNumber || 'WA 00000',
+                      reason: 'Skierowanie na badanie na Komendzie Policji',
+                      radar: radarEvidence ?? undefined,
+                      breathTests: breathRecords,
+                      drugTest: drugRecord ?? undefined,
+                      resolution: 'arrest_station',
+                      summaryText: 'Przewiezienie na Komendę na wniosek z kontroli.',
+                    });
+                    onTransportToStation({
+                      nextState: logged,
+                      reason: getReasonHeadline(stopCtx),
+                      officerName,
+                      handcuffed: false,
+                      carLabel: stopCtx.carLabel,
+                      plateNumber: car?.plateNumber || 'WA 00000',
+                    });
+                  } else {
+                    setRefusedSobriety(true);
+                    prepareMandatOrOutcome(docAction, true, breathRecords, 0, drugRecord);
+                  }
+                }}
+              />
+
+              {breathRecords.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {(stopCtx.reason === 'drug_dui' || hasDrugs || attitude === 'hostile' || docAction === 'bluff' || suspicion >= 50) ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOfficerLine('Proszę teraz wykonać test narkotykowy śliny na urządzeniu WipeAlyser.');
+                        setStage('drug_scan');
+                      }}
+                      className="w-full rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-sky-500"
+                    >
+                      Przejdź do narkotestera WipeAlyser
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setStage('drug_scan')}
+                        className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                      >
+                        Wykonaj dodatkowo test WipeAlyser
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          prepareMandatOrOutcome(docAction, false, breathRecords, highestPromile, drugRecord)
+                        }
+                        className="flex-1 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-emerald-500"
+                      >
+                        Zakończ pomiary i przejdź do decyzji
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
-              <div className="text-xs font-semibold text-slate-300">
-                Etap kontroli trzeźwości (Alkomat AlcoBlow / Narkotest):
-              </div>
-              <div className="grid grid-cols-1 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleSobrietyChoice(true)}
-                  className="min-h-[48px] w-full text-left rounded-xl border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-4 py-3 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-sky-200 flex items-center gap-2">
-                      <Wind className="w-4 h-4 shrink-0" />
-                      Dmuchnij w alkomat (współpracuj)
-                    </span>
-                    <span className="text-[11px] text-slate-300">
-                      {hasAlcohol || hasDrugs ? 'Wykryje obecność!' : 'Wynik będzie 0,00‰'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-300 mt-0.5">
-                    Poddajesz się szybkiemu badaniu trzeźwości przy radiowozie.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSobrietyChoice(false)}
-                  className="min-h-[48px] w-full text-left rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 px-4 py-3 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-rose-200">
-                      Odmów badania alkomatem na miejscu
-                    </span>
-                    <span className="text-[11px] text-rose-300">Eskalacja · +25% kary</span>
-                  </div>
-                  <p className="text-xs text-slate-300 mt-0.5">
-                    Policjant odnotowuje odmowę i kieruje na przymusową weryfikację.
-                  </p>
-                </button>
-              </div>
             </div>
           )}
 
-          {/* MICRO-STAGE: ANIMATED BREATHALYZER MEASUREMENT */}
-          {stage === 'breath_scan' && (
-            <div className="rounded-xl border border-amber-500/35 bg-amber-950/25 p-4 space-y-3">
-              <div className="flex items-center justify-between text-xs font-semibold text-amber-200">
-                <span className="flex items-center gap-2">
-                  <Wind className="w-4 h-4 animate-pulse" />
-                  Pomiar alkomatem AlcoBlow / testem śliny...
-                </span>
-                <span className="font-mono text-sm">
-                  {hasAlcohol ? `${breathInfo?.formatted ?? '0.50'} ‰` : hasDrugs ? 'POZYTYWNY' : '0.00 ‰'}
-                </span>
-              </div>
-              <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
-                <div
-                  className={`h-full rounded-full animate-pulse w-4/5 ${
-                    hasAlcohol || hasDrugs ? 'bg-rose-500' : 'bg-emerald-400'
-                  }`}
-                />
-              </div>
+          {/* STAGE 3B: WIPEALYSER DRUG TEST */}
+          {stage === 'drug_scan' && (
+            <div className="space-y-3">
+              <WipeAlyserDevice
+                save={save}
+                onComplete={(rec) => {
+                  setDrugRecord(rec);
+                }}
+              />
+              {drugRecord && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    prepareMandatOrOutcome(docAction, false, breathRecords, highestPromile, drugRecord)
+                  }
+                  className="w-full rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-sky-500"
+                >
+                  Przejdź do decyzji funkcjonariusza
+                </button>
+              )}
             </div>
           )}
 
-          {/* STAGE 4: FINAL OUTCOME SUMMARY */}
+          {/* STAGE 4A: MANDAT KARNY OFFER (PRZYJMUJĘ / NIE PRZYJMUJĘ) */}
+          {stage === 'mandat_offer' && (
+            <div className="space-y-3 rounded-2xl border border-sky-500/40 bg-slate-900/90 p-4">
+              {!refuseMode && pendingMandatOffer ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                        Rozstrzygnięcie mandatowe
+                      </p>
+                      <h4 className="text-sm font-bold text-white">
+                        {pendingMandatOffer.offenseDescription}
+                      </h4>
+                    </div>
+                    <div className="text-right font-mono">
+                      <div className="text-lg font-black text-rose-400 tabular-nums">
+                        {formatPLN(pendingMandatOffer.amountPln)}
+                      </div>
+                      <div className="text-[11px] text-amber-300 tabular-nums">
+                        +{pendingMandatOffer.penaltyPoints} pkt karnych
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Payment choice */}
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="text-slate-400">Forma mandatu:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentChoice('gotówkowy');
+                        setPaymentSource('cash');
+                      }}
+                      className={`rounded-lg px-2.5 py-1 font-bold ${
+                        paymentChoice === 'gotówkowy' && paymentSource === 'cash'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      Gotówkowy ({formatPLN(save.cashBalance || 0)})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentChoice('gotówkowy');
+                        setPaymentSource('bank');
+                      }}
+                      className={`rounded-lg px-2.5 py-1 font-bold ${
+                        paymentChoice === 'gotówkowy' && paymentSource === 'bank'
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      Karta / Bank ({formatPLN(typeof save.bankBalance === 'number' ? save.bankBalance : save.balance)})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentChoice('kredytowany')}
+                      className={`rounded-lg px-2.5 py-1 font-bold ${
+                        paymentChoice === 'kredytowany'
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      Kredytowany (14 dni)
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleAcceptMandat}
+                      className="rounded-xl bg-emerald-600 px-4 py-3 text-xs font-extrabold text-white transition hover:bg-emerald-500"
+                    >
+                      Przyjmuję mandat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRefuseMode(true)}
+                      className="rounded-xl border border-rose-500/50 bg-rose-500/15 px-4 py-3 text-xs font-extrabold text-rose-200 transition hover:bg-rose-500/25"
+                    >
+                      Nie przyjmuję mandatu
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-rose-400">
+                      Odmowa przyjęcia mandatu — Postępowanie Sądowe (mSĄD)
+                    </p>
+                    <p className="text-xs text-slate-300 mt-1">
+                      Zapisz swoje wyjaśnienia do wniosku o ukaranie. Wszystkie zdjęcia, pomiary prędkości i wyniki urządzeń trafią jako materiał dowodowy do sądu.
+                    </p>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={playerStatement}
+                    onChange={(e) => setPlayerStatement(e.target.value)}
+                    placeholder="Wpisz swoje wyjaśnienia do protokołu sądowego..."
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleRefuseMandatToCourt}
+                      className="flex-1 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-rose-500"
+                    >
+                      Potwierdź odmowę i skieruj sprawę do mSĄD
+                    </button>
+                    {pendingMandatOffer && (
+                      <button
+                        type="button"
+                        onClick={() => setRefuseMode(false)}
+                        className="rounded-xl bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-300 hover:bg-slate-700"
+                      >
+                        Wróć
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* STAGE 4B: FINAL OUTCOME SUMMARY */}
           {stage === 'outcome' && finalResult && (
             <div className="space-y-4">
               <div
@@ -1137,26 +1416,89 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  onComplete({
-                    nextState: finalResult.nextState,
-                    message: finalResult.message,
-                    shouldExitCar: finalResult.shouldExitCar,
-                    severity: finalResult.severity,
-                  })
-                }
-                className="min-h-[46px] w-full rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm px-5 py-2.5 transition-colors cursor-pointer"
-              >
-                {finalResult.shouldExitCar
-                  ? 'Zakończ kontrolę (opuść pojazd)'
-                  : 'Zakończ kontrolę i kontynuuj jazdę'}
-              </button>
+              {finalResult.offerTransport && onTransportToStation ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onTransportToStation({
+                      nextState: finalResult.nextState,
+                      reason: finalResult.outcomeTitle,
+                      officerName,
+                      handcuffed: Boolean(finalResult.handcuffed),
+                      carLabel: stopCtx.carLabel,
+                      plateNumber: car?.plateNumber || 'WA 00000',
+                      breathReadingLabel:
+                        breathRecords.length > 0
+                          ? breathRecords.map((b) => `${b.formatted}‰`).join(' -> ')
+                          : undefined,
+                      drugSummaryLabel: drugRecord?.overallOutcome,
+                    })
+                  }
+                  className="min-h-[46px] w-full rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm px-5 py-2.5 transition-colors cursor-pointer"
+                >
+                  Rozpocznij doprowadzenie radiowozem na Komendę Policji
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onComplete({
+                      nextState: finalResult.nextState,
+                      message: finalResult.message,
+                      shouldExitCar: finalResult.shouldExitCar,
+                      severity: finalResult.severity,
+                    })
+                  }
+                  className="min-h-[46px] w-full rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm px-5 py-2.5 transition-colors cursor-pointer"
+                >
+                  {finalResult.shouldExitCar
+                    ? 'Zakończ kontrolę (opuść pojazd)'
+                    : 'Zakończ kontrolę i kontynuuj jazdę'}
+                </button>
+              )}
             </div>
           )}
         </div>
       </div>
+
+      {/* Graphical Mandat Karny Document Modal when player accepts */}
+      {issuedMandatModal && (
+        <MandatDocumentModal
+          mandat={issuedMandatModal.mandat}
+          playStampSound
+          onSaveToDocuments={(mId) => {
+            const ps = getPoliceSystemState(issuedMandatModal.nextState);
+            const updatedMandaty = ps.issuedMandaty.map((m) =>
+              m.id === mId ? { ...m, savedToDocuments: true } : m
+            );
+            const updatedCurrent =
+              issuedMandatModal.mandat.id === mId
+                ? { ...issuedMandatModal.mandat, savedToDocuments: true }
+                : issuedMandatModal.mandat;
+            setIssuedMandatModal({
+              ...issuedMandatModal,
+              mandat: updatedCurrent,
+              nextState: {
+                ...issuedMandatModal.nextState,
+                policeSystem: {
+                  ...ps,
+                  issuedMandaty: updatedMandaty,
+                },
+              },
+            });
+          }}
+          onClose={() => {
+            const done = issuedMandatModal;
+            setIssuedMandatModal(null);
+            onComplete({
+              nextState: done.nextState,
+              message: `📄 Przyjęto mandat ${done.mandat.series} ${done.mandat.number} (${formatPLN(done.mandat.amountPln)}, +${done.mandat.penaltyPoints} pkt).`,
+              shouldExitCar: done.shouldExitCar,
+              severity: 'warn',
+            });
+          }}
+        />
+      )}
     </div>
   );
 };

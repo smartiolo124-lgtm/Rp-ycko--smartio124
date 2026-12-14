@@ -223,6 +223,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
   const [selectedOwnedCarId, setSelectedOwnedCarId] = useState<string>(
     save.ownedCars?.[0]?.id ?? ''
   );
+  const [salonPaymentMethod, setSalonPaymentMethod] = useState<'cash' | 'bank'>('cash');
 
   // Interactive Garage Modals: Action Menu ("Co chcesz zrobić?"), Destination Picker, Driving Scene, Shop
   const [actionMenuCar, setActionMenuCar] = useState<OwnedCar | null>(null);
@@ -692,7 +693,8 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
       configured.config,
       configured.totalPrice,
       configured.monthlyUpkeep,
-      financingMonths
+      financingMonths,
+      financingMonths === 0 ? salonPaymentMethod : 'bank'
     );
     if (res.error) {
       setNotice({ ok: false, text: res.error });
@@ -3238,20 +3240,69 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                           activeModel.segment === 'Coupé' ||
                           configured.totalPrice >= 220000
                         }
-                        ownerAgeYears={age}
+                        ownerAgeYears={ageYears}
                       />
+
+                      {/* Payment Method Selector for Outright Purchase */}
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Metoda płatności za gotówkę / przelew:
+                        </label>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSalonPaymentMethod('cash')}
+                            className={`px-3 py-2 rounded-lg text-xs font-bold border transition text-left cursor-pointer ${
+                              salonPaymentMethod === 'cash'
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span>Gotówka (Portfel)</span>
+                              {salonPaymentMethod === 'cash' && <span>✓</span>}
+                            </div>
+                            <span className="text-[10px] font-normal opacity-80 block">
+                              Dostępne: {formatPLN(save.cashBalance ?? 0)}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setSalonPaymentMethod('bank')}
+                            className={`px-3 py-2 rounded-lg text-xs font-bold border transition text-left cursor-pointer ${
+                              salonPaymentMethod === 'bank'
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span>Przelew mBank</span>
+                              {salonPaymentMethod === 'bank' && <span>✓</span>}
+                            </div>
+                            <span className="text-[10px] font-normal opacity-80 block">
+                              Saldo: {formatPLN(save.bankBalance ?? save.balance)}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
 
                       <button
                         type="button"
-                        disabled={!isAdult || save.balance < configured.totalPrice}
+                        disabled={
+                          !isAdult ||
+                          (salonPaymentMethod === 'cash' && (save.cashBalance ?? 0) < configured.totalPrice) ||
+                          (salonPaymentMethod === 'bank' && (save.bankBalance ?? save.balance) < configured.totalPrice)
+                        }
                         onClick={() => handleBuyShowroom(0)}
                         className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 dark:bg-slate-100 px-4 py-2.5 text-sm font-semibold text-white dark:text-slate-900 hover:opacity-90 disabled:opacity-40 cursor-pointer"
                       >
                         <ShoppingBag className="w-4 h-4" />
                         {isAdult
-                          ? `Kup za gotówkę (${formatPLN(configured.totalPrice)})`
+                          ? `Kup (${salonPaymentMethod === 'cash' ? 'gotówką' : 'przelewem'}) — ${formatPLN(configured.totalPrice)}`
                           : 'Zakup dostępny od 18 lat'}
                       </button>
+
 
                       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 space-y-2.5">
                         <div className="flex items-center justify-between text-xs">
@@ -3493,7 +3544,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                         liveOlxListing.config.bodyType === 'supercar' ||
                         liveOlxListing.currentPrice >= 200000
                       }
-                      ownerAgeYears={age}
+                      ownerAgeYears={ageYears}
                     />
                     <button
                       type="button"

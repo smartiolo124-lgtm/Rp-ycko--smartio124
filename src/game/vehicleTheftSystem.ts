@@ -1,5 +1,6 @@
-import { getZabkaItemById } from './catalog';
+import { getZabkaItemById } from './realEstate';
 import { OwnedCar } from './cars';
+import { isCarInWorkshopQueue } from './carService';
 import {
   getActiveHomeWorldLayout,
   getParentsHomeWorldLayout,
@@ -471,15 +472,16 @@ export function submitPoliceTheftReport(
   if (!input.incidentLocation.trim()) {
     return { nextState: state, error: 'Podaj miejsce kradzieży.' };
   }
-  if (!input.stolenDescription.trim() && input.theftKind !== 'whole_vehicle') {
+  const isWholeVehicle = input.theftKind === 'whole_vehicle' || input.theftKind === 'caly_pojazd';
+  if (!input.stolenDescription.trim() && !isWholeVehicle) {
     return { nextState: state, error: 'Opisz skradzione mienie (gotówka / przedmioty).' };
   }
 
   const existing = Array.isArray(state.policeTheftReports) ? state.policeTheftReports : [];
   if (
     input.vehicleId &&
-    input.theftKind === 'whole_vehicle' &&
-    existing.some((r) => r.vehicleId === input.vehicleId && r.theftKind === 'whole_vehicle' && (r.status === 'przyjete' || r.status === 'w_toku'))
+    isWholeVehicle &&
+    existing.some((r) => r.vehicleId === input.vehicleId && (r.theftKind === 'whole_vehicle' || r.theftKind === 'caly_pojazd') && (r.status === 'przyjete' || r.status === 'w_toku'))
   ) {
     return { nextState: state, error: 'Sprawa kradzieży tego pojazdu jest już zarejestrowana na Policji.' };
   }
@@ -496,7 +498,7 @@ export function submitPoliceTheftReport(
   const expectedResolveDate = addDaysLocalISO(state.currentDate, resolveDays);
 
   // Realistic non-guaranteed recovery probability
-  let recoveryChance = input.theftKind === 'whole_vehicle' ? 0.24 : 0.14;
+  let recoveryChance = isWholeVehicle ? 0.24 : 0.14;
   if (matchedCar?.parkedHasCctv) recoveryChance += 0.12;
   if (matchedCar?.hasImmobilizer) recoveryChance += 0.06;
   if (matchedCar?.stolenDate === state.currentDate) recoveryChance += 0.08;

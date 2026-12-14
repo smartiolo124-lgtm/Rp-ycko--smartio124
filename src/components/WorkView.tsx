@@ -70,6 +70,7 @@ import {
 } from '../game/interactiveJobs';
 import { Workplace2DResult } from '../game/workplace2dBlueprints';
 import { Car2DThumbnail } from './Car2DViewer';
+import { CareerHistoryPanel } from './CareerHistoryPanel';
 import { RelayTheftMinigameModal } from './RelayTheftMinigameModal';
 import { Workplace2DShiftModal } from './Workplace2DShiftModal';
 
@@ -86,7 +87,7 @@ type ActiveWork2DLaunch =
 
 export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
   const [selectedCategory, setSelectedCategory] = useState<
-    'all' | 'dorywcza' | 'etat' | 'illegal_walizka'
+    'all' | 'dorywcza' | 'etat' | 'illegal_walizka' | 'career_history'
   >('all');
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [scoutSeed, setScoutSeed] = useState<number>(0);
@@ -727,6 +728,7 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
             { key: 'all' as const, label: 'Wszystkie oferty' },
             { key: 'etat' as const, label: 'Praca na etacie (18+)' },
             { key: 'dorywcza' as const, label: 'Prace dorywcze (Gotówka)' },
+            { key: 'career_history' as const, label: 'Historia kariery i świadectwa' },
             {
               key: 'illegal_walizka' as const,
               label: 'Nielegalna: Kradzież na walizkę',
@@ -770,6 +772,11 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
           )}
         </p>
       </div>
+
+      {/* CAREER HISTORY & EMPLOYMENT CERTIFICATES ("HISTORIA KARIERY I ŚWIADECTWA PRACY") */}
+      {(selectedCategory === 'career_history' || selectedCategory === 'all') && (
+        <CareerHistoryPanel save={save} />
+      )}
 
       {/* ILLEGAL WORK SECTION: KEYLESS RELAY CAR THEFT ("KRADZIEŻ SAMOCHODU NA WALIZKĘ") */}
       {(selectedCategory === 'illegal_walizka' || selectedCategory === 'all') && (
@@ -1123,7 +1130,7 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
       )}
 
       {/* LEGAL JOB SECTIONS */}
-      {selectedCategory !== 'illegal_walizka' && (
+      {selectedCategory !== 'illegal_walizka' && selectedCategory !== 'career_history' && (
         <div className="space-y-10">
           {/* SECTION 1: FULL-TIME JOBS (PRACA NA ETACIE) */}
           {(selectedCategory === 'all' || selectedCategory === 'etat') && (

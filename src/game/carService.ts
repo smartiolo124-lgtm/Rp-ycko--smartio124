@@ -1232,30 +1232,48 @@ export function applyCompletedServiceOrderToCar(
 // LEASING SAMOCHODOWY (KALKULATOR)
 // ==========================================
 
+export type LeasingTermMonths = 12 | 24 | 36 | 48 | 60;
+
 export interface LeasingQuote {
   carPrice: number;
   initialFeePct: number;
   initialFeePln: number;
   buyoutPct: number;
   buyoutPln: number;
-  termMonths: 24 | 36 | 48;
+  termMonths: LeasingTermMonths;
+  annualRatePct: number;
   monthlyLeasePln: number;
   totalLeaseSumPln: number;
+}
+
+export function getDynamicLeasingRatePct(creditScore: number): number {
+  if (creditScore >= 740) return 6.4;
+  if (creditScore >= 640) return 7.2;
+  if (creditScore >= 540) return 8.4;
+  return 10.4;
+}
+
+export function getDynamicCarCreditApr(creditScore: number): number {
+  if (creditScore >= 740) return 7.9;
+  if (creditScore >= 640) return 9.4;
+  if (creditScore >= 540) return 10.9;
+  return 13.4;
 }
 
 export function calculateLeasingQuote(
   carPrice: number,
   initialFeePct = 10,
-  termMonths: 24 | 36 | 48 = 36,
-  buyoutPct = 20
+  termMonths: LeasingTermMonths = 36,
+  buyoutPct = 20,
+  annualRatePct = 6.9
 ): LeasingQuote {
   const safeInitPct = Math.max(5, Math.min(45, Math.round(initialFeePct)));
   const safeBuyoutPct = Math.max(1, Math.min(35, Math.round(buyoutPct)));
+  const safeRatePct = Math.max(4.5, Math.min(18, Math.round(annualRatePct * 10) / 10));
   const initialFeePln = Math.round((carPrice * safeInitPct) / 100);
   const buyoutPln = Math.round((carPrice * safeBuyoutPct) / 100);
   const financedCapital = Math.max(1000, carPrice - initialFeePln - buyoutPln * 0.72);
-  // Realistic Polish leasing factor (~6.9% p.a.)
-  const interestFactor = 1 + 0.069 * (termMonths / 12);
+  const interestFactor = 1 + (safeRatePct / 100) * (termMonths / 12);
   const monthlyLeasePln = Math.max(
     290,
     Math.round(((financedCapital * interestFactor) / termMonths) / 10) * 10
@@ -1269,6 +1287,7 @@ export function calculateLeasingQuote(
     buyoutPct: safeBuyoutPct,
     buyoutPln,
     termMonths,
+    annualRatePct: safeRatePct,
     monthlyLeasePln,
     totalLeaseSumPln,
   };

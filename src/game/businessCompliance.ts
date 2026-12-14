@@ -420,19 +420,27 @@ export function calculateMonthlyBusinessTaxBreakdown(
   const ownedPlots = biz.ownedPlots || [];
   const activePlots = ownedPlots.filter((p) => p.industryId && p.isOpen);
   const totalEmployees = ownedPlots.reduce((acc, p) => acc + Math.max(0, p.employees || 0), 0);
+  const totalMonthlyEmployeeWages = ownedPlots.reduce((acc, p) => {
+    if (!p.industryId || (p.employees || 0) <= 0) return acc;
+    const ind = getBusinessIndustryById(p.industryId);
+    return acc + Math.max(0, p.employees) * ind.employeeMonthlyWage;
+  }, 0);
 
-  // 1. ZUS owner + employee employer-side ZUS + Polish health contribution (składka zdrowotna)
+  // 1. ZUS owner + employer-side ZUS (~20.5% of gross employee wages) + Polish health contribution
   const zusOwnerAmount = legal.zusMonthly;
-  const zusEmployeesAmount = totalEmployees * 690;
-  const monthlyIncomeEst = Math.max(0, rev - costs - zusOwnerAmount - zusEmployeesAmount);
+  const zusEmployeesAmount = Math.round(totalMonthlyEmployeeWages * 0.205);
+  const monthlyIncomeEst = Math.max(
+    0,
+    rev - costs - totalMonthlyEmployeeWages - zusOwnerAmount - zusEmployeesAmount
+  );
   const zusHealthAmount =
     biz.legalForm === 'sp_zoo'
       ? 0
       : biz.taxForm === 'ryczalt_8_5'
         ? rev > 25000
-          ? 740
-          : 440
-        : Math.max(380, Math.round(monthlyIncomeEst * (biz.taxForm === 'liniowy_19' ? 0.049 : 0.09)));
+          ? 880
+          : 520
+        : Math.max(450, Math.round(monthlyIncomeEst * (biz.taxForm === 'liniowy_19' ? 0.049 : 0.09)));
 
   // 2. PIT / CIT / Ryczałt
   let pitCitLabel = taxSpec.name;
@@ -456,19 +464,18 @@ export function calculateMonthlyBusinessTaxBreakdown(
       p.industryId === 'orchard_agrotourism'
   );
   const vatRatePct = hasReducedVatIndustry && activePlots.length > 0 ? 8 : 23;
-  // Realistic net VAT owed = small slice of value-added margin (so businesses remain profitable!)
-  const valueAdded = Math.max(0, rev - costs * 0.72);
-  const vatNetAmount = rev > 0 ? Math.round(valueAdded * (vatRatePct === 8 ? 0.045 : 0.09)) : 0;
+  const valueAdded = Math.max(0, rev - costs * 0.68);
+  const vatNetAmount = rev > 0 ? Math.round(valueAdded * (vatRatePct === 8 ? 0.055 : 0.115)) : 0;
 
-  // 4. Podatek od nieruchomości komercyjnej (Urząd Gminy / Miasta) — capped reasonably per plot
+  // 4. Podatek od nieruchomości komercyjnej (Urząd Gminy / Miasta)
   const propertyTaxAmount = ownedPlots.reduce((acc, p) => {
     const spec = getBusinessPlotById(p.plotId);
-    const ratePerSqm = spec.zoneType === 'rural_farm' ? 0.06 : 0.42;
-    return acc + Math.max(140, Math.min(1850, Math.round(spec.areaSqm * ratePerSqm)));
+    const ratePerSqm = spec.zoneType === 'rural_farm' ? 0.08 : 0.56;
+    return acc + Math.max(220, Math.min(2600, Math.round(spec.areaSqm * ratePerSqm)));
   }, 0);
 
   // 5. BDO + wywóz odpadów komercyjnych
-  const bdoWasteAmount = ownedPlots.length > 0 ? ownedPlots.length * 240 + activePlots.length * 160 : 0;
+  const bdoWasteAmount = ownedPlots.length > 0 ? ownedPlots.length * 320 + activePlots.length * 220 : 0;
 
   // 6. Koncesje, ZAiKS, serwis kas fiskalnych, księgowość biura rachunkowego
   let licensesZaiksAmount = 320; // Biuro rachunkowe (księgowość)
@@ -642,6 +649,52 @@ export function buildMonthlyTaxObligations(
   }
 
   return { obligations: items, breakdown: b };
+}
+
+/**
+ * Generates itemized monthly employee salary obligations (Lista Płac) on the 1st of each month.
+ */
+export function buildMonthlyPayrollObligations(
+  biz: MBiznesState,
+  issueDate: string
+): { obligations: BusinessObligationItem[]; totalPayroll: number; totalEmployees: number } {
+  const dueDate = addDaysToIsoDate(issueDate, 9); // In Poland salaries are due by the 10th of each month
+  const items: BusinessObligationItem[] = [];
+  let totalPayroll = 0;
+  let totalEmployees = 0;
+
+  for (const plot of biz.ownedPlots || []) {
+    if (!plot.industryId) continue;
+    const ind = getBusinessIndustryById(plot.industryId);
+    const spec = getBusinessPlotById(plot.plotId);
+    const unitName = plot.customUnitName || spec.shortName;
+    const accrued = Math.round(plot.monthlyAccruedPayroll || 0);
+    const amount = accrued > 0 ? accrued : Math.max(0, plot.employees) * ind.employeeMonthlyWage;
+    if (amount <= 0) continue;
+
+    totalPayroll = round2(totalPayroll + amount);
+    totalEmployees += Math.max(0, plot.employees || 0);
+
+    items.push({
+      id: makeOblUid('payroll'),
+      category: 'payroll',
+      authorityId: 'payroll_staff',
+      authorityName: 'Lista Płac Pracowników (Dział Kadr)',
+      authorityShort: 'Lista Płac',
+      emoji: '👷',
+      title: `Wypłata wynagrodzeń załogi — ${unitName}`,
+      description: `Miesięczne wynagrodzenia zasadnicze dla personelu (${plot.employees} os. · stawka ${formatPLN(ind.employeeMonthlyWage)}/os.). Brak terminowej wypłaty grozi strajkiem i kontrolą PIP.`,
+      plotId: plot.plotId,
+      plotName: unitName,
+      issuedDate: issueDate,
+      dueDate,
+      amount,
+      interestAccrued: 0,
+      status: 'unpaid',
+    });
+  }
+
+  return { obligations: items, totalPayroll, totalEmployees };
 }
 
 /**
@@ -916,7 +969,14 @@ export function processOverdueBusinessObligations(params: {
           title: `Egzekucja KAS (${obl.authorityShort}): ${obl.title} (+25% kosztów)`,
           amount: -fromBiz,
           balanceAfter: nextBal,
-          kind: obl.category === 'tax' ? 'tax_zus' : 'fine',
+          kind:
+            obl.category === 'tax'
+              ? 'tax_zus'
+              : obl.category === 'payroll'
+                ? 'payroll'
+                : obl.category === 'crisis'
+                  ? 'crisis'
+                  : 'fine',
         });
       }
 
@@ -948,11 +1008,12 @@ export function processOverdueBusinessObligations(params: {
 }
 
 /**
- * Helper to get total unpaid taxes & fines summary for UI badges.
+ * Helper to get total unpaid taxes, employee payroll & fines summary for UI badges.
  */
 export function getBusinessObligationsSummary(biz: MBiznesState | undefined | null): {
   unpaidCount: number;
   unpaidTaxesTotal: number;
+  unpaidPayrollTotal: number;
   unpaidFinesTotal: number;
   unpaidTotal: number;
   hasSanepidFine: boolean;
@@ -962,6 +1023,7 @@ export function getBusinessObligationsSummary(biz: MBiznesState | undefined | nu
     return {
       unpaidCount: 0,
       unpaidTaxesTotal: 0,
+      unpaidPayrollTotal: 0,
       unpaidFinesTotal: 0,
       unpaidTotal: 0,
       hasSanepidFine: false,
@@ -970,11 +1032,13 @@ export function getBusinessObligationsSummary(biz: MBiznesState | undefined | nu
   }
   const unpaid = (biz.obligations || []).filter((o) => o.status === 'unpaid');
   let unpaidTaxesTotal = 0;
+  let unpaidPayrollTotal = 0;
   let unpaidFinesTotal = 0;
   let hasSanepidFine = false;
   for (const o of unpaid) {
     const due = round2(o.amount + (o.interestAccrued || 0));
     if (o.category === 'tax') unpaidTaxesTotal += due;
+    else if (o.category === 'payroll') unpaidPayrollTotal += due;
     else unpaidFinesTotal += due;
     if (o.authorityId === 'sanepid') hasSanepidFine = true;
   }
@@ -982,8 +1046,9 @@ export function getBusinessObligationsSummary(biz: MBiznesState | undefined | nu
   return {
     unpaidCount: unpaid.length,
     unpaidTaxesTotal: round2(unpaidTaxesTotal),
+    unpaidPayrollTotal: round2(unpaidPayrollTotal),
     unpaidFinesTotal: round2(unpaidFinesTotal),
-    unpaidTotal: round2(unpaidTaxesTotal + unpaidFinesTotal),
+    unpaidTotal: round2(unpaidTaxesTotal + unpaidPayrollTotal + unpaidFinesTotal),
     hasSanepidFine,
     closedPlotsCount,
   };

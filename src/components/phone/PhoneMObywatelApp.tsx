@@ -20,7 +20,6 @@ import {
   Siren,
 } from 'lucide-react';
 import {
-  ASSETS_IMAGES,
   DRIVING_LICENSE_CATEGORIES,
   DRIVING_LICENSE_CATEGORY_ORDER,
   evaluateLicenseAgeEligibility,
@@ -57,8 +56,17 @@ import {
 } from '../../game/mordSystem';
 import { getAdulthoodHousingState, LIVING_STATUS_LABELS } from '../../game/adulthoodHousing';
 import { ensureUniqueProfilePesel, isValidPesel } from '../../game/pesel';
-import { CourtFine, PoliceTheftKind, SaveGame, VerdictTabStatus } from '../../game/types';
+import { getPoliceSystemState, saveMandatToDocuments } from '../../game/policeSystem';
+import { SaveCharacterAvatar } from '../PlayerCharacterSprite';
+import {
+  CourtFine,
+  IssuedMandatDocument,
+  PoliceTheftKind,
+  SaveGame,
+  VerdictTabStatus,
+} from '../../game/types';
 import { formatTimeMinutesClock, submitPoliceTheftReport } from '../../game/vehicleTheftSystem';
+import { MandatDocumentModal } from '../police/MandatDocumentModal';
 import { VehicleTheftInsurancePanel } from '../VehicleTheftInsurancePanel';
 
 export type MObywatelView = 'home' | 'fines' | 'vehicles' | 'verdicts' | 'license' | 'theft_report' | 'theft_insurance';
@@ -83,9 +91,10 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
   onOpenMordApp,
 }) => {
   const [view, setView] = useState<MObywatelView>('home');
-  const [finesTab, setFinesTab] = useState<'unpaid' | 'paid'>('unpaid');
+  const [finesTab, setFinesTab] = useState<'unpaid' | 'paid' | 'controls'>('unpaid');
   const [verdictsTab, setVerdictsTab] = useState<VerdictTabStatus>('new');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [previewMandat, setPreviewMandat] = useState<IssuedMandatDocument | null>(null);
   const [peselCopied, setPeselCopied] = useState(false);
   const [reportVehicleId, setReportVehicleId] = useState<string>('');
   const [reportKind, setReportKind] = useState<PoliceTheftKind>('caly_pojazd');
@@ -130,6 +139,7 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
   }, [allMordDocs, save.drivingLicenseDate, save.currentDate]);
 
   const legal = getLegalState(save);
+  const policeState = useMemo(() => getPoliceSystemState(save), [save]);
   const activeDrivingBan = getActiveDrivingBan(save);
   const activeSuspension = getActiveLicenseSuspension(save);
   const allFines = legal.courtFines || [];
@@ -347,11 +357,11 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
             <div className="rounded-2xl bg-white border border-slate-200 shadow-xs p-3.5 space-y-2.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <img
-                    src={ASSETS_IMAGES.playerAvatar}
-                    alt={save.playerName}
-                    referrerPolicy="no-referrer"
-                    className="h-11 w-11 rounded-xl object-cover object-top bg-[#223747] border border-slate-200 shrink-0"
+                  <SaveCharacterAvatar
+                    save={save}
+                    variant="portrait"
+                    hideGear
+                    className="h-11 w-11 rounded-xl border border-slate-200"
                   />
                   <div className="min-w-0">
                     <p className="text-xs font-extrabold text-slate-900 truncate">
@@ -736,29 +746,40 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
               </div>
             </div>
 
-            {/* 2 Clear Tabs: Niezapłacone / Zapłacone */}
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-200/80 p-1">
+            {/* 3 Clear Tabs: Niezapłacone / Zapłacone / Kontrole */}
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-200/80 p-1">
               <button
                 type="button"
                 onClick={() => setFinesTab('unpaid')}
-                className={`rounded-lg py-2 px-2 text-xs font-bold transition-colors cursor-pointer ${
+                className={`rounded-lg py-2 px-1.5 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
                   finesTab === 'unpaid'
                     ? 'bg-white text-[#dc143c] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                🔴 Niezapłacone ({unpaidFines.length})
+                🔴 Do zapłaty ({unpaidFines.length})
               </button>
               <button
                 type="button"
                 onClick={() => setFinesTab('paid')}
-                className={`rounded-lg py-2 px-2 text-xs font-bold transition-colors cursor-pointer ${
+                className={`rounded-lg py-2 px-1.5 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
                   finesTab === 'paid'
                     ? 'bg-white text-emerald-700 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                ✅ Zapłacone ({paidFines.length})
+                ✅ Opłacone ({paidFines.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFinesTab('controls')}
+                className={`rounded-lg py-2 px-1.5 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
+                  finesTab === 'controls'
+                    ? 'bg-white text-[#0b4ea2] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                🚔 Kontrole ({policeState.controlHistory.length})
               </button>
             </div>
 
@@ -782,8 +803,142 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
               </div>
             )}
 
-            {/* Ticket List */}
-            {displayedFines.length === 0 ? (
+            {/* Police Controls & Graphical Mandaty Tab */}
+            {finesTab === 'controls' ? (
+              <div className="space-y-3">
+                {policeState.issuedMandaty.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-0.5">
+                      Blankiety mandatów karnych ({policeState.issuedMandaty.length})
+                    </p>
+                    {policeState.issuedMandaty.map((mandat) => (
+                      <div
+                        key={mandat.id}
+                        className="rounded-2xl bg-white border border-slate-200 shadow-xs p-3 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="font-mono text-[10px] font-bold text-[#0b4ea2] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
+                              Seria {mandat.series} nr {mandat.number}
+                            </span>
+                            <p className="text-xs font-bold text-slate-900 mt-1 leading-snug">
+                              {mandat.offenseDescription}
+                            </p>
+                            <p className="text-[10px] text-slate-500">
+                              {formatShortDatePL(mandat.issuedDate)} {mandat.issuedTime} · {mandat.location}
+                            </p>
+                          </div>
+                          <span className="font-mono text-xs font-black text-slate-900 shrink-0 tabular-nums">
+                            {formatPLN(mandat.amountPln)}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewMandat(mandat)}
+                            className="flex-1 min-h-[34px] rounded-xl bg-slate-900 hover:bg-slate-800 px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer whitespace-nowrap"
+                          >
+                            📄 Otwórz mandat
+                          </button>
+                          <button
+                            type="button"
+                            disabled={mandat.savedToDocuments}
+                            onClick={() => {
+                              const res = saveMandatToDocuments(save, mandat.id);
+                              onUpdateSave(res.nextState);
+                              setFeedback({ ok: true, text: res.message });
+                            }}
+                            className={`min-h-[34px] rounded-xl px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap ${
+                              mandat.savedToDocuments
+                                ? 'bg-emerald-50 border border-emerald-200 text-emerald-700 cursor-default'
+                                : 'bg-sky-600 hover:bg-sky-700 text-white cursor-pointer'
+                            }`}
+                          >
+                            {mandat.savedToDocuments ? '✓ W dokumentach' : 'Zapisz w dokumentach'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-0.5">
+                    Historia kontroli drogowych ({policeState.controlHistory.length})
+                  </p>
+                  {policeState.controlHistory.length === 0 ? (
+                    <div className="rounded-2xl bg-white border border-slate-200 p-6 text-center space-y-1.5">
+                      <Siren className="w-7 h-7 text-slate-400 mx-auto" />
+                      <p className="text-xs font-bold text-slate-800">Brak odnotowanych kontroli</p>
+                      <p className="text-[11px] text-slate-500">
+                        Zarejestrowane pomiary radaru, badania AlcoSensor oraz WipeAlyser pojawią się tutaj.
+                      </p>
+                    </div>
+                  ) : (
+                    policeState.controlHistory.map((ctrl) => (
+                      <div
+                        key={ctrl.id}
+                        className="rounded-2xl bg-white border border-slate-200 shadow-xs p-3 space-y-1.5 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] font-bold text-slate-700">
+                            {formatShortDatePL(ctrl.date)} {ctrl.timeLabel}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[9px] font-extrabold uppercase ${
+                              ctrl.resolution === 'mandat_accepted'
+                                ? 'bg-amber-100 text-amber-800'
+                                : ctrl.resolution === 'mandat_refused_court' || ctrl.resolution === 'arrest_station'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : 'bg-emerald-100 text-emerald-700'
+                            }`}
+                          >
+                            {ctrl.resolution === 'mandat_accepted'
+                              ? 'Mandat'
+                              : ctrl.resolution === 'mandat_refused_court'
+                                ? 'Sąd'
+                                : ctrl.resolution === 'arrest_station'
+                                  ? 'Zatrzymanie'
+                                  : ctrl.resolution === 'warning'
+                                    ? 'Pouczenie'
+                                    : ctrl.resolution === 'bribe'
+                                      ? 'Zamknięta'
+                                      : 'Pościg'}
+                          </span>
+                        </div>
+                        <p className="font-bold text-slate-900 leading-snug">{ctrl.summaryText}</p>
+                        <p className="text-[10px] text-slate-500">
+                          {ctrl.locationLabel} · {ctrl.officerName}
+                        </p>
+                        {ctrl.radar && (
+                          <p className="text-[10px] font-mono text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-2 py-1">
+                            Radar: {ctrl.radar.measuredSpeedKmh}/{ctrl.radar.limitKmh} km/h · Zdjęć: {ctrl.radar.photos.length}
+                          </p>
+                        )}
+                        {ctrl.breathTests && ctrl.breathTests.length > 0 && (
+                          <div className="text-[10px] font-mono text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 space-y-0.5">
+                            {ctrl.breathTests.map((b, i) => (
+                              <div key={i}>
+                                AlcoSensor #{b.measurementNumber}: <strong>{b.formatted}</strong> ({b.statusLabel})
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {ctrl.drugTest && (
+                          <p className="text-[10px] font-mono text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-2 py-1">
+                            WipeAlyser: {ctrl.drugTest.overallOutcome} (
+                            {Object.entries(ctrl.drugTest.results)
+                              .map(([code, out]) => `${code}:${out}`)
+                              .join(', ')}
+                            )
+                          </p>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            ) : displayedFines.length === 0 ? (
               <div className="rounded-2xl bg-white border border-slate-200 p-6 text-center space-y-2">
                 <ShieldCheck className="w-8 h-8 text-emerald-500 mx-auto" />
                 <p className="text-xs font-bold text-slate-800">
@@ -806,6 +961,9 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                   const authority = fine.authority || 'Policja / Sąd Rejonowy';
                   const location = fine.location || 'Teren miasta / Jurysdykcja PL';
                   const pts = fine.penaltyPoints ?? 0;
+                  const linkedMandat = policeState.issuedMandaty.find(
+                    (m) => m.linkedFineId === fine.id || `${m.series} ${m.number}` === fine.ticketNumber
+                  );
 
                   return (
                     <div
@@ -862,6 +1020,17 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                           <span className="truncate">{location}</span>
                         </div>
                       </div>
+
+                      {linkedMandat && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMandat(linkedMandat)}
+                          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-[11px] font-bold text-slate-800 cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-[#0b4ea2]" />
+                          Otwórz dokument mandatu (Seria {linkedMandat.series} nr {linkedMandat.number})
+                        </button>
+                      )}
 
                       {/* Payment Footer */}
                       {!fine.paid ? (
@@ -978,7 +1147,7 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                           setReportBrand(c.config.brand);
                           setReportModel(c.config.modelName);
                           setReportPlate(c.plateNumber);
-                          setReportColor(c.colorName || 'Czarny');
+                          setReportColor(c.config.paintName || 'Czarny');
                           setReportLocation(c.stolenLocation || c.parkedAtZoneLabel || 'Miasto');
                           setReportTime(
                             typeof c.stolenTimeMinutes === 'number'
@@ -1088,7 +1257,7 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                       setReportBrand(match.config.brand);
                       setReportModel(match.config.modelName);
                       setReportPlate(match.plateNumber);
-                      setReportColor(match.colorName || 'Czarny');
+                      setReportColor(match.config.paintName || 'Czarny');
                       setReportLocation(match.stolenLocation || match.lastContentsTheft?.location || match.parkedAtZoneLabel || 'Miasto');
                       setReportTime(
                         typeof match.stolenTimeMinutes === 'number'
@@ -1101,8 +1270,8 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                         match.vehicleStatus === 'skradziony'
                           ? 'Cały pojazd'
                           : [
-                              match.lastContentsTheft?.stolenCash ? `Gotówka: ${formatPLN(match.lastContentsTheft.stolenCash)}` : '',
-                              match.lastContentsTheft?.stolenItemsSummary?.join(', ') || '',
+                              match.lastContentsTheft?.stolenCashPln ? `Gotówka: ${formatPLN(match.lastContentsTheft.stolenCashPln)}` : '',
+                              match.lastContentsTheft?.stolenItemsSummary || '',
                             ]
                               .filter(Boolean)
                               .join('; ')
@@ -1197,12 +1366,12 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                     theftKind: reportKind,
                     vehicleId: reportVehicleId || undefined,
                     brand: reportBrand,
-                    model: reportModel,
+                    modelName: reportModel,
                     plateNumber: reportPlate,
-                    color: reportColor,
-                    location: reportLocation,
-                    approxTime: reportTime,
-                    stolenItemsDescription: reportItems,
+                    colorName: reportColor,
+                    incidentLocation: reportLocation,
+                    incidentTimeLabel: reportTime,
+                    stolenDescription: reportItems,
                   });
                   if (res.error) {
                     setFeedback({ ok: false, text: res.error });
@@ -1247,10 +1416,10 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                       </span>
                     </div>
                     <p className="font-bold text-slate-900">
-                      {rep.brand} {rep.model} ({rep.plateNumber})
+                      {rep.brand} {rep.modelName} ({rep.plateNumber})
                     </p>
                     <p className="text-slate-500">
-                      {rep.location} · {formatShortDatePL(rep.reportedDate)}
+                      {rep.incidentLocation} · {formatShortDatePL(rep.filedDate)}
                     </p>
                   </div>
                 ))
@@ -1796,11 +1965,11 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <img
-                    src={ASSETS_IMAGES.playerAvatar}
-                    alt={save.playerName}
-                    referrerPolicy="no-referrer"
-                    className="h-12 w-10 rounded-lg object-cover object-top bg-[#223747] border border-slate-300 shrink-0"
+                  <SaveCharacterAvatar
+                    save={save}
+                    variant="portrait"
+                    hideGear
+                    className="h-12 w-10 rounded-lg border border-slate-300"
                   />
                   <div className="space-y-1 text-xs min-w-0">
                     <p className="text-[10px] text-slate-500">1–2. Imię i nazwisko</p>
@@ -1981,6 +2150,20 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
           </div>
         )}
       </div>
+
+      {previewMandat && (
+        <MandatDocumentModal
+          mandat={
+            policeState.issuedMandaty.find((m) => m.id === previewMandat.id) || previewMandat
+          }
+          onSaveToDocuments={(mId) => {
+            const res = saveMandatToDocuments(save, mId);
+            onUpdateSave(res.nextState);
+            setFeedback({ ok: true, text: res.message });
+          }}
+          onClose={() => setPreviewMandat(null)}
+        />
+      )}
     </div>
   );
 };

@@ -1,7 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { Briefcase, Building2, Car, Dices, Download, GraduationCap, Home, MapPin, Palette, Play, Plus, RefreshCw, RotateCcw, Save, Upload, Users } from 'lucide-react';
+import { Briefcase, Building2, Car, Check, Dices, Download, GraduationCap, MapPin, Palette, Play, Plus, RefreshCw, RotateCcw, Save, Sparkles, Upload, Users } from 'lucide-react';
 import {
-  ASSETS_IMAGES,
   computeStartingPreview,
   formatDatePL,
   formatPLN,
@@ -16,6 +15,14 @@ import {
   randomizeStartProfileSetup,
 } from '../game/catalog';
 import {
+  appearanceFromPreset,
+  CHARACTER_PRESETS,
+  EYE_COLOR_OPTIONS,
+  HAIR_COLOR_OPTIONS,
+  HAIR_STYLE_OPTIONS,
+  SKIN_TONE_OPTIONS,
+} from '../game/characterAppearance';
+import {
   FAMILY_RESIDENCE_ZONE_META,
   FAMILY_WEALTH_TIER_META,
   generateRandomFamilyProfile,
@@ -23,6 +30,7 @@ import {
 } from '../game/familySystem';
 import { getNetWorth, getTotalBankDebt, getTotalFamilyDebt } from '../game/engine';
 import { STARTING_MOOD_OPTIONS } from '../game/happiness';
+import { MODULAR_BOTTOMS, MODULAR_SHOES, MODULAR_TOPS } from '../game/mallAndWardrobe';
 import { exportSlotToJson, parseImportedSlotJson } from '../game/storage';
 import { THEME_OPTIONS, ThemeId } from '../game/theme';
 import {
@@ -32,11 +40,13 @@ import {
   FriendsRelationId,
   ParentsVehicleSpec,
   ParentsWealthId,
+  PlayerAppearance,
   SaveGame,
   SaveSlotsStore,
   SlotId,
   StartingHappinessMood,
 } from '../game/types';
+import { PlayerCharacterSprite, SaveCharacterAvatar } from './PlayerCharacterSprite';
 
 interface SaveSlotsViewProps {
   store: SaveSlotsStore;
@@ -103,10 +113,22 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
   const [birthMonth, setBirthMonth] = useState(9);
   const [birthDay, setBirthDay] = useState(1);
   const [startingMood, setStartingMood] = useState<Exclude<StartingHappinessMood, 'random'>>('moderate');
+  const [appearance, setAppearance] = useState<PlayerAppearance>(() => appearanceFromPreset('kuba_street'));
   const [confirmResetSlot, setConfirmResetSlot] = useState<SlotId | null>(null);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importTargetSlot, setImportTargetSlot] = useState<SlotId | null>(null);
+
+  const pickPresetMatchingName = (name: string): PlayerAppearance => {
+    const first = name.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+    const looksFemale =
+      first.endsWith('a') && first !== 'kuba' && first !== 'barnaba' && first !== 'bonawentura';
+    const pool = CHARACTER_PRESETS.filter((p) =>
+      looksFemale ? p.gender === 'female' : p.gender === 'male'
+    );
+    const chosen = pool[Math.floor(Math.random() * pool.length)] ?? CHARACTER_PRESETS[0];
+    return appearanceFromPreset(chosen.id);
+  };
 
   const rollStartFate = (alsoRollName = false) => {
     const rolled = randomizeStartProfileSetup();
@@ -130,6 +152,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     if (generated) {
       setFirstName(generated.firstName);
       setLastName(generated.lastName);
+      setAppearance(pickPresetMatchingName(generated.firstName));
     }
     setNotice(null);
   };
@@ -145,6 +168,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     const generated = generateRandomPolishName();
     setFirstName(generated.firstName);
     setLastName(generated.lastName);
+    setAppearance(pickPresetMatchingName(generated.firstName));
     const famGen = generateRandomFamilyProfile({
       playerAge: FIXED_STARTING_AGE,
       playerName: `${generated.firstName} ${generated.lastName}`,
@@ -161,6 +185,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     familyRelation,
     parentsWealth,
     friendsRelation,
+    appearance,
     parentsVehicle,
     familyProfile,
     parentsVehicles,
@@ -421,14 +446,11 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-3.5">
-                    <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-[#223747] border border-slate-200 dark:border-slate-700">
-                      <img
-                        src={ASSETS_IMAGES.playerAvatar}
-                        alt={save.playerName}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover object-top"
-                      />
-                    </div>
+                    <SaveCharacterAvatar
+                      save={save}
+                      variant="portrait"
+                      className="h-12 w-12 rounded-lg border border-slate-200 dark:border-slate-700"
+                    />
                     <div className="min-w-0">
                       <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {save.playerName}
@@ -583,12 +605,231 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
               </div>
             </div>
 
-            {/* 01. Stały start: 14 lat i ukończona 8. klasa */}
+            {/* 01. Wybór i personalizacja postaci */}
             <section className="space-y-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div>
                   <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                    01. Wiek startowy i etap edukacji
+                    01. Wybierz wygląd swojej postaci
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Wybierz gotową postać lub dopasuj sylwetkę, fryzurę, karnację i kolor oczu. Kupione później ubrania, buty, zegarki oraz Twój nastrój i energia będą na niej widoczne.
+                  </p>
+                </div>
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {appearance.gender === 'female' ? 'Sylwetka żeńska' : 'Sylwetka męska'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* Live Character Preview Stage */}
+                <div className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-[#223747] p-4 flex flex-col items-center justify-between gap-3">
+                  <div className="w-full flex items-center justify-between text-[11px] font-semibold text-slate-200">
+                    <span>Podgląd na żywo</span>
+                    <span className="font-mono text-sky-300 tabular-nums">
+                      ⚡ 92% · {moodOpt.emoji} {moodOpt.initialValue ?? 50}%
+                    </span>
+                  </div>
+                  <div className="w-40 sm:w-44 aspect-[9/16]">
+                    <PlayerCharacterSprite
+                      appearance={appearance}
+                      top={MODULAR_TOPS[0]}
+                      bottom={MODULAR_BOTTOMS[0]}
+                      shoes={MODULAR_SHOES[0]}
+                      energy={92}
+                      happiness={moodOpt.initialValue ?? 50}
+                      variant="full"
+                      className="w-full h-full"
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-300 text-center">
+                    Strój startowy: {MODULAR_TOPS[0].shortName} · {MODULAR_BOTTOMS[0].shortName}
+                  </p>
+                </div>
+
+                {/* Preset Grid & Fine-Tuning */}
+                <div className="lg:col-span-8 space-y-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {CHARACTER_PRESETS.map((preset) => {
+                      const selected = appearance.presetId === preset.id;
+                      const presetAppearance = appearanceFromPreset(preset.id);
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => setAppearance(presetAppearance)}
+                          className={`group text-left rounded-xl border p-2.5 transition-all cursor-pointer flex flex-col gap-2 ${
+                            selected
+                              ? 'border-sky-500 bg-sky-50/70 dark:bg-sky-950/40 ring-1 ring-sky-500'
+                              : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:border-slate-400 dark:hover:border-slate-600'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="w-11 h-11 rounded-lg overflow-hidden bg-[#223747] border border-white/15 shrink-0">
+                              <PlayerCharacterSprite
+                                appearance={presetAppearance}
+                                top={MODULAR_TOPS[0]}
+                                bottom={MODULAR_BOTTOMS[0]}
+                                shoes={MODULAR_SHOES[0]}
+                                energy={92}
+                                happiness={75}
+                                variant="portrait"
+                                className="w-full h-full"
+                              />
+                            </div>
+                            {selected && (
+                              <span className="w-5 h-5 rounded-full bg-sky-500 text-white flex items-center justify-center shrink-0">
+                                <Check className="w-3 h-3" />
+                              </span>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                              {preset.name}
+                            </p>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-snug mt-0.5">
+                              {preset.tagline}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Fine-tune Appearance Controls */}
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        <Sparkles className="w-3.5 h-3.5 text-sky-500" />
+                        Własne detale wyglądu
+                      </span>
+                      <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5">
+                        {(
+                          [
+                            { id: 'male', label: 'Mężczyzna' },
+                            { id: 'female', label: 'Kobieta' },
+                          ] as const
+                        ).map((g) => (
+                          <button
+                            key={g.id}
+                            type="button"
+                            onClick={() => setAppearance((prev) => ({ ...prev, gender: g.id }))}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                              appearance.gender === g.id
+                                ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            {g.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="space-y-1">
+                        <label htmlFor="hairStyleSelect" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          Fryzura
+                        </label>
+                        <select
+                          id="hairStyleSelect"
+                          value={appearance.hairStyle}
+                          onChange={(e) =>
+                            setAppearance((prev) => ({
+                              ...prev,
+                              hairStyle: e.target.value as PlayerAppearance['hairStyle'],
+                            }))
+                          }
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
+                        >
+                          {HAIR_STYLE_OPTIONS.map((hs) => (
+                            <option key={hs.id} value={hs.id}>
+                              {hs.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          Karnacja skóry
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {SKIN_TONE_OPTIONS.map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              title={s.label}
+                              aria-label={`Karnacja: ${s.label}`}
+                              onClick={() => setAppearance((prev) => ({ ...prev, skinHex: s.hex }))}
+                              className={`w-6 h-6 rounded-full border-2 cursor-pointer transition-transform ${
+                                appearance.skinHex === s.hex
+                                  ? 'border-sky-500 scale-110 ring-2 ring-sky-400/50'
+                                  : 'border-slate-300 dark:border-slate-700 hover:scale-105'
+                              }`}
+                              style={{ backgroundColor: s.hex }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          Kolor włosów
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {HAIR_COLOR_OPTIONS.map((hc) => (
+                            <button
+                              key={hc.id}
+                              type="button"
+                              title={hc.label}
+                              aria-label={`Kolor włosów: ${hc.label}`}
+                              onClick={() => setAppearance((prev) => ({ ...prev, hairHex: hc.hex }))}
+                              className={`w-6 h-6 rounded-full border-2 cursor-pointer transition-transform ${
+                                appearance.hairHex === hc.hex
+                                  ? 'border-sky-500 scale-110 ring-2 ring-sky-400/50'
+                                  : 'border-slate-300 dark:border-slate-700 hover:scale-105'
+                              }`}
+                              style={{ backgroundColor: hc.hex }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          Kolor oczu
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {EYE_COLOR_OPTIONS.map((ec) => (
+                            <button
+                              key={ec.id}
+                              type="button"
+                              title={ec.label}
+                              aria-label={`Kolor oczu: ${ec.label}`}
+                              onClick={() => setAppearance((prev) => ({ ...prev, eyeHex: ec.hex }))}
+                              className={`w-6 h-6 rounded-full border-2 cursor-pointer transition-transform ${
+                                appearance.eyeHex === ec.hex
+                                  ? 'border-sky-500 scale-110 ring-2 ring-sky-400/50'
+                                  : 'border-slate-300 dark:border-slate-700 hover:scale-105'
+                              }`}
+                              style={{ backgroundColor: ec.hex }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* 02. Stały start: 14 lat i ukończona 8. klasa */}
+            <section className="space-y-4 pt-6 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                    02. Wiek startowy i etap edukacji
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     Każdy nowy profil startuje zawsze w wieku 14 lat z ukończoną 8. klasą szkoły podstawowej. Po wejściu do gry podejdź do szkoły na mapie, aby wybrać zawodówkę, technikum lub liceum i swój kierunek.
@@ -648,7 +889,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                    02. Imię i nazwisko postaci
+                    03. Imię i nazwisko postaci
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     Imię zostało wstępnie wylosowane — możesz je zmienić ręcznie lub wylosować nowe.
@@ -698,12 +939,12 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
               </div>
             </section>
 
-            {/* 03. Automatycznie wylosowany los startowy */}
+            {/* 04. Automatycznie wylosowany los startowy */}
             <section className="space-y-4 pt-6 border-t border-slate-200 dark:border-slate-800">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                    03. Wylosowana sytuacja rodzinna, auto rodziców i samopoczucie
+                    04. Wylosowana sytuacja rodzinna, auto rodziców i samopoczucie
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     System automatycznie losuje relacje rodzinne, majątek, samochód rodziców przed domem, znajomych oraz humor (od depresyjnego po uśmiechniętego).
@@ -740,8 +981,8 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                   </p>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{tierMeta.description}</p>
                   <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400 space-y-0.5">
-                    <p>Dochód rodziców: {formatPLN(familyProfile.totalMonthlyIncomePln)}/mies.</p>
-                    <p>Oszczędności: {formatPLN(familyProfile.householdSavingsPln)} · Długi: {formatPLN(familyProfile.householdDebtPln)}</p>
+                    <p>Dochód rodziców: {formatPLN(familyProfile.totalMonthlyIncomePln ?? 0)}/mies.</p>
+                    <p>Oszczędności: {formatPLN(familyProfile.householdSavingsPln ?? 0)} · Długi: {formatPLN(familyProfile.householdDebtPln ?? 0)}</p>
                   </div>
                 </div>
 
@@ -759,7 +1000,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                   <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400 space-y-0.5">
                     <p>{familyProfile.residence.areaSqm} m² · {familyProfile.residence.roomsCount} pok. · Stan: {familyProfile.residence.conditionLabel}</p>
                     <p>
-                      Wartość: {formatPLN(familyProfile.residence.marketValuePln)}
+                      Wartość: {formatPLN(familyProfile.residence.marketValuePln ?? familyProfile.residence.valuePln ?? 0)}
                       {familyProfile.residence.hasMortgage
                         ? ` · Hipoteka: ${formatPLN(familyProfile.residence.mortgageRemainingPln)}`
                         : ' · Bez hipoteki'}
@@ -781,12 +1022,12 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                           </span>
                           <span className="font-mono text-[11px] text-slate-500">{p.age} lat</span>
                         </div>
-                        <p className="text-slate-700 dark:text-slate-300">{p.occupation}</p>
+                        <p className="text-slate-700 dark:text-slate-300">{p.occupation || p.profession}</p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {PARENT_EMPLOYMENT_STATUS_LABELS[p.employmentStatus]} · {p.employerOrCompanyName}
+                          {PARENT_EMPLOYMENT_STATUS_LABELS[p.employmentStatus]} · {p.employerOrCompanyName || p.employerName}
                         </p>
                         <p className="font-mono text-[11px] tabular-nums text-emerald-700 dark:text-emerald-400">
-                          {formatPLN(p.monthlySalaryPln)}/mies. netto
+                          {formatPLN(p.monthlySalaryPln ?? p.monthlySalaryNet ?? 0)}/mies. netto
                         </p>
                       </div>
                     ))}
@@ -855,7 +1096,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                             </p>
                           </div>
                           <div className="text-right font-mono text-[11px] tabular-nums shrink-0 text-emerald-700 dark:text-emerald-400">
-                            +{formatPLN(biz.ownerMonthlyIncomePln)}/mies.
+                            +{formatPLN(biz.ownerMonthlyIncomePln ?? biz.ownerIncomeMonthlyPln ?? 0)}/mies.
                           </div>
                         </div>
                       ))}

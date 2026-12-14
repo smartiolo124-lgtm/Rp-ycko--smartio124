@@ -852,6 +852,63 @@ export function getClinicInteriorRoomAtPoint(x: number, y: number): ClinicInteri
   return null;
 }
 
+export type PoliceInteriorRoomId =
+  | 'reception'
+  | 'waiting_room'
+  | 'interrogation'
+  | 'officers_office'
+  | 'commander_office';
+
+export interface PoliceInteriorRoomSpec {
+  id: PoliceInteriorRoomId;
+  label: string;
+  shortLabel: string;
+  rect: Rect;
+}
+
+export const POLICE_STATION_INTERIOR_ROOMS: PoliceInteriorRoomSpec[] = [
+  {
+    id: 'reception',
+    label: 'Recepcja i Stanowisko Dyżurnego KMP',
+    shortLabel: 'Recepcja / Dyżurny',
+    rect: sRect(5012, 74, 198, 96),
+  },
+  {
+    id: 'waiting_room',
+    label: 'Poczekalnia i Punkt Informacyjny',
+    shortLabel: 'Poczekalnia',
+    rect: sRect(5212, 74, 136, 96),
+  },
+  {
+    id: 'interrogation',
+    label: 'Pokój Przesłuchań i Rozpytań (Sala 104)',
+    shortLabel: 'Przesłuchania',
+    rect: sRect(5012, 174, 114, 120),
+  },
+  {
+    id: 'officers_office',
+    label: 'Biura Funkcjonariuszy WRD i Prewencji',
+    shortLabel: 'Biura funkcjonariuszy',
+    rect: sRect(5128, 174, 112, 120),
+  },
+  {
+    id: 'commander_office',
+    label: 'Gabinet Przełożonego Komendy — Stanowisko Dowodzenia',
+    shortLabel: 'Gabinet przełożonego',
+    rect: sRect(5242, 174, 106, 120),
+  },
+];
+
+export function getPoliceInteriorRoomAtPoint(x: number, y: number): PoliceInteriorRoomSpec | null {
+  for (const room of POLICE_STATION_INTERIOR_ROOMS) {
+    const r = room.rect;
+    if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+      return room;
+    }
+  }
+  return null;
+}
+
 // Middle-South block: VIP entertainment, luxury hospitality, casino, port dock, Marina & East Restaurants
 export const NIGHTCLUB_BUILDING_RECT: Rect = sRect(2405, 710, 220, 250);
 export const LUXURY_HOTEL_BUILDING_RECT: Rect = sRect(2645, 710, 240, 250);

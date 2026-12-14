@@ -31,11 +31,19 @@ import { WORLD_MOCKUP_BUILDINGS } from './worldRegionData';
 // RANDOM FAMILY, RESIDENCE ACROSS WHOLE MAP, PARENTS' BUSINESSES & FLEET
 // ============================================================================
 
+export const PARENT_EMPLOYMENT_STATUS_LABELS: Record<ParentEmploymentStatus, string> = {
+  company: 'Etat / Umowa o pracę',
+  unemployed: 'Bezrobotny',
+  casual: 'Prace dorywcze / Zlecenia',
+  business_owner: 'Własna działalność / Firma',
+};
+
 export const FAMILY_WEALTH_TIER_META: Record<
   FamilyWealthTier,
   {
     label: string;
     shortLabel: string;
+    description: string;
     legacyWealthId: ParentsWealthId;
     badgeClass: string;
     carCountRange: [number, number];
@@ -46,6 +54,7 @@ export const FAMILY_WEALTH_TIER_META: Record<
   biedna: {
     label: 'Biedna rodzina',
     shortLabel: 'Biedna',
+    description: 'Skromne warunki domowe, ograniczone oszczędności i wysokie ryzyko napiętego budżetu.',
     legacyWealthId: 'niski',
     badgeClass: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
     carCountRange: [0, 1],
@@ -55,6 +64,7 @@ export const FAMILY_WEALTH_TIER_META: Record<
   zadluzona: {
     label: 'Zadłużona rodzina',
     shortLabel: 'Zadłużona',
+    description: 'Rodzina obciążona kredytami i ratami — wsparcie finansowe jest mocno ograniczone.',
     legacyWealthId: 'niski',
     badgeClass: 'bg-red-500/15 text-red-300 border-red-500/30',
     carCountRange: [0, 1],
@@ -64,6 +74,7 @@ export const FAMILY_WEALTH_TIER_META: Record<
   przecietna: {
     label: 'Przeciętna rodzina',
     shortLabel: 'Przeciętna',
+    description: 'Stabilna sytuacja klasy średniej — stałe dochody i realne szanse na drobne wsparcie.',
     legacyWealthId: 'sredni',
     badgeClass: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
     carCountRange: [1, 2],
@@ -73,6 +84,7 @@ export const FAMILY_WEALTH_TIER_META: Record<
   dobra: {
     label: 'Dobra sytuacja finansowa',
     shortLabel: 'Dobra',
+    description: 'Komfortowy budżet domowy, stabilne zarobki rodziców i zadbana flota rodzinna.',
     legacyWealthId: 'wysoki',
     badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
     carCountRange: [1, 2],
@@ -82,6 +94,7 @@ export const FAMILY_WEALTH_TIER_META: Record<
   zamozna: {
     label: 'Zamożna rodzina',
     shortLabel: 'Zamożna',
+    description: 'Wysoki standard życia, znaczne rezerwy finansowe i nowoczesne samochody pod domem.',
     legacyWealthId: 'bardzo_wysoki',
     badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
     carCountRange: [2, 3],
@@ -91,6 +104,7 @@ export const FAMILY_WEALTH_TIER_META: Record<
   bardzo_bogata: {
     label: 'Bardzo bogata rodzina',
     shortLabel: 'Bardzo bogata',
+    description: 'Majątek klasy premium, własne firmy rodzinne i luksusowe auta w garażu.',
     legacyWealthId: 'milionerzy',
     badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
     carCountRange: [2, 3],
@@ -903,13 +917,27 @@ function buildParentProfile(
             days: [1, 2, 3, 4, 5],
           };
 
+  const employerOrCompanyName =
+    employmentStatus === 'unemployed'
+      ? 'Brak zatrudnienia'
+      : employmentStatus === 'casual'
+        ? 'Zlecenia i prace dorywcze'
+        : employmentStatus === 'business_owner'
+          ? 'Własna działalność gospodarcza'
+          : (tier === 'zamozna' || tier === 'bardzo_bogata' ? 'Korporacja / Spółka' : 'Przedsiębiorstwo lokalne');
+
   return {
     role,
     firstName,
     lastName,
+    fullName: `${firstName} ${lastName}`,
     age,
     profession,
+    occupation: profession,
     employmentStatus,
+    employerName: employerOrCompanyName,
+    employerOrCompanyName,
+    monthlySalaryNet: monthlySalaryPln,
     monthlySalaryPln,
     savingsPln: savingsBase,
     loanDebtPln,
@@ -970,7 +998,7 @@ function buildParentBusiness(
   const nameFn = pickOne(rng, tmpl.namePatterns);
   const name = nameFn(surnameMale, chosenSlot.cityLabel);
 
-  const ownerMonthlyIncomePln = Math.max(3800, parent.monthlySalaryPln);
+  const ownerMonthlyIncomePln = Math.max(3800, parent.monthlySalaryPln ?? parent.monthlySalaryNet ?? 4500);
   const marginRatio = tier === 'bardzo_bogata' ? 0.24 : tier === 'zamozna' ? 0.22 : 0.18;
   const monthlyRevenuePln = Math.round(ownerMonthlyIncomePln / marginRatio);
   const monthlyCostsPln = Math.max(2500, monthlyRevenuePln - ownerMonthlyIncomePln);
@@ -1229,18 +1257,18 @@ export function generateRandomFamilyProfile(
   const momBus = buildParentBusiness(rng, mama, surnamePair[0], tier, occupiedBuildings);
   if (momBus) businesses.push(momBus);
 
-  const totalHouseholdIncomePln = tata.monthlySalaryPln + mama.monthlySalaryPln;
+  const totalHouseholdIncomePln = (tata.monthlySalaryPln ?? 0) + (mama.monthlySalaryPln ?? 0);
   const householdSavingsPln =
-    tata.savingsPln +
-    mama.savingsPln +
+    (tata.savingsPln ?? 0) +
+    (mama.savingsPln ?? 0) +
     randBetween(rng, tierMeta.savingsRange[0], tierMeta.savingsRange[1]) * 0.25;
   const householdDebtPln =
-    tata.loanDebtPln + mama.loanDebtPln + residence.mortgageRemainingPln;
+    (tata.loanDebtPln ?? 0) + (mama.loanDebtPln ?? 0) + residence.mortgageRemainingPln;
   const totalMonthlyExpensesPln =
-    tata.monthlyExpensesPln +
-    mama.monthlyExpensesPln +
+    (tata.monthlyExpensesPln ?? 0) +
+    (mama.monthlyExpensesPln ?? 0) +
     residence.monthlyMortgagePln +
-    residence.monthlyMaintenancePln;
+    (residence.monthlyMaintenancePln ?? 0);
 
   let parentsVehicles: ParentsVehicleSpec[] = [];
   if (options.existingPrimaryVehicle) {
@@ -1258,12 +1286,20 @@ export function generateRandomFamilyProfile(
   const familyProfile: FamilyProfileState = {
     surname: surnamePair[0],
     wealthTier: tier,
+    wealthTierLabel: tierMeta.label,
+    mappedParentsWealth: tierMeta.legacyWealthId,
     legacyWealthId: tierMeta.legacyWealthId,
     residenceZone: residence.zone,
     householdSavingsPln: Math.round(householdSavingsPln),
     householdDebtPln: Math.round(householdDebtPln),
     totalMonthlyIncomePln: Math.round(totalHouseholdIncomePln),
     totalMonthlyExpensesPln: Math.round(totalMonthlyExpensesPln),
+    familySavingsPln: Math.round(householdSavingsPln),
+    familyDebtPln: Math.round(householdDebtPln),
+    monthlyExpensesPln: Math.round(totalMonthlyExpensesPln),
+    monthlyNetIncomePln: Math.round(totalHouseholdIncomePln),
+    mother: mama,
+    father: tata,
     mama,
     tata,
     residence,
@@ -1302,7 +1338,7 @@ export function hydrateFamilyProfileForSave(save: Partial<SaveGame>): {
   ) {
     const fp = save.familyProfile;
     const safeTier: FamilyWealthTier = FAMILY_WEALTH_TIER_META[fp.wealthTier] ? fp.wealthTier : mapParentsWealthIdToFamilyTier(wealthId);
-    const safeZone: FamilyResidenceZone = FAMILY_RESIDENCE_ZONE_META[fp.residenceZone] ? fp.residenceZone : 'przedmiescia';
+    const safeZone: FamilyResidenceZone = fp.residenceZone && FAMILY_RESIDENCE_ZONE_META[fp.residenceZone] ? fp.residenceZone : 'przedmiescia';
     // Deduplicate business buildingIds 1-to-1
     const usedBizBuildings = new Set<string>([fp.residence.buildingId]);
     const safeBusinesses: ParentBusinessSpec[] = [];

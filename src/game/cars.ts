@@ -448,6 +448,7 @@ export interface OwnedCar {
   source: 'showroom' | 'olx';
   scenery: CarScenery;
   plateNumber: string;
+  purchasedPaymentMethod?: 'cash' | 'bank';
   // Extended realistic used-car fields
   tier?: UsedCarTier;
   fuelType?: FuelType;
@@ -484,12 +485,21 @@ export interface OwnedCar {
   acTier?: AcInsuranceTier;
   // Leasing / Financing metadata
   financingType?: 'cash' | 'credit' | 'leasing';
+  creditDownPaymentPct?: number;
+  creditApr?: number;
   leasingMonthly?: number;
   leasingMonthsLeft?: number;
   leasingTotalMonths?: number;
   leasingBuyoutPrice?: number;
   leasingNextDueDate?: string;
   leasingInitialPct?: number;
+  leasingInterestPct?: number;
+  leasingMissedPayments?: number;
+  leasingPenaltyAccrued?: number;
+  immobilizedForNonPayment?: boolean;
+  immobilizedReason?: string;
+  repossessedByLessor?: boolean;
+  repossessedDate?: string;
   // Factory & Extended Warranty
   warranty?: CarWarrantyState;
   hasReplacementCar?: boolean;

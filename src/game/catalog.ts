@@ -1848,6 +1848,9 @@ export function addYearsISO(isoDate: string, years: number): string {
   return addMonthsISO(isoDate, years * 12);
 }
 
+export const addDaysIso = addDaysISO;
+export const addMonthsIso = addMonthsISO;
+
 export function diffDaysISO(fromISO: string, toISO: string): number {
   const a = new Date(`${fromISO}T00:00:00Z`).getTime();
   const b = new Date(`${toISO}T00:00:00Z`).getTime();
@@ -2137,5 +2140,7 @@ export function getMonthEndISO(isoDate: string): string {
 export function isLastDayOfMonth(isoDate: string): boolean {
   return isoDate === getMonthEndISO(isoDate);
 }
+
+export { getZabkaItemById } from './realEstate';
 
 

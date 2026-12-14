@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   BookOpen,
+  Calendar,
   Car,
   CheckCircle2,
   Clock,
@@ -16,12 +18,21 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { formatGameTime, getExactAge, getFriendsRelationOption } from '../game/catalog';
+import {
+  formatExactAgePL,
+  formatGameTime,
+  formatShortDatePL,
+  getExactAge,
+  getFriendsRelationOption,
+} from '../game/catalog';
 import {
   completeSchoolLesson,
   enrollInSecondarySchool,
   interactWithSchoolFriend,
+  previewSchoolTimeSkip,
+  SchoolTimeSkipSelection,
   skipSchoolLesson,
+  skipSchoolTime,
   toggleContinueSchoolAfter18,
 } from '../game/engine';
 import {
@@ -34,7 +45,6 @@ import {
   LESSON_DURATION_MINUTES,
   MAX_DAILY_LESSONS,
   MAX_DAILY_SKIPPED_LESSONS,
-  progressSchoolYear,
   SCHOOL_CLASSMATES,
   SCHOOL_ROOMS,
   SchoolLessonSlot,
@@ -67,8 +77,11 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
   const [selectedTrack, setSelectedTrack] = useState<SecondarySchoolTrackId>('technikum');
   const [selectedProgramId, setSelectedProgramId] = useState<string>('tech_informatyk');
   const [programSearch, setProgramSearch] = useState<string>('');
+  const [skipSelection, setSkipSelection] = useState<SchoolTimeSkipSelection>(6);
+  const [customMonths, setCustomMonths] = useState<number>(6);
 
   const age = getExactAge(save.birthDate, save.currentDate);
+  const exactAgeLabel = formatExactAgePL(save.birthDate, save.currentDate);
   const isAdult = age.years >= 18;
   const friendsRelOpt = getFriendsRelationOption(save.startPreferences?.friendsRelation);
   const isRecruitmentPending = Boolean(save.schoolEnrollmentPending);
@@ -77,6 +90,10 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
     [save.secondarySchoolProgramId]
   );
   const targetDurationYears = save.secondarySchoolDurationYears ?? activeProgram?.durationYears ?? 4;
+  const skipPreview = useMemo(
+    () => previewSchoolTimeSkip(save, skipSelection),
+    [save, skipSelection]
+  );
 
   const schedule = useMemo(
     () => getDailySchoolSchedule(save.currentDate, save.secondarySchoolProgramId),
@@ -180,8 +197,9 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
     setFeedback({ type: 'ok', text: res.message });
   };
 
-  const handleProgressYear = () => {
-    const res = progressSchoolYear(save);
+  const handleSkipSchoolTime = () => {
+    if (activeLesson) return;
+    const res = skipSchoolTime(save, skipSelection);
     if (res.error) {
       setFeedback({ type: 'err', text: res.error });
       return;
@@ -241,14 +259,17 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
                     Klasa {save.schoolYear}/{targetDurationYears}
                   </span>
                 )}
+                <span className="font-mono tabular-nums text-sky-300">
+                  Wiek: {age.years} lat{age.months > 0 ? `, ${age.months} mies.` : ''}
+                </span>
                 <span className="font-mono tabular-nums text-slate-300">
-                  Godzina: {formatGameTime(save.currentTimeMinutes)}
+                  {formatShortDatePL(save.currentDate)} · {formatGameTime(save.currentTimeMinutes)}
                 </span>
                 <span className="font-mono tabular-nums text-emerald-300">
                   Średnia: {save.grades.toFixed(2)} / 6.00
                 </span>
                 {!isRecruitmentPending && (
-                  <span className="font-mono tabular-nums text-sky-300">
+                  <span className="font-mono tabular-nums text-slate-300">
                     Plan dziś: {totalProcessedToday}/{MAX_DAILY_LESSONS}
                   </span>
                 )}
@@ -367,32 +388,153 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
             </div>
           )}
 
-          {/* Skip Year & Attitude Automation Card */}
+          {/* School Time Skip & Age Sync Card */}
           {!isRecruitmentPending && save.inSchool && (() => {
             const attitudeVal = save.schoolAttitude ?? 50;
             const attMeta = getSchoolAttitudeLabel(attitudeVal);
-            const daysLeft = save.schoolAttendanceDaysLeftInYear ?? 3;
+            const skipPresets: Array<{ id: SchoolTimeSkipSelection; label: string; hint: string }> = [
+              { id: 1, label: '1 mies.', hint: 'Miesiąc nauki' },
+              { id: 3, label: '3 mies.', hint: 'Kwartał' },
+              { id: 6, label: '6 mies.', hint: 'Pół roku' },
+              { id: 12, label: '1 rok', hint: '12 miesięcy' },
+              { id: 24, label: '2 lata', hint: '24 miesiące' },
+              {
+                id: 'until_graduation',
+                label: schedState.continuingAfter18 ? 'Do końca roku' : 'Do ukończenia szkoły',
+                hint: schedState.continuingAfter18 ? 'Do czerwca' : 'Pełna ścieżka',
+              },
+            ];
             return (
-              <div className="rounded-xl border border-amber-500/35 bg-gradient-to-r from-slate-900 via-slate-900 to-amber-950/30 p-4 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="rounded-xl border border-amber-500/35 bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/25 p-4 space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <div>
-                    <h4 className="font-display text-sm font-bold text-amber-300 flex items-center gap-2">
-                      <FastForward className="h-4 w-4" /> Automatyzacja i Skip Roku Szkolnego
+                    <h4 className="font-display text-sm sm:text-base font-bold text-amber-300 flex items-center gap-2">
+                      <FastForward className="h-4 w-4" />
+                      Pomijanie czasu szkolnego i synchronizacja z wiekiem
                     </h4>
                     <p className="text-xs text-slate-300 mt-0.5">
-                      Zgodnie z wymaganiami możesz skupować czas i pomijać lata nauki (pozostało dni realnej obecności: <strong className="text-amber-300 font-mono">{daysLeft}/3</strong>).
+                      Wybierz, o ile chcesz przesunąć czas w szkole. Kalendarz, urodziny, pełnoletność (18+), promocje do kolejnych klas oraz Twój wiek zaktualizują się automatycznie.
                     </p>
                   </div>
+
+                  <div className="flex items-center gap-2 text-xs font-mono tabular-nums bg-slate-950/80 border border-slate-800 rounded-lg px-3 py-2 shrink-0">
+                    <Calendar className="h-3.5 w-3.5 text-sky-400" />
+                    <span className="text-slate-400">Obecny wiek:</span>
+                    <strong className="text-white">{exactAgeLabel}</strong>
+                  </div>
+                </div>
+
+                {/* Duration Presets */}
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                    {skipPresets.map((preset) => {
+                      const isSelected = skipSelection === preset.id;
+                      return (
+                        <button
+                          key={String(preset.id)}
+                          type="button"
+                          disabled={Boolean(activeLesson)}
+                          onClick={() => {
+                            setSkipSelection(preset.id);
+                            if (typeof preset.id === 'number') {
+                              setCustomMonths(preset.id);
+                            }
+                          }}
+                          className={`flex flex-col items-start rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer disabled:opacity-45 ${
+                            isSelected
+                              ? 'border-amber-400 bg-amber-500/20 text-white shadow-sm'
+                              : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700 hover:bg-slate-800/80'
+                          }`}
+                        >
+                          <span className="text-xs font-bold leading-tight">{preset.label}</span>
+                          <span className="text-[11px] text-slate-400 leading-tight mt-0.5">{preset.hint}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Custom months selector */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800/90 bg-slate-950/60 px-3 py-2">
+                    <div className="flex items-center gap-2 text-xs text-slate-300">
+                      <Clock className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                      <span>Własny zakres (miesiące):</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="range"
+                        min={1}
+                        max={48}
+                        step={1}
+                        disabled={Boolean(activeLesson)}
+                        value={typeof skipSelection === 'number' ? skipSelection : customMonths}
+                        onChange={(e) => {
+                          const val = Math.max(1, Math.min(60, Number(e.target.value) || 1));
+                          setCustomMonths(val);
+                          setSkipSelection(val);
+                        }}
+                        className="w-28 sm:w-40 accent-amber-400 cursor-pointer"
+                      />
+                      <span className="min-w-[4.5rem] text-right font-mono text-xs font-bold tabular-nums text-amber-300">
+                        {typeof skipSelection === 'number' ? `${skipSelection} mies.` : `${skipPreview.monthsApprox} mies.`}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Age & School Sync Forecast + Confirm Action */}
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/85 p-3.5">
+                  <div className="space-y-1.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="text-slate-400">Po pominięciu ({skipPreview.daysToSkip} dni):</span>
+                      <span className="font-mono tabular-nums font-semibold text-slate-200">
+                        {formatShortDatePL(save.currentDate)}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5 text-amber-400" />
+                      <span className="font-mono tabular-nums font-bold text-amber-300">
+                        {formatShortDatePL(skipPreview.targetDate)}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="text-slate-400">
+                        Nowy wiek:{' '}
+                        <strong className="font-mono tabular-nums text-sky-300">
+                          {skipPreview.newAgeLabel}
+                        </strong>
+                      </span>
+                      <span className="text-slate-600">·</span>
+                      <span className="text-slate-300">
+                        {skipPreview.willGraduate ? (
+                          <strong className="text-emerald-300">🎓 Ukończenie szkoły średniej i dyplom</strong>
+                        ) : (
+                          <span>
+                            Klasa po skoku:{' '}
+                            <strong className="font-mono tabular-nums text-white">
+                              {skipPreview.projectedClassYear}/{skipPreview.targetDurationYears}
+                            </strong>
+                          </span>
+                        )}
+                      </span>
+                      {skipPreview.crosses18 && (
+                        <>
+                          <span className="text-slate-600">·</span>
+                          <strong className="text-emerald-400">🎂 Osiągniesz 18 lat (pełnoletność!)</strong>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={handleProgressYear}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 px-4 py-2.5 text-xs font-bold text-slate-950 transition cursor-pointer whitespace-nowrap shadow-md"
+                    disabled={Boolean(activeLesson)}
+                    onClick={handleSkipSchoolTime}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-45 px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-950 transition cursor-pointer whitespace-nowrap shadow-md shrink-0"
                   >
                     <SkipForward className="h-4 w-4" />
-                    Pomiń / Rozpocznij kolejny rok szkolny
+                    Pomiń czas szkolny
                   </button>
                 </div>
 
+                {/* Attitude Controls */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-800 text-xs">
                   <div>
                     <span className="text-slate-400">Nastawienie do szkoły: </span>
@@ -408,9 +550,9 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
                         onUpdateSave({ ...save, schoolAttitude: nextAtt });
                         setFeedback({ type: 'ok', text: `Zmotywowano się do nauki! Nastawienie wzrosło do ${nextAtt}/100.` });
                       }}
-                      className="rounded bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-slate-200 cursor-pointer"
+                      className="rounded-lg bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 text-slate-200 cursor-pointer"
                     >
-                      💪 Zmotywuj się (+10)
+                      Zmotywuj się (+10)
                     </button>
                     <button
                       type="button"
@@ -419,15 +561,41 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
                         onUpdateSave({ ...save, schoolAttitude: nextAtt });
                         setFeedback({ type: 'ok', text: `Zmniejszono zapał do nauki. Nastawienie spadło do ${nextAtt}/100.` });
                       }}
-                      className="rounded bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-slate-400 hover:text-slate-200 cursor-pointer"
+                      className="rounded-lg bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 text-slate-400 hover:text-slate-200 cursor-pointer"
                     >
-                      ☕ Wagaruj / Poluzuj (-10)
+                      Poluzuj (-10)
                     </button>
                   </div>
                 </div>
               </div>
             );
           })()}
+
+          {!isRecruitmentPending && !save.inSchool && save.graduatedHighSchool && (
+            <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <h4 className="font-display text-sm font-bold text-emerald-300 flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Szkoła średnia ukończona
+                </h4>
+                <p className="text-xs text-slate-300">
+                  Twój aktualny wiek: <strong className="font-mono tabular-nums text-white">{exactAgeLabel}</strong>. Świadectwo ukończenia szkoły jest zapisane w aplikacji Dokumenty.
+                </p>
+              </div>
+              {isAdult && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('secretariat');
+                    setCurrentRoomId('secretariat');
+                  }}
+                  className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap cursor-pointer"
+                >
+                  Kontynuuj naukę w Sekretariacie
+                </button>
+              )}
+            </div>
+          )}
 
           {/* RECRUITMENT VIEW FOR 14-YEAR-OLD 8TH-GRADE GRADUATE */}
           {isRecruitmentPending && (() => {

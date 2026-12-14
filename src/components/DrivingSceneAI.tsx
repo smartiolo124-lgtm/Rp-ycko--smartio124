@@ -2187,14 +2187,14 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           {/* Camera Switch: Ptaka / Kokpit + Radio + Phone Charging */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="inline-flex rounded-lg border border-white/[0.11] bg-[#0b0e14] p-0.5 text-xs font-bold shrink-0">
+            <div className="inline-flex rounded-lg border border-white/[0.12] bg-[#090c11] p-0.5 text-xs font-bold shrink-0 shadow-[inset_0_2px_6px_rgba(0,0,0,0.65)]">
               <button
                 type="button"
                 onClick={() => setCameraMode('exterior_2d')}
-                className={`h-7 inline-flex items-center gap-1.5 rounded-md px-2.5 transition-all cursor-pointer whitespace-nowrap ${
+                className={`h-7 inline-flex items-center gap-1.5 rounded-md px-2.5 transition-all duration-150 active:scale-[0.96] cursor-pointer whitespace-nowrap ${
                   cameraMode === 'exterior_2d'
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:text-white hover:bg-[#181e29]'
+                    ? 'bg-blue-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                    : 'text-slate-300 hover:text-white hover:bg-[#161b25]'
                 }`}
               >
                 <Satellite className="w-3.5 h-3.5 shrink-0" />
@@ -2203,10 +2203,10 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
               <button
                 type="button"
                 onClick={() => setCameraMode('cockpit_pov')}
-                className={`h-7 inline-flex items-center gap-1.5 rounded-md px-2.5 transition-all cursor-pointer whitespace-nowrap ${
+                className={`h-7 inline-flex items-center gap-1.5 rounded-md px-2.5 transition-all duration-150 active:scale-[0.96] cursor-pointer whitespace-nowrap ${
                   cameraMode === 'cockpit_pov'
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:text-white hover:bg-[#181e29]'
+                    ? 'bg-blue-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                    : 'text-slate-300 hover:text-white hover:bg-[#161b25]'
                 }`}
               >
                 <Camera className="w-3.5 h-3.5 shrink-0" />
@@ -2228,18 +2228,19 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
                   }
                 }
               }}
-              className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
+              aria-pressed={radioPlaying}
+              className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold whitespace-nowrap cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all duration-150 active:scale-[0.96] ${
                 radioPlaying
-                  ? 'border-sky-400/55 bg-[#152234] text-sky-100'
-                  : 'border-white/[0.11] bg-[#181e29] text-slate-200 hover:bg-[#222a38]'
+                  ? 'border-sky-400/55 bg-[#142235] text-sky-100'
+                  : 'border-white/[0.11] bg-[#161b25] text-slate-200 hover:bg-[#1e2533]'
               }`}
             >
-              <Radio className={`w-3.5 h-3.5 shrink-0 text-sky-400 ${radioPlaying ? 'animate-pulse' : ''}`} />
+              <Radio className={`w-3.5 h-3.5 shrink-0 ${radioPlaying ? 'text-sky-400' : 'text-slate-400'}`} />
               <span>{radioPlaying ? currentStation.label : 'Radio'}</span>
             </button>
 
             {onSetTimeSpeed && (
-              <div className="inline-flex rounded-lg border border-white/[0.11] bg-[#0b0e14] p-0.5 text-xs font-bold shrink-0 items-center gap-0.5">
+              <div className="inline-flex rounded-lg border border-white/[0.12] bg-[#090c11] p-0.5 text-xs font-bold shrink-0 items-center gap-0.5 shadow-[inset_0_2px_6px_rgba(0,0,0,0.65)]">
                 <Clock className="w-3 h-3 text-slate-400 mx-1 shrink-0" />
                 {[1, 2, 5].map((spd) => {
                   const currentSpd = clampTimeSpeed(timeSpeed);
@@ -2249,10 +2250,10 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
                       key={spd}
                       type="button"
                       onClick={() => onSetTimeSpeed(spd)}
-                      className={`h-7 rounded-md px-2 font-mono text-[11px] font-bold transition-all cursor-pointer ${
+                      className={`h-7 rounded-md px-2 font-mono text-[11px] font-bold transition-all duration-150 active:scale-[0.95] cursor-pointer ${
                         isActive
-                          ? 'bg-blue-600 text-white shadow-sm'
-                          : 'text-slate-300 hover:text-white hover:bg-[#181e29]'
+                          ? 'bg-blue-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                          : 'text-slate-300 hover:text-white hover:bg-[#161b25]'
                       }`}
                     >
                       {spd}x
@@ -2266,14 +2267,15 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
               <button
                 type="button"
                 onClick={onToggleCarCharging}
-                className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
+                aria-pressed={isCarCharging}
+                className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold whitespace-nowrap cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all duration-150 active:scale-[0.96] ${
                   isCarCharging
-                    ? 'border-emerald-400/55 bg-[#10251c] text-emerald-100'
-                    : 'border-white/[0.11] bg-[#181e29] text-emerald-200 hover:bg-[#222a38]'
+                    ? 'border-emerald-400/55 bg-[#11221b] text-emerald-100'
+                    : 'border-white/[0.11] bg-[#161b25] text-emerald-200 hover:bg-[#1e2533]'
                 }`}
               >
                 {isCarCharging ? (
-                  <BatteryCharging className="w-3.5 h-3.5 animate-pulse shrink-0 text-emerald-400" />
+                  <BatteryCharging className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
                 ) : (
                   <Plug className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
                 )}
@@ -2449,9 +2451,9 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
 
         {/* Top Car Speedometer & Tachometer Instrument Cluster */}
         <div
-          className={`pointer-events-none absolute top-2 z-25 flex ${
+          className={`pointer-events-none absolute top-1.5 z-25 flex ${
             cameraMode === 'cockpit_pov'
-              ? 'right-2 justify-end'
+              ? 'right-1.5 justify-end scale-[0.82] origin-top-right'
               : 'left-1/2 -translate-x-1/2 justify-center'
           }`}
         >
@@ -2571,6 +2573,12 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
         onOpenInfotainment={() => setInfotainmentOpen(true)}
         keysState={keysUi}
         onTouchInput={setSteerKey}
+        cockpitCompactBar={cameraMode === 'cockpit_pov'}
+        cameraMode={cameraMode === 'cockpit_pov' ? 'cockpit_3d' : 'top_down'}
+        onToggleCameraMode={() =>
+          setCameraMode((m) => (m === 'cockpit_pov' ? 'exterior_2d' : 'cockpit_pov'))
+        }
+        onExitCar={() => handleComplete(false)}
       />
 
       {/* Interactive Infotainment Screen Modal */}

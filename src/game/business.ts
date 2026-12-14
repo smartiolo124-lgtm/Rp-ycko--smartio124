@@ -1,4 +1,5 @@
 import {
+  BusinessCrisisState,
   BusinessDocumentId,
   BusinessIndustryId,
   BusinessLegalForm,
@@ -82,18 +83,18 @@ export const BUSINESS_LEGAL_FORMS: Array<{
     name: 'Jednoosobowa Działalność Gospodarcza (JDG)',
     shortName: 'JDG',
     setupFee: 0,
-    zusMonthly: 1650,
+    zusMonthly: 1980,
     revenueMultiplier: 1.0,
-    summary: '0 zł za rejestrację w CEIDG przez mBank, prosta księgowość i szybki start działalności.',
+    summary: '0 zł za wpis w CEIDG, pełny ZUS właściciela (1 980 zł + zdrowotna) i prosta wypłata środków.',
   },
   {
     id: 'sp_zoo',
     name: 'Spółka z ograniczoną odpowiedzialnością (Sp. z o.o.)',
     shortName: 'Sp. z o.o.',
-    setupFee: 5000,
-    zusMonthly: 950,
-    revenueMultiplier: 1.12,
-    summary: 'Kapitał zakładowy 5 000 zł, wyższa wiarygodność B2B (+12% przychodu) i niższy ZUS właściciela.',
+    setupFee: 8000,
+    zusMonthly: 1150,
+    revenueMultiplier: 1.08,
+    summary: 'Kapitał zakładowy 8 000 zł, wyższa wiarygodność B2B (+8% przychodu), lecz 19% podatek od dywidendy przy wypłacie zysku.',
   },
 ];
 
@@ -133,16 +134,16 @@ export const BUSINESS_INDUSTRIES: BusinessIndustrySpec[] = [
     category: 'Rolnictwo',
     emoji: '🐄',
     accentHex: '#16a34a',
-    description: 'Nowoczesna obora, stado krów mlecznych i opasów, codzienny odbiór mleka przez mleczarnię oraz sprzedaż żywca.',
-    setupCost: 24000,
-    baseDailyRevenue: 1450,
-    baseDailyOperatingCost: 420,
-    monthlyFixedCost: 2100,
-    employeeMonthlyWage: 4400,
-    employeeDailyRevenueBoost: 430,
+    description: 'Nowoczesna obora, stado krów mlecznych i opasów, codzienny odbiór mleka przez mleczarnię oraz wysokie koszty paszy i weterynarii.',
+    setupCost: 29000,
+    baseDailyRevenue: 920,
+    baseDailyOperatingCost: 440,
+    monthlyFixedCost: 2900,
+    employeeMonthlyWage: 5400,
+    employeeDailyRevenueBoost: 275,
     preferredZones: ['rural_farm'],
     ownerShiftLabel: 'Obrządek stada, karmienie bydła i odbiór mleka (2h)',
-    ownerShiftRevenueBonus: 620,
+    ownerShiftRevenueBonus: 260,
   },
   {
     id: 'zabka_franchise',
@@ -153,16 +154,16 @@ export const BUSINESS_INDUSTRIES: BusinessIndustrySpec[] = [
     category: 'Handel',
     emoji: '🐸',
     accentHex: '#22c55e',
-    description: 'Sklep sieciowy 6:00–23:00 z hot-dogami, kawą z ekspresu, paczkami i wysokim ruchem osiedlowym każdego dnia.',
-    setupCost: 22000,
-    baseDailyRevenue: 1650,
-    baseDailyOperatingCost: 590,
-    monthlyFixedCost: 3400,
-    employeeMonthlyWage: 4600,
-    employeeDailyRevenueBoost: 460,
+    description: 'Sklep sieciowy 6:00–23:00 z wysokim obrotem, ale niską marżą detaliczną, opłatami franczyzowymi i rachunkami za chłodnie.',
+    setupCost: 26000,
+    baseDailyRevenue: 1080,
+    baseDailyOperatingCost: 560,
+    monthlyFixedCost: 4400,
+    employeeMonthlyWage: 5600,
+    employeeDailyRevenueBoost: 295,
     preferredZones: ['urban_retail', 'urban_office', 'resort_gastro'],
     ownerShiftLabel: 'Obsługa kasy, dostawa towaru i pieczenie hot-dogów (2h)',
-    ownerShiftRevenueBonus: 580,
+    ownerShiftRevenueBonus: 240,
   },
   {
     id: 'auto_mechanic',
@@ -173,16 +174,16 @@ export const BUSINESS_INDUSTRIES: BusinessIndustrySpec[] = [
     category: 'Motoryzacja',
     emoji: '🔧',
     accentHex: '#f59e0b',
-    description: 'Podnośniki, diagnostyka komputerowa, wymiana rozrządów, zawieszenia, hamulców i sezonowy serwis opon.',
-    setupCost: 36000,
-    baseDailyRevenue: 2150,
-    baseDailyOperatingCost: 680,
-    monthlyFixedCost: 3900,
-    employeeMonthlyWage: 5800,
-    employeeDailyRevenueBoost: 640,
+    description: 'Podnośniki, diagnostyka komputerowa i serwis hamulców oraz rozrządów. Kosztowne narzędzia, reklamacje i utylizacja olejów.',
+    setupCost: 42000,
+    baseDailyRevenue: 1320,
+    baseDailyOperatingCost: 620,
+    monthlyFixedCost: 4800,
+    employeeMonthlyWage: 6900,
+    employeeDailyRevenueBoost: 365,
     preferredZones: ['auto_service', 'highway_industrial'],
     ownerShiftLabel: 'Diagnostyka i naprawa aut klientów na podnośniku (2h)',
-    ownerShiftRevenueBonus: 820,
+    ownerShiftRevenueBonus: 340,
   },
   {
     id: 'bakery_cafe',
@@ -193,16 +194,16 @@ export const BUSINESS_INDUSTRIES: BusinessIndustrySpec[] = [
     category: 'Gastronomia',
     emoji: '🥐',
     accentHex: '#d97706',
-    description: 'Wypiek chleba na zakwasie od rana, drożdżówki, torty na zamówienie i kawa specialty na wynos.',
-    setupCost: 28000,
-    baseDailyRevenue: 1580,
-    baseDailyOperatingCost: 510,
-    monthlyFixedCost: 2900,
-    employeeMonthlyWage: 4700,
-    employeeDailyRevenueBoost: 450,
+    description: 'Wypiek chleba na zakwasie i kawa specialty. Drogi prąd/gaz do pieców oraz straty niesprzedanego świeżego pieczywa.',
+    setupCost: 32000,
+    baseDailyRevenue: 980,
+    baseDailyOperatingCost: 490,
+    monthlyFixedCost: 3700,
+    employeeMonthlyWage: 5700,
+    employeeDailyRevenueBoost: 300,
     preferredZones: ['urban_retail', 'resort_gastro', 'urban_office'],
     ownerShiftLabel: 'Poranny wypiek partii rzemieślniczej i obsługa gości (2h)',
-    ownerShiftRevenueBonus: 560,
+    ownerShiftRevenueBonus: 230,
   },
   {
     id: 'restaurant_bistro',
@@ -213,16 +214,16 @@ export const BUSINESS_INDUSTRIES: BusinessIndustrySpec[] = [
     category: 'Gastronomia',
     emoji: '🍔',
     accentHex: '#ef4444',
-    description: 'Burgery z wołowiny, kraftowy kebab, dania dnia oraz zamówienia na wynos i w aplikacjach dostawczych.',
-    setupCost: 42000,
-    baseDailyRevenue: 2350,
-    baseDailyOperatingCost: 840,
-    monthlyFixedCost: 4500,
-    employeeMonthlyWage: 5100,
-    employeeDailyRevenueBoost: 660,
+    description: 'Burgery z wołowiny, kraftowy kebab i dostawy. Wysokie koszty produktów, prowizje aplikacji dowozowych i surowe kontrole Sanepidu.',
+    setupCost: 46000,
+    baseDailyRevenue: 1450,
+    baseDailyOperatingCost: 760,
+    monthlyFixedCost: 5600,
+    employeeMonthlyWage: 6100,
+    employeeDailyRevenueBoost: 345,
     preferredZones: ['resort_gastro', 'urban_retail', 'urban_office'],
     ownerShiftLabel: 'Nadzór kuchni w godzinach szczytu i zamówienia (2h)',
-    ownerShiftRevenueBonus: 790,
+    ownerShiftRevenueBonus: 310,
   },
   {
     id: 'car_wash_detailing',
@@ -233,16 +234,16 @@ export const BUSINESS_INDUSTRIES: BusinessIndustrySpec[] = [
     category: 'Motoryzacja',
     emoji: '🚿',
     accentHex: '#0ea5e9',
-    description: 'Stanowiska myjni 24/7 oraz studio detailingu: korekta lakieru, powłoki ceramiczne, folie PPF i pranie tapicerki.',
-    setupCost: 39000,
-    baseDailyRevenue: 2050,
-    baseDailyOperatingCost: 560,
-    monthlyFixedCost: 3600,
-    employeeMonthlyWage: 5200,
-    employeeDailyRevenueBoost: 590,
+    description: 'Stanowiska myjni i studio detailingu. Duże rachunki za wodę, podgrzewanie stanowisk, chemię i separator ścieków BDO.',
+    setupCost: 43000,
+    baseDailyRevenue: 1240,
+    baseDailyOperatingCost: 540,
+    monthlyFixedCost: 4500,
+    employeeMonthlyWage: 6200,
+    employeeDailyRevenueBoost: 335,
     preferredZones: ['auto_service', 'highway_industrial', 'urban_retail'],
     ownerShiftLabel: 'Aplikacja powłoki ceramicznej i kontrola myjni (2h)',
-    ownerShiftRevenueBonus: 760,
+    ownerShiftRevenueBonus: 300,
   },
   {
     id: 'it_software_house',
@@ -253,16 +254,16 @@ export const BUSINESS_INDUSTRIES: BusinessIndustrySpec[] = [
     category: 'Usługi',
     emoji: '💻',
     accentHex: '#6366f1',
-    description: 'Tworzenie aplikacji mobilnych, sklepów internetowych, kampanii marketingowych i stała obsługa informatyczna firm.',
-    setupCost: 32000,
-    baseDailyRevenue: 2650,
-    baseDailyOperatingCost: 490,
-    monthlyFixedCost: 4200,
-    employeeMonthlyWage: 8200,
-    employeeDailyRevenueBoost: 920,
+    description: 'Tworzenie aplikacji i obsługa IT B2B. Bardzo drodzy specjaliści na etacie oraz niestabilne budżety klientów w czasie dekoniunktury.',
+    setupCost: 38000,
+    baseDailyRevenue: 1650,
+    baseDailyOperatingCost: 590,
+    monthlyFixedCost: 5400,
+    employeeMonthlyWage: 9600,
+    employeeDailyRevenueBoost: 495,
     preferredZones: ['urban_office'],
     ownerShiftLabel: 'Spotkanie z klientem B2B i wdrożenie projektu (2h)',
-    ownerShiftRevenueBonus: 980,
+    ownerShiftRevenueBonus: 380,
   },
   {
     id: 'transport_logistics',
@@ -273,16 +274,16 @@ export const BUSINESS_INDUSTRIES: BusinessIndustrySpec[] = [
     category: 'Logistyka',
     emoji: '🚛',
     accentHex: '#0284c7',
-    description: 'Przewozy paletowe po Polsce, punkt przeładunkowy przy trasie szybkiego ruchu oraz obsługa przesyłek firmowych.',
-    setupCost: 58000,
-    baseDailyRevenue: 2950,
-    baseDailyOperatingCost: 980,
-    monthlyFixedCost: 5600,
-    employeeMonthlyWage: 6400,
-    employeeDailyRevenueBoost: 850,
+    description: 'Przewozy paletowe i punkt przeładunkowy. Kosztowne paliwo, serwis floty, tachografy, kontrole ITD oraz opłaty drogowe.',
+    setupCost: 65000,
+    baseDailyRevenue: 1820,
+    baseDailyOperatingCost: 890,
+    monthlyFixedCost: 6900,
+    employeeMonthlyWage: 7600,
+    employeeDailyRevenueBoost: 415,
     preferredZones: ['highway_industrial', 'auto_service'],
     ownerShiftLabel: 'Spedycja ładunków i odprawa transportów (2h)',
-    ownerShiftRevenueBonus: 960,
+    ownerShiftRevenueBonus: 370,
   },
   {
     id: 'barber_beauty',
@@ -293,16 +294,16 @@ export const BUSINESS_INDUSTRIES: BusinessIndustrySpec[] = [
     category: 'Usługi',
     emoji: '💈',
     accentHex: '#ec4899',
-    description: 'Nowoczesny barber shop oraz gabinet stylizacji i pielęgnacji ze stałą bazą klientów z rezerwacją online.',
-    setupCost: 21000,
-    baseDailyRevenue: 1480,
-    baseDailyOperatingCost: 340,
-    monthlyFixedCost: 2600,
-    employeeMonthlyWage: 4900,
-    employeeDailyRevenueBoost: 510,
+    description: 'Barber shop oraz gabinet pielęgnacji. Wysoka wrażliwość na reputację salonu i odpływ klientów przy słabej obsłudze.',
+    setupCost: 25000,
+    baseDailyRevenue: 910,
+    baseDailyOperatingCost: 390,
+    monthlyFixedCost: 3300,
+    employeeMonthlyWage: 5800,
+    employeeDailyRevenueBoost: 305,
     preferredZones: ['urban_retail', 'urban_office'],
     ownerShiftLabel: 'Obsługa klientów VIP i promocja salonu (2h)',
-    ownerShiftRevenueBonus: 540,
+    ownerShiftRevenueBonus: 230,
   },
   {
     id: 'building_materials',
@@ -313,16 +314,16 @@ export const BUSINESS_INDUSTRIES: BusinessIndustrySpec[] = [
     category: 'Logistyka',
     emoji: '🧱',
     accentHex: '#ea580c',
-    description: 'Cement, kostka brukowa, drewno konstrukcyjne, narzędzia oraz wynajem rusztowań i minikoparek dla ekip.',
-    setupCost: 48000,
-    baseDailyRevenue: 2550,
-    baseDailyOperatingCost: 820,
-    monthlyFixedCost: 4800,
-    employeeMonthlyWage: 5600,
-    employeeDailyRevenueBoost: 740,
+    description: 'Cement, stal, drewno i wynajem sprzętu. Duży zamrożony kapitał w towarze, serwis maszyn oraz zastoje w budownictwie.',
+    setupCost: 54000,
+    baseDailyRevenue: 1580,
+    baseDailyOperatingCost: 780,
+    monthlyFixedCost: 5900,
+    employeeMonthlyWage: 6600,
+    employeeDailyRevenueBoost: 370,
     preferredZones: ['highway_industrial', 'rural_farm', 'auto_service'],
     ownerShiftLabel: 'Wydawanie towaru z placu i negocjacje hurtowe (2h)',
-    ownerShiftRevenueBonus: 840,
+    ownerShiftRevenueBonus: 330,
   },
   {
     id: 'orchard_agrotourism',
@@ -333,16 +334,16 @@ export const BUSINESS_INDUSTRIES: BusinessIndustrySpec[] = [
     category: 'Rolnictwo',
     emoji: '🍎',
     accentHex: '#84cc16',
-    description: 'Ekologiczne owoce, naturalne soki tłoczone na zimno, miody lokalne oraz weekendowe pobyty turystyczne.',
-    setupCost: 26000,
-    baseDailyRevenue: 1560,
-    baseDailyOperatingCost: 410,
-    monthlyFixedCost: 2300,
-    employeeMonthlyWage: 4500,
-    employeeDailyRevenueBoost: 460,
+    description: 'Ekologiczne owoce, soki tłoczone i agroturystyka. Sezonowość ruchu, koszty ochrony sadu i utrzymania pokoi gościnnych.',
+    setupCost: 30000,
+    baseDailyRevenue: 960,
+    baseDailyOperatingCost: 430,
+    monthlyFixedCost: 3100,
+    employeeMonthlyWage: 5500,
+    employeeDailyRevenueBoost: 285,
     preferredZones: ['rural_farm', 'resort_gastro'],
     ownerShiftLabel: 'Tłoczenie soków, zbiory i przyjęcie gości (2h)',
-    ownerShiftRevenueBonus: 610,
+    ownerShiftRevenueBonus: 250,
   },
   {
     id: 'fitness_studio',
@@ -353,16 +354,16 @@ export const BUSINESS_INDUSTRIES: BusinessIndustrySpec[] = [
     category: 'Usługi',
     emoji: '🏋️',
     accentHex: '#14b8a6',
-    description: 'Kameralny klub treningu personalnego, strefa EMS, rehabilitacja sportowa i sprzedaż karnetów miesięcznych.',
-    setupCost: 34000,
-    baseDailyRevenue: 1850,
-    baseDailyOperatingCost: 430,
-    monthlyFixedCost: 3400,
-    employeeMonthlyWage: 5400,
-    employeeDailyRevenueBoost: 570,
+    description: 'Klub treningu personalnego, EMS i fizjoterapia. Kosztowny sprzęt, klimatyzacja oraz duża rotacja karnetów w kryzysach.',
+    setupCost: 39000,
+    baseDailyRevenue: 1140,
+    baseDailyOperatingCost: 480,
+    monthlyFixedCost: 4300,
+    employeeMonthlyWage: 6400,
+    employeeDailyRevenueBoost: 340,
     preferredZones: ['urban_retail', 'urban_office', 'resort_gastro'],
     ownerShiftLabel: 'Treningi personalne i sprzedaż nowych karnetów (2h)',
-    ownerShiftRevenueBonus: 670,
+    ownerShiftRevenueBonus: 270,
   },
 ];
 
@@ -701,58 +702,85 @@ export function isIndustrySynergyMatch(plot: BusinessPlotSpec, industryId: Busin
 
 export function getPlotUpgradeCost(currentLevel: number): number {
   const lvl = Math.max(1, Math.min(5, currentLevel));
-  return Math.round(28000 * Math.pow(1.65, lvl - 1));
+  return Math.round(38000 * Math.pow(1.72, lvl - 1));
 }
 
 export function computePlotDailyFinancials(
   plotSpec: BusinessPlotSpec,
   ownedPlot: OwnedBusinessPlot,
-  legalForm: BusinessLegalForm
+  legalForm: BusinessLegalForm,
+  activeCrisis?: BusinessCrisisState | null
 ): {
   dailyRevenue: number;
+  dailyOperatingCost: number;
+  dailyPayrollReserve: number;
   dailyCost: number;
+  dailyOperatingCashNet: number;
   dailyNet: number;
   synergyBonusPct: number;
   monthlyEmployeeWages: number;
   monthlyFixedCost: number;
+  crisisActiveHere: boolean;
 } {
   if (!ownedPlot.industryId || !ownedPlot.isOpen) {
     return {
       dailyRevenue: 0,
+      dailyOperatingCost: 0,
+      dailyPayrollReserve: 0,
       dailyCost: 0,
+      dailyOperatingCashNet: 0,
       dailyNet: 0,
       synergyBonusPct: 0,
       monthlyEmployeeWages: 0,
       monthlyFixedCost: 0,
+      crisisActiveHere: false,
     };
   }
   const ind = getBusinessIndustryById(ownedPlot.industryId);
   const legal = getLegalFormSpec(legalForm);
   const hasSynergy = isIndustrySynergyMatch(plotSpec, ownedPlot.industryId);
-  const synergyBonusPct = hasSynergy ? 25 : 0;
-  const levelMult = 1 + (Math.max(1, ownedPlot.level) - 1) * 0.28;
-  const repMult = 0.85 + (Math.max(0, Math.min(100, ownedPlot.reputation)) / 100) * 0.3;
+  const synergyBonusPct = hasSynergy ? 20 : 0;
+  const levelMult = 1 + (Math.max(1, ownedPlot.level) - 1) * 0.15;
+  const repMult = 0.58 + (Math.max(0, Math.min(100, ownedPlot.reputation)) / 100) * 0.56;
   const staffBoost = Math.max(0, ownedPlot.employees) * ind.employeeDailyRevenueBoost;
+
+  const crisisApplies =
+    Boolean(activeCrisis) &&
+    (!activeCrisis?.affectedPlotId || activeCrisis.affectedPlotId === ownedPlot.plotId);
+  const crisisRevMult = crisisApplies && activeCrisis ? activeCrisis.revenueMultiplier : 1;
+  const crisisCostMult = crisisApplies && activeCrisis ? activeCrisis.operatingCostMultiplier : 1;
 
   const rawDailyRev =
     (ind.baseDailyRevenue * levelMult + staffBoost) *
     (1 + synergyBonusPct / 100) *
     repMult *
-    legal.revenueMultiplier;
+    legal.revenueMultiplier *
+    crisisRevMult;
 
   const monthlyEmployeeWages = Math.max(0, ownedPlot.employees) * ind.employeeMonthlyWage;
-  const dailyWages = monthlyEmployeeWages / 30;
+  const dailyPayrollReserve = Math.round(monthlyEmployeeWages / 30);
   const dailyFixed = ind.monthlyFixedCost / 30;
-  const dailyCost = Math.round(ind.baseDailyOperatingCost * (1 + (ownedPlot.level - 1) * 0.14) + dailyWages + dailyFixed);
+  const staffExtraConsumables = Math.max(0, ownedPlot.employees) * 28;
+  const dailyOperatingCost = Math.round(
+    (ind.baseDailyOperatingCost * (1 + (ownedPlot.level - 1) * 0.18) +
+      dailyFixed +
+      staffExtraConsumables) *
+      crisisCostMult
+  );
+  const dailyCost = dailyOperatingCost + dailyPayrollReserve;
   const dailyRevenue = Math.round(rawDailyRev);
 
   return {
     dailyRevenue,
+    dailyOperatingCost,
+    dailyPayrollReserve,
     dailyCost,
+    dailyOperatingCashNet: dailyRevenue - dailyOperatingCost,
     dailyNet: dailyRevenue - dailyCost,
     synergyBonusPct,
     monthlyEmployeeWages,
     monthlyFixedCost: ind.monthlyFixedCost,
+    crisisActiveHere: crisisApplies,
   };
 }
 

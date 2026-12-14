@@ -58,8 +58,8 @@ function buildLocalParentReply(
 } {
   const fam = getFamilyRelationOption(save.startPreferences?.familyRelation);
   const wealth = getParentsWealthOption(save.startPreferences?.parentsWealth);
-  const mamaName = save.familyProfile?.mama.firstName || 'Mama';
-  const tataName = save.familyProfile?.tata.firstName || 'Tata';
+  const mamaName = save.familyProfile?.mama?.firstName || 'Mama';
+  const tataName = save.familyProfile?.tata?.firstName || 'Tata';
   const senderLabel: 'Mama' | 'Tata' = speakerChoice === 'Tata' ? 'Tata' : 'Mama';
   const displaySender =
     speakerChoice === 'Tata'
@@ -455,20 +455,20 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
                       </span>
                       <span className="font-mono text-[10px] text-slate-500">{p.age} l.</span>
                     </div>
-                    <p className="text-[11px] text-slate-700 dark:text-slate-300 truncate">{p.occupation}</p>
+                    <p className="text-[11px] text-slate-700 dark:text-slate-300 truncate">{p.occupation || p.profession}</p>
                     <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                      {PARENT_EMPLOYMENT_STATUS_LABELS[p.employmentStatus]} · {p.employerOrCompanyName}
+                      {PARENT_EMPLOYMENT_STATUS_LABELS[p.employmentStatus]} · {p.employerOrCompanyName || p.employerName}
                     </p>
                     <p className="font-mono text-[11px] tabular-nums text-emerald-700 dark:text-emerald-400">
-                      {formatPLN(p.monthlySalaryPln)}/mies.
+                      {formatPLN(p.monthlySalaryPln ?? p.monthlySalaryNet ?? 0)}/mies.
                     </p>
                   </div>
                 ))}
               </div>
               <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 dark:bg-slate-800/40 p-2.5 text-[11px] font-mono tabular-nums">
-                <span>Oszczędności: {formatPLN(fp.householdSavingsPln)}</span>
-                <span>Wydatki: {formatPLN(fp.totalMonthlyExpensesPln)}/m</span>
-                <span>Kredyty domu: {formatPLN(fp.householdDebtPln)}</span>
+                <span>Oszczędności: {formatPLN(fp.householdSavingsPln ?? 0)}</span>
+                <span>Wydatki: {formatPLN(fp.totalMonthlyExpensesPln ?? 0)}/m</span>
+                <span>Kredyty domu: {formatPLN(fp.householdDebtPln ?? 0)}</span>
                 <span>Limit pożyczki: {formatPLN(maxFamilyLimit)}</span>
               </div>
             </div>
@@ -490,7 +490,7 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
                   {fp.residence.conditionLabel} ({fp.residence.conditionPct}%)
                 </p>
                 <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                  Wartość: {formatPLN(fp.residence.marketValuePln)}
+                  Wartość: {formatPLN(fp.residence.marketValuePln ?? fp.residence.valuePln ?? 0)}
                   {fp.residence.hasMortgage
                     ? ` · Hipoteka: ${formatPLN(fp.residence.mortgageRemainingPln)} (${formatPLN(fp.residence.monthlyMortgagePln)}/m)`
                     : ' · Własność bez hipoteki'}
@@ -522,14 +522,14 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
                         {biz.icon} {biz.name}
                       </span>
                       <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
-                        +{formatPLN(biz.ownerMonthlyIncomePln)}/m
+                        +{formatPLN(biz.ownerMonthlyIncomePln ?? biz.ownerIncomeMonthlyPln ?? 0)}/m
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-600 dark:text-slate-300">
                       {biz.industryLabel} · Właściciel: {biz.ownerName} · {biz.employeesCount} prac.
                     </p>
                     <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Lokal na mapie: {biz.address} ({biz.district}) · Przychód: {formatPLN(biz.monthlyRevenuePln)} · Koszty: {formatPLN(biz.monthlyCostsPln)}
+                      Lokal na mapie: {biz.address} ({biz.district}) · Przychód: {formatPLN(biz.monthlyRevenuePln ?? biz.revenueMonthlyPln ?? 0)} · Koszty: {formatPLN(biz.monthlyCostsPln ?? biz.costsMonthlyPln ?? 0)}
                     </p>
                   </div>
                 ))}

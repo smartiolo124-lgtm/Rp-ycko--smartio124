@@ -65,11 +65,13 @@ import {
 } from '../game/uberDriverSystem';
 import {
   getBestPlayerComputer,
+  getEquippedClothingCombo,
   getOnlineOrderStatusSummary,
   getPlayerElectronics,
   getPlayerHomeGym,
   getPlayerPowerBankMaxCapacityPct,
 } from '../game/mallAndWardrobe';
+import { getPlayerAppearance } from '../game/characterAppearance';
 import {
   BUSINESS_PLOTS_CATALOG,
   BusinessPlotSpec,
@@ -109,6 +111,7 @@ import {
   TIME_SPEED_PRESETS,
 } from '../game/catalog';
 import {
+  advanceGameMinutes,
   boardCityBusWithChoice,
   buyBikeInShop,
   buyGasStationAlcoholItem,
@@ -129,7 +132,6 @@ import {
   getBackpackCount,
   getCarStashedCash,
   getEffectivePhoneChargeSource,
-  getEquippedOutfit,
   getEquippedWatch,
   getFridgeCount,
   getHappinessValue,
@@ -324,11 +326,13 @@ import {
   evaluateMordLukCarPosition,
   getClinicInteriorRoomAtPoint,
   getMordInteriorRoomAtPoint,
+  getPoliceInteriorRoomAtPoint,
   MORD_LUK_GEOMETRY,
   MORD_YARD_RECT,
   MC_DX,
   MC_DY,
   A1_RECT,
+  POLICE_STATION_RECT,
   WORLD_TOLL_BOOTHS,
   getAllLiveTrainSnapshots,
   getNearestRailwayStation,
@@ -336,10 +340,13 @@ import {
   formatClockMinutes,
   type ClinicInteriorRoomSpec,
   type MordInteriorRoomSpec,
+  type PoliceInteriorRoomId,
+  type PoliceInteriorRoomSpec,
   type RailwayStationId,
   type RailwayStationSpec,
   type RailTicketQuote,
 } from '../game/liveWorld';
+import { startStationDetentionSession } from '../game/policeSystem';
 import {
   drawMordYardTasksForCategory,
   finalizeMordPracticalExam,
@@ -427,6 +434,7 @@ import {
 } from '../game/types';
 import { BusBoardingMode, BusStopModal, KanarInspectionModal } from './BusTransitModals';
 import { ActivePoliceStopContext, PoliceStopModal } from './PoliceStopModal';
+import { PoliceTransportOverlay } from './police/PoliceTransportOverlay';
 import {
   DrivingBottomCockpitDock,
   estimateRealisticGearAndRpm,
@@ -1009,6 +1017,17 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [nearbyPedestrian, setNearbyPedestrian] = useState<LivePedestrianNpc | null>(null);
   const [openHospitalModal, setOpenHospitalModal] = useState(false);
   const [openPoliceStationModal, setOpenPoliceStationModal] = useState(false);
+  const [openPoliceModalRoom, setOpenPoliceModalRoom] = useState<PoliceInteriorRoomId>('reception');
+  const [activePoliceTransport, setActivePoliceTransport] = useState<{
+    nextState: SaveGame;
+    reason: string;
+    officerName: string;
+    handcuffed: boolean;
+    carLabel: string;
+    plateNumber: string;
+    breathReadingLabel?: string;
+    drugSummaryLabel?: string;
+  } | null>(null);
   const [openPharmacyModal, setOpenPharmacyModal] = useState(false);
   const [openClinicModalRoom, setOpenClinicModalRoom] = useState<ClinicInteriorRoomSpec['id'] | null>(null);
   const [openMopsModal, setOpenMopsModal] = useState(false);
@@ -1331,6 +1350,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const activeMordRoomRef = useRef<MordInteriorRoomSpec | null>(null);
   const [activeClinicRoom, setActiveClinicRoom] = useState<ClinicInteriorRoomSpec | null>(null);
   const activeClinicRoomRef = useRef<ClinicInteriorRoomSpec | null>(null);
+  const [activePoliceRoom, setActivePoliceRoom] = useState<PoliceInteriorRoomSpec | null>(null);
+  const activePoliceRoomRef = useRef<PoliceInteriorRoomSpec | null>(null);
   const [activeMordPracticalBooking, setActiveMordPracticalBooking] = useState<MordExamBooking | null>(null);
   const [mordPracticalResultModal, setMordPracticalResultModal] = useState<{
     passed: boolean;
@@ -1616,6 +1637,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       Boolean(activeShopRobbery) ||
       Boolean(kanarInspectionModal) ||
       Boolean(activePoliceStop) ||
+      Boolean(activePoliceTransport) ||
       Boolean(activeCarjackingScene) ||
       selectedInmateId ||
       Boolean(save.activeDrive?.isDriving && save.activeDrive.isChopShopEscape && !isPlayerInPrison(save))
@@ -2257,6 +2279,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         setOpenHospitalModal(true);
         break;
       case 'police_station':
+        setOpenPoliceModalRoom(activePoliceRoomRef.current?.id ?? 'reception');
         setOpenPoliceStationModal(true);
         break;
       case 'pharmacy':
@@ -6301,35 +6324,33 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     };
                   }
 
-                  // If speeding directly in the officer's laser beam within close measurement range
-                  if (distToOfficer <= 240 && drv.speedKmh > spot.limitKmh + 10) {
+                  // If speeding directly in the officer's laser beam within close measurement range -> Interactive Handheld Radar Stop
+                  if (distToOfficer <= 240 && drv.speedKmh > spot.limitKmh + 10 && !activePoliceStopRef.current) {
                     const lastFineMs = policeRadarFineCooldownsRef.current[spot.id] ?? 0;
                     if (nowMs - lastFineMs > 55000) {
                       policeRadarFineCooldownsRef.current[spot.id] = nowMs;
-                      const { finePLN } = calculateSpeedCameraFinePLN(drv.speedKmh, spot.limitKmh);
+                      const ownedCarNow = activeOwnedCarRef.current;
+                      drv.speed = 0;
                       playLiveSfx('alarm');
-                      const nextBalance = Math.max(0, (saveRef.current.balance || 0) - finePLN);
-                      onUpdateSaveRef.current({
-                        ...saveRef.current,
-                        balance: nextBalance,
+                      const dayPhase = getDayNightLighting(saveRef.current.currentTimeMinutes).phase;
+                      setActivePoliceStop({
+                        carId: drv.carId,
+                        carLabel: ownedCarNow
+                          ? `${ownedCarNow.config.brand} ${ownedCarNow.config.modelName}`
+                          : 'Samochód osobowy',
+                        carColor: ownedCarNow?.config.paintHex || '#38bdf8',
+                        carHp: ownedCarNow?.config.hp ?? 180,
+                        reason: 'speeding',
+                        speedKmh: Math.round(drv.speedKmh),
+                        speedLimitKmh: spot.limitKmh,
+                        inBuiltUpArea: spot.limitKmh <= 60,
+                        locationLabel: spot.name,
+                        isNight: dayPhase === 'night' || dayPhase === 'dusk',
+                        isHighway: spot.limitKmh >= 100,
+                        carX: drv.x,
+                        carY: drv.y,
+                        carAngle: drv.angle,
                       });
-                      const timeStr = formatGameTime(saveRef.current.currentTimeMinutes);
-                      setFineHistory((prev) => [
-                        {
-                          id: `pol-${spot.id}-${Date.now()}`,
-                          timestamp: timeStr,
-                          source: 'policja_radar',
-                          locationLabel: spot.name,
-                          speedKmh: drv.speedKmh,
-                          limitKmh: spot.limitKmh,
-                          finePLN,
-                        },
-                        ...prev,
-                      ]);
-                      showToast(
-                        'err',
-                        `🚓 Radar policyjny: -${finePLN} PLN (${drv.speedKmh}/${spot.limitKmh} km/h)`
-                      );
                     }
                   }
                 }
@@ -7062,6 +7083,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       if ((clinicRoomNow?.id ?? null) !== (activeClinicRoomRef.current?.id ?? null)) {
         activeClinicRoomRef.current = clinicRoomNow;
         setActiveClinicRoom(clinicRoomNow);
+      }
+
+      const policeRoomNow =
+        enteredBldNow?.id === 'police_station' ? getPoliceInteriorRoomAtPoint(ch.x, ch.y) : null;
+      if ((policeRoomNow?.id ?? null) !== (activePoliceRoomRef.current?.id ?? null)) {
+        activePoliceRoomRef.current = policeRoomNow;
+        setActivePoliceRoom(policeRoomNow);
       }
 
       const nearDoorBldNow =
@@ -9216,6 +9244,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         updateCameraWithCannabisLag(player.x, player.y);
         cameraRef.current.scale = scale;
 
+        const prisonAppearance = getPlayerAppearance(sNow);
+        const prisonCombo = getEquippedClothingCombo(sNow);
+        const prisonMoodInfo = getHappinessStageInfo(sNow.happiness, sNow.substances);
+
         renderPrisonWorldCanvas({
           ctx,
           cw,
@@ -9235,6 +9267,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             seated: false,
             doorAngle: 0,
             hiddenInVehicle: false,
+            gender: prisonAppearance.gender,
+            skinHex: prisonAppearance.skinHex,
+            hairHex: prisonAppearance.hairHex,
+            hairStyle: prisonAppearance.hairStyle,
+            outfitShirtHex: '#ea580c',
+            outfitShirtAccentHex: '#f97316',
+            outfitPantsHex: '#c2410c',
+            outfitShoesHex: prisonCombo.shoes.primaryHex,
+            energyPct: sNow.energy,
+            happinessPct: prisonMoodInfo.value,
             smokingActive: isSmokingNow,
             smokingIsVape: smokingRef.current.isVape,
             smokingIsCannabis: smokingRef.current.isCannabis,
@@ -9387,36 +9429,59 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         lighting,
         weather: renderWeatherNow,
         propertyId: getRealEstateState(sNow).propertyId,
-        player: {
-          x: player.x,
-          y: player.y,
-          angle: player.angle,
-          walkPhase: player.walkPhase,
-          isMoving: player.isMoving,
-          seated: player.mode === 'seated',
-          doorAngle: player.doorAngle,
-          hiddenInVehicle:
-            player.mode === 'in_uber' ||
-            player.mode === 'in_bus' ||
-            player.mode === 'in_hitchhike' ||
-            player.mode === 'car_passenger' ||
-            player.mode === 'auto_drive' ||
-            player.mode === 'manual_drive',
-          ridingBike: isRidingBikeNow,
-          bikeColorHex: activeBikeSpec?.frameColor || '#10b981',
-          wearingBalaclava: Boolean(sNow.equippedGear?.balaclavaId),
-          wearingGloves: Boolean(sNow.equippedGear?.glovesId),
-          outfitShirtHex: getEquippedOutfit(sNow).topDownShirtHex,
-          smokingActive: isSmokingNow,
-          smokingIsVape: smokingRef.current.isVape,
-          smokingIsCannabis: smokingRef.current.isCannabis,
-          smokingDoseGrams: smokingRef.current.doseGrams,
-          overheadBubbleText:
-            bubbleText ?? (hitchhikingWaitingRef.current ? '👍 Łapię autostop...' : null),
-          cannabisIntensity: cannabisCi,
-          cannabisExpr: exprState.type,
-          cannabisExprProgress: exprProg,
-        },
+        player: (() => {
+          const liveAppearance = getPlayerAppearance(sNow);
+          const liveCombo = getEquippedClothingCombo(sNow);
+          const liveWatch = getEquippedWatch(sNow);
+          const liveMoodInfo = getHappinessStageInfo(sNow.happiness, sNow.substances);
+          const lowerTopName = liveCombo.top.name.toLowerCase();
+          const shortSleeves =
+            lowerTopName.includes('t-shirt') ||
+            lowerTopName.includes('koszulka') ||
+            lowerTopName.includes('polo');
+
+          return {
+            x: player.x,
+            y: player.y,
+            angle: player.angle,
+            walkPhase: player.walkPhase,
+            isMoving: player.isMoving,
+            seated: player.mode === 'seated',
+            doorAngle: player.doorAngle,
+            hiddenInVehicle:
+              player.mode === 'in_uber' ||
+              player.mode === 'in_bus' ||
+              player.mode === 'in_hitchhike' ||
+              player.mode === 'car_passenger' ||
+              player.mode === 'auto_drive' ||
+              player.mode === 'manual_drive',
+            ridingBike: isRidingBikeNow,
+            bikeColorHex: activeBikeSpec?.frameColor || '#10b981',
+            wearingBalaclava: Boolean(sNow.equippedGear?.balaclavaId),
+            wearingGloves: Boolean(sNow.equippedGear?.glovesId),
+            gender: liveAppearance.gender,
+            skinHex: liveAppearance.skinHex,
+            hairHex: liveAppearance.hairHex,
+            hairStyle: liveAppearance.hairStyle,
+            outfitShirtHex: liveCombo.top.primaryHex,
+            outfitShirtAccentHex: liveCombo.top.accentHex || '#cbd5e1',
+            outfitShortSleeves: shortSleeves,
+            outfitPantsHex: liveCombo.bottom.primaryHex,
+            outfitShoesHex: liveCombo.shoes.primaryHex,
+            watchCaseHex: liveWatch?.caseHex || null,
+            energyPct: sNow.energy,
+            happinessPct: liveMoodInfo.value,
+            smokingActive: isSmokingNow,
+            smokingIsVape: smokingRef.current.isVape,
+            smokingIsCannabis: smokingRef.current.isCannabis,
+            smokingDoseGrams: smokingRef.current.doseGrams,
+            overheadBubbleText:
+              bubbleText ?? (hitchhikingWaitingRef.current ? '👍 Łapię autostop...' : null),
+            cannabisIntensity: cannabisCi,
+            cannabisExpr: exprState.type,
+            cannabisExprProgress: exprProg,
+          };
+        })(),
         parkedCars: parkedCarsRef.current,
         nearbyBreakInCarId: nearbyCarIdRef.current,
         nearbyDealershipId: nearbyDealerIdRef.current,
@@ -9599,6 +9664,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           return getAllLiveTrainSnapshots(wholeM, sm - wholeM);
         })(),
         currentTimeMinutes: sNow.currentTimeMinutes,
+        policeUnits: sNow.policeSystem?.commander?.officers ?? [],
       };
       const isDrivingCockpit3D =
         !isPip &&
@@ -10854,7 +10920,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             <div
               className={`pointer-events-none absolute z-26 flex ${
                 sceneryCameraMode === 'cockpit_3d'
-                  ? 'top-1.5 right-2 justify-end scale-90 origin-top-right'
+                  ? 'top-1 right-1.5 justify-end scale-[0.80] origin-top-right'
                   : 'top-10 md:top-2 left-1/2 -translate-x-1/2 justify-center'
               }`}
             >
@@ -11068,19 +11134,19 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         >
           {/* Speed Limit Picker Popover */}
           {isDrivingMode && activeOwnedCar && speedLimitMenuOpen && (
-            <div className="pointer-events-auto w-[min(86vw,310px)] rounded-xl border border-white/[0.12] bg-[#11151d]/96 p-3 shadow-[0_14px_36px_rgba(0,0,0,0.68)] space-y-2.5 backdrop-blur-xl">
+            <div className="pointer-events-auto w-[min(90vw,320px)] rounded-xl border border-white/[0.12] bg-[#0e121a]/96 p-3 shadow-[0_14px_36px_rgba(0,0,0,0.72)] space-y-2.5 backdrop-blur-xl">
               <div className="flex items-center justify-between text-[11px] font-bold text-white">
                 <span>Prędkość jazdy / Ogranicznik (km/h)</span>
                 <button
                   type="button"
                   onClick={() => setSpeedLimitMenuOpen(false)}
-                  className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-white/[0.1] bg-[#181e29] text-slate-300 hover:bg-[#232b3b] hover:text-white cursor-pointer"
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-white/[0.11] bg-[#161b25] text-slate-300 hover:bg-[#1e2533] hover:text-white cursor-pointer transition-all active:scale-[0.96]"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="flex flex-wrap gap-1">
-                {[30, 50, 60, 70, 90, 120, 140, 180].map((v) => (
+              <div className="grid grid-cols-4 gap-1 rounded-lg bg-[#090c11] border border-white/[0.11] p-1">
+                {[30, 50, 60, 70, 90, 120, 140].map((v) => (
                   <button
                     key={v}
                     type="button"
@@ -11089,10 +11155,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       setSpeedLimitInput(String(v));
                       setSpeedLimitMenuOpen(false);
                     }}
-                    className={`h-7 rounded-md border px-2 text-[10.5px] font-mono font-bold cursor-pointer transition-all ${
+                    className={`h-7 rounded-md border text-[10.5px] font-mono font-bold tabular-nums cursor-pointer transition-all active:scale-[0.96] ${
                       customSpeedLimitKmh === v
-                        ? 'border-blue-400/75 bg-blue-600 text-white'
-                        : 'border-white/[0.09] bg-[#181e29] text-slate-200 hover:bg-[#222a38]'
+                        ? 'border-blue-400/80 bg-blue-600 text-white shadow-[0_0_8px_rgba(37,99,235,0.45)]'
+                        : 'border-white/[0.09] bg-[#161b25] text-slate-200 hover:bg-[#1f2634]'
                     }`}
                   >
                     {v}
@@ -11104,10 +11170,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     setCustomSpeedLimitKmh(null);
                     setSpeedLimitMenuOpen(false);
                   }}
-                  className={`h-7 rounded-md border px-2 text-[10.5px] font-bold cursor-pointer transition-all ${
+                  className={`h-7 rounded-md border text-[10px] font-mono font-black uppercase cursor-pointer transition-all active:scale-[0.96] ${
                     customSpeedLimitKmh === null
-                      ? 'border-amber-300/80 bg-amber-500 text-slate-950'
-                      : 'border-amber-400/25 bg-[#1b1f29] text-amber-200 hover:bg-[#252b38]'
+                      ? 'border-amber-300/85 bg-amber-500 text-slate-950 shadow-[0_0_8px_rgba(245,158,11,0.4)]'
+                      : 'border-amber-400/30 bg-[#1a1e28] text-amber-200 hover:bg-[#242a38]'
                   }`}
                 >
                   AUTO
@@ -11135,7 +11201,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     setCustomSpeedLimitKmh(nextV);
                     setSpeedLimitInput(String(nextV));
                   }}
-                  className="h-7 rounded-md border border-white/[0.1] bg-[#181e29] hover:bg-[#222a38] px-2 text-[10px] font-mono font-bold text-slate-200 cursor-pointer"
+                  className="h-7 rounded-lg border border-white/[0.11] bg-[#161b25] hover:bg-[#1e2533] px-2.5 text-[10.5px] font-mono font-bold text-slate-200 cursor-pointer transition-all active:scale-[0.96]"
                 >
                   -10
                 </button>
@@ -11145,7 +11211,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   max={260}
                   value={speedLimitInput}
                   onChange={(e) => setSpeedLimitInput(e.target.value)}
-                  className="w-20 h-7 rounded-md border border-white/[0.12] bg-[#0b0e14] px-2 text-xs font-mono text-white text-center"
+                  className="w-18 h-7 rounded-lg border border-white/[0.12] bg-[#090c11] px-2 text-xs font-mono text-white text-center tabular-nums"
                 />
                 <button
                   type="button"
@@ -11154,7 +11220,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     setCustomSpeedLimitKmh(nextV);
                     setSpeedLimitInput(String(nextV));
                   }}
-                  className="h-7 rounded-md border border-white/[0.1] bg-[#181e29] hover:bg-[#222a38] px-2 text-[10px] font-mono font-bold text-slate-200 cursor-pointer"
+                  className="h-7 rounded-lg border border-white/[0.11] bg-[#161b25] hover:bg-[#1e2533] px-2.5 text-[10.5px] font-mono font-bold text-slate-200 cursor-pointer transition-all active:scale-[0.96]"
                 >
                   +10
                 </button>
@@ -11170,7 +11236,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     }
                     setSpeedLimitMenuOpen(false);
                   }}
-                  className="ml-auto h-7 rounded-md border border-emerald-400/50 bg-emerald-600 hover:bg-emerald-500 px-2.5 text-[10px] font-bold text-white cursor-pointer"
+                  className="ml-auto h-7 rounded-lg border border-blue-400/60 bg-blue-600 hover:bg-blue-500 px-3 text-[10.5px] font-bold text-white cursor-pointer transition-all active:scale-[0.96]"
                 >
                   Ustaw
                 </button>
@@ -11180,13 +11246,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
           {/* Driving Style Picker Popover */}
           {isDrivingMode && activeOwnedCar && driveStyleMenuOpen && (
-            <div className="pointer-events-auto w-[min(86vw,310px)] rounded-xl border border-white/[0.12] bg-[#11151d]/96 p-3 shadow-[0_14px_36px_rgba(0,0,0,0.68)] space-y-2 backdrop-blur-xl">
+            <div className="pointer-events-auto w-[min(90vw,320px)] rounded-xl border border-white/[0.12] bg-[#0e121a]/96 p-3 shadow-[0_14px_36px_rgba(0,0,0,0.72)] space-y-2 backdrop-blur-xl">
               <div className="flex items-center justify-between text-[11px] font-bold text-white">
                 <span>Wybierz sposób jazdy</span>
                 <button
                   type="button"
                   onClick={() => setDriveStyleMenuOpen(false)}
-                  className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-white/[0.1] bg-[#181e29] text-slate-300 hover:bg-[#232b3b] hover:text-white cursor-pointer"
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-white/[0.11] bg-[#161b25] text-slate-300 hover:bg-[#1e2533] hover:text-white cursor-pointer transition-all active:scale-[0.96]"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -11205,16 +11271,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         setDriveStyleMenuOpen(false);
                         showToast('ok', `${spec.icon} Styl jazdy: ${spec.label} (${spec.shortDesc})`);
                       }}
-                      className={`rounded-lg border p-2 text-left transition-all cursor-pointer active:scale-[0.98] ${
+                      className={`rounded-lg border p-2 text-left transition-all cursor-pointer active:scale-[0.96] ${
                         active
                           ? styleId === 'calm'
-                            ? 'border-emerald-400/70 bg-[#10251c] text-white'
+                            ? 'border-emerald-400/70 bg-[#11221b] text-white'
                             : styleId === 'nervous'
                               ? 'border-amber-400/70 bg-[#261d10] text-white'
                               : styleId === 'aggressive'
                                 ? 'border-rose-400/70 bg-[#2a1219] text-white'
                                 : 'border-blue-400/70 bg-[#142238] text-white'
-                          : 'border-white/[0.1] bg-[#181e29] text-slate-200 hover:bg-[#222a38]'
+                          : 'border-white/[0.1] bg-[#161b25] text-slate-200 hover:bg-[#1e2533]'
                       }`}
                     >
                       <div className="flex items-center justify-between text-[11px] font-bold">
@@ -12359,7 +12425,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     ? activeMordRoom.shortLabel
                     : activeInteriorBuilding.id === 'clinic' && activeClinicRoom
                       ? activeClinicRoom.shortLabel
-                      : activeInteriorBuilding.clerkLabel}
+                      : activeInteriorBuilding.id === 'police_station' && activePoliceRoom
+                        ? activePoliceRoom.shortLabel
+                        : activeInteriorBuilding.clerkLabel}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -12373,7 +12441,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       ? `Otwórz: ${activeMordRoom.shortLabel}`
                       : activeInteriorBuilding.id === 'clinic' && activeClinicRoom
                         ? `Otwórz: ${activeClinicRoom.shortLabel}`
-                        : activeInteriorBuilding.actionLabel}
+                        : activeInteriorBuilding.id === 'police_station' && activePoliceRoom
+                          ? `Otwórz: ${activePoliceRoom.shortLabel}`
+                          : activeInteriorBuilding.actionLabel}
                   </span>
                 </button>
                 {(activeInteriorBuilding.id === 'zabka' ||
@@ -12747,7 +12817,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           {nearbyService === 'police_station' && (
             <button
               type="button"
-              onClick={() => setOpenPoliceStationModal(true)}
+              onClick={() => {
+                setOpenPoliceModalRoom(activePoliceRoomRef.current?.id ?? 'reception');
+                setOpenPoliceStationModal(true);
+              }}
               className="w-full min-h-[46px] rounded-2xl border border-sky-400/85 bg-slate-950/95 hover:bg-sky-950 px-4 py-2.5 text-sm font-bold text-sky-100 shadow-2xl cursor-pointer inline-flex items-center justify-center gap-2"
             >
               <span>🚔 Wejdź do Komendy Miejskiej Policji (Mandaty / Status)</span>
@@ -13749,7 +13822,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
           return (
             <div className="pointer-events-none absolute inset-x-1.5 sm:inset-x-3 bottom-0 z-30 flex justify-center">
-              <div className="pointer-events-auto w-full max-w-[920px]">
+              <div className={`pointer-events-auto w-full ${sceneryCameraMode === 'cockpit_3d' ? 'max-w-[700px]' : 'max-w-[920px]'}`}>
                 <DrivingBottomCockpitDock
                   car={activeOwnedCar}
                   driveSystem={brandSystem}
@@ -13843,10 +13916,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         type="button"
                         onClick={handleCycleWipers}
                         title="Przełącz tryb wycieraczek (Auto / Wolne / Szybkie / Off)"
-                        className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.97] ${
+                        className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all active:scale-[0.96] ${
                           wiperMode !== 'off'
-                            ? 'border-sky-400/50 bg-[#152234] hover:bg-[#1b2c44] text-sky-100'
-                            : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-200'
+                            ? 'border-sky-400/50 bg-[#142235] hover:bg-[#192b43] text-sky-100'
+                            : 'border-white/[0.11] bg-[#161b25] hover:bg-[#1e2533] text-slate-200'
                         }`}
                       >
                         <Droplets className="w-3.5 h-3.5 shrink-0" />
@@ -13869,7 +13942,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                           setDriveStyleMenuOpen((o) => !o);
                           setSpeedLimitMenuOpen(false);
                         }}
-                        className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2.5 text-[10.5px] font-bold text-slate-100 cursor-pointer whitespace-nowrap transition-all active:scale-[0.97]"
+                        className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#161b25] hover:bg-[#1e2533] px-2.5 text-[10.5px] font-bold text-slate-100 cursor-pointer whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all active:scale-[0.96]"
                       >
                         <span>{curDriveSpec.icon}</span>
                         <span>Styl: {curDriveSpec.label}</span>
@@ -13882,7 +13955,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                           setSpeedLimitMenuOpen((o) => !o);
                           setDriveStyleMenuOpen(false);
                         }}
-                        className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2.5 text-[10.5px] font-mono font-bold text-amber-300 tabular-nums cursor-pointer whitespace-nowrap transition-all active:scale-[0.97]"
+                        className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#161b25] hover:bg-[#1e2533] px-2.5 text-[10.5px] font-mono font-bold text-amber-300 tabular-nums cursor-pointer whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all active:scale-[0.96]"
                       >
                         <Gauge className="w-3.5 h-3.5 shrink-0" />
                         <span>
@@ -13901,7 +13974,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleToggleAutopilotExtraInPost()}
-                            className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-black cursor-pointer whitespace-nowrap transition-all active:scale-[0.97] ${
+                            className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-black cursor-pointer whitespace-nowrap transition-all active:scale-[0.96] ${
                               autopilotExtraInPost
                                 ? 'border-amber-200 bg-amber-400 text-slate-950 shadow-md shadow-amber-400/35'
                                 : 'border-amber-400/50 bg-[#231f13] text-amber-200 hover:bg-amber-400 hover:text-slate-950'
@@ -13920,7 +13993,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setOpenCarStashModal(true)}
-                          className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/45 bg-[#10251c] hover:bg-[#153125] px-2.5 text-[10.5px] font-bold text-emerald-200 cursor-pointer whitespace-nowrap transition-all active:scale-[0.97]"
+                          className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/45 bg-[#11221b] hover:bg-[#162d24] px-2.5 text-[10.5px] font-bold text-emerald-200 cursor-pointer whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all active:scale-[0.96]"
                         >
                           <Banknote className="w-3.5 h-3.5 shrink-0" />
                           <span>Schowek</span>
@@ -13932,10 +14005,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setLaneAssistEnabled((v) => !v)}
-                          className={`h-8 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.97] ${
+                          className={`h-8 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.96] ${
                             laneAssistEnabled
-                              ? 'border-emerald-400/55 bg-[#10251c] text-emerald-100'
-                              : 'border-white/[0.11] bg-[#181e29] text-slate-400 hover:text-slate-200'
+                              ? 'border-emerald-400/55 bg-[#11221b] text-emerald-100'
+                              : 'border-white/[0.11] bg-[#161b25] text-slate-400 hover:text-slate-200'
                           }`}
                         >
                           LKA {laneAssistEnabled ? 'ON' : 'OFF'}
@@ -13945,10 +14018,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setAebEnabled((v) => !v)}
-                          className={`h-8 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.97] ${
+                          className={`h-8 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.96] ${
                             aebEnabled
-                              ? 'border-sky-400/55 bg-[#152234] text-sky-100'
-                              : 'border-white/[0.11] bg-[#181e29] text-slate-400 hover:text-slate-200'
+                              ? 'border-sky-400/55 bg-[#142235] text-sky-100'
+                              : 'border-white/[0.11] bg-[#161b25] text-slate-400 hover:text-slate-200'
                           }`}
                         >
                           AEB {aebEnabled ? 'ON' : 'OFF'}
@@ -16947,10 +17020,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         />
       )}
 
-      {/* Police Station Modal */}
+      {/* Police Station Modal (5 walkable rooms & Commander panel) */}
       {openPoliceStationModal && (
         <PoliceStationModal
           save={save}
+          initialRoom={openPoliceModalRoom}
           onUpdateSave={onUpdateSave}
           onToast={showToast}
           onClose={() => setOpenPoliceStationModal(false)}
@@ -17191,6 +17265,18 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           save={save}
           car={(save.ownedCars || []).find((c) => c.id === activePoliceStop.carId) ?? null}
           stopCtx={activePoliceStop}
+          onAdvanceGameMinutes={(mins) => {
+            const next = advanceGameMinutes(saveRef.current, mins);
+            saveRef.current = next;
+            onUpdateSave(next);
+          }}
+          onTransportToStation={(tp) => {
+            setActivePoliceStop(null);
+            policePatrolRef.current.active = false;
+            policePatrolRef.current.cooldownUntilMs = performance.now() + 45000;
+            onUpdateSave(tp.nextState);
+            setActivePoliceTransport(tp);
+          }}
           onComplete={(result) => {
             const ctx = activePoliceStop;
             setActivePoliceStop(null);
@@ -17230,6 +17316,44 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               activeDriveRef.current.speed = 0;
             }
             showToast(result.severity === 'ok' ? 'ok' : 'err', result.message);
+          }}
+        />
+      )}
+
+      {/* Animated Arrest & Squad Car Interior Transport to Komenda Policji */}
+      {activePoliceTransport && (
+        <PoliceTransportOverlay
+          officerName={activePoliceTransport.officerName}
+          reasonLabel={activePoliceTransport.reason}
+          handcuffed={activePoliceTransport.handcuffed}
+          onCompleteArrival={() => {
+            const tp = activePoliceTransport;
+            setActivePoliceTransport(null);
+            activeDriveRef.current = null;
+            activeDestMarkerRef.current = null;
+            handbrakeRef.current = false;
+            carRadioAudio.stopAll();
+            carEngineAudio.stop();
+            // Place player smoothly inside Komenda Policji Reception / Interrogation wing
+            charRef.current.x = POLICE_STATION_RECT.x + 178;
+            charRef.current.y = POLICE_STATION_RECT.y + 115;
+            charRef.current.mode = 'free_roam';
+            charRef.current.waypoints = [];
+            charRef.current.isMoving = false;
+            setCharModeHud('free_roam');
+            const withSession = startStationDetentionSession(saveRef.current, {
+              reason: tp.reason,
+              arrestingOfficer: tp.officerName,
+              carLabel: tp.carLabel,
+              plateNumber: tp.plateNumber,
+              breathReadingLabel: tp.breathReadingLabel,
+              drugSummaryLabel: tp.drugSummaryLabel,
+            });
+            saveRef.current = withSession;
+            onUpdateSave(withSession);
+            setOpenPoliceModalRoom('interrogation');
+            setOpenPoliceStationModal(true);
+            showToast('err', '🚔 Doprowadzono Cię radiowozem na Komendę Miejską Policji.');
           }}
         />
       )}

@@ -11,6 +11,7 @@ import {
   Copy,
   CreditCard,
   FileSignature,
+  Flame,
   LayoutGrid,
   MapPin,
   MessageSquare,
@@ -68,9 +69,11 @@ import {
   payBusinessObligation,
   repayBankLoanManual,
   repayFamilyLoan,
+  resolveBusinessCrisisAction,
   sendBankTransfer,
   startMBiznesApplication,
   takeBankLoan,
+  toggleBusinessAutoPaySalaries,
   toggleBusinessAutoPayTaxes,
   transferMBiznesFunds,
   transferSavings,
@@ -933,6 +936,14 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                             ? `Wniosek ${save.business.applicationRef} — podpisano ${MBIZNES_BRANCH_DOCUMENTS.filter((d) => Boolean(save.business?.signedDocuments?.[d.id])).length}/7 dok. Odwiedź Oddział mBank na mapie.`
                             : 'Załóż JDG lub Sp. z o.o. przez mBank, podpisz 7 dokumentów w placówce i kup jeden z 10 terenów na mapie.'}
                       </p>
+                      {save.business?.activeCrisis && (
+                        <div className="mt-1 inline-flex items-center gap-1 rounded-md bg-rose-100 dark:bg-rose-950/70 border border-rose-400 dark:border-rose-700 px-1.5 py-0.5 text-[10px] font-bold text-rose-800 dark:text-rose-200 mr-1">
+                          <Flame className="w-3 h-3 shrink-0" />
+                          <span>
+                            KRYZYS: {save.business.activeCrisis.categoryLabel} ({save.business.activeCrisis.daysLeft} d)
+                          </span>
+                        </div>
+                      )}
                       {(oblSum.unpaidCount > 0 || oblSum.closedPlotsCount > 0) && (
                         <div className="mt-1 inline-flex items-center gap-1 rounded-md bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-700 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
                           <AlertTriangle className="w-3 h-3 shrink-0" />
@@ -940,7 +951,10 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                             {oblSum.closedPlotsCount > 0
                               ? `Zaplombowane lokale: ${oblSum.closedPlotsCount} · `
                               : ''}
-                            Podatki/Kary: {formatPLN(oblSum.unpaidTotal)} ({oblSum.unpaidCount})
+                            {oblSum.unpaidPayrollTotal > 0
+                              ? `Płace: ${formatPLN(oblSum.unpaidPayrollTotal)} · `
+                              : ''}
+                            Podatki/Kary: {formatPLN(oblSum.unpaidTaxesTotal + oblSum.unpaidFinesTotal)} ({oblSum.unpaidCount})
                           </span>
                         </div>
                       )}
@@ -2321,49 +2335,193 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                         Wypłać zysk
                       </button>
                     </div>
+                    {biz.legalForm === 'sp_zoo' && (
+                      <p className="text-[9.5px] text-slate-500 dark:text-slate-400">
+                        Sp. z o.o.: wypłata na konto prywatne objęta jest 19% podatkiem od dywidendy (PIT-8AR).
+                      </p>
+                    )}
+                    {(biz.businessBalance || 0) < 0 && (
+                      <p className="text-[9.5px] font-semibold text-rose-600 dark:text-rose-400">
+                        ⚠️ Debet firmowy — bank nalicza karne odsetki 0,25% dziennie.
+                      </p>
+                    )}
                   </div>
 
-                  {/* Podatki Firmowe, Sanepid i Kary Urzędowe (US / VAT / ZUS / Sanepid / PIP / KAS / PSP / WIOŚ / UOKiK / ITD / ZAiKS) */}
+                  {/* Active Severe Business Crisis Alert */}
+                  {biz.activeCrisis && (() => {
+                    const cr = biz.activeCrisis;
+                    const revDropPct = Math.round((1 - cr.revenueMultiplier) * 100);
+                    const costUpPct = Math.round((cr.operatingCostMultiplier - 1) * 100);
+                    const ownerDoneToday = cr.lastOwnerInterventionDate === save.currentDate;
+                    return (
+                      <div className="rounded-xl bg-rose-50/90 dark:bg-rose-950/35 border border-rose-400/80 dark:border-rose-700/80 p-3 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-rose-800 dark:text-rose-200">
+                            <Flame className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                            <span>KRYZYS FIRMOWY · {cr.categoryLabel}</span>
+                          </div>
+                          <span className="font-mono text-[10px] font-bold text-rose-700 dark:text-rose-300 tabular-nums shrink-0">
+                            {cr.daysLeft}/{cr.totalDays} dni
+                          </span>
+                        </div>
+
+                        <div>
+                          <div className="text-[11px] font-bold text-slate-900 dark:text-white leading-snug">
+                            {cr.title}
+                          </div>
+                          <p className="text-[10px] text-slate-700 dark:text-slate-300 mt-0.5 leading-snug">
+                            {cr.description}
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1.5 text-[9.5px] font-mono tabular-nums">
+                          <div className="rounded-lg bg-white/80 dark:bg-slate-900/80 border border-rose-200 dark:border-rose-800/60 px-2 py-1">
+                            <div className="text-slate-500 dark:text-slate-400 font-sans">Przychód</div>
+                            <div className="font-bold text-rose-600 dark:text-rose-400">-{revDropPct}%</div>
+                          </div>
+                          <div className="rounded-lg bg-white/80 dark:bg-slate-900/80 border border-rose-200 dark:border-rose-800/60 px-2 py-1">
+                            <div className="text-slate-500 dark:text-slate-400 font-sans">Koszty op.</div>
+                            <div className="font-bold text-amber-600 dark:text-amber-400">+{costUpPct}%</div>
+                          </div>
+                          <div className="rounded-lg bg-white/80 dark:bg-slate-900/80 border border-rose-200 dark:border-rose-800/60 px-2 py-1">
+                            <div className="text-slate-500 dark:text-slate-400 font-sans">Strata/d</div>
+                            <div className="font-bold text-rose-600 dark:text-rose-400">
+                              -{formatPLN(cr.dailyExtraDrainPln)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = resolveBusinessCrisisAction(save, 'full');
+                              setNotice({ ok: res.ok, text: res.message });
+                              if (res.ok) onUpdateSave(res.nextState);
+                            }}
+                            className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white py-2 px-2.5 text-[10px] font-bold flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span>Pełna restrukturyzacja (zakończ kryzys)</span>
+                            <span className="font-mono tabular-nums shrink-0">{formatPLN(cr.fullFixCost)}</span>
+                          </button>
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              disabled={Boolean(cr.partialApplied)}
+                              onClick={() => {
+                                const res = resolveBusinessCrisisAction(save, 'partial');
+                                setNotice({ ok: res.ok, text: res.message });
+                                if (res.ok) onUpdateSave(res.nextState);
+                              }}
+                              className={`rounded-lg py-1.5 px-2 text-[9.5px] font-bold border text-left ${
+                                cr.partialApplied
+                                  ? 'bg-slate-100 dark:bg-slate-900 text-slate-400 border-slate-200 dark:border-slate-800 cursor-not-allowed'
+                                  : 'bg-amber-600 hover:bg-amber-700 text-white border-amber-500 cursor-pointer'
+                              }`}
+                            >
+                              <div>{cr.partialApplied ? 'Doraźny wdrożony' : 'Plan doraźny (-50% strat)'}</div>
+                              <div className="font-mono tabular-nums opacity-90">{formatPLN(cr.partialFixCost)}</div>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={ownerDoneToday}
+                              onClick={() => {
+                                const res = resolveBusinessCrisisAction(save, 'owner_intervention');
+                                setNotice({ ok: res.ok, text: res.message });
+                                if (res.ok) onUpdateSave(res.nextState);
+                              }}
+                              className={`rounded-lg py-1.5 px-2 text-[9.5px] font-bold border text-left ${
+                                ownerDoneToday
+                                  ? 'bg-slate-100 dark:bg-slate-900 text-slate-400 border-slate-200 dark:border-slate-800 cursor-not-allowed'
+                                  : 'bg-sky-600 hover:bg-sky-700 text-white border-sky-500 cursor-pointer'
+                              }`}
+                            >
+                              <div>{ownerDoneToday ? 'Dziś wykonano' : 'Interwencja własna'}</div>
+                              <div className="font-mono tabular-nums opacity-90">-28% En · -3h · krócej</div>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Podatki Firmowe, Lista Płac, Sanepid i Kary Urzędowe */}
                   {(() => {
                     const oblSum = getBusinessObligationsSummary(biz);
                     const taxForecast = calculateMonthlyBusinessTaxBreakdown(biz);
                     const unpaidObls = (biz.obligations || []).filter((o) => o.status === 'unpaid');
                     const recentInspections = (biz.inspectionHistory || []).slice(0, 8);
+                    const totalAccruedPayroll = (biz.ownedPlots || []).reduce(
+                      (s, p) => s + Math.round(p.monthlyAccruedPayroll || 0),
+                      0
+                    );
+                    const totalEmployeesCount = (biz.ownedPlots || []).reduce(
+                      (s, p) => s + Math.max(0, p.employees || 0),
+                      0
+                    );
+                    const totalMonthlyEmployeeWages = (biz.ownedPlots || []).reduce(
+                      (s, p) =>
+                        s +
+                        (p.industryId
+                          ? getBusinessIndustryById(p.industryId).employeeMonthlyWage *
+                            Math.max(0, p.employees || 0)
+                          : 0),
+                      0
+                    );
 
                     return (
                       <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
                             {oblSum.unpaidCount > 0 || oblSum.closedPlotsCount > 0 ? (
                               <ShieldAlert className="w-4 h-4 text-rose-500 shrink-0" />
                             ) : (
                               <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
                             )}
-                            <span>Podatki, Sanepid i Kary Urzędowe</span>
+                            <span>Podatki, Płace i Kary</span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const res = toggleBusinessAutoPayTaxes(save);
-                              setNotice({ ok: res.ok, text: res.message });
-                              if (res.ok) onUpdateSave(res.nextState);
-                            }}
-                            className={`rounded-md px-2 py-0.5 text-[9px] font-bold border cursor-pointer shrink-0 ${
-                              biz.autoPayTaxes
-                                ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-400/60'
-                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
-                            }`}
-                          >
-                            Auto-podatki: {biz.autoPayTaxes ? 'WŁ' : 'WYŁ'}
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = toggleBusinessAutoPayTaxes(save);
+                                setNotice({ ok: res.ok, text: res.message });
+                                if (res.ok) onUpdateSave(res.nextState);
+                              }}
+                              className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold border cursor-pointer shrink-0 ${
+                                biz.autoPayTaxes
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-400/60'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                              }`}
+                            >
+                              Auto-podatki: {biz.autoPayTaxes ? 'WŁ' : 'WYŁ'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = toggleBusinessAutoPaySalaries(save);
+                                setNotice({ ok: res.ok, text: res.message });
+                                if (res.ok) onUpdateSave(res.nextState);
+                              }}
+                              className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold border cursor-pointer shrink-0 ${
+                                biz.autoPaySalaries
+                                  ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-400/60'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                              }`}
+                            >
+                              Auto-pensje: {biz.autoPaySalaries ? 'WŁ' : 'WYŁ'}
+                            </button>
+                          </div>
                         </div>
 
                         {/* Unpaid summary strip */}
-                        <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                        <div className="grid grid-cols-3 gap-1.5 text-[10px]">
                           <div className="rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2">
-                            <div className="text-slate-500 dark:text-slate-400">Zaległe podatki</div>
+                            <div className="text-slate-500 dark:text-slate-400 truncate">Podatki</div>
                             <div
-                              className={`font-mono text-xs font-bold tabular-nums ${
+                              className={`font-mono text-[11px] font-bold tabular-nums ${
                                 oblSum.unpaidTaxesTotal > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'
                               }`}
                             >
@@ -2371,9 +2529,19 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                             </div>
                           </div>
                           <div className="rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2">
-                            <div className="text-slate-500 dark:text-slate-400">Mandaty (Sanepid/inne)</div>
+                            <div className="text-slate-500 dark:text-slate-400 truncate">Pensje załogi</div>
                             <div
-                              className={`font-mono text-xs font-bold tabular-nums ${
+                              className={`font-mono text-[11px] font-bold tabular-nums ${
+                                oblSum.unpaidPayrollTotal > 0 ? 'text-indigo-600 dark:text-indigo-400' : 'text-emerald-600 dark:text-emerald-400'
+                              }`}
+                            >
+                              {formatPLN(oblSum.unpaidPayrollTotal)}
+                            </div>
+                          </div>
+                          <div className="rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2">
+                            <div className="text-slate-500 dark:text-slate-400 truncate">Mandaty</div>
+                            <div
+                              className={`font-mono text-[11px] font-bold tabular-nums ${
                                 oblSum.unpaidFinesTotal > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
                               }`}
                             >
@@ -2382,7 +2550,7 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                           </div>
                         </div>
 
-                        {/* Unpaid Bills & Inspection Fines List */}
+                        {/* Unpaid Bills, Payroll & Inspection Fines List */}
                         {unpaidObls.length > 0 ? (
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
@@ -2409,9 +2577,11 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                                   <div
                                     key={obl.id}
                                     className={`rounded-lg border p-2 space-y-1 text-[10px] ${
-                                      obl.category === 'fine'
+                                      obl.category === 'fine' || obl.category === 'crisis'
                                         ? 'border-rose-300/80 dark:border-rose-700/70 bg-rose-50/70 dark:bg-rose-950/30'
-                                        : 'border-amber-300/80 dark:border-amber-700/60 bg-amber-50/60 dark:bg-amber-950/20'
+                                        : obl.category === 'payroll'
+                                          ? 'border-indigo-300/80 dark:border-indigo-700/70 bg-indigo-50/70 dark:bg-indigo-950/30'
+                                          : 'border-amber-300/80 dark:border-amber-700/60 bg-amber-50/60 dark:bg-amber-950/20'
                                     }`}
                                   >
                                     <div className="flex items-start justify-between gap-1.5">
@@ -2442,7 +2612,7 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                                           }}
                                           className="rounded bg-[#008520] hover:bg-emerald-700 text-white px-2 py-0.5 text-[9.5px] font-bold cursor-pointer"
                                         >
-                                          Opłać
+                                          {obl.category === 'payroll' ? 'Wypłać' : 'Opłać'}
                                         </button>
                                         {obl.category === 'fine' && !obl.appealed && (
                                           <button
@@ -2472,11 +2642,11 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                           </div>
                         ) : (
                           <div className="rounded-lg bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/60 px-2.5 py-1.5 text-[10px] text-emerald-700 dark:text-emerald-300 font-medium">
-                            ✅ Brak zaległych podatków i mandatów (US, ZUS, Sanepid, PIP, KAS, WIOŚ).
+                            ✅ Brak zaległych podatków, pensji pracowniczych i mandatów.
                           </div>
                         )}
 
-                        {/* Live Itemized Monthly Tax Forecast */}
+                        {/* Live Itemized Monthly Tax & Payroll Forecast */}
                         <div className="rounded-lg bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-2 space-y-1 text-[10px]">
                           <div className="flex items-center justify-between font-bold text-slate-800 dark:text-slate-100">
                             <span>Prognoza podatków (1. dnia mies.)</span>
@@ -2485,9 +2655,15 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                             </span>
                           </div>
                           <div className="space-y-0.5 text-[9.5px] text-slate-600 dark:text-slate-300">
+                            <div className="flex justify-between text-indigo-700 dark:text-indigo-300 font-medium">
+                              <span>👷 Naliczone bieżące pensje ({totalEmployeesCount} os.)</span>
+                              <span className="font-mono tabular-nums">
+                                {formatPLN(totalAccruedPayroll)} / ~{formatPLN(totalMonthlyEmployeeWages)} m-c
+                              </span>
+                            </div>
                             <div className="flex justify-between">
-                              <span>🏥 ZUS + zdrowotna + pracownicy</span>
-                              <span className="font-mono">
+                              <span>🏥 ZUS + zdrowotna + ZUS pracodawcy (20,5%)</span>
+                              <span className="font-mono tabular-nums">
                                 {formatPLN(
                                   taxForecast.zusOwnerAmount +
                                     taxForecast.zusHealthAmount +
@@ -2497,28 +2673,30 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                             </div>
                             <div className="flex justify-between">
                               <span>🏛️ {taxForecast.pitCitLabel}</span>
-                              <span className="font-mono">{formatPLN(taxForecast.pitCitAmount)}</span>
+                              <span className="font-mono tabular-nums">{formatPLN(taxForecast.pitCitAmount)}</span>
                             </div>
                             <div className="flex justify-between">
                               <span>📊 VAT netto (JPK_V7 · {taxForecast.vatRatePct}%)</span>
-                              <span className="font-mono">{formatPLN(taxForecast.vatNetAmount)}</span>
+                              <span className="font-mono tabular-nums">{formatPLN(taxForecast.vatNetAmount)}</span>
                             </div>
                             <div className="flex justify-between">
                               <span>🏢 Podatek od nieruchomości komercyjnej</span>
-                              <span className="font-mono">{formatPLN(taxForecast.propertyTaxAmount)}</span>
+                              <span className="font-mono tabular-nums">{formatPLN(taxForecast.propertyTaxAmount)}</span>
                             </div>
                             <div className="flex justify-between">
                               <span>♻️ Opłata BDO i odpady firmowe</span>
-                              <span className="font-mono">{formatPLN(taxForecast.bdoWasteAmount)}</span>
+                              <span className="font-mono tabular-nums">{formatPLN(taxForecast.bdoWasteAmount)}</span>
                             </div>
                             <div className="flex justify-between">
                               <span>📋 Księgowość, ZAiKS, koncesje i kasa</span>
-                              <span className="font-mono">{formatPLN(taxForecast.licensesZaiksAmount)}</span>
+                              <span className="font-mono tabular-nums">{formatPLN(taxForecast.licensesZaiksAmount)}</span>
                             </div>
                           </div>
-                          <div className="pt-1 border-t border-slate-200 dark:border-slate-800 flex justify-between text-[9px] text-slate-500 dark:text-slate-400">
-                            <span>Zapłacono podatków: {formatPLN(biz.totalTaxesPaidAllTime || 0)}</span>
-                            <span>Kar: {formatPLN(biz.totalFinesPaidAllTime || 0)}</span>
+                          <div className="pt-1 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[9px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                            <span>Podatki: {formatPLN(biz.totalTaxesPaidAllTime || 0)}</span>
+                            <span className="text-right">Pensje: {formatPLN(biz.totalPayrollPaidAllTime || 0)}</span>
+                            <span>Kary: {formatPLN(biz.totalFinesPaidAllTime || 0)}</span>
+                            <span className="text-right">Kryzysy: {formatPLN(biz.totalCrisisLossesAllTime || 0)}</span>
                           </div>
                         </div>
 
@@ -2548,6 +2726,32 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                             </div>
                           </div>
                         )}
+
+                        {/* Past Crises Log */}
+                        {(biz.crisisHistory || []).length > 0 && (
+                          <div className="pt-1 border-t border-slate-100 dark:border-slate-800 space-y-1">
+                            <div className="text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                              Historia kryzysów firmowych ({biz.crisisHistory!.length})
+                            </div>
+                            <div className="space-y-1 max-h-24 overflow-y-auto">
+                              {biz.crisisHistory!.slice(0, 5).map((ch) => (
+                                <div
+                                  key={ch.id}
+                                  className="text-[9.5px] leading-snug flex items-start justify-between gap-1.5 text-slate-600 dark:text-slate-300"
+                                >
+                                  <span className="min-w-0">
+                                    🔥 <strong>{ch.title}</strong> ({formatShortDatePL(ch.startedDate)}–
+                                    {formatShortDatePL(ch.endedDate)}) ·{' '}
+                                    {ch.outcome === 'resolved_full' ? 'Restrukturyzacja' : 'Przetrwany'}
+                                  </span>
+                                  <span className="font-mono font-bold text-rose-500 shrink-0 tabular-nums">
+                                    -{formatPLN(ch.totalCostPaid)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })()}
@@ -2571,7 +2775,7 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                         {biz.ownedPlots.map((op) => {
                           const spec = getBusinessPlotById(op.plotId);
                           const ind = op.industryId ? getBusinessIndustryById(op.industryId) : null;
-                          const fin = computePlotDailyFinancials(spec, op, biz.legalForm);
+                          const fin = computePlotDailyFinancials(spec, op, biz.legalForm, biz.activeCrisis);
                           const snap = getPlotComplianceSnapshot(op);
                           return (
                             <div key={op.plotId} className="py-2 space-y-1 text-[11px]">
@@ -2582,6 +2786,9 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                                   </div>
                                   <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
                                     {spec.district} · Poz. {op.level}/5 · {op.employees} prac.
+                                    {(op.monthlyAccruedPayroll || 0) > 0 && op.employees > 0
+                                      ? ` · Płace: ${formatPLN(Math.round(op.monthlyAccruedPayroll || 0))}`
+                                      : ''}
                                   </div>
                                 </div>
                                 <div className="text-right font-mono tabular-nums shrink-0">
@@ -2589,7 +2796,9 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                                     className={`font-bold ${
                                       op.closedByAuthorityReason
                                         ? 'text-rose-600 dark:text-rose-400'
-                                        : 'text-[#008520] dark:text-emerald-400'
+                                        : fin.dailyNet >= 0
+                                          ? 'text-[#008520] dark:text-emerald-400'
+                                          : 'text-rose-600 dark:text-rose-400'
                                     }`}
                                   >
                                     {op.closedByAuthorityReason

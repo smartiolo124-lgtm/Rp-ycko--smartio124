@@ -10,12 +10,14 @@ import {
   DEFAULT_GAME_TIME_MINUTES,
   DEFAULT_START_PREFERENCES,
   diffDaysISO,
+  formatExactAgePL,
   formatGameTime,
   formatJobScheduleHours,
   formatPLN,
   formatShortDatePL,
   generatePolishIBAN,
   getEducationOption,
+  getDefaultParentsVehicleForWealth,
   getExactAge,
   getFamilyRelationOption,
   getFriendsRelationOption,
@@ -32,6 +34,7 @@ import {
   pickRandomParentsVehicle,
 } from './catalog';
 import { getSecondarySchoolProgramById } from './school';
+import { normalizePlayerAppearance } from './characterAppearance';
 import { isOwnedCarRental, processExpiredVehicleRentals } from './automotiveWebPortals';
 import { processP2PRentalsDayTick } from './p2pCarRentalEngine';
 import { generateUniquePesel } from './pesel';
@@ -42,6 +45,12 @@ import {
   pickJudgeForCase,
   updateCaseRegistryStatus,
 } from './justiceSystem';
+import { tickPoliceUnitOperations } from './policeSystem';
+import {
+  closeActiveCareerEntry,
+  ensureActiveCareerEntry,
+  recordCareerEarnings,
+} from './careerHistory';
 import {
   buildCombinedOutfitSpecFromWardrobe,
   createDefaultModularWardrobe,
@@ -186,6 +195,9 @@ import {
   VehicleConditionGrade,
 } from './usedCars';
 import {
+  calculateGpa,
+  generateSchoolDiploma,
+  generateYearGrades,
   getClassmateDialogue,
   getDailySchoolSchedule,
   getNormalizedSchoolSchedule,
@@ -193,6 +205,7 @@ import {
   MAX_DAILY_LESSONS,
   MAX_DAILY_SKIPPED_LESSONS,
   SCHOOL_CLASSMATES,
+  SchoolHistoryRecord,
 } from './school';
 import {
   computePlotDailyFinancials,
@@ -208,12 +221,17 @@ import {
   MBIZNES_BRANCH_DOCUMENTS,
 } from './business';
 import {
+  buildMonthlyPayrollObligations,
   buildMonthlyTaxObligations,
   getPlotComplianceSnapshot,
   PlotMaintenanceType,
   processOverdueBusinessObligations,
   tickPlotComplianceAndInspection,
 } from './businessCompliance';
+import {
+  maybeRollNewBusinessCrisis,
+  tickActiveBusinessCrisis,
+} from './businessCrises';
 import {
   ActiveDrivingSession,
   AtmDailyUsage,
@@ -301,6 +319,7 @@ import {
   PropertyId,
   ParentCarPromiseState,
   ParentsVehicleSpec,
+  ParentsWealthId,
   RealEstateState,
   SaveGame,
   SchoolFriendCarCrewState,
@@ -443,11 +462,13 @@ export function createNewSaveGame(
       wealthForVehicle
     );
 
+  const normalizedAppearance = normalizePlayerAppearance(startPreferences?.appearance);
   const prefs: CharacterStartPreferences = {
     education: startPreferences?.education ?? DEFAULT_START_PREFERENCES.education,
     familyRelation: startPreferences?.familyRelation ?? DEFAULT_START_PREFERENCES.familyRelation,
     parentsWealth: wealthForVehicle,
     friendsRelation: startPreferences?.friendsRelation ?? DEFAULT_START_PREFERENCES.friendsRelation,
+    appearance: normalizedAppearance,
     parentsVehicle: resolvedParentsVehicle,
   };
   const preview = computeStartingPreview(startingAge, prefs);
@@ -549,6 +570,7 @@ export function createNewSaveGame(
     createdAt: nowIso,
     playerName: cleanName,
     profileId: 'custom',
+    appearance: normalizedAppearance,
     startPreferences: prefs,
     iban: generatePolishIBAN(),
     pesel: generateUniquePesel({
@@ -637,6 +659,7 @@ export function createNewSaveGame(
     accruedWorkShiftsCount: 0,
     accruedWorkJobId: null,
     lastSalaryPaidMonth: null,
+    careerHistory: [],
     anxietyLevel: 0,
     familyLoans: [],
     bankLoans: [],
@@ -1114,6 +1137,7 @@ export function advanceDays(
     skipLegalMinutes?: boolean;
     skipBatteryUpdate?: boolean;
     skipIdlePenalty?: boolean;
+    schoolAttendingSkip?: boolean;
   }
 ): SaveGame {
   const safeDays = clamp(Math.round(days), 1, 5500);
@@ -1660,10 +1684,31 @@ export function advanceDays(
 
       // Oferty OLX pozostają zapisane i nie zmieniają się automatycznie — gracz odświeża je ręcznie przyciskiem „ODŚWIEŻ RYNEK”
 
-      // Slight natural grade drift if in school
+      // Natural grade drift vs active school progression during school time skip
       if (state.inSchool) {
-        const gradeDrift = state.stress > 75 ? -0.15 : -0.05;
-        state = { ...state, grades: clamp(round2(state.grades + gradeDrift), 1.5, 6.0) };
+        if (options?.schoolAttendingSkip) {
+          const att = state.schoolAttitude ?? 50;
+          const targetGpa = 2.0 + (att / 100) * 3.6;
+          const blendedGrades = clamp(round2((state.grades || 3.5) * 0.55 + targetGpa * 0.45), 1.8, 6.0);
+          const knowledgeDelta = att >= 75 ? 4 : att >= 50 ? 2 : att >= 25 ? 1 : 0;
+          const trustDelta = att >= 75 ? 2 : att >= 40 ? 1 : -1;
+          const updatedSubjectGrades = generateYearGrades(att);
+          const schedNow = getNormalizedSchoolSchedule(state);
+          state = {
+            ...state,
+            grades: blendedGrades,
+            knowledge: clamp(state.knowledge + knowledgeDelta, 0, 100),
+            trust: clamp(state.trust + trustDelta, 0, 100),
+            schoolSubjectGrades: updatedSubjectGrades,
+            schoolSchedule: {
+              ...schedNow,
+              totalLessonsCompleted: schedNow.totalLessonsCompleted + 18,
+            },
+          };
+        } else {
+          const gradeDrift = state.stress > 75 ? -0.15 : -0.05;
+          state = { ...state, grades: clamp(round2(state.grades + gradeDrift), 1.5, 6.0) };
+        }
       }
 
       // School calendar milestones
@@ -1708,6 +1753,7 @@ export function advanceDays(
         if (state.schoolYear >= targetYears) {
           const keepContinuingAfter18 = Boolean(state.schoolSchedule?.continuingAfter18);
           const passedFinal = state.grades >= 2.5 && state.knowledge >= 35;
+          const wasAlreadyGraduated = Boolean(state.graduatedHighSchool);
           state = {
             ...state,
             inSchool: keepContinuingAfter18,
@@ -1715,6 +1761,33 @@ export function advanceDays(
             knowledge: clamp(state.knowledge + (passedFinal ? 8 : 2), 0, 100),
             trust: clamp(state.trust + (passedFinal ? 10 : -8), 0, 100),
           };
+          if (!keepContinuingAfter18 && !wasAlreadyGraduated) {
+            const yearGrades = state.schoolSubjectGrades || generateYearGrades(state.schoolAttitude ?? 50);
+            const finalGpa = round2(calculateGpa(yearGrades));
+            const diploma = generateSchoolDiploma({
+              ...state,
+              schoolSubjectGrades: yearGrades,
+              currentDate: nextDate,
+            });
+            const historyRecord: SchoolHistoryRecord = {
+              schoolId: programSpec?.id || 'secondary_school',
+              schoolName: diploma.schoolName,
+              trackLabel: diploma.trackLabel,
+              startedDate: '2026-09-01',
+              completedDate: nextDate,
+              finalGpa,
+              status: passedFinal ? 'completed' : 'failed',
+              diplomaId: passedFinal ? diploma.id : undefined,
+            };
+            state = {
+              ...state,
+              schoolSubjectGrades: yearGrades,
+              schoolDiplomas: passedFinal
+                ? [diploma, ...(state.schoolDiplomas || [])]
+                : state.schoolDiplomas,
+              schoolHistory: [historyRecord, ...(state.schoolHistory || [])],
+            };
+          }
           const gradBonus = passedFinal ? 600 : 0;
           if (gradBonus > 0) {
             state = appendTransaction(state, {
@@ -1902,7 +1975,7 @@ export function advanceDays(
             mileageKm: typeof expCar.mileageKm === 'number' ? expCar.mileageKm : pv.mileageKm,
             techPct: typeof expCar.techPct === 'number' ? expCar.techPct : pv.techPct,
             trunkItems: expCar.trunkItems ? [...expCar.trunkItems] : pv.trunkItems,
-            keyProfile: expCar.keyProfile ? { ...expCar.keyProfile, provenance: 'own' } : pv.keyProfile,
+            keyProfile: expCar.keyProfile ? { ...expCar.keyProfile, provenance: 'owner' } : pv.keyProfile,
             plateNumber: expCar.plateNumber || pv.plateNumber,
             isLoanedToPlayer: false,
           };
@@ -1916,7 +1989,7 @@ export function advanceDays(
               mileageKm: typeof expCar.mileageKm === 'number' ? expCar.mileageKm : syncedPrimary.mileageKm,
               techPct: typeof expCar.techPct === 'number' ? expCar.techPct : syncedPrimary.techPct,
               trunkItems: expCar.trunkItems ? [...expCar.trunkItems] : syncedPrimary.trunkItems,
-              keyProfile: expCar.keyProfile ? { ...expCar.keyProfile, provenance: 'own' } : syncedPrimary.keyProfile,
+              keyProfile: expCar.keyProfile ? { ...expCar.keyProfile, provenance: 'owner' } : syncedPrimary.keyProfile,
               plateNumber: expCar.plateNumber || syncedPrimary.plateNumber,
               isLoanedToPlayer: false,
             };
@@ -2590,7 +2663,8 @@ export function advanceGameMinutes(
     const afterTrucking = tickTruckingMinutes(afterLegal, safeAdd);
     const afterMoto = tickMotoOrdersAndServices(afterTrucking, safeAdd).nextState;
     const afterPrisonCheck = applyPrisonFatigueBehaviorCheck(afterMoto);
-    return tickParkedVehicleThefts(afterPrisonCheck, safeAdd);
+    const afterThefts = tickParkedVehicleThefts(afterPrisonCheck, safeAdd);
+    return tickPoliceUnitOperations(afterThefts, safeAdd);
   }
 
   const advanced = advanceDays(
@@ -2625,7 +2699,8 @@ export function advanceGameMinutes(
   };
   const afterLegal = advanceLegalTimers(withClock, safeAdd).nextState;
   const afterTrucking = tickTruckingMinutes(afterLegal, safeAdd);
-  return applyPrisonFatigueBehaviorCheck(afterTrucking);
+  const afterPrison = applyPrisonFatigueBehaviorCheck(afterTrucking);
+  return tickPoliceUnitOperations(afterPrison, safeAdd);
 }
 
 export interface Work2DBonusOptions {
@@ -2705,6 +2780,29 @@ export function performWorkMonth(
     monthsWorkedTotal: state.monthsWorkedTotal + 1,
     workCommuteMode: effectiveCommute,
   };
+  if (switchingJob && state.currentJobId) {
+    const prevJob = JOBS_CATALOG.find((j) => j.id === state.currentJobId);
+    if (prevJob) {
+      workingState = closeActiveCareerEntry(workingState, {
+        jobId: prevJob.id,
+        employmentType: prevJob.category,
+        endDate: state.currentDate,
+        status: 'switched',
+        terminationModeLabel: 'Zmiana miejsca pracy / Przejście na inne stanowisko',
+      });
+    }
+  }
+  workingState = ensureActiveCareerEntry(workingState, {
+    jobId: job.id,
+    title: job.title,
+    employer: job.employer,
+    employmentType: job.category,
+    contractLabel:
+      job.category === 'etat'
+        ? 'Umowa o pracę (Pełny etat)'
+        : 'Umowa zlecenie / Dniówka',
+    startDate: state.currentDate,
+  });
 
   const payroll = calculateJobPayroll(workingState, job);
   const safeBonusPct = Math.max(0, Math.min(25, Math.round(bonus2D?.bonusPct ?? 0)));
@@ -2824,6 +2922,23 @@ export function performWorkMonth(
     };
   }
 
+  workingState = recordCareerEarnings(workingState, {
+    jobId: job.id,
+    title: job.title,
+    employer: job.employer,
+    employmentType: job.category,
+    contractLabel:
+      job.category === 'etat'
+        ? 'Umowa o pracę (Pełny etat)'
+        : 'Umowa zlecenie / Dniówka',
+    date: state.currentDate,
+    netPln: finalNetPay,
+    grossPln: payroll.gross,
+    addMonths: 1,
+    addShifts: 1,
+    monthlyNetPln: payroll.netPay,
+  });
+
   return { nextState: workingState, finalNetPay, bonusPln };
 }
 
@@ -2889,6 +3004,32 @@ export function hireForJob(
     lastSavedAt: new Date().toISOString(),
   };
 
+  if (switching && state.currentJobId) {
+    const prevJob = JOBS_CATALOG.find((j) => j.id === state.currentJobId);
+    if (prevJob) {
+      next = closeActiveCareerEntry(next, {
+        jobId: prevJob.id,
+        employmentType: prevJob.category,
+        endDate: next.currentDate,
+        status: 'switched',
+        terminationModeLabel: 'Zmiana miejsca pracy / Przejście na inne stanowisko',
+      });
+    }
+  }
+  const hirePayroll = calculateJobPayroll(next, job);
+  next = ensureActiveCareerEntry(next, {
+    jobId: job.id,
+    title: job.title,
+    employer: job.employer,
+    employmentType: job.category,
+    contractLabel:
+      job.category === 'etat'
+        ? 'Umowa o pracę (Pełny etat)'
+        : 'Umowa zlecenie / Dniówka',
+    startDate: next.currentDate,
+    monthlyNetPln: hirePayroll.netPay,
+  });
+
   next = addEvent(next, {
     date: next.currentDate,
     title: `Zatrudnienie: ${job.title}`,
@@ -2913,6 +3054,16 @@ export function quitCurrentJob(state: SaveGame): { nextState: SaveGame; message:
     lastSavedAt: new Date().toISOString(),
   };
   if (prevJob) {
+    next = closeActiveCareerEntry(next, {
+      jobId: prevJob.id,
+      employmentType: prevJob.category,
+      endDate: next.currentDate,
+      status: 'quit',
+      terminationModeLabel:
+        prevJob.category === 'etat'
+          ? 'Rozwiązanie umowy za wypowiedzeniem złożonym przez pracownika (Art. 30 § 1 pkt 2 k.p.)'
+          : 'Zakończenie umowy zlecenia na wniosek zleceniobiorcy',
+    });
     next = addEvent(next, {
       date: next.currentDate,
       title: `Rezygnacja z pracy: ${prevJob.title}`,
@@ -3077,6 +3228,22 @@ export function executeScheduledWorkShift(
     workingState = markMeaningfulActivity(workingState);
   }
 
+  workingState = recordCareerEarnings(workingState, {
+    jobId: job.id,
+    title: job.title,
+    employer: job.employer,
+    employmentType: job.category,
+    contractLabel:
+      job.category === 'etat'
+        ? 'Umowa o pracę (Pełny etat)'
+        : 'Umowa zlecenie / Dniówka',
+    date: shiftDate,
+    netPln: 0,
+    grossPln: 0,
+    addShifts: 1,
+    monthlyNetPln: payroll.netPay,
+  });
+
   let monthEndPayoutSent = 0;
   if (isLastDayOfMonth(shiftDate) && workingState.lastSalaryPaidMonth !== shiftMonthKey) {
     const settled = settleEndOfMonthWorkPayroll(workingState, shiftDate, shiftMonthKey, {
@@ -3193,6 +3360,16 @@ function settleEndOfMonthWorkPayroll(
   }
 
   if (amountToPay <= 0) {
+    if (convictedOnEtat) {
+      state = closeActiveCareerEntry(state, {
+        jobId: activeJob.id,
+        employmentType: 'etat',
+        endDate: payoutDate,
+        status: 'fired_disciplinary',
+        terminationModeLabel:
+          'Rozwiązanie umowy o pracę bez wypowiedzenia z winy pracownika (Art. 52 § 1 pkt 2 k.p.)',
+      });
+    }
     return { nextState: state, paidAmount: 0 };
   }
 
@@ -3264,6 +3441,33 @@ function settleEndOfMonthWorkPayroll(
     `Wypłata miesięczna (${activeJob.title}: +${formatPLN(amountToPay)})`,
     { notify: Boolean(options?.notifyHappiness), markActive: true }
   );
+
+  state = recordCareerEarnings(state, {
+    jobId: activeJob.id,
+    title: activeJob.title,
+    employer: activeJob.employer,
+    employmentType: activeJob.category,
+    contractLabel:
+      activeJob.category === 'etat'
+        ? 'Umowa o pracę (Pełny etat)'
+        : 'Umowa zlecenie / Dniówka',
+    date: payoutDate,
+    netPln: amountToPay,
+    grossPln: round2(amountToPay / 0.72),
+    addMonths: 1,
+    monthlyNetPln: payroll.netPay,
+  });
+
+  if (convictedOnEtat) {
+    state = closeActiveCareerEntry(state, {
+      jobId: activeJob.id,
+      employmentType: 'etat',
+      endDate: payoutDate,
+      status: 'fired_disciplinary',
+      terminationModeLabel:
+        'Rozwiązanie umowy o pracę bez wypowiedzenia z winy pracownika (Art. 52 § 1 pkt 2 k.p.)',
+    });
+  }
 
   return { nextState: state, paidAmount: amountToPay, highlight };
 }
@@ -3675,6 +3879,197 @@ export function interactWithSchoolFriend(
     nextState: next,
     message: `Krótka rozmowa na przerwie z ${mate.name.split(' ')[0]}: +${happyDelta} Szczęścia, ${stressDelta} Stresu.`,
     dialogue,
+  };
+}
+
+export type SchoolTimeSkipSelection = number | 'until_graduation';
+
+export interface SchoolTimeSkipPreview {
+  targetDate: string;
+  daysToSkip: number;
+  monthsApprox: number;
+  currentAgeLabel: string;
+  newAge: { years: number; months: number; days: number; daysUntil18: number };
+  newAgeLabel: string;
+  crosses18: boolean;
+  birthdaysCount: number;
+  projectedClassYear: number;
+  targetDurationYears: number;
+  willGraduate: boolean;
+}
+
+function getSchoolTargetDurationYears(state: SaveGame): number {
+  const programSpec = getSecondarySchoolProgramById(state.secondarySchoolProgramId);
+  return Math.max(
+    3,
+    state.secondarySchoolDurationYears ||
+      programSpec?.durationYears ||
+      (state.startPreferences?.education === 'zawodowa'
+        ? 3
+        : state.startPreferences?.education === 'technikum'
+          ? 5
+          : 4)
+  );
+}
+
+export function previewSchoolTimeSkip(
+  state: SaveGame,
+  selection: SchoolTimeSkipSelection
+): SchoolTimeSkipPreview {
+  const targetDurationYears = getSchoolTargetDurationYears(state);
+  const currentYear = Math.max(1, state.schoolYear || 1);
+  const continuingAfter18 = Boolean(state.schoolSchedule?.continuingAfter18);
+  const [yStr, mStr] = state.currentDate.split('-');
+  const curY = Number(yStr) || 2026;
+  const curM = Number(mStr) || 9;
+  const nextJuneYear = curM < 6 ? curY : curY + 1;
+
+  let targetDate: string;
+  if (selection === 'until_graduation') {
+    if (continuingAfter18 && currentYear >= targetDurationYears) {
+      targetDate = `${nextJuneYear}-06-01`;
+    } else {
+      const remainingTransitions = Math.max(1, targetDurationYears - currentYear + 1);
+      const gradYear = nextJuneYear + (remainingTransitions - 1);
+      targetDate = `${gradYear}-06-01`;
+    }
+  } else {
+    const safeMonths = clamp(Math.round(selection), 1, 60);
+    targetDate = addMonthsISO(state.currentDate, safeMonths);
+  }
+
+  const daysToSkip = clamp(diffDaysISO(state.currentDate, targetDate), 1, 2500);
+  const resolvedTargetDate = addDaysISO(state.currentDate, daysToSkip);
+  const prevAge = getExactAge(state.birthDate, state.currentDate);
+  const newAge = getExactAge(state.birthDate, resolvedTargetDate);
+
+  const [tYStr, tMStr, tDStr] = resolvedTargetDate.split('-');
+  const tY = Number(tYStr) || curY;
+  const tMD = `${tMStr}-${tDStr}`;
+  const firstJuneDate = `${nextJuneYear}-06-01`;
+  const juneCount =
+    resolvedTargetDate < firstJuneDate
+      ? 0
+      : Math.max(0, tY - nextJuneYear + (tMD >= '06-01' ? 1 : 0));
+
+  const willGraduate = !continuingAfter18 && currentYear + juneCount > targetDurationYears;
+  const projectedClassYear = willGraduate
+    ? targetDurationYears
+    : continuingAfter18
+      ? currentYear + juneCount
+      : Math.min(targetDurationYears, currentYear + juneCount);
+
+  return {
+    targetDate: resolvedTargetDate,
+    daysToSkip,
+    monthsApprox: Math.max(1, Math.round(daysToSkip / 30.4375)),
+    currentAgeLabel: formatExactAgePL(state.birthDate, state.currentDate),
+    newAge,
+    newAgeLabel: formatExactAgePL(state.birthDate, resolvedTargetDate),
+    crosses18: prevAge.years < 18 && newAge.years >= 18,
+    birthdaysCount: Math.max(0, newAge.years - prevAge.years),
+    projectedClassYear,
+    targetDurationYears,
+    willGraduate,
+  };
+}
+
+export function skipSchoolTime(
+  state: SaveGame,
+  selection: SchoolTimeSkipSelection
+): {
+  nextState: SaveGame;
+  message: string;
+  daysSkipped: number;
+  newAgeLabel: string;
+  graduated: boolean;
+  error?: string;
+} {
+  if (isPlayerInPrison(state)) {
+    return {
+      nextState: state,
+      message: '',
+      daysSkipped: 0,
+      newAgeLabel: formatExactAgePL(state.birthDate, state.currentDate),
+      graduated: false,
+      error: 'Podczas pobytu w Zakładzie Karnym nie możesz pomijać czasu szkolnego.',
+    };
+  }
+  if (!state.inSchool) {
+    return {
+      nextState: state,
+      message: '',
+      daysSkipped: 0,
+      newAgeLabel: formatExactAgePL(state.birthDate, state.currentDate),
+      graduated: false,
+      error: 'Nie jesteś obecnie uczniem szkoły. Możesz zapisać się na kontynuację w Sekretariacie.',
+    };
+  }
+  if (state.schoolEnrollmentPending) {
+    return {
+      nextState: state,
+      message: '',
+      daysSkipped: 0,
+      newAgeLabel: formatExactAgePL(state.birthDate, state.currentDate),
+      graduated: false,
+      error: 'Najpierw wybierz profil szkoły średniej w rekrutacji.',
+    };
+  }
+
+  const preview = previewSchoolTimeSkip(state, selection);
+  const prevAge = getExactAge(state.birthDate, state.currentDate);
+  const wasGraduated = Boolean(state.graduatedHighSchool);
+  const prevSchoolYear = state.schoolYear || 1;
+  const label =
+    selection === 'until_graduation'
+      ? 'Pominięcie czasu szkolnego (do ukończenia szkoły)'
+      : `Pominięcie czasu szkolnego (+${preview.monthsApprox} mies.)`;
+
+  let next = advanceDays(state, preview.daysToSkip, label, {
+    skipIdlePenalty: true,
+    schoolAttendingSkip: true,
+  });
+
+  const schedAfter = getNormalizedSchoolSchedule(next);
+  next = {
+    ...next,
+    energy: Math.max(next.energy, 80),
+    schoolAttendanceDaysLeftInYear: next.inSchool ? 3 : 0,
+    schoolSchedule: {
+      ...schedAfter,
+      date: next.currentDate,
+      completedLessonIds: [],
+      skippedLessonIds: [],
+      friendTalkedIds: [],
+      borrowedNotesBonus: false,
+    },
+  };
+
+  const newAge = getExactAge(next.birthDate, next.currentDate);
+  const newAgeLabel = formatExactAgePL(next.birthDate, next.currentDate);
+  const graduatedNow = !wasGraduated && Boolean(next.graduatedHighSchool);
+  const turned18Now = prevAge.years < 18 && newAge.years >= 18;
+  const promotedNow = next.schoolYear > prevSchoolYear;
+
+  const extraParts: string[] = [];
+  if (turned18Now) {
+    extraParts.push('🎂 Osiągnięto pełnoletność (18+)!');
+  } else if (newAge.years > prevAge.years) {
+    extraParts.push(`🎂 Obchodzono urodziny (${newAge.years} lat).`);
+  }
+  if (graduatedNow) {
+    extraParts.push('🎓 Ukończono szkołę i wydano świadectwo w Dokumentach!');
+  } else if (promotedNow) {
+    extraParts.push(`📈 Promocja do klasy ${next.schoolYear}/${preview.targetDurationYears}.`);
+  }
+  extraParts.push(`Aktualna średnia: ${next.grades.toFixed(2)}, Wiedza: ${next.knowledge}/100.`);
+
+  return {
+    nextState: next,
+    daysSkipped: preview.daysToSkip,
+    newAgeLabel,
+    graduated: graduatedNow,
+    message: `⏩ Przeskoczono ${preview.daysToSkip} dni (do ${formatShortDatePL(next.currentDate)}). Twój wiek został zsynchronizowany: ${newAgeLabel}. ${extraParts.join(' ')}`,
   };
 }
 
@@ -5310,7 +5705,8 @@ export function buyShowroomCar(
   config: CarConfiguration,
   totalPrice: number,
   monthlyUpkeep: number,
-  financingMonths = 0 // 0 = cash, >0 = auto loan (20% down payment)
+  financingMonths = 0, // 0 = cash, >0 = auto loan (20% down payment)
+  paymentMethod: 'bank' | 'cash' = 'cash'
 ): { nextState: SaveGame; error?: string; message?: string } {
   const age = getExactAge(state.birthDate, state.currentDate).years;
   if (age < 18) {
@@ -5378,15 +5774,39 @@ export function buyShowroomCar(
       creditScore: clamp(next.creditScore - 12, 300, 850),
     };
   } else {
-    if (state.balance < price) {
-      return { nextState: state, error: `Brak środków na zakup gotówkowy (${formatPLN(price)}).` };
+    const curBank = state.bankBalance ?? state.balance ?? 0;
+    const curCash = state.cashBalance ?? 0;
+
+    if (paymentMethod === 'bank' && curBank < price) {
+      return { nextState: state, error: `Brak środków na koncie bankowym mBank na zakup (${formatPLN(price)}, dostępne: ${formatPLN(curBank)}).` };
     }
-    next = appendTransaction(next, {
-      title: `Zakup nowego auta: ${config.brand} ${config.modelName} (${config.trimName})`,
-      counterparty: `Salon ${config.brand}`,
-      category: 'car',
-      amount: -price,
-    });
+    if (paymentMethod === 'cash' && curCash < price) {
+      return { nextState: state, error: `Brak gotówki w portfelu na zakup (${formatPLN(price)}, dostępne: ${formatPLN(curCash)}).` };
+    }
+
+    if (paymentMethod === 'bank') {
+      const nextBank = curBank - price;
+      const nextBal = nextBank + curCash;
+      next = appendTransaction(next, {
+        title: `Zakup nowego auta (Przelew): ${config.brand} ${config.modelName} (${config.trimName})`,
+        counterparty: `Salon ${config.brand}`,
+        category: 'car',
+        amount: -price,
+      });
+      next = {
+        ...next,
+        bankBalance: nextBank,
+        balance: nextBal,
+      };
+    } else {
+      const nextCash = curCash - price;
+      const nextBal = curBank + nextCash;
+      next = {
+        ...next,
+        cashBalance: nextCash,
+        balance: nextBal,
+      };
+    }
   }
 
   const acPremium = calculateMonthlyAcPremium(
@@ -5424,6 +5844,7 @@ export function buyShowroomCar(
     acAutoRenew: true,
     acTier: 'standard',
     financingType: financingMonths > 0 ? 'credit' : 'cash',
+    purchasedPaymentMethod: financingMonths > 0 ? undefined : paymentMethod,
     warranty: buildInitialCarWarranty(config.brand, state.currentDate, config.extraIds),
     linkedLoanId: createdLoanId,
     fuelType: config.fuelType,
@@ -11377,6 +11798,15 @@ export function sentencePlayerToPrison(
   }
 
   if (firedFromEtat && prevJob) {
+    next = closeActiveCareerEntry(next, {
+      jobId: prevJob.id,
+      employmentType: 'etat',
+      endDate: next.currentDate,
+      status: 'fired_disciplinary',
+      terminationModeLabel:
+        'Rozwiązanie umowy o pracę bez wypowiedzenia z winy pracownika (Art. 52 § 1 pkt 2 k.p.)',
+      certificateNote: etatDismissalText,
+    });
     next = addEvent(next, {
       date: next.currentDate,
       title: `Zwolnienie dyscyplinarne (${prevJob.title})`,
@@ -11651,6 +12081,15 @@ function finalizeCourtSuspendedVerdict(
   };
 
   if (firedFromEtat && prevJob) {
+    next = closeActiveCareerEntry(next, {
+      jobId: prevJob.id,
+      employmentType: 'etat',
+      endDate: next.currentDate,
+      status: 'fired_disciplinary',
+      terminationModeLabel:
+        'Rozwiązanie umowy o pracę bez wypowiedzenia z winy pracownika (Art. 52 § 1 pkt 2 k.p.)',
+      certificateNote: etatDismissalText,
+    });
     next = addEvent(next, {
       date: next.currentDate,
       title: `Zwolnienie dyscyplinarne (${prevJob.title})`,
@@ -26865,36 +27304,60 @@ function tickMBiznesDay(
 
   let nextBalance = round2(biz.businessBalance || 0);
   let dailyTotalRev = 0;
-  let dailyTotalCost = 0;
+  let dailyTotalOpCost = 0;
+  let dailyTotalPayrollAccrued = 0;
   let nextLedger = [...(biz.ledger || [])];
   let nextObligations = [...(biz.obligations || [])];
   let nextInspectionHistory = [...(biz.inspectionHistory || [])];
   let nextTaxesPaid = round2(biz.totalTaxesPaidAllTime || 0);
   let nextFinesPaid = round2(biz.totalFinesPaidAllTime || 0);
+  let nextPayrollPaid = round2(biz.totalPayrollPaidAllTime || 0);
+  let nextCrisisLosses = round2(biz.totalCrisisLossesAllTime || 0);
+  let nextCrisis = biz.activeCrisis ?? null;
+  let nextCrisisHistory = [...(biz.crisisHistory || [])];
+  let nextLastCrisisEnded = biz.lastCrisisEndedDate;
   const highlightList: string[] = [];
   let nextState = state;
 
-  const nextPlots: OwnedBusinessPlot[] = (biz.ownedPlots || []).map((plot) => {
+  const hasOverduePayroll = nextObligations.some(
+    (o) => o.status === 'unpaid' && o.category === 'payroll' && o.dueDate < nextDate
+  );
+  const hasAnyOverdue = nextObligations.some(
+    (o) => o.status === 'unpaid' && o.dueDate < nextDate
+  );
+
+  let nextPlots: OwnedBusinessPlot[] = (biz.ownedPlots || []).map((plot) => {
     if (!plot.industryId || !plot.isOpen) return plot;
     const spec = getBusinessPlotById(plot.plotId);
-    const fin = computePlotDailyFinancials(spec, plot, biz.legalForm);
-    // Slight realistic daily market variance (-8% .. +12%)
-    const variance = 0.92 + Math.random() * 0.2;
+    const fin = computePlotDailyFinancials(spec, plot, biz.legalForm, nextCrisis);
+    // Realistic volatile market variance (-22% .. +14%)
+    const variance = 0.78 + Math.random() * 0.36;
     const rev = Math.max(0, Math.round(fin.dailyRevenue * variance));
-    const cost = Math.max(0, Math.round(fin.dailyCost));
-    const net = rev - cost;
+    const opCost = Math.max(0, Math.round(fin.dailyOperatingCost));
+    const payrollToday = Math.max(0, Math.round(fin.dailyPayrollReserve));
+    const fullEconomicNet = rev - opCost - payrollToday;
 
     dailyTotalRev += rev;
-    dailyTotalCost += cost;
+    dailyTotalOpCost += opCost;
+    dailyTotalPayrollAccrued += payrollToday;
+
+    const compNow = getPlotComplianceSnapshot(plot);
+    const crisisHitsThisPlot =
+      Boolean(nextCrisis) && (!nextCrisis?.affectedPlotId || nextCrisis.affectedPlotId === plot.plotId);
+    let repDelta = compNow.overall >= 76 && !hasAnyOverdue && !crisisHitsThisPlot ? 0.14 : 0;
+    if (compNow.overall < 55) repDelta -= 0.25;
+    if (hasOverduePayroll) repDelta -= 0.75;
+    if (crisisHitsThisPlot && nextCrisis) repDelta -= nextCrisis.dailyReputationDrop;
 
     let updatedPlot: OwnedBusinessPlot = {
       ...plot,
-      reputation: clamp(round2((plot.reputation ?? 55) + 0.35), 0, 100),
+      reputation: clamp(round2((plot.reputation ?? 55) + repDelta), 0, 100),
       totalRevenueEarned: round2((plot.totalRevenueEarned || 0) + rev),
-      totalNetProfitEarned: round2((plot.totalNetProfitEarned || 0) + net),
+      totalNetProfitEarned: round2((plot.totalNetProfitEarned || 0) + fullEconomicNet),
+      monthlyAccruedPayroll: round2((plot.monthlyAccruedPayroll || 0) + payrollToday),
     };
 
-    // Compliance decay + random inspections (Sanepid, PIP, KAS, PSP, WIOŚ, UOKiK, ITD/Weterynaria, ZAiKS/PINB)
+    // Compliance decay + random inspections
     const inspRes = tickPlotComplianceAndInspection(updatedPlot, nextDate);
     updatedPlot = inspRes.updatedPlot;
     if (inspRes.inspectionLog) {
@@ -26917,35 +27380,172 @@ function tickMBiznesDay(
     return updatedPlot;
   });
 
-  const dailyNet = round2(dailyTotalRev - dailyTotalCost);
-  let nextMonthlyRev = round2((biz.monthlyAccruedRevenue || 0) + dailyTotalRev);
-  let nextMonthlyCosts = round2((biz.monthlyAccruedCosts || 0) + dailyTotalCost);
-  let nextAllTimeRev = round2((biz.totalRevenueAllTime || 0) + dailyTotalRev);
-  let nextAllTimeProfit = round2((biz.totalNetProfitAllTime || 0) + dailyNet);
+  // Active Crisis daily drain or rolling a new Severe Company Crisis
+  let crisisDrainToday = 0;
+  if (nextCrisis) {
+    const crisisTick = tickActiveBusinessCrisis(nextCrisis, nextDate);
+    crisisDrainToday = crisisTick.dailyDrain;
+    nextCrisis = crisisTick.nextCrisis;
+    if (crisisDrainToday > 0) {
+      nextBalance = round2(nextBalance - crisisDrainToday);
+      nextCrisisLosses = round2(nextCrisisLosses + crisisDrainToday);
+      nextState = {
+        ...nextState,
+        stress: clamp((nextState.stress || 0) + 2, 0, 100),
+      };
+    }
+    if (crisisTick.endedHistoryItem) {
+      nextCrisisHistory = [crisisTick.endedHistoryItem, ...nextCrisisHistory].slice(0, 20);
+      nextLastCrisisEnded = nextDate;
+      nextState = addEvent(nextState, {
+        date: nextDate,
+        title: '🌤️ Koniec kryzysu w firmie',
+        description: `Kryzys „${crisisTick.endedHistoryItem.title}” wygasł. Odbuduj reputację i płynność lokali.`,
+        tone: 'positive',
+      });
+    }
+    if (crisisTick.highlight) {
+      highlightList.push(crisisTick.highlight);
+    }
+  } else {
+    const rollRes = maybeRollNewBusinessCrisis(
+      {
+        ...biz,
+        businessBalance: nextBalance,
+        ownedPlots: nextPlots,
+        obligations: nextObligations,
+        lastCrisisEndedDate: nextLastCrisisEnded,
+      },
+      nextDate,
+      { forceStaffStrikeIfPayrollOverdue: hasOverduePayroll && Math.random() < 0.35 }
+    );
+    if (rollRes.crisis) {
+      nextCrisis = rollRes.crisis;
+      nextPlots = rollRes.updatedPlots;
+      const dmg = rollRes.initialDamage;
+      if (dmg > 0) {
+        nextBalance = round2(nextBalance - dmg);
+        nextCrisisLosses = round2(nextCrisisLosses + dmg);
+        nextLedger = appendMBiznesLedger(
+          { ...biz, ledger: nextLedger },
+          {
+            date: nextDate,
+            title: `🔥 Ciężki kryzys: ${rollRes.crisis.title} (strata początkowa)`,
+            amount: -dmg,
+            kind: 'crisis',
+          },
+          nextBalance
+        );
+      }
+      nextState = addEvent(nextState, {
+        date: nextDate,
+        title: `🔥 CIĘŻKI KRYZYS FIRMOWY: ${rollRes.crisis.categoryLabel}`,
+        description: `${rollRes.crisis.title}. ${rollRes.crisis.description} Wejdź do mBiznes, aby podjąć działania ratunkowe!`,
+        tone: 'negative',
+        amount: -dmg,
+      });
+      nextState = {
+        ...nextState,
+        stress: clamp((nextState.stress || 0) + 12, 0, 100),
+      };
+      nextState = applyHappinessDelta(
+        nextState,
+        -6,
+        `Ciężki kryzys w firmie: ${rollRes.crisis.title}`,
+        { notify: false }
+      );
+      if (rollRes.highlight) {
+        highlightList.push(rollRes.highlight);
+      }
+    }
+  }
 
-  if (dailyTotalRev > 0 || dailyTotalCost > 0) {
-    nextBalance = round2(nextBalance + dailyNet);
+  // Bank overdraft interest if businessBalance < 0
+  let overdraftFee = 0;
+  if (nextBalance < 0) {
+    overdraftFee = Math.max(25, Math.round(Math.abs(nextBalance) * 0.0025));
+    nextBalance = round2(nextBalance - overdraftFee);
+  }
+
+  const dailyCashNet = round2(dailyTotalRev - dailyTotalOpCost);
+  let nextMonthlyRev = round2((biz.monthlyAccruedRevenue || 0) + dailyTotalRev);
+  let nextMonthlyCosts = round2((biz.monthlyAccruedCosts || 0) + dailyTotalOpCost + crisisDrainToday + overdraftFee);
+  let nextAllTimeRev = round2((biz.totalRevenueAllTime || 0) + dailyTotalRev);
+  let nextAllTimeProfit = round2(
+    (biz.totalNetProfitAllTime || 0) + (dailyTotalRev - dailyTotalOpCost - dailyTotalPayrollAccrued - crisisDrainToday - overdraftFee)
+  );
+
+  if (dailyTotalRev > 0 || dailyTotalOpCost > 0 || crisisDrainToday > 0) {
+    nextBalance = round2(nextBalance + dailyCashNet);
     const activeCount = nextPlots.filter((p) => p.industryId && p.isOpen).length;
+    const netPosted = round2(dailyCashNet - crisisDrainToday - overdraftFee);
     nextLedger = appendMBiznesLedger(
       { ...biz, ledger: nextLedger },
       {
         date: nextDate,
-        title: `Utarg dzienny firmy (${activeCount} ${activeCount === 1 ? 'lokal' : 'lokale'} · przychód ${formatPLN(dailyTotalRev)}, koszty ${formatPLN(dailyTotalCost)})`,
-        amount: dailyNet,
-        kind: dailyNet >= 0 ? 'revenue' : 'cost',
+        title: `Utarg (${activeCount} lok. · przychód ${formatPLN(dailyTotalRev)}, koszty ${formatPLN(dailyTotalOpCost)}${
+          crisisDrainToday > 0 ? `, kryzys -${formatPLN(crisisDrainToday)}` : ''
+        })`,
+        amount: netPosted,
+        kind: netPosted >= 0 ? 'revenue' : crisisDrainToday > 0 ? 'crisis' : 'cost',
       },
       nextBalance
     );
   }
 
-  // Monthly itemized Polish taxes & statutory fees (ZUS, PIT/CIT/Ryczałt, VAT JPK_V7, Podatek od nieruchomości, BDO/Odpady, ZAiKS/Koncesje)
+  // Monthly taxes & employee payroll billing on 1st of month
   if (isFirstOfMonth) {
-    const tempBizForTax: MBiznesState = {
+    const tempBizForBilling: MBiznesState = {
       ...biz,
       ownedPlots: nextPlots,
     };
+
+    // A. Monthly Employee Salaries (Lista Płac)
+    const { obligations: payrollBills, totalPayroll, totalEmployees } = buildMonthlyPayrollObligations(
+      tempBizForBilling,
+      nextDate
+    );
+    if (payrollBills.length > 0 && totalPayroll > 0) {
+      if (biz.autoPaySalaries && nextBalance >= totalPayroll) {
+        nextBalance = round2(nextBalance - totalPayroll);
+        nextPayrollPaid = round2(nextPayrollPaid + totalPayroll);
+        for (const pBill of payrollBills) {
+          nextObligations = [{ ...pBill, status: 'paid' as const }, ...nextObligations].slice(0, 60);
+        }
+        nextLedger = appendMBiznesLedger(
+          { ...biz, ledger: nextLedger },
+          {
+            date: nextDate,
+            title: `Auto-wypłata wynagrodzeń załogi (${totalEmployees} prac.)`,
+            amount: -totalPayroll,
+            kind: 'payroll',
+          },
+          nextBalance
+        );
+        highlightList.push(
+          `👷 mBiznes (${biz.companyName}): automatycznie wypłacono pensje pracownikom (-${formatPLN(totalPayroll)}).`
+        );
+      } else {
+        nextObligations = [...payrollBills, ...nextObligations].slice(0, 60);
+        nextState = addEvent(nextState, {
+          date: nextDate,
+          title: `👷 Lista płac pracowników: ${formatPLN(totalPayroll)}`,
+          description: `Naliczone wynagrodzenia dla załogi (${totalEmployees} os.) w firmie „${biz.companyName}”. Wypłać pensje w mBiznes w ciągu 9 dni, aby uniknąć kar PIP i strajku!`,
+          tone: 'warning',
+          amount: -totalPayroll,
+        });
+        highlightList.push(
+          `👷 Płace załogi (${biz.companyName}): do wypłaty ${formatPLN(totalPayroll)} — opłać w mBiznes!`
+        );
+      }
+    }
+
+    // Reset monthly accrued payroll on plots after generating monthly payroll bills
+    nextPlots = nextPlots.map((p) => ({ ...p, monthlyAccruedPayroll: 0 }));
+
+    // B. Monthly Statutory Taxes & ZUS
     const { obligations: monthlyBills, breakdown } = buildMonthlyTaxObligations(
-      tempBizForTax,
+      tempBizForBilling,
       nextDate,
       nextMonthlyRev,
       nextMonthlyCosts
@@ -26954,7 +27554,6 @@ function tickMBiznesDay(
 
     if (monthlyBills.length > 0 && totalTaxesDue > 0) {
       if (biz.autoPayTaxes && nextBalance >= totalTaxesDue) {
-        // Auto-settle all monthly tax bills cleanly from business account
         nextBalance = round2(nextBalance - totalTaxesDue);
         nextTaxesPaid = round2(nextTaxesPaid + totalTaxesDue);
         nextAllTimeProfit = round2(nextAllTimeProfit - totalTaxesDue);
@@ -26972,15 +27571,14 @@ function tickMBiznesDay(
           nextBalance
         );
         highlightList.push(
-          `🏛️ mBiznes (${biz.companyName}): automatycznie opłacono podatki i opłaty miesięczne (-${formatPLN(totalTaxesDue)}).`
+          `🏛️ mBiznes (${biz.companyName}): automatycznie opłacono podatki i ZUS (-${formatPLN(totalTaxesDue)}).`
         );
       } else {
-        // Issue itemized bills to mBiznes tax & fine queue (14 days to pay before interest & KAS)
         nextObligations = [...monthlyBills, ...nextObligations].slice(0, 60);
         nextState = addEvent(nextState, {
           date: nextDate,
           title: `🏛️ Naliczone podatki i opłaty firmowe: ${formatPLN(totalTaxesDue)}`,
-          description: `Wystawiono ${monthlyBills.length} rozliczeń miesięcznych dla firmy „${biz.companyName}” (ZUS, PIT/CIT, VAT, Podatek od nieruchomości, BDO, ZAiKS/Koncesje). Opłać je w mBiznes w ciągu 14 dni, aby uniknąć odsetek i egzekucji KAS.`,
+          description: `Wystawiono ${monthlyBills.length} rozliczeń miesięcznych dla firmy „${biz.companyName}” (ZUS, PIT/CIT, VAT, Podatek od nieruchomości, BDO, Koncesje). Opłać je w mBiznes w ciągu 14 dni, aby uniknąć odsetek i egzekucji KAS.`,
           tone: 'warning',
           amount: -totalTaxesDue,
         });
@@ -26994,7 +27592,7 @@ function tickMBiznesDay(
     nextMonthlyCosts = 0;
   }
 
-  // Process daily overdue interest & KAS forced execution after 5+ days past dueDate
+  // Process daily overdue interest & KAS/PIP forced execution
   const overdueRes = processOverdueBusinessObligations({
     biz: { ...biz, obligations: nextObligations },
     nextDate,
@@ -27011,8 +27609,8 @@ function tickMBiznesDay(
   if (overdueRes.personalBankDeduction > 0) {
     nextState = appendTransaction(nextState, {
       date: nextDate,
-      title: `Egzekucja KAS / Zaległe podatki i kary (${biz.companyName})`,
-      counterparty: 'Urząd Skarbowy / Komornik Skarbowy',
+      title: `Egzekucja KAS/PIP (${biz.companyName})`,
+      counterparty: 'Urząd Skarbowy / PIP / Komornik',
       category: 'business',
       amount: -overdueRes.personalBankDeduction,
     });
@@ -27021,7 +27619,7 @@ function tickMBiznesDay(
     highlightList.push(h);
     nextState = addEvent(nextState, {
       date: nextDate,
-      title: '⚖️ Egzekucja skarbowo-administracyjna KAS',
+      title: '⚖️ Egzekucja skarbowo-administracyjna KAS/PIP',
       description: h,
       tone: 'negative',
       amount: -overdueRes.enforcedTotal,
@@ -27041,6 +27639,11 @@ function tickMBiznesDay(
     inspectionHistory: nextInspectionHistory,
     totalTaxesPaidAllTime: nextTaxesPaid,
     totalFinesPaidAllTime: nextFinesPaid,
+    totalPayrollPaidAllTime: nextPayrollPaid,
+    totalCrisisLossesAllTime: nextCrisisLosses,
+    activeCrisis: nextCrisis,
+    crisisHistory: nextCrisisHistory,
+    lastCrisisEndedDate: nextLastCrisisEnded,
   };
 
   return {
@@ -27340,7 +27943,7 @@ export function buyBusinessPlot(
       });
     }
     const termMonths = 48;
-    const apr = 9.5;
+    const apr = 11.5;
     const monthlyInstallment = calculateMonthlyInstallment(principal, apr, termMonths);
     const invLoan: BankLoan = {
       id: uid('bloan'),
@@ -27373,9 +27976,10 @@ export function buyBusinessPlot(
     level: 1,
     employees: 0,
     isOpen: false,
-    reputation: 58,
+    reputation: 54,
     totalRevenueEarned: 0,
     totalNetProfitEarned: 0,
+    monthlyAccruedPayroll: 0,
     hygieneScore: 95,
     bhpFireScore: 95,
     taxDocsScore: 95,
@@ -27547,7 +28151,7 @@ export function hireBusinessPlotEmployee(
   if (target.employees >= 5) {
     return { ok: false, message: 'Osiągnięto maksymalny zespół (5 pracowników) w tym obiekcie.', nextState: state };
   }
-  const hireFee = 1500;
+  const hireFee = 2200;
   const bizBal = round2(biz.businessBalance || 0);
   const personalBank = typeof state.bankBalance === 'number' ? state.bankBalance : state.balance;
   let next = state;
@@ -27558,7 +28162,7 @@ export function hireBusinessPlotEmployee(
     nextBizBal = round2(bizBal - hireFee);
     nextLedger = appendMBiznesLedger(
       { ...biz, ledger: nextLedger },
-      { date: state.currentDate, title: `Rekrutacja i szkolenie pracownika`, amount: -hireFee, kind: 'cost' },
+      { date: state.currentDate, title: `Rekrutacja, BHP i wdrożenie pracownika`, amount: -hireFee, kind: 'cost' },
       nextBizBal
     );
   } else if (personalBank >= hireFee) {
@@ -27570,12 +28174,13 @@ export function hireBusinessPlotEmployee(
       amount: -hireFee,
     });
   } else {
-    return { ok: false, message: `Brak ${formatPLN(hireFee)} na rekrutację i badania BHP.`, nextState: state };
+    return { ok: false, message: `Brak ${formatPLN(hireFee)} na rekrutację, BHP i badania medycyny pracy.`, nextState: state };
   }
 
+  const ind = getBusinessIndustryById(target.industryId);
   return {
     ok: true,
-    message: `Zatrudniono nowego pracownika (${target.employees + 1}/5) — dzienny przychód wzrósł!`,
+    message: `Zatrudniono pracownika (${target.employees + 1}/5) — pensja ${formatPLN(ind.employeeMonthlyWage)}/mies. + ZUS pracodawcy naliczana jest co miesiąc!`,
     nextState: {
       ...next,
       business: {
@@ -27600,15 +28205,55 @@ export function fireBusinessPlotEmployee(
   if (!target || target.employees <= 0) {
     return { ok: false, message: 'Ten obiekt nie ma obecnie zatrudnionych pracowników.', nextState: state };
   }
+  const ind = target.industryId ? getBusinessIndustryById(target.industryId) : null;
+  const severanceFee = ind ? Math.round((ind.employeeMonthlyWage * 0.35) / 50) * 50 : 1800;
+  const bizBal = round2(biz.businessBalance || 0);
+  const personalBank = typeof state.bankBalance === 'number' ? state.bankBalance : state.balance;
+  let next = state;
+  let nextBizBal = bizBal;
+  let nextLedger = [...(biz.ledger || [])];
+
+  if (bizBal >= severanceFee) {
+    nextBizBal = round2(bizBal - severanceFee);
+    nextLedger = appendMBiznesLedger(
+      { ...biz, ledger: nextLedger },
+      { date: state.currentDate, title: `Odprawa przy zwolnieniu pracownika`, amount: -severanceFee, kind: 'payroll' },
+      nextBizBal
+    );
+  } else if (personalBank >= severanceFee) {
+    next = appendTransaction(next, {
+      date: state.currentDate,
+      title: `Odprawa pracownicza (${biz.companyName})`,
+      counterparty: 'Rozliczenie Kadr',
+      category: 'business',
+      amount: -severanceFee,
+    });
+  } else {
+    return {
+      ok: false,
+      message: `Brak ${formatPLN(severanceFee)} na obowiązkową odprawę i rozliczenie urlopu przy zwolnieniu.`,
+      nextState: state,
+    };
+  }
+
   return {
     ok: true,
-    message: `Zmniejszono zespół (${target.employees - 1}/5) — niższe miesięczne koszty płac.`,
+    message: `Zwolniono pracownika (${target.employees - 1}/5). Wypłacono odprawę ${formatPLN(severanceFee)} (dotychczas wypracowane dni w miesiącu pozostaną na liście płac).`,
     nextState: {
-      ...state,
+      ...next,
       business: {
         ...biz,
+        businessBalance: nextBizBal,
+        totalPayrollPaidAllTime: round2((biz.totalPayrollPaidAllTime || 0) + severanceFee),
+        ledger: nextLedger,
         ownedPlots: biz.ownedPlots.map((p) =>
-          p.plotId === plotId ? { ...p, employees: Math.max(0, p.employees - 1) } : p
+          p.plotId === plotId
+            ? {
+                ...p,
+                employees: Math.max(0, p.employees - 1),
+                reputation: clamp(round2((p.reputation ?? 55) - 2), 0, 100),
+              }
+            : p
         ),
       },
     },
@@ -27659,7 +28304,7 @@ export function upgradeBusinessPlotLevel(
 
   return {
     ok: true,
-    message: `Budynek zmodernizowany do poziomu ${target.level + 1}/5 (+28% bazowego utargu)!`,
+    message: `Budynek zmodernizowany do poziomu ${target.level + 1}/5 (+15% bazowego utargu, +18% kosztów utrzymania)!`,
     nextState: {
       ...next,
       business: {
@@ -27668,7 +28313,7 @@ export function upgradeBusinessPlotLevel(
         ledger: nextLedger,
         ownedPlots: biz.ownedPlots.map((p) =>
           p.plotId === plotId
-            ? { ...p, level: p.level + 1, reputation: clamp(p.reputation + 6, 0, 100) }
+            ? { ...p, level: p.level + 1, reputation: clamp(p.reputation + 5, 0, 100) }
             : p
         ),
       },
@@ -27690,14 +28335,20 @@ export function performBusinessOwnerShift(
   if (shiftsToday >= 2) {
     return { ok: false, message: 'Wykonałeś już dzisiaj 2 osobiste zmiany nadzorcze w tym lokalu.', nextState: state };
   }
-  if ((state.energy || 0) < 16) {
-    return { ok: false, message: 'Masz za mało energii (min. 16%), żeby poprowadzić zmianę osobiście.', nextState: state };
+  if ((state.energy || 0) < 22) {
+    return { ok: false, message: 'Masz za mało energii (min. 22%), żeby poprowadzić zmianę osobiście.', nextState: state };
   }
 
   const ind = getBusinessIndustryById(target.industryId);
   const spec = getBusinessPlotById(plotId);
-  const synergyMult = isIndustrySynergyMatch(spec, target.industryId) ? 1.25 : 1.0;
-  const bonus = Math.round(ind.ownerShiftRevenueBonus * (1 + (target.level - 1) * 0.22) * synergyMult);
+  const synergyMult = isIndustrySynergyMatch(spec, target.industryId) ? 1.2 : 1.0;
+  const crisisApplies =
+    Boolean(biz.activeCrisis) &&
+    (!biz.activeCrisis?.affectedPlotId || biz.activeCrisis.affectedPlotId === plotId);
+  const crisisMult = crisisApplies && biz.activeCrisis ? Math.max(0.5, biz.activeCrisis.revenueMultiplier) : 1;
+  const bonus = Math.round(
+    ind.ownerShiftRevenueBonus * (1 + (target.level - 1) * 0.14) * synergyMult * crisisMult
+  );
   const nextBizBal = round2((biz.businessBalance || 0) + bonus);
   const nextLedger = appendMBiznesLedger(
     biz,
@@ -27712,8 +28363,8 @@ export function performBusinessOwnerShift(
 
   let next: SaveGame = {
     ...state,
-    energy: clamp((state.energy || 100) - 14, 0, 100),
-    stress: clamp((state.stress || 0) + 4, 0, 100),
+    energy: clamp((state.energy || 100) - 20, 0, 100),
+    stress: clamp((state.stress || 0) + 7, 0, 100),
     business: {
       ...biz,
       businessBalance: nextBizBal,
@@ -27727,7 +28378,7 @@ export function performBusinessOwnerShift(
               ...p,
               lastOwnerShiftDate: state.currentDate,
               ownerShiftsToday: shiftsToday + 1,
-              reputation: clamp((p.reputation ?? 55) + 3, 0, 100),
+              reputation: clamp((p.reputation ?? 55) + 2, 0, 100),
               totalRevenueEarned: round2((p.totalRevenueEarned || 0) + bonus),
               totalNetProfitEarned: round2((p.totalNetProfitEarned || 0) + bonus),
             }
@@ -27739,7 +28390,7 @@ export function performBusinessOwnerShift(
 
   return {
     ok: true,
-    message: `Zmiana ukończona (+2h)! Na Konto Firmowe mBiznes wpłynęło +${formatPLN(bonus)} oraz +3 pkt reputacji lokalu.`,
+    message: `Zmiana ukończona (+2h, -20% Energii, +7 Stresu)! Na Konto Firmowe wpłynęło +${formatPLN(bonus)} oraz +2 pkt reputacji.`,
     nextState: next,
   };
 }
@@ -27765,12 +28416,17 @@ export function transferMBiznesFunds(
     if (bizBal < cleanAmt) {
       return { ok: false, message: `Brak środków na Koncie Firmowym mBiznes (dostępne ${formatPLN(bizBal)}).`, nextState: state };
     }
+    const dividendTax = biz.legalForm === 'sp_zoo' ? round2(cleanAmt * 0.19) : 0;
+    const netToPersonal = round2(cleanAmt - dividendTax);
     const nextBizBal = round2(bizBal - cleanAmt);
     const nextLedger = appendMBiznesLedger(
       biz,
       {
         date: state.currentDate,
-        title: `Wypłata zysku na konto osobiste mBank`,
+        title:
+          dividendTax > 0
+            ? `Wypłata dywidendy na konto osobiste (podatek 19%: -${formatPLN(dividendTax)})`
+            : `Wypłata zysku na konto osobiste mBank`,
         amount: -cleanAmt,
         kind: 'transfer',
       },
@@ -27779,19 +28435,30 @@ export function transferMBiznesFunds(
     const next = appendTransaction(
       {
         ...state,
-        business: { ...biz, businessBalance: nextBizBal, ledger: nextLedger },
+        business: {
+          ...biz,
+          businessBalance: nextBizBal,
+          totalTaxesPaidAllTime: round2((biz.totalTaxesPaidAllTime || 0) + dividendTax),
+          ledger: nextLedger,
+        },
       },
       {
         date: state.currentDate,
-        title: `Wypłata zysku z firmy mBiznes (${biz.companyName})`,
+        title:
+          dividendTax > 0
+            ? `Dywidenda netto z ${biz.companyName} (-19% PIT-8AR)`
+            : `Wypłata zysku z firmy mBiznes (${biz.companyName})`,
         counterparty: `mBiznes · ${biz.companyName}`,
         category: 'business',
-        amount: cleanAmt,
+        amount: netToPersonal,
       }
     );
     return {
       ok: true,
-      message: `Przelano ${formatPLN(cleanAmt)} z Konta Firmowego mBiznes na konto osobiste mBank.`,
+      message:
+        dividendTax > 0
+          ? `Wypłacono ${formatPLN(cleanAmt)} ze Sp. z o.o.: po potrąceniu 19% podatku od dywidendy (-${formatPLN(dividendTax)}) na konto osobiste trafiło ${formatPLN(netToPersonal)}.`
+          : `Przelano ${formatPLN(cleanAmt)} z Konta Firmowego mBiznes na konto osobiste mBank.`,
       nextState: next,
     };
   } else {
@@ -27871,7 +28538,14 @@ export function payBusinessObligation(
         date: state.currentDate,
         title: `${obl.emoji} Opłacono (${obl.authorityShort}): ${obl.title}`,
         amount: -totalDue,
-        kind: obl.category === 'tax' ? 'tax_zus' : 'fine',
+        kind:
+          obl.category === 'tax'
+            ? 'tax_zus'
+            : obl.category === 'payroll'
+              ? 'payroll'
+              : obl.category === 'crisis'
+                ? 'crisis'
+                : 'fine',
       },
       nextBizBal
     );
@@ -27901,7 +28575,14 @@ export function payBusinessObligation(
           date: state.currentDate,
           title: `${obl.emoji} Częściowa spłata (${obl.authorityShort}): ${obl.title}`,
           amount: -fromBiz,
-          kind: obl.category === 'tax' ? 'tax_zus' : 'fine',
+          kind:
+            obl.category === 'tax'
+              ? 'tax_zus'
+              : obl.category === 'payroll'
+                ? 'payroll'
+                : obl.category === 'crisis'
+                  ? 'crisis'
+                  : 'fine',
         },
         nextBizBal
       );
@@ -27927,16 +28608,35 @@ export function payBusinessObligation(
     o.id === obligationId ? { ...o, status: 'paid' as const } : o
   );
 
+  // If paying payroll manually, reward plot reputation slightly
+  const nextPlotsAfterPay =
+    obl.category === 'payroll' && obl.plotId
+      ? biz.ownedPlots.map((p) =>
+          p.plotId === obl.plotId
+            ? { ...p, reputation: clamp(round2((p.reputation ?? 55) + 1.5), 0, 100) }
+            : p
+        )
+      : biz.ownedPlots;
+
   next = {
     ...next,
     business: {
       ...biz,
       businessBalance: nextBizBal,
+      ownedPlots: nextPlotsAfterPay,
       totalNetProfitAllTime: round2((biz.totalNetProfitAllTime || 0) - totalDue),
       totalTaxesPaidAllTime:
         obl.category === 'tax'
           ? round2((biz.totalTaxesPaidAllTime || 0) + totalDue)
           : biz.totalTaxesPaidAllTime || 0,
+      totalPayrollPaidAllTime:
+        obl.category === 'payroll'
+          ? round2((biz.totalPayrollPaidAllTime || 0) + totalDue)
+          : biz.totalPayrollPaidAllTime || 0,
+      totalCrisisLossesAllTime:
+        obl.category === 'crisis'
+          ? round2((biz.totalCrisisLossesAllTime || 0) + totalDue)
+          : biz.totalCrisisLossesAllTime || 0,
       totalFinesPaidAllTime:
         obl.category === 'fine'
           ? round2((biz.totalFinesPaidAllTime || 0) + totalDue)
@@ -28227,6 +28927,298 @@ export function toggleBusinessAutoPayTaxes(
         autoPayTaxes: nextVal,
       },
     },
+  };
+}
+
+export function toggleBusinessAutoPaySalaries(
+  state: SaveGame
+): { ok: boolean; message: string; nextState: SaveGame } {
+  const biz = state.business;
+  if (!biz || biz.status !== 'active') {
+    return { ok: false, message: 'Brak aktywnej firmy mBiznes.', nextState: state };
+  }
+  const nextVal = !biz.autoPaySalaries;
+  return {
+    ok: true,
+    message: nextVal
+      ? 'Włączono automatyczną wypłatę miesięcznych pensji załogi 1. dnia miesiąca z Konta Firmowego.'
+      : 'Wyłączono auto-wypłatę — listy płac pracowników będą wymagać ręcznego zatwierdzenia wypłaty w mBiznes.',
+    nextState: {
+      ...state,
+      business: {
+        ...biz,
+        autoPaySalaries: nextVal,
+      },
+    },
+  };
+}
+
+export function payBusinessPlotPayrollNow(
+  state: SaveGame,
+  plotId: BusinessPlotId
+): { ok: boolean; message: string; nextState: SaveGame } {
+  const biz = state.business;
+  if (!biz || biz.status !== 'active') {
+    return { ok: false, message: 'Brak aktywnej firmy mBiznes.', nextState: state };
+  }
+  const target = biz.ownedPlots.find((p) => p.plotId === plotId);
+  if (!target || !target.industryId) {
+    return { ok: false, message: 'Nie znaleziono lokalu.', nextState: state };
+  }
+  const accrued = Math.round(target.monthlyAccruedPayroll || 0);
+  if (accrued < 50) {
+    return {
+      ok: false,
+      message: 'Brak naliczonych bieżących wynagrodzeń do wcześniejszej wypłaty w tym miesiącu.',
+      nextState: state,
+    };
+  }
+  const bizBal = round2(biz.businessBalance || 0);
+  const personalBank = typeof state.bankBalance === 'number' ? state.bankBalance : state.balance;
+  let next = state;
+  let nextBizBal = bizBal;
+  let nextLedger = [...(biz.ledger || [])];
+  const spec = getBusinessPlotById(plotId);
+  const unitName = target.customUnitName || spec.shortName;
+
+  if (bizBal >= accrued) {
+    nextBizBal = round2(bizBal - accrued);
+    nextLedger = appendMBiznesLedger(
+      { ...biz, ledger: nextLedger },
+      { date: state.currentDate, title: `Wypłata bieżących pensji załogi (${unitName})`, amount: -accrued, kind: 'payroll' },
+      nextBizBal
+    );
+  } else if (personalBank >= accrued) {
+    next = appendTransaction(next, {
+      date: state.currentDate,
+      title: `Wypłata pensji załogi (${unitName})`,
+      counterparty: `Lista Płac · ${biz.companyName}`,
+      category: 'business',
+      amount: -accrued,
+    });
+  } else {
+    return {
+      ok: false,
+      message: `Brakuje ${formatPLN(accrued)} na wypłatę bieżących wynagrodzeń pracownikom.`,
+      nextState: state,
+    };
+  }
+
+  return {
+    ok: true,
+    message: `Wypłacono pracownikom w „${unitName}” zaliczkę na poczet pensji (${formatPLN(accrued)}). Morale zespołu wzrosło!`,
+    nextState: {
+      ...next,
+      business: {
+        ...biz,
+        businessBalance: nextBizBal,
+        totalPayrollPaidAllTime: round2((biz.totalPayrollPaidAllTime || 0) + accrued),
+        ledger: nextLedger,
+        ownedPlots: biz.ownedPlots.map((p) =>
+          p.plotId === plotId
+            ? {
+                ...p,
+                monthlyAccruedPayroll: 0,
+                reputation: clamp(round2((p.reputation ?? 55) + 2), 0, 100),
+              }
+            : p
+        ),
+      },
+    },
+  };
+}
+
+export function resolveBusinessCrisisAction(
+  state: SaveGame,
+  mode: 'full' | 'partial' | 'owner_intervention'
+): { ok: boolean; message: string; nextState: SaveGame } {
+  const biz = state.business;
+  if (!biz || biz.status !== 'active' || !biz.activeCrisis) {
+    return { ok: false, message: 'Twoja firma nie przechodzi obecnie aktywnego kryzysu.', nextState: state };
+  }
+  const crisis = biz.activeCrisis;
+  const bizBal = round2(biz.businessBalance || 0);
+  const personalBank = typeof state.bankBalance === 'number' ? state.bankBalance : state.balance;
+
+  if (mode === 'owner_intervention') {
+    if (crisis.lastOwnerInterventionDate === state.currentDate) {
+      return {
+        ok: false,
+        message: 'Dzisiaj podjąłeś już osobistą interwencję kryzysową. Spróbuj ponownie jutro.',
+        nextState: state,
+      };
+    }
+    if ((state.energy || 0) < 30) {
+      return {
+        ok: false,
+        message: 'Masz za mało energii (min. 30%), żeby przeprowadzić interwencję kryzysową.',
+        nextState: state,
+      };
+    }
+    const shavedDays = Math.min(Math.max(1, crisis.daysLeft - 1), 4);
+    const nextDaysLeft = Math.max(1, crisis.daysLeft - shavedDays);
+    const nextDrain = Math.max(90, Math.round(crisis.dailyExtraDrainPln * 0.85));
+    let next: SaveGame = {
+      ...state,
+      energy: clamp((state.energy || 100) - 28, 0, 100),
+      stress: clamp((state.stress || 0) + 10, 0, 100),
+      business: {
+        ...biz,
+        activeCrisis: {
+          ...crisis,
+          daysLeft: nextDaysLeft,
+          dailyExtraDrainPln: nextDrain,
+          lastOwnerInterventionDate: state.currentDate,
+        },
+      },
+    };
+    next = advanceGameMinutes(next, 180);
+    return {
+      ok: true,
+      message: `Osobista interwencja kryzysowa (+3h, -28% Energii): skrócono czas kryzysu o ${shavedDays} dni (pozostało ${nextDaysLeft} dni) i ograniczono dzienne straty do ${formatPLN(nextDrain)}/d.`,
+      nextState: next,
+    };
+  }
+
+  if (mode === 'partial') {
+    if (crisis.partialApplied) {
+      return {
+        ok: false,
+        message: 'Pakiet doraźny został już wdrożony dla tego kryzysu — wybierz pełną restrukturyzację lub interwencję osobistą.',
+        nextState: state,
+      };
+    }
+    const cost = crisis.partialFixCost;
+    let next = state;
+    let nextBizBal = bizBal;
+    let nextLedger = [...(biz.ledger || [])];
+
+    if (bizBal >= cost) {
+      nextBizBal = round2(bizBal - cost);
+      nextLedger = appendMBiznesLedger(
+        { ...biz, ledger: nextLedger },
+        { date: state.currentDate, title: `Działania doraźne w kryzysie: ${crisis.categoryLabel}`, amount: -cost, kind: 'crisis' },
+        nextBizBal
+      );
+    } else if (personalBank >= cost) {
+      next = appendTransaction(next, {
+        date: state.currentDate,
+        title: `Pakiet doraźny kryzysu (${biz.companyName})`,
+        counterparty: 'Zarządzanie Kryzysowe',
+        category: 'business',
+        amount: -cost,
+      });
+    } else {
+      return {
+        ok: false,
+        message: `Brakuje ${formatPLN(cost)} na wdrożenie pakietu doraźnego.`,
+        nextState: state,
+      };
+    }
+
+    const nextRevMult = Math.min(0.92, round2(crisis.revenueMultiplier + (1 - crisis.revenueMultiplier) * 0.5));
+    const nextOpMult = Math.max(1.08, round2(1 + (crisis.operatingCostMultiplier - 1) * 0.45));
+    const nextDrain = Math.round(crisis.dailyExtraDrainPln * 0.45);
+    const nextDays = Math.max(2, Math.ceil(crisis.daysLeft * 0.5));
+
+    return {
+      ok: true,
+      message: `Wdrożono plan doraźny za ${formatPLN(cost)}! Straty kryzysowe spadły o ponad połowę, a czas trwania skrócił się do ${nextDays} dni.`,
+      nextState: {
+        ...next,
+        business: {
+          ...biz,
+          businessBalance: nextBizBal,
+          totalNetProfitAllTime: round2((biz.totalNetProfitAllTime || 0) - cost),
+          totalCrisisLossesAllTime: round2((biz.totalCrisisLossesAllTime || 0) + cost),
+          ledger: nextLedger,
+          activeCrisis: {
+            ...crisis,
+            daysLeft: nextDays,
+            revenueMultiplier: nextRevMult,
+            operatingCostMultiplier: nextOpMult,
+            dailyExtraDrainPln: nextDrain,
+            dailyReputationDrop: round2(crisis.dailyReputationDrop * 0.4),
+            partialApplied: true,
+          },
+        },
+      },
+    };
+  }
+
+  // mode === 'full'
+  const cost = crisis.fullFixCost;
+  let next = state;
+  let nextBizBal = bizBal;
+  let nextLedger = [...(biz.ledger || [])];
+
+  if (bizBal >= cost) {
+    nextBizBal = round2(bizBal - cost);
+    nextLedger = appendMBiznesLedger(
+      { ...biz, ledger: nextLedger },
+      { date: state.currentDate, title: `Pełna restrukturyzacja i wyjście z kryzysu: ${crisis.categoryLabel}`, amount: -cost, kind: 'crisis' },
+      nextBizBal
+    );
+  } else if (personalBank >= cost) {
+    next = appendTransaction(next, {
+      date: state.currentDate,
+      title: `Pełne zażegnanie kryzysu (${biz.companyName})`,
+      counterparty: 'Restrukturyzacja Firmy',
+      category: 'business',
+      amount: -cost,
+    });
+  } else {
+    return {
+      ok: false,
+      message: `Potrzebujesz ${formatPLN(cost)} na pełne zażegnanie kryzysu i przywrócenie pełnej sprawności firmy.`,
+      nextState: state,
+    };
+  }
+
+  const historyEntry = {
+    id: uid('crisis_hist'),
+    crisisId: crisis.id,
+    title: crisis.title,
+    startedDate: crisis.startedDate,
+    endedDate: state.currentDate,
+    outcome: 'resolved_full' as const,
+    totalCostPaid: round2(crisis.initialDamagePln + cost),
+  };
+
+  // Reopen affected plot if it was closed purely due to crisis (not authority seal)
+  const nextPlots = biz.ownedPlots.map((p) => {
+    if (crisis.affectedPlotId && p.plotId === crisis.affectedPlotId && !p.closedByAuthorityReason) {
+      return {
+        ...p,
+        isOpen: p.industryId ? true : p.isOpen,
+        reputation: clamp(round2((p.reputation ?? 50) + 5), 0, 100),
+      };
+    }
+    return p;
+  });
+
+  next = {
+    ...next,
+    business: {
+      ...biz,
+      businessBalance: nextBizBal,
+      totalNetProfitAllTime: round2((biz.totalNetProfitAllTime || 0) - cost),
+      totalCrisisLossesAllTime: round2((biz.totalCrisisLossesAllTime || 0) + cost),
+      ledger: nextLedger,
+      ownedPlots: nextPlots,
+      activeCrisis: null,
+      crisisHistory: [historyEntry, ...(biz.crisisHistory || [])].slice(0, 20),
+      lastCrisisEndedDate: state.currentDate,
+    },
+  };
+  next = applyHappinessDelta(next, 5, `Opanowano ciężki kryzys w firmie (${biz.companyName})!`, {
+    notify: false,
+  });
+
+  return {
+    ok: true,
+    message: `✅ Kryzys „${crisis.title}” został całkowicie zażegnany za ${formatPLN(cost)}! Firma wraca do normalnego rytmu pracy.`,
+    nextState: next,
   };
 }
 
@@ -28610,36 +29602,42 @@ export function borrowFamilyCar(
   // Check whether requested parent needs that specific car for their work shift right now
   if (state.familyProfile && (lender === 'Mama' || lender === 'Tata')) {
     const parentSpec = lender === 'Mama' ? state.familyProfile.mama : state.familyProfile.tata;
-    const utcDay = new Date(`${state.currentDate}T12:00:00Z`).getUTCDay();
-    const monSunDay = utcDay === 0 ? 7 : utcDay;
-    const nowMin = state.currentTimeMinutes ?? 480;
-    const workingStatus =
-      parentSpec.employmentStatus === 'company' || parentSpec.employmentStatus === 'business_owner';
-    const inWorkWindow =
-      workingStatus &&
-      parentSpec.workDays.includes(monSunDay) &&
-      nowMin >= parentSpec.workStartMinutes - 45 &&
-      nowMin <= parentSpec.workEndMinutes;
-    const activeNonStolenCount = fleet.filter((v) => v.vehicleStatus !== 'skradziony').length;
-    const isParentPersonalCar =
-      chosenRaw.primaryOwnerRole === parentSpec.role || activeNonStolenCount === 1;
+    if (parentSpec) {
+      const utcDay = new Date(`${state.currentDate}T12:00:00Z`).getUTCDay();
+      const monSunDay = utcDay === 0 ? 7 : utcDay;
+      const nowMin = state.currentTimeMinutes ?? 480;
+      const workDays = parentSpec.workDays ?? [];
+      const workStart = parentSpec.workStartMinutes ?? 480;
+      const workEnd = parentSpec.workEndMinutes ?? 1020;
+      const companyName = parentSpec.employerOrCompanyName || parentSpec.employerName || 'pracy';
+      const workingStatus =
+        parentSpec.employmentStatus === 'company' || parentSpec.employmentStatus === 'business_owner';
+      const inWorkWindow =
+        workingStatus &&
+        workDays.includes(monSunDay) &&
+        nowMin >= workStart - 45 &&
+        nowMin <= workEnd;
+      const activeNonStolenCount = fleet.filter((v) => v.vehicleStatus !== 'skradziony').length;
+      const isParentPersonalCar =
+        chosenRaw.primaryOwnerRole === parentSpec.role || activeNonStolenCount === 1;
 
-    if (inWorkWindow && isParentPersonalCar && state.trust < 72) {
-      const endHh = String(Math.floor(parentSpec.workEndMinutes / 60)).padStart(2, '0');
-      const endMm = String(parentSpec.workEndMinutes % 60).padStart(2, '0');
-      const altCar = fleet.find(
-        (v) =>
-          v.vehicleStatus !== 'skradziony' &&
-          !v.isLoanedToPlayer &&
-          v.vehicleId !== chosenRaw.vehicleId
-      );
-      return {
-        ok: false,
-        nextState: state,
-        feedback: altCar
-          ? `${parentSpec.firstName} (${lender}): Teraz potrzebuję ${chosenRaw.brand} ${chosenRaw.modelName} na dojazd do ${parentSpec.employerOrCompanyName} (do ${endHh}:${endMm}). Poproś o drugie auto (${altCar.brand} ${altCar.modelName}) albo odezwij się po pracy.`
-          : `${parentSpec.firstName} (${lender}): Teraz potrzebuję ${chosenRaw.brand} ${chosenRaw.modelName} na zmianę w ${parentSpec.employerOrCompanyName} (do ${endHh}:${endMm}). Wróć po pracy lub popraw nasze relacje!`,
-      };
+      if (inWorkWindow && isParentPersonalCar && state.trust < 72) {
+        const endHh = String(Math.floor(workEnd / 60)).padStart(2, '0');
+        const endMm = String(workEnd % 60).padStart(2, '0');
+        const altCar = fleet.find(
+          (v) =>
+            v.vehicleStatus !== 'skradziony' &&
+            !v.isLoanedToPlayer &&
+            v.vehicleId !== chosenRaw.vehicleId
+        );
+        return {
+          ok: false,
+          nextState: state,
+          feedback: altCar
+            ? `${parentSpec.firstName} (${lender}): Teraz potrzebuję ${chosenRaw.brand} ${chosenRaw.modelName} na dojazd do ${companyName} (do ${endHh}:${endMm}). Poproś o drugie auto (${altCar.brand} ${altCar.modelName}) albo odezwij się po pracy.`
+            : `${parentSpec.firstName} (${lender}): Teraz potrzebuję ${chosenRaw.brand} ${chosenRaw.modelName} na zmianę w ${companyName} (do ${endHh}:${endMm}). Wróć po pracy lub popraw nasze relacje!`,
+        };
+      }
     }
   }
 
@@ -28731,7 +29729,7 @@ export function returnFamilyCarEarly(
       techPct: typeof existing.techPct === 'number' ? existing.techPct : pv.techPct,
       trunkItems: existing.trunkItems ? [...existing.trunkItems] : pv.trunkItems,
       keyProfile: existing.keyProfile
-        ? { ...existing.keyProfile, provenance: 'own' as const, isLocked: true }
+        ? { ...existing.keyProfile, provenance: 'owner' as const, isLocked: true }
         : pv.keyProfile,
       isLoanedToPlayer: false,
     };

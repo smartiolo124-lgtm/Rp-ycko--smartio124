@@ -171,6 +171,7 @@ export const PhoneAutomotivePortalsView: React.FC<PhoneAutomotivePortalsViewProp
   const [selectedOffer, setSelectedOffer] = useState<AutomotivePortalOffer | null>(null);
   const [rentalDays, setRentalDays] = useState<number>(3);
   const [feedbackBanner, setFeedbackBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [purchasePaymentMethod, setPurchasePaymentMethod] = useState<'bank' | 'cash'>('cash');
 
   // Reset filters when changing portal or initialCategory
   React.useEffect(() => {
@@ -292,7 +293,7 @@ export const PhoneAutomotivePortalsView: React.FC<PhoneAutomotivePortalsViewProp
   };
 
   const handleBuyOffer = (offer: AutomotivePortalOffer) => {
-    const res = buyPortalVehicle(save, offer);
+    const res = buyPortalVehicle(save, offer, purchasePaymentMethod);
     if (res.error) {
       setFeedbackBanner({ type: 'error', message: res.error });
     } else {
@@ -1003,26 +1004,69 @@ export const PhoneAutomotivePortalsView: React.FC<PhoneAutomotivePortalsViewProp
               {/* PURCHASE SECTION */}
               {selectedOffer.canBuy && selectedOffer.purchasePricePln && (
                 <div
-                  className={`p-3.5 rounded-xl border ${
+                  className={`p-3.5 rounded-xl border space-y-3 ${
                     theme.darkTheme ? 'bg-neutral-950 border-neutral-800' : 'bg-emerald-50/70 border-emerald-200'
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-extrabold uppercase text-emerald-500">
-                        Zakup pojazdu na własność
-                      </div>
-                      <div className="text-lg font-black">{formatPLN(selectedOffer.purchasePricePln)}</div>
-                      <div className="text-[11px] opacity-75">
-                        Płatność z konta mBank ({formatPLN(save.bankBalance ?? save.balance)}). Pojazd trafia od razu na stałe do Twojego garażu.
-                      </div>
+                  <div>
+                    <div className="text-xs font-extrabold uppercase text-emerald-500">
+                      Zakup pojazdu na własność
                     </div>
+                    <div className="text-lg font-black">{formatPLN(selectedOffer.purchasePricePln)}</div>
+                    <div className="text-[11px] opacity-75">
+                      Wybierz metodę płatności za pojazd (trafia na stałe do garażu):
+                    </div>
+                  </div>
+
+                  {/* Payment method selector */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPurchasePaymentMethod('bank')}
+                      className={`px-3 py-2 rounded-lg text-xs font-bold border transition text-left cursor-pointer ${
+                        purchasePaymentMethod === 'bank'
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow'
+                          : theme.darkTheme ? 'bg-neutral-900 border-neutral-800 text-neutral-300' : 'bg-white border-slate-300 text-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span>Przelew mBank</span>
+                        {purchasePaymentMethod === 'bank' && <span>✓</span>}
+                      </div>
+                      <span className="text-[10px] font-normal opacity-80 block">
+                        Saldo: {formatPLN(save.bankBalance ?? save.balance)}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPurchasePaymentMethod('cash')}
+                      className={`px-3 py-2 rounded-lg text-xs font-bold border transition text-left cursor-pointer ${
+                        purchasePaymentMethod === 'cash'
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow'
+                          : theme.darkTheme ? 'bg-neutral-900 border-neutral-800 text-neutral-300' : 'bg-white border-slate-300 text-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span>Gotówka (Portfel)</span>
+                        {purchasePaymentMethod === 'cash' && <span>✓</span>}
+                      </div>
+                      <span className="text-[10px] font-normal opacity-80 block">
+                        Gotówka: {formatPLN(save.cashBalance ?? 0)}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-[11px] opacity-75">
+                      Płatność: <strong className="uppercase">{purchasePaymentMethod === 'bank' ? 'Przelew mBank' : 'Gotówka'}</strong>
+                    </span>
 
                     <button
                       type="button"
                       disabled={!isOfferAvailable(selectedOffer)}
                       onClick={() => handleBuyOffer(selectedOffer)}
-                      className={`px-5 py-2.5 rounded-xl text-xs font-black shadow-md transition ${
+                      className={`px-5 py-2.5 rounded-xl text-xs font-black shadow-md transition cursor-pointer ${
                         isOfferAvailable(selectedOffer)
                           ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                           : 'bg-slate-400 text-slate-200 cursor-not-allowed'
@@ -1035,6 +1079,7 @@ export const PhoneAutomotivePortalsView: React.FC<PhoneAutomotivePortalsViewProp
                   </div>
                 </div>
               )}
+
 
               {/* RENTAL CONFIGURATOR SECTION */}
               {selectedOffer.canRent && selectedOffer.rentalTerms && (

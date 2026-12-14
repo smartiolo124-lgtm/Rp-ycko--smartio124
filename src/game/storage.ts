@@ -6,6 +6,7 @@ import {
   pickRandomParentsVehicle,
 } from './catalog';
 import { hydrateFamilyProfileForSave } from './familySystem';
+import { normalizePlayerAppearance } from './characterAppearance';
 import { calculateMonthlyAcPremium, generateOlxListings, OwnedCar } from './cars';
 import { ensureCarKeyProfile, normalizeCarKeySettings } from './carKeys';
 import { generateMissingCommercialVanListings } from './usedCars';
@@ -44,6 +45,7 @@ import {
 } from './mallAndWardrobe';
 import {
   ActiveDrivingSession,
+  ActiveFreightRental,
   BackpackItemStack,
   BlikRequestRecord,
   CarLoanApplication,
@@ -65,6 +67,7 @@ import {
   InstagramMotifId,
   InstagramPost,
   InstagramState,
+  InternationalFreightStats,
   LegalState,
   LegalStatus,
   LegalVerdictRecord,
@@ -852,6 +855,30 @@ export function normalizeSaveGame(
                   ? 'credit'
                   : 'cash'
             ) as 'cash' | 'credit' | 'leasing',
+            creditDownPaymentPct:
+              typeof c.creditDownPaymentPct === 'number' && Number.isFinite(c.creditDownPaymentPct)
+                ? Math.max(5, Math.min(80, Math.round(c.creditDownPaymentPct)))
+                : undefined,
+            creditApr:
+              typeof c.creditApr === 'number' && Number.isFinite(c.creditApr)
+                ? Math.max(1, Math.min(50, Math.round(c.creditApr * 10) / 10))
+                : undefined,
+            leasingInterestPct:
+              typeof c.leasingInterestPct === 'number' && Number.isFinite(c.leasingInterestPct)
+                ? Math.max(1, Math.min(30, Math.round(c.leasingInterestPct * 10) / 10))
+                : undefined,
+            leasingMissedPayments:
+              typeof c.leasingMissedPayments === 'number' && Number.isFinite(c.leasingMissedPayments)
+                ? Math.max(0, Math.round(c.leasingMissedPayments))
+                : 0,
+            leasingPenaltyAccrued:
+              typeof c.leasingPenaltyAccrued === 'number' && Number.isFinite(c.leasingPenaltyAccrued)
+                ? Math.max(0, Math.round(c.leasingPenaltyAccrued * 100) / 100)
+                : 0,
+            immobilizedForNonPayment: Boolean(c.immobilizedForNonPayment),
+            immobilizedReason: typeof c.immobilizedReason === 'string' ? c.immobilizedReason : undefined,
+            repossessedByLessor: Boolean(c.repossessedByLessor),
+            repossessedDate: typeof c.repossessedDate === 'string' ? c.repossessedDate : undefined,
             hasReplacementCar: Boolean(c.hasReplacementCar),
             confiscatedByPolice: Boolean(c.confiscatedByPolice),
             confiscatedDate: typeof c.confiscatedDate === 'string' ? c.confiscatedDate : undefined,
@@ -924,9 +951,25 @@ export function normalizeSaveGame(
 
   const normalizedSelectedCarId =
     typeof raw.selectedCarId === 'string' &&
-    rawOwnedCars.some((c) => c.id === raw.selectedCarId && !c.confiscatedByPolice && c.vehicleStatus !== 'skradziony')
+    rawOwnedCars.some(
+      (c) =>
+        c.id === raw.selectedCarId &&
+        !c.confiscatedByPolice &&
+        !c.repossessedByLessor &&
+        c.vehicleStatus !== 'skradziony'
+    )
       ? raw.selectedCarId
-      : rawOwnedCars.find((c) => !c.confiscatedByPolice && c.vehicleStatus !== 'skradziony')?.id ?? null;
+      : rawOwnedCars.find(
+          (c) =>
+            !c.confiscatedByPolice &&
+            !c.repossessedByLessor &&
+            !c.immobilizedForNonPayment &&
+            c.vehicleStatus !== 'skradziony'
+        )?.id ??
+        rawOwnedCars.find(
+          (c) => !c.confiscatedByPolice && !c.repossessedByLessor && c.vehicleStatus !== 'skradziony'
+        )?.id ??
+        null;
 
   const rawParkedPos = raw.parkedVehiclePos as Partial<LiveVehiclePosition> | null | undefined;
   const normalizedParkedPos: LiveVehiclePosition | null =
@@ -1620,6 +1663,7 @@ export function normalizeSaveGame(
       rawPrefs?.friendsRelation === 'pelni_podziwu'
         ? rawPrefs.friendsRelation
         : 'wspierajacy',
+    appearance: rawPrefs?.appearance ? normalizePlayerAppearance(rawPrefs.appearance) : undefined,
   };
 
   const normalizedPlayerName =
@@ -1803,6 +1847,7 @@ export function normalizeSaveGame(
   return {
     ...raw,
     playerName: normalizedPlayerName,
+    appearance: normalizePlayerAppearance(raw.appearance ?? rawPrefs?.appearance),
     pesel: resolvedPesel,
     startPreferences: {
       ...normalizedStartPreferences,
@@ -1874,6 +1919,7 @@ export function normalizeSaveGame(
     tableCash: normalizedTableCash,
     hideout: normalizedHideout,
     interactiveJobs: raw.interactiveJobs,
+    careerHistory: Array.isArray(raw.careerHistory) ? raw.careerHistory : [],
     mord: raw.mord,
     bankAml: raw.bankAml,
     adulthoodHousing: raw.adulthoodHousing,
@@ -2646,6 +2692,48 @@ export function normalizeSaveGame(
     ownedMotoAccessories: Array.isArray(raw.ownedMotoAccessories)
       ? raw.ownedMotoAccessories.filter((x): x is string => typeof x === 'string')
       : [],
+    activeFreightRental:
+      raw.activeFreightRental &&
+      typeof raw.activeFreightRental === 'object' &&
+      typeof (raw.activeFreightRental as Partial<ActiveFreightRental>).vehicleId === 'string' &&
+      typeof (raw.activeFreightRental as Partial<ActiveFreightRental>).expiresDate === 'string' &&
+      (raw.activeFreightRental as Partial<ActiveFreightRental>).expiresDate! >= safeDate
+        ? (raw.activeFreightRental as ActiveFreightRental)
+        : null,
+    internationalFreightStats:
+      raw.internationalFreightStats && typeof raw.internationalFreightStats === 'object'
+        ? {
+            completedCount: Math.max(
+              0,
+              Math.round(Number((raw.internationalFreightStats as Partial<InternationalFreightStats>).completedCount) || 0)
+            ),
+            totalDistanceKm: Math.max(
+              0,
+              Math.round(Number((raw.internationalFreightStats as Partial<InternationalFreightStats>).totalDistanceKm) || 0)
+            ),
+            totalNetEarnedPln: Math.round(
+              (Number((raw.internationalFreightStats as Partial<InternationalFreightStats>).totalNetEarnedPln) || 0) * 100
+            ) / 100,
+            totalFuelCostPln: Math.round(
+              (Number((raw.internationalFreightStats as Partial<InternationalFreightStats>).totalFuelCostPln) || 0) * 100
+            ) / 100,
+            totalTollCostPln: Math.round(
+              (Number((raw.internationalFreightStats as Partial<InternationalFreightStats>).totalTollCostPln) || 0) * 100
+            ) / 100,
+            totalRentalCostPln: Math.round(
+              (Number((raw.internationalFreightStats as Partial<InternationalFreightStats>).totalRentalCostPln) || 0) * 100
+            ) / 100,
+            lastDeliveryDate:
+              typeof (raw.internationalFreightStats as Partial<InternationalFreightStats>).lastDeliveryDate === 'string'
+                ? (raw.internationalFreightStats as Partial<InternationalFreightStats>).lastDeliveryDate
+                : undefined,
+            recentDeliveries: Array.isArray(
+              (raw.internationalFreightStats as Partial<InternationalFreightStats>).recentDeliveries
+            )
+              ? (raw.internationalFreightStats as InternationalFreightStats).recentDeliveries.slice(0, 20)
+              : [],
+          }
+        : undefined,
   };
 }
 

@@ -44,6 +44,7 @@ import { LegalStatusBadge } from './components/LegalStatusBadge';
 import { LiveSceneView } from './components/LiveSceneView';
 import { LoansView } from './components/LoansView';
 import { MeCharacterView } from './components/MeCharacterView';
+import { SaveCharacterAvatar } from './components/PlayerCharacterSprite';
 import { OverviewView } from './components/OverviewView';
 import { ParentsView } from './components/ParentsView';
 import { AdulthoodHousingModals } from './components/AdulthoodHousingModals';
@@ -917,11 +918,10 @@ export default function App() {
 
         {/* Active Character Compact Summary */}
         <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3">
-          <img
-            src={ASSETS_IMAGES.playerAvatar}
-            alt={activeSave.playerName}
-            referrerPolicy="no-referrer"
-            className="h-10 w-10 rounded-lg object-cover object-top bg-[#223747] border border-slate-200 dark:border-slate-700 shrink-0"
+          <SaveCharacterAvatar
+            save={activeSave}
+            variant="portrait"
+            className="h-10 w-10 rounded-lg border border-slate-200 dark:border-slate-700"
           />
           <div className="min-w-0">
             <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">

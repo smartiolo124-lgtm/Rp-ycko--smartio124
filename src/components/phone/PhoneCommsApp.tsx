@@ -1389,7 +1389,8 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
                       )}
                     </div>
                   </div>
-                ))}
+                );
+              })}
               </div>
             </div>
 

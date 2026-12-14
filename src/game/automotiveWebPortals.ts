@@ -3713,7 +3713,8 @@ export function evaluateRentalDisputeReply(
 
 export function buyPortalVehicle(
   save: SaveGame,
-  offer: AutomotivePortalOffer
+  offer: AutomotivePortalOffer,
+  paymentMethod: 'bank' | 'cash' = 'cash'
 ): { nextSave: SaveGame; error?: string; message?: string } {
   if (!offer.canBuy || typeof offer.purchasePricePln !== 'number') {
     return { nextSave: save, error: 'Ten pojazd jest dostępny wyłącznie w systemie wynajmu.' };
@@ -3726,28 +3727,47 @@ export function buyPortalVehicle(
 
   const price = offer.purchasePricePln;
   const currentBank = save.bankBalance ?? save.balance;
-  if (currentBank < price) {
+  const currentCash = save.cashBalance ?? 0;
+
+  if (paymentMethod === 'bank' && currentBank < price) {
     return {
       nextSave: save,
       error: `Niewystarczające środki na koncie bankowym! Cena pojazdu: ${formatPLN(price)}, dostępne saldo mBank: ${formatPLN(currentBank)}.`,
     };
   }
+  if (paymentMethod === 'cash' && currentCash < price) {
+    return {
+      nextSave: save,
+      error: `Niewystarczająca ilość gotówki w portfelu! Cena pojazdu: ${formatPLN(price)}, dostępna gotówka: ${formatPLN(currentCash)}.`,
+    };
+  }
 
   const boughtCar = buildOwnedCarFromPortalOffer(offer, save, { isRental: false });
+  boughtCar.purchasedPaymentMethod = paymentMethod;
+
   const portalMeta = PORTAL_META[offer.portalKey];
 
-  const nextBankBalance = currentBank - price;
-  const nextBalance = nextBankBalance + (save.cashBalance ?? 0);
+  let nextBankBalance = currentBank;
+  let nextCashBalance = currentCash;
+  let txs: BankTransaction[] = save.transactions || [];
 
-  const tx: BankTransaction = {
-    id: `tx-portal-buy-${Date.now()}`,
-    date: save.currentDate,
-    title: `Zakup pojazdu (${portalMeta.name}): ${offer.brand} ${offer.model} (${offer.year})`,
-    counterparty: `${portalMeta.name} · ${offer.sellerName}`,
-    category: 'car',
-    amount: -price,
-    balanceAfter: nextBankBalance,
-  };
+  if (paymentMethod === 'bank') {
+    nextBankBalance = currentBank - price;
+    const tx: BankTransaction = {
+      id: `tx-portal-buy-${Date.now()}`,
+      date: save.currentDate,
+      title: `Zakup pojazdu (${portalMeta.name}) - Przelew: ${offer.brand} ${offer.model} (${offer.year})`,
+      counterparty: `${portalMeta.name} · ${offer.sellerName}`,
+      category: 'car',
+      amount: -price,
+      balanceAfter: nextBankBalance,
+    };
+    txs = [tx, ...txs];
+  } else {
+    nextCashBalance = currentCash - price;
+  }
+
+  const nextBalance = nextBankBalance + nextCashBalance;
 
   const purchaseRecord: PortalPurchaseRecord = {
     id: `pur-${offer.id}-${Date.now()}`,
@@ -3763,13 +3783,15 @@ export function buyPortalVehicle(
     kind: 'buy',
   };
 
-  const message = `Kupiono ${offer.brand} ${offer.model} (${offer.year}) na portalu ${portalMeta.name} za ${formatPLN(price)}! Pojazd został zarejestrowany (${boughtCar.plateNumber}) i zaparkowany w Twoim garażu.`;
+  const paymentLabel = paymentMethod === 'bank' ? 'przelewem z mBanku' : 'gotówką';
+  const message = `Kupiono ${offer.brand} ${offer.model} (${offer.year}) na portalu ${portalMeta.name} za ${formatPLN(price)} (${paymentLabel})! Pojazd został zarejestrowany (${boughtCar.plateNumber}) i zaparkowany w Twoim garażu.`;
 
   return {
     nextSave: {
       ...save,
       balance: nextBalance,
       bankBalance: nextBankBalance,
+      cashBalance: nextCashBalance,
       ownedCars: [boughtCar, ...save.ownedCars],
       selectedCarId: boughtCar.id,
       automotivePortals: {
@@ -3780,7 +3802,7 @@ export function buyPortalVehicle(
             ? [...state.purchasedOfferIds, offer.id]
             : state.purchasedOfferIds,
       },
-      transactions: [tx, ...save.transactions].slice(0, 100),
+      transactions: txs.slice(0, 100),
       events: [
         {
           id: `ev-portal-buy-${Date.now()}`,
@@ -3796,6 +3818,7 @@ export function buyPortalVehicle(
     message,
   };
 }
+
 
 export function sellPlayerTruckOnPortal(
   save: SaveGame,

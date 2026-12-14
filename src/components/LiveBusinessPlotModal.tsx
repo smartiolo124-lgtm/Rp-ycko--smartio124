@@ -5,6 +5,7 @@ import {
   Briefcase,
   Building2,
   Check,
+  Flame,
   MapPin,
   Navigation,
   PauseCircle,
@@ -15,6 +16,7 @@ import {
   Sparkles,
   UserMinus,
   UserPlus,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -35,7 +37,9 @@ import {
   hireBusinessPlotEmployee,
   maintainBusinessPlotCompliance,
   payBusinessObligation,
+  payBusinessPlotPayrollNow,
   performBusinessOwnerShift,
+  resolveBusinessCrisisAction,
   toggleBusinessPlotOpen,
   upgradeBusinessPlotLevel,
 } from '../game/engine';
@@ -76,14 +80,14 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
 
   const downPayment20 = Math.round(plot.price * 0.2);
   const loanPrincipal = plot.price - downPayment20;
-  const loanMonthlyInstallment = calculateMonthlyInstallment(loanPrincipal, 9.5, 48);
+  const loanMonthlyInstallment = calculateMonthlyInstallment(loanPrincipal, 11.5, 48);
 
   const activeIndustry = ownedPlot?.industryId
     ? getBusinessIndustryById(ownedPlot.industryId)
     : null;
   const dailyFin = useMemo(() => {
     if (!ownedPlot || !biz) return null;
-    return computePlotDailyFinancials(plot, ownedPlot, biz.legalForm);
+    return computePlotDailyFinancials(plot, ownedPlot, biz.legalForm, biz.activeCrisis);
   }, [plot, ownedPlot, biz]);
 
   const complianceSnap = useMemo(() => {
@@ -318,7 +322,7 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
                     Wpłata {formatPLN(downPayment20)}
                   </div>
                   <div className="text-[11px] text-slate-400 mt-1 font-mono tabular-nums">
-                    48 rat po {formatPLN(loanMonthlyInstallment)}/mies. (RRSO 9,5%)
+                    48 rat po {formatPLN(loanMonthlyInstallment)}/mies. (RRSO 11,5%)
                   </div>
                 </button>
               </div>
@@ -341,6 +345,77 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
           {/* CASE C: OWNED PLOT -> ACTIVE OPERATIONS DASHBOARD */}
           {isCompanyActive && ownedPlot && activeIndustry && dailyFin && !showIndustryChanger && (
             <div className="space-y-5">
+              {/* Active Severe Crisis Alert Banner */}
+              {biz?.activeCrisis && (dailyFin.crisisActiveHere || !biz.activeCrisis.affectedPlotId) && (() => {
+                const cr = biz.activeCrisis;
+                const ownerDoneToday = cr.lastOwnerInterventionDate === save.currentDate;
+                return (
+                  <div className="rounded-xl border border-rose-500/70 bg-rose-950/45 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-rose-200">
+                        <Flame className="w-4 h-4 text-rose-400 shrink-0" />
+                        <span>CIĘŻKI KRYZYS FIRMOWY · {cr.categoryLabel}</span>
+                      </div>
+                      <span className="font-mono text-xs font-bold text-rose-300 tabular-nums">
+                        Pozostało {cr.daysLeft}/{cr.totalDays} dni
+                      </span>
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-white">{cr.title}</div>
+                      <p className="text-[11px] text-rose-100/85 mt-1 leading-relaxed">
+                        {cr.description} (Przychód -{Math.round((1 - cr.revenueMultiplier) * 100)}%,
+                        koszty op. +{Math.round((cr.operatingCostMultiplier - 1) * 100)}%, dodatkowa
+                        strata -{formatPLN(cr.dailyExtraDrainPln)}/dzień).
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleAction(resolveBusinessCrisisAction(save, 'full'))}
+                        className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold text-left cursor-pointer"
+                      >
+                        <div>Pełna restrukturyzacja</div>
+                        <div className="font-mono text-[11px] text-emerald-100 tabular-nums">
+                          {formatPLN(cr.fullFixCost)} · kończy kryzys
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(cr.partialApplied)}
+                        onClick={() => handleAction(resolveBusinessCrisisAction(save, 'partial'))}
+                        className={`py-2 px-3 rounded-xl text-xs font-bold text-left ${
+                          cr.partialApplied
+                            ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                            : 'bg-amber-600 hover:bg-amber-500 text-white cursor-pointer'
+                        }`}
+                      >
+                        <div>{cr.partialApplied ? 'Plan doraźny wdrożony' : 'Pakiet doraźny (-50% strat)'}</div>
+                        <div className="font-mono text-[11px] opacity-90 tabular-nums">
+                          {formatPLN(cr.partialFixCost)}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={ownerDoneToday}
+                        onClick={() =>
+                          handleAction(resolveBusinessCrisisAction(save, 'owner_intervention'))
+                        }
+                        className={`py-2 px-3 rounded-xl text-xs font-bold text-left ${
+                          ownerDoneToday
+                            ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                            : 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'
+                        }`}
+                      >
+                        <div>{ownerDoneToday ? 'Interwencja dziś użyta' : 'Interwencja właściciela'}</div>
+                        <div className="font-mono text-[11px] opacity-90 tabular-nums">
+                          -28% Energii · +3h · skraca czas
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Live Financial KPI Strip */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
@@ -349,36 +424,43 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
                     +{formatPLN(dailyFin.dailyRevenue)}
                   </div>
                   <div className="text-[10px] text-slate-400 mt-0.5">
-                    {dailyFin.synergyBonusPct > 0
-                      ? `Zawiera bonus lokalizacji +${dailyFin.synergyBonusPct}%`
-                      : 'Standardowa strefa'}
+                    {dailyFin.crisisActiveHere
+                      ? 'Kryzys obniża utarg!'
+                      : dailyFin.synergyBonusPct > 0
+                        ? `Bonus lokalizacji +${dailyFin.synergyBonusPct}%`
+                        : 'Standardowa strefa'}
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
-                  <div className="text-[11px] text-slate-400">Koszty dzienne</div>
+                  <div className="text-[11px] text-slate-400">Koszty operacyjne / d</div>
                   <div className="font-mono text-base font-bold text-rose-300 tabular-nums mt-0.5">
-                    -{formatPLN(dailyFin.dailyCost)}
+                    -{formatPLN(dailyFin.dailyOperatingCost)}
                   </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    Towar, media i pensje ({ownedPlot.employees} os.)
+                  <div className="text-[10px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                    Towar, media i czynsz ({formatPLN(dailyFin.monthlyFixedCost)}/m)
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
+                  <div className="text-[11px] text-slate-400">Rezerwa płac / dzień</div>
+                  <div className="font-mono text-base font-bold text-indigo-300 tabular-nums mt-0.5">
+                    -{formatPLN(dailyFin.dailyPayrollReserve)}
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                    Naliczone w mies.: {formatPLN(Math.round(ownedPlot.monthlyAccruedPayroll || 0))}
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
                   <div className="text-[11px] text-slate-400">Zysk netto / dzień</div>
-                  <div className="font-mono text-base font-bold text-white tabular-nums mt-0.5">
+                  <div
+                    className={`font-mono text-base font-bold tabular-nums mt-0.5 ${
+                      dailyFin.dailyNet >= 0 ? 'text-white' : 'text-rose-400'
+                    }`}
+                  >
                     {formatPLN(dailyFin.dailyNet, true)}
                   </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    ~{formatPLN(dailyFin.dailyNet * 30)}/mies.
-                  </div>
-                </div>
-                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
-                  <div className="text-[11px] text-slate-400">Reputacja i poziom</div>
-                  <div className="font-mono text-base font-bold text-sky-300 tabular-nums mt-0.5">
-                    {Math.round(ownedPlot.reputation)}/100 · Poz. {ownedPlot.level}/5
-                  </div>
                   <div className="text-[10px] text-slate-400 mt-0.5 font-mono tabular-nums">
-                    Zarobiono: {formatPLN(ownedPlot.totalNetProfitEarned)}
+                    Poz. {ownedPlot.level}/5 · Rep. {Math.round(ownedPlot.reputation)}/100 · Zarob.{' '}
+                    {formatPLN(ownedPlot.totalNetProfitEarned)}
                   </div>
                 </div>
               </div>
@@ -392,8 +474,8 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
                       Praca własna właściciela
                     </div>
                     <p className="text-[11px] text-slate-300 mt-1 leading-relaxed">
-                      {activeIndustry.ownerShiftLabel}. Daje dodatkowy utarg bezpośrednio na konto
-                      firmowe i +3 pkt reputacji.
+                      {activeIndustry.ownerShiftLabel}. Daje dodatkowy utarg na konto firmowe oraz
+                      +2 pkt reputacji (min. 22% energii, -20% En, +7 stresu).
                     </p>
                   </div>
                   <button
@@ -413,45 +495,66 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
                 </div>
 
                 <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 flex flex-col justify-between gap-3">
-                  <div>
+                  <div className="space-y-1.5">
                     <div className="text-xs font-bold text-white">
                       Personel lokalu ({ownedPlot.employees} / 5)
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
                       Każdy pracownik podnosi przychód o{' '}
                       <strong className="text-emerald-400 font-mono">
                         +{formatPLN(activeIndustry.employeeDailyRevenueBoost)}/dzień
                       </strong>{' '}
-                      (pensja {formatPLN(activeIndustry.employeeMonthlyWage)}/mies., rekrutacja 1 500 zł).
+                      (pensja {formatPLN(activeIndustry.employeeMonthlyWage)}/mies., rekrutacja 2 200 zł,
+                      odprawa 35% przy zwolnieniu).
                     </p>
+                    {ownedPlot.employees > 0 && (
+                      <div className="text-[10.5px] font-mono text-indigo-300 tabular-nums">
+                        Naliczone płace w tym mies.:{' '}
+                        {formatPLN(Math.round(ownedPlot.monthlyAccruedPayroll || 0))}
+                      </div>
+                    )}
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={ownedPlot.employees >= 5}
-                      onClick={() => handleAction(hireBusinessPlotEmployee(save, plot.id))}
-                      className={`py-2 px-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1 ${
-                        ownedPlot.employees < 5
-                          ? 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'
-                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                      }`}
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      Zatrudnij
-                    </button>
-                    <button
-                      type="button"
-                      disabled={ownedPlot.employees <= 0}
-                      onClick={() => handleAction(fireBusinessPlotEmployee(save, plot.id))}
-                      className={`py-2 px-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1 ${
-                        ownedPlot.employees > 0
-                          ? 'bg-slate-800 hover:bg-rose-700 text-slate-200 cursor-pointer'
-                          : 'bg-slate-900 text-slate-600 cursor-not-allowed'
-                      }`}
-                    >
-                      <UserMinus className="w-3.5 h-3.5" />
-                      Zwolnij
-                    </button>
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={ownedPlot.employees >= 5}
+                        onClick={() => handleAction(hireBusinessPlotEmployee(save, plot.id))}
+                        className={`py-2 px-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1 ${
+                          ownedPlot.employees < 5
+                            ? 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'
+                            : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        Zatrudnij
+                      </button>
+                      <button
+                        type="button"
+                        disabled={ownedPlot.employees <= 0}
+                        onClick={() => handleAction(fireBusinessPlotEmployee(save, plot.id))}
+                        className={`py-2 px-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1 ${
+                          ownedPlot.employees > 0
+                            ? 'bg-slate-800 hover:bg-rose-700 text-slate-200 cursor-pointer'
+                            : 'bg-slate-900 text-slate-600 cursor-not-allowed'
+                        }`}
+                      >
+                        <UserMinus className="w-3.5 h-3.5" />
+                        Zwolnij
+                      </button>
+                    </div>
+                    {(ownedPlot.monthlyAccruedPayroll || 0) >= 50 && (
+                      <button
+                        type="button"
+                        onClick={() => handleAction(payBusinessPlotPayrollNow(save, plot.id))}
+                        className="w-full py-1.5 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Wallet className="w-3.5 h-3.5" />
+                        <span>
+                          Wypłać zaliczkę pensji ({formatPLN(Math.round(ownedPlot.monthlyAccruedPayroll || 0))})
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -461,8 +564,8 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
                       Modernizacja obiektu ({ownedPlot.level} / 5)
                     </div>
                     <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
-                      Nowoczesne maszyny, większa wydajność i lepsza obsługa klientów (+28% bazowego
-                      przychodu i +6 reputacji).
+                      Nowoczesne maszyny, większa wydajność i obsługa (+15% bazowego przychodu,
+                      +18% kosztów operacyjnych i +4 reputacji).
                     </p>
                   </div>
                   <button

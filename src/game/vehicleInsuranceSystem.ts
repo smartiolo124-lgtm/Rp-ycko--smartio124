@@ -143,7 +143,7 @@ export function getTheftInsurerSpec(id: TheftInsurerId): TheftInsurerSpec {
 export function resolveOwnedVehicleKind(car: OwnedCar): 'car' | 'moto' | 'quad' | 'truck' {
   if (car.isTruckCatC || car.config?.isTruckCatC) return 'truck';
   if (car.motoSpec) {
-    const cat = String(car.motoSpec.category || '').toLowerCase();
+    const cat = String(car.motoSpec.motoCategory || '').toLowerCase();
     if (cat.includes('quad')) return 'quad';
     return 'moto';
   }
@@ -175,9 +175,9 @@ export function listInsurableVehicles(save: SaveGame): InsurableVehicleTarget[] 
     results.push({
       vehicleId: truck.uid,
       vehicleKind: 'truck',
-      vehicleLabel: `${truck.brand} ${truck.modelName} (${truck.year})`,
-      plateNumber: truck.plateNumber,
-      estimatedValuePln: Math.max(45000, Math.round(truck.currentValue || 180000)),
+      vehicleLabel: `${truck.brand} ${truck.model} (${truck.year})`,
+      plateNumber: truck.plate,
+      estimatedValuePln: Math.max(45000, Math.round(truck.purchasePrice || 180000)),
       hasAlarm: true,
       hasImmobilizer: true,
       isLuxuryOrSport: false,
@@ -517,9 +517,9 @@ export function submitVehicleTheftClaim(
 
   const theftKind = isWholeStolen
     ? 'caly_pojazd'
-    : car?.lastContentsTheft && car.lastContentsTheft.stolenCash > 0 && car.lastContentsTheft.stolenItemsSummary.length > 0
+    : car?.lastContentsTheft && car.lastContentsTheft.stolenCashPln > 0 && car.lastContentsTheft.stolenItemsSummary.length > 0
       ? 'zawartosc_i_gotowka'
-      : car?.lastContentsTheft && car.lastContentsTheft.stolenCash > 0
+      : car?.lastContentsTheft && car.lastContentsTheft.stolenCashPln > 0
         ? 'gotowka_ze_schowka'
         : 'przedmioty_z_bagaznika';
 
@@ -531,7 +531,7 @@ export function submitVehicleTheftClaim(
     : Math.min(
         policy.contentsCoverageLimitPln,
         Math.round(
-          (car?.lastContentsTheft?.stolenCash || 0) +
+          (car?.lastContentsTheft?.stolenCashPln || 0) +
             (car?.lastContentsTheft?.stolenItemsSummary?.length || 0) * 180
         )
       );

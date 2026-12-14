@@ -1188,7 +1188,7 @@ export function CarCashStashModal({
                               {spec?.icon ?? '📦'} {spec?.name ?? stack.itemId}
                             </p>
                             <p className="text-[10px] text-slate-500 font-mono">
-                              Ilość w bagażniku: {stack.qty} szt.
+                              Ilość w bagażniku: {stack.quantity} szt.
                             </p>
                           </div>
                           <button
@@ -1218,7 +1218,7 @@ export function CarCashStashModal({
 
               <div className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-3">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Przenieś z plecaka ({backpackStacks.reduce((s, i) => s + i.qty, 0)} szt.)
+                  Przenieś z plecaka ({backpackStacks.reduce((s, i) => s + i.quantity, 0)} szt.)
                 </p>
                 {backpackStacks.length === 0 ? (
                   <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 text-center text-xs text-slate-500">
@@ -1238,7 +1238,7 @@ export function CarCashStashModal({
                               {spec?.icon ?? '📦'} {spec?.name ?? stack.itemId}
                             </p>
                             <p className="text-[10px] text-slate-500 font-mono">
-                              W plecaku: {stack.qty} szt.
+                              W plecaku: {stack.quantity} szt.
                             </p>
                           </div>
                           <button

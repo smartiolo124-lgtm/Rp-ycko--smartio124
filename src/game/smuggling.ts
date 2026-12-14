@@ -96,14 +96,21 @@ export function getCarSmugglingProfile(car: OwnedCar): CarSmugglingProfile {
   const showroomSpec = SHOWROOM_MODELS.find((m) => m.id === car.config.modelId);
   const isVan =
     showroomSpec?.series === 'utility' ||
+    Boolean(car.isDeliveryVan || car.config?.isDeliveryVan) ||
     VAN_KEYWORDS.some((kw) => modelText.includes(kw));
 
-  if (isVan) {
+  const actualPayload =
+    car.payloadKg ??
+    car.config?.payloadKg ??
+    showroomSpec?.payloadKg ??
+    (isVan ? 1200 : car.config?.bodyType === 'suv' ? 600 : 400);
+
+  if (isVan || car.isTruckCatC || car.config?.isTruckCatC) {
     return {
       tier: 'van',
-      maxKg: 500,
-      tierLabel: 'Dostawczak (do 500 kg)',
-      shortTierLabel: 'Dostawczak · 500 kg',
+      maxKg: Math.max(900, actualPayload),
+      tierLabel: `Dostawczak / Ciężarówka (do ${Math.max(900, actualPayload)} kg)`,
+      shortTierLabel: `Dostawczak · ${Math.max(900, actualPayload)} kg`,
     };
   }
 
@@ -114,17 +121,17 @@ export function getCarSmugglingProfile(car: OwnedCar): CarSmugglingProfile {
   ) {
     return {
       tier: 'medium',
-      maxKg: 250,
-      tierLabel: 'Większe auto (do 250 kg)',
-      shortTierLabel: 'Większe · 250 kg',
+      maxKg: Math.max(450, actualPayload),
+      tierLabel: `Większe auto (do ${Math.max(450, actualPayload)} kg)`,
+      shortTierLabel: `Większe · ${Math.max(450, actualPayload)} kg`,
     };
   }
 
   return {
     tier: 'small',
-    maxKg: 100,
-    tierLabel: 'Małe auto (do 100 kg)',
-    shortTierLabel: 'Małe · 100 kg',
+    maxKg: Math.max(200, actualPayload),
+    tierLabel: `Małe auto (do ${Math.max(200, actualPayload)} kg)`,
+    shortTierLabel: `Małe · ${Math.max(200, actualPayload)} kg`,
   };
 }
 

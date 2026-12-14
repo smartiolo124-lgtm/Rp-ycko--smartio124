@@ -693,6 +693,49 @@ export const PhoneMSadApp: React.FC<PhoneMSadAppProps> = ({
                           ))}
                         </ul>
 
+                        {(activeCase.policeEvidencePhotos?.length ||
+                          activeCase.policeBreathReadings?.length ||
+                          activeCase.policeDrugSummary) && (
+                          <div className="rounded-lg border border-sky-200 bg-sky-50/80 p-2 space-y-1.5 text-[10px]">
+                            <p className="font-extrabold text-sky-950 uppercase tracking-wide">
+                              📸 Materiał dowodowy Policji
+                            </p>
+                            {activeCase.policeEvidencePhotos && activeCase.policeEvidencePhotos.length > 0 && (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {activeCase.policeEvidencePhotos.map((ph, idx) => (
+                                  <div
+                                    key={ph.id}
+                                    className="rounded border border-sky-200 bg-white px-2 py-1 font-mono text-[9.5px] text-slate-800"
+                                  >
+                                    <div className="flex items-center justify-between font-bold">
+                                      <span>FOTORADAR #{idx + 1}</span>
+                                      <span className={ph.unreadable ? 'text-amber-700' : 'text-rose-700'}>
+                                        {ph.measuredSpeedKmh}/{ph.limitKmh} km/h
+                                      </span>
+                                    </div>
+                                    <div className="text-slate-600">
+                                      Tablica: {ph.unreadable ? 'NIECZYTELNA' : ph.plateNumber}
+                                    </div>
+                                    <div className="text-slate-500">
+                                      {ph.dateStr} {ph.timeStr} · {ph.locationLabel}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {activeCase.policeBreathReadings && activeCase.policeBreathReadings.length > 0 && (
+                              <div className="rounded border border-amber-200 bg-amber-50 px-2 py-1 font-mono text-[9.5px] text-amber-950">
+                                AlcoSensor: {activeCase.policeBreathReadings.join(' · ')}
+                              </div>
+                            )}
+                            {activeCase.policeDrugSummary && (
+                              <div className="rounded border border-indigo-200 bg-indigo-50 px-2 py-1 font-mono text-[9.5px] text-indigo-950">
+                                WipeAlyser: {activeCase.policeDrugSummary}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between gap-2 text-[10px]">
                           <span className="text-slate-500">Grożący wymiar kary z akt:</span>
                           <span className="font-mono font-extrabold text-rose-700">

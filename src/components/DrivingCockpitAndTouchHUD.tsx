@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
   Backpack,
   BatteryCharging,
@@ -16,12 +18,14 @@ import {
   Lightbulb,
   Lock,
   Map as MapIcon,
+  Menu,
   Monitor,
   Navigation,
   OctagonAlert,
   Plug,
   Power,
   Radio,
+  RotateCcw,
   Sliders,
   Sparkles,
   Thermometer,
@@ -33,6 +37,11 @@ import {
 } from 'lucide-react';
 import { carHasFactoryDriveModes, OwnedCar } from '../game/cars';
 import { drawRoundedRect } from './liveSceneCanvas';
+import type {
+  DrivingCameraViewMode,
+  DrivingControlsSettings,
+  VehicleCameraSettings,
+} from './drivingCameraPrefs';
 
 export type GearboxPosition = 'P' | 'R' | 'N' | 'D' | 'S';
 export type TouchInputDirection = 'left' | 'right' | 'up' | 'down';
@@ -1804,6 +1813,14 @@ export interface DrivingBottomCockpitDockProps {
   onToggleCameraMode?: () => void;
   engineAudioMuted?: boolean;
   onToggleEngineAudio?: () => void;
+  cameraSettings?: VehicleCameraSettings;
+  onChangeCameraSettings?: (next: VehicleCameraSettings) => void;
+  onResetCameraSettings?: () => void;
+  controlsSettings?: DrivingControlsSettings;
+  onChangeControlsSettings?: (next: DrivingControlsSettings) => void;
+  cameraPanelOpen?: boolean;
+  onToggleCameraPanel?: () => void;
+  onSelectCameraView?: (mode: DrivingCameraViewMode | 'top_down') => void;
 }
 
 export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> = ({
@@ -1870,6 +1887,14 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   onToggleCameraMode,
   engineAudioMuted = false,
   onToggleEngineAudio,
+  cameraSettings,
+  onChangeCameraSettings,
+  onResetCameraSettings,
+  controlsSettings,
+  onChangeControlsSettings,
+  cameraPanelOpen = false,
+  onToggleCameraPanel,
+  onSelectCameraView,
 }) => {
   const [localTouchUi, setLocalTouchUi] = useState({
     left: false,
@@ -1878,7 +1903,6 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
     down: false,
   });
   const [toolsDrawerOpen, setToolsDrawerOpen] = useState(false);
-  const [showDesktopPedals, setShowDesktopPedals] = useState(false);
 
   const driveSystem =
     driveSystemProp || modeSystem || brandSystem || getBrandDriveModeSystem(car);
@@ -1980,113 +2004,536 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   });
 
   const lightsOn = headlightsMode !== 'off';
+  const lightsStatusText =
+    headlightsMode === 'low' ? 'ON' : headlightsMode === 'drl' ? 'DRL' : 'OFF';
   const lightsLabel =
     headlightsMode === 'low'
-      ? 'Światła ON'
+      ? 'Światła mijania: ON'
       : headlightsMode === 'drl'
         ? hasAutoLights
-          ? 'Auto DRL'
-          : 'DRL ON'
-        : 'Światła OFF';
+          ? 'Światła dzienne: Auto DRL'
+          : 'Światła dzienne: DRL'
+        : 'Światła: OFF';
 
-  const roadZonePill = (
-    <button
-      type="button"
-      onClick={() => onOpenSpeedLimit?.()}
-      title="Kliknij, aby ustawić ogranicznik prędkości"
-      className={`h-8 rounded-lg px-2 sm:px-2.5 inline-flex items-center gap-1.5 border shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all active:scale-[0.97] cursor-pointer shrink-0 whitespace-nowrap ${
-        isSpeedingNow
-          ? 'border-rose-400/75 bg-[#2a1219] text-rose-100'
-          : 'border-white/[0.11] bg-[#181e29] hover:bg-[#212938] text-slate-100'
-      }`}
+  const autoBtnBase =
+    'rounded-lg border shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_2px_6px_rgba(0,0,0,0.35)] transition-all duration-150 active:scale-[0.96] active:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 cursor-pointer select-none';
+
+  const btnScale = Math.max(0.75, Math.min(1.3, controlsSettings?.buttonSize ?? 1));
+  const btnOpacity = Math.max(0.3, Math.min(0.95, controlsSettings?.buttonOpacity ?? 0.68));
+  const steerSizePx = Math.round(48 * btnScale);
+  const pedalW = Math.round(40 * btnScale);
+  const brakeH = Math.round(50 * btnScale);
+  const gasH = Math.round(68 * btnScale);
+
+  const curCam: VehicleCameraSettings = cameraSettings ?? {
+    viewMode: 'cockpit',
+    zoom: 1,
+    heightOffset: 0,
+    distanceOffset: 0,
+    pitchDeg: 0,
+  };
+  const curCtrl: DrivingControlsSettings = controlsSettings ?? {
+    buttonSize: 1,
+    buttonOpacity: 0.68,
+  };
+
+  const activeCameraTab: DrivingCameraViewMode | 'top_down' =
+    cameraMode === 'top_down' ? 'top_down' : curCam.viewMode;
+
+  const gearboxCapsule = (
+    <div
+      className="inline-flex items-center gap-0.5 rounded-full bg-[#090d14]/80 border border-white/[0.14] p-0.5 backdrop-blur-md shadow-[0_4px_14px_rgba(0,0,0,0.45)]"
+      role="group"
+      aria-label="Skrzynia biegów"
     >
-      <span className="text-[10px] font-bold tracking-wide uppercase">
-        {roadBadge}
-      </span>
-      <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-white border-2 border-[#dc2626] text-[9px] font-black text-slate-950 leading-none shadow-xs tabular-nums">
-        {speedLimitKmh}
-      </span>
-    </button>
+      {(['P', 'R', 'N', 'D', 'S'] as GearboxPosition[]).map((g) => {
+        const isSelected = gearbox === g;
+        const activeClasses =
+          g === 'P'
+            ? 'border-sky-400/80 bg-sky-600 text-white shadow-[0_0_8px_rgba(2,132,199,0.5)]'
+            : g === 'R'
+              ? 'border-rose-400/80 bg-rose-600 text-white shadow-[0_0_8px_rgba(225,29,72,0.5)]'
+              : g === 'N'
+                ? 'border-slate-300/60 bg-slate-600 text-white'
+                : g === 'S'
+                  ? 'border-red-400/80 bg-red-600 text-white shadow-[0_0_8px_rgba(220,38,38,0.5)]'
+                  : 'border-emerald-400/80 bg-emerald-600 text-white shadow-[0_0_8px_rgba(5,150,105,0.5)]';
+
+        return (
+          <button
+            key={g}
+            type="button"
+            onClick={() => onSelectGearbox(g)}
+            aria-pressed={isSelected}
+            className={`w-[22px] h-[22px] rounded-full border font-mono text-[9.5px] font-black leading-none transition-all duration-150 active:scale-[0.92] cursor-pointer flex items-center justify-center ${
+              isSelected
+                ? activeClasses
+                : 'border-transparent text-slate-300 hover:text-white hover:bg-white/10'
+            }`}
+          >
+            {g}
+          </button>
+        );
+      })}
+    </div>
   );
 
+  const cameraPanelNode = cameraPanelOpen ? (
+    <div className="pointer-events-auto w-[min(340px,calc(100vw-20px))] max-h-[60vh] overflow-y-auto rounded-2xl border border-white/[0.15] bg-[#0b0f17]/92 p-3 shadow-[0_18px_48px_rgba(0,0,0,0.82)] backdrop-blur-xl space-y-2.5 text-slate-100">
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Camera className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          <span className="text-xs font-extrabold tracking-tight truncate">
+            Kamera i sterowanie
+          </span>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {onResetCameraSettings && (
+            <button
+              type="button"
+              onClick={onResetCameraSettings}
+              title="Przywróć domyślne ustawienia kamery dla tego pojazdu"
+              className="h-7 px-2 inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 hover:bg-amber-500/25 text-[10px] font-bold text-amber-200 cursor-pointer active:scale-95"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>RESET</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onToggleCameraPanel?.()}
+            className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-white/[0.12] bg-white/[0.06] hover:bg-white/[0.12] text-slate-300 hover:text-white cursor-pointer"
+            aria-label="Zamknij ustawienia kamery"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* View Mode Switcher */}
+      <div className="space-y-1">
+        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          Tryb kamery
+        </div>
+        <div className="grid grid-cols-4 gap-1">
+          {(
+            [
+              { id: 'cockpit', label: 'KOKPIT' },
+              { id: 'hood', label: 'MASKA' },
+              { id: 'exterior', label: 'ZEWNĘTRZNY' },
+              { id: 'top_down', label: 'MAPA 2D' },
+            ] as const
+          ).map((item) => {
+            const active = activeCameraTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  if (onSelectCameraView) {
+                    onSelectCameraView(item.id);
+                  } else if (item.id === 'top_down') {
+                    if (cameraMode !== 'top_down') onToggleCameraMode?.();
+                  } else {
+                    if (cameraMode === 'top_down') onToggleCameraMode?.();
+                    onChangeCameraSettings?.({ ...curCam, viewMode: item.id });
+                  }
+                }}
+                className={`h-8 rounded-lg border text-[9.5px] font-extrabold tracking-tight transition-all cursor-pointer active:scale-95 whitespace-nowrap px-1 ${
+                  active
+                    ? 'border-sky-400/80 bg-sky-600 text-white shadow-[0_0_12px_rgba(2,132,199,0.45)]'
+                    : 'border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] text-slate-300'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Live 3D Cockpit & Hood Camera Sliders */}
+      {cameraMode === 'cockpit_3d' && onChangeCameraSettings && (
+        <div className="space-y-2 pt-1 border-t border-white/[0.08]">
+          <div className="space-y-0.5">
+            <div className="flex items-center justify-between text-[10.5px]">
+              <span className="font-semibold text-slate-200">Zoom (przybliżenie)</span>
+              <span className="font-mono font-bold text-sky-300 tabular-nums">
+                {Math.round(curCam.zoom * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.75}
+              max={1.45}
+              step={0.05}
+              value={curCam.zoom}
+              onChange={(e) =>
+                onChangeCameraSettings({ ...curCam, zoom: Number(e.target.value) })
+              }
+              className="w-full accent-sky-400 cursor-pointer h-1.5"
+            />
+          </div>
+
+          <div className="space-y-0.5">
+            <div className="flex items-center justify-between text-[10.5px]">
+              <span className="font-semibold text-slate-200">Pozycja kamery (góra / dół)</span>
+              <span className="font-mono font-bold text-sky-300 tabular-nums">
+                {curCam.heightOffset >= 0 ? `+${curCam.heightOffset.toFixed(1)}` : curCam.heightOffset.toFixed(1)}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={-3.0}
+              max={4.5}
+              step={0.25}
+              value={curCam.heightOffset}
+              onChange={(e) =>
+                onChangeCameraSettings({ ...curCam, heightOffset: Number(e.target.value) })
+              }
+              className="w-full accent-sky-400 cursor-pointer h-1.5"
+            />
+          </div>
+
+          <div className="space-y-0.5">
+            <div className="flex items-center justify-between text-[10.5px]">
+              <span className="font-semibold text-slate-200">Odległość od kierownicy</span>
+              <span className="font-mono font-bold text-sky-300 tabular-nums">
+                {curCam.distanceOffset >= 0 ? `+${curCam.distanceOffset.toFixed(1)}` : curCam.distanceOffset.toFixed(1)}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={-5.0}
+              max={6.0}
+              step={0.25}
+              value={curCam.distanceOffset}
+              onChange={(e) =>
+                onChangeCameraSettings({ ...curCam, distanceOffset: Number(e.target.value) })
+              }
+              className="w-full accent-sky-400 cursor-pointer h-1.5"
+            />
+          </div>
+
+          <div className="space-y-0.5">
+            <div className="flex items-center justify-between text-[10.5px]">
+              <span className="font-semibold text-slate-200">Kąt widzenia (nachylenie)</span>
+              <span className="font-mono font-bold text-sky-300 tabular-nums">
+                {curCam.pitchDeg >= 0 ? `+${curCam.pitchDeg.toFixed(1)}°` : `${curCam.pitchDeg.toFixed(1)}°`}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={-8.0}
+              max={10.0}
+              step={0.5}
+              value={curCam.pitchDeg}
+              onChange={(e) =>
+                onChangeCameraSettings({ ...curCam, pitchDeg: Number(e.target.value) })
+              }
+              className="w-full accent-sky-400 cursor-pointer h-1.5"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Touch Controls Size & Opacity */}
+      {onChangeControlsSettings && (
+        <div className="space-y-2 pt-1.5 border-t border-white/[0.08]">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Przyciski sterowania
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-0.5">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-slate-200 font-semibold">Rozmiar</span>
+                <span className="font-mono font-bold text-emerald-300 tabular-nums">
+                  {Math.round(curCtrl.buttonSize * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.75}
+                max={1.3}
+                step={0.05}
+                value={curCtrl.buttonSize}
+                onChange={(e) =>
+                  onChangeControlsSettings({
+                    ...curCtrl,
+                    buttonSize: Number(e.target.value),
+                  })
+                }
+                className="w-full accent-emerald-400 cursor-pointer h-1.5"
+              />
+            </div>
+            <div className="space-y-0.5">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-slate-200 font-semibold">Przezroczystość</span>
+                <span className="font-mono font-bold text-emerald-300 tabular-nums">
+                  {Math.round(curCtrl.buttonOpacity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.3}
+                max={0.95}
+                step={0.05}
+                value={curCtrl.buttonOpacity}
+                onChange={(e) =>
+                  onChangeControlsSettings({
+                    ...curCtrl,
+                    buttonOpacity: Number(e.target.value),
+                  })
+                }
+                className="w-full accent-emerald-400 cursor-pointer h-1.5"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      <p className="text-[9.5px] text-slate-400 leading-snug pt-0.5">
+        Ustawienia zapisują się osobno dla:{' '}
+        <span className="text-slate-200 font-semibold">
+          {car.config.brand} {car.config.modelName}
+        </span>
+      </p>
+    </div>
+  ) : null;
+
   const toolsDrawerNode = toolsDrawerOpen ? (
-    <div className="rounded-xl border border-white/[0.12] bg-[#11151d]/95 p-2.5 shadow-[0_14px_36px_rgba(0,0,0,0.68)] space-y-2 backdrop-blur-xl">
+    <div className="pointer-events-auto w-[min(360px,calc(100vw-20px))] max-h-[58vh] overflow-y-auto rounded-2xl border border-white/[0.14] bg-[#0b0f17]/94 p-3 shadow-[0_18px_48px_rgba(0,0,0,0.82)] space-y-2.5 backdrop-blur-xl">
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.08]">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-[11px] font-bold text-white truncate">
             {car.config.brand} {car.config.modelName}
           </span>
           <span className="text-slate-500" aria-hidden="true">·</span>
-          <span className="font-mono text-[10px] text-slate-400 tabular-nums shrink-0">
-            {car.year} · Stan {resolvedTechPct}%
+          <span className="font-mono text-[10px] text-slate-300 tabular-nums shrink-0">
+            Stan {resolvedTechPct}% · {Math.round(fuelPct)}% ⛽ · {Math.round(engineTempC)}°C
           </span>
         </div>
         <button
           type="button"
           onClick={() => setToolsDrawerOpen(false)}
-          className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-white/[0.1] bg-[#181e29] text-slate-300 hover:bg-[#232b3b] hover:text-white cursor-pointer transition-colors"
-          aria-label="Zamknij opcje auta"
+          className={`h-7 w-7 inline-flex items-center justify-center border-white/[0.1] bg-[#171c26] text-slate-300 hover:bg-[#222938] hover:text-white ${autoBtnBase}`}
+          aria-label="Zamknij menu pojazdu"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      {cockpitCompactBar && driveSystem.hasDriveModes && (
-        <div className="flex items-center justify-between gap-1.5 pb-1.5 border-b border-white/[0.08]">
-          <div className="inline-flex items-center gap-0.5 rounded-lg bg-[#0b0e14] border border-white/[0.11] p-0.5 overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {driveSystem.modes.map((m) => {
-              const active = m.id === currentModeId;
-              const activeBg = m.style === 'normal' ? '#2563eb' : m.accentHex;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => onSelectMode(m.id)}
-                  className={`h-7 rounded-md px-2.5 text-[10.5px] font-bold whitespace-nowrap transition-all cursor-pointer ${
-                    active ? 'text-white shadow-sm' : 'text-slate-300 hover:text-white hover:bg-[#19202c]'
-                  }`}
-                  style={
-                    active
-                      ? {
-                          backgroundColor: activeBg,
-                          color: activeBg === '#e2e8f0' || activeBg === '#facc15' ? '#0f172a' : '#ffffff',
-                        }
-                      : undefined
-                  }
-                >
-                  {m.label}
-                </button>
-              );
-            })}
-          </div>
-          {roadZonePill}
+      {/* Inline Telemetry + Road Limit */}
+      <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-slate-300 bg-white/[0.03] rounded-lg px-2 py-1 border border-white/[0.06]">
+        <span>
+          Spalanie: <strong className="text-white">{currentBurnL100.toFixed(1)} L</strong>
+        </span>
+        <span>
+          Bieg: <strong className="text-sky-300">{resolvedGearLabel}</strong>
+        </span>
+        <button
+          type="button"
+          onClick={() => onOpenSpeedLimit?.()}
+          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] font-bold cursor-pointer ${
+            isSpeedingNow
+              ? 'border-rose-400/60 bg-rose-950/60 text-rose-200'
+              : 'border-white/[0.12] bg-white/[0.05] text-slate-200'
+          }`}
+        >
+          <span>{roadBadge}</span>
+          <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white border border-red-600 text-[8px] font-black text-slate-950">
+            {speedLimitKmh}
+          </span>
+        </button>
+      </div>
+
+      {/* Factory Drive Modes */}
+      {driveSystem.hasDriveModes && (
+        <div className="flex items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {driveSystem.modes.map((m) => {
+            const active = m.id === currentModeId;
+            const activeBg = m.style === 'normal' ? '#2563eb' : m.accentHex;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => onSelectMode(m.id)}
+                className={`h-7 rounded-md px-2.5 text-[10.5px] font-bold whitespace-nowrap transition-all active:scale-[0.96] cursor-pointer ${
+                  active
+                    ? 'text-white shadow-sm'
+                    : 'bg-white/[0.05] text-slate-300 hover:text-white hover:bg-[#19202c]'
+                }`}
+                style={
+                  active
+                    ? {
+                        backgroundColor: activeBg,
+                        color:
+                          activeBg === '#e2e8f0' || activeBg === '#facc15'
+                            ? '#0f172a'
+                            : '#ffffff',
+                      }
+                    : undefined
+                }
+              >
+                {m.label}
+              </button>
+            );
+          })}
         </div>
       )}
 
+      {/* Primary Vehicle Functions Grid */}
       <div className="flex flex-wrap items-center gap-1.5">
-        {driveSystem.hasKeylessGo && (
+        {onCycleHeadlights && (
           <button
             type="button"
-            onClick={onToggleEngine}
-            className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
-              engineRunning
-                ? 'border-emerald-400/50 bg-[#10251c] text-emerald-200 hover:bg-[#153125]'
-                : 'border-rose-400/75 bg-[#2a1219] text-rose-200 animate-pulse'
+            onClick={() => onCycleHeadlights()}
+            className={`h-8 inline-flex items-center gap-1.5 px-2.5 text-[10.5px] font-bold whitespace-nowrap ${autoBtnBase} ${
+              lightsMissingViolation
+                ? 'border-rose-400/75 bg-rose-600 text-white'
+                : lightsOn
+                  ? 'border-emerald-400/50 bg-[#10251c] text-emerald-200'
+                  : 'border-white/[0.11] bg-[#171c26] text-slate-200'
             }`}
           >
-            <Power className="w-3.5 h-3.5 shrink-0" />
-            <span>{engineRunning ? 'Stacyjka: ON' : 'Uruchom'}</span>
+            <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+            <span>Światła: {lightsStatusText}</span>
           </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onToggleEngine}
+          className={`h-8 inline-flex items-center gap-1.5 px-2.5 text-[10.5px] font-bold whitespace-nowrap ${autoBtnBase} ${
+            engineRunning
+              ? 'border-emerald-400/50 bg-[#10251c] text-emerald-200'
+              : 'border-rose-400/70 bg-[#2a1219] text-rose-100'
+          }`}
+        >
+          <Power className="w-3.5 h-3.5 shrink-0" />
+          <span>{engineRunning ? 'Stacyjka: ON' : 'Stacyjka: OFF'}</span>
+        </button>
+
+        {(onOpenDestinationModal || onOpenGps) && (
+          <button
+            type="button"
+            onClick={() => {
+              setToolsDrawerOpen(false);
+              if (onOpenDestinationModal) onOpenDestinationModal();
+              else onOpenGps?.();
+            }}
+            className={`h-8 inline-flex items-center gap-1.5 px-2.5 text-[10.5px] font-bold whitespace-nowrap ${autoBtnBase} ${
+              destLabel
+                ? 'border-sky-400/55 bg-[#152236] text-sky-100'
+                : 'border-white/[0.11] bg-[#171c26] text-slate-200'
+            }`}
+          >
+            <Navigation className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+            <span>Cel miasta</span>
+          </button>
+        )}
+
+        {onOpenGps && (
+          <button
+            type="button"
+            onClick={() => onOpenGps()}
+            className={`h-8 inline-flex items-center gap-1.5 px-2.5 text-[10.5px] font-bold whitespace-nowrap ${autoBtnBase} ${
+              isAutopilotActive
+                ? 'border-blue-400/70 bg-blue-600 text-white'
+                : 'border-white/[0.11] bg-[#171c26] text-slate-200'
+            }`}
+          >
+            <MapIcon className="w-3.5 h-3.5 shrink-0 text-sky-300" />
+            <span>{isAutopilotActive ? 'Autopilot: ON' : 'Autopilot GPS'}</span>
+          </button>
+        )}
+
+        {onOpenBackpack && (
+          <button
+            type="button"
+            onClick={() => {
+              setToolsDrawerOpen(false);
+              onOpenBackpack();
+            }}
+            className={`h-8 inline-flex items-center gap-1.5 border-white/[0.11] bg-[#171c26] hover:bg-[#202735] px-2.5 text-[10.5px] font-bold text-slate-200 whitespace-nowrap ${autoBtnBase}`}
+          >
+            <Backpack className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+            <span>Plecak ({backpackCount})</span>
+          </button>
+        )}
+
+        {onToggleCarCharge && (
+          <button
+            type="button"
+            onClick={() => onToggleCarCharge()}
+            disabled={phoneBatteryPct >= phoneMaxChargeCap && !isCarCharging}
+            className={`h-8 inline-flex items-center gap-1.5 border-white/[0.11] bg-[#171c26] hover:bg-[#202735] px-2.5 text-[10.5px] font-bold text-emerald-200 whitespace-nowrap disabled:opacity-50 ${autoBtnBase}`}
+          >
+            {isCarCharging ? (
+              <BatteryCharging className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+            ) : (
+              <Plug className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+            )}
+            <span>{isCarCharging ? `Ładuj (${phoneBatteryPct}%)` : `Ładuj (${phoneBatteryPct}%)`}</span>
+          </button>
+        )}
+
+        {onCycleRadio && (
+          <button
+            type="button"
+            onClick={() => onCycleRadio()}
+            className={`h-8 inline-flex items-center gap-1.5 border-white/[0.11] bg-[#171c26] hover:bg-[#202735] px-2.5 text-[10.5px] font-bold text-slate-200 whitespace-nowrap ${autoBtnBase}`}
+          >
+            <Radio className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+            <span>{radioActive ? radioLabel : 'Radio'}</span>
+          </button>
+        )}
+
+        {radioActive && onToggleRadioMute && (
+          <button
+            type="button"
+            onClick={onToggleRadioMute}
+            className={`h-8 inline-flex items-center gap-1.5 px-2.5 text-[10.5px] font-bold whitespace-nowrap ${autoBtnBase} ${
+              radioMuted
+                ? 'border-rose-400/55 bg-[#2a1219] text-rose-200'
+                : 'border-sky-400/45 bg-[#152030] text-sky-200'
+            }`}
+          >
+            {radioMuted ? <VolumeX className="w-3.5 h-3.5 shrink-0" /> : <Volume2 className="w-3.5 h-3.5 shrink-0" />}
+            <span>{radioMuted ? 'Odcisz' : 'Wycisz'}</span>
+          </button>
+        )}
+
+        {radioActive && onChangeRadioVolume && (
+          <div className="h-8 inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-[#121a28] px-2 text-[10px] font-bold text-sky-200">
+            <button
+              type="button"
+              onClick={() => onChangeRadioVolume(Math.max(0, radioVolumePct - 15))}
+              className="w-5 h-5 rounded bg-[#1d2534] hover:bg-[#283347] text-white cursor-pointer"
+            >
+              −
+            </button>
+            <span className="font-mono tabular-nums min-w-[32px] text-center">
+              {Math.round(radioVolumePct)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => onChangeRadioVolume(Math.min(100, radioVolumePct + 15))}
+              className="w-5 h-5 rounded bg-[#1d2534] hover:bg-[#283347] text-white cursor-pointer"
+            >
+              +
+            </button>
+          </div>
         )}
 
         {driveSystem.hasExhaustFlaps && (
           <button
             type="button"
             onClick={onToggleExhaustFlaps}
-            className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
+            className={`h-8 inline-flex items-center gap-1.5 px-2.5 text-[10.5px] font-bold whitespace-nowrap ${autoBtnBase} ${
               exhaustFlapsOpen
                 ? 'border-orange-400/75 bg-orange-600 text-white'
-                : 'border-white/[0.11] bg-[#181e29] text-slate-200 hover:bg-[#222a38]'
+                : 'border-white/[0.11] bg-[#171c26] text-slate-200'
             }`}
           >
             <Flame className={`w-3.5 h-3.5 shrink-0 ${popsBangsActive ? 'text-yellow-200' : ''}`} />
@@ -2097,704 +2544,259 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
         {driveSystem.hasModernInfotainment && (
           <button
             type="button"
-            onClick={onOpenInfotainment}
-            className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-sky-400/45 bg-[#162030] hover:bg-[#1d2b40] px-2.5 text-[10.5px] font-bold text-sky-200 whitespace-nowrap cursor-pointer transition-all active:scale-[0.97]"
+            onClick={() => {
+              setToolsDrawerOpen(false);
+              onOpenInfotainment();
+            }}
+            className={`h-8 inline-flex items-center gap-1.5 border-sky-400/45 bg-[#152030] px-2.5 text-[10.5px] font-bold text-sky-200 whitespace-nowrap ${autoBtnBase}`}
           >
             <Monitor className="w-3.5 h-3.5 shrink-0" />
-            <span>Ekran</span>
+            <span>Ekran MMI</span>
           </button>
-        )}
-
-        {radioActive && onToggleRadioMute && (
-          <button
-            type="button"
-            onClick={onToggleRadioMute}
-            className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
-              radioMuted
-                ? 'border-rose-400/55 bg-[#2a1219] text-rose-200'
-                : 'border-sky-400/45 bg-[#162030] text-sky-200 hover:bg-[#1d2b40]'
-            }`}
-          >
-            {radioMuted ? (
-              <VolumeX className="w-3.5 h-3.5 shrink-0" />
-            ) : (
-              <Volume2 className="w-3.5 h-3.5 shrink-0" />
-            )}
-            <span>{radioMuted ? 'Odcisz radio' : 'Wycisz radio'}</span>
-          </button>
-        )}
-
-        {radioActive && onChangeRadioVolume && (
-          <div className="h-8 inline-flex items-center gap-1 rounded-lg border border-sky-400/40 bg-[#121a28] px-2 text-[10px] font-bold text-sky-200">
-            <button
-              type="button"
-              onClick={() => onChangeRadioVolume(Math.max(0, radioVolumePct - 15))}
-              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
-              title="Ścisz radio"
-            >
-              −
-            </button>
-            <span className="font-mono tabular-nums min-w-[34px] text-center">
-              🔊 {Math.round(radioVolumePct)}%
-            </span>
-            <button
-              type="button"
-              onClick={() => onChangeRadioVolume(Math.min(100, radioVolumePct + 15))}
-              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
-              title="Podgłośnij radio"
-            >
-              +
-            </button>
-          </div>
         )}
 
         {onToggleEngineAudio && (
           <button
             type="button"
             onClick={onToggleEngineAudio}
-            title={engineAudioMuted ? 'Włącz dźwięk silnika' : 'Wycisz dźwięk silnika'}
-            className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
+            className={`h-8 inline-flex items-center gap-1.5 px-2.5 text-[10.5px] font-bold whitespace-nowrap ${autoBtnBase} ${
               engineAudioMuted
                 ? 'border-rose-400/55 bg-[#2a1219] text-rose-200'
-                : 'border-emerald-400/45 bg-[#10251c] text-emerald-200 hover:bg-[#153125]'
+                : 'border-emerald-400/45 bg-[#10251c] text-emerald-200'
             }`}
           >
-            {engineAudioMuted ? (
-              <VolumeX className="w-3.5 h-3.5 shrink-0" />
-            ) : (
-              <Volume2 className="w-3.5 h-3.5 shrink-0" />
-            )}
+            {engineAudioMuted ? <VolumeX className="w-3.5 h-3.5 shrink-0" /> : <Volume2 className="w-3.5 h-3.5 shrink-0" />}
             <span>{engineAudioMuted ? 'Silnik: Wycisz.' : 'Dźwięk silnika'}</span>
           </button>
-        )}
-
-        {cockpitCompactBar && (
-          <>
-            <button
-              type="button"
-              onClick={() => onCycleRadio?.()}
-              className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2.5 text-[10.5px] font-bold text-slate-200 whitespace-nowrap cursor-pointer transition-all active:scale-[0.97]"
-            >
-              <Radio className="w-3.5 h-3.5 shrink-0 text-sky-400" />
-              <span>{radioActive ? radioLabel : 'Radio'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenBackpack?.()}
-              className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2.5 text-[10.5px] font-bold text-slate-200 whitespace-nowrap cursor-pointer transition-all active:scale-[0.97]"
-            >
-              <Backpack className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-              <span>Plecak ({backpackCount})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggleCarCharge?.()}
-              disabled={phoneBatteryPct >= phoneMaxChargeCap && !isCarCharging}
-              className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2.5 text-[10.5px] font-bold text-emerald-200 whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] disabled:opacity-50"
-            >
-              <Plug className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-              <span>{isCarCharging ? `Ładowanie ${phoneBatteryPct}%` : 'Ładuj tel.'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenGps?.()}
-              className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all active:scale-[0.97] ${
-                isAutopilotActive
-                  ? 'border-blue-400/70 bg-blue-600 text-white'
-                  : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-200'
-              }`}
-            >
-              <MapIcon className="w-3.5 h-3.5 shrink-0 text-sky-300" />
-              <span>{isAutopilotActive ? 'GPS Autopilot ON' : 'GPS Autopilot'}</span>
-            </button>
-          </>
         )}
 
         {topExtraActions}
       </div>
 
-      {carToolsExtra && (
+      {(carToolsExtra || extraUtilityRow) && (
         <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-white/[0.08]">
           {carToolsExtra}
+          {extraUtilityRow}
         </div>
       )}
     </div>
   ) : null;
 
-  if (cockpitCompactBar) {
-    return (
-      <div className="relative select-none w-full space-y-1.5 pb-0.5">
-        {toolsDrawerNode}
-
-        {/* Ultra-slim Single-Row Cockpit Bottom Control Strip (Premium Automotive Graphite) */}
-        <div className="rounded-xl border border-white/[0.11] bg-[#11151d]/92 backdrop-blur-xl shadow-[0_10px_28px_rgba(0,0,0,0.58)] px-1.5 py-1.5 flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {onToggleCameraMode && (
-              <button
-                type="button"
-                onClick={onToggleCameraMode}
-                title="Przełącz kamerę: Kokpit 3D / Mapa z góry (klawisz C)"
-                className="h-8 rounded-lg border border-blue-400/60 bg-blue-600 hover:bg-blue-500 px-2.5 inline-flex items-center gap-1.5 text-[10.5px] font-bold text-white shadow-sm cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.97]"
-              >
-                <MapIcon className="w-3.5 h-3.5 shrink-0" />
-                <span>Mapa</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onExitCar?.()}
-              className="h-8 rounded-lg border border-orange-300/45 bg-gradient-to-b from-orange-500 to-orange-600 hover:from-orange-400 hover:to-orange-500 px-2.5 inline-flex items-center gap-1.5 text-[10.5px] font-extrabold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.97]"
-            >
-              <DoorOpen className="w-3.5 h-3.5 shrink-0" />
-              <span>Wysiądź</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => (onOpenDestinationModal ? onOpenDestinationModal() : onOpenGps?.())}
-              className="h-8 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2.5 inline-flex items-center gap-1.5 text-[10.5px] font-bold text-slate-100 cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.97]"
-            >
-              <Navigation className="w-3.5 h-3.5 shrink-0 text-sky-400" />
-              <span className="sm:hidden">Cel</span>
-              <span className="hidden sm:inline">Cel miasta</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onCycleHeadlights?.()}
-              title={lightsLabel}
-              className={`h-8 rounded-lg border px-2 inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.97] ${
-                lightsMissingViolation
-                  ? 'border-rose-300/75 bg-rose-600 text-white animate-pulse'
-                  : lightsOn
-                    ? 'border-emerald-400/45 bg-[#10251c] text-emerald-200 hover:bg-[#153125]'
-                    : 'border-white/[0.11] bg-[#181e29] text-slate-300 hover:bg-[#222a38]'
-              }`}
-            >
-              <Lightbulb className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">{headlightsMode === 'low' ? 'Światła' : headlightsMode === 'drl' ? 'DRL' : 'Św. OFF'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setToolsDrawerOpen((v) => !v)}
-              className={`h-8 rounded-lg border px-2.5 inline-flex items-center gap-1 text-[10.5px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.97] ${
-                toolsDrawerOpen
-                  ? 'border-blue-400/70 bg-blue-600 text-white'
-                  : 'border-white/[0.11] bg-[#181e29] text-slate-200 hover:bg-[#222a38]'
-              }`}
-            >
-              <Sliders className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Opcje</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowDesktopPedals((v) => !v)}
-              className={`hidden md:inline-flex h-8 rounded-lg border px-2 items-center gap-1 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.97] ${
-                showDesktopPedals
-                  ? 'border-emerald-400/55 bg-[#10251c] text-emerald-100'
-                  : 'border-white/[0.11] bg-[#181e29] text-slate-300 hover:bg-[#222a38]'
-              }`}
-              title="Pokaż / ukryj dotykowe przyciski jazdy"
-            >
-              <Gauge className="w-3.5 h-3.5 shrink-0" />
-              <span>Pedały</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <span className="hidden md:inline-flex items-center gap-1 text-[10.5px] font-mono text-slate-300 px-1.5">
-              <Fuel className="w-3 h-3 text-emerald-400" />
-              {Math.round(fuelPct)}%
-            </span>
-            <div
-              className="inline-flex items-center gap-0.5 rounded-lg bg-[#0b0e14] border border-white/[0.12] p-0.5 shadow-inner shrink-0"
-              role="group"
-              aria-label="Skrzynia biegów"
-            >
-              {(['P', 'R', 'N', 'D', 'S'] as GearboxPosition[]).map((g) => {
-                const isSelected = gearbox === g;
-                return (
-                  <button
-                    key={g}
-                    type="button"
-                    onClick={() => onSelectGearbox(g)}
-                    className={`w-6.5 h-7 rounded-md font-mono text-[11px] font-black transition-all cursor-pointer ${
-                      isSelected
-                        ? g === 'P'
-                          ? 'bg-blue-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                          : g === 'R'
-                            ? 'bg-rose-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                            : g === 'N'
-                              ? 'bg-slate-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                              : g === 'S'
-                                ? 'bg-red-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                                : 'bg-emerald-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                        : 'text-slate-300 hover:text-white hover:bg-[#19202c]'
-                    }`}
-                  >
-                    {g}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+  return (
+    <div className="pointer-events-none relative w-full h-full select-none">
+      {/* Floating Popovers (Camera Settings or Vehicle Tools Menu) centered cleanly above bottom dock */}
+      {(cameraPanelNode || toolsDrawerNode) && (
+        <div className="pointer-events-none fixed sm:absolute inset-x-0 bottom-[62px] z-40 flex flex-col items-center gap-2 px-2">
+          {cameraPanelNode}
+          {toolsDrawerNode}
         </div>
+      )}
 
-        {/* Mobile Android Touch Pedals Row (or optional on desktop) */}
-        <div className={`${showDesktopPedals ? 'grid' : 'grid md:hidden'} grid-cols-[1fr_1fr_auto_1fr_1fr] items-stretch gap-1.5 touch-none`}>
+      {/* BOTTOM CORNERS + COMPACT CENTER DOCK */}
+      <div className="pointer-events-none absolute inset-x-2 bottom-2 z-30 flex items-end justify-between gap-1.5">
+        {/* BOTTOM-LEFT: Translucent Compact Circular Steering Controls (< >) */}
+        <div className="pointer-events-auto flex items-center gap-2 touch-none shrink-0">
           <button
             type="button"
             {...bindMultiTouchButton('left')}
             aria-label="Skręć w lewo"
-            className={`min-h-[42px] rounded-xl border flex items-center justify-center gap-1 px-1.5 text-[11px] font-bold cursor-pointer transition-all ${
+            style={{
+              width: steerSizePx,
+              height: steerSizePx,
+              backgroundColor: touchState.left
+                ? 'rgba(37, 99, 235, 0.72)'
+                : `rgba(12, 16, 23, ${btnOpacity})`,
+              touchAction: 'none',
+              userSelect: 'none',
+              WebkitUserSelect: 'none',
+            }}
+            className={`rounded-full border flex items-center justify-center backdrop-blur-md transition-transform duration-100 cursor-pointer select-none shadow-[0_6px_18px_rgba(0,0,0,0.45)] ${
               touchState.left
-                ? 'border-sky-300/80 bg-sky-600 text-white scale-[0.97]'
-                : 'border-white/[0.12] bg-[#151a24]/94 text-slate-100 hover:bg-[#1e2533]'
+                ? 'border-sky-300 text-white scale-95 shadow-[0_0_18px_rgba(56,189,248,0.55)]'
+                : 'border-white/25 text-white/90 hover:border-white/45'
             }`}
           >
-            <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
-            <span>Lewo</span>
+            <ChevronLeft className="w-6 h-6 stroke-[2.6]" />
           </button>
+
           <button
             type="button"
             {...bindMultiTouchButton('right')}
             aria-label="Skręć w prawo"
-            className={`min-h-[42px] rounded-xl border flex items-center justify-center gap-1 px-1.5 text-[11px] font-bold cursor-pointer transition-all ${
+            style={{
+              width: steerSizePx,
+              height: steerSizePx,
+              backgroundColor: touchState.right
+                ? 'rgba(37, 99, 235, 0.72)'
+                : `rgba(12, 16, 23, ${btnOpacity})`,
+              touchAction: 'none',
+              userSelect: 'none',
+              WebkitUserSelect: 'none',
+            }}
+            className={`rounded-full border flex items-center justify-center backdrop-blur-md transition-transform duration-100 cursor-pointer select-none shadow-[0_6px_18px_rgba(0,0,0,0.45)] ${
               touchState.right
-                ? 'border-sky-300/80 bg-sky-600 text-white scale-[0.97]'
-                : 'border-white/[0.12] bg-[#151a24]/94 text-slate-100 hover:bg-[#1e2533]'
+                ? 'border-sky-300 text-white scale-95 shadow-[0_0_18px_rgba(56,189,248,0.55)]'
+                : 'border-white/25 text-white/90 hover:border-white/45'
             }`}
           >
-            <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-            <span>Prawo</span>
-          </button>
-          <div className="min-w-[64px] min-h-[42px] rounded-xl border border-white/[0.16] bg-[#0a0d13]/95 shadow-[inset_0_2px_8px_rgba(0,0,0,0.65)] px-2 flex items-center justify-center font-mono text-[11px] font-black tabular-nums">
-            <span className={isSpeedingNow ? 'text-rose-400' : 'text-white'}>
-              {Math.round(absSpeed)}
-            </span>
-            <span className="text-[8.5px] text-slate-400 ml-0.5">km/h</span>
-          </div>
-          <button
-            type="button"
-            {...bindMultiTouchButton('down')}
-            aria-label="Hamulec"
-            className={`min-h-[42px] rounded-xl border flex items-center justify-center gap-1 px-1.5 text-[11px] font-bold cursor-pointer transition-all ${
-              touchState.down
-                ? 'border-rose-300/85 bg-rose-600 text-white scale-[0.97]'
-                : 'border-rose-500/45 bg-[#241319]/94 text-rose-100 hover:bg-[#2f1820]'
-            }`}
-          >
-            <OctagonAlert className="w-3.5 h-3.5 text-rose-300 shrink-0" />
-            <span>Hamulec</span>
-          </button>
-          <button
-            type="button"
-            {...bindMultiTouchButton('up')}
-            aria-label="Gaz"
-            className={`min-h-[42px] rounded-xl border flex items-center justify-center gap-1 px-1.5 text-[11px] font-bold cursor-pointer transition-all ${
-              touchState.up
-                ? 'border-emerald-200/90 bg-emerald-500 text-slate-950 scale-[0.97]'
-                : 'border-emerald-500/45 bg-[#10221a]/94 text-emerald-50 hover:bg-[#152d22]'
-            }`}
-          >
-            <ArrowUp className="w-3.5 h-3.5 shrink-0" />
-            <span>{gearbox === 'R' ? 'Cofaj' : 'Gaz'}</span>
+            <ChevronRight className="w-6 h-6 stroke-[2.6]" />
           </button>
         </div>
-      </div>
-    );
-  }
 
-  return (
-    <div className="relative select-none w-full space-y-1.5 pb-0.5">
-      {/* Expandable Secondary Car Systems Drawer */}
-      {toolsDrawerNode}
-
-      {/* KOKPIT / MAPA SWITCH POSITIONED DIRECTLY ABOVE WYSIADZ BUTTON */}
-      {onToggleCameraMode && (
-        <div className="flex items-center justify-start px-0.5">
-          <button
-            type="button"
-            onClick={onToggleCameraMode}
-            title="Przełącz kamerę: Kokpit 3D / Mapa z góry (klawisz C)"
-            className={`h-8 rounded-lg border px-2.5 inline-flex items-center gap-1.5 text-[11px] font-bold transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.45)] ${
-              cameraMode === 'cockpit_3d'
-                ? 'border-blue-400/70 bg-blue-600 hover:bg-blue-500 text-white'
-                : 'border-white/[0.12] bg-[#141923]/92 hover:bg-[#1d2432] text-slate-100'
-            }`}
-          >
-            {cameraMode === 'cockpit_3d' ? (
-              <MapIcon className="w-3.5 h-3.5 shrink-0" />
-            ) : (
-              <Camera className="w-3.5 h-3.5 shrink-0 text-sky-400" />
-            )}
-            <span>{cameraMode === 'cockpit_3d' ? 'Mapa' : 'Kokpit'}</span>
-          </button>
-        </div>
-      )}
-
-      {/* UNIFIED PREMIUM AUTOMOTIVE DARK-GRAPHITE CONTROL DECK */}
-      <div className="rounded-xl border border-white/[0.11] bg-[#11151d]/92 backdrop-blur-xl shadow-[0_12px_34px_rgba(0,0,0,0.6)] p-2 space-y-1.5">
-        {/* ROW 1: Primary Cockpit Actions Left + Segmented Gearbox P R N D S Right */}
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1.5 min-w-0">
+        {/* BOTTOM-CENTER: Ultra-Compact 5-Icon Functional Pill Dock */}
+        <div
+          className="pointer-events-auto inline-flex items-center gap-0.5 rounded-2xl border border-white/[0.16] px-1 py-1 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.55)] shrink-0"
+          style={{ backgroundColor: `rgba(11, 15, 22, ${Math.max(0.55, btnOpacity)})` }}
+          role="toolbar"
+          aria-label="Szybkie funkcje pojazdu"
+        >
+          {onCycleHeadlights && (
             <button
               type="button"
-              onClick={() => onExitCar?.()}
-              className="h-8.5 rounded-lg border border-orange-300/45 bg-gradient-to-b from-orange-500 to-orange-600 hover:from-orange-400 hover:to-orange-500 px-3 inline-flex items-center gap-1.5 text-[11px] font-extrabold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_3px_10px_rgba(234,88,12,0.32)] transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <DoorOpen className="w-3.5 h-3.5 shrink-0" />
-              <span>Wysiądź</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => (onOpenDestinationModal ? onOpenDestinationModal() : onOpenGps?.())}
-              title="Wybierz cel podróży GPS"
-              className={`h-8.5 rounded-lg border px-2.5 inline-flex items-center gap-1.5 text-[11px] font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0 ${
-                destLabel
-                  ? 'border-sky-400/55 bg-[#162336] hover:bg-[#1c2d45] text-sky-100'
-                  : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-100'
-              }`}
-            >
-              <Navigation className="w-3.5 h-3.5 shrink-0 text-sky-400" />
-              <span className="sm:hidden">Cel</span>
-              <span className="hidden sm:inline">Cel miasta</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setToolsDrawerOpen((v) => !v)}
-              title="Dodatkowe opcje pojazdu (Stacyjka, Ekran, Wydech, ADAS, Schowek)"
-              className={`h-8.5 rounded-lg border px-2.5 inline-flex items-center gap-1.5 text-[11px] font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0 ${
-                toolsDrawerOpen
-                  ? 'border-blue-400/70 bg-blue-600 text-white'
-                  : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-200'
-              }`}
-            >
-              <Sliders className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden xs:inline sm:inline">Opcje</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-            {!driveSystem.hasDriveModes && roadZonePill}
-
-            {/* Unified Segmented Gearbox Selector: P | R | N | D | S */}
-            <div
-              className="inline-flex items-center gap-0.5 rounded-lg bg-[#0b0e14] border border-white/[0.12] p-0.5 shadow-inner shrink-0"
-              role="group"
-              aria-label="Skrzynia biegów"
-            >
-              {(['P', 'R', 'N', 'D', 'S'] as GearboxPosition[]).map((g) => {
-                const isSelected = gearbox === g;
-                return (
-                  <button
-                    key={g}
-                    type="button"
-                    onClick={() => onSelectGearbox(g)}
-                    className={`w-6.5 sm:w-7.5 h-7 rounded-md font-mono text-[11px] font-black transition-all cursor-pointer ${
-                      isSelected
-                        ? g === 'P'
-                          ? 'bg-blue-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_6px_rgba(37,99,235,0.5)]'
-                          : g === 'R'
-                            ? 'bg-rose-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_6px_rgba(225,29,72,0.5)]'
-                            : g === 'N'
-                              ? 'bg-slate-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
-                              : g === 'S'
-                                ? 'bg-red-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_6px_rgba(220,38,38,0.5)]'
-                                : 'bg-emerald-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_6px_rgba(5,150,105,0.5)]'
-                        : 'text-slate-300 hover:text-white hover:bg-[#181e29]'
-                    }`}
-                  >
-                    {g}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        {/* ROW 2: Factory Drive Modes (ONLY for newer vehicles that actually had them) + Road Zone */}
-        {driveSystem.hasDriveModes && (
-          <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-white/[0.08]">
-            <div
-              className="inline-flex items-center gap-0.5 rounded-lg bg-[#0b0e14] border border-white/[0.11] p-0.5 overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              role="group"
-              aria-label="Tryby jazdy"
-            >
-              {driveSystem.modes.map((m) => {
-                const active = m.id === currentModeId;
-                const activeBg =
-                  m.style === 'normal' ? '#2563eb' : m.accentHex;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => onSelectMode(m.id)}
-                    className={`h-7 rounded-md px-2.5 text-[10.5px] font-bold whitespace-nowrap transition-all cursor-pointer ${
-                      active
-                        ? 'text-white shadow-sm'
-                        : 'text-slate-300 hover:text-white hover:bg-[#181e29]'
-                    }`}
-                    style={
-                      active
-                        ? {
-                            backgroundColor: activeBg,
-                            color:
-                              activeBg === '#e2e8f0' || activeBg === '#facc15'
-                                ? '#0f172a'
-                                : '#ffffff',
-                          }
-                        : undefined
-                    }
-                  >
-                    {m.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {roadZonePill}
-          </div>
-        )}
-
-        {/* ROW 3: Uniform 6-Tile Automotive Utility Bar (3x2 on compact mobile so labels never clip, 6x1 on sm+) */}
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pt-1.5 border-t border-white/[0.08]">
-          {/* 1. Światła */}
-          <button
-            type="button"
-            onClick={() => onCycleHeadlights?.()}
-            title={lightsLabel}
-            className={`h-9 rounded-lg border px-2 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-all active:scale-[0.97] cursor-pointer ${
-              lightsMissingViolation
-                ? 'border-rose-300/80 bg-rose-600 text-white animate-pulse'
-                : lightsOn
-                  ? 'border-emerald-400/45 bg-[#10251c] hover:bg-[#153125] text-emerald-100'
-                  : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-200'
-            }`}
-          >
-            <Lightbulb
-              className={`w-3.5 h-3.5 shrink-0 ${
+              onClick={() => onCycleHeadlights()}
+              title={lightsLabel}
+              aria-pressed={lightsOn}
+              className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
                 lightsMissingViolation
-                  ? 'text-white'
+                  ? 'bg-rose-600/85 text-white animate-pulse'
                   : lightsOn
-                    ? 'text-emerald-400'
-                    : 'text-slate-400'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                    : 'text-slate-300 hover:bg-white/10'
               }`}
-            />
-            <span>
-              {headlightsMode === 'low' ? 'Światła' : headlightsMode === 'drl' ? 'DRL' : 'Św. OFF'}
-            </span>
-          </button>
+            >
+              <Lightbulb className="w-4 h-4" />
+            </button>
+          )}
 
-          {/* 2. Stan / Stacyjka */}
           <button
             type="button"
-            onClick={() => setToolsDrawerOpen((v) => !v)}
-            title={`Stan techniczny pojazdu: ${resolvedTechPct}%`}
-            className={`h-9 rounded-lg border px-2 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold tabular-nums whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-all active:scale-[0.97] cursor-pointer ${
+            onClick={onToggleEngine}
+            title={engineRunning ? 'Wyłącz silnik (Stacyjka)' : 'Uruchom silnik (Stacyjka)'}
+            aria-pressed={engineRunning}
+            className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+              engineRunning
+                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/35'
+                : 'bg-rose-500/25 text-rose-300 border border-rose-400/45'
+            }`}
+          >
+            <Power className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setToolsDrawerOpen(false);
+              onToggleCameraPanel?.();
+            }}
+            title="Kamera, ZOOM, przybliżenie i rozmiar przycisków"
+            aria-expanded={cameraPanelOpen}
+            className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+              cameraPanelOpen
+                ? 'bg-sky-600 text-white shadow-[0_0_10px_rgba(2,132,199,0.5)]'
+                : 'text-sky-300 hover:bg-white/10'
+            }`}
+          >
+            <Camera className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (cameraPanelOpen) onToggleCameraPanel?.();
+              setToolsDrawerOpen((v) => !v);
+            }}
+            title="Menu pojazdu (Pielęgnacja, Plecak, Radio, Ładowanie, GPS, Cel miasta)"
+            aria-expanded={toolsDrawerOpen}
+            className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
               toolsDrawerOpen
-                ? 'border-blue-400/65 bg-blue-600/25 text-white'
-                : resolvedTechPct <= 25
-                  ? 'border-rose-400/55 bg-[#2a1219] text-rose-100'
-                  : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-100'
+                ? 'bg-amber-500 text-slate-950 shadow-[0_0_10px_rgba(245,158,11,0.45)]'
+                : 'text-slate-200 hover:bg-white/10'
             }`}
           >
-            <Wrench className="w-3.5 h-3.5 shrink-0 text-slate-300" />
-            <span>Stan {resolvedTechPct}%</span>
+            <Menu className="w-4 h-4" />
           </button>
 
-          {/* 3. Plecak */}
-          <button
-            type="button"
-            onClick={() => onOpenBackpack?.()}
-            title={`Otwórz plecak (${backpackCount})`}
-            className="h-9 rounded-lg border border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] px-2 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold tabular-nums text-slate-100 whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-all active:scale-[0.97] cursor-pointer"
-          >
-            <Backpack className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-            <span>Plecak {backpackCount}</span>
-          </button>
-
-          {/* 4. Radio */}
-          <button
-            type="button"
-            onClick={() => onCycleRadio?.()}
-            title={radioActive ? `Radio: ${radioLabel} (kliknij aby zmienić)` : 'Włącz radio samochodowe'}
-            className={`h-9 rounded-lg border px-2 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-all active:scale-[0.97] cursor-pointer ${
-              radioActive && !radioMuted
-                ? 'border-sky-400/45 bg-[#152234] hover:bg-[#1b2c44] text-sky-100'
-                : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-200'
-            }`}
-          >
-            <Radio className="w-3.5 h-3.5 shrink-0 text-sky-400" />
-            <span className="truncate max-w-[78px] sm:max-w-[88px]">
-              {radioActive ? (radioMuted ? 'Wycisz.' : radioLabel) : 'Radio'}
-            </span>
-          </button>
-
-          {/* 5. Ładowanie telefonu w aucie */}
-          <button
-            type="button"
-            disabled={phoneBatteryPct >= phoneMaxChargeCap && !isCarCharging}
-            onClick={() => onToggleCarCharge?.()}
-            title="Podłącz lub odłącz ładowarkę samochodową 12V/USB"
-            className={`h-9 rounded-lg border px-2 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold tabular-nums whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-all active:scale-[0.97] cursor-pointer disabled:opacity-50 ${
-              isCarCharging
-                ? 'border-emerald-400/50 bg-[#10251c] text-emerald-100'
-                : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-emerald-200'
-            }`}
-          >
-            {isCarCharging ? (
-              <BatteryCharging className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-            ) : (
-              <Plug className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-            )}
-            <span>{isCarCharging ? `Ład. ${phoneBatteryPct}%` : 'Ładuj'}</span>
-          </button>
-
-          {/* 6. GPS Autopilot */}
-          <button
-            type="button"
-            onClick={() => onOpenGps?.()}
-            title={
-              isAutopilotActive
-                ? `Autopilot GPS aktywny: ${destLabel || 'Cel'}`
-                : 'Włącz autopilota GPS do celu'
-            }
-            className={`h-9 rounded-lg border px-2 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-all active:scale-[0.97] cursor-pointer ${
-              isAutopilotActive
-                ? 'border-blue-400/75 bg-blue-600 text-white shadow-[0_0_12px_rgba(37,99,235,0.45)]'
-                : 'border-white/[0.11] bg-[#181e29] hover:bg-[#222a38] text-slate-200'
-            }`}
-          >
-            <MapIcon className="w-3.5 h-3.5 shrink-0 text-sky-400" />
-            <span>{isAutopilotActive ? 'GPS ON' : 'GPS'}</span>
-          </button>
+          {onExitCar && (
+            <button
+              type="button"
+              onClick={() => onExitCar()}
+              title="Wysiądź z pojazdu [E]"
+              className="w-8 h-8 rounded-xl flex items-center justify-center text-orange-300 hover:bg-orange-500/25 hover:text-orange-200 transition-all active:scale-90 cursor-pointer"
+            >
+              <DoorOpen className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
-        {/* ROW 4: Clean Unboxed Inline Telemetry Strip */}
-        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.08] px-1 text-[10.5px] font-mono tabular-nums whitespace-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <div className="flex items-center gap-2 shrink-0">
-            <span
-              className={`inline-flex items-center gap-1 font-bold ${
-                fuelPct <= 15
-                  ? 'text-rose-400'
-                  : fuelPct <= 35
-                    ? 'text-amber-300'
-                    : 'text-emerald-400'
-              }`}
-            >
-              <Fuel className="w-3 h-3 shrink-0" />
-              <span>{Math.round(fuelPct)}%</span>
-            </span>
-            <span className="text-slate-600" aria-hidden="true">·</span>
-            <span className="text-slate-300">
-              Spalanie <strong className="font-bold text-white">{currentBurnL100.toFixed(1)} L</strong>
-            </span>
-          </div>
+        {/* BOTTOM-RIGHT: Compact Gearbox Capsule + Translucent Vertical Pedals (Hamulec & Gaz) */}
+        <div className="pointer-events-auto flex flex-col items-end gap-1.5 touch-none shrink-0">
+          {gearboxCapsule}
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span
-              className={`inline-flex items-center gap-1 font-bold ${
-                engineTempC > 106 ? 'text-rose-400' : 'text-amber-300'
+          <div className="flex items-end gap-1.5">
+            {/* HAMULEC */}
+            <button
+              type="button"
+              {...bindMultiTouchButton('down')}
+              aria-label="Hamulec"
+              style={{
+                width: pedalW,
+                height: brakeH,
+                backgroundColor: touchState.down
+                  ? 'rgba(225, 29, 72, 0.85)'
+                  : `rgba(28, 14, 18, ${btnOpacity})`,
+                touchAction: 'none',
+                userSelect: 'none',
+                WebkitUserSelect: 'none',
+              }}
+              className={`relative overflow-hidden rounded-xl border flex flex-col items-center justify-center gap-0.5 backdrop-blur-md transition-transform duration-100 cursor-pointer select-none shadow-[0_6px_18px_rgba(0,0,0,0.45)] ${
+                touchState.down
+                  ? 'border-rose-300 text-white scale-95 shadow-[0_0_18px_rgba(244,63,94,0.55)]'
+                  : 'border-rose-400/45 text-rose-100 hover:border-rose-400/75'
               }`}
             >
-              <Thermometer className="w-3 h-3 shrink-0" />
-              <span>{Math.round(engineTempC)}°C</span>
-            </span>
-            <span className="text-slate-600" aria-hidden="true">·</span>
-            <span className="font-semibold text-slate-300">
-              Bieg <strong className="font-bold text-sky-300">{resolvedGearLabel}</strong>
-            </span>
+              <div className="w-5 space-y-0.5 opacity-60 pointer-events-none" aria-hidden="true">
+                <div className="h-[2px] rounded-full bg-current" />
+                <div className="h-[2px] rounded-full bg-current" />
+                <div className="h-[2px] rounded-full bg-current" />
+              </div>
+              <span className="text-[8.5px] font-black tracking-tight uppercase">HAM</span>
+            </button>
+
+            {/* GAZ / COFAJ */}
+            <button
+              type="button"
+              {...bindMultiTouchButton('up')}
+              aria-label="Gaz"
+              style={{
+                width: pedalW + 2,
+                height: gasH,
+                backgroundColor: touchState.up
+                  ? 'rgba(16, 185, 129, 0.85)'
+                  : `rgba(12, 24, 19, ${btnOpacity})`,
+                touchAction: 'none',
+                userSelect: 'none',
+                WebkitUserSelect: 'none',
+              }}
+              className={`relative overflow-hidden rounded-xl border flex flex-col items-center justify-center gap-1 backdrop-blur-md transition-transform duration-100 cursor-pointer select-none shadow-[0_6px_18px_rgba(0,0,0,0.45)] ${
+                touchState.up
+                  ? 'border-emerald-300 text-slate-950 scale-95 shadow-[0_0_18px_rgba(16,185,129,0.55)]'
+                  : 'border-emerald-400/45 text-emerald-100 hover:border-emerald-400/75'
+              }`}
+            >
+              <div className="w-5 space-y-1 opacity-60 pointer-events-none" aria-hidden="true">
+                <div className="h-[2px] rounded-full bg-current" />
+                <div className="h-[2px] rounded-full bg-current" />
+                <div className="h-[2px] rounded-full bg-current" />
+                <div className="h-[2px] rounded-full bg-current" />
+                <div className="h-[2px] rounded-full bg-current" />
+              </div>
+              <span className="text-[9px] font-black tracking-tight uppercase">
+                {gearbox === 'P' || gearbox === 'N' ? 'REV' : gearbox === 'R' ? 'COF' : 'GAZ'}
+              </span>
+            </button>
           </div>
         </div>
       </div>
-
-      {/* ROW 5: Ergonomic Automotive Touch Steering & Pedals Deck (Equal Height + Visually Separated Cluster) */}
-      <div className="grid grid-cols-[1fr_1fr_auto_1fr_1fr] items-stretch gap-1.5 touch-none">
-        {/* 1. LEWO */}
-        <button
-          type="button"
-          {...bindMultiTouchButton('left')}
-          aria-label="Skręć w lewo"
-          className={`relative overflow-hidden min-h-[54px] rounded-xl border flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer ${
-            touchState.left
-              ? 'border-sky-300/80 bg-sky-600 text-white scale-[0.97]'
-              : 'border-white/[0.13] bg-[#151a24]/94 hover:bg-[#1e2533] text-slate-100'
-          }`}
-        >
-          <ChevronLeft className="w-4 h-4 shrink-0" />
-          <span>Lewo</span>
-        </button>
-
-        {/* 2. PRAWO */}
-        <button
-          type="button"
-          {...bindMultiTouchButton('right')}
-          aria-label="Skręć w prawo"
-          className={`relative overflow-hidden min-h-[54px] rounded-xl border flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer ${
-            touchState.right
-              ? 'border-sky-300/80 bg-sky-600 text-white scale-[0.97]'
-              : 'border-white/[0.13] bg-[#151a24]/94 hover:bg-[#1e2533] text-slate-100'
-          }`}
-        >
-          <ChevronRight className="w-4 h-4 shrink-0" />
-          <span>Prawo</span>
-        </button>
-
-        {/* 3. Center RPM & Speed Instrument Housing */}
-        <div className="min-w-[76px] sm:min-w-[98px] min-h-[54px] rounded-xl border border-white/[0.16] bg-[#0a0d13]/95 backdrop-blur-xl px-2.5 py-1 flex flex-col items-center justify-center font-mono tabular-nums leading-tight shadow-[inset_0_2px_10px_rgba(0,0,0,0.75),0_6px_16px_rgba(0,0,0,0.45)]">
-          <span className="text-[9.5px] text-slate-400 font-semibold">
-            {Math.round(engineRunning ? rpm : 0)} rpm
-          </span>
-          <span
-            className={`text-sm font-black mt-0.5 ${
-              isSpeedingNow ? 'text-rose-400' : 'text-white'
-            }`}
-          >
-            {Math.round(absSpeed)} <span className="text-[9.5px] font-semibold text-slate-300">km/h</span>
-          </span>
-        </div>
-
-        {/* 4. HAMULEC */}
-        <button
-          type="button"
-          {...bindMultiTouchButton('down')}
-          aria-label="Hamulec"
-          className={`relative overflow-hidden min-h-[54px] rounded-xl border flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer ${
-            touchState.down
-              ? 'border-rose-300/85 bg-rose-600 text-white scale-[0.97]'
-              : 'border-rose-500/45 bg-[#241319]/94 hover:bg-[#2f1820] text-rose-100'
-          }`}
-        >
-          <OctagonAlert className="w-4 h-4 text-rose-300 shrink-0" />
-          <span>Hamulec</span>
-        </button>
-
-        {/* 5. GAZ */}
-        <button
-          type="button"
-          {...bindMultiTouchButton('up')}
-          aria-label="Gaz"
-          className={`relative overflow-hidden min-h-[54px] rounded-xl border flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer ${
-            touchState.up
-              ? 'border-emerald-200/90 bg-emerald-500 text-slate-950 scale-[0.97]'
-              : 'border-emerald-500/45 bg-[#10221a]/94 hover:bg-[#152d22] text-emerald-50'
-          }`}
-        >
-          <ArrowUp
-            className={`w-4 h-4 shrink-0 ${
-              touchState.up ? 'text-slate-950' : 'text-emerald-300'
-            }`}
-          />
-          <span>
-            {gearbox === 'P' || gearbox === 'N' ? 'Przygazuj' : gearbox === 'R' ? 'Cofaj' : 'Gaz'}
-          </span>
-        </button>
-      </div>
-
-      {extraUtilityRow && (
-        <div className="pt-1 border-t border-white/[0.08]">{extraUtilityRow}</div>
-      )}
     </div>
   );
 };
@@ -3192,7 +3194,7 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
           role="group"
           aria-label="Skróty prędkości"
         >
-          <div className="inline-flex flex-wrap items-center justify-center gap-1 rounded-lg bg-[#0b0e14]/90 border border-white/[0.12] p-1 shadow-[0_6px_18px_rgba(0,0,0,0.5)] backdrop-blur-md max-w-[295px] sm:max-w-none">
+          <div className="grid grid-cols-4 sm:inline-flex sm:items-center gap-1 rounded-lg bg-[#090c11]/92 border border-white/[0.12] p-1 shadow-[inset_0_1px_6px_rgba(0,0,0,0.7),0_6px_18px_rgba(0,0,0,0.5)] backdrop-blur-md max-w-[calc(100vw-16px)]">
             {speedPresets.map((preset) => {
               const isActive = selectedSpeedPresetKmh === preset;
               return (
@@ -3200,11 +3202,12 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
                   key={preset}
                   type="button"
                   onClick={() => onSelectSpeedPreset(preset)}
+                  aria-pressed={isActive}
                   title={`Ustaw prędkość / ogranicznik: ${preset} km/h`}
-                  className={`h-6 min-w-[28px] px-1.5 rounded-md border font-mono text-[10px] font-bold leading-none tabular-nums transition-all active:scale-[0.96] cursor-pointer ${
+                  className={`h-7 min-w-[38px] sm:min-w-[34px] px-2 rounded-md border font-mono text-[10.5px] font-bold leading-none tabular-nums transition-all duration-150 active:scale-[0.95] cursor-pointer flex items-center justify-center ${
                     isActive
-                      ? 'border-blue-400/75 bg-blue-600 text-white shadow-[0_0_8px_rgba(37,99,235,0.45)]'
-                      : 'border-white/[0.08] bg-[#181e29] hover:bg-[#232b3b] text-slate-200'
+                      ? 'border-blue-400/80 bg-blue-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_0_10px_rgba(37,99,235,0.5)]'
+                      : 'border-white/[0.09] bg-[#161b25] hover:bg-[#1f2634] text-slate-200'
                   }`}
                 >
                   {preset}
@@ -3215,11 +3218,12 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
               <button
                 type="button"
                 onClick={() => onSelectSpeedPreset(null)}
+                aria-pressed={selectedSpeedPresetKmh === null}
                 title="Automatyczna prędkość / bez ogranicznika"
-                className={`h-6 px-2 rounded-md border font-mono text-[9.5px] font-black uppercase leading-none transition-all active:scale-[0.96] cursor-pointer ${
+                className={`h-7 min-w-[44px] sm:min-w-[46px] px-2 rounded-md border font-mono text-[10px] font-black uppercase leading-none transition-all duration-150 active:scale-[0.95] cursor-pointer flex items-center justify-center ${
                   selectedSpeedPresetKmh === null
-                    ? 'border-amber-300/80 bg-amber-500 text-slate-950 shadow-[0_0_8px_rgba(245,158,11,0.4)]'
-                    : 'border-amber-400/25 bg-[#1b1f29] hover:bg-[#252b38] text-amber-200'
+                    ? 'border-amber-300/85 bg-amber-500 text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_0_10px_rgba(245,158,11,0.45)]'
+                    : 'border-amber-400/30 bg-[#1a1e28] hover:bg-[#242a38] text-amber-200'
                 }`}
               >
                 AUTO

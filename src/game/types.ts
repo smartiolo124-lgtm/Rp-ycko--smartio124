@@ -476,6 +476,11 @@ export interface CourtCaseRecord {
   duiCarLabel?: string;
   duiEquivalentValueFine?: number;
   duiOffenseLabel?: string;
+  // Refused Mandat / Police Stop Evidence attached to mSĄD case
+  policeEvidencePhotos?: PoliceRadarPhoto[];
+  policeBreathReadings?: string[];
+  policeDrugSummary?: string;
+  policeOffenseKey?: string;
 }
 
 export interface SuspendedSentenceRecord {
@@ -1236,6 +1241,43 @@ export interface WorkShiftOverlayEvent {
   commuteLabel: string;
 }
 
+export type CareerEmploymentType =
+  | 'etat'
+  | 'dorywcza'
+  | 'zabka'
+  | 'inpost'
+  | 'trucking'
+  | 'police'
+  | 'uber';
+
+export type CareerTerminationStatus =
+  | 'active'
+  | 'quit'
+  | 'switched'
+  | 'fired_disciplinary'
+  | 'completed';
+
+export interface CareerHistoryEntry {
+  id: string;
+  jobId: string;
+  title: string;
+  employer: string;
+  employmentType: CareerEmploymentType;
+  contractLabel: string;
+  startDate: string;
+  endDate: string | null;
+  status: CareerTerminationStatus;
+  terminationModeLabel: string;
+  monthsWorked: number;
+  shiftsCompleted: number;
+  totalEarnedNetPln: number;
+  totalEarnedGrossPln: number;
+  lastMonthlyNetPln?: number;
+  certificateNumber?: string;
+  certificateIssuedDate?: string;
+  certificateNote?: string;
+}
+
 export interface ParentMoneyOffer {
   type: 'loan' | 'gift' | 'car_showroom' | 'car_used' | 'family_car_loan' | 'help_parents';
   amount: number;
@@ -1373,7 +1415,13 @@ export interface ParentsVehicleSpec {
   stolenLocation?: string;
   hasAlarm?: boolean;
   hasImmobilizer?: boolean;
-  primaryOwnerRole?: 'Mama' | 'Tata' | 'Rodzice';
+  primaryOwnerRole?: 'Mama' | 'Tata' | 'Rodzice' | 'mama' | 'tata';
+  trunkItems?: BackpackItemStack[];
+  engineSpec?: string;
+  powerHp?: number;
+  transmission?: string;
+  drivetrain?: string;
+  colorName?: string;
 }
 
 export type FamilyResidenceZone =
@@ -1401,12 +1449,12 @@ export type ParentEmploymentStatus =
 
 export interface ParentBusinessSpec {
   id: string;
-  ownerRole: 'Mama' | 'Tata';
+  ownerRole: 'Mama' | 'Tata' | 'mama' | 'tata';
   ownerName: string;
   name: string;
   industry: string;
   industryLabel?: string;
-  industryCategory:
+  industryCategory?:
     | 'handel'
     | 'gastronomia'
     | 'warsztat'
@@ -1422,36 +1470,46 @@ export interface ParentBusinessSpec {
   address: string;
   rect: { x: number; y: number; w: number; h: number };
   walkPoint: { x: number; y: number };
-  curbPoint: { x: number; y: number };
-  revenueMonthlyPln: number;
-  costsMonthlyPln: number;
-  ownerIncomeMonthlyPln: number;
+  curbPoint?: { x: number; y: number };
+  revenueMonthlyPln?: number;
+  costsMonthlyPln?: number;
+  ownerIncomeMonthlyPln?: number;
+  monthlyRevenuePln?: number;
+  monthlyCostsPln?: number;
+  ownerMonthlyIncomePln?: number;
   employeesCount: number;
+  roofHex?: string;
+  accentHex?: string;
 }
 
 export interface ParentProfileSpec {
-  role: 'Mama' | 'Tata';
+  role: 'Mama' | 'Tata' | 'mama' | 'tata';
   firstName: string;
   lastName: string;
   fullName: string;
   age: number;
   profession: string;
+  occupation?: string;
   employmentStatus: ParentEmploymentStatus;
   employerName: string;
+  employerOrCompanyName?: string;
   monthlySalaryNet: number;
   monthlySalaryPln?: number;
   savingsPln?: number;
   loanDebtPln?: number;
   monthlyExpensesPln?: number;
   businessId?: string | null;
+  workStartMinutes?: number;
+  workEndMinutes?: number;
+  workDays?: number[];
 }
 
 export interface FamilyPropertySpec {
   zone: FamilyResidenceZone;
-  zoneLabel: string;
+  zoneLabel?: string;
   buildingId: string;
-  propertyId: PropertyId | null;
-  propertyType: string;
+  propertyId?: PropertyId | null;
+  propertyType?: string;
   propertyTypeLabel?: string;
   address: string;
   district: string;
@@ -1459,40 +1517,50 @@ export interface FamilyPropertySpec {
   roomsCount: number;
   conditionLabel: string;
   conditionPct: number;
-  valuePln: number;
+  valuePln?: number;
+  marketValuePln?: number;
   hasMortgage: boolean;
   mortgageRemainingPln: number;
   monthlyMortgagePln: number;
-  monthlyUpkeepPln: number;
-  isRented: boolean;
-  monthlyRentPln: number;
+  monthlyUpkeepPln?: number;
+  monthlyMaintenancePln?: number;
+  isRented?: boolean;
+  monthlyRentPln?: number;
 }
 
 export interface FamilyProfileState {
-  seed: number;
+  seed?: number;
   surname: string;
   wealthTier: FamilyWealthTier;
-  wealthTierLabel: string;
-  mappedParentsWealth: ParentsWealthId;
-  legacyWealthId?: ParentsWealthId;
-  residenceZone?: FamilyResidenceZone;
+  wealthTierLabel?: string;
+  mappedParentsWealth?: ParentsWealthId;
+  legacyWealthId: ParentsWealthId;
+  residenceZone: FamilyResidenceZone;
   residence: FamilyPropertySpec;
-  mother: ParentProfileSpec;
-  father: ParentProfileSpec;
-  mama?: ParentProfileSpec;
-  tata?: ParentProfileSpec;
+  mother?: ParentProfileSpec;
+  father?: ParentProfileSpec;
+  mama: ParentProfileSpec;
+  tata: ParentProfileSpec;
   businesses: ParentBusinessSpec[];
-  familySavingsPln: number;
-  familyDebtPln: number;
-  monthlyExpensesPln: number;
-  monthlyNetIncomePln: number;
-  householdSavingsPln?: number;
-  householdDebtPln?: number;
-  totalMonthlyIncomePln?: number;
-  totalMonthlyExpensesPln?: number;
+  familySavingsPln?: number;
+  familyDebtPln?: number;
+  monthlyExpensesPln?: number;
+  monthlyNetIncomePln?: number;
+  householdSavingsPln: number;
+  householdDebtPln: number;
+  totalMonthlyIncomePln: number;
+  totalMonthlyExpensesPln: number;
 }
 
-export type PoliceTheftKind = 'whole_vehicle' | 'cash_stash' | 'trunk_items' | 'cash_and_items';
+export type PoliceTheftKind =
+  | 'whole_vehicle'
+  | 'cash_stash'
+  | 'trunk_items'
+  | 'cash_and_items'
+  | 'caly_pojazd'
+  | 'gotowka_ze_schowka'
+  | 'przedmioty_z_bagaznika'
+  | 'zawartosc_i_gotowka';
 export type PoliceTheftReportStatus =
   | 'przyjete'
   | 'w_toku'
@@ -1523,6 +1591,258 @@ export interface PoliceTheftReport {
   expectedResolveDate: string;
   recoveryChance: number;
   recoveredProcessed?: boolean;
+}
+
+export type PoliceDrugSubstanceCode = 'AMP' | 'MET' | 'THC' | 'COC' | 'OPI' | 'BZO';
+export type PoliceDrugStripOutcome = 'POS' | 'NEG' | 'INVALID';
+
+export interface PoliceRadarPhoto {
+  id: string;
+  photoIndex: 1 | 2;
+  measuredSpeedKmh: number;
+  limitKmh: number;
+  dateStr: string;
+  timeStr: string;
+  plateNumber: string;
+  carLabel: string;
+  carColor: string;
+  locationLabel: string;
+  unreadable: boolean;
+  unreadableReason?: string;
+}
+
+export interface PoliceRadarEvidence {
+  measuredSpeedKmh: number;
+  limitKmh: number;
+  overSpeedKmh: number;
+  photos: PoliceRadarPhoto[];
+  contested: boolean;
+  contestAccepted?: boolean;
+  contestNote?: string;
+}
+
+export interface PoliceBreathTestRecord {
+  measurementNumber: 1 | 2;
+  promile: number;
+  formatted: string;
+  led: 'green' | 'red';
+  statusLabel: string;
+  timeLabel: string;
+  refused?: boolean;
+  takenToStation?: boolean;
+}
+
+export interface PoliceDrugTestRecord {
+  timeLabel: string;
+  results: Record<PoliceDrugSubstanceCode, PoliceDrugStripOutcome>;
+  overallOutcome: PoliceDrugStripOutcome;
+  notes: string[];
+}
+
+export interface IssuedMandatDocument {
+  id: string;
+  offenseKey: string;
+  series: string;
+  number: string;
+  issuedDate: string;
+  issuedTime: string;
+  playerName: string;
+  pesel: string;
+  address: string;
+  vehicleData: string;
+  vehicleBrandModel: string;
+  plateNumber: string;
+  offenseDescription: string;
+  location: string;
+  amountPln: number;
+  amountWords: string;
+  penaltyPoints: number;
+  paymentType: 'kredytowany' | 'gotówkowy';
+  paymentInfo: string;
+  officerName: string;
+  officerRank: string;
+  officerBadge: string;
+  status: 'PRZYJĘTY';
+  savedToDocuments: boolean;
+  linkedFineId?: string;
+}
+
+export interface PoliceControlHistoryEntry {
+  id: string;
+  offenseKey: string;
+  date: string;
+  timeLabel: string;
+  locationLabel: string;
+  officerName: string;
+  carLabel: string;
+  plateNumber: string;
+  reason: string;
+  radar?: PoliceRadarEvidence;
+  breathTests: PoliceBreathTestRecord[];
+  drugTest?: PoliceDrugTestRecord;
+  mandatId?: string;
+  courtCaseId?: string;
+  resolution:
+    | 'warning'
+    | 'mandat_accepted'
+    | 'mandat_refused_court'
+    | 'arrest_station'
+    | 'bribe'
+    | 'escape';
+  summaryText: string;
+}
+
+export interface PoliceStationInterventionLog {
+  id: string;
+  date: string;
+  timeLabel: string;
+  roomId: 'reception' | 'waiting_room' | 'interrogation' | 'commander_office' | 'officers_office';
+  category:
+    | 'weryfikacja'
+    | 'dokumentacja'
+    | 'przesluchanie'
+    | 'adwokat'
+    | 'decyzja'
+    | 'zatrzymanie'
+    | 'dowodzenie';
+  title: string;
+  details: string;
+  officerName: string;
+}
+
+export interface PoliceStationDetentionSession {
+  id: string;
+  startedDate: string;
+  startedTime: string;
+  reason: string;
+  arrestingOfficer: string;
+  carLabel?: string;
+  plateNumber?: string;
+  identityVerified: boolean;
+  documentationDrafted: boolean;
+  interrogated: boolean;
+  interrogationStatement?: string;
+  lawyerContacted: boolean;
+  lawyerName?: string;
+  breathReadingLabel?: string;
+  drugSummaryLabel?: string;
+  decision?: 'released_warning' | 'released_bail' | 'released_mandat' | 'detained_custody';
+  resolved: boolean;
+}
+
+export type PoliceRankId =
+  | 'brak'
+  | 'posterunkowy'
+  | 'sierzant'
+  | 'aspirant'
+  | 'komisarz'
+  | 'przelozony_komendy';
+
+export interface PoliceCareerState {
+  enrolled: boolean;
+  rankId: PoliceRankId;
+  rankLabel: string;
+  badgeNumber: string;
+  xp: number;
+  isCommander: boolean;
+  joinedDate?: string;
+  shiftsCompleted: number;
+}
+
+export type PoliceOfficerDutyStatus =
+  | 'na_patrolu'
+  | 'interwencja'
+  | 'kontrola_drogowa'
+  | 'zatrzymanie'
+  | 'na_komendzie'
+  | 'przerwa';
+
+export interface PoliceOfficerUnit {
+  id: string;
+  fullName: string;
+  rankLabel: string;
+  badgeNumber: string;
+  callsign: string;
+  unitType: 'WRD' | 'Patrol' | 'Kryminalny' | 'Dyżurny';
+  dutyStatus: PoliceOfficerDutyStatus;
+  zoneLabel: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  assignedTaskId?: string | null;
+  activeIncidentLabel?: string;
+  stopsToday: number;
+  arrestsToday: number;
+}
+
+export interface PoliceDispatchTask {
+  id: string;
+  title: string;
+  zoneLabel: string;
+  targetX: number;
+  targetY: number;
+  assignedOfficerId: string;
+  priority: 'niski' | 'sredni' | 'wysoki';
+  status: 'oczekuje' | 'w_trakcie' | 'zakonczone';
+  progressPct: number;
+  createdTimeLabel: string;
+}
+
+export interface PoliceOfficerReport {
+  id: string;
+  officerName: string;
+  callsign: string;
+  date: string;
+  timeLabel: string;
+  title: string;
+  summary: string;
+  fineAmountPln?: number;
+  status: 'oczekuje' | 'zatwierdzony' | 'odrzucony';
+}
+
+export interface PoliceComplaintRecord {
+  id: string;
+  citizenName: string;
+  officerName: string;
+  date: string;
+  reason: string;
+  severity: 'niska' | 'srednia' | 'wysoka';
+  status: 'nowa' | 'wyjasniona' | 'upomnienie' | 'odrzucona';
+  commanderNote?: string;
+}
+
+export interface PoliceBriefingEntry {
+  id: string;
+  date: string;
+  timeLabel: string;
+  commanderName: string;
+  focusLabel: string;
+  notes: string;
+}
+
+export interface PoliceCommanderState {
+  officers: PoliceOfficerUnit[];
+  tasks: PoliceDispatchTask[];
+  reports: PoliceOfficerReport[];
+  complaints: PoliceComplaintRecord[];
+  briefings: PoliceBriefingEntry[];
+  stats: {
+    stopsCount: number;
+    ticketsIssued: number;
+    arrestsCount: number;
+    complaintsResolved: number;
+    reportsApproved: number;
+  };
+}
+
+export interface PoliceSystemState {
+  controlHistory: PoliceControlHistoryEntry[];
+  issuedMandaty: IssuedMandatDocument[];
+  stationLogs: PoliceStationInterventionLog[];
+  activeDetentionSession: PoliceStationDetentionSession | null;
+  career: PoliceCareerState;
+  commander: PoliceCommanderState;
 }
 
 export type TheftInsurerId = 'pzu_autoprotect' | 'warta_kradziez' | 'allianz_mobilnosc' | 'link4_safedrive';
@@ -1596,11 +1916,43 @@ export interface ParentCarPromiseState {
   noticePending?: boolean;
 }
 
+export type PlayerGender = 'male' | 'female';
+
+export type CharacterPresetId =
+  | 'kuba_street'
+  | 'maja_urban'
+  | 'oskar_classic'
+  | 'zuzia_vibe'
+  | 'natan_sport'
+  | 'lena_minimal'
+  | 'kacper_prestige'
+  | 'wiktoria_studio';
+
+export type CharacterHairStyle =
+  | 'short_fade'
+  | 'textured_crop'
+  | 'curly_top'
+  | 'slick_back'
+  | 'long_straight'
+  | 'wavy_bob'
+  | 'high_ponytail'
+  | 'layered_waves';
+
+export interface PlayerAppearance {
+  presetId: CharacterPresetId;
+  gender: PlayerGender;
+  skinHex: string;
+  hairStyle: CharacterHairStyle;
+  hairHex: string;
+  eyeHex: string;
+}
+
 export interface CharacterStartPreferences {
   education: EducationBackgroundId;
   familyRelation: FamilyRelationId;
   parentsWealth: ParentsWealthId;
   friendsRelation: FriendsRelationId;
+  appearance?: PlayerAppearance;
   parentsVehicle?: ParentsVehicleSpec;
   familyProfile?: FamilyProfileState;
   parentsVehicles?: ParentsVehicleSpec[];
@@ -1870,6 +2222,7 @@ export interface SaveGame {
   createdAt: string;
   playerName: string;
   profileId: StartingProfileId;
+  appearance?: PlayerAppearance;
   startPreferences?: CharacterStartPreferences;
   iban: string;
   pesel: string; // Unikalny, stały 11-cyfrowy numer PESEL przypisany do profilu gracza
@@ -1953,6 +2306,7 @@ export interface SaveGame {
   accruedWorkJobId?: string | null;
   lastSalaryPaidMonth?: string | null; // YYYY-MM ostatniego wypłaconego miesiąca
   anxietyLevel?: number; // 0-100 (🧠 Lęki — rośnie gdy idziesz zmęczony do pracy)
+  careerHistory?: CareerHistoryEntry[];
   interactiveJobs?: import('./interactiveJobs').InteractiveJobsState;
   mord?: import('./mordSystem').MordState;
   bankAml?: import('./bankAmlSystem').BankAmlState;
@@ -2016,6 +2370,7 @@ export interface SaveGame {
   policeTheftReports?: PoliceTheftReport[];
   vehicleTheftPolicies?: VehicleTheftPolicy[];
   vehicleTheftClaims?: VehicleTheftClaim[];
+  ledger?: import('./ledger').LedgerEntry[];
 
   // Illegal Work ("Kradzież na walizkę"), Drug Smuggling & Criminal Record
   hasRelaySuitcasePro?: boolean;
@@ -2126,9 +2481,62 @@ export interface SaveGame {
   // Car Key System (Key Fob, Keyless, Position & Effects Settings)
   carKeySettings?: import('./carKeys').CarKeyHudSettings;
 
+  // Comprehensive Polish Police System (Radar, AlcoSensor, WipeAlyser, Mandat Karny, Komenda, Commander)
+  policeSystem?: PoliceSystemState;
+
+  // International Freight & Rental Vehicles (Bus 3,5 t / Ciężarówka kat. C / C+E)
+  activeFreightRental?: ActiveFreightRental | null;
+  internationalFreightStats?: InternationalFreightStats;
+
   // Events & Last Skip Summary
   events: LifeEventItem[];
   lastSummary: TimeSummary | null;
+}
+
+export interface ActiveFreightRental {
+  vehicleId: string;
+  vehicleName: string;
+  category: 'van' | 'truck';
+  requiredLicense: 'B' | 'C' | 'C+E';
+  passType: 'single_trip' | 'pass_3d' | 'pass_7d';
+  rentedDate: string;
+  expiresDate: string;
+  dailyCostPln: number;
+  totalPaidPln: number;
+  fuelType: 'Diesel' | 'Elektryczny';
+  fuelConsumptionPer100: number;
+  payloadKg: number;
+  cargoVolumeM3: number;
+  avgSpeedKmh: number;
+  isRefrigerated?: boolean;
+}
+
+export interface InternationalFreightDeliveryLog {
+  id: string;
+  date: string;
+  orderTitle: string;
+  country: string;
+  routeTo: string;
+  vehicleLabel: string;
+  routeMode: 'highway' | 'national';
+  distanceKm: number;
+  durationMinutes: number;
+  grossPln: number;
+  fuelCostPln: number;
+  tollCostPln: number;
+  rentalCostPln: number;
+  netProfitPln: number;
+}
+
+export interface InternationalFreightStats {
+  completedCount: number;
+  totalDistanceKm: number;
+  totalNetEarnedPln: number;
+  totalFuelCostPln: number;
+  totalTollCostPln: number;
+  totalRentalCostPln: number;
+  lastDeliveryDate?: string;
+  recentDeliveries: InternationalFreightDeliveryLog[];
 }
 
 export type NbpSourceOfFundsId =
@@ -2286,11 +2694,55 @@ export type BusinessAuthorityId =
   | 'wios_eco'
   | 'uokik_trade'
   | 'itd_vet'
-  | 'straz_pinb';
+  | 'straz_pinb'
+  | 'payroll_staff'
+  | 'crisis_emergency';
+
+export type BusinessCrisisId =
+  | 'demand_crash'
+  | 'equipment_breakdown'
+  | 'supply_shock'
+  | 'staff_strike'
+  | 'cashflow_insolvency'
+  | 'catastrophic_incident'
+  | 'pr_boycott'
+  | 'macro_recession';
+
+export interface BusinessCrisisState {
+  id: BusinessCrisisId;
+  title: string;
+  categoryLabel: string;
+  severity: 'high' | 'critical';
+  description: string;
+  startedDate: string;
+  totalDays: number;
+  daysLeft: number;
+  affectedPlotId?: BusinessPlotId;
+  affectedPlotName?: string;
+  revenueMultiplier: number;
+  operatingCostMultiplier: number;
+  dailyExtraDrainPln: number;
+  dailyReputationDrop: number;
+  fullFixCost: number;
+  partialFixCost: number;
+  partialApplied?: boolean;
+  lastOwnerInterventionDate?: string;
+  initialDamagePln: number;
+}
+
+export interface BusinessCrisisHistoryItem {
+  id: string;
+  crisisId: BusinessCrisisId;
+  title: string;
+  startedDate: string;
+  endedDate: string;
+  outcome: 'resolved_full' | 'resolved_partial' | 'survived' | 'bankruptcy_hit';
+  totalCostPaid: number;
+}
 
 export interface BusinessObligationItem {
   id: string;
-  category: 'tax' | 'fine';
+  category: 'tax' | 'fine' | 'payroll' | 'crisis';
   authorityId: BusinessAuthorityId;
   authorityName: string;
   authorityShort: string;
@@ -2336,6 +2788,7 @@ export interface OwnedBusinessPlot {
   ownerShiftsToday?: number;
   totalRevenueEarned: number;
   totalNetProfitEarned: number;
+  monthlyAccruedPayroll?: number; // Employee salary accrued this month before 1st-of-month payroll billing
   // Compliance & Inspection condition meters (0..100, default 88)
   hygieneScore?: number; // Sanepid / HACCP / Czystość
   bhpFireScore?: number; // PIP / BHP / PSP Straż Pożarna
@@ -2351,7 +2804,7 @@ export interface MBiznesLedgerItem {
   title: string;
   amount: number; // positive = revenue/deposit, negative = cost/tax/fine/withdrawal
   balanceAfter: number;
-  kind: 'revenue' | 'cost' | 'tax_zus' | 'fine' | 'transfer' | 'investment';
+  kind: 'revenue' | 'cost' | 'tax_zus' | 'payroll' | 'fine' | 'crisis' | 'transfer' | 'investment';
 }
 
 export interface MBiznesState {
@@ -2379,7 +2832,13 @@ export interface MBiznesState {
   inspectionHistory?: BusinessInspectionLogItem[];
   totalTaxesPaidAllTime?: number;
   totalFinesPaidAllTime?: number;
+  totalPayrollPaidAllTime?: number;
+  totalCrisisLossesAllTime?: number;
   autoPayTaxes?: boolean;
+  autoPaySalaries?: boolean;
+  activeCrisis?: BusinessCrisisState | null;
+  crisisHistory?: BusinessCrisisHistoryItem[];
+  lastCrisisEndedDate?: string;
 }
 
 export type MechanicFacilityType = 'independent_mechanic' | 'aso_centrum';

@@ -2,6 +2,11 @@ import { addDaysISO, formatPLN } from './catalog';
 import { BankTransaction, SaveGame } from './types';
 import { getOwnedCarCargoProfile } from './vanFreight';
 import { MC_DX, MC_DY } from './worldRegionData';
+import {
+  closeActiveCareerEntry,
+  ensureActiveCareerEntry,
+  recordCareerEarnings,
+} from './careerHistory';
 
 // ============================================================================
 // INTERACTIVE JOBS SYSTEM: ŻABKA (ALL STORES) & INPOST COURIER (OUTSIDE CITY)
@@ -247,14 +252,26 @@ export function acceptZabkaJobOffer(
     activeLeaveType: 'none',
     leaveUntilDate: null,
   };
-  return {
-    nextState: {
+  const nextState = ensureActiveCareerEntry(
+    {
       ...save,
       interactiveJobs: {
         ...jobs,
         zabka: nextZabka,
       },
     },
+    {
+      jobId: storeId,
+      title: 'Kasjer-Sprzedawca (Żabka)',
+      employer: storeName,
+      employmentType: 'zabka',
+      contractLabel: 'Umowa zlecenie / Praca zmianowa',
+      startDate: save.currentDate,
+      monthlyNetPln: ZABKA_REGULAR_SHIFT_PAY_PLN * 20,
+    }
+  );
+  return {
+    nextState,
     message: `✅ Zatrudniono w ${storeName}! ${
       nextZabka.trialShiftsCompleted < ZABKA_TRIAL_SHIFTS_REQUIRED
         ? `Okres próbny: ${ZABKA_TRIAL_SHIFTS_REQUIRED - nextZabka.trialShiftsCompleted} zmian (${ZABKA_TRIAL_SHIFT_PAY_PLN} zł), potem ${ZABKA_REGULAR_SHIFT_PAY_PLN} zł/zmianę.`
@@ -345,7 +362,7 @@ export function completeZabkaShift(
     nextCash = Math.round((nextCash + shiftPayPln) * 100) / 100;
   }
 
-  const nextState: SaveGame = {
+  let nextState: SaveGame = {
     ...save,
     currentDate: nextDate,
     currentTimeMinutes: nextTimeMinutes,
@@ -361,6 +378,17 @@ export function completeZabkaShift(
       zabka: nextZabka,
     },
   };
+  nextState = recordCareerEarnings(nextState, {
+    jobId: nextZabka.storeId || params.storeId,
+    title: 'Kasjer-Sprzedawca (Żabka)',
+    employer: nextZabka.storeName || params.storeName,
+    employmentType: 'zabka',
+    contractLabel: 'Umowa zlecenie / Praca zmianowa',
+    date: nextDate,
+    netPln: shiftPayPln,
+    addShifts: 1,
+    monthlyNetPln: baseShiftPayPln * 20,
+  });
 
   const payDestLabel = params.payoutMethod === 'bank' ? 'na konto mBank' : 'gotówką do ręki';
   const shiftLabel = params.shiftType === 'night' ? 'nocna' : 'dzienna';
@@ -496,7 +524,7 @@ export function requestZabkaSickLeaveL4(
     balanceAfter: nextBank,
   };
 
-  const nextState: SaveGame = {
+  let nextState: SaveGame = {
     ...save,
     bankBalance: nextBank,
     balance: nextBank,
@@ -513,6 +541,15 @@ export function requestZabkaSickLeaveL4(
       },
     },
   };
+  nextState = recordCareerEarnings(nextState, {
+    jobId: z.storeId || 'zabka_store',
+    title: 'Kasjer-Sprzedawca (Żabka)',
+    employer: z.storeName || 'Sklep Żabka (Franczyza)',
+    employmentType: 'zabka',
+    contractLabel: 'Umowa zlecenie / Zasiłek L4',
+    date: save.currentDate,
+    netPln: sickPayPln,
+  });
 
   return {
     nextState,
@@ -524,8 +561,8 @@ export function requestZabkaSickLeaveL4(
 export function quitZabkaJob(save: SaveGame): { nextState: SaveGame; message: string } {
   const jobs = getInteractiveJobsState(save);
   const prevName = jobs.zabka.storeName || 'Żabka';
-  return {
-    nextState: {
+  const nextState = closeActiveCareerEntry(
+    {
       ...save,
       interactiveJobs: {
         ...jobs,
@@ -539,6 +576,16 @@ export function quitZabkaJob(save: SaveGame): { nextState: SaveGame; message: st
         },
       },
     },
+    {
+      employmentType: 'zabka',
+      endDate: save.currentDate,
+      status: 'quit',
+      terminationModeLabel:
+        'Rozwiązanie umowy za wypowiedzeniem złożonym przez pracownika (Art. 30 § 1 pkt 2 k.p.)',
+    }
+  );
+  return {
+    nextState,
     message: `🚪 Złożyłeś wypowiedzenie w ${prevName}. Możesz w każdej chwili zatrudnić się ponownie w dowolnej Żabce.`,
   };
 }
@@ -629,8 +676,8 @@ export function evaluateInPostInterview(): {
 
 export function acceptInPostJob(save: SaveGame): { nextState: SaveGame; message: string } {
   const jobs = getInteractiveJobsState(save);
-  return {
-    nextState: {
+  const nextState = ensureActiveCareerEntry(
+    {
       ...save,
       interactiveJobs: {
         ...jobs,
@@ -641,6 +688,17 @@ export function acceptInPostJob(save: SaveGame): { nextState: SaveGame; message:
         },
       },
     },
+    {
+      jobId: 'inpost_courier',
+      title: 'Kurier Paczek InPost',
+      employer: 'InPost Sp. z o.o. (Oddział Miejski)',
+      employmentType: 'inpost',
+      contractLabel: 'Umowa kurierska / Rozliczenie paczkowe',
+      startDate: save.currentDate,
+    }
+  );
+  return {
+    nextState,
     message:
       '📦 Zatrudniono jako Kurier InPost! Wybierz paczki na taśmie i ruszaj w trasę według żółtych pinezek na mapie.',
   };
@@ -648,8 +706,8 @@ export function acceptInPostJob(save: SaveGame): { nextState: SaveGame; message:
 
 export function quitInPostJob(save: SaveGame): { nextState: SaveGame; message: string } {
   const jobs = getInteractiveJobsState(save);
-  return {
-    nextState: {
+  const nextState = closeActiveCareerEntry(
+    {
       ...save,
       interactiveJobs: {
         ...jobs,
@@ -660,6 +718,15 @@ export function quitInPostJob(save: SaveGame): { nextState: SaveGame; message: s
         },
       },
     },
+    {
+      employmentType: 'inpost',
+      endDate: save.currentDate,
+      status: 'quit',
+      terminationModeLabel: 'Zakończenie współpracy kurierskiej na wniosek zleceniobiorcy',
+    }
+  );
+  return {
+    nextState,
     message: '🚪 Zakończyłeś współpracę z InPost. W każdej chwili możesz wrócić do sortowni za miastem.',
   };
 }
@@ -877,22 +944,44 @@ export function startInPostParcelRoute(
     (save.knowledge ?? 10) + Math.max(0, Math.min(2, options?.knowledgeBonus ?? 0))
   );
 
-  return {
-    nextState: {
-      ...save,
-      cashBalance: nextCash,
-      knowledge: nextKnowledge,
-      interactiveJobs: {
-        ...jobs,
-        inpost: {
-          ...jobs.inpost,
-          employed: true,
-          hiredDate: jobs.inpost.hiredDate || save.currentDate,
-          activeParcels: cleanParcels,
-          totalEarnedPln: Math.round((jobs.inpost.totalEarnedPln || 0) + sortingBonusPln),
-        },
+  let nextState: SaveGame = {
+    ...save,
+    cashBalance: nextCash,
+    knowledge: nextKnowledge,
+    interactiveJobs: {
+      ...jobs,
+      inpost: {
+        ...jobs.inpost,
+        employed: true,
+        hiredDate: jobs.inpost.hiredDate || save.currentDate,
+        activeParcels: cleanParcels,
+        totalEarnedPln: Math.round((jobs.inpost.totalEarnedPln || 0) + sortingBonusPln),
       },
     },
+  };
+  if (sortingBonusPln > 0) {
+    nextState = recordCareerEarnings(nextState, {
+      jobId: 'inpost_courier',
+      title: 'Kurier Paczek InPost',
+      employer: 'InPost Sp. z o.o. (Oddział Miejski)',
+      employmentType: 'inpost',
+      contractLabel: 'Umowa kurierska / Rozliczenie paczkowe',
+      date: save.currentDate,
+      netPln: sortingBonusPln,
+    });
+  } else {
+    nextState = ensureActiveCareerEntry(nextState, {
+      jobId: 'inpost_courier',
+      title: 'Kurier Paczek InPost',
+      employer: 'InPost Sp. z o.o. (Oddział Miejski)',
+      employmentType: 'inpost',
+      contractLabel: 'Umowa kurierska / Rozliczenie paczkowe',
+      startDate: save.currentDate,
+    });
+  }
+
+  return {
+    nextState,
     sortingBonusPln,
     message:
       sortingBonusPln > 0
@@ -976,7 +1065,7 @@ export function claimInPostRoutePayout(
     }
   }
 
-  const nextState: SaveGame = {
+  let nextState: SaveGame = {
     ...save,
     bankBalance: nextBank,
     balance: nextBank,
@@ -993,6 +1082,18 @@ export function claimInPostRoutePayout(
       },
     },
   };
+  if (paidPln > 0 || parcelCount > 0) {
+    nextState = recordCareerEarnings(nextState, {
+      jobId: 'inpost_courier',
+      title: 'Kurier Paczek InPost',
+      employer: 'InPost Sp. z o.o. (Oddział Miejski)',
+      employmentType: 'inpost',
+      contractLabel: 'Umowa kurierska / Rozliczenie paczkowe',
+      date: save.currentDate,
+      netPln: paidPln,
+      addShifts: parcelCount > 0 ? 1 : 0,
+    });
+  }
 
   return {
     nextState,

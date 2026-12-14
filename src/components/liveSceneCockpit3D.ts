@@ -68,6 +68,13 @@ export interface Cockpit3DCameraState {
   inTunnel: boolean;
   isSpeeding?: boolean;
   isMoto?: boolean;
+  cameraViewMode?: 'cockpit' | 'hood' | 'exterior';
+  cameraZoom?: number;
+  cameraHeightOffset?: number;
+  cameraDistOffset?: number;
+  cameraPitchDeg?: number;
+  playerCarPaintHex?: string;
+  playerCarIsTruck?: boolean;
 }
 
 interface Building3DSpec {
@@ -439,22 +446,53 @@ export function renderLiveWorldCockpit3D(
   const rx = -fy;
   const ry = fx;
 
-  // Position camera strictly at the driver's head/eyes behind the windshield, locked to vehicle heading
-  const headFwdOffset = camState.isMoto ? 6 : 11;
-  const headLatOffset = camState.isMoto ? 0 : -2.8;
+  const viewMode = camState.cameraViewMode ?? 'cockpit';
+  const zoomMult = Math.max(0.75, Math.min(1.45, camState.cameraZoom ?? 1));
+  const hOff = Math.max(-3.0, Math.min(4.5, camState.cameraHeightOffset ?? 0));
+  const dOff = Math.max(-5.0, Math.min(6.0, camState.cameraDistOffset ?? 0));
+  const pitchDeg = Math.max(-8.0, Math.min(10.0, camState.cameraPitchDeg ?? 0));
+
+  // Position camera strictly within anti-clipping bounds per view mode (KOKPIT / MASKA / ZEWNĘTRZNY)
+  let headFwdOffset: number;
+  let headLatOffset: number;
+  let eyeHeight: number;
+  if (viewMode === 'exterior') {
+    const minChaseBack = camState.playerCarIsTruck ? -74 : -58;
+    headFwdOffset = Math.max(-118, Math.min(minChaseBack, -74 - dOff * 4.5));
+    headLatOffset = 0;
+    eyeHeight = Math.max(20, Math.min(42, 28 + hOff * 1.8));
+  } else if (viewMode === 'hood') {
+    headFwdOffset = Math.max(14, Math.min(25, 18.5 - dOff * 0.55));
+    headLatOffset = 0;
+    eyeHeight = Math.max(12.2, Math.min(22, 15.8 + hOff));
+  } else {
+    headFwdOffset = camState.isMoto ? 6 : Math.max(4.5, Math.min(17.5, 10.5 - dOff * 0.75));
+    headLatOffset = camState.isMoto ? 0 : -2.6;
+    eyeHeight = Math.max(9.8, Math.min(19.5, EYE_HEIGHT + hOff));
+  }
+
   const camX = camState.x + fx * headFwdOffset + rx * headLatOffset;
   const camY = camState.y + fy * headFwdOffset + ry * headLatOffset;
 
   const absSpeed = Math.abs(camState.speedKmh);
   const speedNorm = Math.min(1, absSpeed / 160);
-  // Calibrated focal length for ~86–93 deg horizontal FOV across desktop & Android viewports
-  const focal = Math.max(cw * 0.47, Math.min(cw * 0.53, chH * 0.44)) * (1 + speedNorm * 0.02);
+  // Calibrated focal length scaled cleanly by user ZOOM slider
+  const focal =
+    Math.max(cw * 0.47, Math.min(cw * 0.53, chH * 0.44)) * (1 + speedNorm * 0.02) * zoomMult;
+  const baseHorizonRatio = viewMode === 'exterior' ? 0.31 : viewMode === 'hood' ? 0.345 : 0.335;
+  const userPitchPx = pitchDeg * (chH * 0.011);
   const pitchShift =
-    (camState.braking ? 4.5 : camState.gasPressed ? -2.5 : 0) +
-    Math.sin(nowSec * (6 + speedNorm * 8)) * (absSpeed > 4 ? 0.25 * speedNorm : 0);
-  // Aimed slightly downward and primarily forward onto the road, keeping horizon at ~34.5% height
-  const horizonY = Math.max(88, chH * 0.345) + pitchShift;
-  const rollRad = -camState.steerInput * Math.min(1, absSpeed / 70) * 0.015;
+    (camState.braking ? 4.2 : camState.gasPressed ? -2.2 : 0) +
+    Math.sin(nowSec * (6 + speedNorm * 8)) * (absSpeed > 4 ? 0.25 * speedNorm : 0) +
+    userPitchPx;
+  const horizonY = Math.max(
+    Math.max(46, chH * 0.14),
+    Math.min(chH * 0.62, chH * baseHorizonRatio + pitchShift)
+  );
+  const rollRad =
+    -camState.steerInput *
+    Math.min(1, absSpeed / 70) *
+    (viewMode === 'exterior' ? 0.01 : 0.015);
 
   const toCam = (wx: number, wy: number): CamPt => {
     const dx = wx - camX;
@@ -467,7 +505,7 @@ export function renderLiveWorldCockpit3D(
 
   const proj = (lat: number, h: number, fwd: number): ScreenPt => ({
     x: cw / 2 + (lat / fwd) * focal,
-    y: horizonY + ((EYE_HEIGHT - h) / fwd) * focal,
+    y: horizonY + ((eyeHeight - h) / fwd) * focal,
   });
 
   const drawGroundRect = (rect: Rect, fill: string, stroke?: string, lineWidth = 1) => {
@@ -859,10 +897,11 @@ export function renderLiveWorldCockpit3D(
     }
   }
 
-  // Headlight ground beams when lights are ON
+  // Headlight ground beams when lights are ON (anchored to vehicle front bumper regardless of chase camera offset)
   if (camState.headlightsMode !== 'off') {
     const beamStrength = lighting.isNight || inTunnel ? 0.28 : lighting.phase === 'day' ? 0.04 : 0.16;
-    const reach = camState.headlightsMode === 'low' ? 520 : 280;
+    const bumperFwd = Math.max(18, 25 - headFwdOffset);
+    const reach = bumperFwd + (camState.headlightsMode === 'low' ? 500 : 260);
     const beamGrad = ctx.createLinearGradient(0, chH, 0, horizonY + 12);
     beamGrad.addColorStop(
       0,
@@ -872,10 +911,10 @@ export function renderLiveWorldCockpit3D(
     );
     beamGrad.addColorStop(1, 'rgba(224, 242, 254, 0)');
     const bPts = [
-      proj(-14, 1, 22),
+      proj(-12, 1, bumperFwd),
       proj(-68, 1, reach),
       proj(68, 1, reach),
-      proj(14, 1, 22),
+      proj(12, 1, bumperFwd),
     ];
     ctx.fillStyle = beamGrad;
     ctx.beginPath();
@@ -1418,6 +1457,22 @@ export function renderLiveWorldCockpit3D(
       },
     });
   };
+
+  // Player's own 3D vehicle when in Exterior (ZEWNĘTRZNY) chase camera mode
+  if (viewMode === 'exterior') {
+    const isTruck = Boolean(camState.playerCarIsTruck);
+    pushVehicle3D({
+      x: camState.x,
+      y: camState.y,
+      vehAngle: camState.angle + camState.steerInput * 0.04,
+      length: isTruck ? 74 : camState.isMoto ? 30 : 52,
+      width: isTruck ? 26 : camState.isMoto ? 12 : 24,
+      height: isTruck ? 29 : camState.isMoto ? 14 : 16,
+      paintHex: camState.playerCarPaintHex || '#ef4444',
+      braking: camState.braking,
+      isTruck,
+    });
+  }
 
   // Traffic cars
   for (const tc of trafficCars) {

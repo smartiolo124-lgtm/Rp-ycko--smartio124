@@ -149,27 +149,27 @@ export const CarRentalHostModal: React.FC<CarRentalHostModalProps> = ({
       className={
         embedded
           ? 'w-full h-full bg-white dark:bg-slate-900 flex flex-col overflow-hidden'
-          : 'relative w-full max-w-5xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden'
+          : 'relative w-full max-w-4xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl flex flex-col max-h-[94vh] overflow-hidden'
       }
     >
         {/* Header */}
-        <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/70 p-4 sm:p-6">
+        <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/70 p-3 sm:p-4">
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white shadow-md">
-                <KeyRound className="w-6 h-6" />
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-700 text-white shadow-sm">
+                <KeyRound className="w-5 h-5" />
               </span>
               <div>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
                     AutoShare P2P — Wynajem aut (Host)
                   </h2>
-                  <span className="inline-flex items-center rounded-md bg-emerald-500/10 px-2 py-0.5 text-xs font-bold text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                    Zarabiaj na flocie
+                  <span className="inline-flex items-center rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                    Host
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Wystawiaj swoje prywatne samochody na wynajem, ustalaj stawki dobowe i akceptuj zweryfikowanych klientów.
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Zarządzaj swoją flocą, ustawiaj stawki dobowe i akceptuj zweryfikowanych klientów.
                 </p>
               </div>
             </div>
@@ -177,38 +177,38 @@ export const CarRentalHostModal: React.FC<CarRentalHostModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-2 text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
 
           {/* Quick Stats Strip */}
-          <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-2.5">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">Zarobki łączne</span>
-              <span className="font-mono text-base font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+          <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-2">
+              <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block">Zarobki łączne</span>
+              <span className="font-mono text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
                 {formatPLN(totalEarnedAllTime)}
               </span>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-2.5">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">Nowe zapytania</span>
-              <span className="font-mono text-base font-bold text-amber-500 tabular-nums">
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-2">
+              <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block">Nowe zapytania</span>
+              <span className="font-mono text-sm font-bold text-amber-500 tabular-nums">
                 {inquiriesCount} {inquiriesCount === 1 ? 'oferta' : 'ofert'}
               </span>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-2.5">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">Auta w trasie (klienci)</span>
-              <span className="font-mono text-base font-bold text-sky-500 tabular-nums">
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-2">
+              <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block">Auta w trasie</span>
+              <span className="font-mono text-sm font-bold text-sky-500 tabular-nums">
                 {activeRentalsCount} {activeRentalsCount === 1 ? 'auto' : 'aut'}
               </span>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-2.5">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">Wystawione na giełdzie</span>
-              <span className="font-mono text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-2">
+              <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block">Wystawione</span>
+              <span className="font-mono text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
                 {listedCarsCount} / {save.ownedCars.length}
               </span>
             </div>
@@ -216,18 +216,18 @@ export const CarRentalHostModal: React.FC<CarRentalHostModalProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="shrink-0 flex border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-6 gap-2 sm:gap-6 overflow-x-auto">
+        <div className="shrink-0 flex border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 gap-2 sm:gap-4 overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('inquiries')}
-            className={`py-3 text-xs sm:text-sm font-semibold border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap transition-colors ${
+            className={`py-2.5 text-xs font-semibold border-b-2 flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
               activeTab === 'inquiries'
                 ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
                 : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
-            <UserCheck className="w-4 h-4" />
-            <span>Otrzymane oferty najmu</span>
+            <UserCheck className="w-3.5 h-3.5" />
+            <span>Zapytania najmu</span>
             {inquiriesCount > 0 && (
               <span className="rounded-full bg-amber-500 text-white font-mono text-[10px] px-1.5 py-0.2">
                 {inquiriesCount}
@@ -238,14 +238,14 @@ export const CarRentalHostModal: React.FC<CarRentalHostModalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('offers')}
-            className={`py-3 text-xs sm:text-sm font-semibold border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap transition-colors ${
+            className={`py-2.5 text-xs font-semibold border-b-2 flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
               activeTab === 'offers'
                 ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
                 : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
-            <Sliders className="w-4 h-4" />
-            <span>Składaj oferty (Moje auta)</span>
+            <Sliders className="w-3.5 h-3.5" />
+            <span>Moje auta (Oferty)</span>
             <span className="rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-mono text-[10px] px-1.5 py-0.2">
               {save.ownedCars.length}
             </span>
@@ -254,13 +254,13 @@ export const CarRentalHostModal: React.FC<CarRentalHostModalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('active')}
-            className={`py-3 text-xs sm:text-sm font-semibold border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap transition-colors ${
+            className={`py-2.5 text-xs font-semibold border-b-2 flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
               activeTab === 'active'
                 ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
                 : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
-            <KeyRound className="w-4 h-4" />
+            <KeyRound className="w-3.5 h-3.5" />
             <span>Flota w trasie</span>
             {activeRentalsCount > 0 && (
               <span className="rounded-full bg-sky-500 text-white font-mono text-[10px] px-1.5 py-0.2">
@@ -272,14 +272,14 @@ export const CarRentalHostModal: React.FC<CarRentalHostModalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('history')}
-            className={`py-3 text-xs sm:text-sm font-semibold border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap transition-colors ${
+            className={`py-2.5 text-xs font-semibold border-b-2 flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
               activeTab === 'history'
                 ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
                 : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
-            <Clock className="w-4 h-4" />
-            <span>Historia rozliczeń</span>
+            <Clock className="w-3.5 h-3.5" />
+            <span>Rozliczenia</span>
           </button>
         </div>
 
