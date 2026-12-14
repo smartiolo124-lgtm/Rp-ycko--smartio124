@@ -11846,6 +11846,18 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       ctx.arc(8, 0, 4.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+    } else if (tCar.vehicleKind === 'motorcycle') {
+      drawTopDownMotoVehicle(ctx, {
+        x: tCar.x,
+        y: tCar.y,
+        angle: carAngle,
+        paintHex: tCar.paintHex || '#ef4444',
+        motoCategory: 'motorcycle_brand',
+        occupied: !tCar.abandonedForPlayer,
+        headlightsOn: lighting.headlightsOn,
+        braking: tCar.braking,
+        plateNumber: tCar.plateNumber,
+      });
     } else {
       drawTopDownCar(ctx, {
         x: tCar.x,
@@ -11904,16 +11916,15 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         ctx.restore();
       }
 
-      // Highlight ring & license plate badge for nearby hijackable / abandoned / hitchhike car
-      const isHitchhikeOfferCar = Boolean(tCar.hitchhikeStopped);
-      if (isNearTrafficTarget || isAbandonedCar || isActiveRobberyCar || isHitchhikeOfferCar) {
+      // Highlight ring & license plate badge for nearby hijackable / abandoned car
+      if (isNearTrafficTarget || isAbandonedCar || isActiveRobberyCar) {
         ctx.save();
-        ctx.strokeStyle = isAbandonedCar || isHitchhikeOfferCar
+        ctx.strokeStyle = isAbandonedCar
           ? '#10b981'
           : isActiveRobberyCar
             ? '#ef4444'
             : '#f59e0b';
-        ctx.lineWidth = isActiveRobberyCar || isAbandonedCar || isHitchhikeOfferCar ? 2.6 : 1.8;
+        ctx.lineWidth = isActiveRobberyCar || isAbandonedCar ? 2.6 : 1.8;
         ctx.setLineDash([6, 4]);
         ctx.translate(tCar.x, tCar.y);
         ctx.rotate(carAngle);
@@ -11928,18 +11939,16 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         ctx.stroke();
         ctx.restore();
 
-        const badgeText = isHitchhikeOfferCar
-          ? `👍 AUTOSTOP · ${tCar.brand || 'POJAZD'}`
-          : isAbandonedCar
-            ? `🔑 WSIĄDŹ · ${tCar.plateNumber || 'AUTO'}`
-            : tCar.brand
-              ? `${tCar.brand} ${tCar.modelName || ''} · ${tCar.plateNumber || ''}`
-              : '🚗 Kierowca';
+        const badgeText = isAbandonedCar
+          ? `🔑 WSIĄDŹ · ${tCar.plateNumber || 'AUTO'}`
+          : tCar.brand
+            ? `${tCar.brand} ${tCar.modelName || ''} · ${tCar.plateNumber || ''}`
+            : '🚗 Kierowca';
         ctx.save();
         ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = 'center';
         const tw = Math.min(220, Math.max(96, ctx.measureText(badgeText).width + 14));
-        ctx.fillStyle = isAbandonedCar || isHitchhikeOfferCar
+        ctx.fillStyle = isAbandonedCar
           ? 'rgba(6, 78, 59, 0.92)'
           : isActiveRobberyCar
             ? 'rgba(127, 29, 29, 0.92)'
@@ -11947,7 +11956,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         drawRoundedRect(ctx, tCar.x - tw / 2, tCar.y - tCar.width / 2 - 28, tw, 18, 5);
         ctx.fill();
         ctx.fillStyle =
-          isAbandonedCar || isHitchhikeOfferCar
+          isAbandonedCar
             ? '#6ee7b7'
             : isActiveRobberyCar
               ? '#fecaca'

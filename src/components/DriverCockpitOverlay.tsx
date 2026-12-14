@@ -638,17 +638,25 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   const dOff = Math.max(-5.0, Math.min(6.0, cameraDistOffset));
   const pDeg = Math.max(-8.0, Math.min(10.0, cameraPitchDeg));
 
-  const bodyType = car.config.bodyType || 'sedan';
-  const isSuvOrTruck = bodyType === 'suv' || bodyType === 'boxy_suv' || bodyType === 'van' || Boolean(car.isTruckCatC);
-  const isLongHood = bodyType === 'sports' || bodyType === 'supercar' || bodyType === 'coupe' || profile.isMustang;
+  const bodyType: string = car.config.bodyType || 'sedan';
+  const isSuvOrTruck =
+    bodyType === 'suv' ||
+    bodyType === 'boxy_suv' ||
+    bodyType === 'van' ||
+    Boolean(car.config.isDeliveryVan) ||
+    Boolean(car.isTruckCatC);
+  const isLongHood =
+    bodyType === 'sports' || bodyType === 'supercar' || bodyType === 'coupe' || profile.isMustang;
 
   // In ZEWNĘTRZNY mode, render ONLY minimal windshield safety badges (player 3D vehicle is drawn on canvas)
   if (cameraViewMode === 'exterior') {
     return (
       <div className="pointer-events-none absolute inset-0 z-20 select-none overflow-hidden">
         {(fcwWarning || evasiveActive || popsBangsActive) && (
-          <div className="absolute left-1/2 -translate-x-1/2 top-12 z-25 flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full border border-white/15 bg-slate-950/80 backdrop-blur-xs shadow-md">
-            {popsBangsActive && <span className="text-[9px] font-mono font-bold text-amber-300">💥 Pops</span>}
+          <div className="absolute left-1/2 -translate-x-1/2 top-14 z-25 flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full border border-white/15 bg-slate-950/80 backdrop-blur-xs shadow-md">
+            {popsBangsActive && (
+              <span className="text-[9px] font-mono font-bold text-amber-300">💥 Pops</span>
+            )}
             {(fcwWarning || evasiveActive) && (
               <span className="text-[9px] font-mono font-black text-white bg-red-600 rounded px-1.5 py-0.5 animate-pulse">
                 {evasiveActive ? '⚠️ Omijanie' : '⚠️ Hamowanie'}
@@ -660,21 +668,28 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
     );
   }
 
-  // Dashboard vertical shift + proportional scale (preserves 1:1 element aspect ratio)
-  // Positive dOff = move back from dash (shows more lower console & wheel, slightly smaller); negative = closer
-  const dashScale = Math.max(0.84, Math.min(1.16, 1.0 - dOff * 0.025 + (zoomClamped - 1) * 0.24));
-  // Pitch up (-pDeg) lowers dash out of frame; pitch down (+pDeg) brings more dash & hood up
+  // Dashboard vertical shift + proportional 1:1 scale (never squashes or stretches gauges/wheel)
+  const dashBaseHeightPx = cockpit3DLayout ? 194 : 168;
+  const dashScale = Math.max(0.84, Math.min(1.16, 1.0 - dOff * 0.024 + (zoomClamped - 1) * 0.22));
   const dashShiftY = Math.round(
-    Math.max(-18, Math.min(44, 6 - pDeg * 2.1 + hOff * 3.0 + dOff * 1.4))
+    Math.max(-14, Math.min(48, 4 - pDeg * 2.1 + hOff * 3.1 + dOff * 1.5))
   );
+  // Exact rendered top Y (from bottom) of the scaled & shifted dashboard so hood & cowl stay flush
+  const scaledDashTopFromBottomPx = Math.max(
+    102,
+    Math.round(dashBaseHeightPx * dashScale - dashShiftY)
+  );
+  const cowlAnchorBottomPx = scaledDashTopFromBottomPx - 5;
+
   // Realistic painted front hood visibility above dashboard cowl (in px)
-  const baseHoodVisiblePx = isSuvOrTruck ? 34 : isLongHood ? 40 : 28;
+  const baseHoodVisiblePx = isSuvOrTruck ? 34 : isLongHood ? 42 : 29;
   const hoodHeightPx = Math.round(
     Math.max(
-      14,
+      16,
       Math.min(
-        76,
-        (baseHoodVisiblePx + hOff * 6.2 + pDeg * 2.4 - dOff * 1.8) * (0.88 + (zoomClamped - 1) * 0.35)
+        84,
+        (baseHoodVisiblePx + hOff * 6.4 + pDeg * 2.4 - dOff * 1.9) *
+          (0.9 + (zoomClamped - 1) * 0.34)
       )
     )
   );
@@ -683,13 +698,575 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   const hoodCamHeightPx = Math.round(
     Math.max(
       76,
-      Math.min(196, (118 + hOff * 11 + pDeg * 5.2 - dOff * 4.5) * (0.9 + (zoomClamped - 1) * 0.32))
+      Math.min(
+        196,
+        (114 + hOff * 10.5 + pDeg * 5.0 - dOff * 4.2) * (0.9 + (zoomClamped - 1) * 0.3)
+      )
     )
   );
 
   const hoodSurfaceGradient = isNight
-    ? `linear-gradient(180deg, ${car.config.paintHex}cc 0%, ${car.config.paintHex}99 45%, #090d16 100%)`
-    : `linear-gradient(180deg, ${car.config.paintHex} 0%, ${car.config.paintHex}dd 65%, #111827 100%)`;
+    ? `linear-gradient(180deg, ${car.config.paintHex}d9 0%, ${car.config.paintHex}a8 52%, #090d16 100%)`
+    : `linear-gradient(180deg, ${car.config.paintHex} 0%, ${car.config.paintHex}e0 68%, #111827 100%)`;
+
+  const motoSpec = car.motoSpec;
+  const isMotoOrQuad = Boolean(motoSpec);
+  const motoCategory = motoSpec?.motoCategory;
+  const isQuad = motoCategory === 'quad';
+  const isEscooter = motoCategory === 'escooter';
+  const isOffroadMoto =
+    motoCategory === 'motocross' ||
+    motoCategory === 'enduro' ||
+    motoCategory === 'electric_cross';
+  const isRoadMoto = isMotoOrQuad && !isQuad && !isEscooter && !isOffroadMoto;
+  const motoAccentHex = motoSpec?.colorHex || car.config.paintHex || '#ef4444';
+  const motoHandlebarSteerDeg = Math.max(-24, Math.min(24, clampedSteer * 0.44));
+  const motoShiftY = Math.round(
+    Math.max(-18, Math.min(44, 2 - pDeg * 1.9 + hOff * 2.8 + dOff * 1.4))
+  );
+
+  // Dedicated First-Person Cockpit & Front Fairing/Fender Views for Motorcycles, Quads (ATV), and E-Scooters
+  if (isMotoOrQuad) {
+    if (cameraViewMode === 'hood') {
+      return (
+        <div className="pointer-events-none absolute inset-0 z-20 select-none overflow-hidden">
+          {(adas.hasIsaTsr || fcwWarning || evasiveActive || popsBangsActive) && (
+            <div className="absolute left-1/2 -translate-x-1/2 top-14 z-25 flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/75 backdrop-blur-xs shadow">
+              {adas.hasIsaTsr &&
+                (isOverSpeedLimit || (fotoradarAheadM !== null && fotoradarAheadM <= 350)) && (
+                  <span
+                    className={`text-[8.5px] font-mono font-bold ${
+                      isOverSpeedLimit ? 'text-red-400' : 'text-emerald-300'
+                    }`}
+                  >
+                    {isOverSpeedLimit
+                      ? `+${Math.round(Math.abs(speedKmh) - activeLimit)} km/h`
+                      : fotoradarAheadM !== null
+                        ? `Radar ${Math.round(fotoradarAheadM)}m`
+                        : ''}
+                  </span>
+                )}
+              {(fcwWarning || evasiveActive) && (
+                <span className="text-[8.5px] font-mono font-black text-white bg-red-600 rounded px-1.5 py-0.5 animate-pulse">
+                  {evasiveActive ? '⚠️ Omijanie' : '⚠️ Hamowanie'}
+                </span>
+              )}
+            </div>
+          )}
+
+          {isQuad ? (
+            /* ATV QUAD FRONT FENDERS & TUBULAR BULLBAR / CARGO RACK */
+            <div
+              className="absolute inset-x-0 bottom-0 pointer-events-none flex flex-col items-center justify-end"
+              style={{
+                height: `${Math.round(hoodCamHeightPx * 1.04)}px`,
+                transform: `translateY(${motoShiftY}px) scale(${dashScale})`,
+                transformOrigin: 'bottom center',
+              }}
+            >
+              {/* Tubular Steel Front Rack & Bullbar */}
+              <div className="relative w-[78%] max-w-[420px] h-7 -mb-2 rounded-t-2xl border-t-[3.5px] border-x-[3.5px] border-slate-500/85 bg-transparent shadow-[0_-4px_14px_rgba(0,0,0,0.45)] flex items-center justify-around px-6">
+                <div className="w-1 h-4 bg-slate-600/85" />
+                <div className="w-1 h-4 bg-slate-600/85" />
+              </div>
+              {/* Flared Left & Right Front ATV Fenders + Center Nose Shroud */}
+              <div className="relative w-full max-w-[540px] flex-1 flex items-end justify-center px-2">
+                <div
+                  className="w-[30%] h-[82%] rounded-tl-[65%] border-t-2 border-l-2 border-white/25 shadow-xl"
+                  style={{ background: hoodSurfaceGradient, transform: 'skewX(10deg)' }}
+                />
+                <div
+                  className="relative w-[36%] h-[96%] mx-1 rounded-t-3xl border-t-2 border-x border-white/30 shadow-[0_-10px_26px_rgba(0,0,0,0.6)] overflow-hidden"
+                  style={{ background: hoodSurfaceGradient }}
+                >
+                  <div className="absolute inset-x-4 top-2 h-3 rounded-full bg-slate-950/75 border border-slate-700/70" />
+                  <div className="absolute left-3 bottom-5 w-4 h-2.5 rounded-sm bg-amber-100/80 border border-slate-900" />
+                  <div className="absolute right-3 bottom-5 w-4 h-2.5 rounded-sm bg-amber-100/80 border border-slate-900" />
+                  <div className="absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-black/80 to-transparent" />
+                </div>
+                <div
+                  className="w-[30%] h-[82%] rounded-tr-[65%] border-t-2 border-r-2 border-white/25 shadow-xl"
+                  style={{ background: hoodSurfaceGradient, transform: 'skewX(-10deg)' }}
+                />
+              </div>
+            </div>
+          ) : isEscooter ? (
+            /* E-SCOOTER FRONT STEM & DECK TIP */
+            <div
+              className="absolute inset-x-0 bottom-0 pointer-events-none flex flex-col items-center justify-end"
+              style={{ height: `${Math.round(hoodCamHeightPx * 0.72)}px` }}
+            >
+              <div className="w-10 h-full rounded-t-full border-t-2 border-x border-slate-500/50 bg-gradient-to-b from-slate-800 to-slate-950 flex flex-col items-center pt-2">
+                <div className="w-3.5 h-3.5 rounded-full bg-amber-100/90 border border-slate-700 shadow-[0_0_12px_rgba(254,249,195,0.75)]" />
+              </div>
+            </div>
+          ) : (
+            /* MOTORCYCLE FRONT FAIRING / WINDSCREEN / MUDGUARD NOSE */
+            <div
+              className="absolute inset-x-0 bottom-0 pointer-events-none flex flex-col items-center justify-end"
+              style={{
+                height: `${Math.round(hoodCamHeightPx * 0.92)}px`,
+                transform: `translateY(${motoShiftY}px) scale(${dashScale})`,
+                transformOrigin: 'bottom center',
+              }}
+            >
+              {isRoadMoto && (
+                <div
+                  className="w-[44%] max-w-[230px] h-10 -mb-2 rounded-t-[75%] border-t border-x border-sky-200/30"
+                  style={{
+                    background:
+                      'linear-gradient(180deg, rgba(15,23,42,0.18) 0%, rgba(15,23,42,0.52) 100%)',
+                  }}
+                />
+              )}
+              <div
+                className="relative w-[34%] max-w-[180px] flex-1 border-t-2 border-white/35 shadow-[0_-10px_28px_rgba(0,0,0,0.68)]"
+                style={{
+                  background: hoodSurfaceGradient,
+                  clipPath: isOffroadMoto
+                    ? 'polygon(26% 100%, 38% 0%, 62% 0%, 74% 100%)'
+                    : 'polygon(6% 100%, 24% 4%, 50% 0%, 76% 4%, 94% 100%)',
+                }}
+              >
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(90deg, rgba(0,0,0,0.38) 0%, rgba(255,255,255,0.34) 48%, rgba(0,0,0,0.38) 100%)',
+                  }}
+                />
+                <div className="absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-black/80 to-transparent" />
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    /* KOKPIT (First-Person Rider View: Motorcycle / Quad ATV / E-Scooter) */
+    const motoFuelLabel = motoSpec?.isElectric ? '⚡' : '⛽';
+    const motoBrandShort = (car.config.brand || '').toUpperCase();
+    const showRoadMirrors = isRoadMoto || (isQuad && Boolean(motoSpec?.hasHomologation));
+    const showHandguards = isOffroadMoto || isQuad;
+
+    return (
+      <div className="pointer-events-none absolute inset-0 z-20 select-none overflow-hidden">
+        {/* Subtle rain/snow droplets only on road motorcycle aero windscreen edges */}
+        {hasGlassMoisture && isRoadMoto && (
+          <div
+            className="absolute inset-x-10 bottom-[168px] h-28 pointer-events-none transition-opacity duration-300"
+            style={{ opacity: glassDropOpacity * 0.55 }}
+          >
+            {[
+              [22, 24],
+              [34, 48],
+              [66, 44],
+              [78, 22],
+            ].map(([lp, tp], idx) => (
+              <span
+                key={idx}
+                className="absolute rounded-full border border-white/30 bg-sky-200/20"
+                style={{ left: `${lp}%`, top: `${tp}%`, width: 3.5, height: 5.5 }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Top HUD Speed / Radar / FCW Pill */}
+        {(fcwWarning || evasiveActive || popsBangsActive || (adas.hasIsaTsr && isOverSpeedLimit)) && (
+          <div className="absolute left-1/2 -translate-x-1/2 top-12 z-25 flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/78 backdrop-blur-xs shadow-md">
+            {adas.hasIsaTsr && isOverSpeedLimit && (
+              <div className="flex items-center gap-1">
+                <span className="w-4 h-4 rounded-full bg-white border border-red-600 flex items-center justify-center shrink-0 ring-1 ring-red-500">
+                  <span className="font-mono text-[7px] font-black text-slate-950 leading-none">
+                    {activeLimit}
+                  </span>
+                </span>
+                <span className="text-[8.5px] font-mono font-bold text-red-400 whitespace-nowrap">
+                  +{Math.round(Math.abs(speedKmh) - activeLimit)} km/h
+                </span>
+              </div>
+            )}
+            {popsBangsActive && (
+              <span className="text-[8px] font-mono font-bold text-amber-300">💥 Pops</span>
+            )}
+            {(fcwWarning || evasiveActive) && (
+              <span className="text-[8.5px] font-mono font-black text-white bg-red-600 rounded px-1.5 py-0.5 animate-pulse">
+                {evasiveActive ? '⚠️ Omijanie' : '⚠️ Hamowanie'}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* MOTO / QUAD / E-SCOOTER FIRST-PERSON COCKPIT ASSEMBLY */}
+        <div
+          className="absolute inset-x-0 bottom-0 flex flex-col items-center justify-end transition-transform duration-100"
+          style={{
+            height: isQuad ? '238px' : '226px',
+            transform: `translateY(${motoShiftY}px) scale(${dashScale})`,
+            transformOrigin: 'bottom center',
+          }}
+        >
+          {/* Optional Subtle Translucent Road Motorcycle Aero Windscreen */}
+          {isRoadMoto && (
+            <div
+              className="w-[170px] sm:w-[220px] h-10 -mb-3 rounded-t-[80%] border-t border-x border-sky-200/25 pointer-events-none"
+              style={{
+                background:
+                  'linear-gradient(180deg, rgba(15,23,42,0.10) 0%, rgba(15,23,42,0.42) 100%)',
+              }}
+            />
+          )}
+
+          {/* Central Motorcycle / Quad TFT Digital Instrument Meter */}
+          <div
+            className="relative z-25 w-[214px] sm:w-[254px] rounded-2xl border-2 bg-[#070b12]/96 px-2.5 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.82)] mb-1.5"
+            style={{
+              borderColor: isOffroadMoto || isQuad ? `${motoAccentHex}aa` : 'rgba(100,116,139,0.85)',
+            }}
+          >
+            {/* Top Status & Controls Row */}
+            <div className="flex items-center justify-between gap-1 pb-1 mb-1 border-b border-slate-800/90 text-[7px] font-mono">
+              <div className="flex items-center gap-1 min-w-0">
+                <span
+                  className="inline-block w-1.5 h-2.5 rounded-xs shrink-0"
+                  style={{ backgroundColor: motoAccentHex }}
+                />
+                <span className="font-black text-slate-200 truncate">{motoBrandShort}</span>
+                {isQuad && (
+                  <span className="rounded bg-amber-500/20 border border-amber-400/50 px-1 text-[6px] font-black text-amber-300">
+                    ATV 4×4
+                  </span>
+                )}
+                {isOffroadMoto && (
+                  <span className="rounded bg-orange-500/20 border border-orange-400/50 px-1 text-[6px] font-black text-orange-300">
+                    MX
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                <span className={fuelPct <= 15 ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}>
+                  {motoFuelLabel} {Math.round(fuelPct)}%
+                </span>
+                {!motoSpec?.isElectric && (
+                  <span className={engineTempC > 106 ? 'text-rose-400 font-bold' : 'text-slate-300'}>
+                    {Math.round(engineTempC)}°C
+                  </span>
+                )}
+                {onCycleHeadlights && (
+                  <button
+                    type="button"
+                    onClick={onCycleHeadlights}
+                    title="Przełącz światła"
+                    className={`pointer-events-auto px-1 py-0.5 rounded border text-[6.5px] font-bold cursor-pointer ${
+                      headlightsMode !== 'off'
+                        ? 'border-emerald-400/75 bg-emerald-950 text-emerald-300'
+                        : 'border-slate-700 bg-slate-900 text-slate-400'
+                    }`}
+                  >
+                    {headlightsMode === 'low' ? '💡' : headlightsMode === 'drl' ? 'DRL' : '0'}
+                  </button>
+                )}
+                {onToggleEngine && (
+                  <button
+                    type="button"
+                    onClick={onToggleEngine}
+                    title="Stacyjka / Zapłon"
+                    className={`pointer-events-auto px-1 py-0.5 rounded border text-[6px] font-black cursor-pointer ${
+                      engineRunning
+                        ? 'border-emerald-400/80 bg-emerald-950 text-emerald-300'
+                        : 'border-rose-500 bg-rose-950 text-rose-200'
+                    }`}
+                  >
+                    {engineRunning ? 'ON' : 'OFF'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* RPM LED Strip */}
+            <div className="h-1.5 w-full rounded-sm bg-slate-900 border border-slate-800 overflow-hidden flex gap-0.5 p-[1px] mb-1">
+              {Array.from({ length: 16 }).map((_, i) => {
+                const active = i / 16 <= rpmRatio;
+                const isRed = i >= 13;
+                return (
+                  <div
+                    key={i}
+                    className="flex-1 rounded-[1px]"
+                    style={{
+                      backgroundColor: active
+                        ? isRed
+                          ? '#ef4444'
+                          : motoAccentHex
+                        : '#1e293b',
+                    }}
+                  />
+                );
+              })}
+            </div>
+
+            {/* Center Speed + RPM + Gear Readout */}
+            <div className="grid grid-cols-3 items-center gap-1">
+              <div className="text-left">
+                <p className="text-[5.5px] text-slate-400 uppercase">Obroty</p>
+                <p className="font-mono text-[9.5px] font-bold text-slate-200 tabular-nums">
+                  {Math.round(engineRunning ? rpm : 0)}
+                </p>
+              </div>
+              <div className="text-center">
+                <p
+                  className={`font-mono text-lg sm:text-xl font-black leading-none tabular-nums ${
+                    isOverSpeedLimit ? 'text-rose-400' : 'text-white'
+                  }`}
+                >
+                  {Math.round(Math.abs(speedKmh))}
+                </p>
+                <p className="text-[5.5px] text-slate-400 uppercase">
+                  km/h {speedKmh < -0.5 ? '(R)' : ''}
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-[5.5px] text-slate-400 uppercase">Bieg</p>
+                <p
+                  className="font-mono text-xs sm:text-sm font-black leading-none tabular-nums"
+                  style={{ color: motoAccentHex }}
+                >
+                  {gear}
+                </p>
+              </div>
+            </div>
+
+            {/* Bottom Strip: GPS/Odo + Compact Gearbox Selector */}
+            <div className="mt-1 pt-1 border-t border-slate-800/80 flex items-center justify-between gap-1.5">
+              <div
+                onClick={onOpenInfotainment}
+                className="pointer-events-auto cursor-pointer min-w-0 flex-1 flex items-center gap-1 hover:brightness-110"
+                title="Kliknij, aby otworzyć komputer / GPS"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
+                <span className="text-[7px] font-semibold text-slate-200 truncate">
+                  {destinationLabel || roadLabel}
+                </span>
+                <span className="text-[6.5px] font-mono text-slate-400 shrink-0 tabular-nums">
+                  {totalOdo.toLocaleString('pl-PL')}km
+                </span>
+              </div>
+
+              {gearbox && (
+                <div className="pointer-events-auto flex items-center gap-0.5 shrink-0">
+                  {(['P', 'R', 'N', 'D', 'S'] as const).map((g) => {
+                    const active = gearbox === g;
+                    return (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => onSelectGearbox?.(g)}
+                        className={`text-[6.5px] font-mono font-black leading-none px-1 py-0.5 rounded cursor-pointer transition ${
+                          active
+                            ? g === 'R'
+                              ? 'bg-rose-600 text-white'
+                              : g === 'S'
+                                ? 'bg-orange-500 text-white'
+                                : g === 'D'
+                                  ? 'bg-sky-500 text-white'
+                                  : 'bg-slate-200 text-slate-950'
+                            : 'text-slate-500 hover:text-slate-200'
+                        }`}
+                      >
+                        {g}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* STEERABLE MOTORCYCLE / QUAD HANDLEBARS ASSEMBLY */}
+          <div
+            className="relative z-20 w-[300px] sm:w-[376px] h-14 flex items-center justify-center transition-transform duration-75"
+            style={{ transform: `rotate(${motoHandlebarSteerDeg}deg)` }}
+          >
+            {/* Left Mirror (Road Bikes / Homologated Quads) */}
+            {showRoadMirrors && (
+              <div className="absolute left-3 sm:left-4 -top-7 flex flex-col items-start">
+                <div
+                  className={`w-9 sm:w-11 h-5 rounded-t-xl rounded-b-md border-2 bg-slate-950/92 shadow-lg flex items-center justify-between px-1 ${
+                    adas.hasBsm && bsmLeft ? 'border-amber-400' : 'border-slate-600'
+                  }`}
+                >
+                  <div
+                    className="w-full h-3 rounded-sm"
+                    style={{
+                      background: isNight
+                        ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)'
+                        : 'linear-gradient(180deg, #60a5fa 0%, #334155 100%)',
+                    }}
+                  />
+                </div>
+                <div className="w-1 h-4 bg-slate-400 ml-5 -rotate-12" />
+              </div>
+            )}
+
+            {/* Right Mirror (Road Bikes / Homologated Quads) */}
+            {showRoadMirrors && (
+              <div className="absolute right-3 sm:right-4 -top-7 flex flex-col items-end">
+                <div
+                  className={`w-9 sm:w-11 h-5 rounded-t-xl rounded-b-md border-2 bg-slate-950/92 shadow-lg flex items-center justify-between px-1 ${
+                    adas.hasBsm && bsmRight ? 'border-amber-400' : 'border-slate-600'
+                  }`}
+                >
+                  <div
+                    className="w-full h-3 rounded-sm"
+                    style={{
+                      background: isNight
+                        ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)'
+                        : 'linear-gradient(180deg, #60a5fa 0%, #334155 100%)',
+                    }}
+                  />
+                </div>
+                <div className="w-1 h-4 bg-slate-400 mr-5 rotate-12" />
+              </div>
+            )}
+
+            {/* Left MX / Quad Handguard */}
+            {showHandguards && (
+              <div
+                className="absolute left-0 top-1 w-12 sm:w-14 h-7 rounded-l-2xl rounded-r-md border-2 border-slate-900 shadow-lg opacity-95"
+                style={{ backgroundColor: motoAccentHex }}
+              />
+            )}
+
+            {/* Right MX / Quad Handguard */}
+            {showHandguards && (
+              <div
+                className="absolute right-0 top-1 w-12 sm:w-14 h-7 rounded-r-2xl rounded-l-md border-2 border-slate-900 shadow-lg opacity-95"
+                style={{ backgroundColor: motoAccentHex }}
+              />
+            )}
+
+            {/* Main Tubular / Clip-On Handlebar Shaft */}
+            <div className="relative w-full h-3.5 flex items-center justify-between px-1">
+              {/* Left Rubber Grip & Clutch Lever */}
+              <div className="relative w-[68px] sm:w-[88px] h-5 rounded-l-lg bg-gradient-to-b from-slate-700 via-slate-900 to-black border border-slate-600 shadow-md flex items-center">
+                <div className="w-full h-full opacity-35 bg-[repeating-linear-gradient(90deg,transparent_0_4px,#000_4px_6px)]" />
+                <div className="absolute -top-2 left-3 w-12 h-1.5 rounded-full bg-slate-300 border border-slate-700 origin-right -rotate-6" />
+              </div>
+
+              {/* Left Steel Tube & Switch Cube */}
+              <div className="flex-1 h-2.5 bg-gradient-to-b from-slate-300 via-slate-400 to-slate-600 border-y border-slate-700" />
+
+              {/* Center Triple Clamp / MX & Quad Crossbar Pad */}
+              {isOffroadMoto || isQuad ? (
+                <div
+                  className="w-20 sm:w-24 h-5 rounded-full border-2 border-slate-950 shadow-lg flex items-center justify-center px-2"
+                  style={{ backgroundColor: motoAccentHex }}
+                >
+                  <span className="text-[7px] font-display font-black tracking-wider text-white drop-shadow truncate uppercase">
+                    {car.config.brand}
+                  </span>
+                </div>
+              ) : (
+                <div className="w-16 sm:w-20 h-6 rounded-lg border border-slate-500 bg-gradient-to-b from-slate-700 to-slate-900 shadow-lg flex items-center justify-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-slate-400 border border-slate-950" />
+                  <span className="w-4 h-4 rounded-full bg-slate-300 border-2 border-slate-800 shadow-inner" />
+                  <span className="w-2 h-2 rounded-full bg-slate-400 border border-slate-950" />
+                </div>
+              )}
+
+              {/* Right Steel Tube */}
+              <div className="flex-1 h-2.5 bg-gradient-to-b from-slate-300 via-slate-400 to-slate-600 border-y border-slate-700" />
+
+              {/* Right Throttle Grip (or ATV Thumb Throttle) & Brake Lever */}
+              <div
+                className={`relative w-[68px] sm:w-[88px] h-5 rounded-r-lg border shadow-md flex items-center transition-colors ${
+                  gasPressed
+                    ? 'bg-gradient-to-b from-emerald-700 via-slate-900 to-black border-emerald-400'
+                    : 'bg-gradient-to-b from-slate-700 via-slate-900 to-black border-slate-600'
+                }`}
+              >
+                <div className="w-full h-full opacity-35 bg-[repeating-linear-gradient(90deg,transparent_0_4px,#000_4px_6px)]" />
+                {/* Front Brake Lever (pulls in + highlights red when braking) */}
+                <div
+                  className={`absolute -top-2 right-3 w-12 h-1.5 rounded-full border border-slate-700 origin-left transition-all ${
+                    braking ? 'bg-rose-400 rotate-12' : 'bg-slate-300 rotate-6'
+                  }`}
+                />
+                {/* Red Kill-Switch / Start Pod */}
+                <div className="absolute -left-3 top-0.5 w-3 h-4 rounded bg-slate-900 border border-slate-700 flex items-center justify-center">
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                </div>
+                {/* ATV Thumb Throttle Lever */}
+                {isQuad && (
+                  <div
+                    className={`absolute -left-2 -bottom-2.5 w-4 h-2.5 rounded-b-md border border-slate-800 transition-transform ${
+                      gasPressed ? 'bg-emerald-400 -rotate-12' : 'bg-slate-500 rotate-6'
+                    }`}
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* LOWER BODY ANCHOR: PAINTED FUEL TANK (MOTO) OR FLARED ATV FENDERS + CARGO RACK (QUAD) */}
+          {isQuad ? (
+            <div className="relative z-10 w-full max-w-[540px] h-[96px] -mt-3 flex items-end justify-center px-1">
+              {/* Left Flared ATV Front Fender */}
+              <div
+                className="w-[30%] h-[78px] rounded-tl-[75%] border-t-2 border-l-2 border-white/25 shadow-xl"
+                style={{ background: hoodSurfaceGradient, transform: 'skewX(12deg)' }}
+              />
+              {/* Center ATV Tank Shroud & Tubular Front Rack Hint */}
+              <div
+                className="relative w-[34%] h-[92px] mx-1 rounded-t-[40%] border-t-2 border-x border-white/30 shadow-[0_-10px_24px_rgba(0,0,0,0.75)] flex flex-col items-center pt-2"
+                style={{ background: hoodSurfaceGradient }}
+              >
+                <div className="w-8 h-2 rounded-full bg-slate-900/80 border border-slate-600 mb-2" />
+                <div className="w-7 h-7 rounded-full bg-slate-900 border-2 border-slate-500 shadow-inner flex items-center justify-center">
+                  <div className="w-3.5 h-1 rounded-full bg-slate-400" />
+                </div>
+                <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/85 to-transparent" />
+              </div>
+              {/* Right Flared ATV Front Fender */}
+              <div
+                className="w-[30%] h-[78px] rounded-tr-[75%] border-t-2 border-r-2 border-white/25 shadow-xl"
+                style={{ background: hoodSurfaceGradient, transform: 'skewX(-12deg)' }}
+              />
+            </div>
+          ) : isEscooter ? (
+            <div className="relative z-10 w-7 h-[88px] -mt-2 rounded-t-xl border-x border-slate-600/70 bg-gradient-to-b from-slate-800 to-slate-950 flex flex-col items-center pt-3">
+              <div className="w-1.5 h-10 rounded-full" style={{ backgroundColor: motoAccentHex }} />
+            </div>
+          ) : (
+            <div className="relative z-10 w-full max-w-[340px] h-[92px] -mt-3 flex items-end justify-center">
+              <div
+                className="relative w-[178px] sm:w-[216px] h-[90px] rounded-t-[48%] border-t-2 border-x border-white/35 shadow-[0_-10px_26px_rgba(0,0,0,0.78)] flex flex-col items-center pt-3 overflow-hidden"
+                style={{ background: hoodSurfaceGradient }}
+              >
+                {/* Specular Tank Sheen */}
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    background:
+                      'linear-gradient(90deg, rgba(0,0,0,0.45) 0%, rgba(255,255,255,0.28) 44%, rgba(0,0,0,0.45) 100%)',
+                  }}
+                />
+                {/* CNC Fuel Filler Cap */}
+                <div className="relative z-10 w-7 h-7 rounded-full bg-slate-900 border-2 border-slate-400 shadow-inner flex items-center justify-center">
+                  <div className="w-3 h-3 rounded-full border border-slate-500 bg-slate-800" />
+                </div>
+                {/* Side Knee Grips */}
+                <div className="absolute left-1.5 bottom-3 w-4 h-10 rounded-r-xl bg-slate-950/75 border-r border-slate-700/60" />
+                <div className="absolute right-1.5 bottom-3 w-4 h-10 rounded-l-xl bg-slate-950/75 border-l border-slate-700/60" />
+                <div className="absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-black/85 to-transparent" />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   // Render MASKA (Hood Camera) mode cleanly with zero dashboard clutter
   if (cameraViewMode === 'hood') {
@@ -698,11 +1275,16 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
         {/* Moisture drops on lower glass */}
         {hasGlassMoisture && (
           <div
-            className="absolute inset-x-4 top-8 bottom-36 pointer-events-none transition-opacity duration-300"
+            className="absolute inset-x-4 top-10 bottom-36 pointer-events-none transition-opacity duration-300"
             style={{ opacity: glassDropOpacity * 0.7 }}
           >
             {[
-              [12, 18], [26, 28], [74, 20], [88, 32], [20, 62], [80, 65],
+              [12, 18],
+              [26, 28],
+              [74, 20],
+              [88, 32],
+              [20, 62],
+              [80, 65],
             ].map(([lp, tp], idx) => (
               <span
                 key={idx}
@@ -715,16 +1297,21 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
         {/* Night Vision / FCW HUD pill */}
         {(adas.hasIsaTsr || fcwWarning || evasiveActive || popsBangsActive) && (
-          <div className="absolute left-1/2 -translate-x-1/2 top-11 z-25 flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/75 backdrop-blur-xs shadow">
-            {adas.hasIsaTsr && (isOverSpeedLimit || (fotoradarAheadM !== null && fotoradarAheadM <= 350)) && (
-              <span className={`text-[8.5px] font-mono font-bold ${isOverSpeedLimit ? 'text-red-400' : 'text-emerald-300'}`}>
-                {isOverSpeedLimit
-                  ? `+${Math.round(Math.abs(speedKmh) - activeLimit)} km/h`
-                  : fotoradarAheadM !== null
-                  ? `Radar ${Math.round(fotoradarAheadM)}m`
-                  : ''}
-              </span>
-            )}
+          <div className="absolute left-1/2 -translate-x-1/2 top-14 z-25 flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/75 backdrop-blur-xs shadow">
+            {adas.hasIsaTsr &&
+              (isOverSpeedLimit || (fotoradarAheadM !== null && fotoradarAheadM <= 350)) && (
+                <span
+                  className={`text-[8.5px] font-mono font-bold ${
+                    isOverSpeedLimit ? 'text-red-400' : 'text-emerald-300'
+                  }`}
+                >
+                  {isOverSpeedLimit
+                    ? `+${Math.round(Math.abs(speedKmh) - activeLimit)} km/h`
+                    : fotoradarAheadM !== null
+                      ? `Radar ${Math.round(fotoradarAheadM)}m`
+                      : ''}
+                </span>
+              )}
             {(fcwWarning || evasiveActive) && (
               <span className="text-[8.5px] font-mono font-black text-white bg-red-600 rounded px-1.5 py-0.5 animate-pulse">
                 {evasiveActive ? '⚠️ Omijanie' : '⚠️ Hamowanie'}
@@ -739,7 +1326,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
           style={{ height: `${hoodCamHeightPx}px` }}
         >
           {/* Wipers at cowl edge */}
-          <div className="relative w-full h-14 overflow-hidden">
+          <div className="relative w-full h-12 overflow-hidden">
             <div
               className="absolute left-[22%] bottom-1 w-[34%] max-w-[230px] h-1.5 origin-left"
               style={{ transform: `rotate(${-2 - wiperArmDeg}deg)` }}
@@ -756,24 +1343,22 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
           {/* Hood body with 3D perspective taper & surface creases */}
           <div
-            className="relative w-full flex-1 border-t border-white/25 shadow-[0_-12px_28px_rgba(0,0,0,0.65)]"
+            className="relative w-full flex-1 border-t-2 border-white/30 shadow-[0_-12px_28px_rgba(0,0,0,0.65)]"
             style={{
               background: hoodSurfaceGradient,
               clipPath: isLongHood
-                ? 'polygon(2% 100%, 15% 4%, 30% 0%, 70% 0%, 85% 4%, 98% 100%)'
-                : 'polygon(3% 100%, 17% 6%, 83% 6%, 97% 100%)',
+                ? 'polygon(1% 100%, 14% 4%, 30% 0%, 70% 0%, 86% 4%, 99% 100%)'
+                : 'polygon(2% 100%, 16% 6%, 84% 6%, 98% 100%)',
             }}
           >
-            {/* Sky & streetlight reflection sheen */}
             <div
               className="absolute inset-0"
               style={{
                 background: isNight
-                  ? 'linear-gradient(90deg, rgba(0,0,0,0.42) 0%, rgba(255,255,255,0.16) 24%, rgba(255,255,255,0.03) 50%, rgba(255,255,255,0.14) 76%, rgba(0,0,0,0.42) 100%)'
+                  ? 'linear-gradient(90deg, rgba(0,0,0,0.44) 0%, rgba(255,255,255,0.18) 24%, rgba(255,255,255,0.03) 50%, rgba(255,255,255,0.15) 76%, rgba(0,0,0,0.44) 100%)'
                   : 'linear-gradient(90deg, rgba(0,0,0,0.28) 0%, rgba(255,255,255,0.34) 26%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.28) 74%, rgba(0,0,0,0.28) 100%)',
               }}
             />
-            {/* Sculpted hood crease lines converging toward nose */}
             <div
               className="absolute left-[29%] top-1 bottom-0 w-[1.5px] opacity-40"
               style={{
@@ -788,25 +1373,24 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                 transform: 'rotate(8deg)',
               }}
             />
-            {/* Center hood emblem/crease & G-Class markers */}
             {profile.isGClass && (
               <>
                 <div className="absolute left-[18%] top-2.5 w-4 h-2.5 rounded-sm bg-amber-400 border border-slate-900 shadow" />
                 <div className="absolute right-[18%] top-2.5 w-4 h-2.5 rounded-sm bg-amber-400 border border-slate-900 shadow" />
               </>
             )}
-            {/* Subtle cowl vent shadow near windshield base */}
-            <div className="absolute inset-x-0 bottom-0 h-3 bg-gradient-to-t from-black/75 to-transparent" />
+            <div className="absolute inset-x-0 bottom-0 h-4 bg-gradient-to-t from-black/80 to-transparent" />
           </div>
         </div>
       </div>
     );
   }
 
-  // Standard KOKPIT height (~174px mobile, ~194px desktop) before camera shift/scale
-  const dashBaseHeightPx = cockpit3DLayout ? 174 : 158;
-  const effectiveDashHeight = Math.max(120, dashBaseHeightPx - dashShiftY);
-  const cowlAnchorBottomPx = Math.max(114, effectiveDashHeight - 4);
+  const headlinerHeightPx = Math.max(
+    8,
+    Math.round(18 - pDeg * 0.75 - hOff * 0.95 + Math.max(0, dOff) * 0.9)
+  );
+  const aPillarWidthFactor = Math.max(0.75, Math.min(1.25, 1 + dOff * 0.035));
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 select-none overflow-hidden">
@@ -816,22 +1400,32 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
         style={{
           bottom: `${cowlAnchorBottomPx + hoodHeightPx}px`,
           background:
-            'linear-gradient(128deg, rgba(224,242,254,0.04) 0%, rgba(255,255,255,0) 24%, rgba(255,255,255,0) 76%, rgba(186,230,253,0.03) 100%)',
+            'linear-gradient(128deg, rgba(224,242,254,0.035) 0%, rgba(255,255,255,0) 24%, rgba(255,255,255,0) 76%, rgba(186,230,253,0.025) 100%)',
         }}
       />
 
       {/* Windshield Glass Moisture Droplets (Rain / Snow) */}
       {hasGlassMoisture && (
         <div
-          className="absolute inset-x-6 top-6 pointer-events-none transition-opacity duration-300"
+          className="absolute inset-x-6 top-8 pointer-events-none transition-opacity duration-300"
           style={{
             bottom: `${cowlAnchorBottomPx + hoodHeightPx + 10}px`,
             opacity: glassDropOpacity,
           }}
         >
           {[
-            [10, 14], [19, 30], [28, 12], [72, 16], [83, 30], [90, 18],
-            [14, 58], [24, 68], [77, 56], [86, 70], [34, 78], [66, 78],
+            [10, 14],
+            [19, 30],
+            [28, 12],
+            [72, 16],
+            [83, 30],
+            [90, 18],
+            [14, 58],
+            [24, 68],
+            [77, 56],
+            [86, 70],
+            [34, 78],
+            [66, 78],
           ].map(([lp, tp], idx) => (
             <span
               key={idx}
@@ -888,9 +1482,9 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
         </div>
       )}
 
-      {/* Minimal Windshield Top HUD Alerts (ISA / Radar / FCW / Night Vision) */}
+      {/* Minimal Windshield Top HUD Alerts (ISA / Radar / FCW) */}
       {(fcwWarning || evasiveActive || popsBangsActive || (adas.hasIsaTsr && isOverSpeedLimit)) && (
-        <div className="absolute left-1/2 -translate-x-1/2 top-9 z-25 flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/78 backdrop-blur-xs shadow-md">
+        <div className="absolute left-1/2 -translate-x-1/2 top-12 z-25 flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/78 backdrop-blur-xs shadow-md">
           {adas.hasIsaTsr && isOverSpeedLimit && (
             <div className="flex items-center gap-1">
               <span className="w-4 h-4 rounded-full bg-white border border-red-600 flex items-center justify-center shrink-0 ring-1 ring-red-500">
@@ -914,42 +1508,43 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
         </div>
       )}
 
-      {/* Top Headliner (Podsufitka) & Subtle Angled A-Pillars */}
+      {/* Top Headliner (Podsufitka) & Realistic Angled A-Pillars */}
       <div
-        className="absolute inset-x-0 top-0"
+        className="absolute inset-x-0 top-0 transition-all duration-100"
         style={{
-          height: `${Math.max(10, Math.round(16 - pDeg * 0.7 - hOff * 0.9))}px`,
+          height: `${headlinerHeightPx}px`,
           background:
-            'linear-gradient(180deg, #090c12 0%, rgba(12,16,24,0.78) 65%, rgba(12,16,24,0) 100%)',
+            'linear-gradient(180deg, #070a0f 0%, rgba(12,16,24,0.72) 68%, rgba(12,16,24,0) 100%)',
         }}
       />
       <div
-        className="absolute top-0 left-0 w-7 sm:w-11"
+        className="absolute top-0 left-0 transition-all duration-100"
         style={{
+          width: `${Math.round(24 * aPillarWidthFactor)}px`,
           bottom: `${cowlAnchorBottomPx - 8}px`,
-          background: 'linear-gradient(108deg, #0b0e16 0%, #151b26 52%, rgba(21,27,38,0) 100%)',
-          clipPath: 'polygon(0 0, 100% 0, 46% 100%, 0 100%)',
+          background: 'linear-gradient(108deg, #090c12 0%, #141a25 56%, rgba(20,26,37,0) 100%)',
+          clipPath: 'polygon(0 0, 100% 0, 40% 100%, 0 100%)',
         }}
       />
       <div
-        className="absolute top-0 right-0 w-7 sm:w-11"
+        className="absolute top-0 right-0 transition-all duration-100"
         style={{
+          width: `${Math.round(24 * aPillarWidthFactor)}px`,
           bottom: `${cowlAnchorBottomPx - 8}px`,
-          background: 'linear-gradient(252deg, #0b0e16 0%, #151b26 52%, rgba(21,27,38,0) 100%)',
-          clipPath: 'polygon(0 0, 100% 0, 100% 100%, 54% 100%)',
+          background: 'linear-gradient(252deg, #090c12 0%, #141a25 56%, rgba(20,26,37,0) 100%)',
+          clipPath: 'polygon(0 0, 100% 0, 100% 100%, 60% 100%)',
         }}
       />
 
       {/* Compact Interior Rear-View Mirror + eCall SOS anchored subtly inside top headliner */}
       <div
-        className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center opacity-90"
-        style={{ top: `${Math.max(0, Math.round(2 - pDeg * 0.5))}px` }}
+        className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center opacity-88 transition-all duration-100"
+        style={{ top: `${Math.max(0, Math.round(headlinerHeightPx - 14))}px` }}
       >
-        <div
-          className="relative w-24 sm:w-32 h-5 sm:h-6 rounded-xl border-2 border-slate-800 bg-slate-950/92 shadow-lg overflow-hidden flex items-center justify-center px-1.5"
-        >
+        <div className="w-2 h-2 bg-slate-900/90 border-x border-slate-700/60" />
+        <div className="relative w-22 sm:w-30 h-4.5 sm:h-5.5 rounded-xl border border-slate-700/80 bg-slate-950/92 shadow-lg overflow-hidden flex items-center justify-center px-1">
           <div
-            className="w-full h-3.5 sm:h-4 rounded-md opacity-90"
+            className="w-full h-3 sm:h-3.5 rounded-md opacity-90"
             style={{
               background: isNight
                 ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 48%, #020617 50%, #0b1120 100%)'
@@ -958,22 +1553,22 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
           />
           {policeBehind && (
             <div className="absolute inset-0 flex items-center justify-center gap-2 pointer-events-none">
-              <span className="w-2.5 h-1.5 rounded-full bg-blue-500/95 animate-ping" />
-              <span className="w-2.5 h-1.5 rounded-full bg-red-500/95 animate-pulse" />
+              <span className="w-2 h-1.5 rounded-full bg-blue-500/95 animate-ping" />
+              <span className="w-2 h-1.5 rounded-full bg-red-500/95 animate-pulse" />
             </div>
           )}
           {adas.hasEcall112 && (
-            <span className="absolute right-1.5 top-0.5 rounded bg-red-600/90 px-1 text-[5.5px] font-mono font-black text-white">
+            <span className="absolute right-1 top-0.5 rounded bg-red-600/90 px-1 text-[5px] font-mono font-black text-white">
               SOS
             </span>
           )}
         </div>
       </div>
 
-      {/* Compact Side Wing Mirrors with BSM Warning Indicators */}
+      {/* Compact Side Wing Mirrors with BSM Warning Indicators (desktop/tablet) */}
       <div
         className="hidden sm:flex absolute left-1.5 w-11 h-7 rounded-l-2xl rounded-r-md border-2 border-slate-700/80 bg-slate-950/88 shadow-xl items-center justify-between px-1"
-        style={{ bottom: `${cowlAnchorBottomPx + 6}px` }}
+        style={{ bottom: `${cowlAnchorBottomPx + 8}px` }}
       >
         <div className="flex flex-col items-center">
           <span
@@ -985,16 +1580,24 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
           </span>
           <span className="text-[6px] font-mono text-slate-400">BSM</span>
         </div>
-        <span className={`text-[7px] font-mono font-bold ${adas.hasBsm && bsmLeft ? 'text-amber-300' : 'text-slate-500'}`}>
+        <span
+          className={`text-[7px] font-mono font-bold ${
+            adas.hasBsm && bsmLeft ? 'text-amber-300' : 'text-slate-500'
+          }`}
+        >
           {adas.hasBsm ? (bsmLeft ? 'AUTO!' : 'OK') : '—'}
         </span>
       </div>
 
       <div
         className="hidden sm:flex absolute right-1.5 w-11 h-7 rounded-r-2xl rounded-l-md border-2 border-slate-700/80 bg-slate-950/88 shadow-xl items-center justify-between px-1"
-        style={{ bottom: `${cowlAnchorBottomPx + 6}px` }}
+        style={{ bottom: `${cowlAnchorBottomPx + 8}px` }}
       >
-        <span className={`text-[7px] font-mono font-bold ${adas.hasBsm && bsmRight ? 'text-amber-300' : 'text-slate-500'}`}>
+        <span
+          className={`text-[7px] font-mono font-bold ${
+            adas.hasBsm && bsmRight ? 'text-amber-300' : 'text-slate-500'
+          }`}
+        >
           {adas.hasBsm ? (bsmRight ? 'AUTO!' : 'OK') : '—'}
         </span>
         <div className="flex flex-col items-center">
@@ -1011,65 +1614,67 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
       {/* REALISTIC PERSPECTIVE PAINTED FRONT HOOD (MASKA) + WINDSHIELD WIPERS AT COWL */}
       <div
-        className="absolute inset-x-0 pointer-events-none"
+        className="absolute inset-x-0 pointer-events-none transition-all duration-100"
         style={{
-          bottom: `${cowlAnchorBottomPx - 2}px`,
+          bottom: `${cowlAnchorBottomPx}px`,
           height: `${hoodHeightPx + 14}px`,
         }}
       >
-        {/* Hood Surface extending cleanly forward in perspective */}
+        {/* Hood Surface extending forward in perspective with curved front nose */}
         <div
-          className="absolute inset-x-0 bottom-0 border-t border-white/25 shadow-[0_-4px_14px_rgba(0,0,0,0.5)]"
+          className="absolute inset-x-0 bottom-0 border-t-[1.5px] border-white/35 shadow-[0_-6px_18px_rgba(0,0,0,0.55)]"
           style={{
             height: `${hoodHeightPx}px`,
             background: hoodSurfaceGradient,
             clipPath: isLongHood
-              ? 'polygon(3% 100%, 14% 8%, 31% 0%, 69% 0%, 86% 8%, 97% 100%)'
-              : 'polygon(4% 100%, 17% 12%, 83% 12%, 96% 100%)',
+              ? 'polygon(1% 100%, 11% 10%, 28% 0%, 72% 0%, 89% 10%, 99% 100%)'
+              : 'polygon(2% 100%, 13% 14%, 34% 2%, 66% 2%, 87% 14%, 98% 100%)',
           }}
         >
-          {/* Specular sky / streetlight sheen across hood curvature */}
+          {/* Specular sky / streetlight reflection sheen across hood */}
           <div
             className="w-full h-full"
             style={{
               background: isNight
-                ? 'linear-gradient(90deg, rgba(0,0,0,0.45) 0%, rgba(255,255,255,0.22) 26%, rgba(255,255,255,0.05) 50%, rgba(255,255,255,0.19) 74%, rgba(0,0,0,0.45) 100%)'
-                : 'linear-gradient(90deg, rgba(0,0,0,0.3) 0%, rgba(255,255,255,0.34) 26%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.3) 74%, rgba(0,0,0,0.3) 100%)',
+                ? 'linear-gradient(90deg, rgba(0,0,0,0.48) 0%, rgba(255,255,255,0.2) 24%, rgba(255,255,255,0.04) 50%, rgba(255,255,255,0.18) 76%, rgba(0,0,0,0.48) 100%)'
+                : 'linear-gradient(90deg, rgba(0,0,0,0.32) 0%, rgba(255,255,255,0.34) 26%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.3) 74%, rgba(0,0,0,0.32) 100%)',
             }}
           />
           {/* Subtle hood body creases */}
           <div
-            className="absolute left-[28%] top-0.5 bottom-0 w-[1.5px] opacity-35"
+            className="absolute left-[26%] top-0.5 bottom-0 w-[1.5px] opacity-40"
             style={{
-              background: 'linear-gradient(180deg, rgba(255,255,255,0.8), rgba(0,0,0,0.4))',
-              transform: 'rotate(-7deg)',
+              background: 'linear-gradient(180deg, rgba(255,255,255,0.85), rgba(0,0,0,0.45))',
+              transform: 'rotate(-9deg)',
             }}
           />
           <div
-            className="absolute right-[28%] top-0.5 bottom-0 w-[1.5px] opacity-35"
+            className="absolute right-[26%] top-0.5 bottom-0 w-[1.5px] opacity-40"
             style={{
-              background: 'linear-gradient(180deg, rgba(255,255,255,0.8), rgba(0,0,0,0.4))',
-              transform: 'rotate(7deg)',
+              background: 'linear-gradient(180deg, rgba(255,255,255,0.85), rgba(0,0,0,0.45))',
+              transform: 'rotate(9deg)',
             }}
           />
           {profile.isGClass && (
             <>
-              <div className="absolute left-[19%] top-1.5 w-3.5 h-2 rounded-sm bg-amber-400 border border-slate-900" />
-              <div className="absolute right-[19%] top-1.5 w-3.5 h-2 rounded-sm bg-amber-400 border border-slate-900" />
+              <div className="absolute left-[18%] top-1.5 w-3.5 h-2 rounded-sm bg-amber-400 border border-slate-900" />
+              <div className="absolute right-[18%] top-1.5 w-3.5 h-2 rounded-sm bg-amber-400 border border-slate-900" />
             </>
           )}
+          {/* Dark windshield cowl recess right behind dash */}
+          <div className="absolute inset-x-0 bottom-0 h-2.5 bg-gradient-to-t from-[#05070c] via-[#070a10]/80 to-transparent" />
         </div>
 
         {/* Windshield Cowl + Dual Articulated Wipers resting right above dashboard */}
-        <div className="absolute inset-x-0 bottom-0 h-16 overflow-hidden">
+        <div className="absolute inset-x-0 bottom-0 h-14 overflow-hidden">
           <div
-            className="absolute left-[22%] bottom-0.5 w-[31%] max-w-[205px] h-1.5 origin-left"
+            className="absolute left-[20%] bottom-0.5 w-[32%] max-w-[205px] h-1.5 origin-left"
             style={{ transform: `rotate(${-1.5 - wiperArmDeg}deg)` }}
           >
             <div className="w-full h-[2.5px] rounded-full bg-slate-950/90 border-t border-slate-500/60" />
           </div>
           <div
-            className="absolute left-[56%] bottom-0.5 w-[30%] max-w-[195px] h-1.5 origin-left"
+            className="absolute left-[54%] bottom-0.5 w-[31%] max-w-[195px] h-1.5 origin-left"
             style={{ transform: `rotate(${-1.5 - wiperArmDeg * 0.94}deg)` }}
           >
             <div className="w-full h-[2.5px] rounded-full bg-slate-950/90 border-t border-slate-500/60" />
@@ -1081,7 +1686,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
       {profile.key === 'porsche' && (
         <div
           className="hidden sm:flex absolute left-1/2 -translate-x-1/2 w-10 h-10 rounded-full border-2 border-slate-600 bg-slate-950 items-center justify-center shadow-lg z-25"
-          style={{ bottom: `${cowlAnchorBottomPx - 6}px` }}
+          style={{ bottom: `${cowlAnchorBottomPx - 4}px` }}
         >
           <div className="w-7 h-7 rounded-full border border-amber-400/70 flex items-center justify-center relative">
             <div className="w-0.5 h-2.5 bg-red-500 origin-bottom -translate-y-1 rotate-45" />
@@ -1090,22 +1695,22 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
         </div>
       )}
 
-      {/* MAIN REALISTIC FULL-PROPORTION DASHBOARD (Scaled smoothly without vertical squashing) */}
+      {/* MAIN REALISTIC FULL-PROPORTION DASHBOARD (Scaled smoothly 1:1 without stretching) */}
       <div
-        className="absolute inset-x-0 bottom-0 border-t-2 border-slate-700/85 shadow-[0_-18px_42px_rgba(0,0,0,0.82)] transition-transform duration-100"
+        className="absolute inset-x-0 bottom-0 border-t-2 border-slate-700/85 shadow-[0_-18px_42px_rgba(0,0,0,0.86)] transition-transform duration-100"
         style={{
           height: `${dashBaseHeightPx}px`,
           transform: `translateY(${dashShiftY}px) scale(${dashScale})`,
           transformOrigin: 'bottom center',
           background:
-            'linear-gradient(180deg, #1b202b 0%, #12161f 28%, #0a0d14 78%, #05070b 100%)',
-          borderTopLeftRadius: '44% 18px',
-          borderTopRightRadius: '44% 18px',
+            'linear-gradient(180deg, #1b212d 0%, #121721 24%, #0a0d14 72%, #05070b 100%)',
+          borderTopLeftRadius: '42% 18px',
+          borderTopRightRadius: '42% 18px',
         }}
       >
         {/* Top Soft-Touch Dash Stitching & Specular Rim */}
         <div
-          className="absolute inset-x-10 top-1.5 h-[1px] opacity-35"
+          className="absolute inset-x-8 top-1.5 h-[1px] opacity-35"
           style={{
             background:
               'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.5) 20%, rgba(255,255,255,0.2) 50%, rgba(255,255,255,0.5) 80%, transparent 100%)',
@@ -1113,9 +1718,13 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
         />
 
         {/* Ambient Interior Light Strip */}
-        {(profile.isDigital || profile.key === 'mercedes' || profile.isGti || profile.isGolfR || ambientHexOverride) && (
+        {(profile.isDigital ||
+          profile.key === 'mercedes' ||
+          profile.isGti ||
+          profile.isGolfR ||
+          ambientHexOverride) && (
           <div
-            className="absolute inset-x-8 top-2.5 h-[2.5px] rounded-full opacity-90 transition-colors duration-300"
+            className="absolute inset-x-8 top-2.5 h-[2px] rounded-full opacity-90 transition-colors duration-300"
             style={{
               background: `linear-gradient(90deg, transparent 0%, ${profile.ambientHex} 18%, ${profile.ambientHex} 82%, transparent 100%)`,
               boxShadow: `0 0 10px ${profile.ambientHex}`,
@@ -1136,17 +1745,17 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
         {/* Lower Leather Upholstery Trim */}
         <div
-          className="absolute inset-x-0 bottom-0 h-6 opacity-45 border-t border-white/10"
+          className="absolute inset-x-0 bottom-0 h-7 opacity-45 border-t border-white/10"
           style={{ backgroundColor: interiorLeather }}
         />
 
-        {/* Interior Grid: Left Driver Gauges & Steering Wheel + Center Console & Climate + Right Passenger Trim */}
-        <div className="relative h-full max-w-5xl mx-auto px-2 sm:px-6 pt-2.5 pb-1 grid grid-cols-12 items-end gap-1.5 sm:gap-3">
-          {/* LEFT: DRIVER OUTER VENT + INSTRUMENT CLUSTER + STEERING WHEEL (7 cols mobile, 6 cols sm+) */}
-          <div className="col-span-7 sm:col-span-6 relative h-full flex flex-col items-center justify-end">
-            {/* Driver Left Air Vent + Light Switch (Subtle frame on far left) */}
-            <div className="hidden xs:flex sm:flex flex-col items-center gap-1.5 absolute left-0 top-3 z-0 opacity-85">
-              <div className="w-7 h-5 rounded border border-slate-700/80 bg-[#090c12] flex flex-col justify-evenly px-1">
+        {/* Interior Full-Width Layout: Driver Cluster + Wheel | Center MMI & Climate | Right Passenger Dash */}
+        <div className="relative h-full max-w-5xl mx-auto px-1.5 sm:px-6 pt-2 pb-1 flex items-end gap-1 sm:gap-3">
+          {/* LEFT ZONE (Driver Outer Vent + Unobstructed Cluster + Steering Wheel): 57% mobile, 50% sm+ */}
+          <div className="w-[57%] sm:w-[50%] relative h-full flex flex-col items-center justify-between pt-0.5">
+            {/* Driver Left Air Vent + Light Switch (Visible even on compact portrait phones) */}
+            <div className="flex flex-col items-center gap-1 absolute left-0 top-2.5 z-0 opacity-90">
+              <div className="w-5 sm:w-7 h-4 sm:h-5 rounded border border-slate-700/85 bg-[#090c12] flex flex-col justify-evenly px-0.5 sm:px-1">
                 <div className="h-[1px] bg-slate-600" />
                 <div className="h-[1px] bg-slate-600" />
                 <div className="h-[1px] bg-slate-600" />
@@ -1156,7 +1765,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                   type="button"
                   onClick={onCycleHeadlights}
                   title="Przełącz światła"
-                  className={`pointer-events-auto w-5 h-5 rounded-full border flex items-center justify-center text-[6px] font-mono font-bold cursor-pointer ${
+                  className={`pointer-events-auto w-4.5 h-4.5 sm:w-5 sm:h-5 rounded-full border flex items-center justify-center text-[5.5px] font-mono font-bold cursor-pointer ${
                     headlightsMode !== 'off'
                       ? 'border-emerald-400/80 bg-emerald-950 text-emerald-300'
                       : 'border-slate-600 bg-slate-900 text-slate-400'
@@ -1167,17 +1776,17 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
               )}
             </div>
 
-            {/* Instrument Cluster Hood & Readable Gauges */}
+            {/* Instrument Cluster Hood & Readable Gauges (Planted cleanly above steering wheel hub) */}
             <div
-              className={`relative w-full max-w-[238px] sm:max-w-[288px] px-2 sm:px-2.5 py-1.5 mb-auto rounded-t-3xl rounded-b-xl border-2 shadow-inner z-10 ${
+              className={`relative ml-3 sm:ml-4 w-[calc(100%-14px)] max-w-[218px] sm:max-w-[276px] px-1.5 sm:px-2.5 py-1 rounded-t-3xl rounded-b-xl border-2 shadow-inner z-10 ${
                 profile.key === 'alfa' || profile.key === 'ferrari'
                   ? 'border-red-900/75 bg-[#07090e]'
                   : 'border-slate-700/85 bg-[#060910]'
               }`}
-              style={{ boxShadow: 'inset 0 10px 24px rgba(0,0,0,0.9)' }}
+              style={{ boxShadow: 'inset 0 10px 24px rgba(0,0,0,0.92)' }}
             >
               {/* Tell-tales Top Strip */}
-              <div className="flex items-center justify-between gap-1 mb-1 pb-0.5 border-b border-slate-800/80">
+              <div className="flex items-center justify-between gap-1 mb-0.5 pb-0.5 border-b border-slate-800/80">
                 <div className="flex items-center gap-1 flex-wrap">
                   {adas.hasIsaTsr && (
                     <span
@@ -1189,21 +1798,34 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                     </span>
                   )}
                   {adas.hasLaneAssist && (
-                    <span className="rounded bg-emerald-500/20 border border-emerald-500/40 px-1 text-[6.5px] font-mono font-bold text-emerald-300">
+                    <span className="rounded bg-emerald-500/20 border border-emerald-500/40 px-1 text-[6px] font-mono font-bold text-emerald-300">
                       LKA
                     </span>
                   )}
                   {exhaustFlapsOpen && (
-                    <span className="rounded bg-orange-500/25 border border-orange-400/60 px-1 text-[6.5px] font-mono font-bold text-orange-300">
+                    <span className="rounded bg-orange-500/25 border border-orange-400/60 px-1 text-[6px] font-mono font-bold text-orange-300">
                       KLAPY
                     </span>
                   )}
+                  {modeDisplayLabel && (
+                    <span
+                      className="hidden sm:inline rounded px-1 text-[6px] font-mono font-bold"
+                      style={{
+                        color: profile.ambientHex,
+                        backgroundColor: 'rgba(15,23,42,0.85)',
+                      }}
+                    >
+                      {modeDisplayLabel}
+                    </span>
+                  )}
                 </div>
-                <div className="flex items-center gap-1.5 text-[6.5px] font-mono tabular-nums text-slate-400 shrink-0">
+                <div className="flex items-center gap-1.5 text-[6.5px] font-mono tabular-nums text-slate-300 shrink-0">
                   <span className={fuelPct <= 15 ? 'text-rose-400 font-bold' : 'text-emerald-400'}>
                     ⛽ {Math.round(fuelPct)}%
                   </span>
-                  <span>{Math.round(engineTempC)}°C</span>
+                  <span className={engineTempC > 106 ? 'text-rose-400 font-bold' : ''}>
+                    {Math.round(engineTempC)}°C
+                  </span>
                 </div>
               </div>
 
@@ -1216,7 +1838,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                     label="KM/H"
                     unit="km/h"
                     needleHex="#f8fafc"
-                    size={50}
+                    size={46}
                     redlineFrom={0.95}
                   />
                   <AnalogDial
@@ -1225,9 +1847,11 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                     label={profile.key === 'ferrari' ? 'FERRARI' : 'PORSCHE'}
                     unit="x100"
                     needleHex="#ef4444"
-                    size={62}
+                    size={56}
                     redlineFrom={0.84}
-                    dialBg={profile.key === 'ferrari' || profile.isPerformance ? '#422006' : '#090d16'}
+                    dialBg={
+                      profile.key === 'ferrari' || profile.isPerformance ? '#422006' : '#090d16'
+                    }
                   />
                   <div className="flex flex-col items-center justify-center px-1.5 py-1 rounded-lg border border-slate-700 bg-slate-950 text-center">
                     <span className="font-mono text-xs font-black text-amber-400">{gear}</span>
@@ -1237,16 +1861,18 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                   </div>
                 </div>
               ) : profile.isDigital ? (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[7.5px] font-mono text-slate-400">
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between text-[7px] font-mono text-slate-400">
                     <span className="truncate font-bold" style={{ color: profile.ambientHex }}>
                       {profile.clusterLabel}
                     </span>
-                    <span className="tabular-nums text-slate-500">{totalOdo.toLocaleString('pl-PL')} km</span>
+                    <span className="tabular-nums text-slate-400">
+                      {totalOdo.toLocaleString('pl-PL')} km
+                    </span>
                   </div>
 
                   {/* RPM Digital Bar */}
-                  <div className="h-1.5 w-full rounded-sm bg-slate-900 border border-slate-800 overflow-hidden flex gap-0.5 p-[1.5px]">
+                  <div className="h-1.5 w-full rounded-sm bg-slate-900 border border-slate-800 overflow-hidden flex gap-0.5 p-[1px]">
                     {Array.from({ length: 18 }).map((_, i) => {
                       const active = i / 18 <= rpmRatio;
                       const isRed = i >= 15;
@@ -1268,25 +1894,25 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
                   <div className="grid grid-cols-3 items-center gap-1 pt-0.5">
                     <div className="text-left">
-                      <p className="text-[6px] text-slate-400 uppercase">Obroty</p>
-                      <p className="font-mono text-[10px] font-bold text-slate-200 tabular-nums">
+                      <p className="text-[5.5px] text-slate-400 uppercase">Obroty</p>
+                      <p className="font-mono text-[9.5px] font-bold text-slate-200 tabular-nums">
                         {Math.round(engineRunning ? rpm : 0)}
                       </p>
                     </div>
                     <div className="text-center">
                       <p
-                        className={`font-mono text-xl sm:text-2xl font-black leading-none tabular-nums ${
+                        className={`font-mono text-lg sm:text-xl font-black leading-none tabular-nums ${
                           isOverSpeedLimit ? 'text-rose-400' : 'text-white'
                         }`}
                       >
                         {Math.round(Math.abs(speedKmh))}
                       </p>
-                      <p className="text-[6px] text-slate-400 uppercase">
+                      <p className="text-[5.5px] text-slate-400 uppercase">
                         km/h {speedKmh < -0.5 ? '(R)' : ''}
                       </p>
                     </div>
                     <div className="text-right">
-                      <p className="text-[6px] text-slate-400 uppercase">Bieg</p>
+                      <p className="text-[5.5px] text-slate-400 uppercase">Bieg</p>
                       <p
                         className="font-mono text-xs sm:text-sm font-black leading-none tabular-nums"
                         style={{ color: profile.accentHex }}
@@ -1304,18 +1930,25 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                     label="RPM"
                     unit="x100"
                     needleHex={profile.key === 'bmw' ? '#f97316' : '#ef4444'}
-                    size={54}
+                    size={48}
                     redlineFrom={0.82}
                   />
-                  <div className="flex-1 rounded-md border border-slate-700/80 bg-[#0b1019] px-1 py-1 text-center space-y-0.5 min-w-0">
-                    <p className="font-mono text-[13px] font-black leading-none text-white tabular-nums">
+                  <div className="flex-1 rounded-md border border-slate-700/80 bg-[#0b1019] px-1 py-0.5 text-center space-y-0.5 min-w-0">
+                    <p
+                      className={`font-mono text-[13px] font-black leading-none tabular-nums ${
+                        isOverSpeedLimit ? 'text-rose-400' : 'text-white'
+                      }`}
+                    >
                       {Math.round(Math.abs(speedKmh))}{' '}
-                      <span className="text-[7px] font-normal text-slate-400">km/h</span>
+                      <span className="text-[6.5px] font-normal text-slate-400">km/h</span>
                     </p>
-                    <p className="font-mono text-[9.5px] font-bold leading-none" style={{ color: profile.accentHex }}>
+                    <p
+                      className="font-mono text-[9.5px] font-bold leading-none"
+                      style={{ color: profile.accentHex }}
+                    >
                       {gear}
                     </p>
-                    <p className="font-mono text-[6.5px] text-slate-500 tabular-nums truncate">
+                    <p className="font-mono text-[6px] text-slate-400 tabular-nums truncate">
                       {totalOdo.toLocaleString('pl-PL')} km
                     </p>
                   </div>
@@ -1325,49 +1958,58 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                     label="KM/H"
                     unit="km/h"
                     needleHex={profile.key === 'bmw' ? '#f97316' : '#ef4444'}
-                    size={54}
+                    size={48}
                     redlineFrom={0.95}
                   />
                 </div>
               )}
             </div>
 
-            {/* REALISTIC STEERING WHEEL (Positioned naturally below gauge center so telemetry stays readable) */}
+            {/* REALISTIC LEATHER STEERING WHEEL (Positioned cleanly below gauge readouts) */}
             <div
-              className="relative z-20 -mt-10 sm:-mt-11 w-[144px] sm:w-[178px] h-[76px] sm:h-[94px] flex items-center justify-center transition-transform duration-75"
+              className="relative z-20 -mt-5 sm:-mt-6 ml-3 sm:ml-4 w-[142px] sm:w-[172px] h-[88px] sm:h-[104px] flex items-center justify-center transition-transform duration-75"
               style={{ transform: `rotate(${clampedSteer}deg)` }}
             >
               <div
-                className={`relative flex items-center justify-center w-[138px] sm:w-[170px] h-[138px] sm:h-[170px] translate-y-6 sm:translate-y-7 border-[11px] sm:border-[13px] border-[#161a23] shadow-2xl ${
+                className={`relative flex items-center justify-center w-[134px] sm:w-[164px] h-[134px] sm:h-[164px] translate-y-4 sm:translate-y-5 border-[10px] sm:border-[12px] border-[#141821] shadow-2xl ${
                   profile.flatBottomWheel ? 'rounded-[45%]' : 'rounded-full'
                 }`}
                 style={{
-                  boxShadow: `inset 0 0 0 2px ${profile.isPerformance ? profile.accentHex : 'rgba(148,163,184,0.26)'}, 0 10px 24px rgba(0,0,0,0.88)`,
+                  boxShadow: `inset 0 0 0 1.5px ${
+                    profile.isPerformance ? profile.accentHex : 'rgba(148,163,184,0.28)'
+                  }, 0 8px 22px rgba(0,0,0,0.88)`,
                 }}
               >
+                {/* 12 o'clock performance stripe */}
                 {profile.isPerformance && (
                   <div
-                    className="absolute -top-[13px] left-1/2 -translate-x-1/2 w-3 h-3 rounded-sm"
+                    className="absolute -top-[11px] left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-xs"
                     style={{ backgroundColor: profile.accentHex }}
                   />
                 )}
 
-                {/* Steering Wheel Multifunction Spokes */}
-                <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-4.5 bg-[#1b202c] border-y border-slate-700/75 flex items-center justify-between px-2.5">
+                {/* Sculpted leather thumb bolsters at 10 & 2 */}
+                <div className="hidden sm:block absolute -left-[7px] top-[24%] w-2.5 h-6 rounded-full bg-[#1e2432] border border-slate-700/70" />
+                <div className="hidden sm:block absolute -right-[7px] top-[24%] w-2.5 h-6 rounded-full bg-[#1e2432] border border-slate-700/70" />
+
+                {/* Steering Wheel Multifunction Horizontal Spokes */}
+                <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-4.5 bg-[#1b202c] border-y border-slate-700/80 flex items-center justify-between px-2">
                   <div className="flex gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
                     <span className="w-1.5 h-1.5 rounded-full bg-slate-600" />
                   </div>
                   <div className="flex gap-1">
                     <span className="w-1.5 h-1.5 rounded-full bg-slate-600" />
-                    <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
                   </div>
                 </div>
 
-                {/* Bottom Vertical Spoke */}
-                <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-7 h-10 bg-[#1c222e] border-x border-slate-700/75 flex items-end justify-center pb-1">
-                  {profile.isGti && <span className="text-[6.5px] font-bold text-red-500">GTI</span>}
-                  {profile.isGolfR && <span className="text-[7.5px] font-black text-blue-400">R</span>}
+                {/* Bottom Vertical Metallic Spoke */}
+                <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-6.5 h-10 bg-gradient-to-b from-[#1e2432] to-[#11151d] border-x border-slate-600/60 flex items-end justify-center pb-1">
+                  {profile.isGti && <span className="text-[6px] font-bold text-red-500">GTI</span>}
+                  {profile.isGolfR && (
+                    <span className="text-[7px] font-black text-blue-400">R</span>
+                  )}
                   {profile.key === 'bmw' && profile.isPerformance && (
                     <div className="flex h-1 w-4 overflow-hidden rounded-xs">
                       <span className="flex-1 bg-sky-400" />
@@ -1377,28 +2019,8 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                   )}
                 </div>
 
-                {/* Subtle Driver Hand Grips (9 & 3 o'clock) */}
-                <div
-                  className="absolute -left-[13px] top-[40%] -translate-y-1/2 w-4.5 h-8 rounded-xl border border-[#9f6c4a] shadow-md flex flex-col items-center justify-between py-0.5"
-                  style={{
-                    background: 'linear-gradient(90deg, #e5af84 0%, #c8895d 70%, #ab6d45 100%)',
-                  }}
-                >
-                  <div className="w-2.5 h-[1px] bg-[#9b603b]" />
-                  <div className="w-3.5 h-2 rounded-b-sm bg-slate-900" />
-                </div>
-                <div
-                  className="absolute -right-[13px] top-[40%] -translate-y-1/2 w-4.5 h-8 rounded-xl border border-[#9f6c4a] shadow-md flex flex-col items-center justify-between py-0.5"
-                  style={{
-                    background: 'linear-gradient(270deg, #e5af84 0%, #c8895d 70%, #ab6d45 100%)',
-                  }}
-                >
-                  <div className="w-2.5 h-[1px] bg-[#9b603b]" />
-                  <div className="w-3.5 h-2 rounded-b-sm bg-slate-900" />
-                </div>
-
                 {/* Center Airbag Hub & Brand Emblem */}
-                <div className="relative z-10 w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#11151d] border-2 border-slate-600/80 flex items-center justify-center shadow-lg">
+                <div className="relative z-10 w-11 h-11 sm:w-13 sm:h-13 rounded-full bg-[#10141c] border-2 border-slate-600/80 flex items-center justify-center shadow-lg">
                   <BrandSteeringEmblem brandKey={profile.key} isMustang={profile.isMustang} />
                 </div>
               </div>
@@ -1409,47 +2031,53 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
               <button
                 type="button"
                 onClick={onToggleEngine}
-                className={`pointer-events-auto absolute right-0 bottom-2 z-30 w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 flex flex-col items-center justify-center shadow-lg transition-transform active:scale-95 cursor-pointer ${
+                className={`pointer-events-auto absolute right-0.5 bottom-12 sm:bottom-10 z-30 w-6.5 h-6.5 sm:w-7.5 sm:h-7.5 rounded-full border-2 flex flex-col items-center justify-center shadow-lg transition-transform active:scale-95 cursor-pointer ${
                   engineRunning
                     ? 'border-emerald-400 bg-slate-900 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.45)]'
                     : 'border-red-500 bg-red-950/95 text-red-200'
                 }`}
                 title="Przycisk Keyless START / STOP ENGINE"
               >
-                <span className="text-[5px] font-mono font-black leading-none">START</span>
+                <span className="text-[4.5px] font-mono font-black leading-none">START</span>
                 <span className="text-[4px] font-mono leading-none mt-0.5">STOP</span>
               </button>
             )}
           </div>
 
-          {/* CENTER CONSOLE: AIR VENTS + INFOTAINMENT SCREEN + GEARBOX COLUMN + CLIMATE PANEL (5 cols mobile, 4 cols sm+) */}
-          <div className="col-span-5 sm:col-span-4 h-full flex flex-col justify-between pb-1 pt-0.5">
+          {/* CENTER CONSOLE (Air Vents + Brand MMI Display + P/R/N/D/S Strip + Climate): 37% mobile, 33% sm+ */}
+          <div className="w-[37%] sm:w-[33%] h-full flex flex-col justify-between pb-8 sm:pb-5 pt-0.5">
             {profile.key === 'mini' ? (
               <div className="flex flex-col items-center justify-center my-auto gap-1">
                 <div
                   onClick={onOpenInfotainment}
-                  className="pointer-events-auto cursor-pointer w-24 h-24 sm:w-28 sm:h-28 p-2 rounded-full border-4 bg-[#070b12] flex flex-col items-center justify-center text-center shadow-xl hover:brightness-110"
+                  className="pointer-events-auto cursor-pointer w-22 h-22 sm:w-26 sm:h-26 p-2 rounded-full border-4 bg-[#070b12] flex flex-col items-center justify-center text-center shadow-xl hover:brightness-110"
                   style={{ borderColor: profile.ambientHex }}
                 >
-                  <p className="text-[7px] uppercase tracking-wider text-amber-300 font-semibold">MINI NAV</p>
-                  <p className="text-[9px] font-semibold text-white truncate max-w-[80px]">{destinationLabel}</p>
-                  <p className="font-mono text-[9px] text-emerald-400 tabular-nums mt-0.5">
-                    {remainingKm !== null ? `${remainingKm.toFixed(1)} km` : `${distanceKm.toFixed(1)} km`}
+                  <p className="text-[6.5px] uppercase tracking-wider text-amber-300 font-semibold">
+                    MINI NAV
+                  </p>
+                  <p className="text-[8.5px] font-semibold text-white truncate max-w-[74px]">
+                    {destinationLabel}
+                  </p>
+                  <p className="font-mono text-[8.5px] text-emerald-400 tabular-nums mt-0.5">
+                    {remainingKm !== null
+                      ? `${remainingKm.toFixed(1)} km`
+                      : `${distanceKm.toFixed(1)} km`}
                   </p>
                 </div>
               </div>
             ) : (
               <>
                 {/* Top Center Air Vents + Hazard Red Triangle */}
-                <div className="flex items-center gap-1.5">
-                  <div className="flex-1 h-3.5 rounded border border-slate-700/80 bg-[#080b11] flex flex-col justify-evenly px-1.5">
+                <div className="flex items-center gap-1">
+                  <div className="flex-1 h-3.5 rounded border border-slate-700/80 bg-[#080b11] flex flex-col justify-evenly px-1">
                     <div className="h-[1px] bg-slate-600" />
                     <div className="h-[1px] bg-slate-600" />
                   </div>
-                  <div className="w-4 h-3.5 rounded border border-slate-700 bg-slate-900 flex items-center justify-center">
+                  <div className="w-4 h-3.5 rounded border border-slate-700 bg-slate-900 flex items-center justify-center shrink-0">
                     <span className="text-[7px] text-red-500 leading-none">△</span>
                   </div>
-                  <div className="flex-1 h-3.5 rounded border border-slate-700/80 bg-[#080b11] flex flex-col justify-evenly px-1.5">
+                  <div className="flex-1 h-3.5 rounded border border-slate-700/80 bg-[#080b11] flex flex-col justify-evenly px-1">
                     <div className="h-[1px] bg-slate-600" />
                     <div className="h-[1px] bg-slate-600" />
                   </div>
@@ -1457,7 +2085,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
                 {/* Clickable Infotainment Display + Side P/R/N/D/S Indicator Column */}
                 <div
-                  className={`rounded-xl border-2 bg-[#060a12] p-1.5 shadow-lg flex items-stretch gap-1.5 ${
+                  className={`rounded-xl border-2 bg-[#060a12] p-1 sm:p-1.5 shadow-lg flex items-stretch gap-1 ${
                     profile.key === 'bmw' ? '-skew-x-2 border-slate-600' : 'border-slate-700/90'
                   }`}
                 >
@@ -1466,14 +2094,14 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                     className="pointer-events-auto cursor-pointer flex-1 min-w-0 flex flex-col justify-between hover:brightness-110"
                     title="Kliknij, aby otworzyć ekran systemu multimedialnego"
                   >
-                    <div className="flex items-center justify-between text-[6.5px] font-mono text-slate-400 mb-0.5">
+                    <div className="flex items-center justify-between text-[6px] font-mono text-slate-400 mb-0.5">
                       <span className="truncate font-bold" style={{ color: profile.ambientHex }}>
-                        {car.config.brand} MMI
+                        {car.config.brand}
                       </span>
-                      <span className="text-cyan-300 shrink-0">MENU</span>
+                      <span className="text-cyan-300 shrink-0">MMI</span>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-md bg-slate-900 border border-slate-700 relative overflow-hidden shrink-0">
+                    <div className="flex items-center gap-1">
+                      <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-slate-900 border border-slate-700 relative overflow-hidden shrink-0">
                         <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-1.5 bg-slate-700" />
                         <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-0.5 border-l border-dashed border-emerald-400" />
                         <div
@@ -1482,11 +2110,13 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                         />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="text-[8.5px] sm:text-[10px] font-semibold text-white truncate">
+                        <p className="text-[7.5px] sm:text-[9.5px] font-semibold text-white truncate">
                           {destinationLabel || roadLabel}
                         </p>
-                        <p className="font-mono text-[8px] font-semibold text-emerald-400 tabular-nums">
-                          {remainingKm !== null ? `${remainingKm.toFixed(1)} km` : `${distanceKm.toFixed(1)} km`}
+                        <p className="font-mono text-[7.5px] font-semibold text-emerald-400 tabular-nums">
+                          {remainingKm !== null
+                            ? `${remainingKm.toFixed(1)} km`
+                            : `${distanceKm.toFixed(1)} km`}
                         </p>
                       </div>
                     </div>
@@ -1494,7 +2124,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
                   {/* Sleek P/R/N/D/S Vertical Strip inside Infotainment Frame */}
                   {gearbox && (
-                    <div className="pointer-events-auto flex flex-col justify-between border-l border-slate-800 pl-1 py-0.5 shrink-0">
+                    <div className="pointer-events-auto flex flex-col justify-between border-l border-slate-800 pl-0.5 sm:pl-1 py-0.5 shrink-0">
                       {(['P', 'R', 'N', 'D', 'S'] as const).map((g) => {
                         const active = gearbox === g;
                         return (
@@ -1505,7 +2135,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                               e.stopPropagation();
                               onSelectGearbox?.(g);
                             }}
-                            className={`text-[7.5px] font-mono font-black leading-none px-1 py-[1.5px] rounded cursor-pointer transition ${
+                            className={`text-[7px] font-mono font-black leading-none px-1 py-[1px] rounded cursor-pointer transition ${
                               active
                                 ? g === 'R'
                                   ? 'bg-rose-600 text-white'
@@ -1527,29 +2157,31 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
                 {/* Lower Climate Control Strip (22.0° + AC rotary dials) */}
                 <div className="flex items-center justify-between gap-1 px-1 py-0.5 rounded-lg border border-slate-800/90 bg-[#080b11]/95">
-                  <span className="font-mono text-[8px] font-bold text-sky-300 tabular-nums">22.0°</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-4 h-4 rounded-full border border-slate-600 bg-slate-900 flex items-center justify-center">
+                  <span className="font-mono text-[7.5px] font-bold text-sky-300 tabular-nums">
+                    22.0°
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <span className="w-3.5 h-3.5 rounded-full border border-slate-600 bg-slate-900 flex items-center justify-center">
                       <span className="w-1.5 h-1.5 rounded-full border border-sky-400/60" />
                     </span>
-                    <span className="w-3.5 h-3.5 rounded-full border border-slate-700 bg-slate-950" />
-                    <span className="w-4 h-4 rounded-full border border-slate-600 bg-slate-900 flex items-center justify-center">
+                    <span className="w-3 h-3 rounded-full border border-slate-700 bg-slate-950" />
+                    <span className="w-3.5 h-3.5 rounded-full border border-slate-600 bg-slate-900 flex items-center justify-center">
                       <span className="w-1.5 h-1.5 rounded-full border border-amber-400/60" />
                     </span>
                   </div>
-                  <span className="text-[7px] font-mono text-slate-400">AUTO</span>
+                  <span className="text-[6.5px] font-mono text-slate-400">AUTO</span>
                 </div>
               </>
             )}
           </div>
 
-          {/* RIGHT: PASSENGER DASH TRIM & MODEL BADGE (hidden on narrow portrait phones, 2 cols on sm+) */}
-          <div className="hidden sm:flex sm:col-span-2 h-full flex-col justify-between pb-1 pt-1">
-            <div className="h-3.5 rounded border border-slate-700/80 bg-[#080b11] flex flex-col justify-evenly px-1.5">
+          {/* RIGHT ZONE (Passenger Air Vent & Dash Trim): 6% subtle edge on portrait mobile, 17% full on sm+ */}
+          <div className="w-[6%] sm:w-[17%] h-full flex flex-col justify-between pb-10 sm:pb-6 pt-1 overflow-hidden">
+            <div className="h-3.5 rounded border border-slate-700/80 bg-[#080b11] flex flex-col justify-evenly px-1">
               <div className="h-[1px] bg-slate-600" />
               <div className="h-[1px] bg-slate-600" />
             </div>
-            <div className="rounded-lg border border-slate-700/70 bg-[#0d111a] p-2 space-y-1">
+            <div className="hidden sm:block rounded-lg border border-slate-700/70 bg-[#0d111a] p-2 space-y-1">
               <div className="flex items-center justify-between">
                 <span className="text-[9px] font-semibold text-slate-200 truncate">
                   {car.config.trimName}
@@ -1563,7 +2195,9 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                 {car.year} · {car.config.hp} KM
               </p>
               <div className="flex items-center gap-1.5 text-[8px] font-mono">
-                <span className={gasPressed ? 'text-emerald-400 font-bold' : 'text-slate-500'}>GAZ</span>
+                <span className={gasPressed ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                  GAZ
+                </span>
                 <span className="text-slate-600">/</span>
                 <span className={braking ? 'text-red-400 font-bold' : 'text-slate-500'}>HAM</span>
               </div>

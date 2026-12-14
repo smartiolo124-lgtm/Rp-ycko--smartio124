@@ -233,7 +233,7 @@ export const CarKeyFobHud: React.FC<CarKeyFobHudProps> = ({
   const stylePosition: React.CSSProperties = clampedCustom
     ? { left: `${clampedCustom.x}px`, top: `${clampedCustom.y}px`, position: 'fixed' }
     : isDriving
-      ? { left: '8px', top: '82px', position: 'fixed' }
+      ? { left: '8px', top: '94px', position: 'fixed' }
       : { right: '12px', top: '124px', position: 'fixed' };
 
   const keyGraphicUrl = getCarKeyDisplayGraphicUrl(profile);

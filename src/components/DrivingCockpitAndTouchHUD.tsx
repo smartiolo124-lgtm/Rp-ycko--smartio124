@@ -2018,12 +2018,12 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   const autoBtnBase =
     'rounded-lg border shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_2px_6px_rgba(0,0,0,0.35)] transition-all duration-150 active:scale-[0.96] active:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 cursor-pointer select-none';
 
-  const btnScale = Math.max(0.75, Math.min(1.3, controlsSettings?.buttonSize ?? 1));
+  const btnScale = Math.max(0.75, Math.min(1.25, controlsSettings?.buttonSize ?? 1));
   const btnOpacity = Math.max(0.3, Math.min(0.95, controlsSettings?.buttonOpacity ?? 0.68));
-  const steerSizePx = Math.round(48 * btnScale);
-  const pedalW = Math.round(40 * btnScale);
-  const brakeH = Math.round(50 * btnScale);
-  const gasH = Math.round(68 * btnScale);
+  const steerSizePx = Math.round(42 * btnScale);
+  const pedalW = Math.round(37 * btnScale);
+  const brakeH = Math.round(46 * btnScale);
+  const gasH = Math.round(62 * btnScale);
 
   const curCam: VehicleCameraSettings = cameraSettings ?? {
     viewMode: 'cockpit',
@@ -2042,7 +2042,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
 
   const gearboxCapsule = (
     <div
-      className="inline-flex items-center gap-0.5 rounded-full bg-[#090d14]/80 border border-white/[0.14] p-0.5 backdrop-blur-md shadow-[0_4px_14px_rgba(0,0,0,0.45)]"
+      className="inline-flex items-center gap-[1px] sm:gap-0.5 rounded-full bg-[#090d14]/82 border border-white/[0.14] p-0.5 backdrop-blur-md shadow-[0_4px_14px_rgba(0,0,0,0.45)]"
       role="group"
       aria-label="Skrzynia biegów"
     >
@@ -2065,7 +2065,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             type="button"
             onClick={() => onSelectGearbox(g)}
             aria-pressed={isSelected}
-            className={`w-[22px] h-[22px] rounded-full border font-mono text-[9.5px] font-black leading-none transition-all duration-150 active:scale-[0.92] cursor-pointer flex items-center justify-center ${
+            className={`w-[19px] h-[19px] sm:w-[22px] sm:h-[22px] rounded-full border font-mono text-[8.5px] sm:text-[9.5px] font-black leading-none transition-all duration-150 active:scale-[0.92] cursor-pointer flex items-center justify-center ${
               isSelected
                 ? activeClasses
                 : 'border-transparent text-slate-300 hover:text-white hover:bg-white/10'
@@ -2254,7 +2254,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
               <input
                 type="range"
                 min={0.75}
-                max={1.3}
+                max={1.25}
                 step={0.05}
                 value={curCtrl.buttonSize}
                 onChange={(e) =>
@@ -2584,18 +2584,18 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
 
   return (
     <div className="pointer-events-none relative w-full h-full select-none">
-      {/* Floating Popovers (Camera Settings or Vehicle Tools Menu) centered cleanly above bottom dock */}
+      {/* Floating Popovers (Camera Settings or Vehicle Tools Menu) centered cleanly above pedals & dock */}
       {(cameraPanelNode || toolsDrawerNode) && (
-        <div className="pointer-events-none fixed sm:absolute inset-x-0 bottom-[62px] z-40 flex flex-col items-center gap-2 px-2">
+        <div className="pointer-events-none fixed sm:absolute inset-x-0 bottom-[96px] sm:bottom-[104px] z-40 flex flex-col items-center gap-2 px-2">
           {cameraPanelNode}
           {toolsDrawerNode}
         </div>
       )}
 
       {/* BOTTOM CORNERS + COMPACT CENTER DOCK */}
-      <div className="pointer-events-none absolute inset-x-2 bottom-2 z-30 flex items-end justify-between gap-1.5">
+      <div className="pointer-events-none absolute inset-x-1 sm:inset-x-2 bottom-1.5 sm:bottom-2 z-30 flex items-end justify-between gap-1 sm:gap-2">
         {/* BOTTOM-LEFT: Translucent Compact Circular Steering Controls (< >) */}
-        <div className="pointer-events-auto flex items-center gap-2 touch-none shrink-0">
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-2 touch-none shrink-0">
           <button
             type="button"
             {...bindMultiTouchButton('left')}
@@ -2616,7 +2616,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                 : 'border-white/25 text-white/90 hover:border-white/45'
             }`}
           >
-            <ChevronLeft className="w-6 h-6 stroke-[2.6]" />
+            <ChevronLeft className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.6]" />
           </button>
 
           <button
@@ -2639,13 +2639,13 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                 : 'border-white/25 text-white/90 hover:border-white/45'
             }`}
           >
-            <ChevronRight className="w-6 h-6 stroke-[2.6]" />
+            <ChevronRight className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.6]" />
           </button>
         </div>
 
         {/* BOTTOM-CENTER: Ultra-Compact 5-Icon Functional Pill Dock */}
         <div
-          className="pointer-events-auto inline-flex items-center gap-0.5 rounded-2xl border border-white/[0.16] px-1 py-1 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.55)] shrink-0"
+          className="pointer-events-auto inline-flex items-center gap-[1px] sm:gap-0.5 rounded-2xl border border-white/[0.16] px-1 py-0.5 sm:py-1 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.55)] shrink-0"
           style={{ backgroundColor: `rgba(11, 15, 22, ${Math.max(0.55, btnOpacity)})` }}
           role="toolbar"
           aria-label="Szybkie funkcje pojazdu"
@@ -2656,7 +2656,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
               onClick={() => onCycleHeadlights()}
               title={lightsLabel}
               aria-pressed={lightsOn}
-              className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
                 lightsMissingViolation
                   ? 'bg-rose-600/85 text-white animate-pulse'
                   : lightsOn
@@ -2664,7 +2664,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                     : 'text-slate-300 hover:bg-white/10'
               }`}
             >
-              <Lightbulb className="w-4 h-4" />
+              <Lightbulb className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
           )}
 
@@ -2673,13 +2673,13 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             onClick={onToggleEngine}
             title={engineRunning ? 'Wyłącz silnik (Stacyjka)' : 'Uruchom silnik (Stacyjka)'}
             aria-pressed={engineRunning}
-            className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
               engineRunning
                 ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/35'
                 : 'bg-rose-500/25 text-rose-300 border border-rose-400/45'
             }`}
           >
-            <Power className="w-4 h-4" />
+            <Power className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
 
           <button
@@ -2690,13 +2690,13 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             }}
             title="Kamera, ZOOM, przybliżenie i rozmiar przycisków"
             aria-expanded={cameraPanelOpen}
-            className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
               cameraPanelOpen
                 ? 'bg-sky-600 text-white shadow-[0_0_10px_rgba(2,132,199,0.5)]'
                 : 'text-sky-300 hover:bg-white/10'
             }`}
           >
-            <Camera className="w-4 h-4" />
+            <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
 
           <button
@@ -2707,13 +2707,13 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             }}
             title="Menu pojazdu (Pielęgnacja, Plecak, Radio, Ładowanie, GPS, Cel miasta)"
             aria-expanded={toolsDrawerOpen}
-            className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
               toolsDrawerOpen
                 ? 'bg-amber-500 text-slate-950 shadow-[0_0_10px_rgba(245,158,11,0.45)]'
                 : 'text-slate-200 hover:bg-white/10'
             }`}
           >
-            <Menu className="w-4 h-4" />
+            <Menu className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
 
           {onExitCar && (
@@ -2721,18 +2721,18 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
               type="button"
               onClick={() => onExitCar()}
               title="Wysiądź z pojazdu [E]"
-              className="w-8 h-8 rounded-xl flex items-center justify-center text-orange-300 hover:bg-orange-500/25 hover:text-orange-200 transition-all active:scale-90 cursor-pointer"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center text-orange-300 hover:bg-orange-500/25 hover:text-orange-200 transition-all active:scale-90 cursor-pointer"
             >
-              <DoorOpen className="w-4 h-4" />
+              <DoorOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
           )}
         </div>
 
         {/* BOTTOM-RIGHT: Compact Gearbox Capsule + Translucent Vertical Pedals (Hamulec & Gaz) */}
-        <div className="pointer-events-auto flex flex-col items-end gap-1.5 touch-none shrink-0">
+        <div className="pointer-events-auto flex flex-col items-end gap-1 sm:gap-1.5 touch-none shrink-0">
           {gearboxCapsule}
 
-          <div className="flex items-end gap-1.5">
+          <div className="flex items-end gap-1 sm:gap-1.5">
             {/* HAMULEC */}
             <button
               type="button"
@@ -2916,6 +2916,7 @@ export interface TopCarSpeedometerClusterProps {
   showAutoSpeedPreset?: boolean;
   engineAudioMuted?: boolean;
   onToggleEngineAudio?: () => void;
+  compactPillOnly?: boolean;
   className?: string;
 }
 
@@ -2943,6 +2944,7 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
   showAutoSpeedPreset = true,
   engineAudioMuted = false,
   onToggleEngineAudio,
+  compactPillOnly = false,
   className = '',
 }) => {
   const [collapsed, setCollapsed] = useState(false);
@@ -2975,6 +2977,76 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
   const accentHex = activeModeAccentHex || '#38bdf8';
   const resolvedGear = activeGearLabel || gearbox;
   const odoKm = Math.round(car.mileageKm || 0);
+
+  if (compactPillOnly) {
+    return (
+      <div
+        className={`pointer-events-auto select-none inline-flex items-center gap-1.5 rounded-full border border-white/[0.14] bg-[#0a0f18]/78 px-2.5 py-1 backdrop-blur-md shadow-[0_6px_18px_rgba(0,0,0,0.45)] font-mono tabular-nums ${className}`}
+        aria-label="Kompaktowy licznik jazdy"
+      >
+        <span
+          className={`text-xs font-black leading-none ${
+            isSpeedingNow ? 'text-rose-400' : 'text-white'
+          }`}
+        >
+          {roundedSpeed}
+          <span className="text-[9px] font-semibold text-slate-300 ml-0.5">km/h</span>
+        </span>
+        <span className="text-slate-600 text-[10px]">|</span>
+        <span
+          className={`text-[10.5px] font-black ${
+            gearbox === 'P'
+              ? 'text-sky-300'
+              : gearbox === 'R'
+                ? 'text-rose-400'
+                : gearbox === 'S'
+                  ? 'text-red-400'
+                  : 'text-emerald-400'
+          }`}
+        >
+          {resolvedGear}
+        </span>
+        <span className="text-[9.5px] text-slate-300 hidden xs:inline">
+          {engineRunning ? `${Math.round(effectiveRpm)}` : 'OFF'}
+        </span>
+        <span
+          className={`inline-flex items-center gap-0.5 text-[9.5px] font-bold ${
+            fuelPct <= 15 ? 'text-rose-400' : fuelPct <= 35 ? 'text-amber-300' : 'text-emerald-300'
+          }`}
+          title={`Paliwo: ${Math.round(fuelPct)}%`}
+        >
+          <Fuel className="w-2.5 h-2.5 shrink-0" />
+          {Math.round(fuelPct)}%
+        </span>
+        <span className="text-[9.5px] text-slate-300 hidden sm:inline">
+          {Math.round(engineTempC)}°C
+        </span>
+        <Lightbulb
+          className={`w-2.5 h-2.5 shrink-0 ${
+            lightsMissingViolation
+              ? 'text-rose-400 animate-pulse'
+              : headlightsMode === 'low'
+                ? 'text-emerald-400'
+                : headlightsMode === 'drl'
+                  ? 'text-sky-300'
+                  : 'text-slate-500'
+          }`}
+        />
+        {onClickSpeedLimit && (
+          <button
+            type="button"
+            onClick={onClickSpeedLimit}
+            title={`Limit prędkości: ${speedLimitKmh} km/h`}
+            className={`inline-flex items-center justify-center w-4 h-4 rounded-full bg-white border-[1.5px] border-[#dc2626] text-[7.5px] font-black text-slate-950 leading-none cursor-pointer shrink-0 ${
+              isSpeedingNow ? 'animate-pulse ring-1 ring-rose-500' : ''
+            }`}
+          >
+            {speedLimitKmh}
+          </button>
+        )}
+      </div>
+    );
+  }
 
   if (collapsed) {
     return (

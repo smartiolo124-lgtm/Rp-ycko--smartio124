@@ -1095,8 +1095,14 @@ export default function App() {
     </div>
   );
 
+  const compactMobileDriveChrome = activeTab === 'live' && isLiveSceneDriving;
+
   return (
-    <div className="min-h-screen bg-[#F1F5F9] dark:bg-[#101821] text-[#0F172A] dark:text-slate-100 flex">
+    <div
+      className={`${
+        compactMobileDriveChrome ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
+      } bg-[#F1F5F9] dark:bg-[#101821] text-[#0F172A] dark:text-slate-100 flex`}
+    >
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen">
         {renderSidebarContent()}
@@ -1113,9 +1119,15 @@ export default function App() {
       {/* Main Viewport */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Navigation Header — Sleek 2-Line Dark Slate HUD Bar */}
-        <header className="sticky top-0 z-30 bg-white dark:bg-[#141d26] text-[#0F172A] dark:text-white border-b border-[#E2E8F0] dark:border-[#243241] px-3 sm:px-5 lg:px-7 h-14 flex items-center justify-between gap-2 transition-colors">
+        <header
+          className={`sticky top-0 z-30 bg-white dark:bg-[#141d26] text-[#0F172A] dark:text-white border-b border-[#E2E8F0] dark:border-[#243241] flex items-center justify-between gap-2 transition-colors ${
+            compactMobileDriveChrome
+              ? 'px-2.5 sm:px-5 lg:px-7 h-11 sm:h-12'
+              : 'px-3 sm:px-5 lg:px-7 h-14'
+          }`}
+        >
           {/* Left: Clean Hamburger Menu + 2-Line Character Profile */}
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}

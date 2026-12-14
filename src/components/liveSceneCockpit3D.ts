@@ -54,6 +54,7 @@ import {
   WORLD_TOLL_BOOTHS,
   isPointInCityTunnel,
 } from '../game/liveWorld';
+import type { MotoVehicleCategory } from '../game/types';
 import type { RenderLiveWorldArgs } from './liveSceneCanvas';
 
 export interface Cockpit3DCameraState {
@@ -68,6 +69,7 @@ export interface Cockpit3DCameraState {
   inTunnel: boolean;
   isSpeeding?: boolean;
   isMoto?: boolean;
+  motoCategory?: MotoVehicleCategory;
   cameraViewMode?: 'cockpit' | 'hood' | 'exterior';
   cameraZoom?: number;
   cameraHeightOffset?: number;
@@ -457,16 +459,33 @@ export function renderLiveWorldCockpit3D(
   let headLatOffset: number;
   let eyeHeight: number;
   if (viewMode === 'exterior') {
-    const minChaseBack = camState.playerCarIsTruck ? -74 : -58;
-    headFwdOffset = Math.max(-118, Math.min(minChaseBack, -74 - dOff * 4.5));
-    headLatOffset = 0;
-    eyeHeight = Math.max(20, Math.min(42, 28 + hOff * 1.8));
+    const isTruck = Boolean(camState.playerCarIsTruck);
+    if (camState.isMoto) {
+      const isQuad = camState.motoCategory === 'quad';
+      headFwdOffset = Math.max(
+        isQuad ? -90 : -84,
+        Math.min(isQuad ? -40 : -36, (isQuad ? -52 : -47) - dOff * 3.2)
+      );
+      headLatOffset = 0;
+      eyeHeight = Math.max(15, Math.min(34, (isQuad ? 22.5 : 21) + hOff * 1.4));
+    } else {
+      const minChaseBack = isTruck ? -74 : -58;
+      headFwdOffset = Math.max(-118, Math.min(minChaseBack, -74 - dOff * 4.5));
+      headLatOffset = 0;
+      eyeHeight = Math.max(20, Math.min(42, 28 + hOff * 1.8));
+    }
   } else if (viewMode === 'hood') {
-    headFwdOffset = Math.max(14, Math.min(25, 18.5 - dOff * 0.55));
+    headFwdOffset = camState.isMoto
+      ? Math.max(8, Math.min(18, 12.5 - dOff * 0.45))
+      : Math.max(14, Math.min(25, 18.5 - dOff * 0.55));
     headLatOffset = 0;
-    eyeHeight = Math.max(12.2, Math.min(22, 15.8 + hOff));
+    eyeHeight = camState.isMoto
+      ? Math.max(11.5, Math.min(20, 14.8 + hOff))
+      : Math.max(12.2, Math.min(22, 15.8 + hOff));
   } else {
-    headFwdOffset = camState.isMoto ? 6 : Math.max(4.5, Math.min(17.5, 10.5 - dOff * 0.75));
+    headFwdOffset = camState.isMoto
+      ? Math.max(2, Math.min(10, 5.5 - dOff * 0.5))
+      : Math.max(4.5, Math.min(17.5, 10.5 - dOff * 0.75));
     headLatOffset = camState.isMoto ? 0 : -2.6;
     eyeHeight = Math.max(9.8, Math.min(19.5, EYE_HEIGHT + hOff));
   }
@@ -476,18 +495,26 @@ export function renderLiveWorldCockpit3D(
 
   const absSpeed = Math.abs(camState.speedKmh);
   const speedNorm = Math.min(1, absSpeed / 160);
-  // Calibrated focal length scaled cleanly by user ZOOM slider
-  const focal =
-    Math.max(cw * 0.47, Math.min(cw * 0.53, chH * 0.44)) * (1 + speedNorm * 0.02) * zoomMult;
-  const baseHorizonRatio = viewMode === 'exterior' ? 0.31 : viewMode === 'hood' ? 0.345 : 0.335;
+  // Calibrated focal length for both portrait phones (Galaxy A27) and desktop viewports, scaled by ZOOM
+  const isPortrait = cw < chH;
+  const baseFocal = isPortrait
+    ? Math.max(cw * 0.52, Math.min(cw * 0.62, chH * 0.38))
+    : Math.max(cw * 0.47, Math.min(cw * 0.54, chH * 0.58));
+  const focal = baseFocal * (1 + speedNorm * 0.02) * zoomMult;
+  const baseHorizonRatio =
+    viewMode === 'exterior'
+      ? isPortrait ? 0.35 : 0.32
+      : viewMode === 'hood'
+        ? isPortrait ? 0.38 : 0.355
+        : isPortrait ? 0.37 : 0.345;
   const userPitchPx = pitchDeg * (chH * 0.011);
   const pitchShift =
     (camState.braking ? 4.2 : camState.gasPressed ? -2.2 : 0) +
     Math.sin(nowSec * (6 + speedNorm * 8)) * (absSpeed > 4 ? 0.25 * speedNorm : 0) +
     userPitchPx;
   const horizonY = Math.max(
-    Math.max(46, chH * 0.14),
-    Math.min(chH * 0.62, chH * baseHorizonRatio + pitchShift)
+    Math.max(46, chH * 0.15),
+    Math.min(chH * 0.6, chH * baseHorizonRatio + pitchShift)
   );
   const rollRad =
     -camState.steerInput *
@@ -1037,8 +1064,8 @@ export function renderLiveWorldCockpit3D(
       }
     }
 
-    // Roof cap (visible if eye is above building height — usually buildings are taller than EYE_HEIGHT=18.5, so only low structures show roof)
-    if (height < EYE_HEIGHT) {
+    // Roof cap (visible if eye is above building height)
+    if (height < eyeHeight) {
       const clippedRoof = clipPolygonNearZ(camCorners, NEAR_Z);
       if (clippedRoof.length >= 3) {
         ctx.beginPath();
@@ -1458,23 +1485,498 @@ export function renderLiveWorldCockpit3D(
     });
   };
 
+  // Helper to render any 3D Motorcycle / Quad / E-Scooter with wheels, handlebars & helmeted rider
+  const pushMotoOrQuad3D = (opts: {
+    x: number;
+    y: number;
+    vehAngle: number;
+    paintHex: string;
+    motoCategory: MotoVehicleCategory;
+    braking?: boolean;
+    headlightsOn?: boolean;
+    steerInput?: number;
+    occupied?: boolean;
+  }) => {
+    const c = toCam(opts.x, opts.y);
+    if (c.fwd < 18 || c.fwd > MAX_VIEW_DIST) return;
+    if (Math.abs(c.lat) > c.fwd * 1.18 + 26) return;
+
+    queue.push({
+      depth: c.fwd,
+      draw: () => {
+        const cf = Math.cos(opts.vehAngle);
+        const sf = Math.sin(opts.vehAngle);
+        const cr = -sf;
+        const sr = cf;
+        const steer = Math.max(-1, Math.min(1, opts.steerInput ?? 0));
+        const darkF = lighting.phase === 'night' ? 0.62 : 1;
+        const paintMain = shadeHex(opts.paintHex || '#ef4444', darkF);
+        const paintDark = shadeHex(opts.paintHex || '#ef4444', darkF * 0.72);
+        const paintBright = shadeHex(opts.paintHex || '#ef4444', Math.min(1.15, darkF * 1.12));
+
+        const lp = (fwd: number, lat: number, h: number): ScreenPt | null => {
+          const wx = opts.x + cf * fwd + cr * lat;
+          const wy = opts.y + sf * fwd + sr * lat;
+          const cp = toCam(wx, wy);
+          if (cp.fwd < NEAR_Z) return null;
+          return proj(cp.lat, h, cp.fwd);
+        };
+
+        const fillPolyPts = (pts: Array<ScreenPt | null>, fill: string, stroke?: string, lw = 1) => {
+          if (pts.some((p) => p === null)) return;
+          const valid = pts as ScreenPt[];
+          if (valid.length < 3) return;
+          ctx.beginPath();
+          ctx.moveTo(valid[0].x, valid[0].y);
+          for (let i = 1; i < valid.length; i++) ctx.lineTo(valid[i].x, valid[i].y);
+          ctx.closePath();
+          ctx.fillStyle = fill;
+          ctx.fill();
+          if (stroke) {
+            ctx.strokeStyle = stroke;
+            ctx.lineWidth = lw;
+            ctx.stroke();
+          }
+        };
+
+        const drawBox3D = (
+          f0: number,
+          f1: number,
+          l0: number,
+          l1: number,
+          h0: number,
+          h1: number,
+          topFill: string,
+          sideFill: string,
+          frontRearFill: string
+        ) => {
+          const bFR = lp(f1, l1, h0);
+          const bFL = lp(f1, l0, h0);
+          const bRL = lp(f0, l0, h0);
+          const bRR = lp(f0, l1, h0);
+          const tFR = lp(f1, l1, h1);
+          const tFL = lp(f1, l0, h1);
+          const tRL = lp(f0, l0, h1);
+          const tRR = lp(f0, l1, h1);
+          // Determine side visibility using local cam coords
+          const cCenter = toCam(
+            opts.x + cf * ((f0 + f1) * 0.5),
+            opts.y + sf * ((f0 + f1) * 0.5)
+          );
+          const fFront = toCam(opts.x + cf * f1, opts.y + sf * f1);
+          const fRear = toCam(opts.x + cf * f0, opts.y + sf * f0);
+          const fLeft = toCam(opts.x + cr * l0, opts.y + sr * l0);
+          const fRight = toCam(opts.x + cr * l1, opts.y + sr * l1);
+          if (fFront.fwd < cCenter.fwd) fillPolyPts([bFR, bFL, tFL, tFR], frontRearFill);
+          if (fRear.fwd < cCenter.fwd) fillPolyPts([bRL, bRR, tRR, tRL], frontRearFill);
+          if (fLeft.fwd < cCenter.fwd) fillPolyPts([bFL, bRL, tRL, tFL], sideFill);
+          if (fRight.fwd < cCenter.fwd) fillPolyPts([bRR, bFR, tFR, tRR], sideFill);
+          fillPolyPts([tFR, tFL, tRL, tRR], topFill, 'rgba(15,23,42,0.35)', 0.9);
+        };
+
+        const drawLine3D = (
+          a: ScreenPt | null,
+          b: ScreenPt | null,
+          color: string,
+          widthPx: number
+        ) => {
+          if (!a || !b) return;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = widthPx;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        };
+
+        const scalePx = Math.max(0.5, focal / Math.max(18, c.fwd));
+
+        if (opts.motoCategory === 'quad') {
+          // 1. Ground shadow
+          fillPolyPts(
+            [lp(18, 12.5, 0.2), lp(18, -12.5, 0.2), lp(-18, -12.5, 0.2), lp(-18, 12.5, 0.2)],
+            'rgba(0,0,0,0.38)'
+          );
+
+          // 2. 4 Wide knobby ATV wheels (drawn in depth order)
+          const wheelOrder: Array<{ wf: number; wl: number; isFront: boolean }> = [
+            { wf: 11, wl: -9.5, isFront: true },
+            { wf: 11, wl: 9.5, isFront: true },
+            { wf: -11, wl: -9.5, isFront: false },
+            { wf: -11, wl: 9.5, isFront: false },
+          ].sort((a, b) => {
+            const ca = toCam(opts.x + cf * a.wf + cr * a.wl, opts.y + sf * a.wf + sr * a.wl);
+            const cb = toCam(opts.x + cf * b.wf + cr * b.wl, opts.y + sf * b.wf + sr * b.wl);
+            return cb.fwd - ca.fwd;
+          });
+          for (const w of wheelOrder) {
+            const steerShift = w.isFront ? steer * 0.9 : 0;
+            // Suspension wishbone arm
+            drawLine3D(
+              lp(w.wf, 0, 5.2),
+              lp(w.wf, w.wl, 4.2),
+              '#334155',
+              Math.max(1.5, 1.4 * scalePx)
+            );
+            drawBox3D(
+              w.wf - 4.2,
+              w.wf + 4.2,
+              w.wl - 2.3 + steerShift,
+              w.wl + 2.3 + steerShift,
+              0,
+              8.4,
+              '#111827',
+              '#1e293b',
+              '#090d16'
+            );
+          }
+
+          // 3. Lower chassis / engine block
+          drawBox3D(-12, 12, -5.2, 5.2, 3.6, 8.6, '#1e293b', '#0f172a', '#0f172a');
+
+          // 4. Painted Flared ATV Fenders & Nose Shroud
+          drawBox3D(-16, -4, -10.5, 10.5, 7.6, 10.4, paintMain, paintDark, paintDark); // rear fenders
+          drawBox3D(-4, 9, -5.0, 5.0, 8.6, 11.8, paintMain, paintDark, paintMain); // central tank/shroud
+          drawBox3D(6, 16.5, -10.5, 10.5, 7.6, 10.8, paintMain, paintDark, paintMain); // front fenders
+
+          // 5. Steel Front Bullbar & Rear Cargo Rack
+          const rackW = Math.max(1.4, 1.2 * scalePx);
+          drawLine3D(lp(-16, -8.5, 10.8), lp(-16, 8.5, 10.8), '#475569', rackW);
+          drawLine3D(lp(-16, -8.5, 10.8), lp(-10, -8.5, 10.8), '#475569', rackW);
+          drawLine3D(lp(-16, 8.5, 10.8), lp(-10, 8.5, 10.8), '#475569', rackW);
+          drawLine3D(lp(16.5, -7.2, 6.2), lp(18.2, -7.2, 9.8), '#334155', rackW);
+          drawLine3D(lp(16.5, 7.2, 6.2), lp(18.2, 7.2, 9.8), '#334155', rackW);
+          drawLine3D(lp(18.2, -7.2, 9.8), lp(18.2, 7.2, 9.8), '#64748b', rackW);
+
+          // 6. Straddle Saddle
+          drawBox3D(-10, 2.5, -3.5, 3.5, 11.2, 13.0, '#18181b', '#090d16', '#090d16');
+
+          // 7. Twin Front Headlights & Rear Brake/Tail Light
+          if (opts.headlightsOn) {
+            const hlL = lp(16.8, -5.5, 9.2);
+            const hlR = lp(16.8, 5.5, 9.2);
+            const hr = Math.max(1.8, 1.5 * scalePx);
+            ctx.fillStyle = '#fef9c3';
+            if (hlL) {
+              ctx.beginPath();
+              ctx.arc(hlL.x, hlL.y, hr, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            if (hlR) {
+              ctx.beginPath();
+              ctx.arc(hlR.x, hlR.y, hr, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          const tailPt = lp(-16.4, 0, 9.2);
+          if (tailPt) {
+            const tw = Math.max(3, 3.2 * scalePx);
+            const th = Math.max(1.8, 1.5 * scalePx);
+            ctx.fillStyle = opts.braking ? '#ff2d2d' : '#dc2626';
+            ctx.fillRect(tailPt.x - tw * 0.5, tailPt.y - th * 0.5, tw, th);
+          }
+
+          // 8. Steering Stem & Wide ATV Handlebars
+          const barL = lp(7.5 - steer * 1.4, -9.2, 15.8);
+          const barC = lp(7.8, 0, 15.5);
+          const barR = lp(7.5 + steer * 1.4, 9.2, 15.8);
+          drawLine3D(lp(7.8, 0, 11.5), barC, '#64748b', Math.max(1.8, 1.5 * scalePx));
+          drawLine3D(barL, barC, '#e2e8f0', Math.max(2.0, 1.6 * scalePx));
+          drawLine3D(barC, barR, '#e2e8f0', Math.max(2.0, 1.6 * scalePx));
+
+          // 9. ATV Rider with Helmet
+          if (opts.occupied !== false) {
+            // Legs straddling chassis
+            drawLine3D(lp(-2, -3.5, 12.2), lp(1, -6.5, 5.5), '#0f172a', Math.max(2.5, 2.2 * scalePx));
+            drawLine3D(lp(-2, 3.5, 12.2), lp(1, 6.5, 5.5), '#0f172a', Math.max(2.5, 2.2 * scalePx));
+            // Torso jacket
+            drawBox3D(-5, 0.5, -4.4, 4.4, 12.6, 19.6, '#1e293b', '#0f172a', '#1e293b');
+            // Arms to grips
+            drawLine3D(lp(-0.5, -4.4, 18.6), barL, '#334155', Math.max(2, 1.8 * scalePx));
+            drawLine3D(lp(-0.5, 4.4, 18.6), barR, '#334155', Math.max(2, 1.8 * scalePx));
+            // Helmet
+            const hPt = lp(0.2, steer * 0.8, 22.0);
+            if (hPt) {
+              const hr = Math.max(3.5, 2.9 * scalePx);
+              ctx.fillStyle = paintBright;
+              ctx.beginPath();
+              ctx.arc(hPt.x, hPt.y, hr, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = '#0f172a';
+              ctx.lineWidth = 1.1;
+              ctx.stroke();
+              // Visor band
+              ctx.fillStyle = '#020617';
+              ctx.fillRect(hPt.x - hr * 0.65, hPt.y - hr * 0.2, hr * 1.3, hr * 0.45);
+            }
+          }
+          return;
+        }
+
+        if (opts.motoCategory === 'escooter') {
+          fillPolyPts(
+            [lp(13, 4, 0.2), lp(13, -4, 0.2), lp(-13, -4, 0.2), lp(-13, 4, 0.2)],
+            'rgba(0,0,0,0.32)'
+          );
+          drawBox3D(-13, -8, -1.3, 1.3, 0, 4.2, '#090d16', '#090d16', '#090d16');
+          drawBox3D(7, 12, -1.3, 1.3, 0, 4.2, '#090d16', '#090d16', '#090d16');
+          drawBox3D(-10, 9, -2.2, 2.2, 2.2, 3.6, paintMain, '#1e293b', '#0f172a');
+          const stemTop = lp(8.5, 0, 16.5);
+          drawLine3D(lp(9.5, 0, 3.6), stemTop, '#cbd5e1', Math.max(1.8, 1.4 * scalePx));
+          drawLine3D(
+            lp(8.5 - steer * 0.8, -5.2, 16.5),
+            lp(8.5 + steer * 0.8, 5.2, 16.5),
+            '#e2e8f0',
+            Math.max(1.8, 1.4 * scalePx)
+          );
+          if (opts.occupied !== false) {
+            drawBox3D(-2.5, 2.0, -3.0, 3.0, 3.6, 20.0, '#1e293b', '#0f172a', '#1e293b');
+            const hPt = lp(0.5, 0, 22.5);
+            if (hPt) {
+              const hr = Math.max(3, 2.4 * scalePx);
+              ctx.fillStyle = paintBright;
+              ctx.beginPath();
+              ctx.arc(hPt.x, hPt.y, hr, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          return;
+        }
+
+        // Motorcycle / Motocross / Enduro / E-Cross
+        const leanLat = Math.max(-2.6, Math.min(2.6, steer * 2.3));
+        const isElectricMoto = opts.motoCategory === 'electric_cross';
+        const isOffroad =
+          opts.motoCategory === 'motocross' ||
+          opts.motoCategory === 'enduro' ||
+          opts.motoCategory === 'electric_cross';
+
+        // 1. Ground shadow
+        fillPolyPts(
+          [lp(17, 5.2, 0.2), lp(17, -5.2, 0.2), lp(-17, -5.2, 0.2), lp(-17, 5.2, 0.2)],
+          'rgba(0,0,0,0.36)'
+        );
+
+        // 2. Rear & Front Tires
+        drawBox3D(-15, -5.5, -1.8, 1.8, 0, 8.6, '#090d16', '#18181b', '#090d16'); // rear tire
+        drawBox3D(
+          6,
+          15.5,
+          -1.5 + steer * 0.9,
+          1.5 + steer * 0.9,
+          0,
+          8.6,
+          '#090d16',
+          '#18181b',
+          '#090d16'
+        ); // front tire
+
+        // 3. Exhaust Muffler (ICE bikes)
+        if (!isElectricMoto) {
+          drawBox3D(-13, -1, 2.1, 3.4, 4.0, 6.0, '#94a3b8', '#64748b', '#475569');
+        }
+
+        // 4. Frame & Engine Core
+        drawBox3D(-6, 7, -2.5 + leanLat * 0.25, 2.5 + leanLat * 0.25, 3.5, 9.6, '#1e293b', '#0f172a', '#111827');
+
+        // 5. Tail Cowl, Painted Fuel Tank & Front Fairing / Mudguard
+        drawBox3D(
+          -14.5,
+          -5.5,
+          -2.4 + leanLat * 0.4,
+          2.4 + leanLat * 0.4,
+          8.8,
+          11.8,
+          paintMain,
+          paintDark,
+          paintDark
+        ); // rear tail
+        drawBox3D(
+          -1.5,
+          7.5,
+          -3.1 + leanLat * 0.45,
+          3.1 + leanLat * 0.45,
+          9.6,
+          13.4,
+          paintMain,
+          paintDark,
+          paintMain
+        ); // sculpted fuel tank
+        drawBox3D(
+          6.5,
+          13.5,
+          -2.6 + leanLat * 0.45,
+          2.6 + leanLat * 0.45,
+          8.6,
+          isOffroad ? 12.2 : 14.2,
+          paintMain,
+          paintDark,
+          paintMain
+        ); // front cowl/fender
+
+        // Aero Windscreen on street motorcycles
+        if (!isOffroad) {
+          drawBox3D(
+            7.5,
+            10.5,
+            -2.1 + leanLat * 0.55,
+            2.1 + leanLat * 0.55,
+            14.2,
+            16.8,
+            'rgba(15,23,42,0.85)',
+            'rgba(30,41,59,0.85)',
+            'rgba(15,23,42,0.9)'
+          );
+        }
+
+        // 6. Rider Saddle
+        drawBox3D(
+          -9.5,
+          -1.0,
+          -2.2 + leanLat * 0.4,
+          2.2 + leanLat * 0.4,
+          10.8,
+          12.4,
+          '#18181b',
+          '#090d16',
+          '#090d16'
+        );
+
+        // 7. Front Fork Tubes & Wide Handlebars
+        drawLine3D(
+          lp(9.5, -1.7 + leanLat * 0.3, 4.2),
+          lp(7.8, -1.7 + leanLat * 0.55, 14.6),
+          '#cbd5e1',
+          Math.max(1.4, 1.1 * scalePx)
+        );
+        drawLine3D(
+          lp(9.5, 1.7 + leanLat * 0.3, 4.2),
+          lp(7.8, 1.7 + leanLat * 0.55, 14.6),
+          '#cbd5e1',
+          Math.max(1.4, 1.1 * scalePx)
+        );
+        const mBarL = lp(7.2 - steer * 1.3, -7.2 + leanLat * 0.58, 14.8);
+        const mBarC = lp(7.6, leanLat * 0.58, 14.8);
+        const mBarR = lp(7.2 + steer * 1.3, 7.2 + leanLat * 0.58, 14.8);
+        drawLine3D(mBarL, mBarC, '#e2e8f0', Math.max(2, 1.5 * scalePx));
+        drawLine3D(mBarC, mBarR, '#e2e8f0', Math.max(2, 1.5 * scalePx));
+
+        // 8. Rear Brake/Tail Light + License Plate + Headlight
+        const mTail = lp(-14.7, leanLat * 0.4, 10.6);
+        if (mTail) {
+          const tw = Math.max(2.6, 2.4 * scalePx);
+          const th = Math.max(1.6, 1.4 * scalePx);
+          ctx.fillStyle = opts.braking ? '#ff2d2d' : '#dc2626';
+          ctx.fillRect(mTail.x - tw * 0.5, mTail.y - th * 0.5, tw, th);
+        }
+        const mPlate = lp(-14.9, leanLat * 0.35, 8.2);
+        if (mPlate) {
+          const pw = Math.max(2.6, 2.3 * scalePx);
+          const ph = Math.max(1.8, 1.6 * scalePx);
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillRect(mPlate.x - pw * 0.5, mPlate.y - ph * 0.5, pw, ph);
+        }
+        if (opts.headlightsOn) {
+          const mHead = lp(13.8, leanLat * 0.45, 11.4);
+          if (mHead) {
+            ctx.fillStyle = '#fef9c3';
+            ctx.beginPath();
+            ctx.arc(mHead.x, mHead.y, Math.max(2.0, 1.7 * scalePx), 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // 9. Rider with Helmet
+        if (opts.occupied !== false) {
+          // Legs gripping tank
+          drawLine3D(
+            lp(-3.5, -2.5 + leanLat * 0.4, 11.5),
+            lp(-1.5, -3.2 + leanLat * 0.2, 5.2),
+            '#0f172a',
+            Math.max(2.3, 2.0 * scalePx)
+          );
+          drawLine3D(
+            lp(-3.5, 2.5 + leanLat * 0.4, 11.5),
+            lp(-1.5, 3.2 + leanLat * 0.2, 5.2),
+            '#0f172a',
+            Math.max(2.3, 2.0 * scalePx)
+          );
+          // Armored riding jacket torso
+          drawBox3D(
+            -6.2,
+            -0.5,
+            -3.6 + leanLat * 0.72,
+            3.6 + leanLat * 0.72,
+            11.8,
+            19.2,
+            '#1e293b',
+            '#0f172a',
+            '#1e293b'
+          );
+          // Arms reaching to handlebar grips
+          drawLine3D(
+            lp(-1.2, -3.6 + leanLat * 0.72, 18.2),
+            mBarL,
+            '#334155',
+            Math.max(2, 1.7 * scalePx)
+          );
+          drawLine3D(
+            lp(-1.2, 3.6 + leanLat * 0.72, 18.2),
+            mBarR,
+            '#334155',
+            Math.max(2, 1.7 * scalePx)
+          );
+          // Full-face / MX Helmet
+          const helmPt = lp(0.2, leanLat * 0.92, 21.4);
+          if (helmPt) {
+            const hr = Math.max(3.4, 2.8 * scalePx);
+            ctx.fillStyle = paintBright;
+            ctx.beginPath();
+            ctx.arc(helmPt.x, helmPt.y, hr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+            ctx.fillStyle = '#020617';
+            ctx.fillRect(helmPt.x - hr * 0.65, helmPt.y - hr * 0.2, hr * 1.3, hr * 0.45);
+          }
+        }
+      },
+    });
+  };
+
   // Player's own 3D vehicle when in Exterior (ZEWNĘTRZNY) chase camera mode
   if (viewMode === 'exterior') {
-    const isTruck = Boolean(camState.playerCarIsTruck);
-    pushVehicle3D({
-      x: camState.x,
-      y: camState.y,
-      vehAngle: camState.angle + camState.steerInput * 0.04,
-      length: isTruck ? 74 : camState.isMoto ? 30 : 52,
-      width: isTruck ? 26 : camState.isMoto ? 12 : 24,
-      height: isTruck ? 29 : camState.isMoto ? 14 : 16,
-      paintHex: camState.playerCarPaintHex || '#ef4444',
-      braking: camState.braking,
-      isTruck,
-    });
+    if (camState.isMoto) {
+      pushMotoOrQuad3D({
+        x: camState.x,
+        y: camState.y,
+        vehAngle: camState.angle,
+        paintHex: camState.playerCarPaintHex || '#ef4444',
+        motoCategory: camState.motoCategory || 'motorcycle_brand',
+        braking: camState.braking,
+        headlightsOn: camState.headlightsMode !== 'off',
+        steerInput: camState.steerInput,
+        occupied: true,
+      });
+    } else {
+      const isTruck = Boolean(camState.playerCarIsTruck);
+      pushVehicle3D({
+        x: camState.x,
+        y: camState.y,
+        vehAngle: camState.angle + camState.steerInput * 0.04,
+        length: isTruck ? 74 : 52,
+        width: isTruck ? 26 : 24,
+        height: isTruck ? 29 : 16,
+        paintHex: camState.playerCarPaintHex || '#ef4444',
+        braking: camState.braking,
+        isTruck,
+      });
+    }
   }
 
-  // Traffic cars
+  // Traffic cars & motorcycles
   for (const tc of trafficCars) {
     const tAngle =
       typeof tc.customAngle === 'number'
@@ -1486,6 +1988,19 @@ export function renderLiveWorldCockpit3D(
           : tc.lane === 0
             ? Math.PI
             : 0;
+    if (tc.vehicleKind === 'motorcycle') {
+      pushMotoOrQuad3D({
+        x: tc.x,
+        y: tc.y,
+        vehAngle: tAngle,
+        paintHex: tc.paintHex || '#ef4444',
+        motoCategory: 'motorcycle_brand',
+        braking: tc.braking,
+        headlightsOn: lighting.headlightsOn,
+        occupied: !tc.abandonedForPlayer,
+      });
+      continue;
+    }
     const isTruck =
       Boolean(tc.trailerHex) ||
       (tc.length || 0) >= 68 ||

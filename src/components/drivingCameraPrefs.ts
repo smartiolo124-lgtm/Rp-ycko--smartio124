@@ -30,9 +30,21 @@ function clampNum(v: number, min: number, max: number): number {
 }
 
 export function getDefaultVehicleCameraSettings(car?: OwnedCar | null): VehicleCameraSettings {
-  const body = car?.config?.bodyType || 'sedan';
+  const motoCat = car?.motoSpec?.motoCategory;
+  if (motoCat) {
+    const isQuad = motoCat === 'quad';
+    return {
+      viewMode: 'cockpit',
+      zoom: 1.0,
+      heightOffset: isQuad ? 0.9 : 0.4,
+      distanceOffset: isQuad ? 0.5 : 0.4,
+      pitchDeg: isQuad ? 1.8 : 1.4,
+    };
+  }
+
+  const body: string = car?.config?.bodyType || 'sedan';
   const isTruck = Boolean(car?.isTruckCatC || car?.config?.isTruckCatC);
-  const isSuv = body === 'suv' || body === 'boxy_suv' || body === 'van';
+  const isSuv = body === 'suv' || body === 'boxy_suv' || body === 'van' || Boolean(car?.config?.isDeliveryVan);
   const isSport = body === 'sports' || body === 'supercar' || body === 'coupe';
 
   return {

@@ -1395,7 +1395,7 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
     return (
       <div
         className={`fixed z-40 flex flex-col items-end gap-1 ${
-          isInCar ? 'bottom-[194px] sm:bottom-[200px] right-2' : 'bottom-3 right-2.5'
+          isInCar ? 'bottom-[178px] sm:bottom-[192px] right-1.5 sm:right-2' : 'bottom-3 right-2.5'
         }`}
       >
         {canChargeHere && playerZone !== 'auto' && batteryRounded < maxChargeCap && (
@@ -1438,7 +1438,9 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
               : `Otwórz Smartfon (${phone.name} — ${activePhoneColor.name}) · Czuwanie ${batteryRounded}%`
           }
           aria-label="Otwórz Smartfon"
-          className="group flex flex-col items-center gap-0.5 rounded-xl bg-slate-900/95 dark:bg-slate-100/95 p-1.5 text-white dark:text-slate-950 shadow-lg border-2 hover:scale-105 transition-transform cursor-pointer min-w-[50px]"
+          className={`group flex flex-col items-center gap-0.5 rounded-xl bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-950 shadow-lg border-2 hover:scale-105 transition-transform cursor-pointer ${
+            isInCar ? 'p-1 min-w-[44px]' : 'p-1.5 min-w-[50px]'
+          }`}
           style={{ borderColor: activePhoneColor.frameBorderColor }}
         >
           <div

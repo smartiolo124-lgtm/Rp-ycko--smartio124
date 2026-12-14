@@ -638,7 +638,6 @@ export interface LiveTrafficCar {
   year?: number;
   marketValue?: number;
   customAngle?: number;
-  hitchhikeStopped?: boolean;
 }
 
 export type WeirdoArchetypeId =
@@ -2520,6 +2519,27 @@ const ALL_FORECOURT_RECTS: Rect[] = [
   WORKSHOP_USTKA_RECT,
   WORKSHOP_GDANSK_RECT,
 ];
+
+const ACOUSTIC_GARAGE_RECTS: Rect[] = [
+  ...ALL_FORECOURT_RECTS,
+  AUTO_CENTRUM_RECT,
+  CHOP_SHOP_DOCK_RECT,
+];
+
+export function isPointInAnyTunnel(x: number, y: number): boolean {
+  return isPointInCityTunnel(x, y) || isPointInMountainTunnel(x, y);
+}
+
+export function isPointInGarageOrServiceBay(x: number, y: number): boolean {
+  // Parents' home garage bay
+  if (x >= MC_DX + 490 && x <= MC_DX + 645 && y >= MC_DY + 175 && y <= MC_DY + 310) {
+    return true;
+  }
+  for (const r of ACOUSTIC_GARAGE_RECTS) {
+    if (distancePointToRect(x, y, r) <= 45) return true;
+  }
+  return false;
+}
 
 export function isPointOnDrivableRoadOrLot(x: number, y: number, shoulderAllowancePx = 24): boolean {
   if (isPointInBlockedWater(x, y, 2, false)) return false;
