@@ -638,6 +638,14 @@ export interface LiveTrafficCar {
   year?: number;
   marketValue?: number;
   customAngle?: number;
+  isShopStanding?: boolean;
+  standingKind?: 'idling_unattended' | 'occupied_waiting';
+  standingSpotId?: string;
+  standingBuildingName?: string;
+  ownerInsideShopName?: string;
+  engineRunning?: boolean;
+  hasDriverInside?: boolean;
+  forcedRideActive?: boolean;
 }
 
 export type WeirdoArchetypeId =
@@ -8108,6 +8116,317 @@ export function rotateLiveParkedCars(
   }
 
   return syncCasinoNightVipCars(kept, currentDate, currentTimeMinutes, lockedCarId);
+}
+
+export interface ShopStandingCarSpot {
+  id: string;
+  x: number;
+  y: number;
+  angle: number;
+  buildingName: string;
+  defaultKind: 'idling_unattended' | 'occupied_waiting';
+}
+
+export const SHOP_STANDING_CAR_SPOTS: ShopStandingCarSpot[] = [
+  // Miasto Centrum — Aleja Główna (Sklepy, Żabka, Militaria, ORLEN, mBank, Szpital)
+  { id: 'shop_stand_zabka_centrum', x: MC_DX + 1588, y: MC_DY + 332, angle: 0, buildingName: 'Żabka Centrum', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_modalab', x: MC_DX + 1294, y: MC_DY + 332, angle: 0, buildingName: 'ModaLab / VeloLab', defaultKind: 'occupied_waiting' },
+  { id: 'shop_stand_gsm_mil', x: MC_DX + 1840, y: MC_DY + 332, angle: 0, buildingName: 'Elektro GSM & Militaria 24', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_orlen', x: MC_DX + 2195, y: MC_DY + 318, angle: 0, buildingName: 'Stacja Paliw ORLEN', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_chronolux', x: MC_DX + 2475, y: MC_DY + 332, angle: 0, buildingName: 'Chrono Lux / Atelier', defaultKind: 'occupied_waiting' },
+  { id: 'shop_stand_mbank', x: MC_DX + 2815, y: MC_DY + 332, angle: 0, buildingName: 'mBank & Bankomat', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_nbp', x: MC_DX + 4445, y: MC_DY + 332, angle: 0, buildingName: 'NBP Bank', defaultKind: 'occupied_waiting' },
+  { id: 'shop_stand_hospital', x: MC_DX + 4745, y: MC_DY + 328, angle: -Math.PI / 2, buildingName: 'Szpital SOR', defaultKind: 'occupied_waiting' },
+  { id: 'shop_stand_pharmacy', x: MC_DX + 5462, y: MC_DY + 332, angle: 0, buildingName: 'Apteka 24h', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_megagym', x: MC_DX + 5876, y: MC_DY + 328, angle: -Math.PI / 2, buildingName: 'Titan Mega Gym 24/7', defaultKind: 'idling_unattended' },
+  // Bulwar Południowy & Osiedle
+  { id: 'shop_stand_zabka_osiedle', x: MC_DX + 1270, y: MC_DY + 962, angle: -Math.PI / 2, buildingName: 'Żabka Osiedle & Bistro', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_zabka_bulwar', x: MC_DX + 3150, y: MC_DY + 1335, angle: Math.PI / 2, buildingName: 'Żabka Bulwar', defaultKind: 'occupied_waiting' },
+  { id: 'shop_stand_cafe_blvd', x: MC_DX + 850, y: MC_DY + 1335, angle: Math.PI / 2, buildingName: 'Cafe Bulwar', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_shelter', x: MC_DX + 5180, y: MC_DY + 1650, angle: 0, buildingName: 'Schronisko / Aleja Parkowa', defaultKind: 'occupied_waiting' },
+  // Wieś Lipowa, Brzozówka, Słoneczna
+  { id: 'shop_stand_lipowa_gs', x: MC_DX + 9974, y: MC_DY + 644, angle: 0, buildingName: 'Sklep GS Wieś Lipowa', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_lipowa_inn', x: MC_DX + 10580, y: MC_DY + 644, angle: 0, buildingName: 'Karczma Lipowa', defaultKind: 'occupied_waiting' },
+  { id: 'shop_stand_brzozowka_gs', x: MC_DX + 13974, y: MC_DY + 644, angle: 0, buildingName: 'Sklep Wieś Brzozówka', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_sloneczna_gs', x: MC_DX + 17164, y: MC_DY + 2306, angle: 0, buildingName: 'Sklep Wieś Słoneczna', defaultKind: 'occupied_waiting' },
+  // Nowe Miasto „Bursztynowe”
+  { id: 'shop_stand_ec_zabka', x: MC_DX + 20914, y: MC_DY + 332, angle: 0, buildingName: 'Żabka Nowe Miasto', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_ec_mall', x: MC_DX + 21770, y: MC_DY + 332, angle: 0, buildingName: 'Galeria Amber Mall', defaultKind: 'occupied_waiting' },
+  { id: 'shop_stand_ec_rest', x: MC_DX + 22460, y: MC_DY + 332, angle: 0, buildingName: 'Restauracja Bursztynowa', defaultKind: 'idling_unattended' },
+  // Regionalne miasta & miejscowości (Gryfów, Zakopane, Toruń, Katowice, Ustka, Gdańsk)
+  { id: 'shop_stand_gryfow', x: 4880, y: 5204, angle: 0, buildingName: 'Żabka Gryfów-Zdrój', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_zakopane', x: 37480, y: 5204, angle: 0, buildingName: 'Żabka Zakopane-Podhale', defaultKind: 'occupied_waiting' },
+  { id: 'shop_stand_torun', x: 6320, y: 25744, angle: 0, buildingName: 'Żabka Stary Toruń', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_katowice', x: 35580, y: 25744, angle: 0, buildingName: 'Żabka Katowice-Południe', defaultKind: 'occupied_waiting' },
+  { id: 'shop_stand_ustka', x: 7420, y: 39204, angle: 0, buildingName: 'Żabka Ustka-Morska', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_gdansk', x: 21520, y: 39204, angle: 0, buildingName: 'Żabka Gdańsk-Port', defaultKind: 'occupied_waiting' },
+];
+
+export function getLiveTrafficCarAngle(car: Pick<LiveTrafficCar, 'customAngle' | 'axis' | 'lane'>): number {
+  if (typeof car.customAngle === 'number') return car.customAngle;
+  if (car.axis === 'ns') {
+    return car.lane === 0 ? -Math.PI / 2 : Math.PI / 2;
+  }
+  return car.lane === 0 ? Math.PI : 0;
+}
+
+export function syncShopStandingCars(params: {
+  existingTraffic: LiveTrafficCar[];
+  parkedCars: LiveParkedCar[];
+  ownCarPos: Vec2 | null;
+  playerX: number;
+  playerY: number;
+  currentTimeMinutes: number;
+  stolenSpotCooldowns?: Record<string, number>;
+  nowMs: number;
+}): LiveTrafficCar[] {
+  const {
+    existingTraffic,
+    parkedCars,
+    ownCarPos,
+    playerX,
+    playerY,
+    currentTimeMinutes,
+    stolenSpotCooldowns,
+    nowMs,
+  } = params;
+
+  const existingBySpot = new Set<string>();
+  for (const tc of existingTraffic) {
+    if (tc.isShopStanding && tc.standingSpotId) {
+      existingBySpot.add(tc.standingSpotId);
+    }
+  }
+
+  const lighting = getDayNightLighting(currentTimeMinutes);
+  const spawnRadius = 3800;
+  const added: LiveTrafficCar[] = [];
+
+  for (let i = 0; i < SHOP_STANDING_CAR_SPOTS.length; i++) {
+    const spot = SHOP_STANDING_CAR_SPOTS[i];
+    if (existingBySpot.has(spot.id)) continue;
+    const cooldownUntil = stolenSpotCooldowns?.[spot.id] ?? 0;
+    if (cooldownUntil > nowMs) continue;
+    if (Math.hypot(spot.x - playerX, spot.y - playerY) > spawnRadius) continue;
+
+    // Prevent overlapping with LiveParkedCar break-in vehicles, player's own car, or nearby traffic
+    let blocked = false;
+    if (ownCarPos && Math.hypot(ownCarPos.x - spot.x, ownCarPos.y - spot.y) < 62) {
+      blocked = true;
+    }
+    if (!blocked) {
+      for (const pc of parkedCars) {
+        if (Math.hypot(pc.x - spot.x, pc.y - spot.y) < 58) {
+          blocked = true;
+          break;
+        }
+      }
+    }
+    if (!blocked) {
+      for (const tc of existingTraffic) {
+        if (Math.hypot(tc.x - spot.x, tc.y - spot.y) < 58) {
+          blocked = true;
+          break;
+        }
+      }
+    }
+    if (!blocked) {
+      for (const ac of added) {
+        if (Math.hypot(ac.x - spot.x, ac.y - spot.y) < 58) {
+          blocked = true;
+          break;
+        }
+      }
+    }
+    if (blocked) continue;
+
+    // Deterministic mix + night/day variety: at night fewer shops busy, but keep ~65% active for night gameplay
+    const isEven = i % 2 === 0;
+    if (lighting.isNight && i % 3 === 2) continue;
+
+    const standingKind: 'idling_unattended' | 'occupied_waiting' =
+      spot.defaultKind === 'idling_unattended'
+        ? Math.random() < 0.72
+          ? 'idling_unattended'
+          : 'occupied_waiting'
+        : Math.random() < 0.65
+          ? 'occupied_waiting'
+          : 'idling_unattended';
+
+    const carClass: LiveCarClass = isEven
+      ? pickRandom(['compact', 'sedan', 'suv'])
+      : pickRandom(['sedan', 'suv', 'sport']);
+    const meta = CLASS_META[carClass];
+    const paintHex = pickRandom(CAR_PALETTE[carClass]);
+
+    added.push({
+      id: `shop_stand_${spot.id}_${Math.floor(nowMs).toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      roadId: 'main',
+      axis: 'ew',
+      lane: 1,
+      x: spot.x,
+      y: spot.y,
+      length: meta.h,
+      width: meta.w,
+      speed: 0,
+      maxSpeed: carClass === 'sport' ? 230 : carClass === 'suv' ? 185 : 200,
+      paintHex,
+      carClass,
+      vehicleKind: carClass === 'sport' ? 'sport' : carClass === 'suv' ? 'suv' : 'car',
+      braking: false,
+      customAngle: spot.angle,
+      isShopStanding: true,
+      standingKind,
+      standingSpotId: spot.id,
+      standingBuildingName: spot.buildingName,
+      ownerInsideShopName: standingKind === 'idling_unattended' ? spot.buildingName : undefined,
+      engineRunning: true,
+      hasDriverInside: standingKind === 'occupied_waiting',
+    });
+  }
+
+  return added.length > 0 ? [...existingTraffic, ...added] : existingTraffic;
+}
+
+export interface SecludedLocationInfo {
+  terrainKind: 'forest' | 'far_village' | 'open_rural' | 'urban';
+  terrainLabel: string;
+  inForest: boolean;
+  farOutsideVillageHouses: boolean;
+  isSecluded: boolean;
+  isNight: boolean;
+  isDuskOrNight: boolean;
+  isLowTraffic: boolean;
+  nearestHouseDist: number;
+  nearbyTrafficCount: number;
+  nearbyPedCount: number;
+}
+
+const ALL_HOUSE_AND_BUILDING_RECTS: Rect[] = [
+  ...Object.values(VILLAGE_STRUCTURES),
+  ...Object.values(VILLAGE2_STRUCTURES),
+  ...Object.values(VILLAGE3_STRUCTURES),
+  GRYFOW_COTTAGE_PROP_RECT,
+  MOUNTAIN_WEST_CHALET_RECT,
+  PODGORZYN_V2_COTTAGE_1_RECT,
+  PODGORZYN_V2_INN_RECT,
+  PODGORZYN_V2_COTTAGE_2_RECT,
+  PODGORZYN_FARMHOUSE_RECT,
+  ZAKOPANE_CHALET_PROP_RECT,
+  MOUNTAIN_EAST_CHALET_RECT,
+  ZLOTOPOLICE_SHOP_RECT,
+  ZLOTOPOLICE_FARM_PROP_RECT,
+  ZLOTOPOLICE_ISOLATED_COTTAGE_RECT,
+  SOSNOWA_SHOP_RECT,
+  SOSNOWA_COTTAGE_PROP_RECT,
+  SOSNOWA_ISOLATED_CABIN_RECT,
+  USTKA_VILLA_PROP_RECT,
+  HEL_HOUSE_PROP_RECT,
+];
+
+function distToRect(x: number, y: number, r: Rect): number {
+  const dx = x < r.x ? r.x - x : x > r.x + r.w ? x - (r.x + r.w) : 0;
+  const dy = y < r.y ? r.y - y : y > r.y + r.h ? y - (r.y + r.h) : 0;
+  return Math.hypot(dx, dy);
+}
+
+export function evaluateSecludedLocation(params: {
+  x: number;
+  y: number;
+  currentTimeMinutes: number;
+  trafficCars: ReadonlyArray<Pick<LiveTrafficCar, 'id' | 'x' | 'y' | 'isShopStanding'>>;
+  pedestrians: ReadonlyArray<Pick<LivePedestrianNpc, 'x' | 'y'>>;
+  excludeCarId?: string | null;
+}): SecludedLocationInfo {
+  const { x, y, currentTimeMinutes, trafficCars, pedestrians, excludeCarId } = params;
+  const lighting = getDayNightLighting(currentTimeMinutes);
+  const density = getTrafficDensityForTime(currentTimeMinutes, x, y);
+
+  let nearestHouseDist = Infinity;
+  for (const r of ALL_HOUSE_AND_BUILDING_RECTS) {
+    const d = distToRect(x, y, r);
+    if (d < nearestHouseDist) nearestHouseDist = d;
+  }
+  for (const b of ENTERABLE_BUILDINGS) {
+    const d = distToRect(x, y, b.rect);
+    if (d < nearestHouseDist) nearestHouseDist = d;
+  }
+  for (const rb of CITY_RESIDENTIAL_BUILDINGS) {
+    const d = distToRect(x, y, rb.rect);
+    if (d < nearestHouseDist) nearestHouseDist = d;
+  }
+  for (const mb of WORLD_MOCKUP_BUILDINGS) {
+    const d = distToRect(x, y, mb.rect);
+    if (d < nearestHouseDist) nearestHouseDist = d;
+  }
+
+  let inForestRect = false;
+  for (const fr of EXTRA_FOREST_RECTS) {
+    if (distToRect(x, y, fr) <= 180) {
+      inForestRect = true;
+      break;
+    }
+  }
+  const nearTrees = TREE_GRID.query(x, y, 240);
+  const inForest = inForestRect || (nearTrees.length >= 3 && nearestHouseDist >= 280);
+
+  // Also check if near explicit rural dirt roads far from houses
+  const onRuralDirtRoad =
+    distToRect(x, y, VILLAGE_DIRT_ROAD_RECT) <= 130 ||
+    distToRect(x, y, ZLOTOPOLICE_DIRT_LANE_RECT) <= 130 ||
+    distToRect(x, y, ZLOTOPOLICE_DIRT_BRANCH_RECT) <= 130 ||
+    distToRect(x, y, SOSNOWA_FOREST_DIRT_RECT) <= 140 ||
+    distToRect(x, y, SOSNOWA_FOREST_SPUR_RECT) <= 140 ||
+    distToRect(x, y, PODGORZYN_FARM_DIRT_RECT) <= 140;
+
+  const farOutsideVillageHouses = !inForest && (nearestHouseDist >= 430 || (onRuralDirtRoad && nearestHouseDist >= 300));
+  const inDenseUrban = nearestHouseDist < 260;
+
+  let nearbyTrafficCount = 0;
+  for (const tc of trafficCars) {
+    if (tc.id === excludeCarId || tc.isShopStanding) continue;
+    if (Math.hypot(tc.x - x, tc.y - y) < 1100) nearbyTrafficCount += 1;
+  }
+  let nearbyPedCount = 0;
+  for (const p of pedestrians) {
+    if (Math.hypot(p.x - x, p.y - y) < 480) nearbyPedCount += 1;
+  }
+
+  const isNight = lighting.isNight;
+  const isDuskOrNight = lighting.isNight || lighting.phase === 'dusk' || lighting.phase === 'dawn';
+  const isLowTraffic = density.isNightQuiet || (nearbyTrafficCount <= 2 && nearbyPedCount <= 1);
+  const isSecluded = inForest || farOutsideVillageHouses || (!inDenseUrban && isLowTraffic && nearestHouseDist >= 330);
+
+  const terrainKind: SecludedLocationInfo['terrainKind'] = inForest
+    ? 'forest'
+    : farOutsideVillageHouses
+      ? 'far_village'
+      : inDenseUrban
+        ? 'urban'
+        : 'open_rural';
+
+  const terrainLabel =
+    terrainKind === 'forest'
+      ? '🌲 Głęboki las (z dala od ludzi)'
+      : terrainKind === 'far_village'
+        ? '🌾 Wieś daleko poza domami'
+        : terrainKind === 'open_rural'
+          ? '🛤️ Droga poza zabudową'
+          : '🏙️ Teren zabudowany (domy i sklepy)';
+
+  return {
+    terrainKind,
+    terrainLabel,
+    inForest,
+    farOutsideVillageHouses,
+    isSecluded,
+    isNight,
+    isDuskOrNight,
+    isLowTraffic,
+    nearestHouseDist: Math.round(nearestHouseDist),
+    nearbyTrafficCount,
+    nearbyPedCount,
+  };
 }
 
 export function getTrafficDensityForTime(

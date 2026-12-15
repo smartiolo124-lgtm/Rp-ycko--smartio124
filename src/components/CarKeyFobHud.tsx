@@ -28,6 +28,8 @@ export interface CarKeyFobHudProps {
   externalTransition?: 'idle' | 'locking' | 'unlocking';
   isDriving: boolean;
   nearCar: boolean;
+  canReturnStolenKey?: boolean;
+  onReturnStolenKey?: () => void;
 }
 
 export const CarKeyFobHud: React.FC<CarKeyFobHudProps> = ({
@@ -40,6 +42,8 @@ export const CarKeyFobHud: React.FC<CarKeyFobHudProps> = ({
   externalTransition = 'idle',
   isDriving,
   nearCar,
+  canReturnStolenKey = false,
+  onReturnStolenKey,
 }) => {
   const profile = car.keyProfile;
   const [expanded, setExpanded] = useState<boolean>(false);
@@ -464,6 +468,20 @@ export const CarKeyFobHud: React.FC<CarKeyFobHudProps> = ({
               >
                 <span>📢</span>
                 <span>{profile.isLocked ? 'Alarm uzbrojony (Test)' : 'Test syreny alarmu'}</span>
+              </button>
+            )}
+
+            {canReturnStolenKey && onReturnStolenKey && (
+              <button
+                type="button"
+                onClick={() => {
+                  setExpanded(false);
+                  onReturnStolenKey();
+                }}
+                className="col-span-2 min-h-[38px] rounded-xl border border-emerald-400/70 bg-emerald-950/85 hover:bg-emerald-900 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-100 flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-md"
+              >
+                <span>🔑</span>
+                <span>Zwróć kluczyk i anuluj kradzież</span>
               </button>
             )}
           </div>

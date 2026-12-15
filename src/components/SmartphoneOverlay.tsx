@@ -14,6 +14,7 @@ import {
   Dices,
   Globe,
   GripHorizontal,
+  Heart,
   HeartPulse,
   Home,
   Image,
@@ -98,6 +99,8 @@ import {
 import { CasinoView } from './CasinoView';
 import { TradingView } from './TradingView';
 import { PhoneUberDriverApp } from './phone/PhoneUberDriverApp';
+import { PhoneDatingPortalApp } from './phone/PhoneDatingPortalApp';
+import { getUnreadDatingMatchesCount } from '../game/datingPortal';
 import { CarRentalHostModal } from './CarRentalHostModal';
 import { ensureP2PRentalState } from '../game/p2pCarRentalEngine';
 
@@ -123,6 +126,7 @@ export type PhoneAppId =
   | 'notes'
   | 'gallery'
   | 'instagram'
+  | 'dating'
   | 'uber'
   | 'uberfood'
   | 'news'
@@ -212,6 +216,12 @@ const APP_GRID: Array<{
     label: 'Instagram',
     icon: Camera,
     tileBg: 'bg-gradient-to-tr from-[#f58529] via-[#dd2a7b] to-[#8134af] text-white',
+  },
+  {
+    id: 'dating',
+    label: 'Blisko.pl',
+    icon: Heart,
+    tileBg: 'bg-rose-600 text-white',
   },
   { id: 'news', label: 'Newsy', icon: Newspaper, tileBg: 'bg-slate-900 text-white' },
   { id: 'settings', label: 'Ustawienia', icon: Settings, tileBg: 'bg-slate-600 text-white' },
@@ -1033,11 +1043,13 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                   const isHealth = app.id === 'health';
                   const isEncryptedChat = app.id === 'encrypted_chat';
                   const isAutoShare = app.id === 'autoshare';
+                  const isDating = app.id === 'dating';
                   const unpaidFineCount = isMObywatel ? getUnpaidCourtFines(save).length : 0;
                   const unreadMordCount = isMord ? getUnreadMordNotificationsCount(save) : 0;
                   const unreadBankAmlCount = isMBank ? getUnreadBankAmlCount(save) : 0;
                   const pendingCourtCount = isMSad ? getPendingCourtCases(save).length : 0;
                   const unreadEncryptedCount = isEncryptedChat ? getUnreadSmugglingOffersCount(save) : 0;
+                  const unreadDatingCount = isDating ? getUnreadDatingMatchesCount(save) : 0;
                   const p2pInquiriesCount = isAutoShare ? ensureP2PRentalState(save).inquiries.length : 0;
                   const unreadRentalCount =
                     app.id === 'messages' || app.id === 'phone'
@@ -1145,6 +1157,11 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                           {p2pInquiriesCount > 0 && (
                             <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-[10px] font-extrabold text-slate-950 flex items-center justify-center shadow ring-2 ring-slate-900">
                               {p2pInquiriesCount}
+                            </span>
+                          )}
+                          {unreadDatingCount > 0 && (
+                            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-white text-[10px] font-extrabold text-rose-600 flex items-center justify-center shadow ring-2 ring-rose-600">
+                              {unreadDatingCount}
                             </span>
                           )}
                         </div>
@@ -1309,6 +1326,9 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
         {activeApp === 'gallery' && <PhoneGalleryApp save={save} />}
         {activeApp === 'instagram' && (
           <PhoneInstagramApp save={save} onUpdateSave={onUpdateSave} />
+        )}
+        {activeApp === 'dating' && (
+          <PhoneDatingPortalApp save={save} onUpdateSave={onUpdateSave} />
         )}
         {activeApp === 'uber' && (
           <PhoneUberDriverApp

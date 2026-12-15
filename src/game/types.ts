@@ -2488,6 +2488,9 @@ export interface SaveGame {
   activeFreightRental?: ActiveFreightRental | null;
   internationalFreightStats?: InternationalFreightStats;
 
+  // Smartphone & Browser Dating Portal (Blisko.pl)
+  datingPortal?: import('./datingPortal').DatingPortalState;
+
   // Events & Last Skip Summary
   events: LifeEventItem[];
   lastSummary: TimeSummary | null;

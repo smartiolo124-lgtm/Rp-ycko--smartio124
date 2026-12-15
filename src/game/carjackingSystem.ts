@@ -2,11 +2,20 @@ import {
   calculateModelConfiguration,
   CarModelSpec,
   generatePolishPlate,
+  IdlingShopTheftOrigin,
   OwnedCar,
   SHOWROOM_MODELS,
 } from './cars';
 import { ensureCarKeyProfile } from './carKeys';
-import { LiveTrafficCar } from './liveWorld';
+import {
+  getResolvedLiveLocations,
+  LiveTrafficCar,
+  MC_DX,
+  MC_DY,
+  SecludedLocationInfo,
+  Vec2,
+} from './liveWorld';
+import type { VehicleSeatId } from './hitchhikeAndSeatSystem';
 import { getZabkaItemById } from './realEstate';
 import {
   buildVehicleTheftRestitutionFine,
@@ -87,6 +96,8 @@ export interface TrafficDriverProfile {
   plateNumber: string;
   paintHex: string;
   cashOnHand: number;
+  phoneModel?: string;
+  phoneValuePln?: number;
 }
 
 export interface ActiveCarjackingScene {
@@ -365,6 +376,18 @@ export function createDriverProfileForTrafficCar(car: LiveTrafficCar): TrafficDr
   const marketValue = car.marketValue || 120000;
   const cashTierMult = marketValue >= 400000 ? 2.4 : marketValue >= 200000 ? 1.55 : 1.0;
   const cashOnHand = Math.round(((180 + Math.random() * 980) * cashTierMult) / 10) * 10;
+  const phoneCatalog = [
+    { model: 'iPhone 16 Pro', value: 2250 },
+    { model: 'iPhone 15', value: 1650 },
+    { model: 'Samsung Galaxy S24', value: 1550 },
+    { model: 'Xiaomi 14T', value: 980 },
+    { model: 'Samsung Galaxy A55', value: 720 },
+    { model: 'Motorola Edge 50', value: 640 },
+  ];
+  const pickedPhone =
+    marketValue >= 260000
+      ? pickOne(phoneCatalog.slice(0, 3))
+      : pickOne(phoneCatalog.slice(2));
 
   return {
     name: `${firstName} ${lastName}`,
@@ -383,6 +406,8 @@ export function createDriverProfileForTrafficCar(car: LiveTrafficCar): TrafficDr
     plateNumber: car.plateNumber || generatePolishPlate(),
     paintHex: car.paintHex,
     cashOnHand,
+    phoneModel: pickedPhone.model,
+    phoneValuePln: pickedPhone.value,
   };
 }
 
@@ -2440,4 +2465,710 @@ export function sellCarAtDziuplaFence(
     }`,
   };
 }
+
+// ============================================================================
+// STANDING SHOP CARS (IDLING UNATTENDED THEFT & ARMED FRONT-SEAT FORCED RIDE)
+// ============================================================================
+
+export type ForcedRideDrivingStyle = 'calm' | 'normal' | 'dynamic' | 'reckless';
+
+export interface ForcedRideDrivingStyleMeta {
+  id: ForcedRideDrivingStyle;
+  label: string;
+  shortLabel: string;
+  icon: string;
+  speedPxPerSec: number;
+  displayKmh: number;
+  policeAttentionWeight: number;
+  desc: string;
+}
+
+export const FORCED_RIDE_DRIVING_STYLES: ForcedRideDrivingStyleMeta[] = [
+  {
+    id: 'calm',
+    label: 'Spokojna jazda',
+    shortLabel: 'Spokojna',
+    icon: '🐢',
+    speedPxPerSec: 128,
+    displayKmh: 48,
+    policeAttentionWeight: 0.15,
+    desc: 'Przepisowo i cicho (~48 km/h) — nie przyciąga uwagi patroli.',
+  },
+  {
+    id: 'normal',
+    label: 'Normalna jazda',
+    shortLabel: 'Normalna',
+    icon: '🚘',
+    speedPxPerSec: 188,
+    displayKmh: 72,
+    policeAttentionWeight: 0.45,
+    desc: 'Płynna jazda (~72 km/h) w normalnym tempie.',
+  },
+  {
+    id: 'dynamic',
+    label: 'Dynamiczna jazda',
+    shortLabel: 'Dynamiczna',
+    icon: '🔥',
+    speedPxPerSec: 278,
+    displayKmh: 114,
+    policeAttentionWeight: 1.0,
+    desc: 'Szybkie wyprzedzanie (~114 km/h) — kierowca przyspiesza ze strachu.',
+  },
+  {
+    id: 'reckless',
+    label: 'Na pełnym gazie',
+    shortLabel: 'Ostra',
+    icon: '⚡',
+    speedPxPerSec: 356,
+    displayKmh: 148,
+    policeAttentionWeight: 1.75,
+    desc: 'Maksymalny gaz (~148 km/h) — szybka ucieczka, wysokie ryzyko patrolu w mieście.',
+  },
+];
+
+export function getForcedRideStyleMeta(style: ForcedRideDrivingStyle): ForcedRideDrivingStyleMeta {
+  return FORCED_RIDE_DRIVING_STYLES.find((s) => s.id === style) ?? FORCED_RIDE_DRIVING_STYLES[1];
+}
+
+export interface ForcedRideDestinationOption {
+  id: string;
+  label: string;
+  shortLabel: string;
+  category: 'secluded_forest' | 'secluded_village' | 'city_address' | 'hideout';
+  icon: string;
+  pos: Vec2;
+  subtitle: string;
+}
+
+export function getForcedRideDestinations(save: SaveGame): ForcedRideDestinationOption[] {
+  const secludedSpots: ForcedRideDestinationOption[] = [
+    {
+      id: 'sec_forest_sosnowa',
+      label: 'Głęboki Las Sosnowy (Droga leśna)',
+      shortLabel: 'Las Sosnowy',
+      category: 'secluded_forest',
+      icon: '🌲',
+      pos: { x: 28236, y: 29936 },
+      subtitle: 'Ciemny las przy DW-400 · brak zabudowań i kamer',
+    },
+    {
+      id: 'sec_forest_pogorze',
+      label: 'Leśna Polana Pogórza (ok. DW-305)',
+      shortLabel: 'Las Pogórza',
+      category: 'secluded_forest',
+      icon: '🌲',
+      pos: { x: 14180, y: 6350 },
+      subtitle: 'Gęsty zagajnik za miastem · doskonała osłona w nocy',
+    },
+    {
+      id: 'sec_village_far_lipowa',
+      label: 'Wieś daleko poza domami (Polna Lipowa)',
+      shortLabel: 'Pola za Lipową',
+      category: 'secluded_village',
+      icon: '🌾',
+      pos: { x: MC_DX + 10540, y: MC_DY + 1960 },
+      subtitle: 'Pusta droga polna daleko od chałup we Wsi Lipowej',
+    },
+    {
+      id: 'sec_village_far_zlotopolice',
+      label: 'Samotna droga za Złotopolicami',
+      shortLabel: 'Za Złotopolicami',
+      category: 'secluded_village',
+      icon: '🌾',
+      pos: { x: 18650, y: 27664 },
+      subtitle: 'Ustronne rozdroże daleko poza domami wiejskimi',
+    },
+    {
+      id: 'sec_forest_wschod',
+      label: 'Ciemny Bór Wschodni (DW-400)',
+      shortLabel: 'Bór Wschodni',
+      category: 'secluded_forest',
+      icon: '🌲',
+      pos: { x: 37650, y: 31772 },
+      subtitle: 'Głębokie lasy na wschodzie · znikomy ruch',
+    },
+  ];
+
+  const dziuplaSpot: ForcedRideDestinationOption = {
+    id: 'dest_dziupla_area',
+    label: 'Okolice Dziupli Paserów (Port)',
+    shortLabel: 'Okolice Dziupli',
+    category: 'hideout',
+    icon: '🏚️',
+    pos: { x: DZIUPLA_ROAD_EXIT_POS.x, y: DZIUPLA_ROAD_EXIT_POS.y },
+    subtitle: 'Strefa przemysłowa przy porcie i Dziupli',
+  };
+
+  const citySpots: ForcedRideDestinationOption[] = getResolvedLiveLocations(save)
+    .filter((loc) => loc.id !== 'prison_complex')
+    .map((loc) => ({
+      id: `loc_${loc.id}`,
+      label: loc.name,
+      shortLabel: loc.shortName,
+      category: 'city_address',
+      icon: loc.icon || '📍',
+      pos: { x: loc.curbPoint.x, y: loc.curbPoint.y },
+      subtitle: loc.category === 'home' ? 'Twój adres zamieszkania' : 'Adres na mapie miasta / regionu',
+    }));
+
+  return [...secludedSpots, dziuplaSpot, ...citySpots];
+}
+
+export interface ActiveForcedRideState {
+  carId: string;
+  seatId: VehicleSeatId;
+  driver: TrafficDriverProfile;
+  weapon: PlayerRobberyWeaponInfo;
+  phase: 'choosing_address' | 'driving' | 'arrived' | 'driver_ejected';
+  destination: ForcedRideDestinationOption | null;
+  drivingStyle: ForcedRideDrivingStyle;
+  waypoints: Vec2[];
+  driverDialogue: string;
+  fearLevel: number;
+  phoneStolen: boolean;
+  stolenPhoneValuePln: number;
+  distanceDrivenPx: number;
+  ejectionSummary: {
+    reportedToPolice: boolean;
+    cleanEscapeChancePct: number;
+    message: string;
+    carSurrendered: boolean;
+  } | null;
+}
+
+export function computeForcedRideStealthMetrics(params: {
+  secluded: SecludedLocationInfo;
+  phoneStolen: boolean;
+  hasBalaclava: boolean;
+  drivingStyle: ForcedRideDrivingStyle;
+}): {
+  cleanEscapeChance: number;
+  cleanEscapePct: number;
+  fastReportRiskPct: number;
+  summaryReason: string;
+} {
+  const { secluded, phoneStolen, hasBalaclava, drivingStyle } = params;
+
+  let cleanChance = 0.24;
+
+  // Terrain bonus: forest or far outside village houses
+  if (secluded.inForest) {
+    cleanChance += 0.34;
+  } else if (secluded.farOutsideVillageHouses) {
+    cleanChance += 0.28;
+  } else if (secluded.terrainKind === 'open_rural') {
+    cleanChance += 0.14;
+  } else {
+    cleanChance -= 0.18;
+  }
+
+  // Phone theft blocks victim's immediate 112 call
+  if (phoneStolen) {
+    cleanChance += 0.26;
+  } else {
+    cleanChance -= 0.25;
+  }
+
+  // Night & low traffic bonus (core mechanic requested by player)
+  if (secluded.isNight) {
+    cleanChance += 0.16;
+  } else if (secluded.isDuskOrNight) {
+    cleanChance += 0.08;
+  } else {
+    cleanChance -= 0.1;
+  }
+
+  if (secluded.isLowTraffic) {
+    cleanChance += 0.12;
+  } else {
+    cleanChance -= Math.min(0.28, secluded.nearbyTrafficCount * 0.05 + secluded.nearbyPedCount * 0.08);
+  }
+
+  if (hasBalaclava) {
+    cleanChance += 0.06;
+  }
+
+  if (drivingStyle === 'reckless' && !secluded.isSecluded) {
+    cleanChance -= 0.08;
+  }
+
+  const clamped = clampNum(cleanChance, 0.05, 0.96);
+  const cleanEscapePct = Math.round(clamped * 100);
+  const fastReportRiskPct = 100 - cleanEscapePct;
+
+  const reasons: string[] = [];
+  if (secluded.inForest) reasons.push('las');
+  else if (secluded.farOutsideVillageHouses) reasons.push('wieś daleko poza domami');
+  if (secluded.isNight) reasons.push('noc');
+  if (secluded.isLowTraffic) reasons.push('mały ruch');
+  if (phoneStolen) reasons.push('skradziony telefon kierowcy');
+
+  const summaryReason =
+    reasons.length > 0
+      ? `Atuty: ${reasons.join(' + ')}`
+      : 'Teren zabudowany / świadkowie / kierowca ma telefon';
+
+  return {
+    cleanEscapeChance: clamped,
+    cleanEscapePct,
+    fastReportRiskPct,
+    summaryReason,
+  };
+}
+
+/**
+ * Stealing an unattended idling car parked outside a shop ("Auto odpalone — ktoś wszedł do sklepu").
+ */
+export function resolveUnattendedIdlingCarTheft(
+  state: SaveGame,
+  params: {
+    car: LiveTrafficCar;
+    buildingName: string;
+    secluded: SecludedLocationInfo;
+    parkX: number;
+    parkY: number;
+    parkAngle: number;
+  }
+): {
+  nextState: SaveGame;
+  stolenCar: OwnedCar;
+  reportedToPolice: boolean;
+  wantedLevelAfter: number;
+  message: string;
+} {
+  ensureTrafficCarVehicleIdentity(params.car);
+  const driver = createDriverProfileForTrafficCar(params.car);
+  const stolenCar = buildOwnedCarFromTrafficDriver(driver, state.currentDate);
+  const hasBalaclava = Boolean(state.equippedGear?.balaclavaId);
+  const witnesses = params.secluded.nearbyPedCount + Math.min(2, params.secluded.nearbyTrafficCount);
+
+  // Night + low traffic strongly lowers immediate detection when driver is inside shop
+  let reportProb = 0.56;
+  if (params.secluded.isNight) reportProb -= 0.28;
+  else if (params.secluded.isDuskOrNight) reportProb -= 0.14;
+  if (params.secluded.isLowTraffic) reportProb -= 0.18;
+  if (hasBalaclava) reportProb -= 0.12;
+  reportProb += witnesses * 0.14;
+  reportProb = clampNum(reportProb, 0.08, 0.92);
+
+  const reported = Math.random() < reportProb;
+  const locationLabel = params.buildingName || 'Parking pod sklepem';
+
+  let nextLegal = state.legal;
+  let wantedLevelAfter = state.legal?.wantedLevel || 0;
+
+  const stolenRecordId = makeUid('stcar');
+  const robberyRecordId = makeUid('rob');
+  const eventId = makeUid('ev_idle_theft');
+  const entryWantedDelta = driver.marketValue >= 220000 ? 2 : 1;
+
+  if (reported) {
+    const fine = clampNum(Math.round(5500 + driver.marketValue * 0.09), 5500, 48000);
+    const prisonDays = clampNum(Math.round(365 + driver.marketValue / 260), 365, 1825);
+    const legalRes = escalateLegalForCarjacking(state, {
+      crimeTitle: `Kradzież odpalonego auta spod sklepu (${locationLabel}): ${driver.brand} ${driver.modelName} [${driver.plateNumber}]`,
+      crimeDesc: `Pociągnięto za klamkę odpalonego auta stojącego pod ${locationLabel} i odjechano zanim kierowca wyszedł ze sklepu. Świadkowie lub właściciel zgłosili kradzież na 112.`,
+      estimatedFine: fine,
+      estimatedPrisonDays: prisonDays,
+      wantedDelta: entryWantedDelta,
+      reportedImmediately: true,
+      stolenPlate: driver.plateNumber,
+      wasDaylight: !params.secluded.isNight,
+      witnessesCount: Math.max(1, witnesses),
+    });
+    nextLegal = legalRes.nextLegal;
+    wantedLevelAfter = legalRes.wantedLevelAfter;
+  }
+
+  const prevLatestCaseNumber = state.legal?.pendingCourtCases?.[0]?.caseNumber;
+  const newLatestCaseNumber = nextLegal?.pendingCourtCases?.[0]?.caseNumber;
+  const entryCaseNumber =
+    reported && newLatestCaseNumber && newLatestCaseNumber !== prevLatestCaseNumber
+      ? newLatestCaseNumber
+      : undefined;
+
+  const idlingOrigin: IdlingShopTheftOrigin = {
+    spotId: params.car.standingSpotId,
+    buildingName: locationLabel,
+    driverName: driver.name,
+    modelId: driver.modelId,
+    brand: driver.brand,
+    modelName: driver.modelName,
+    plateNumber: driver.plateNumber,
+    year: driver.year,
+    marketValue: driver.marketValue,
+    paintHex: driver.paintHex,
+    carClass: params.car.carClass,
+    vehicleKind: params.car.vehicleKind,
+    length: params.car.length,
+    width: params.car.width,
+    originX: params.parkX,
+    originY: params.parkY,
+    originAngle: params.parkAngle,
+    previousSelectedCarId: state.selectedCarId ?? null,
+    previousParkedVehiclePos: state.parkedVehiclePos ? { ...state.parkedVehiclePos } : null,
+    previousRecentCrimeInStolenOrLoot: Boolean(state.recentCrimeInStolenOrLoot),
+    stolenRecordId,
+    robberyRecordId,
+    eventId,
+    reportedOnEntry: reported,
+    entryCaseNumber,
+    entryWantedDelta: reported ? entryWantedDelta : 0,
+  };
+
+  const stolenCarWithOrigin: OwnedCar = {
+    ...stolenCar,
+    stolenReportedToPolice: reported,
+    idlingShopTheftOrigin: idlingOrigin,
+  };
+
+  const stolenRecord: StolenVehicleCrimeRecord = {
+    id: stolenRecordId,
+    carId: stolenCarWithOrigin.id,
+    date: state.currentDate,
+    brand: driver.brand,
+    modelName: driver.modelName,
+    plateNumber: driver.plateNumber,
+    estimatedValue: driver.marketValue,
+    driverName: driver.name,
+    storedInHideout: false,
+    victimName: driver.name,
+    method: 'idling_shop_car',
+  };
+
+  const robberyRecord: DriverRobberyCrimeRecord = {
+    id: robberyRecordId,
+    date: state.currentDate,
+    type: 'idling_car_theft',
+    victimName: driver.name,
+    vehicleLabel: `${driver.brand} ${driver.modelName}`,
+    plateNumber: driver.plateNumber,
+    vehicleValue: driver.marketValue,
+    cashStolen: 0,
+    weaponUsed: 'Kradzież na stacyjce (auto odpalone)',
+    witnessesCount: witnesses,
+    reportedToPolice: reported,
+    wantedLevelAfter,
+    locationLabel,
+  };
+
+  const eventItem: LifeEventItem = {
+    id: eventId,
+    date: state.currentDate,
+    title: `Odjechano odpalonym autem spod ${locationLabel}: ${driver.brand} ${driver.modelName}`,
+    description: reported
+      ? `Pociągnąłeś za klamkę i odjechałeś odpalonym ${driver.brand} ${driver.modelName} [${driver.plateNumber}]. Właściciel wybiegł ze sklepu lub świadkowie zadzwonili na 112!`
+      : `Pociągnąłeś za klamkę i cicho odjechałeś odpalonym ${driver.brand} ${driver.modelName} [${driver.plateNumber}] zanim właściciel wyszedł ze sklepu (${params.secluded.isNight ? 'noc · ' : ''}${params.secluded.isLowTraffic ? 'mały ruch' : 'brak szybkiego zgłoszenia'}).`,
+    tone: reported ? 'negative' : 'warning',
+  };
+
+  const nextState: SaveGame = {
+    ...state,
+    ownedCars: [stolenCarWithOrigin, ...(state.ownedCars || [])],
+    selectedCarId: stolenCarWithOrigin.id,
+    parkedVehiclePos: { x: params.parkX, y: params.parkY, angle: params.parkAngle },
+    stolenCarsCount: (state.stolenCarsCount || 0) + 1,
+    criminalRecordCount: (state.criminalRecordCount || 0) + (reported ? 1 : 0),
+    stress: clampNum((state.stress || 0) + (reported ? 10 : 5), 0, 100),
+    recentCrimeInStolenOrLoot: true,
+    legal: nextLegal ?? state.legal,
+    stolenVehicleRecords: [stolenRecord, ...(state.stolenVehicleRecords || [])].slice(0, 60),
+    driverRobberyHistory: [robberyRecord, ...(state.driverRobberyHistory || [])].slice(0, 60),
+    events: [eventItem, ...(state.events || [])].slice(0, 120),
+  };
+
+  return {
+    nextState,
+    stolenCar: stolenCarWithOrigin,
+    reportedToPolice: reported,
+    wantedLevelAfter,
+    message: reported
+      ? `🔑 Odjechałeś odpalonym ${driver.brand} ${driver.modelName} [${driver.plateNumber}] spod ${locationLabel}! 🚨 Ktoś zauważył i zadzwonił na 112 (${'★'.repeat(wantedLevelAfter)}).`
+      : `🔑 Cicho odjechałeś odpalonym ${driver.brand} ${driver.modelName} [${driver.plateNumber}] spod ${locationLabel} — nikt nie zdążył zgłosić na 112!`,
+  };
+}
+
+/**
+ * Cancels an idling shop-car theft after boarding, returning the key & vehicle to its owner/spot
+ * and reverting the theft registration and entry alert.
+ */
+export function cancelUnattendedIdlingCarTheft(
+  state: SaveGame,
+  params: {
+    carId: string;
+    previousLegal?: LegalState;
+  }
+): {
+  nextState: SaveGame;
+  restoredOrigin: IdlingShopTheftOrigin | null;
+  returnedCarBrandModel: string;
+  message: string;
+} {
+  const owned = state.ownedCars || [];
+  const targetCar = owned.find((c) => c.id === params.carId);
+  const origin = targetCar?.idlingShopTheftOrigin ?? null;
+
+  if (!targetCar || !origin) {
+    return {
+      nextState: state,
+      restoredOrigin: null,
+      returnedCarBrandModel: targetCar
+        ? `${targetCar.config.brand} ${targetCar.config.modelName}`
+        : '',
+      message: 'Tego pojazdu nie można zwrócić jako anulowanej kradzieży ze stacyjki.',
+    };
+  }
+
+  const remainingCars = owned.filter((c) => c.id !== params.carId);
+  const restoredSelectedCarId =
+    origin.previousSelectedCarId &&
+    remainingCars.some((c) => c.id === origin.previousSelectedCarId)
+      ? origin.previousSelectedCarId
+      : remainingCars[0]?.id ?? null;
+
+  const restoredParkedVehiclePos =
+    remainingCars.length > 0 ? origin.previousParkedVehiclePos : null;
+
+  let nextLegal = params.previousLegal ?? state.legal;
+  if (!params.previousLegal && origin.reportedOnEntry && state.legal) {
+    const curLegal = state.legal;
+    const nextWantedPlates = (curLegal.wantedPlates || []).filter(
+      (p) => p !== origin.plateNumber
+    );
+    const nextPendingCases = origin.entryCaseNumber
+      ? (curLegal.pendingCourtCases || []).filter(
+          (c) => c.caseNumber !== origin.entryCaseNumber
+        )
+      : curLegal.pendingCourtCases;
+    const nextRegistry = origin.entryCaseNumber
+      ? (curLegal.caseRegistry || []).filter(
+          (c) => c.caseNumber !== origin.entryCaseNumber
+        )
+      : curLegal.caseRegistry;
+    const nextWantedLevel = Math.max(
+      0,
+      (curLegal.wantedLevel || 0) - (origin.entryWantedDelta || 1)
+    );
+    const updatedLegal: LegalState = {
+      ...curLegal,
+      wantedByPolice: nextWantedLevel > 0,
+      wantedLevel: nextWantedLevel,
+      wantedPlates: nextWantedPlates,
+      pendingCourtCases: nextPendingCases,
+      caseRegistry: nextRegistry,
+      lastLegalNotice: nextWantedLevel === 0 ? null : curLegal.lastLegalNotice,
+    };
+    nextLegal = {
+      ...updatedLegal,
+      status: deriveLegalStatusSimple(updatedLegal),
+    };
+  }
+
+  const returnEvent: LifeEventItem = {
+    id: makeUid('ev_idle_cancel'),
+    date: state.currentDate,
+    title: `Anulowano kradzież i zwrócono kluczyk: ${origin.brand} ${origin.modelName}`,
+    description: `Wysiadłeś z odpalonego auta ${origin.brand} ${origin.modelName} [${origin.plateNumber}] pod ${origin.buildingName}, oddałeś kluczyk właścicielowi i wycofałeś się z kradzieży.`,
+    tone: 'positive',
+  };
+
+  const nextEvents = [
+    returnEvent,
+    ...(state.events || []).filter((ev) => ev.id !== origin.eventId),
+  ].slice(0, 120);
+
+  const nextState: SaveGame = {
+    ...state,
+    ownedCars: remainingCars,
+    selectedCarId: restoredSelectedCarId,
+    parkedVehiclePos: restoredParkedVehiclePos,
+    stolenCarsCount: Math.max(0, (state.stolenCarsCount || 0) - 1),
+    criminalRecordCount: origin.reportedOnEntry
+      ? Math.max(0, (state.criminalRecordCount || 0) - 1)
+      : state.criminalRecordCount,
+    stress: clampNum(
+      (state.stress || 0) - (origin.reportedOnEntry ? 10 : 5),
+      0,
+      100
+    ),
+    recentCrimeInStolenOrLoot: origin.previousRecentCrimeInStolenOrLoot,
+    legal: nextLegal,
+    stolenVehicleRecords: (state.stolenVehicleRecords || []).filter(
+      (r) => r.id !== origin.stolenRecordId
+    ),
+    driverRobberyHistory: (state.driverRobberyHistory || []).filter(
+      (r) => r.id !== origin.robberyRecordId
+    ),
+    events: nextEvents,
+  };
+
+  return {
+    nextState,
+    restoredOrigin: origin,
+    returnedCarBrandModel: `${origin.brand} ${origin.modelName}`,
+    message: `🔑 Anulowano kradzież — wysiadłeś z ${origin.brand} ${origin.modelName} [${origin.plateNumber}] i zwróciłeś kluczyk właścicielowi.`,
+  };
+}
+
+/**
+ * Resolves ordering the terrified driver out of the car during an armed forced ride,
+ * optionally stealing their phone in a secluded forest / far village (with Night + Low Traffic bonus).
+ */
+export function resolveForcedRideDriverEjection(
+  state: SaveGame,
+  params: {
+    driver: TrafficDriverProfile;
+    weaponName: string;
+    secluded: SecludedLocationInfo;
+    drivingStyle: ForcedRideDrivingStyle;
+    stealPhoneNow: boolean;
+    locationLabel: string;
+    parkX: number;
+    parkY: number;
+    parkAngle: number;
+  }
+): {
+  nextState: SaveGame;
+  stolenCar: OwnedCar;
+  reportedToPolice: boolean;
+  wantedLevelAfter: number;
+  cleanEscapeChancePct: number;
+  phoneValueGained: number;
+  message: string;
+} {
+  const {
+    driver,
+    weaponName,
+    secluded,
+    drivingStyle,
+    stealPhoneNow,
+    locationLabel,
+    parkX,
+    parkY,
+    parkAngle,
+  } = params;
+
+  const hasBalaclava = Boolean(state.equippedGear?.balaclavaId);
+  const stealth = computeForcedRideStealthMetrics({
+    secluded,
+    phoneStolen: stealPhoneNow,
+    hasBalaclava,
+    drivingStyle,
+  });
+
+  // Roll whether 112 report happens quickly (night + low traffic + secluded + stolen phone heavily suppresses immediate report)
+  const reported = Math.random() >= stealth.cleanEscapeChance;
+  const stolenCar = buildOwnedCarFromTrafficDriver(driver, state.currentDate);
+  const phoneValueGained = stealPhoneNow ? Math.max(450, driver.phoneValuePln || 850) : 0;
+  const witnesses = secluded.nearbyPedCount + Math.min(2, secluded.nearbyTrafficCount);
+
+  let nextLegal = state.legal;
+  let wantedLevelAfter = state.legal?.wantedLevel || 0;
+
+  if (reported) {
+    const fine = clampNum(Math.round(9000 + driver.marketValue * 0.13), 9000, 70000);
+    const prisonDays = clampNum(Math.round(730 + driver.marketValue / 170), 730, 2920);
+    const legalRes = escalateLegalForCarjacking(state, {
+      crimeTitle: `Uprowadzenie kierowcy i zabór auta: ${driver.brand} ${driver.modelName} [${driver.plateNumber}]`,
+      crimeDesc: `Sterroryzowano kierowcę (${driver.name}) bronią (${weaponName}) z fotela pasażera w rejonie ${locationLabel}${
+        stealPhoneNow ? ' i zabrano mu telefon' : ''
+      }. Zgłoszenie trafiło na 112.`,
+      estimatedFine: fine,
+      estimatedPrisonDays: prisonDays,
+      wantedDelta: driver.marketValue >= 240000 ? 3 : 2,
+      reportedImmediately: true,
+      stolenPlate: driver.plateNumber,
+      wasDaylight: !secluded.isNight,
+      witnessesCount: Math.max(1, witnesses),
+    });
+    nextLegal = legalRes.nextLegal;
+    wantedLevelAfter = legalRes.wantedLevelAfter;
+  }
+
+  const stolenRecord: StolenVehicleCrimeRecord = {
+    id: makeUid('stcar'),
+    carId: stolenCar.id,
+    date: state.currentDate,
+    brand: driver.brand,
+    modelName: driver.modelName,
+    plateNumber: driver.plateNumber,
+    estimatedValue: driver.marketValue,
+    driverName: driver.name,
+    storedInHideout: false,
+    victimName: driver.name,
+    method: stealPhoneNow ? 'forced_ride_phone_stolen' : 'forced_ride',
+  };
+
+  const robberyRecord: DriverRobberyCrimeRecord = {
+    id: makeUid('rob'),
+    date: state.currentDate,
+    type: stealPhoneNow ? 'forced_ride_car_and_phone' : 'forced_ride_car',
+    victimName: driver.name,
+    vehicleLabel: `${driver.brand} ${driver.modelName}`,
+    plateNumber: driver.plateNumber,
+    vehicleValue: driver.marketValue,
+    cashStolen: phoneValueGained,
+    weaponUsed: weaponName,
+    witnessesCount: witnesses,
+    reportedToPolice: reported,
+    wantedLevelAfter,
+    locationLabel: `${secluded.terrainLabel} · ${locationLabel}`,
+  };
+
+  const phoneName = driver.phoneModel || 'Smartfon kierowcy';
+  const eventItem: LifeEventItem = {
+    id: makeUid('ev_forced_ride'),
+    date: state.currentDate,
+    title: reported
+      ? `Przymusowy kurs i zabór auta (${driver.brand} ${driver.modelName}) — Zgłoszono 112`
+      : `Cicha akcja (${secluded.inForest ? 'Las' : secluded.farOutsideVillageHouses ? 'Wieś poza domami' : 'Ustronie'}): ${driver.brand} ${driver.modelName}`,
+    description: `Kazałeś kierowcy (${driver.name}) opuścić pojazd (${secluded.terrainLabel}${
+      secluded.isNight ? ', noc' : ''
+    }${secluded.isLowTraffic ? ', mały ruch' : ''}).${
+      stealPhoneNow ? ` Zabrano telefon (${phoneName}, wart ${phoneValueGained} zł).` : ' Kierowca zachował telefon.'
+    } ${
+      reported
+        ? `Zgłoszenie na 112 poszło natychmiast (${'★'.repeat(wantedLevelAfter)}).`
+        : `Brak szybkiego zgłoszenia na policję (${stealth.cleanEscapePct}% osłony)!`
+    }`,
+    tone: reported ? 'negative' : 'warning',
+    amount: phoneValueGained > 0 ? phoneValueGained : undefined,
+  };
+
+  const nextState: SaveGame = {
+    ...state,
+    cashBalance: Math.round(((state.cashBalance || 0) + phoneValueGained) * 100) / 100,
+    illegalEarningsTotal: Math.round(((state.illegalEarningsTotal || 0) + phoneValueGained) * 100) / 100,
+    ownedCars: [stolenCar, ...(state.ownedCars || [])],
+    selectedCarId: stolenCar.id,
+    parkedVehiclePos: { x: parkX, y: parkY, angle: parkAngle },
+    stolenCarsCount: (state.stolenCarsCount || 0) + 1,
+    criminalRecordCount: (state.criminalRecordCount || 0) + (reported ? 1 : 0),
+    stress: clampNum((state.stress || 0) + (reported ? 14 : 7), 0, 100),
+    recentCrimeInStolenOrLoot: true,
+    legal: nextLegal ?? state.legal,
+    stolenVehicleRecords: [stolenRecord, ...(state.stolenVehicleRecords || [])].slice(0, 60),
+    driverRobberyHistory: [robberyRecord, ...(state.driverRobberyHistory || [])].slice(0, 60),
+    events: [eventItem, ...(state.events || [])].slice(0, 120),
+  };
+
+  const phoneNote = stealPhoneNow
+    ? ` 📱 Zabrano telefon (${phoneName}, +${phoneValueGained.toLocaleString('pl-PL')} zł).`
+    : ' ⚠️ Kierowca został z telefonem!';
+
+  const message = reported
+    ? `🚨 Kierowca wysiadł i poszło zgłoszenie na 112 (${'★'.repeat(wantedLevelAfter)})!${phoneNote} Przejmij kierownicę i uciekaj!`
+    : `🌲 Kierowca wysiadł w ustronnym miejscu (${stealth.cleanEscapePct}% czystej ucieczki).${phoneNote} Brak szybkiego zgłoszenia na policję — przesiądź się za kierownicę!`;
+
+  return {
+    nextState,
+    stolenCar,
+    reportedToPolice: reported,
+    wantedLevelAfter,
+    cleanEscapeChancePct: stealth.cleanEscapePct,
+    phoneValueGained,
+    message,
+  };
+}
+
 

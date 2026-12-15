@@ -15,6 +15,7 @@ import {
   Fuel,
   Gauge,
   Globe,
+  Heart,
   Home,
   Info,
   Landmark,
@@ -63,6 +64,7 @@ import {
 import { EMobilityStoreView } from '../moto/EMobilityStoreView';
 import { MotoCenterModal } from '../moto/MotoCenterModal';
 import { PhoneUberDrivePortal } from './PhoneUberDrivePortal';
+import { PhoneDatingPortalApp } from './PhoneDatingPortalApp';
 import {
   AUTOMOTIVE_PORTAL_URLS,
   ensureAutomotivePortalsState,
@@ -1635,6 +1637,28 @@ const DEALERSHIP_SUGGESTIONS: SavedDealershipSuggestion[] = [
     kind: 'shop',
   },
   {
+    label: 'Blisko.pl — Portal Randkowy (Szukaj dziewczyn, wiek i wymagania)',
+    brand: '__bliskopl__',
+    slug: 'blisko',
+    keywords: [
+      'blisko',
+      'blisko.pl',
+      'randki',
+      'portal randkowy',
+      'dziewczyny',
+      'dziewczyna',
+      'szukaj dziewczyny',
+      'tinder',
+      'badoo',
+      'randka',
+      'pary',
+      'uczciwa',
+      'bez nalogow',
+      'bogata',
+    ],
+    kind: 'portal',
+  },
+  {
     label: 'KurierMiejski.pl — Wiadomości i wydarzenia w mieście',
     brand: '__kuriermiejski__',
     slug: 'kuriermiejski',
@@ -1918,17 +1942,19 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
               ? AUTOMOTIVE_PORTAL_URLS[activeBrand]
               : isNewBrowserSiteKey(activeBrand)
                 ? NEW_BROWSER_SITE_URLS[activeBrand]
-                : activeBrand === '__dziupla__'
-                  ? 'https://dziupla.onion/kryjowki'
-                  : activeBrand === '__domy_buy__'
-                    ? 'https://domy.pl/kupno'
-                    : activeBrand === '__domy_rent__'
-                      ? 'https://domy.pl/wynajem'
-                      : activeBrand === '__kupgaraz__'
-                        ? 'https://kupgaraz.pl/serwis'
-                        : activeBrand
-                          ? `https://salon-${activeBrand.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pl/oferta`
-                          : 'https://szukaj.net.pl';
+                : activeBrand === '__bliskopl__'
+                  ? 'https://blisko.pl/randki'
+                  : activeBrand === '__dziupla__'
+                    ? 'https://dziupla.onion/kryjowki'
+                    : activeBrand === '__domy_buy__'
+                      ? 'https://domy.pl/kupno'
+                      : activeBrand === '__domy_rent__'
+                        ? 'https://domy.pl/wynajem'
+                        : activeBrand === '__kupgaraz__'
+                          ? 'https://kupgaraz.pl/serwis'
+                          : activeBrand
+                            ? `https://salon-${activeBrand.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pl/oferta`
+                            : 'https://szukaj.net.pl';
 
   return (
     <div className="flex flex-col h-full bg-[#F1F5F9] dark:bg-[#0d1117] text-[#0F172A] dark:text-slate-100">
@@ -2406,6 +2432,18 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                     </button>
                     <button
                       type="button"
+                      onClick={() => navigateTo('__bliskopl__')}
+                      className="col-span-2 rounded-xl border border-rose-300 dark:border-rose-800/70 bg-white dark:bg-[#161b22] hover:border-rose-500 px-2.5 py-2 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400 min-w-0">
+                        <Heart className="w-3.5 h-3.5 shrink-0 fill-current" />
+                        <span className="text-[11px] font-bold truncate">
+                          Blisko.pl — Portal randkowy (wiek, cechy i czat)
+                        </span>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => navigateTo('__testlab__')}
                       className="col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#161b22] hover:border-amber-400 px-2.5 py-2 text-left flex items-center justify-between gap-2 cursor-pointer"
                     >
@@ -2468,6 +2506,18 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
               embeddedMode={true}
               inPhysicalSalon={false}
             />
+          </div>
+        ) : activeBrand === '__bliskopl__' ? (
+          <div className="flex-1 min-h-0 overflow-hidden">
+            {onUpdateSave ? (
+              <PhoneDatingPortalApp
+                save={save}
+                onUpdateSave={onUpdateSave}
+                embeddedInBrowser
+              />
+            ) : (
+              <p className="p-3 text-xs text-slate-500">Portal Blisko.pl tymczasowo niedostępny.</p>
+            )}
           </div>
         ) : activeBrand === '__uberdrive__' ? (
           <PhoneUberDrivePortal

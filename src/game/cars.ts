@@ -436,6 +436,35 @@ export interface CarConfiguration {
   package?: 'standard' | 'sport' | 'performance';
 }
 
+export interface IdlingShopTheftOrigin {
+  spotId?: string;
+  buildingName: string;
+  driverName: string;
+  modelId: string;
+  brand: string;
+  modelName: string;
+  plateNumber: string;
+  year: number;
+  marketValue: number;
+  paintHex: string;
+  carClass: 'compact' | 'sedan' | 'suv' | 'sport';
+  vehicleKind?: 'car' | 'suv' | 'sport' | 'van' | 'semi_truck' | 'bus' | 'motorcycle' | 'police' | 'municipal';
+  length: number;
+  width: number;
+  originX: number;
+  originY: number;
+  originAngle: number;
+  previousSelectedCarId: string | null;
+  previousParkedVehiclePos: { x: number; y: number; angle: number } | null;
+  previousRecentCrimeInStolenOrLoot: boolean;
+  stolenRecordId: string;
+  robberyRecordId: string;
+  eventId: string;
+  reportedOnEntry: boolean;
+  entryCaseNumber?: string;
+  entryWantedDelta?: number;
+}
+
 export interface OwnedCar {
   id: string;
   config: CarConfiguration;
@@ -474,6 +503,7 @@ export interface OwnedCar {
   isStolenUnregistered?: boolean;
   stolenFromDriverName?: string;
   stolenReportedToPolice?: boolean;
+  idlingShopTheftOrigin?: IdlingShopTheftOrigin;
   // Mandatory OC + Technical Inspection (Przegląd techniczny) & AC Insurance
   ocPolicyActive?: boolean;
   ocPaidUntilDate?: string;

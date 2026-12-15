@@ -1,5 +1,6 @@
 import { ShowroomBrandName } from '../game/cars';
 import { ActiveCarjackingScene } from '../game/carjackingSystem';
+import type { VehicleSeatId } from '../game/hitchhikeAndSeatSystem';
 import { InPostParcelItem } from '../game/interactiveJobs';
 import { ParentsVehicleSpec, PoliceOfficerUnit } from '../game/types';
 import { ActiveUberDriverRide } from '../game/uberDriverSystem';
@@ -8066,6 +8067,11 @@ export interface RenderLiveWorldArgs {
   nearbyBusinessPlotId?: BusinessPlotId | null;
   nearbyTrafficCarId?: string | null;
   carjackingScene?: ActiveCarjackingScene | null;
+  forcedRideCarId?: string | null;
+  forcedRideSeatId?: VehicleSeatId | null;
+  forcedRideStyleLabel?: string | null;
+  passengerTrafficCar?: { carId: string; seatId: VehicleSeatId; hasDriver: boolean } | null;
+  playerArmedForCarjack?: boolean;
   weather?: LiveWeatherState;
   dziuplaStoredCount?: number;
   nearDziuplaZone?: boolean;
@@ -10458,6 +10464,11 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     nearbyBusinessPlotId = null,
     nearbyTrafficCarId = null,
     carjackingScene = null,
+    forcedRideCarId = null,
+    forcedRideSeatId = 'front_right',
+    forcedRideStyleLabel = null,
+    passengerTrafficCar = null,
+    playerArmedForCarjack = false,
     weather,
     dziuplaStoredCount = 0,
     nearDziuplaZone = false,
@@ -11859,6 +11870,20 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         plateNumber: tCar.plateNumber,
       });
     } else {
+      const isIdlingShopCar =
+        Boolean(tCar.isShopStanding && tCar.standingKind === 'idling_unattended' && !tCar.abandonedForPlayer);
+      const isOccupiedShopCar =
+        Boolean(tCar.isShopStanding && tCar.standingKind === 'occupied_waiting' && !tCar.abandonedForPlayer);
+      const isForcedRideCar = Boolean(forcedRideCarId && forcedRideCarId === tCar.id);
+      const carHeadlightsOn =
+        !tCar.abandonedForPlayer &&
+        tCar.engineRunning !== false &&
+        (lighting.headlightsOn || isIdlingShopCar);
+      const carDrlOn =
+        !tCar.abandonedForPlayer &&
+        tCar.engineRunning !== false &&
+        !carHeadlightsOn;
+
       drawTopDownCar(ctx, {
         x: tCar.x,
         y: tCar.y,
@@ -11867,13 +11892,76 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         angle: carAngle,
         paintHex: tCar.paintHex,
         carClass: tCar.carClass,
-        headlightsOn: lighting.headlightsOn,
+        headlightsOn: carHeadlightsOn,
+        drlOn: carDrlOn,
         braking: tCar.braking,
+        highlight: isIdlingShopCar || isForcedRideCar,
+        highlightColor: isIdlingShopCar
+          ? 'rgba(52, 211, 153, 0.85)'
+          : isForcedRideCar
+            ? 'rgba(244, 63, 94, 0.9)'
+            : undefined,
       });
+
+      // Subtle animated exhaust puff behind idling unattended shop cars ("auto odpalone")
+      if (isIdlingShopCar) {
+        ctx.save();
+        ctx.translate(tCar.x, tCar.y);
+        ctx.rotate(carAngle);
+        for (let p = 0; p < 2; p++) {
+          const phase = (nowSec * 1.6 + p * 0.5) % 1;
+          const px = -tCar.length / 2 - 5 - phase * 16;
+          const py = tCar.width * 0.25 + Math.sin(phase * 4 + p) * 2.5;
+          ctx.fillStyle = `rgba(226, 232, 240, ${(1 - phase) * 0.36})`;
+          ctx.beginPath();
+          ctx.arc(px, py, 2.6 + phase * 4.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Draw driver + player inside active forced-ride OR calm passenger traffic vehicle cabin
+      const isCalmPassengerCar = Boolean(
+        !isForcedRideCar && passengerTrafficCar && passengerTrafficCar.carId === tCar.id
+      );
+      if (isForcedRideCar || isCalmPassengerCar) {
+        const activeSeat: VehicleSeatId = isForcedRideCar
+          ? forcedRideSeatId || 'front_right'
+          : passengerTrafficCar?.seatId || 'rear_left';
+        const seatLocalX =
+          activeSeat === 'driver' || activeSeat === 'front_right'
+            ? tCar.length * 0.08
+            : -tCar.length * 0.22;
+        const seatLocalY =
+          activeSeat === 'driver' || activeSeat === 'rear_left'
+            ? -tCar.width * 0.22
+            : activeSeat === 'rear_center'
+              ? 0
+              : tCar.width * 0.22;
+        const hasDriverInCabin = isForcedRideCar || Boolean(passengerTrafficCar?.hasDriver);
+
+        ctx.save();
+        ctx.translate(tCar.x, tCar.y);
+        ctx.rotate(carAngle);
+        if (hasDriverInCabin && !tCar.abandonedForPlayer) {
+          // Driver (front-left: +x * 0.08, -y * 0.22)
+          ctx.fillStyle = '#fef08a';
+          ctx.beginPath();
+          ctx.arc(tCar.length * 0.08, -tCar.width * 0.22, 4.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Player on chosen front or rear seat
+        ctx.fillStyle = isForcedRideCar ? '#f43f5e' : '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(seatLocalX, seatLocalY, 4.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
 
       const isActiveRobberyCar = carjackingScene && carjackingScene.carId === tCar.id;
       const isAbandonedCar = Boolean(tCar.abandonedForPlayer);
       const isNearTrafficTarget = nearbyTrafficCarId === tCar.id;
+      const distToPlayer = Math.hypot(tCar.x - player.x, tCar.y - player.y);
 
       // Open driver-side door + hazard blinkers when driver exits or abandons vehicle
       if (
@@ -11916,15 +12004,21 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         ctx.restore();
       }
 
-      // Highlight ring & license plate badge for nearby hijackable / abandoned car
-      if (isNearTrafficTarget || isAbandonedCar || isActiveRobberyCar) {
+      // Highlight ring for nearby / idling / occupied / abandoned / forced-ride car
+      if (
+        isNearTrafficTarget ||
+        isAbandonedCar ||
+        isActiveRobberyCar ||
+        isForcedRideCar ||
+        (isIdlingShopCar && distToPlayer < 420)
+      ) {
         ctx.save();
-        ctx.strokeStyle = isAbandonedCar
+        ctx.strokeStyle = isAbandonedCar || isIdlingShopCar
           ? '#10b981'
-          : isActiveRobberyCar
+          : isActiveRobberyCar || isForcedRideCar
             ? '#ef4444'
             : '#f59e0b';
-        ctx.lineWidth = isActiveRobberyCar || isAbandonedCar ? 2.6 : 1.8;
+        ctx.lineWidth = isActiveRobberyCar || isAbandonedCar || isForcedRideCar ? 2.6 : 1.8;
         ctx.setLineDash([6, 4]);
         ctx.translate(tCar.x, tCar.y);
         ctx.rotate(carAngle);
@@ -11938,30 +12032,88 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         );
         ctx.stroke();
         ctx.restore();
+      }
 
-        const badgeText = isAbandonedCar
-          ? `🔑 WSIĄDŹ · ${tCar.plateNumber || 'AUTO'}`
-          : tCar.brand
-            ? `${tCar.brand} ${tCar.modelName || ''} · ${tCar.plateNumber || ''}`
-            : '🚗 Kierowca';
+      // Overhead vehicle status notifications above standing & nearby occupied cars
+      const showOverheadBadge =
+        isAbandonedCar ||
+        isActiveRobberyCar ||
+        isForcedRideCar ||
+        isCalmPassengerCar ||
+        isNearTrafficTarget ||
+        ((isIdlingShopCar || isOccupiedShopCar) && distToPlayer < 580) ||
+        (!tCar.isShopStanding && tCar.speed <= 26 && distToPlayer < 320);
+
+      if (showOverheadBadge) {
+        let badgeText = '';
+        let bgFill = 'rgba(15, 23, 42, 0.88)';
+        let borderHex = 'rgba(148, 163, 184, 0.5)';
+        let textHex = '#fde68a';
+
+        if (isForcedRideCar) {
+          badgeText = `🔫 PRZYMUSOWY KURS · ${forcedRideStyleLabel || 'W drodze'}`;
+          bgFill = 'rgba(127, 29, 29, 0.94)';
+          borderHex = 'rgba(248, 113, 113, 0.85)';
+          textHex = '#fecaca';
+        } else if (isCalmPassengerCar) {
+          const seatTag =
+            passengerTrafficCar?.seatId === 'front_right'
+              ? 'Przód'
+              : passengerTrafficCar?.seatId === 'rear_right'
+                ? 'Tył P'
+                : passengerTrafficCar?.seatId === 'rear_center'
+                  ? 'Tył Śr.'
+                  : 'Tył L';
+          badgeText = `💺 W ŚRODKU (${seatTag}) · ${tCar.brand || 'Auto'} ${tCar.modelName || ''}`.trim();
+          bgFill = 'rgba(7, 89, 133, 0.94)';
+          borderHex = 'rgba(56, 189, 248, 0.88)';
+          textHex = '#e0f2fe';
+        } else if (isAbandonedCar) {
+          badgeText = `🔑 WSIĄDŹ ZA KIEROWNICĘ · ${tCar.plateNumber || 'AUTO'}`;
+          bgFill = 'rgba(6, 78, 59, 0.94)';
+          borderHex = 'rgba(52, 211, 153, 0.85)';
+          textHex = '#6ee7b7';
+        } else if (isActiveRobberyCar) {
+          badgeText = `${tCar.brand || 'Auto'} ${tCar.modelName || ''} · ${tCar.plateNumber || ''}`.trim();
+          bgFill = 'rgba(127, 29, 29, 0.92)';
+          borderHex = 'rgba(248, 113, 113, 0.85)';
+          textHex = '#fecaca';
+        } else if (isIdlingShopCar) {
+          badgeText = isNearTrafficTarget
+            ? `🔑 AUTO ODPALONE · Pociągnij za klamkę i odjedź`
+            : `🔑 Auto odpalone · Kierowca wszedł do sklepu`;
+          bgFill = 'rgba(6, 78, 59, 0.93)';
+          borderHex = 'rgba(52, 211, 153, 0.88)';
+          textHex = '#a7f3d0';
+        } else if (isOccupiedShopCar || (!tCar.abandonedForPlayer && tCar.speed <= 26)) {
+          badgeText =
+            isNearTrafficTarget && playerArmedForCarjack
+              ? `👤 Ktoś w samochodzie · Wsiądź z przodu i sterroryzuj`
+              : `👤 Ktoś jest w samochodzie`;
+          bgFill = 'rgba(30, 41, 59, 0.93)';
+          borderHex = playerArmedForCarjack ? 'rgba(251, 146, 60, 0.85)' : 'rgba(251, 191, 36, 0.72)';
+          textHex = '#fef3c7';
+        } else {
+          badgeText = `👤 Ktoś w samochodzie · ${tCar.brand || 'Auto'} ${tCar.modelName || ''}`.trim();
+          bgFill = 'rgba(15, 23, 42, 0.88)';
+          borderHex = 'rgba(251, 191, 36, 0.65)';
+          textHex = '#fde68a';
+        }
+
         ctx.save();
         ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = 'center';
-        const tw = Math.min(220, Math.max(96, ctx.measureText(badgeText).width + 14));
-        ctx.fillStyle = isAbandonedCar
-          ? 'rgba(6, 78, 59, 0.92)'
-          : isActiveRobberyCar
-            ? 'rgba(127, 29, 29, 0.92)'
-            : 'rgba(15, 23, 42, 0.88)';
-        drawRoundedRect(ctx, tCar.x - tw / 2, tCar.y - tCar.width / 2 - 28, tw, 18, 5);
+        const tw = Math.min(310, Math.max(120, ctx.measureText(badgeText).width + 18));
+        const bx = tCar.x - tw / 2;
+        const by = tCar.y - Math.max(tCar.width, tCar.length * 0.55) / 2 - 28;
+        ctx.fillStyle = bgFill;
+        drawRoundedRect(ctx, bx, by, tw, 19, 6);
         ctx.fill();
-        ctx.fillStyle =
-          isAbandonedCar
-            ? '#6ee7b7'
-            : isActiveRobberyCar
-              ? '#fecaca'
-              : '#fde68a';
-        ctx.fillText(badgeText, tCar.x, tCar.y - tCar.width / 2 - 15.5);
+        ctx.strokeStyle = borderHex;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = textHex;
+        ctx.fillText(badgeText, tCar.x, by + 13);
         ctx.restore();
       }
     }
@@ -12734,14 +12886,17 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         weather?.fogDensity ? 0.28 : weather?.requiresHeadlights ? 0.2 : 0
       );
       for (const tCar of trafficCars) {
+        if (tCar.abandonedForPlayer || tCar.engineRunning === false) continue;
         const carAngle =
-          tCar.axis === 'ns'
-            ? tCar.lane === 0
-              ? -Math.PI / 2
-              : Math.PI / 2
-            : tCar.lane === 0
-              ? Math.PI
-              : 0;
+          typeof tCar.customAngle === 'number'
+            ? tCar.customAngle
+            : tCar.axis === 'ns'
+              ? tCar.lane === 0
+                ? -Math.PI / 2
+                : Math.PI / 2
+              : tCar.lane === 0
+                ? Math.PI
+                : 0;
         ctx.save();
         ctx.translate(tCar.x, tCar.y);
         ctx.rotate(carAngle);
@@ -12823,14 +12978,17 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.globalCompositeOperation = 'lighter';
     const dayWeatherBeamAlpha = weather.fogDensity > 0.35 ? 0.3 : 0.2;
     for (const tCar of trafficCars) {
+      if (tCar.abandonedForPlayer || tCar.engineRunning === false) continue;
       const carAngle =
-        tCar.axis === 'ns'
-          ? tCar.lane === 0
-            ? -Math.PI / 2
-            : Math.PI / 2
-          : tCar.lane === 0
-            ? Math.PI
-            : 0;
+        typeof tCar.customAngle === 'number'
+          ? tCar.customAngle
+          : tCar.axis === 'ns'
+            ? tCar.lane === 0
+              ? -Math.PI / 2
+              : Math.PI / 2
+            : tCar.lane === 0
+              ? Math.PI
+              : 0;
       ctx.save();
       ctx.translate(tCar.x, tCar.y);
       ctx.rotate(carAngle);
