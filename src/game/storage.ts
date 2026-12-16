@@ -751,6 +751,18 @@ export function normalizeSaveGame(
       !rawLegal.lastLegalNotice.text.includes('Sądowy zakaz prowadzenia i sprawa w mSĄD zostały anulowane')
         ? rawLegal.lastLegalNotice
         : null,
+    pendingPoliceRobberyReports: Array.isArray(rawLegal?.pendingPoliceRobberyReports)
+      ? rawLegal.pendingPoliceRobberyReports
+          .filter(
+            (r) =>
+              r &&
+              typeof r.id === 'string' &&
+              typeof r.remainingMinutes === 'number' &&
+              Number.isFinite(r.remainingMinutes) &&
+              r.remainingMinutes > 0
+          )
+          .slice(0, 12)
+      : [],
   };
 
   const validPropertyIds = new Set<string>(PROPERTIES_CATALOG.map((p) => p.id));
@@ -839,6 +851,14 @@ export function normalizeSaveGame(
                 ? Math.max(1, Math.min(9, Math.round(c.seatsCount)))
                 : undefined,
             isStolenUnregistered: Boolean(c.isStolenUnregistered),
+            stolenCarSearched: Boolean(c.stolenCarSearched),
+            stolenSearchSummary:
+              typeof c.stolenSearchSummary === 'string' ? c.stolenSearchSummary : undefined,
+            stolenSearchCashFound:
+              typeof c.stolenSearchCashFound === 'number' && Number.isFinite(c.stolenSearchCashFound)
+                ? Math.max(0, Math.round(c.stolenSearchCashFound * 100) / 100)
+                : undefined,
+            stolenSearchHasDocs: Boolean(c.stolenSearchHasDocs),
             ocPolicyActive,
             ocPaidUntilDate,
             inspectionValidUntilDate,

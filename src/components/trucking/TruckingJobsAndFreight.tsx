@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Award,
   AlertTriangle,
   Briefcase,
   CheckCircle2,
@@ -8,21 +9,24 @@ import {
   FileCheck2,
   Fuel,
   MapPin,
+  Navigation,
   PackageCheck,
   Pause,
-  Play,
   RefreshCw,
   ShieldAlert,
   Snowflake,
   Truck,
   XCircle,
+  Zap,
 } from 'lucide-react';
+import { TruckingLiveRouteModal } from './TruckingLiveRouteModal';
 import { formatPLN } from '../../game/catalog';
 import { advanceGameMinutes } from '../../game/engine';
-import { CARGO_CATALOG, TRUCK_JOB_OFFERS } from '../../game/truckingCatalog';
+import { CARGO_CATALOG, getOnTimeStreakTier, TRUCK_JOB_OFFERS } from '../../game/truckingCatalog';
 import {
   acceptFreightOrder,
   applyForTruckJob,
+  calculateDeliveryBonusPreview,
   cancelActiveOrder,
   checkJobOfferRequirements,
   completeActiveOrderDelivery,
@@ -87,37 +91,92 @@ export const TruckingJobsTab: React.FC<SharedTabProps> = ({
   return (
     <div className="space-y-6">
       {/* Active Employment Banner */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6">
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
         {emp ? (
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-            <div className="space-y-1">
-              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                Aktywna umowa o pracę · Zatrudniony od {emp.hiredDate}
-              </p>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                {emp.roleTitle} · {emp.companyName}
-              </h2>
-              <p className="text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
-                Pensja stała (1. dnia mies.): {formatPLN(emp.monthlySalaryNet)} · Premia za kurs: +{emp.perOrderBonusPct}% · Pojazd służbowy: {emp.truckModelName} · Ukończone zlecenia: {emp.completedOrdersInJob} · Zarobiono łącznie: {formatPLN(emp.totalEarnedInJob)}
-              </p>
+          <>
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  Aktywna umowa o pracę · Zatrudniony od {emp.hiredDate}
+                </p>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                  {emp.roleTitle} · {emp.companyName}
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
+                  Pensja stała (1. dnia mies.): {formatPLN(emp.monthlySalaryNet)} · Premia za kurs na czas: +{emp.perOrderBonusPct}% · Pojazd służbowy: {emp.truckModelName} · Zarobiono: {formatPLN(emp.totalEarnedInJob)}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onSwitchSubTab('exchange')}
+                  className="min-h-[44px] rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer whitespace-nowrap"
+                >
+                  Pobierz zlecenie z Giełdy
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResign}
+                  className="min-h-[44px] rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 px-4 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/60 cursor-pointer whitespace-nowrap"
+                >
+                  Zrezygnuj z etatu
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => onSwitchSubTab('exchange')}
-                className="min-h-[44px] rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer whitespace-nowrap"
-              >
-                Pobierz zlecenie z Giełdy
-              </button>
-              <button
-                type="button"
-                onClick={handleResign}
-                className="min-h-[44px] rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 px-4 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/60 cursor-pointer whitespace-nowrap"
-              >
-                Zrezygnuj z etatu
-              </button>
-            </div>
-          </div>
+
+            {/* Monthly Punctuality & Streak Bonus Progress for Employed Drivers */}
+            {(() => {
+              const mOrders = emp.monthlyOrdersCount ?? 0;
+              const mOnTime = emp.monthlyOnTimeCount ?? 0;
+              const mRate = mOrders > 0 ? Math.round((mOnTime / mOrders) * 100) : 100;
+              const jobStreak = emp.onTimeStreakInJob ?? 0;
+              const globalStreak = t.onTimeStreak ?? 0;
+              const streakTier = getOnTimeStreakTier(globalStreak);
+              const projectedMonthlyBonus =
+                mOrders >= 2 && mRate === 100
+                  ? Math.round(emp.monthlySalaryNet * 0.2)
+                  : mOrders >= 2 && mRate >= 85
+                    ? Math.round(emp.monthlySalaryNet * 0.12)
+                    : 0;
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-lg border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-3.5 text-xs">
+                  <div>
+                    <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1">
+                      <Award className="w-3.5 h-3.5" /> Terminowość w tym miesiącu
+                    </p>
+                    <p className="mt-1 font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                      {mOnTime} / {mOrders} kursów na czas ({mOrders > 0 ? `${mRate}%` : 'brak kursów'})
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                      Min. 2 kursy: 85% → +12% pensji · 100% → +20% pensji
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1">
+                      <Zap className="w-3.5 h-3.5" /> Seria i ranga punktualności
+                    </p>
+                    <p className="mt-1 font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                      Seria w firmie: {jobStreak} · Ogólna: {globalStreak} ({streakTier.label})
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                      Mnożnik premii terminowej: +{streakTier.bonusPct}%
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                      Prognozowany bonus 1. dnia mies.
+                    </p>
+                    <p className="mt-1 font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {projectedMonthlyBonus > 0 ? `+${formatPLN(projectedMonthlyBonus)}` : 'Wymagane min. 2 kursy'}
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 font-mono tabular-nums">
+                      Suma premii w firmie: {formatPLN(emp.totalPunctualityBonusesEarned ?? 0)}
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
+          </>
         ) : (
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div className="space-y-1">
@@ -125,7 +184,7 @@ export const TruckingJobsTab: React.FC<SharedTabProps> = ({
                 Brak aktywnego etatu w firmie transportowej
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-400">
-                Zatrudnij się u jednego z przewoźników poniżej, aby jeździć samochodem służbowym i otrzymywać stałą pensję miesięczną, albo kup własny ciągnik w zakładce „Ciężarówki”.
+                Zatrudnij się u jednego z przewoźników poniżej, aby jeździć tirami służbowymi, zdobywać premie za terminowe dostawy (ekspres +10%, bez szkód +6%, seria do +50%) oraz miesięczny bonus terminowości do +20% pensji.
               </p>
             </div>
           </div>
@@ -169,7 +228,7 @@ export const TruckingJobsTab: React.FC<SharedTabProps> = ({
                       {formatPLN(offer.monthlySalaryNet)}/mies.
                     </p>
                     <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      +{offer.perOrderBonusPct}% premii za kurs
+                      +{offer.perOrderBonusPct}% premii za terminowy kurs
                     </p>
                   </div>
                 </div>
@@ -196,6 +255,11 @@ export const TruckingJobsTab: React.FC<SharedTabProps> = ({
                     <p className="font-medium text-slate-700 dark:text-slate-300">
                       {offer.sampleLoadCity} → {offer.sampleUnloadCity}
                     </p>
+                  </div>
+                  <div className="col-span-2 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/60 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-emerald-800 dark:text-emerald-300 font-medium">
+                    <span>✓ Bonus mies. 100% terminowości: +{formatPLN(Math.round(offer.monthlySalaryNet * 0.2))}</span>
+                    <span>· Ekspres (≥25% zapasu): +10%</span>
+                    <span>· Bez szkód: +6%</span>
                   </div>
                 </div>
 
@@ -400,8 +464,8 @@ export const TruckingExchangeTab: React.FC<SharedTabProps> = ({
                       <p className="font-mono text-base font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
                         {formatPLN(order.payoutPln)}
                       </p>
-                      <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        +{formatPLN(order.onTimeBonusPln)} za termin
+                      <p className="text-[11px] font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">
+                        +{formatPLN(order.onTimeBonusPln)} termin · +{formatPLN(Math.round(order.payoutPln * 0.16))} maks. bonusy
                       </p>
                     </div>
                   </div>
@@ -524,6 +588,7 @@ export const TruckingOrdersTab: React.FC<SharedTabProps> = ({
   onNotify,
   onSwitchSubTab,
 }) => {
+  const [showLiveRoute, setShowLiveRoute] = useState(false);
   const t = getTruckingState(save);
   const ord = t.activeOrder;
   const activeTruck = ord?.truckUid
@@ -591,6 +656,22 @@ export const TruckingOrdersTab: React.FC<SharedTabProps> = ({
     const res = toggleActiveOrderDriving(save);
     onUpdateSave(res.nextState);
     onNotify(res.ok ? 'ok' : 'err', res.message);
+    if (res.ok && !ord.isDrivingNow) {
+      setShowLiveRoute(true);
+    }
+  };
+
+  const handleOpenLiveDrive = () => {
+    if (!ord.isDrivingNow) {
+      const res = toggleActiveOrderDriving(save);
+      onUpdateSave(res.nextState);
+      onNotify(res.ok ? 'ok' : 'err', res.message);
+      if (res.ok) {
+        setShowLiveRoute(true);
+      }
+      return;
+    }
+    setShowLiveRoute(true);
   };
 
   const handleStepDrive = (minutes: number) => {
@@ -722,6 +803,92 @@ export const TruckingOrdersTab: React.FC<SharedTabProps> = ({
           </div>
         </div>
 
+        {/* Live On-Time Delivery Bonus Breakdown Calculator */}
+        {(() => {
+          const preview = calculateDeliveryBonusPreview(save, ord);
+          return (
+            <div
+              className={`rounded-xl border p-4 space-y-2.5 ${
+                preview.isExpress
+                  ? 'border-emerald-400/70 bg-emerald-50/60 dark:border-emerald-800 dark:bg-emerald-950/25'
+                  : preview.onTime
+                    ? 'border-blue-300/70 bg-blue-50/50 dark:border-blue-800 dark:bg-blue-950/20'
+                    : 'border-rose-300/80 bg-rose-50/60 dark:border-rose-800 dark:bg-rose-950/25'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold">
+                  <Award
+                    className={`w-4 h-4 ${
+                      preview.onTime
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  />
+                  <span className="text-slate-900 dark:text-slate-100">
+                    System premii za terminową dostawę:{' '}
+                    {preview.isExpress
+                      ? `Strefa EKSPRES (+${preview.timeReservePct}% zapasu czasu)`
+                      : preview.onTime
+                        ? `W terminie (+${preview.timeReservePct}% zapasu czasu)`
+                        : 'Przekroczony termin (utrata premii i kara -22%)'}
+                  </span>
+                </div>
+                <span className="font-mono text-xs font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                  Prognoza netto: {formatPLN(preview.netPayout)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px] font-mono tabular-nums">
+                <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 px-2.5 py-1.5 border border-slate-200/70 dark:border-slate-800">
+                  <span className="font-sans text-[10px] text-slate-500 block">Stawka bazowa</span>
+                  <strong className="text-slate-900 dark:text-slate-100">{formatPLN(preview.baseShare)}</strong>
+                </div>
+                <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 px-2.5 py-1.5 border border-slate-200/70 dark:border-slate-800">
+                  <span className="font-sans text-[10px] text-slate-500 block">Premia terminowa</span>
+                  <strong className={preview.baseOnTimeBonus > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400'}>
+                    +{formatPLN(preview.baseOnTimeBonus)}
+                  </strong>
+                </div>
+                <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 px-2.5 py-1.5 border border-slate-200/70 dark:border-slate-800">
+                  <span className="font-sans text-[10px] text-slate-500 block">Ekspres (≥25% zapasu)</span>
+                  <strong className={preview.expressBonus > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400'}>
+                    +{formatPLN(preview.expressBonus)}
+                  </strong>
+                </div>
+                <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 px-2.5 py-1.5 border border-slate-200/70 dark:border-slate-800">
+                  <span className="font-sans text-[10px] text-slate-500 block">Jakość (Pasy+CMR+0%)</span>
+                  <strong className={preview.qualityBonus > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400'}>
+                    +{formatPLN(preview.qualityBonus)}
+                  </strong>
+                </div>
+                <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 px-2.5 py-1.5 border border-slate-200/70 dark:border-slate-800">
+                  <span className="font-sans text-[10px] text-slate-500 block">
+                    Seria #{preview.streakAtDelivery} (+{preview.streakTier.bonusPct}%)
+                  </span>
+                  <strong className={preview.streakBonus > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400'}>
+                    +{formatPLN(preview.streakBonus)}
+                  </strong>
+                </div>
+                <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 px-2.5 py-1.5 border border-slate-200/70 dark:border-slate-800">
+                  <span className="font-sans text-[10px] text-slate-500 block">
+                    {t.activeEmployment ? 'Premia pracodawcy' : preview.hasCompanyJitBonus ? 'Bonus JIT firmy' : 'Łączne premie'}
+                  </span>
+                  <strong className="text-emerald-700 dark:text-emerald-400">
+                    +{formatPLN(
+                      t.activeEmployment
+                        ? preview.jobBonus
+                        : preview.hasCompanyJitBonus
+                          ? preview.companyJitBonus
+                          : preview.totalBonus
+                    )}
+                  </strong>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Pre-trip Checklist & Reefer Control */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <button
@@ -812,30 +979,27 @@ export const TruckingOrdersTab: React.FC<SharedTabProps> = ({
                 <button
                   type="button"
                   disabled={Boolean(t.pendingInspection)}
-                  onClick={handleToggleDriving}
+                  onClick={handleOpenLiveDrive}
                   className={`min-h-[46px] inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-xs font-bold text-white transition ${
                     t.pendingInspection
                       ? 'bg-slate-400 cursor-not-allowed'
-                      : ord.isDrivingNow
-                        ? 'bg-amber-600 hover:bg-amber-700 cursor-pointer'
-                        : 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer'
+                      : 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer'
                   }`}
                 >
-                  {ord.isDrivingNow ? (
-                    <>
-                      <Pause className="w-4 h-4" />
-                      Zatrzymaj zestaw na parkingu
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-4 h-4" />
-                      Ruszaj w trasę
-                    </>
-                  )}
+                  <Navigation className="w-4 h-4" />
+                  {ord.isDrivingNow ? 'Jedź w trasę (scenariusz na żywo)' : 'Jedź w trasę'}
                 </button>
 
                 {ord.isDrivingNow && !t.pendingInspection && (
                   <>
+                    <button
+                      type="button"
+                      onClick={handleToggleDriving}
+                      className="min-h-[46px] inline-flex items-center gap-2 rounded-lg bg-amber-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-amber-700 transition cursor-pointer"
+                    >
+                      <Pause className="w-4 h-4" />
+                      Zatrzymaj zestaw na parkingu
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleStepDrive(30)}
@@ -888,6 +1052,16 @@ export const TruckingOrdersTab: React.FC<SharedTabProps> = ({
           </div>
         </div>
       </div>
+
+      {showLiveRoute && (
+        <TruckingLiveRouteModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onNotify={onNotify}
+          onSwitchSubTab={onSwitchSubTab}
+          onClose={() => setShowLiveRoute(false)}
+        />
+      )}
     </div>
   );
 };

@@ -27,6 +27,39 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
+function classifyGeminiRouteError(err: unknown, fallbackMsg: string): {
+  status: number;
+  message: string;
+  isExpectedKeyOrQuota: boolean;
+} {
+  const msg = err instanceof Error ? err.message : fallbackMsg;
+  const isMissingKey = /Brak skonfigurowanego klucza GEMINI_API_KEY/i.test(msg);
+  const isQuota = /429|RESOURCE_EXHAUSTED|quota/i.test(msg);
+  const isAuth = isMissingKey || /403|PERMISSION_DENIED|API_KEY_INVALID|API key not valid/i.test(msg);
+
+  if (isQuota) {
+    return {
+      status: 429,
+      message: 'Limit zapytań Gemini (429). Wybierz płatny klucz API w panelu Settings > Secrets.',
+      isExpectedKeyOrQuota: true,
+    };
+  }
+  if (isAuth) {
+    return {
+      status: 403,
+      message: isMissingKey
+        ? 'Funkcja AI wymaga skonfigurowanego klucza GEMINI_API_KEY w panelu Settings > Secrets.'
+        : 'Klucz API Gemini jest nieprawidłowy lub wymaga uprawnień w panelu Settings > Secrets.',
+      isExpectedKeyOrQuota: true,
+    };
+  }
+  return {
+    status: 500,
+    message: msg,
+    isExpectedKeyOrQuota: false,
+  };
+}
+
 interface ChatHistoryItem {
   role: 'player' | 'parent';
   senderName: string;
@@ -356,9 +389,15 @@ Twoim zadaniem jest:
       carBoardAnalyzeCache.set(boardCacheKey, parsed);
       res.json(parsed);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Błąd analizy planszy pojazdu.';
-      console.error('[/api/car-board-analyze] Error:', message);
-      res.status(500).json({ error: `Błąd analizy planszy: ${message}` });
+      const classified = classifyGeminiRouteError(err, 'Błąd analizy planszy pojazdu.');
+      if (classified.isExpectedKeyOrQuota) {
+        console.warn(`[/api/car-board-analyze] ${classified.status} notice: ${classified.message}`);
+      } else {
+        console.error('[/api/car-board-analyze] Error:', classified.message);
+      }
+      res.status(classified.status).json({
+        error: classified.isExpectedKeyOrQuota ? classified.message : `Błąd analizy planszy: ${classified.message}`,
+      });
     }
   });
 
@@ -527,10 +566,16 @@ ${recentTxText}
           : null,
       });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Nieznany błąd podczas rozmowy z AI.';
-      console.error('[/api/parents-chat] Error:', err);
-      res.status(500).json({
-        error: `Nie udało się połączyć z czatem rodziców AI: ${message}`,
+      const classified = classifyGeminiRouteError(err, 'Nieznany błąd podczas rozmowy z AI.');
+      if (classified.isExpectedKeyOrQuota) {
+        console.warn(`[/api/parents-chat] ${classified.status} notice: ${classified.message}`);
+      } else {
+        console.error('[/api/parents-chat] Error:', err);
+      }
+      res.status(classified.status).json({
+        error: classified.isExpectedKeyOrQuota
+          ? classified.message
+          : `Nie udało się połączyć z czatem rodziców AI: ${classified.message}`,
       });
     }
   });
@@ -690,9 +735,15 @@ ZASADY NEGOCJACJI OLX:
         negotiatedPrice,
       });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Błąd rozmowy z AI.';
-      console.error('[/api/ai-contact] Error:', err);
-      res.status(500).json({ error: `Błąd połączenia AI: ${message}` });
+      const classified = classifyGeminiRouteError(err, 'Błąd rozmowy z AI.');
+      if (classified.isExpectedKeyOrQuota) {
+        console.warn(`[/api/ai-contact] ${classified.status} notice: ${classified.message}`);
+      } else {
+        console.error('[/api/ai-contact] Error:', err);
+      }
+      res.status(classified.status).json({
+        error: classified.isExpectedKeyOrQuota ? classified.message : `Błąd połączenia AI: ${classified.message}`,
+      });
     }
   });
 
@@ -825,41 +876,33 @@ ZASADY NEGOCJACJI OLX:
         .filter(Boolean)
         .join(' ');
 
-      const runGenerate = (modelName: string) =>
-        ai.models.generateContent({
-          model: modelName,
-          contents: {
-            parts: [{ text: prompt }],
-          },
-          config: {
-            imageConfig: {
-              aspectRatio: '16:9',
-              imageSize: '1K',
-            },
-          },
-        });
-
-      let response;
-      try {
-        response = await runGenerate('gemini-nano-banana-2.1');
-      } catch (errPrimary: unknown) {
-        const msgPrimary = errPrimary instanceof Error ? errPrimary.message : '';
-        if (/404|NOT_FOUND|not found|not supported/i.test(msgPrimary)) {
-          response = await ai.models.generateContent({
-            model: 'gemini-3.1-flash-lite-image',
-            contents: { parts: [{ text: prompt }] },
-          });
-        } else {
-          throw errPrimary;
-        }
-      }
+      const interaction = await ai.interactions.create({
+        model: 'gemini-3.1-flash-lite-image',
+        input: prompt,
+        response_format: {
+          type: 'image',
+          aspect_ratio: '16:9',
+        },
+        store: false,
+      });
 
       let imageDataUrl: string | null = null;
-      for (const part of response.candidates?.[0]?.content?.parts ?? []) {
-        if (part.inlineData?.data) {
-          const mime = part.inlineData.mimeType ?? 'image/png';
-          imageDataUrl = `data:${mime};base64,${part.inlineData.data}`;
-          break;
+      const outImg = interaction.output_image;
+      if (outImg?.data) {
+        const mime = outImg.mime_type || 'image/png';
+        imageDataUrl = `data:${mime};base64,${outImg.data}`;
+      } else {
+        for (const step of interaction.steps ?? []) {
+          if (step.type === 'model_output') {
+            for (const block of step.content ?? []) {
+              if (block.type === 'image' && block.data) {
+                const mime = block.mime_type || 'image/png';
+                imageDataUrl = `data:${mime};base64,${block.data}`;
+                break;
+              }
+            }
+          }
+          if (imageDataUrl) break;
         }
       }
 
@@ -876,20 +919,19 @@ ZASADY NEGOCJACJI OLX:
 
       res.json({ imageDataUrl });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Błąd generowania obrazu AI.';
-      const isQuota = /429|RESOURCE_EXHAUSTED|quota/i.test(msg);
-      const isAuth = /403|PERMISSION_DENIED|API_KEY_INVALID|400/i.test(msg);
-      if (isQuota || isAuth) {
-        console.warn(`[/api/car-image] ${isQuota ? '429 quota' : '403 auth'} notice`);
+      const classified = classifyGeminiRouteError(err, 'Błąd generowania obrazu AI.');
+      if (classified.isExpectedKeyOrQuota) {
+        console.warn(`[/api/car-image] ${classified.status} notice: ${classified.message}`);
       } else {
-        console.error('[/api/car-image] Error:', msg);
+        console.error('[/api/car-image] Error:', classified.message);
       }
-      const friendly = isQuota
-        ? 'Generator renderów studyjnych Gemini wymaga klucza API z włączonymi rozliczeniami (limit 429 w darmowym planie). Wybierz płatny klucz w Settings > Secrets.'
-        : isAuth
-        ? 'Model graficzny Gemini wymaga aktywnego płatnego klucza API w panelu Settings > Secrets.'
-        : `Nie udało się wygenerować zdjęcia auta: ${msg}`;
-      res.status(isQuota ? 429 : isAuth ? 403 : 500).json({ error: friendly });
+      const friendly =
+        classified.status === 429
+          ? 'Generator renderów studyjnych Gemini wymaga klucza API z włączonymi rozliczeniami (limit 429 w darmowym planie). Wybierz płatny klucz w Settings > Secrets.'
+          : classified.status === 403
+          ? 'Model graficzny Gemini wymaga aktywnego płatnego klucza API w panelu Settings > Secrets.'
+          : `Nie udało się wygenerować zdjęcia auta: ${classified.message}`;
+      res.status(classified.status).json({ error: friendly });
     }
   });
 
@@ -929,25 +971,33 @@ ZASADY NEGOCJACJI OLX:
         'CRITICAL: Pure forward exterior road view only. NO car dashboard, NO steering wheel, NO A-pillars, NO windshield frame, NO car hood in the bottom of the image. Clean unobstructed 16:9 road photography, crisp sharp asphalt vanishing into the horizon.',
       ].join(' ');
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-nano-banana-2.1',
-        contents: {
-          parts: [{ text: roadPrompt }],
+      const interaction = await ai.interactions.create({
+        model: 'gemini-3.1-flash-lite-image',
+        input: roadPrompt,
+        response_format: {
+          type: 'image',
+          aspect_ratio: '16:9',
         },
-        config: {
-          imageConfig: {
-            aspectRatio: '16:9',
-            imageSize: '1K',
-          },
-        },
+        store: false,
       });
 
       let imageDataUrl: string | null = null;
-      for (const part of response.candidates?.[0]?.content?.parts ?? []) {
-        if (part.inlineData?.data) {
-          const mime = part.inlineData.mimeType ?? 'image/png';
-          imageDataUrl = `data:${mime};base64,${part.inlineData.data}`;
-          break;
+      const outImg = interaction.output_image;
+      if (outImg?.data) {
+        const mime = outImg.mime_type || 'image/png';
+        imageDataUrl = `data:${mime};base64,${outImg.data}`;
+      } else {
+        for (const step of interaction.steps ?? []) {
+          if (step.type === 'model_output') {
+            for (const block of step.content ?? []) {
+              if (block.type === 'image' && block.data) {
+                const mime = block.mime_type || 'image/png';
+                imageDataUrl = `data:${mime};base64,${block.data}`;
+                break;
+              }
+            }
+          }
+          if (imageDataUrl) break;
         }
       }
 
@@ -959,18 +1009,16 @@ ZASADY NEGOCJACJI OLX:
       roadSceneImageCache.set(key, imageDataUrl);
       res.json({ imageDataUrl });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Błąd generowania scenerii drogi.';
-      const isQuota = /429|RESOURCE_EXHAUSTED|quota/i.test(msg);
-      const isAuth = /403|PERMISSION_DENIED|API_KEY_INVALID|400/i.test(msg);
-      if (isQuota || isAuth) {
-        console.warn(`[/api/road-image] ${isQuota ? '429 quota' : '403 auth'} notice`);
+      const classified = classifyGeminiRouteError(err, 'Błąd generowania scenerii drogi.');
+      if (classified.isExpectedKeyOrQuota) {
+        console.warn(`[/api/road-image] ${classified.status} notice: ${classified.message}`);
       } else {
-        console.error('[/api/road-image] Error:', msg);
+        console.error('[/api/road-image] Error:', classified.message);
       }
-      res.status(isQuota ? 429 : isAuth ? 403 : 500).json({
-        error: isQuota
-          ? 'Limit zapytań scenerii AI (429). Wybierz klucz rozliczeniowy w Settings > Secrets.'
-          : `Błąd scenerii AI: ${msg}`,
+      res.status(classified.status).json({
+        error: classified.isExpectedKeyOrQuota
+          ? classified.message
+          : `Błąd scenerii AI: ${classified.message}`,
       });
     }
   });
@@ -1168,9 +1216,17 @@ ${allowedRxText}`;
         recommendFollowUp: Boolean(parsed.recommendFollowUp),
       });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Nieznany błąd konsultacji AI.';
-      console.error('[/api/doctor-consultation] Error:', err);
-      res.status(500).json({ error: `Błąd połączenia z konsultacją lekarską AI: ${message}` });
+      const classified = classifyGeminiRouteError(err, 'Nieznany błąd konsultacji AI.');
+      if (classified.isExpectedKeyOrQuota) {
+        console.warn(`[/api/doctor-consultation] ${classified.status} notice: ${classified.message}`);
+      } else {
+        console.error('[/api/doctor-consultation] Error:', err);
+      }
+      res.status(classified.status).json({
+        error: classified.isExpectedKeyOrQuota
+          ? classified.message
+          : `Błąd połączenia z konsultacją lekarską AI: ${classified.message}`,
+      });
     }
   });
 

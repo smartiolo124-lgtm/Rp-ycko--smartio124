@@ -15,6 +15,7 @@ import {
   AI_DRIVER_POOL_TEMPLATES,
   CAT_C_BODY_VARIANTS,
   COMPANY_BASE_TIERS,
+  COMPANY_BONUS_POLICIES,
   COMPANY_FOUNDING_COST,
   COMPANY_MIN_KM,
   COMPANY_MIN_ORDERS,
@@ -23,8 +24,10 @@ import {
   EU_TACHO_LIMITS,
   generateFreightBoard,
   generateUsedCatCTruckMarket,
+  getOnTimeStreakTier,
   getTruckSpecById,
   MEDICAL_EXAM_PRICE,
+  OnTimeStreakTier,
   PSYCH_EXAM_PRICE,
   TRAILER_SPECS,
   TRUCK_JOB_OFFERS,
@@ -34,6 +37,7 @@ import {
 import {
   ActiveFreightOrder,
   AiCompanyDriver,
+  CompanyBonusPolicyTier,
   CompanyLedgerEntry,
   ItdInspectionCheckItem,
   ItdInspectionRecord,
@@ -167,6 +171,10 @@ export function createInitialTruckingState(save: SaveGame): TruckingState {
     finesHistory: [],
     totalDrivenKm: 0,
     experiencePoints: 0,
+    onTimeStreak: 0,
+    bestOnTimeStreak: 0,
+    totalOnTimeOrders: 0,
+    totalLateOrders: 0,
     economy: {
       totalSalaryAndOrdersIncome: 0,
       totalBonuses: 0,
@@ -193,6 +201,11 @@ export function createInitialTruckingState(save: SaveGame): TruckingState {
       totalRevenue: 0,
       totalExpenses: 0,
       lastMonthlySettleMonth: null,
+      bonusPolicyTier: 'standard',
+      punctualityScorePct: 85,
+      onTimeDeliveriesCount: 0,
+      lateDeliveriesCount: 0,
+      totalPunctualityBonusesPln: 0,
     },
     lastMonthlyBillingMonth: null,
   };
@@ -212,6 +225,10 @@ export function getTruckingState(save: SaveGame): TruckingState {
         Array.isArray(t.usedTruckMarket) && t.usedTruckMarket.length > 0
           ? t.usedTruckMarket
           : generateUsedCatCTruckMarket(false),
+      onTimeStreak: t.onTimeStreak ?? 0,
+      bestOnTimeStreak: t.bestOnTimeStreak ?? 0,
+      totalOnTimeOrders: t.totalOnTimeOrders ?? 0,
+      totalLateOrders: t.totalLateOrders ?? 0,
       company: {
         ...t.company,
         driverCandidates:
@@ -220,6 +237,11 @@ export function getTruckingState(save: SaveGame): TruckingState {
             : createInitialDriverCandidates(save.currentDate),
         drivers: Array.isArray(t.company?.drivers) ? t.company.drivers : [],
         trailers: Array.isArray(t.company?.trailers) ? t.company.trailers : [],
+        bonusPolicyTier: t.company?.bonusPolicyTier ?? 'standard',
+        punctualityScorePct: t.company?.punctualityScorePct ?? 85,
+        onTimeDeliveriesCount: t.company?.onTimeDeliveriesCount ?? 0,
+        lateDeliveriesCount: t.company?.lateDeliveriesCount ?? 0,
+        totalPunctualityBonusesPln: t.company?.totalPunctualityBonusesPln ?? 0,
       },
       ledger: Array.isArray(t.ledger) ? t.ledger : [],
       completedOrders: Array.isArray(t.completedOrders) ? t.completedOrders : [],
@@ -1158,7 +1180,11 @@ export function applyTachographMinutes(
 // ============================================================================
 // 3. REAL-TIME SIMULATION TICK HOOKS (CALLED BY advanceGameMinutes & advanceDays)
 // ============================================================================
-export function tickTruckingMinutes(save: SaveGame, minutesAdded: number): SaveGame {
+export function tickTruckingMinutes(
+  save: SaveGame,
+  minutesAdded: number,
+  liveOptions?: { speedOverrideKmh?: number; extraCargoDamagePct?: number }
+): SaveGame {
   if (!save.trucking || minutesAdded <= 0) return save;
   let t = getTruckingState(save);
   const startTime = save.currentTimeMinutes;
@@ -1191,7 +1217,11 @@ export function tickTruckingMinutes(save: SaveGame, minutesAdded: number): SaveG
     let nextDist = activeOrder.distanceCompletedKm;
     let isDriving = activeOrder.isDrivingNow && !pendingInspection;
     let fuelUsed = activeOrder.fuelUsedLiters;
-    let damagePct = activeOrder.cargoDamagePct;
+    let damagePct = clamp(
+      round2(activeOrder.cargoDamagePct + Math.max(0, liveOptions?.extraCargoDamagePct ?? 0)),
+      0,
+      100
+    );
     let reeferTemp = activeOrder.reeferCurrentTempC;
     let speedKmh = 0;
 
@@ -1222,13 +1252,19 @@ export function tickTruckingMinutes(save: SaveGame, minutesAdded: number): SaveG
         isDriving = false;
       } else if (playerTruck && playerTruck.conditionPct <= 5) {
         isDriving = false;
+      } else if (liveOptions?.speedOverrideKmh !== undefined && liveOptions.speedOverrideKmh <= 0.5) {
+        // Vehicle stopped temporarily in live scenario (shoulder/traffic light)
+        speedKmh = 0;
       } else {
         const baseSpeed = playerTruck
           ? playerTruck.conditionPct < 45
             ? 64
             : 82
           : 78;
-        speedKmh = baseSpeed;
+        speedKmh =
+          liveOptions?.speedOverrideKmh !== undefined
+            ? clamp(liveOptions.speedOverrideKmh, 0, 95)
+            : baseSpeed;
         const kmStep = round2((speedKmh / 60) * minutesAdded);
         const actualKm = Math.min(activeOrder.distanceKm - nextDist, kmStep);
         nextDist = round2(nextDist + actualKm);
@@ -1392,12 +1428,20 @@ export function tickTruckingDaily(
     };
   }
 
-  // 2. Company AI Drivers daily revenue simulation
+  // 2. Company AI Drivers daily revenue & punctuality bonus simulation
   if (t.company.founded && t.company.drivers.length > 0) {
     const baseSpec =
       COMPANY_BASE_TIERS.find((b) => b.level === t.company.baseLevel) || COMPANY_BASE_TIERS[0];
+    const policyTier: CompanyBonusPolicyTier = t.company.bonusPolicyTier ?? 'standard';
+    const policySpec = COMPANY_BONUS_POLICIES[policyTier];
+    let companyPunctuality = t.company.punctualityScorePct ?? 85;
+    let onTimeAdds = 0;
+    let lateAdds = 0;
     let dailyCompanyGross = 0;
+    let dailyPunctualityBonusGross = 0;
+    let dailyDriverBonusPayout = 0;
     let dailyFuelAndToll = 0;
+
     const updatedDrivers = t.company.drivers.map((drv) => {
       if (!drv.assignedTruckUid) {
         return { ...drv, status: 'idle_no_truck' as const };
@@ -1418,18 +1462,53 @@ export function tickTruckingDaily(
         const gross = round2(km * rate * contractMult);
         const ecoSave = 1 - (drv.ecoDrivingRating / 100) * 0.14;
         const costs = round2(km * 2.15 * ecoSave);
-        dailyCompanyGross = round2(dailyCompanyGross + gross);
+
+        // Evaluate punctuality of AI driver delivery
+        const onTimeChance = clamp(
+          0.54 +
+            (drv.skillRating / 100) * 0.24 +
+            (truck.conditionPct / 100) * 0.08 +
+            policySpec.punctualityChanceBoostPct / 100,
+          0.45,
+          0.98
+        );
+        const isOnTime = Math.random() < onTimeChance;
+
+        let routePunctualityBonus = 0;
+        let routeLatePenalty = 0;
+        let driverBonus = 0;
+        if (isOnTime) {
+          onTimeAdds += 1;
+          const jitBoostPct = companyPunctuality >= 90 ? 6 : 0;
+          routePunctualityBonus = round2(
+            gross * ((policySpec.clientBonusPct + jitBoostPct) / 100)
+          );
+          driverBonus = policySpec.driverBonusPerOnTimePln;
+          companyPunctuality = clamp(round2(companyPunctuality + 0.8), 40, 100);
+        } else {
+          lateAdds += 1;
+          routeLatePenalty = round2(gross * 0.08);
+          companyPunctuality = clamp(round2(companyPunctuality - 2.4), 40, 100);
+        }
+
+        dailyCompanyGross = round2(dailyCompanyGross + gross - routeLatePenalty);
+        dailyPunctualityBonusGross = round2(dailyPunctualityBonusGross + routePunctualityBonus);
+        dailyDriverBonusPayout = round2(dailyDriverBonusPayout + driverBonus);
         dailyFuelAndToll = round2(dailyFuelAndToll + costs);
         t.ownedTrucks[truckIdx] = {
           ...truck,
           mileageKm: round2(truck.mileageKm + km),
           conditionPct: clamp(round2(truck.conditionPct - 1.4), 5, 100),
         };
+        const routeNetContribution = round2(gross + routePunctualityBonus - routeLatePenalty - driverBonus - costs);
         return {
           ...drv,
           status: 'active_route' as const,
           totalOrdersCompleted: drv.totalOrdersCompleted + 1,
-          totalRevenueGenerated: round2(drv.totalRevenueGenerated + (gross - costs)),
+          onTimeOrders: (drv.onTimeOrders ?? 0) + (isOnTime ? 1 : 0),
+          lateOrders: (drv.lateOrders ?? 0) + (isOnTime ? 0 : 1),
+          lastDeliveryOnTime: isOnTime,
+          totalRevenueGenerated: round2(drv.totalRevenueGenerated + routeNetContribution),
         };
       }
       return { ...drv, status: 'resting' as const };
@@ -1446,7 +1525,8 @@ export function tickTruckingDaily(
       }
     }
 
-    const dailyNet = round2(dailyCompanyGross + contractBonus - dailyFuelAndToll);
+    const totalAiCosts = round2(dailyFuelAndToll + dailyDriverBonusPayout);
+    const dailyNet = round2(dailyCompanyGross + dailyPunctualityBonusGross + contractBonus - totalAiCosts);
     t = {
       ...t,
       company: {
@@ -1454,8 +1534,16 @@ export function tickTruckingDaily(
         drivers: updatedDrivers,
         activeContractTitle: nextContractTitle,
         activeContractDaysLeft: nextContractDays,
-        totalRevenue: round2(t.company.totalRevenue + dailyCompanyGross + contractBonus),
-        totalExpenses: round2(t.company.totalExpenses + dailyFuelAndToll),
+        punctualityScorePct: companyPunctuality,
+        onTimeDeliveriesCount: (t.company.onTimeDeliveriesCount ?? 0) + onTimeAdds,
+        lateDeliveriesCount: (t.company.lateDeliveriesCount ?? 0) + lateAdds,
+        totalPunctualityBonusesPln: round2(
+          (t.company.totalPunctualityBonusesPln ?? 0) + dailyPunctualityBonusGross
+        ),
+        totalRevenue: round2(
+          t.company.totalRevenue + dailyCompanyGross + dailyPunctualityBonusGross + contractBonus
+        ),
+        totalExpenses: round2(t.company.totalExpenses + totalAiCosts),
       },
     };
     if (dailyNet !== 0) {
@@ -1468,14 +1556,25 @@ export function tickTruckingDaily(
         'bank'
       );
       workingSave = fin.nextState;
+      const baseAiNet = round2(dailyCompanyGross + contractBonus - totalAiCosts);
       t = appendLedger(
         t,
         nextDate,
-        dailyNet >= 0 ? 'income' : 'expense',
+        baseAiNet >= 0 ? 'income' : 'expense',
         'ai_driver',
-        `Trasy kierowców AI (przychód ${formatPLN(dailyCompanyGross + contractBonus)}, paliwo/myto -${formatPLN(dailyFuelAndToll)})`,
-        Math.abs(dailyNet)
+        `Trasy kierowców AI (frachty ${formatPLN(dailyCompanyGross + contractBonus)}, koszty/premie załogi -${formatPLN(totalAiCosts)})`,
+        Math.abs(baseAiNet)
       );
+      if (dailyPunctualityBonusGross > 0) {
+        t = appendLedger(
+          t,
+          nextDate,
+          'income',
+          'bonus',
+          `Premie terminowe floty AI (${onTimeAdds} dostaw na czas)`,
+          dailyPunctualityBonusGross
+        );
+      }
     }
   }
 
@@ -1485,14 +1584,28 @@ export function tickTruckingDaily(
   if (dayNum === 1 && t.lastMonthlyBillingMonth !== monthKey) {
     t = { ...t, lastMonthlyBillingMonth: monthKey };
 
-    // A. Employer monthly base salary if employed as truck driver
+    // A. Employer monthly base salary + monthly punctuality bonus if employed as truck driver
     if (t.activeEmployment) {
       const emp = t.activeEmployment;
       const salary = emp.monthlySalaryNet;
+      const mOrders = emp.monthlyOrdersCount ?? 0;
+      const mOnTime = emp.monthlyOnTimeCount ?? 0;
+      const punctualityRate = mOrders >= 2 ? mOnTime / mOrders : 0;
+      const monthlyBonusPct =
+        mOrders >= 2 && punctualityRate >= 1
+          ? 0.2
+          : mOrders >= 2 && punctualityRate >= 0.85
+            ? 0.12
+            : 0;
+      const monthlyPunctualityBonus = monthlyBonusPct > 0 ? round2(salary * monthlyBonusPct) : 0;
+      const totalSalaryPayout = round2(salary + monthlyPunctualityBonus);
+
       const fin = applyFinancialFlow(
         workingSave,
-        salary,
-        `Pensja kierowcy ciężarówki — ${emp.companyName}`,
+        totalSalaryPayout,
+        monthlyPunctualityBonus > 0
+          ? `Pensja + bonus terminowości (${Math.round(monthlyBonusPct * 100)}%) — ${emp.companyName}`
+          : `Pensja kierowcy ciężarówki — ${emp.companyName}`,
         emp.companyName,
         'salary',
         'bank'
@@ -1502,11 +1615,30 @@ export function tickTruckingDaily(
         ...t,
         activeEmployment: {
           ...emp,
-          totalEarnedInJob: round2(emp.totalEarnedInJob + salary),
+          monthlyOrdersCount: 0,
+          monthlyOnTimeCount: 0,
+          totalEarnedInJob: round2(emp.totalEarnedInJob + totalSalaryPayout),
+          totalPunctualityBonusesEarned: round2(
+            (emp.totalPunctualityBonusesEarned ?? 0) + monthlyPunctualityBonus
+          ),
         },
       };
       t = appendLedger(t, nextDate, 'income', 'salary', `Wynagrodzenie zasadnicze (${emp.companyName})`, salary);
-      highlights.push(`Wypłata transportowa (${emp.companyName}): +${formatPLN(salary)}.`);
+      if (monthlyPunctualityBonus > 0) {
+        t = appendLedger(
+          t,
+          nextDate,
+          'income',
+          'bonus',
+          `Bonus miesięczny za terminowość (${mOnTime}/${mOrders} na czas · ${emp.companyName})`,
+          monthlyPunctualityBonus
+        );
+        highlights.push(
+          `Wypłata + bonus terminowości (${emp.companyName}): +${formatPLN(salary)} + ${formatPLN(monthlyPunctualityBonus)}!`
+        );
+      } else {
+        highlights.push(`Wypłata transportowa (${emp.companyName}): +${formatPLN(salary)}.`);
+      }
     }
 
     // B. Leasing, Credit & Insurance for owned/credited/leased trucks
@@ -1723,6 +1855,12 @@ export function applyForTruckJob(
       hiredDate: save.currentDate,
       completedOrdersInJob: 0,
       totalEarnedInJob: 0,
+      onTimeOrdersInJob: 0,
+      lateOrdersInJob: 0,
+      onTimeStreakInJob: 0,
+      monthlyOrdersCount: 0,
+      monthlyOnTimeCount: 0,
+      totalPunctualityBonusesEarned: 0,
     },
     employmentHistory: history.slice(0, 40),
   };
@@ -1730,7 +1868,7 @@ export function applyForTruckJob(
   return {
     ok: true,
     nextState: { ...save, trucking: nextT },
-    message: `Zatrudniono w ${offer.companyName} na stanowisku: ${offer.roleTitle} (${formatPLN(offer.monthlySalaryNet)}/mies. + ${offer.perOrderBonusPct}% premii za kurs)! Przydzielono pojazd: ${offer.truckModelName}.`,
+    message: `Zatrudniono w ${offer.companyName} na stanowisku: ${offer.roleTitle} (${formatPLN(offer.monthlySalaryNet)}/mies. + ${offer.perOrderBonusPct}% premii za kurs na czas + bonus miesięczny za terminowość)! Przydzielono pojazd: ${offer.truckModelName}.`,
   };
 }
 
@@ -1991,6 +2129,113 @@ export function toggleActiveOrderDriving(save: SaveGame): { ok: boolean; nextSta
   };
 }
 
+export interface DeliveryBonusBreakdown {
+  onTime: boolean;
+  isExpress: boolean;
+  isPerfectQuality: boolean;
+  hasCompanyJitBonus: boolean;
+  isOwnTruck: boolean;
+  elapsedHours: number;
+  timeReservePct: number;
+  baseShare: number;
+  baseOnTimeBonus: number;
+  expressBonus: number;
+  qualityBonus: number;
+  streakAtDelivery: number;
+  streakTier: OnTimeStreakTier;
+  streakBonus: number;
+  jobBonus: number;
+  companyJitBonus: number;
+  totalBonus: number;
+  latePenalty: number;
+  damagePenalty: number;
+  tollDeduction: number;
+  taxDeduction: number;
+  netPayout: number;
+}
+
+export function calculateDeliveryBonusPreview(
+  save: SaveGame,
+  ord: ActiveFreightOrder
+): DeliveryBonusBreakdown {
+  const t = getTruckingState(save);
+  const elapsedHours = ord.elapsedMinutes / 60;
+  const onTime = elapsedHours <= ord.deadlineHours;
+  const timeReservePct =
+    ord.deadlineHours > 0
+      ? Math.round(((ord.deadlineHours - elapsedHours) / ord.deadlineHours) * 100)
+      : 0;
+  const isExpress = onTime && elapsedHours <= ord.deadlineHours * 0.75;
+  const isPerfectQuality =
+    onTime && ord.cargoDamagePct <= 0.5 && ord.cargoSecured && ord.cmrVerified;
+
+  const isOwnTruck = Boolean(ord.truckUid);
+  const baseShare = isOwnTruck ? ord.payoutPln : round2(ord.payoutPln * 0.38);
+
+  const baseOnTimeBonus = onTime ? ord.onTimeBonusPln : 0;
+  const expressBonus = isExpress ? round2(ord.payoutPln * 0.1) : 0;
+  const qualityBonus = isPerfectQuality ? round2(ord.payoutPln * 0.06) : 0;
+
+  const streakAtDelivery = onTime ? (t.onTimeStreak ?? 0) + 1 : 0;
+  const streakTier = getOnTimeStreakTier(streakAtDelivery);
+  const streakBonus =
+    onTime && streakTier.bonusPct > 0
+      ? round2(baseOnTimeBonus * (streakTier.bonusPct / 100))
+      : 0;
+
+  // Employer per-order bonus now rewards punctual delivery!
+  const jobBonus =
+    t.activeEmployment && onTime
+      ? round2(ord.payoutPln * (t.activeEmployment.perOrderBonusPct / 100))
+      : 0;
+
+  const hasCompanyJitBonus =
+    isOwnTruck &&
+    t.company.founded &&
+    (t.company.punctualityScorePct ?? 85) >= 90 &&
+    onTime;
+  const companyJitBonus = hasCompanyJitBonus ? round2(ord.payoutPln * 0.1) : 0;
+
+  const totalBonus = round2(
+    baseOnTimeBonus + expressBonus + qualityBonus + streakBonus + jobBonus + companyJitBonus
+  );
+
+  const latePenalty = onTime ? 0 : round2(ord.payoutPln * 0.22);
+  const damagePenalty = round2(ord.payoutPln * (ord.cargoDamagePct / 100) * 0.75);
+  const tollDeduction = isOwnTruck ? ord.estimatedTollPln : 0;
+  const grossPayout = Math.max(
+    0,
+    round2(baseShare + totalBonus - latePenalty - damagePenalty)
+  );
+  const taxDeduction = isOwnTruck ? round2(grossPayout * 0.12) : 0;
+  const netPayout = Math.max(0, round2(grossPayout - tollDeduction - taxDeduction));
+
+  return {
+    onTime,
+    isExpress,
+    isPerfectQuality,
+    hasCompanyJitBonus,
+    isOwnTruck,
+    elapsedHours,
+    timeReservePct,
+    baseShare,
+    baseOnTimeBonus,
+    expressBonus,
+    qualityBonus,
+    streakAtDelivery,
+    streakTier,
+    streakBonus,
+    jobBonus,
+    companyJitBonus,
+    totalBonus,
+    latePenalty,
+    damagePenalty,
+    tollDeduction,
+    taxDeduction,
+    netPayout,
+  };
+}
+
 export function completeActiveOrderDelivery(
   save: SaveGame
 ): { ok: boolean; nextState: SaveGame; message: string } {
@@ -2008,21 +2253,27 @@ export function completeActiveOrderDelivery(
     return { ok: false, nextState: save, message: 'Najpierw zakończ trwającą kontrolę drogową ITD/Policji.' };
   }
 
-  const elapsedHours = ord.elapsedMinutes / 60;
-  const onTime = elapsedHours <= ord.deadlineHours;
-  const latePenalty = onTime ? 0 : round2(ord.payoutPln * 0.22);
-  const damagePenalty = round2(ord.payoutPln * (ord.cargoDamagePct / 100) * 0.75);
-  const jobBonus = t.activeEmployment
-    ? round2(ord.payoutPln * (t.activeEmployment.perOrderBonusPct / 100))
-    : 0;
-  const onTimeBonus = onTime ? ord.onTimeBonusPln : 0;
-  // Independent owner pays road tolls & 12% transport tax; employee has employer covering tolls
-  const isOwnTruck = Boolean(ord.truckUid);
-  const tollDeduction = isOwnTruck ? ord.estimatedTollPln : 0;
-  const baseShare = isOwnTruck ? ord.payoutPln : round2(ord.payoutPln * 0.38);
-  const grossPayout = Math.max(0, round2(baseShare + onTimeBonus + jobBonus - latePenalty - damagePenalty));
-  const taxDeduction = isOwnTruck ? round2(grossPayout * 0.12) : 0;
-  const netPayout = Math.max(0, round2(grossPayout - tollDeduction - taxDeduction));
+  const calc = calculateDeliveryBonusPreview(save, ord);
+  const {
+    onTime,
+    isExpress,
+    isPerfectQuality,
+    isOwnTruck,
+    baseShare,
+    baseOnTimeBonus,
+    expressBonus,
+    qualityBonus,
+    streakAtDelivery,
+    streakBonus,
+    jobBonus,
+    companyJitBonus,
+    totalBonus,
+    latePenalty,
+    damagePenalty,
+    tollDeduction,
+    taxDeduction,
+    netPayout,
+  } = calc;
 
   const fin = applyFinancialFlow(
     save,
@@ -2033,17 +2284,57 @@ export function completeActiveOrderDelivery(
     'bank'
   );
 
+  const nextBestStreak = Math.max(t.bestOnTimeStreak ?? 0, streakAtDelivery);
+  const curCompanyScore = t.company.punctualityScorePct ?? 85;
+  const nextCompanyScore =
+    isOwnTruck && t.company.founded
+      ? clamp(round2(curCompanyScore + (onTime ? (isExpress ? 2.2 : 1.4) : -4.0)), 40, 100)
+      : curCompanyScore;
+
   let nextT: TruckingState = {
     ...t,
     activeOrder: null,
-    experiencePoints: t.experiencePoints + Math.round(ord.distanceKm * 0.25) + (onTime ? 40 : 10),
+    onTimeStreak: streakAtDelivery,
+    bestOnTimeStreak: nextBestStreak,
+    totalOnTimeOrders: (t.totalOnTimeOrders ?? 0) + (onTime ? 1 : 0),
+    totalLateOrders: (t.totalLateOrders ?? 0) + (onTime ? 0 : 1),
+    experiencePoints:
+      t.experiencePoints +
+      Math.round(ord.distanceKm * 0.25) +
+      (onTime ? 40 + (isExpress ? 25 : 0) + (isPerfectQuality ? 15 : 0) : 10),
     activeEmployment: t.activeEmployment
       ? {
           ...t.activeEmployment,
           completedOrdersInJob: t.activeEmployment.completedOrdersInJob + 1,
           totalEarnedInJob: round2(t.activeEmployment.totalEarnedInJob + netPayout),
+          onTimeOrdersInJob: (t.activeEmployment.onTimeOrdersInJob ?? 0) + (onTime ? 1 : 0),
+          lateOrdersInJob: (t.activeEmployment.lateOrdersInJob ?? 0) + (onTime ? 0 : 1),
+          onTimeStreakInJob: onTime ? (t.activeEmployment.onTimeStreakInJob ?? 0) + 1 : 0,
+          monthlyOrdersCount: (t.activeEmployment.monthlyOrdersCount ?? 0) + 1,
+          monthlyOnTimeCount: (t.activeEmployment.monthlyOnTimeCount ?? 0) + (onTime ? 1 : 0),
+          totalPunctualityBonusesEarned: round2(
+            (t.activeEmployment.totalPunctualityBonusesEarned ?? 0) + totalBonus
+          ),
         }
       : null,
+    company:
+      isOwnTruck && t.company.founded
+        ? {
+            ...t.company,
+            punctualityScorePct: nextCompanyScore,
+            onTimeDeliveriesCount: (t.company.onTimeDeliveriesCount ?? 0) + (onTime ? 1 : 0),
+            lateDeliveriesCount: (t.company.lateDeliveriesCount ?? 0) + (onTime ? 0 : 1),
+            totalPunctualityBonusesPln: round2(
+              (t.company.totalPunctualityBonusesPln ?? 0) +
+                baseOnTimeBonus +
+                expressBonus +
+                qualityBonus +
+                streakBonus +
+                companyJitBonus
+            ),
+            totalRevenue: round2(t.company.totalRevenue + baseShare + totalBonus),
+          }
+        : t.company,
     completedOrders: [
       {
         id: uid('comp'),
@@ -2053,7 +2344,11 @@ export function completeActiveOrderDelivery(
         cargoLabel: ord.cargoLabel,
         distanceKm: ord.distanceKm,
         basePayout: baseShare,
-        bonusPayout: round2(onTimeBonus + jobBonus),
+        bonusPayout: totalBonus,
+        expressBonus,
+        qualityBonus,
+        streakBonus,
+        streakAtDelivery,
         deductions: round2(latePenalty + damagePenalty + tollDeduction + taxDeduction),
         netPayout,
         onTime,
@@ -2077,14 +2372,21 @@ export function completeActiveOrderDelivery(
     `Fracht: ${ord.originCity} → ${ord.destinationCity} (${ord.cargoLabel})`,
     baseShare
   );
-  if (onTimeBonus + jobBonus > 0) {
+  if (totalBonus > 0) {
+    const tags: string[] = [];
+    if (baseOnTimeBonus > 0) tags.push('termin');
+    if (expressBonus > 0) tags.push('ekspres');
+    if (qualityBonus > 0) tags.push('bez szkód');
+    if (streakBonus > 0) tags.push(`seria ×${streakAtDelivery}`);
+    if (jobBonus > 0) tags.push('premia firmowa');
+    if (companyJitBonus > 0) tags.push('JIT firmy');
     nextT = appendLedger(
       nextT,
       save.currentDate,
       'income',
       'bonus',
-      `Premia terminowa / firmowa (${ord.clientCompany})`,
-      onTimeBonus + jobBonus
+      `Premie za terminowość (${tags.join(', ')} · ${ord.clientCompany})`,
+      totalBonus
     );
   }
   if (tollDeduction > 0) {
@@ -2106,10 +2408,15 @@ export function completeActiveOrderDelivery(
     }
   );
 
+  const bonusSummary =
+    onTime && totalBonus > 0
+      ? `terminowo · premie i bonusy: +${formatPLN(totalBonus)}${isExpress ? ' (Ekspres!)' : ''}${streakAtDelivery >= 3 ? ` (Seria ${streakAtDelivery})` : ''}`
+      : 'opóźnienie -22% oraz utrata premii terminowej';
+
   return {
     ok: true,
     nextState: nextWithXp,
-    message: `Dostawa potwierdzona! Przelano na konto ${formatPLN(netPayout)} (${onTime ? 'terminowo + premia!' : 'opóźnienie -22%'}).`,
+    message: `Dostawa potwierdzona! Przelano na konto ${formatPLN(netPayout)} (${bonusSummary}).`,
   };
 }
 
@@ -3383,6 +3690,31 @@ export function signCompanyContract(
       },
     },
     message: `Podpisano kontrakt spedycyjny „${title}” (+${formatPLN(dailyBonus)}/dzień przez ${days} dni).`,
+  };
+}
+
+export function setCompanyBonusPolicyTier(
+  save: SaveGame,
+  tier: CompanyBonusPolicyTier
+): { ok: boolean; nextState: SaveGame; message: string } {
+  const t = getTruckingState(save);
+  if (!t.company.founded) {
+    return { ok: false, nextState: save, message: 'Najpierw załóż własną firmę transportową.' };
+  }
+  const spec = COMPANY_BONUS_POLICIES[tier];
+  return {
+    ok: true,
+    nextState: {
+      ...save,
+      trucking: {
+        ...t,
+        company: {
+          ...t.company,
+          bonusPolicyTier: tier,
+        },
+      },
+    },
+    message: `Zmieniono politykę premii za terminowość firmy na: ${spec.title}.`,
   };
 }
 

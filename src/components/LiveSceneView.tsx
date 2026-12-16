@@ -526,11 +526,13 @@ import { CarjackingPanel } from './CarjackingPanel';
 import { ForcedRidePanel } from './ForcedRidePanel';
 import { DziuplaDriveInModal } from './DziuplaDriveInModal';
 import { StolenVictimPhoneModal } from './StolenVictimPhoneModal';
+import { StolenCarSearchModal } from './StolenCarSearchModal';
 import {
   ActiveCarjackingScene,
   ActiveForcedRideState,
   cancelUnattendedIdlingCarTheft,
   CarjackingAction,
+  computeRobberyPoliceReportDelay,
   createDriverProfileForTrafficCar,
   DZIUPLA_DRIVE_IN_POS,
   DZIUPLA_ROAD_EXIT_POS,
@@ -538,6 +540,7 @@ import {
   DziuplaSaleChannel,
   ensureTrafficCarVehicleIdentity,
   evaluateDriverRobberyAction,
+  findNearbyForcedRideBankSpot,
   ForcedRideDestinationOption,
   ForcedRideDrivingStyle,
   getForcedRideDestinations,
@@ -545,15 +548,19 @@ import {
   getInitialDriverDialogue,
   getPlayerRobberyWeapon,
   isCarjackableTrafficCar,
+  queueStandaloneDelayedDriverRobberyReport,
   registerStolenVictimPhone,
   resolveCarjackingIncidentReport,
   resolveCarjackingMoneyTaken,
   resolveCarjackingVehicleStolen,
   resolveDriverMoneyRequest,
+  resolveForcedRideBankCoercion,
   resolveForcedRideDriverEjection,
+  resolveStolenCarSearch,
   resolveUnattendedIdlingCarTheft,
   retrieveCarFromDziuplaToDrive,
   sellCarAtDziuplaFence,
+  StolenCarSearchResult,
   storeCarInDziuplaUnlimited,
   TrafficDriverProfile,
 } from '../game/carjackingSystem';
@@ -1548,6 +1555,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [wcUseCannabisGrams, setWcUseCannabisGrams] = useState<number>(0.5);
   const [wcUsePowderGrams, setWcUsePowderGrams] = useState<number>(0.5);
   const [openCarStashModal, setOpenCarStashModal] = useState(false);
+  const [stolenCarSearchModalState, setStolenCarSearchModalState] = useState<{
+    carId: string;
+    result: StolenCarSearchResult | null;
+  } | null>(null);
   const [openInventoryModal, setOpenInventoryModal] = useState(false);
   const [openStolenPhoneId, setOpenStolenPhoneId] = useState<string | null>(null);
   const [passengerAskAmount, setPassengerAskAmount] = useState<number>(100);
@@ -1708,6 +1719,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       openHomeTableModal ||
       Boolean(openWcToiletModal) ||
       openCarStashModal ||
+      Boolean(stolenCarSearchModalState) ||
       openInventoryModal ||
       Boolean(openStolenPhoneId) ||
       openCarSleepModal ||
@@ -1912,6 +1924,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       setOpenUnderBedModal(false);
       setOpenHomeTableModal(false);
       setOpenCarStashModal(false);
+      setStolenCarSearchModalState(null);
       setOpenInventoryModal(false);
       setOpenCarSleepModal(false);
       setOpenMegaGymModal(false);
@@ -2629,6 +2642,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     setDriveStyleMenuOpen(false);
     setInfotainmentOpen(false);
     setOpenCarStashModal(false);
+    setStolenCarSearchModalState(null);
     setOpenCarSleepModal(false);
     carRadioAudio.stopAll();
     carEngineAudio.stop();
@@ -2968,6 +2982,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     setDriveStyleMenuOpen(false);
     setInfotainmentOpen(false);
     setOpenCarStashModal(false);
+    setStolenCarSearchModalState(null);
     setOpenCarSleepModal(false);
     carRadioAudio.stopAll();
     carEngineAudio.stop();
@@ -3333,6 +3348,29 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         targetCar.stoppedByPlayerUntilMs = 0;
         targetCar.braking = false;
       }
+      if (cur.driverExited && cur.carSurrendered && (cur.delayedReportMinutes ?? 0) > 0) {
+        const sNow = saveRef.current;
+        const secluded = evaluateSecludedLocation({
+          x: cur.carX,
+          y: cur.carY,
+          currentTimeMinutes: sNow.currentTimeMinutes,
+          trafficCars: trafficCarsRef.current,
+          pedestrians: pedestriansRef.current,
+          excludeCarId: cur.carId,
+        });
+        const locationLabel = getRoadZoneInfoAtPoint(cur.carX, cur.carY).roadName;
+        const queued = queueStandaloneDelayedDriverRobberyReport(sNow, {
+          driver: cur.driver,
+          weaponName: cur.weapon.name,
+          secluded,
+          phoneStolen: Boolean(cur.phoneTaken),
+          witnessesCount: cur.witnessCount,
+          locationLabel,
+        });
+        saveRef.current = queued.nextState;
+        onUpdateSaveRef.current(queued.nextState);
+        showToast('ok', queued.message);
+      }
     }
     carjackingSceneRef.current = null;
     setActiveCarjackingScene(null);
@@ -3353,6 +3391,22 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     const targetCar = trafficCarsRef.current.find((c) => c.id === baseScene.carId);
     const locationLabel = getRoadZoneInfoAtPoint(baseScene.carX, baseScene.carY).roadName;
     const wasDaylight = sNow.currentTimeMinutes >= 360 && sNow.currentTimeMinutes <= 1260;
+    const secludedNow = evaluateSecludedLocation({
+      x: baseScene.carX,
+      y: baseScene.carY,
+      currentTimeMinutes: sNow.currentTimeMinutes,
+      trafficCars: trafficCarsRef.current,
+      pedestrians: pedestriansRef.current,
+      excludeCarId: baseScene.carId,
+    });
+    const phoneWillBeTaken = Boolean(baseScene.phoneTaken || ev.takesVictimPhone);
+    const delayInfo = computeRobberyPoliceReportDelay({
+      secluded: secludedNow,
+      phoneStolen: phoneWillBeTaken,
+      witnessCount: baseScene.witnessCount,
+    });
+    const isDelayedEjection = Boolean(ev.driverExits && ev.carSurrendered && delayInfo.isDelayed);
+    const effectiveCallsPoliceNow = isDelayedEjection ? false : ev.callsPoliceImmediately;
 
     let nextSaveState = sNow;
     let saveMutated = false;
@@ -3364,7 +3418,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         cashAmount: ev.cashGained,
         weaponName: baseScene.weapon.name,
         witnessesCount: baseScene.witnessCount,
-        reportedImmediately: ev.callsPoliceImmediately || baseScene.witnessCallingPolice,
+        reportedImmediately: effectiveCallsPoliceNow || baseScene.witnessCallingPolice,
         wasDaylight,
         locationLabel,
         stressDelta: ev.playerStressGain,
@@ -3390,7 +3444,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       );
     }
 
-    if (ev.driverResists || (ev.driverFleesInCar && ev.callsPoliceImmediately)) {
+    if (ev.driverResists || (ev.driverFleesInCar && effectiveCallsPoliceNow)) {
       const incRes = resolveCarjackingIncidentReport(nextSaveState, {
         driver: baseScene.driver,
         weaponName: baseScene.weapon.name,
@@ -3400,7 +3454,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         driverResisted: ev.driverResists,
         energyLoss: ev.playerEnergyLoss,
         stressDelta: ev.playerStressGain,
-        reportedImmediately: ev.callsPoliceImmediately || baseScene.witnessCallingPolice,
+        reportedImmediately: effectiveCallsPoliceNow || baseScene.witnessCallingPolice,
       });
       nextSaveState = incRes.nextState;
       saveMutated = true;
@@ -3431,11 +3485,17 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       onUpdateSaveRef.current(nextSaveState);
     }
 
-    if (ev.callsPoliceImmediately && !ev.driverResists && ev.cashGained <= 0) {
+    if (effectiveCallsPoliceNow && !ev.driverResists && ev.cashGained <= 0) {
       playLiveSfx('alarm');
       triggerPolicePatrolAlertNear(baseScene.carX, baseScene.carY);
     } else if (ev.driverExits) {
       playLiveSfx('door');
+      if (isDelayedEjection && ev.cashGained <= 0) {
+        showToast(
+          'ok',
+          `⏱️ ${delayInfo.terrainShort} (~${delayInfo.nearestBuildingMeters} m do zabudowań) — zgłoszenie kradzieży z rozbojem na 112 za ok. ${delayInfo.delayMinutes} min!`
+        );
+      }
     } else if (ev.driverFleesInCar) {
       playLiveSfx('engine');
     }
@@ -3453,6 +3513,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       }
     }
 
+    const effectiveStatusNote = isDelayedEjection
+      ? `⏱️ ${delayInfo.reasonLabel} — powiadomienie policji o kradzieży z rozbojem za ok. ${delayInfo.delayMinutes} min!`
+      : ev.statusNote;
+
     const updatedScene: ActiveCarjackingScene = {
       ...baseScene,
       driver: {
@@ -3465,9 +3529,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       cashFlyingAmount: ev.cashGained > 0 ? ev.cashGained : baseScene.cashFlyingAmount,
       driverExitProgress: ev.driverExits ? 0 : baseScene.driverExitProgress,
       driverHandsUp: ev.driverExits ? !ev.driverPulledOut : baseScene.driverHandsUp,
-      driverCallingPolice: baseScene.driverCallingPolice || ev.callsPoliceImmediately,
+      driverCallingPolice: isDelayedEjection
+        ? false
+        : baseScene.driverCallingPolice || effectiveCallsPoliceNow,
       driverDialogue: ev.dialogue,
-      statusNote: ev.statusNote,
+      statusNote: effectiveStatusNote,
       victimDecisionTag: ev.victimDecisionTag,
       fearLevel: clamp(baseScene.fearLevel + ev.fearDelta, 0, 100),
       weaponShown: baseScene.weaponShown || Boolean(ev.marksWeaponShown),
@@ -3478,7 +3544,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         (ev.marksWeaponShown || ev.marksWeaponPressed || ev.marksThreatened ? 1 : 0),
       driverPulledOut: baseScene.driverPulledOut || Boolean(ev.driverPulledOut),
       moneyTaken: baseScene.moneyTaken || ev.cashGained > 0,
-      phoneTaken: Boolean(baseScene.phoneTaken || ev.takesVictimPhone),
+      phoneTaken: phoneWillBeTaken,
       stolenPhoneRecordId: takenPhoneRecordId,
       driverExited: baseScene.driverExited || ev.driverExits,
       carSurrendered: baseScene.carSurrendered || ev.carSurrendered,
@@ -3490,6 +3556,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             : baseScene.negotiationOfferedAmount,
       personalityRevealed: baseScene.personalityRevealed || ev.revealPersonality,
       resolvedEnded: Boolean(ev.closeAfterDelaySec !== null),
+      delayedReportMinutes: isDelayedEjection
+        ? delayInfo.delayMinutes
+        : baseScene.delayedReportMinutes ?? null,
+      delayedReportReason: isDelayedEjection
+        ? delayInfo.reasonLabel
+        : baseScene.delayedReportReason ?? null,
     };
 
     carjackingSceneRef.current = updatedScene;
@@ -3770,6 +3842,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       setDriveStyleMenuOpen(false);
       setInfotainmentOpen(false);
       setOpenCarStashModal(false);
+      setStolenCarSearchModalState(null);
       setOpenCarSleepModal(false);
       carRadioAudio.stopAll();
       carEngineAudio.stop();
@@ -3929,6 +4002,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       blikDemanded: false,
       cashGained: 0,
       blikGained: 0,
+      bankCashWithdrawn: false,
+      bankCashGained: 0,
+      bankLoanTaken: false,
+      bankLoanGained: 0,
       distanceDrivenPx: 0,
       ejectionSummary: null,
     };
@@ -4179,6 +4256,127 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     showToast(res.accepted ? 'ok' : 'err', res.message);
   };
 
+  const handleDriveForcedRideToNearestBank = () => {
+    const cur = forcedRideRef.current;
+    if (!cur || cur.phase === 'driver_ejected') return;
+    const liveCar = trafficCarsRef.current.find((c) => c.id === cur.carId);
+    const carX = liveCar ? liveCar.x : charRef.current.x;
+    const carY = liveCar ? liveCar.y : charRef.current.y;
+    const bankTargets = getForcedRideDestinations(saveRef.current).filter(
+      (d) => d.category === 'bank_atm'
+    );
+    if (bankTargets.length === 0) {
+      showToast('err', 'Brak oddziałów bankowych lub bankomatów na mapie.');
+      return;
+    }
+    const sorted = [...bankTargets].sort((a, b) => {
+      const distA = Math.hypot(a.pos.x - carX, a.pos.y - carY);
+      const distB = Math.hypot(b.pos.x - carX, b.pos.y - carY);
+      return distA - distB;
+    });
+    handleSelectForcedRideDestination(sorted[0]);
+    showToast('ok', `🏦 Rozkazałeś kierowcy jechać pod ${sorted[0].shortLabel}!`);
+  };
+
+  const handleForcedRideBankAction = (action: 'withdraw_cash' | 'take_loan') => {
+    const cur = forcedRideRef.current;
+    if (!cur || cur.phase === 'driver_ejected') return;
+    if (action === 'withdraw_cash' && cur.bankCashWithdrawn) {
+      showToast('err', 'Kierowca już wyczyścił limit wypłat w bankomacie.');
+      return;
+    }
+    if (action === 'take_loan' && cur.bankLoanTaken) {
+      showToast('err', 'Kierowca już wziął pożyczkę i oddał gotówkę.');
+      return;
+    }
+
+    const liveCar = trafficCarsRef.current.find((c) => c.id === cur.carId);
+    const carX = liveCar ? liveCar.x : charRef.current.x;
+    const carY = liveCar ? liveCar.y : charRef.current.y;
+    const sNow = saveRef.current;
+    const destinations = getForcedRideDestinations(sNow);
+    const bankSpot = findNearbyForcedRideBankSpot({ x: carX, y: carY }, destinations);
+
+    const secluded = evaluateSecludedLocation({
+      x: carX,
+      y: carY,
+      currentTimeMinutes: sNow.currentTimeMinutes,
+      trafficCars: trafficCarsRef.current,
+      pedestrians: pedestriansRef.current,
+      excludeCarId: cur.carId,
+    });
+    const locationLabel = getRoadZoneInfoAtPoint(carX, carY).roadName;
+
+    const res = resolveForcedRideBankCoercion(sNow, {
+      action,
+      driver: cur.driver,
+      weaponName: cur.weapon.name,
+      fearLevel: cur.fearLevel,
+      bankSpot,
+      isNight: secluded.isNight,
+      witnessesCount: secluded.nearbyPedCount + Math.min(2, secluded.nearbyTrafficCount),
+      phoneStolen: cur.phoneStolen,
+      locationLabel,
+    });
+
+    if (res.error) {
+      showToast('err', res.error);
+      return;
+    }
+
+    saveRef.current = res.nextState;
+    onUpdateSaveRef.current(res.nextState);
+
+    if (res.reportedToPolice) {
+      triggerPolicePatrolAlertNear(carX, carY);
+      playLiveSfx('alarm');
+    }
+
+    if (res.driverFledAtBank) {
+      if (liveCar) {
+        liveCar.abandonedForPlayer = true;
+        liveCar.forcedRideActive = false;
+        liveCar.hasDriverInside = false;
+        liveCar.speed = 0;
+        liveCar.braking = false;
+      }
+      handleExitPassengerVehicle();
+      showToast('err', res.message);
+      return;
+    }
+
+    playLiveSfx('cash');
+    const nextRide: ActiveForcedRideState = {
+      ...cur,
+      driverDialogue: res.driverDialogue,
+      bankCashWithdrawn: action === 'withdraw_cash' ? true : cur.bankCashWithdrawn,
+      bankCashGained: (cur.bankCashGained || 0) + (action === 'withdraw_cash' ? res.cashGained : 0),
+      bankLoanTaken: action === 'take_loan' ? true : cur.bankLoanTaken,
+      bankLoanGained: (cur.bankLoanGained || 0) + (action === 'take_loan' ? res.cashGained : 0),
+    };
+    forcedRideRef.current = nextRide;
+    setActiveForcedRide(nextRide);
+    showToast('ok', res.message);
+  };
+
+  const handleSearchDrivenStolenCar = (carId: string) => {
+    const res = resolveStolenCarSearch(saveRef.current, carId);
+    if (res.error) {
+      showToast('err', res.error);
+      setStolenCarSearchModalState({ carId, result: null });
+      return;
+    }
+    saveRef.current = res.nextState;
+    onUpdateSaveRef.current(res.nextState);
+    if (res.totalCashGained > 0) {
+      playLiveSfx('cash');
+    } else {
+      playLiveSfx('door');
+    }
+    setStolenCarSearchModalState({ carId, result: res });
+    showToast('ok', res.summaryMessage);
+  };
+
   const handleSelectForcedRideDestination = (dest: ForcedRideDestinationOption) => {
     const cur = forcedRideRef.current;
     if (!cur) return;
@@ -4329,11 +4527,17 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       waypoints: [],
       phoneStolen: stealPhoneFinal,
       stolenPhoneRecordId: res.stolenPhoneRecord?.id ?? cur.stolenPhoneRecordId ?? null,
-      driverDialogue: stealPhoneFinal
-        ? '„Wysiadam! Zostawiam auto i telefon, tylko daj mi uciec!”'
-        : '„Wysiadam! Pożałujesz tego, dzwonię na policję!”',
+      driverDialogue:
+        res.delayedReportMinutes > 0
+          ? stealPhoneFinal
+            ? '„Wysiadam! Zostawiam auto i telefon... Muszę stąd iść pieszo przez te bezdroża!”'
+            : '„Wysiadam! Biegnę w stronę zabudowań — jak tylko złapię zasięg, dzwonię na 112!”'
+          : stealPhoneFinal
+            ? '„Wysiadam! Zostawiam auto i telefon, tylko daj mi uciec!”'
+            : '„Wysiadam! Pożałujesz tego, dzwonię na policję!”',
       ejectionSummary: {
         reportedToPolice: res.reportedToPolice,
+        delayedReportMinutes: res.delayedReportMinutes > 0 ? res.delayedReportMinutes : null,
         cleanEscapeChancePct: res.cleanEscapeChancePct,
         message: res.message,
         carSurrendered: true,
@@ -4387,27 +4591,36 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     const locationLabel = getRoadZoneInfoAtPoint(carX, carY).roadName;
     const wasDaylight = sNow.currentTimeMinutes >= 360 && sNow.currentTimeMinutes <= 1260;
 
+    const secludedAtTakeover = evaluateSecludedLocation({
+      x: carX,
+      y: carY,
+      currentTimeMinutes: sNow.currentTimeMinutes,
+      trafficCars: trafficCarsRef.current,
+      pedestrians: pedestriansRef.current,
+      excludeCarId: targetCar?.id,
+    });
+
     const stealRes = preResolved
       ? {
           nextState: sNow,
           stolenCar: preResolved.stolenCar,
           reportedToPolice: preResolved.reportedToPolice,
+          delayedReportMinutes: 0,
           message: `🚗 Przejąłeś stery ${preResolved.stolenCar.config.brand} ${preResolved.stolenCar.config.modelName} [${preResolved.stolenCar.plateNumber}]!`,
         }
-      : (() => {
-          const r = resolveCarjackingVehicleStolen(sNow, {
-            driver: driverProfile,
-            weaponName,
-            witnessesCount,
-            wasDaylight,
-            locationLabel,
-            parkX: carX,
-            parkY: carY,
-            parkAngle: carAngle,
-            stressDelta: 12,
-          });
-          return { ...r, reportedToPolice: true };
-        })();
+      : resolveCarjackingVehicleStolen(sNow, {
+          driver: driverProfile,
+          weaponName,
+          witnessesCount,
+          wasDaylight,
+          locationLabel,
+          parkX: carX,
+          parkY: carY,
+          parkAngle: carAngle,
+          stressDelta: 12,
+          secluded: secludedAtTakeover,
+          phoneStolen: Boolean(curScene?.phoneTaken),
+        });
 
     // Remove hijacked traffic vehicle from road traffic list (it's now the player's driven vehicle!)
     if (targetCar) {
@@ -8231,7 +8444,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         Boolean(sNow.isRidingBikeInLive) &&
         (sNow.intoxicationLevel || 0) >= 20;
       const osintMods = getPoliceSurveillanceModifiers(sNow);
-      const isDrivingStolen = isDrivingNow && Boolean(activeOwnedCarRef.current?.isStolenUnregistered);
+      const isDrivingStolen =
+        isDrivingNow &&
+        Boolean(activeOwnedCarRef.current?.isStolenUnregistered) &&
+        activeOwnedCarRef.current?.stolenReportedToPolice !== false;
       const isNonHomologatedRoadDrive =
         isDrivingNow &&
         Boolean(
@@ -8803,9 +9019,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               const arrivedRide: ActiveForcedRideState = {
                 ...activeFr,
                 phase: 'arrived',
-                driverDialogue: secludedHere.isSecluded
-                  ? '„Dojechaliśmy... Tu nikogo nie ma. Proszę, nie rób mi krzywdy!”'
-                  : '„Jesteśmy pod wskazanym adresem... Co teraz?!”',
+                driverDialogue:
+                  activeFr.destination?.category === 'bank_atm'
+                    ? `„Dojechaliśmy pod ${activeFr.destination.shortLabel}... Mam wypłacić gotówkę z bankomatu czy wziąć pożyczkę?”`
+                    : secludedHere.isSecluded
+                      ? '„Dojechaliśmy... Tu nikogo nie ma. Proszę, nie rób mi krzywdy!”'
+                      : '„Jesteśmy pod wskazanym adresem... Co teraz?!”',
               };
               forcedRideRef.current = arrivedRide;
               setActiveForcedRide(arrivedRide);
@@ -11071,6 +11290,32 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     };
   }, [isDrivingMode, onDrivingModeChange]);
 
+  const prevPendingRobberyIdsRef = useRef<string[]>(
+    (save.legal?.pendingPoliceRobberyReports || []).map((r) => r.id)
+  );
+  useEffect(() => {
+    const currentIds = (save.legal?.pendingPoliceRobberyReports || []).map((r) => r.id);
+    const prevIds = prevPendingRobberyIdsRef.current;
+    const currentSet = new Set(currentIds);
+    const expiredAny = prevIds.some((id) => !currentSet.has(id));
+    prevPendingRobberyIdsRef.current = currentIds;
+
+    if (expiredAny) {
+      playLiveSfx('alarm');
+      const noticeText =
+        save.legal?.lastLegalNotice?.text ||
+        '🚨 Wyrzucony kierowca dotarł do zabudowań i zgłosił kradzież z rozbojem na 112!';
+      showToast('err', noticeText);
+      if (
+        !isPlayerInPrison(save) &&
+        save.legal?.wantedByPolice &&
+        (characterLocation === 'outside' || isDrivingMode)
+      ) {
+        triggerPolicePatrolAlertNear(charRef.current.x, charRef.current.y);
+      }
+    }
+  }, [save.legal?.pendingPoliceRobberyReports, save.legal?.lastLegalNotice, save.legal?.wantedByPolice, characterLocation, isDrivingMode]);
+
   const wasDrivingModeRef = useRef<boolean>(initialDrivingActive);
   useEffect(() => {
     if (isDrivingMode && !wasDrivingModeRef.current) {
@@ -12699,6 +12944,25 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             </div>
           )}
 
+          {!inPrison && (legalState.pendingPoliceRobberyReports?.length ?? 0) > 0 && (() => {
+            const pendingReports = legalState.pendingPoliceRobberyReports || [];
+            const nextPending = pendingReports.reduce(
+              (best, cur) => (cur.remainingMinutes < best.remainingMinutes ? cur : best),
+              pendingReports[0]
+            );
+            const remMin = Math.max(1, Math.ceil(nextPending.remainingMinutes));
+            return (
+              <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg bg-amber-950/92 border border-amber-400/70 px-2.5 py-1 text-[10px] font-semibold text-amber-100 shadow">
+                <Siren className="w-3 h-3 text-amber-300 shrink-0" />
+                <span>
+                  ⏱️ Zgłoszenie rozboju (112) za ~{remMin} min
+                  {pendingReports.length > 1 ? ` (+${pendingReports.length - 1})` : ''} ·{' '}
+                  {nextPending.vehicleLabel}
+                </span>
+              </div>
+            );
+          })()}
+
           {activeHidingAlley && !inPrison && (
             <div className="pointer-events-auto inline-flex items-center gap-1 rounded-lg border border-emerald-400/70 bg-emerald-950/92 px-2.5 py-1 text-[10px] font-bold text-emerald-200 shadow">
               <span>🛡️ UKRYTY ({activeHidingAlley.name})</span>
@@ -13449,6 +13713,22 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 📍 Trasa GPS
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                if (activeDriveRef.current) {
+                  activeDriveRef.current.braking = true;
+                }
+                setStolenCarSearchModalState({ carId: activeOwnedCar.id, result: null });
+              }}
+              className={`shrink-0 rounded-lg border px-2 py-0.5 text-[10px] font-extrabold cursor-pointer whitespace-nowrap ${
+                activeOwnedCar.stolenCarSearched
+                  ? 'border-emerald-400/60 bg-emerald-900/70 hover:bg-emerald-800/80 text-emerald-100'
+                  : 'border-sky-400/75 bg-sky-600/90 hover:bg-sky-500 text-white'
+              }`}
+            >
+              {activeOwnedCar.stolenCarSearched ? '✅ Przeszukano' : '🔍 Przeszukaj pojazd'}
+            </button>
             {activeOwnedCar.idlingShopTheftOrigin && (
               <button
                 type="button"
@@ -16051,6 +16331,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           pedestrians: pedestriansRef.current,
           excludeCarId: activeForcedRide.carId,
         });
+        const destinationsNow = getForcedRideDestinations(save);
+        const nearbyBankSpot = findNearbyForcedRideBankSpot(
+          { x: curX, y: curY },
+          destinationsNow
+        );
         const distToTarget = activeForcedRide.destination
           ? Math.hypot(
               activeForcedRide.destination.pos.x - curX,
@@ -16061,15 +16346,19 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           <div className="pointer-events-none fixed inset-x-2 bottom-3 z-40 flex justify-center sm:justify-start sm:left-3 sm:right-auto">
             <ForcedRidePanel
               ride={activeForcedRide}
-              destinations={getForcedRideDestinations(save)}
+              destinations={destinationsNow}
               secludedInfo={secludedNow}
               hasBalaclava={Boolean(save.equippedGear?.balaclavaId)}
               distanceToTargetPx={distToTarget}
+              nearbyBankSpot={nearbyBankSpot}
               onSelectDestination={handleSelectForcedRideDestination}
               onChangeDrivingStyle={handleChangeForcedRideStyle}
               onStealPhone={handleStealForcedRidePhone}
               onDemandCash={(amount) => handleDemandForcedRideMoney('cash', amount)}
               onDemandBlik={(amount) => handleDemandForcedRideMoney('blik', amount)}
+              onDriveToNearestBank={handleDriveForcedRideToNearestBank}
+              onForceBankCash={() => handleForcedRideBankAction('withdraw_cash')}
+              onForceBankLoan={() => handleForcedRideBankAction('take_loan')}
               onOpenVictimPhone={() =>
                 setOpenStolenPhoneId(activeForcedRide.stolenPhoneRecordId || 'open')
               }
@@ -16102,6 +16391,20 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           stylePos = { left, top, width: panelW };
         }
 
+        const carjackSecluded = evaluateSecludedLocation({
+          x: activeCarjackingScene.carX,
+          y: activeCarjackingScene.carY,
+          currentTimeMinutes: save.currentTimeMinutes,
+          trafficCars: trafficCarsRef.current,
+          pedestrians: pedestriansRef.current,
+          excludeCarId: activeCarjackingScene.carId,
+        });
+        const carjackDelayPreview = computeRobberyPoliceReportDelay({
+          secluded: carjackSecluded,
+          phoneStolen: Boolean(activeCarjackingScene.phoneTaken),
+          witnessCount: activeCarjackingScene.witnessCount,
+        });
+
         return (
           <div
             className={
@@ -16114,6 +16417,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             <CarjackingPanel
               scene={activeCarjackingScene}
               hasBalaclava={Boolean(save.equippedGear?.balaclavaId)}
+              robberyDelayPreview={carjackDelayPreview}
               onAction={handleCarjackingAction}
               onEnterHijackedCar={() => handleEnterHijackedCar()}
               onOpenVictimPhone={(phoneId) => setOpenStolenPhoneId(phoneId || 'open')}
@@ -16231,6 +16535,21 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           onClose={() => setOpenDziuplaDriveInModal(false)}
         />
       )}
+
+      {stolenCarSearchModalState && (() => {
+        const searchedCar = (save.ownedCars || []).find(
+          (c) => c.id === stolenCarSearchModalState.carId
+        );
+        if (!searchedCar) return null;
+        return (
+          <StolenCarSearchModal
+            car={searchedCar}
+            searchResult={stolenCarSearchModalState.result}
+            onPerformSearch={() => handleSearchDrivenStolenCar(searchedCar.id)}
+            onClose={() => setStolenCarSearchModalState(null)}
+          />
+        );
+      })()}
 
       {/* Post-Escape Chop Shop Choice Modal (Store in Owned Hideout vs Sell to Fence) */}
       {pendingChopShopSession && (() => {

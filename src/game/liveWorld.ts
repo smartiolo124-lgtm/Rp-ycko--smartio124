@@ -8481,6 +8481,7 @@ export interface SecludedLocationInfo {
   terrainLabel: string;
   inForest: boolean;
   farOutsideVillageHouses: boolean;
+  isForestOrFieldFarFromBuildings: boolean;
   isSecluded: boolean;
   isNight: boolean;
   isDuskOrNight: boolean;
@@ -8593,13 +8594,20 @@ export function evaluateSecludedLocation(params: {
         ? 'urban'
         : 'open_rural';
 
+  const isForestOrFieldFarFromBuildings =
+    inForest ||
+    farOutsideVillageHouses ||
+    (terrainKind === 'open_rural' && nearestHouseDist >= 320);
+
   const terrainLabel =
     terrainKind === 'forest'
-      ? '🌲 Głęboki las (z dala od ludzi)'
+      ? '🌲 Głęboki las (z dala od budynków)'
       : terrainKind === 'far_village'
-        ? '🌾 Wieś daleko poza domami'
+        ? '🌾 Pole / wieś daleko poza domami'
         : terrainKind === 'open_rural'
-          ? '🛤️ Droga poza zabudową'
+          ? nearestHouseDist >= 320
+            ? '🌾 Otwarte pole poza zabudową'
+            : '🛤️ Droga poza zabudową'
           : '🏙️ Teren zabudowany (domy i sklepy)';
 
   return {
@@ -8607,6 +8615,7 @@ export function evaluateSecludedLocation(params: {
     terrainLabel,
     inForest,
     farOutsideVillageHouses,
+    isForestOrFieldFarFromBuildings,
     isSecluded,
     isNight,
     isDuskOrNight,

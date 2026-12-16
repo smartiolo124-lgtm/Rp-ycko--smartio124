@@ -16,18 +16,20 @@ import {
   Vec2,
 } from './liveWorld';
 import type { VehicleSeatId } from './hitchhikeAndSeatSystem';
-import { getZabkaItemById } from './realEstate';
+import { getZabkaItemById, MAX_BACKPACK_CAPACITY } from './realEstate';
 import {
   buildVehicleTheftRestitutionFine,
   pickJudgeForCase,
   updateCaseRegistryStatus,
 } from './justiceSystem';
 import {
+  BackpackItemStack,
   BankTransaction,
   CourtCaseRecord,
   DriverRobberyCrimeRecord,
   LegalState,
   LifeEventItem,
+  PendingPoliceRobberyReport,
   SaveGame,
   StolenVehicleCrimeRecord,
   StolenVictimPhoneRecord,
@@ -101,6 +103,9 @@ export interface TrafficDriverProfile {
   paintHex: string;
   cashOnHand: number;
   bankBlikLimit?: number;
+  bankAccountBalancePln?: number;
+  bankLoanLimitPln?: number;
+  atmDailyCashLimitPln?: number;
   phoneModel?: string;
   phoneValuePln?: number;
   relativesContacts?: VictimRelativeContact[];
@@ -147,6 +152,8 @@ export interface ActiveCarjackingScene {
   carAngle: number;
   carLength: number;
   carWidth: number;
+  delayedReportMinutes?: number | null;
+  delayedReportReason?: string | null;
 }
 
 export interface CarjackingActionEvaluation {
@@ -400,6 +407,11 @@ export function createDriverProfileForTrafficCar(car: LiveTrafficCar): TrafficDr
 
   const fullName = `${firstName} ${lastName}`;
   const bankBlikLimit = Math.round(((400 + Math.random() * 1450) * cashTierMult) / 50) * 50;
+  const bankAccountBalancePln = Math.round(((1200 + Math.random() * 4800) * cashTierMult) / 100) * 100;
+  const atmDailyCashLimitPln = Math.round(
+    clampNum((1400 + Math.random() * 2600) * (cashTierMult >= 1.5 ? 1.4 : 1.0), 1200, 6500) / 50
+  ) * 50;
+  const bankLoanLimitPln = Math.round(((4000 + Math.random() * 11500) * cashTierMult) / 500) * 500;
 
   return {
     name: fullName,
@@ -419,6 +431,9 @@ export function createDriverProfileForTrafficCar(car: LiveTrafficCar): TrafficDr
     paintHex: car.paintHex,
     cashOnHand,
     bankBlikLimit,
+    bankAccountBalancePln,
+    bankLoanLimitPln,
+    atmDailyCashLimitPln,
     phoneModel: pickedPhone.model,
     phoneValuePln: pickedPhone.value,
     relativesContacts: generateVictimRelativesForDriver(fullName, marketValue),
@@ -1819,7 +1834,8 @@ export function evaluateDriverRobberyAction(params: {
 
 function buildOwnedCarFromTrafficDriver(
   driver: TrafficDriverProfile,
-  acquiredDate: string
+  acquiredDate: string,
+  options?: { reportedToPolice?: boolean }
 ): OwnedCar {
   const model =
     SHOWROOM_MODELS.find((m) => m.id === driver.modelId) ?? SHOWROOM_MODELS[0];
@@ -1845,10 +1861,327 @@ function buildOwnedCarFromTrafficDriver(
       techPct: 84 + Math.floor(Math.random() * 14),
       isStolenUnregistered: true,
       stolenFromDriverName: driver.name,
-      stolenReportedToPolice: true,
+      stolenReportedToPolice: options?.reportedToPolice ?? true,
     },
     { provenanceOverride: 'stolen_hijacked_key', randomRoll: true }
   );
+}
+
+export interface RobberyPoliceReportDelayResult {
+  isDelayed: boolean;
+  delayMinutes: number;
+  nearestBuildingMeters: number;
+  terrainShort: string;
+  reasonLabel: string;
+}
+
+/**
+ * Computes how long it takes a driver thrown out of their car in a forest or field
+ * far from buildings to reach civilization / phone signal and report the robbery-theft (112).
+ */
+export function computeRobberyPoliceReportDelay(params: {
+  secluded: SecludedLocationInfo;
+  phoneStolen: boolean;
+  witnessCount: number;
+}): RobberyPoliceReportDelayResult {
+  const { secluded, phoneStolen, witnessCount } = params;
+  const nearestBuildingMeters = Math.max(10, Math.round(secluded.nearestHouseDist / 4.2));
+  const terrainShort = secluded.inForest
+    ? 'las z dala od budynków'
+    : secluded.farOutsideVillageHouses
+      ? 'pole / wieś daleko od domów'
+      : secluded.terrainKind === 'open_rural' && secluded.nearestHouseDist >= 320
+        ? 'pole z dala od zabudowań'
+        : 'teren zabudowany';
+
+  const isFarFromBuildings =
+    Boolean(secluded.isForestOrFieldFarFromBuildings) ||
+    secluded.inForest ||
+    secluded.farOutsideVillageHouses ||
+    (secluded.terrainKind === 'open_rural' && secluded.nearestHouseDist >= 320);
+
+  const hasImmediateBystanders =
+    secluded.nearbyPedCount >= 2 || (!secluded.isLowTraffic && witnessCount >= 2);
+
+  if (!isFarFromBuildings || hasImmediateBystanders) {
+    return {
+      isDelayed: false,
+      delayMinutes: 0,
+      nearestBuildingMeters,
+      terrainShort,
+      reasonLabel: hasImmediateBystanders
+        ? 'Świadkowie w pobliżu dzwonią na 112 natychmiast'
+        : 'Blisko budynków — zgłoszenie natychmiastowe',
+    };
+  }
+
+  const distFactor = clampNum((secluded.nearestHouseDist - 260) / 35, 2, 48);
+  const baseTerrainMin = secluded.inForest ? 22 : secluded.farOutsideVillageHouses ? 16 : 11;
+
+  let delayMinutes = 0;
+  if (phoneStolen) {
+    let raw =
+      baseTerrainMin +
+      distFactor * 1.35 +
+      24 +
+      (secluded.isNight ? 14 : secluded.isDuskOrNight ? 6 : 0) +
+      (secluded.isLowTraffic ? 10 : 0);
+    if (witnessCount === 1) {
+      raw *= 0.72;
+    }
+    delayMinutes = Math.round(clampNum(raw, 28, 140));
+  } else {
+    let raw =
+      (secluded.inForest ? 10 : 6) +
+      distFactor * 0.35 +
+      (secluded.isNight ? 4 : 0) +
+      (secluded.isLowTraffic ? 3 : 0);
+    if (witnessCount === 1) {
+      raw *= 0.7;
+    }
+    delayMinutes = Math.round(clampNum(raw, 6, 32));
+  }
+
+  const reasonLabel = `${terrainShort} (~${nearestBuildingMeters} m do budynków)${
+    phoneStolen ? ' · bez telefonu (musi dojść pieszo)' : ' · słaby zasięg / ucieczka pieszo'
+  }`;
+
+  return {
+    isDelayed: true,
+    delayMinutes,
+    nearestBuildingMeters,
+    terrainShort,
+    reasonLabel,
+  };
+}
+
+function queuePendingCarjackingReport(
+  state: SaveGame,
+  input: Omit<PendingPoliceRobberyReport, 'id' | 'createdDate' | 'remainingMinutes'>
+): { nextLegal: LegalState; pendingReport: PendingPoliceRobberyReport } {
+  const cur = state.legal;
+  const pendingReport: PendingPoliceRobberyReport = {
+    ...input,
+    id: makeUid('pend_rob'),
+    createdDate: state.currentDate,
+    remainingMinutes: Math.max(1, Math.round(input.totalDelayMinutes)),
+  };
+  const nextPending = [pendingReport, ...(cur.pendingPoliceRobberyReports || [])].slice(0, 12);
+  const nextLegal: LegalState = {
+    ...cur,
+    pendingPoliceRobberyReports: nextPending,
+  };
+  return { nextLegal, pendingReport };
+}
+
+/**
+ * Advances countdown timers for victims thrown out in forests/fields far from buildings.
+ * When remainingMinutes hits 0, the victim reaches buildings/signal and files the 112 robbery-theft report.
+ */
+export function advancePendingCarjackingReports(
+  state: SaveGame,
+  elapsedMinutes: number
+): {
+  nextState: SaveGame;
+  newlyReported: PendingPoliceRobberyReport[];
+  highlight?: string;
+} {
+  const pending = state.legal?.pendingPoliceRobberyReports || [];
+  if (pending.length === 0 || elapsedMinutes <= 0) {
+    return { nextState: state, newlyReported: [] };
+  }
+
+  const stillPending: PendingPoliceRobberyReport[] = [];
+  const dueReports: PendingPoliceRobberyReport[] = [];
+
+  for (const rep of pending) {
+    const nextRem = Math.max(0, rep.remainingMinutes - elapsedMinutes);
+    if (nextRem > 0) {
+      stillPending.push({ ...rep, remainingMinutes: nextRem });
+    } else {
+      dueReports.push({ ...rep, remainingMinutes: 0 });
+    }
+  }
+
+  if (dueReports.length === 0) {
+    return {
+      nextState: {
+        ...state,
+        legal: {
+          ...state.legal,
+          pendingPoliceRobberyReports: stillPending,
+        },
+      },
+      newlyReported: [],
+    };
+  }
+
+  let workingState: SaveGame = {
+    ...state,
+    legal: {
+      ...state.legal,
+      pendingPoliceRobberyReports: stillPending,
+    },
+  };
+  let highlight: string | undefined;
+
+  for (const rep of dueReports) {
+    const carStillOwned = Boolean(
+      rep.carId &&
+        (workingState.ownedCars || []).some(
+          (c) => c.id === rep.carId && !c.confiscatedByPolice
+        )
+    );
+
+    const legalRes = escalateLegalForCarjacking(workingState, {
+      crimeTitle: rep.crimeTitle,
+      crimeDesc: rep.crimeDesc,
+      estimatedFine: rep.estimatedFine,
+      estimatedPrisonDays: rep.estimatedPrisonDays,
+      wantedDelta: rep.wantedDelta,
+      reportedImmediately: true,
+      stolenPlate: carStillOwned ? rep.stolenPlate : undefined,
+      wasDaylight: rep.wasDaylight,
+      witnessesCount: rep.witnessesCount,
+    });
+
+    const nextOwnedCars = rep.carId
+      ? (workingState.ownedCars || []).map((c) =>
+          c.id === rep.carId ? { ...c, stolenReportedToPolice: true } : c
+        )
+      : workingState.ownedCars;
+
+    const nextHistory = rep.robberyRecordId
+      ? (workingState.driverRobberyHistory || []).map((rec) =>
+          rec.id === rep.robberyRecordId
+            ? {
+                ...rec,
+                reportedToPolice: true,
+                wantedLevelAfter: legalRes.wantedLevelAfter,
+              }
+            : rec
+        )
+      : workingState.driverRobberyHistory;
+
+    const newEvent: LifeEventItem = {
+      id: makeUid('ev_pend_112'),
+      date: workingState.currentDate,
+      title: `🚨 112: Zgłoszono kradzież z rozbojem (${rep.vehicleLabel})`,
+      description: `Kierowca ${rep.victimName}, którego wyrzuciłeś (${rep.terrainLabel}, ${rep.locationLabel}), po ~${rep.totalDelayMinutes} min dotarł do zabudowań / zasięgu i powiadomił policję o kradzieży z rozbojem!${
+        rep.stolenPlate
+          ? carStillOwned
+            ? ` Tablice [${rep.stolenPlate}] trafiły do systemu ANPR.`
+            : ` Pojazd [${rep.stolenPlate}] został wcześniej ukryty lub zbyty w Dziupli.`
+          : ''
+      }`,
+      tone: 'negative',
+    };
+
+    workingState = {
+      ...workingState,
+      ownedCars: nextOwnedCars,
+      legal: {
+        ...legalRes.nextLegal,
+        pendingPoliceRobberyReports: stillPending,
+      },
+      driverRobberyHistory: nextHistory,
+      events: [newEvent, ...(workingState.events || [])].slice(0, 120),
+    };
+
+    highlight = `🚨 Po ~${rep.totalDelayMinutes} min kierowca ${rep.victimName} dotarł do zabudowań i zgłosił kradzież z rozbojem na 112 (${rep.vehicleLabel})!`;
+  }
+
+  return {
+    nextState: workingState,
+    newlyReported: dueReports,
+    highlight,
+  };
+}
+
+/**
+ * Queues a delayed robbery report when the player throws a driver out in a forest/field
+ * far from buildings via roadside confrontation and walks away without taking the car.
+ */
+export function queueStandaloneDelayedDriverRobberyReport(
+  state: SaveGame,
+  params: {
+    driver: TrafficDriverProfile;
+    weaponName: string;
+    secluded: SecludedLocationInfo;
+    phoneStolen: boolean;
+    witnessesCount: number;
+    locationLabel: string;
+  }
+): {
+  nextState: SaveGame;
+  delayMinutes: number;
+  message: string;
+} {
+  const { driver, weaponName, secluded, phoneStolen, witnessesCount, locationLabel } = params;
+  const delayInfo = computeRobberyPoliceReportDelay({
+    secluded,
+    phoneStolen,
+    witnessCount: witnessesCount,
+  });
+  const delayMinutes = Math.max(6, delayInfo.delayMinutes);
+  const robberyRecordId = makeUid('rob');
+
+  const { nextLegal } = queuePendingCarjackingReport(state, {
+    totalDelayMinutes: delayMinutes,
+    crimeTitle: `Rozbój i wyrzucenie kierowcy z auta: ${driver.brand} ${driver.modelName} [${driver.plateNumber}]`,
+    crimeDesc: `Wyrzucono kierowcę (${driver.name}) z pojazdu w terenie niezabudowanym (${secluded.terrainLabel} · ${locationLabel}) przy użyciu: ${weaponName}. Kierowca dotarł do zabudowań po ~${delayMinutes} min i zgłosił kradzież z rozbojem.`,
+    estimatedFine: 6500,
+    estimatedPrisonDays: 540,
+    wantedDelta: 2,
+    stolenPlate: undefined,
+    robberyRecordId,
+    wasDaylight: !secluded.isNight,
+    witnessesCount,
+    locationLabel,
+    terrainLabel: secluded.terrainLabel,
+    victimName: driver.name,
+    vehicleLabel: `${driver.brand} ${driver.modelName}`,
+    phoneStolen,
+  });
+
+  const record: DriverRobberyCrimeRecord = {
+    id: robberyRecordId,
+    date: state.currentDate,
+    type: 'driver_ejected_secluded',
+    victimName: driver.name,
+    vehicleLabel: `${driver.brand} ${driver.modelName}`,
+    plateNumber: driver.plateNumber,
+    vehicleValue: driver.marketValue,
+    cashStolen: 0,
+    weaponUsed: weaponName,
+    witnessesCount,
+    reportedToPolice: false,
+    wantedLevelAfter: state.legal?.wantedLevel || 0,
+    locationLabel: `${secluded.terrainLabel} · ${locationLabel}`,
+    reportDelayMinutes: delayMinutes,
+  };
+
+  const eventItem: LifeEventItem = {
+    id: makeUid('ev_rob_delay'),
+    date: state.currentDate,
+    title: `Wyrzucono kierowcę z dala od budynków (${delayInfo.terrainShort})`,
+    description: `Wyrzuciłeś kierowcę (${driver.name}) w terenie: ${secluded.terrainLabel} (~${delayInfo.nearestBuildingMeters} m do budynków). Czas powiadomienia policji o kradzieży z rozbojem: ~${delayMinutes} min.`,
+    tone: 'warning',
+  };
+
+  const nextState: SaveGame = {
+    ...state,
+    criminalRecordCount: (state.criminalRecordCount || 0) + 1,
+    legal: nextLegal,
+    driverRobberyHistory: [record, ...(state.driverRobberyHistory || [])].slice(0, 60),
+    events: [eventItem, ...(state.events || [])].slice(0, 120),
+  };
+
+  return {
+    nextState,
+    delayMinutes,
+    message: `⏱️ Kierowca wyrzucony z dala od zabudowań (${delayInfo.terrainShort}) — zgłosi rozbój na policję za ok. ${delayMinutes} min!`,
+  };
 }
 
 function deriveLegalStatusSimple(legal: LegalState): LegalState['status'] {
@@ -2181,30 +2514,87 @@ export function resolveCarjackingVehicleStolen(
     parkY: number;
     parkAngle: number;
     stressDelta: number;
+    secluded?: SecludedLocationInfo;
+    phoneStolen?: boolean;
   }
 ): {
   nextState: SaveGame;
   stolenCar: OwnedCar;
   message: string;
   wantedLevelAfter: number;
+  reportedToPolice: boolean;
+  delayedReportMinutes: number;
 } {
-  const { driver, weaponName, witnessesCount, wasDaylight, locationLabel, parkX, parkY, parkAngle, stressDelta } = params;
-  const stolenCar = buildOwnedCarFromTrafficDriver(driver, state.currentDate);
+  const {
+    driver,
+    weaponName,
+    witnessesCount,
+    wasDaylight,
+    locationLabel,
+    parkX,
+    parkY,
+    parkAngle,
+    stressDelta,
+    secluded,
+    phoneStolen,
+  } = params;
+
+  const delayInfo = secluded
+    ? computeRobberyPoliceReportDelay({
+        secluded,
+        phoneStolen: Boolean(phoneStolen),
+        witnessCount: witnessesCount,
+      })
+    : null;
+
+  const isDelayed = Boolean(delayInfo?.isDelayed && delayInfo.delayMinutes > 0);
+  const stolenCar = buildOwnedCarFromTrafficDriver(driver, state.currentDate, {
+    reportedToPolice: !isDelayed,
+  });
 
   const fine = clampNum(Math.round(8000 + driver.marketValue * 0.12), 8000, 65000);
   const prisonDays = clampNum(Math.round(730 + driver.marketValue / 180), 730, 2920);
+  const wantedDelta = driver.marketValue >= 250000 ? 3 : 2;
+  const robberyRecordId = makeUid('rob');
 
-  const { nextLegal, wantedLevelAfter } = escalateLegalForCarjacking(state, {
-    crimeTitle: `Kradzież samochodu z rozbojem: ${driver.brand} ${driver.modelName} [${driver.plateNumber}]`,
-    crimeDesc: `Przejęcie pojazdu ${driver.brand} ${driver.modelName} (nr rej. ${driver.plateNumber}, wartość ${driver.marketValue.toLocaleString('pl-PL')} zł) od kierowcy ${driver.name} przy użyciu: ${weaponName}.`,
-    estimatedFine: fine,
-    estimatedPrisonDays: prisonDays,
-    wantedDelta: driver.marketValue >= 250000 ? 3 : 2,
-    reportedImmediately: true,
-    stolenPlate: driver.plateNumber,
-    wasDaylight,
-    witnessesCount,
-  });
+  let nextLegal: LegalState = state.legal;
+  let wantedLevelAfter = state.legal?.wantedLevel || 0;
+
+  if (isDelayed && delayInfo && secluded) {
+    const queued = queuePendingCarjackingReport(state, {
+      totalDelayMinutes: delayInfo.delayMinutes,
+      crimeTitle: `Kradzież samochodu z rozbojem: ${driver.brand} ${driver.modelName} [${driver.plateNumber}]`,
+      crimeDesc: `Przejęcie pojazdu ${driver.brand} ${driver.modelName} (nr rej. ${driver.plateNumber}, wartość ${driver.marketValue.toLocaleString('pl-PL')} zł) od kierowcy ${driver.name} wyrzuconego w terenie niezabudowanym (${secluded.terrainLabel} · ${locationLabel}) przy użyciu: ${weaponName}.`,
+      estimatedFine: fine,
+      estimatedPrisonDays: prisonDays,
+      wantedDelta,
+      stolenPlate: driver.plateNumber,
+      carId: stolenCar.id,
+      robberyRecordId,
+      wasDaylight,
+      witnessesCount,
+      locationLabel,
+      terrainLabel: secluded.terrainLabel,
+      victimName: driver.name,
+      vehicleLabel: `${driver.brand} ${driver.modelName}`,
+      phoneStolen: Boolean(phoneStolen),
+    });
+    nextLegal = queued.nextLegal;
+  } else {
+    const escalated = escalateLegalForCarjacking(state, {
+      crimeTitle: `Kradzież samochodu z rozbojem: ${driver.brand} ${driver.modelName} [${driver.plateNumber}]`,
+      crimeDesc: `Przejęcie pojazdu ${driver.brand} ${driver.modelName} (nr rej. ${driver.plateNumber}, wartość ${driver.marketValue.toLocaleString('pl-PL')} zł) od kierowcy ${driver.name} przy użyciu: ${weaponName}.`,
+      estimatedFine: fine,
+      estimatedPrisonDays: prisonDays,
+      wantedDelta,
+      reportedImmediately: true,
+      stolenPlate: driver.plateNumber,
+      wasDaylight,
+      witnessesCount,
+    });
+    nextLegal = escalated.nextLegal;
+    wantedLevelAfter = escalated.wantedLevelAfter;
+  }
 
   const stolenRecord: StolenVehicleCrimeRecord = {
     id: makeUid('stcar'),
@@ -2221,7 +2611,7 @@ export function resolveCarjackingVehicleStolen(
   };
 
   const robberyRecord: DriverRobberyCrimeRecord = {
-    id: makeUid('rob'),
+    id: robberyRecordId,
     date: state.currentDate,
     type: 'car_stolen',
     victimName: driver.name,
@@ -2231,17 +2621,23 @@ export function resolveCarjackingVehicleStolen(
     cashStolen: 0,
     weaponUsed: weaponName,
     witnessesCount,
-    reportedToPolice: true,
+    reportedToPolice: !isDelayed,
     wantedLevelAfter,
-    locationLabel,
+    locationLabel: secluded ? `${secluded.terrainLabel} · ${locationLabel}` : locationLabel,
+    reportDelayMinutes: isDelayed && delayInfo ? delayInfo.delayMinutes : undefined,
   };
 
   const eventItem: LifeEventItem = {
     id: makeUid('ev_hijack'),
     date: state.currentDate,
-    title: `Skradziony samochód: ${driver.brand} ${driver.modelName} [${driver.plateNumber}]`,
-    description: `Przejąłeś ${driver.brand} ${driver.modelName} (rocznik ${driver.year}, wartość ${driver.marketValue.toLocaleString('pl-PL')} zł, nr rej. ${driver.plateNumber}) od kierowcy ${driver.name}. Tablice zostały zgłoszone do systemu ANPR Policji!`,
-    tone: 'negative',
+    title: isDelayed
+      ? `Przejęto auto z dala od zabudowań: ${driver.brand} ${driver.modelName} [${driver.plateNumber}]`
+      : `Skradziony samochód: ${driver.brand} ${driver.modelName} [${driver.plateNumber}]`,
+    description:
+      isDelayed && delayInfo
+        ? `Wyrzuciłeś kierowcę ${driver.name} i przejąłeś ${driver.brand} ${driver.modelName} [${driver.plateNumber}] (${delayInfo.reasonLabel}). Czas powiadomienia policji o kradzieży z rozbojem: ~${delayInfo.delayMinutes} min!`
+        : `Przejąłeś ${driver.brand} ${driver.modelName} (rocznik ${driver.year}, wartość ${driver.marketValue.toLocaleString('pl-PL')} zł, nr rej. ${driver.plateNumber}) od kierowcy ${driver.name}. Tablice zostały zgłoszone do systemu ANPR Policji!`,
+    tone: isDelayed ? 'warning' : 'negative',
   };
 
   const nextState: SaveGame = {
@@ -2263,7 +2659,12 @@ export function resolveCarjackingVehicleStolen(
     nextState,
     stolenCar,
     wantedLevelAfter,
-    message: `🚗 Przejąłeś skradzione ${driver.brand} ${driver.modelName} [${driver.plateNumber}] (wartość ${driver.marketValue.toLocaleString('pl-PL')} zł)! 📡 Policja szuka tych tablic (${'★'.repeat(wantedLevelAfter)}).`,
+    reportedToPolice: !isDelayed,
+    delayedReportMinutes: isDelayed && delayInfo ? delayInfo.delayMinutes : 0,
+    message:
+      isDelayed && delayInfo
+        ? `🚗 Przejąłeś ${driver.brand} ${driver.modelName} [${driver.plateNumber}] (${delayInfo.terrainShort})! ⏱️ Kierowca powiadomi policję o kradzieży z rozbojem za ok. ${delayInfo.delayMinutes} min — uciekaj do Dziupli!`
+        : `🚗 Przejąłeś skradzione ${driver.brand} ${driver.modelName} [${driver.plateNumber}] (wartość ${driver.marketValue.toLocaleString('pl-PL')} zł)! 📡 Policja szuka tych tablic (${'★'.repeat(wantedLevelAfter)}).`,
   };
 }
 
@@ -2403,11 +2804,11 @@ export function getDziuplaSaleQuotes(car: OwnedCar, kosaBonus = false): DziuplaS
   const r1 = hashCarQuoteSeed(`${car.id}_${car.plateNumber}_q1`);
   const r2 = hashCarQuoteSeed(`${car.id}_${car.plateNumber}_q2`);
   const r3 = hashCarQuoteSeed(`${car.id}_${car.plateNumber}_q3`);
-  const bonusPct = kosaBonus ? 5 : 0;
+  const bonusPct = (kosaBonus ? 5 : 0) + (car.stolenSearchHasDocs ? 2 : 0);
 
-  const quickPct = Math.round(40 + r1 * 4 + bonusPct); // 40% - 44% (+5% Kosa)
-  const partsPct = Math.round(45 + r2 * 4 + bonusPct); // 45% - 49% (+5% Kosa)
-  const exportPct = Math.round(50 + r3 * 6 + bonusPct); // 50% - 56% (+5% Kosa)
+  const quickPct = Math.round(40 + r1 * 4 + bonusPct); // 40% - 44% (+5% Kosa, +2% dokumenty)
+  const partsPct = Math.round(45 + r2 * 4 + bonusPct); // 45% - 49% (+5% Kosa, +2% dokumenty)
+  const exportPct = Math.round(50 + r3 * 6 + bonusPct); // 50% - 56% (+5% Kosa, +2% dokumenty)
 
   const round10 = (v: number) => Math.max(3200, Math.round(v / 10) * 10);
 
@@ -2741,10 +3142,12 @@ export interface ForcedRideDestinationOption {
   id: string;
   label: string;
   shortLabel: string;
-  category: 'secluded_forest' | 'secluded_village' | 'city_address' | 'hideout';
+  category: 'secluded_forest' | 'secluded_village' | 'bank_atm' | 'city_address' | 'hideout';
   icon: string;
   pos: Vec2;
   subtitle: string;
+  isBankBranch?: boolean;
+  isAtm?: boolean;
 }
 
 export function getForcedRideDestinations(save: SaveGame): ForcedRideDestinationOption[] {
@@ -2796,6 +3199,53 @@ export function getForcedRideDestinations(save: SaveGame): ForcedRideDestination
     },
   ];
 
+  const bankAtmSpots: ForcedRideDestinationOption[] = [
+    {
+      id: 'bank_mbank_branch',
+      label: 'Oddział mBank & Bankomat 24/7 (Centrum)',
+      shortLabel: 'Oddział mBank',
+      category: 'bank_atm',
+      icon: '🏦',
+      pos: { x: MC_DX + 2785, y: MC_DY + 346 },
+      subtitle: 'Placówka bankowa i bankomat · wypłata gotówki lub szybka pożyczka',
+      isBankBranch: true,
+      isAtm: true,
+    },
+    {
+      id: 'bank_nbp_district',
+      label: 'Dzielnica Bankowa / Okolice NBP',
+      shortLabel: 'Placówka NBP',
+      category: 'bank_atm',
+      icon: '🏛️',
+      pos: { x: MC_DX + 4445, y: MC_DY + 342 },
+      subtitle: 'Oddział bankowy przy Alei Głównej · wysokie kwoty pożyczek i wypłat',
+      isBankBranch: true,
+      isAtm: true,
+    },
+    {
+      id: 'atm_orlen_247',
+      label: 'Bankomat 24/7 przy Stacji ORLEN',
+      shortLabel: 'Bankomat ORLEN',
+      category: 'bank_atm',
+      icon: '🏧',
+      pos: { x: MC_DX + 2197, y: MC_DY + 336 },
+      subtitle: 'Całodobowy bankomat przy trasie · szybka wypłata gotówki z karty',
+      isBankBranch: false,
+      isAtm: true,
+    },
+    {
+      id: 'atm_casino_royal',
+      label: 'Bankomat Ekspresowy (Kasyno Royal / Bulwar)',
+      shortLabel: 'Bankomat Royal',
+      category: 'bank_atm',
+      icon: '🏧',
+      pos: { x: MC_DX + 2980, y: MC_DY + 666 },
+      subtitle: 'Bankomat wysokich wypłat w strefie nocnej',
+      isBankBranch: false,
+      isAtm: true,
+    },
+  ];
+
   const dziuplaSpot: ForcedRideDestinationOption = {
     id: 'dest_dziupla_area',
     label: 'Okolice Dziupli Paserów (Port)',
@@ -2818,7 +3268,7 @@ export function getForcedRideDestinations(save: SaveGame): ForcedRideDestination
       subtitle: loc.category === 'home' ? 'Twój adres zamieszkania' : 'Adres na mapie miasta / regionu',
     }));
 
-  return [...secludedSpots, dziuplaSpot, ...citySpots];
+  return [...secludedSpots, ...bankAtmSpots, dziuplaSpot, ...citySpots];
 }
 
 export interface ActiveForcedRideState {
@@ -2839,9 +3289,14 @@ export interface ActiveForcedRideState {
   blikDemanded?: boolean;
   cashGained?: number;
   blikGained?: number;
+  bankCashWithdrawn?: boolean;
+  bankCashGained?: number;
+  bankLoanTaken?: boolean;
+  bankLoanGained?: number;
   distanceDrivenPx: number;
   ejectionSummary: {
     reportedToPolice: boolean;
+    delayedReportMinutes?: number | null;
     cleanEscapeChancePct: number;
     message: string;
     carSurrendered: boolean;
@@ -3244,6 +3699,7 @@ export function resolveForcedRideDriverEjection(
   nextState: SaveGame;
   stolenCar: OwnedCar;
   reportedToPolice: boolean;
+  delayedReportMinutes: number;
   wantedLevelAfter: number;
   cleanEscapeChancePct: number;
   phoneValueGained: number;
@@ -3271,18 +3727,52 @@ export function resolveForcedRideDriverEjection(
     drivingStyle,
   });
 
-  // Roll whether 112 report happens quickly (night + low traffic + secluded + stolen phone heavily suppresses immediate report)
-  const reported = Math.random() >= stealth.cleanEscapeChance;
-  const stolenCar = buildOwnedCarFromTrafficDriver(driver, state.currentDate);
-  const phoneValueGained = stealPhoneNow ? Math.max(450, driver.phoneValuePln || 850) : 0;
   const witnesses = secluded.nearbyPedCount + Math.min(2, secluded.nearbyTrafficCount);
+  const delayInfo = computeRobberyPoliceReportDelay({
+    secluded,
+    phoneStolen: stealPhoneNow,
+    witnessCount: witnesses,
+  });
+
+  const isDelayed = delayInfo.isDelayed && delayInfo.delayMinutes > 0;
+  // If far from buildings (forest/field), report is queued with delayMinutes instead of instant 112.
+  // In urban / near buildings, keep immediate stealth roll.
+  const reported = isDelayed ? false : Math.random() >= stealth.cleanEscapeChance;
+  const stolenCar = buildOwnedCarFromTrafficDriver(driver, state.currentDate, {
+    reportedToPolice: reported,
+  });
+  const phoneValueGained = stealPhoneNow ? Math.max(450, driver.phoneValuePln || 850) : 0;
 
   let nextLegal = state.legal;
   let wantedLevelAfter = state.legal?.wantedLevel || 0;
+  const robberyRecordId = makeUid('rob');
+  const fine = clampNum(Math.round(9000 + driver.marketValue * 0.13), 9000, 70000);
+  const prisonDays = clampNum(Math.round(730 + driver.marketValue / 170), 730, 2920);
+  const wantedDelta = driver.marketValue >= 240000 ? 3 : 2;
 
-  if (reported) {
-    const fine = clampNum(Math.round(9000 + driver.marketValue * 0.13), 9000, 70000);
-    const prisonDays = clampNum(Math.round(730 + driver.marketValue / 170), 730, 2920);
+  if (isDelayed) {
+    const queued = queuePendingCarjackingReport(state, {
+      totalDelayMinutes: delayInfo.delayMinutes,
+      crimeTitle: `Kradzież z rozbojem (uprowadzenie kierowcy): ${driver.brand} ${driver.modelName} [${driver.plateNumber}]`,
+      crimeDesc: `Wyrzucono kierowcę (${driver.name}) z pojazdu w terenie niezabudowanym (${secluded.terrainLabel} · ${locationLabel}) przy użyciu ${weaponName}${
+        stealPhoneNow ? ' i zabrano mu telefon' : ''
+      }. Po ~${delayInfo.delayMinutes} min pieszej ucieczki powiadomił policję o kradzieży z rozbojem.`,
+      estimatedFine: fine,
+      estimatedPrisonDays: prisonDays,
+      wantedDelta,
+      stolenPlate: driver.plateNumber,
+      carId: stolenCar.id,
+      robberyRecordId,
+      wasDaylight: !secluded.isNight,
+      witnessesCount: witnesses,
+      locationLabel,
+      terrainLabel: secluded.terrainLabel,
+      victimName: driver.name,
+      vehicleLabel: `${driver.brand} ${driver.modelName}`,
+      phoneStolen: stealPhoneNow,
+    });
+    nextLegal = queued.nextLegal;
+  } else if (reported) {
     const legalRes = escalateLegalForCarjacking(state, {
       crimeTitle: `Uprowadzenie kierowcy i zabór auta: ${driver.brand} ${driver.modelName} [${driver.plateNumber}]`,
       crimeDesc: `Sterroryzowano kierowcę (${driver.name}) bronią (${weaponName}) z fotela pasażera w rejonie ${locationLabel}${
@@ -3290,11 +3780,11 @@ export function resolveForcedRideDriverEjection(
       }. Zgłoszenie trafiło na 112.`,
       estimatedFine: fine,
       estimatedPrisonDays: prisonDays,
-      wantedDelta: driver.marketValue >= 240000 ? 3 : 2,
+      wantedDelta,
       reportedImmediately: true,
       stolenPlate: driver.plateNumber,
       wasDaylight: !secluded.isNight,
-      witnessesCount: Math.max(1, witnesses),
+      witnessesCount: witnesses,
     });
     nextLegal = legalRes.nextLegal;
     wantedLevelAfter = legalRes.wantedLevelAfter;
@@ -3330,7 +3820,7 @@ export function resolveForcedRideDriverEjection(
   };
 
   const robberyRecord: DriverRobberyCrimeRecord = {
-    id: makeUid('rob'),
+    id: robberyRecordId,
     date: state.currentDate,
     type: stealPhoneNow ? 'forced_ride_car_and_phone' : 'forced_ride_car',
     victimName: driver.name,
@@ -3343,15 +3833,18 @@ export function resolveForcedRideDriverEjection(
     reportedToPolice: reported,
     wantedLevelAfter,
     locationLabel: `${secluded.terrainLabel} · ${locationLabel}`,
+    reportDelayMinutes: isDelayed ? delayInfo.delayMinutes : undefined,
   };
 
   const phoneName = driver.phoneModel || 'Smartfon kierowcy';
   const eventItem: LifeEventItem = {
     id: makeUid('ev_forced_ride'),
     date: state.currentDate,
-    title: reported
-      ? `Przymusowy kurs i zabór auta (${driver.brand} ${driver.modelName}) — Zgłoszono 112`
-      : `Cicha akcja (${secluded.inForest ? 'Las' : secluded.farOutsideVillageHouses ? 'Wieś poza domami' : 'Ustronie'}): ${driver.brand} ${driver.modelName}`,
+    title: isDelayed
+      ? `Wyrzucono kierowcę z dala od zabudowań (${delayInfo.terrainShort}) — zgłoszenie za ~${delayInfo.delayMinutes} min`
+      : reported
+        ? `Przymusowy kurs i zabór auta (${driver.brand} ${driver.modelName}) — Zgłoszono 112`
+        : `Cicha akcja (${secluded.inForest ? 'Las' : secluded.farOutsideVillageHouses ? 'Pole / wieś poza domami' : 'Ustronie'}): ${driver.brand} ${driver.modelName}`,
     description: `Kazałeś kierowcy (${driver.name}) opuścić pojazd (${secluded.terrainLabel}${
       secluded.isNight ? ', noc' : ''
     }${secluded.isLowTraffic ? ', mały ruch' : ''}).${
@@ -3359,9 +3852,11 @@ export function resolveForcedRideDriverEjection(
         ? ` Zabrano telefon (${phoneName}, wart ok. ${phoneValueGained} zł — możesz napisać do bliskich lub sprzedać go później).`
         : ' Kierowca zachował telefon.'
     } ${
-      reported
-        ? `Zgłoszenie na 112 poszło natychmiast (${'★'.repeat(wantedLevelAfter)}).`
-        : `Brak szybkiego zgłoszenia na policję (${stealth.cleanEscapePct}% osłony)!`
+      isDelayed
+        ? `Najbliższe budynki są ok. ${delayInfo.nearestBuildingMeters} m stąd — powiadomienie policji o kradzieży z rozbojem nastąpi za ok. ${delayInfo.delayMinutes} min!`
+        : reported
+          ? `Zgłoszenie na 112 poszło natychmiast (${'★'.repeat(wantedLevelAfter)}).`
+          : `Brak szybkiego zgłoszenia na policję (${stealth.cleanEscapePct}% osłony)!`
     }`,
     tone: reported ? 'negative' : 'warning',
   };
@@ -3372,7 +3867,7 @@ export function resolveForcedRideDriverEjection(
     selectedCarId: stolenCar.id,
     parkedVehiclePos: { x: parkX, y: parkY, angle: parkAngle },
     stolenCarsCount: (state.stolenCarsCount || 0) + 1,
-    criminalRecordCount: (state.criminalRecordCount || 0) + (reported ? 1 : 0),
+    criminalRecordCount: (state.criminalRecordCount || 0) + 1,
     stress: clampNum((state.stress || 0) + (reported ? 14 : 7), 0, 100),
     recentCrimeInStolenOrLoot: true,
     legal: nextLegal ?? state.legal,
@@ -3386,14 +3881,17 @@ export function resolveForcedRideDriverEjection(
     ? ` 📱 Zabrano telefon (${phoneName}, wart ok. ${phoneValueGained.toLocaleString('pl-PL')} zł) — możesz napisać do bliskich o pilny BLIK lub sprzedać aparat!`
     : ' ⚠️ Kierowca został z telefonem!';
 
-  const message = reported
-    ? `🚨 Kierowca wysiadł i poszło zgłoszenie na 112 (${'★'.repeat(wantedLevelAfter)})!${phoneNote} Przejmij kierownicę i uciekaj!`
-    : `🌲 Kierowca wysiadł w ustronnym miejscu (${stealth.cleanEscapePct}% czystej ucieczki).${phoneNote} Brak szybkiego zgłoszenia na policję — przesiądź się za kierownicę!`;
+  const message = isDelayed
+    ? `🌲 Kierowca wyrzucony z dala od budynków (${delayInfo.terrainShort}, ~${delayInfo.nearestBuildingMeters} m do zabudowań).${phoneNote} ⏱️ Powiadomienie policji o kradzieży z rozbojem za ok. ${delayInfo.delayMinutes} min — przesiądź się i uciekaj do Dziupli!`
+    : reported
+      ? `🚨 Kierowca wysiadł i poszło zgłoszenie na 112 (${'★'.repeat(wantedLevelAfter)})!${phoneNote} Przejmij kierownicę i uciekaj!`
+      : `🌲 Kierowca wysiadł w ustronnym miejscu (${stealth.cleanEscapePct}% czystej ucieczki).${phoneNote} Brak szybkiego zgłoszenia na policję — przesiądź się za kierownicę!`;
 
   return {
     nextState,
     stolenCar,
     reportedToPolice: reported,
+    delayedReportMinutes: isDelayed ? delayInfo.delayMinutes : 0,
     wantedLevelAfter,
     cleanEscapeChancePct: stealth.cleanEscapePct,
     phoneValueGained,
@@ -4224,6 +4722,563 @@ export function resolveStolenVictimPhoneDisposal(
     message: `🗑️ Wyrzuciłeś ${phone.phoneModel} do studzienki — karta SIM nie nadaje już sygnału.`,
   };
 }
+
+// ============================================================================
+// FORCED RIDE BANK / ATM EXTORTION (CASH WITHDRAWAL & FORCED LOAN)
+// ============================================================================
+
+export function findNearbyForcedRideBankSpot(
+  pos: Vec2,
+  destinations: ForcedRideDestinationOption[],
+  maxDistPx = 360
+): ForcedRideDestinationOption | null {
+  const bankSpots = destinations.filter((d) => d.category === 'bank_atm');
+  let best: ForcedRideDestinationOption | null = null;
+  let bestDist = Infinity;
+  for (const spot of bankSpots) {
+    const d = Math.hypot(spot.pos.x - pos.x, spot.pos.y - pos.y);
+    if (d <= maxDistPx && d < bestDist) {
+      best = spot;
+      bestDist = d;
+    }
+  }
+  return best;
+}
+
+export function resolveForcedRideBankCoercion(
+  state: SaveGame,
+  params: {
+    action: 'withdraw_cash' | 'take_loan';
+    driver: TrafficDriverProfile;
+    weaponName: string;
+    fearLevel: number;
+    bankSpot: ForcedRideDestinationOption | null;
+    isNight: boolean;
+    witnessesCount: number;
+    phoneStolen: boolean;
+    locationLabel: string;
+  }
+): {
+  nextState: SaveGame;
+  accepted: boolean;
+  driverFledAtBank: boolean;
+  cashGained: number;
+  reportedToPolice: boolean;
+  wantedLevelAfter: number;
+  driverDialogue: string;
+  message: string;
+  error?: string;
+} {
+  const {
+    action,
+    driver,
+    weaponName,
+    fearLevel,
+    bankSpot,
+    isNight,
+    witnessesCount,
+    phoneStolen,
+    locationLabel,
+  } = params;
+
+  if (!bankSpot) {
+    return {
+      nextState: state,
+      accepted: false,
+      driverFledAtBank: false,
+      cashGained: 0,
+      reportedToPolice: false,
+      wantedLevelAfter: state.legal?.wantedLevel || 0,
+      driverDialogue: '„Musimy najpierw podjechać pod bank albo bankomat!”',
+      message: 'Każ kierowcy podjechać pod oddział banku lub bankomat, zanim wymusisz wypłatę lub pożyczkę.',
+      error: 'Najpierw podjedź pod bank lub bankomat.',
+    };
+  }
+
+  if (action === 'take_loan' && !bankSpot.isBankBranch && phoneStolen) {
+    return {
+      nextState: state,
+      accepted: false,
+      driverFledAtBank: false,
+      cashGained: 0,
+      reportedToPolice: false,
+      wantedLevelAfter: state.legal?.wantedLevel || 0,
+      driverDialogue: '„Przy samym bankomacie bez mojego telefonu nie wezmę pożyczki! Jedźmy pod oddział banku!”',
+      message: 'Zabrałeś kierowcy telefon — aby wziąć pożyczkę w kasie, każ mu jechać pod Oddział mBank lub NBP.',
+      error: 'Bez telefonu kierowcy pożyczka wymaga oddziału banku (mBank / NBP).',
+    };
+  }
+
+  const hasBalaclava = Boolean(state.equippedGear?.balaclavaId);
+  const p = driver.personality;
+  const fearBoost = clampNum(fearLevel / 100, 0.2, 1.0);
+
+  // Small risk at a bank/ATM that a brave/aggressive driver alerts security or runs away
+  let panicAlertChance = 0.04;
+  if (p === 'aggressive') panicAlertChance = 0.24 - fearBoost * 0.1;
+  else if (p === 'brave') panicAlertChance = 0.18 - fearBoost * 0.08;
+  else if (p === 'nervous') panicAlertChance = 0.09;
+  if (bankSpot.isBankBranch && !isNight) panicAlertChance += 0.06;
+  if (action === 'take_loan') panicAlertChance += 0.04;
+  if (hasBalaclava) panicAlertChance -= 0.04;
+  panicAlertChance = clampNum(panicAlertChance, 0.02, 0.34);
+
+  if (Math.random() < panicAlertChance) {
+    const { nextLegal, wantedLevelAfter } = escalateLegalForCarjacking(state, {
+      crimeTitle: `Próba wymuszenia ${action === 'take_loan' ? 'pożyczki bankowej' : 'wypłaty z bankomatu'} (${bankSpot.shortLabel})`,
+      crimeDesc: `Zastraszony kierowca (${driver.name}) podjechał pod ${bankSpot.shortLabel}, ale podniósł alarm przed kamerami i ochroną!`,
+      estimatedFine: 8500,
+      estimatedPrisonDays: 730,
+      wantedDelta: 2,
+      reportedImmediately: true,
+      wasDaylight: !isNight,
+      witnessesCount: Math.max(2, witnessesCount),
+    });
+
+    const robberyRecord: DriverRobberyCrimeRecord = {
+      id: makeUid('rob'),
+      date: state.currentDate,
+      type: action === 'take_loan' ? 'forced_bank_loan_failed' : 'forced_atm_cash_failed',
+      victimName: driver.name,
+      vehicleLabel: `${driver.brand} ${driver.modelName}`,
+      plateNumber: driver.plateNumber,
+      vehicleValue: driver.marketValue,
+      cashStolen: 0,
+      weaponUsed: weaponName,
+      witnessesCount: Math.max(2, witnessesCount),
+      reportedToPolice: true,
+      wantedLevelAfter,
+      locationLabel: `${bankSpot.shortLabel} · ${locationLabel}`,
+    };
+
+    const ev: LifeEventItem = {
+      id: makeUid('ev_bank_alarm'),
+      date: state.currentDate,
+      title: `🚨 Alarm pod bankiem (${bankSpot.shortLabel})!`,
+      description: `Kierowca ${driver.name} wykorzystał zamieszanie pod ${bankSpot.shortLabel}, wezwał ochronę i uciekł do środka! Kamery nagrały zdarzenie.`,
+      tone: 'negative',
+    };
+
+    return {
+      nextState: {
+        ...state,
+        stress: clampNum((state.stress || 0) + 14, 0, 100),
+        criminalRecordCount: (state.criminalRecordCount || 0) + 1,
+        legal: nextLegal,
+        driverRobberyHistory: [robberyRecord, ...(state.driverRobberyHistory || [])].slice(0, 60),
+        events: [ev, ...(state.events || [])].slice(0, 120),
+      },
+      accepted: false,
+      driverFledAtBank: true,
+      cashGained: 0,
+      reportedToPolice: true,
+      wantedLevelAfter,
+      driverDialogue: '„Ochrona! Pomocy, ten człowiek ma broń!!” *kierowca wybiega wprost do budynku*',
+      message: `🚨 Kierowca (${driver.name}) podniósł alarm pod ${bankSpot.shortLabel} i uciekł do środka! Policja jedzie (${'★'.repeat(wantedLevelAfter)})!`,
+    };
+  }
+
+  const tierMult = driver.marketValue >= 380000 ? 1.9 : driver.marketValue >= 200000 ? 1.4 : 1.0;
+  const rawBalance = driver.bankAccountBalancePln ?? Math.round((2400 + Math.random() * 4800) * tierMult);
+  const rawAtmLimit = driver.atmDailyCashLimitPln ?? Math.round((1600 + Math.random() * 2400) * Math.min(1.5, tierMult));
+  const rawLoanLimit = driver.bankLoanLimitPln ?? Math.round((5000 + Math.random() * 11000) * tierMult);
+
+  let cashGained = 0;
+  if (action === 'withdraw_cash') {
+    const maxPossible = Math.max(600, Math.min(rawBalance, rawAtmLimit));
+    const pct = 0.72 + Math.random() * 0.28;
+    cashGained = Math.max(500, Math.round((maxPossible * pct) / 50) * 50);
+  } else {
+    const branchMult = bankSpot.isBankBranch ? 1.15 : 0.65;
+    const pct = 0.68 + Math.random() * 0.32;
+    cashGained = Math.max(2500, Math.round((rawLoanLimit * branchMult * pct) / 100) * 100);
+  }
+
+  // ATM/Bank CCTV and loan paperwork carry risk of triggering an alert
+  const reportProb = clampNum(
+    (action === 'take_loan' ? 0.56 : 0.34) +
+      (isNight ? -0.14 : 0.14) +
+      (hasBalaclava ? -0.14 : 0.1) +
+      (bankSpot.isBankBranch ? 0.08 : -0.04),
+    0.15,
+    0.88
+  );
+  const reportedImmediately = Math.random() < reportProb;
+
+  const { nextLegal, wantedLevelAfter, reported } = escalateLegalForCarjacking(state, {
+    crimeTitle:
+      action === 'take_loan'
+        ? `Wymuszenie pożyczki bankowej (${bankSpot.shortLabel})`
+        : `Wymuszenie wypłaty gotówki z bankomatu (${bankSpot.shortLabel})`,
+    crimeDesc:
+      action === 'take_loan'
+        ? `Zmuszono kierowcę (${driver.name}) pod groźbą (${weaponName}) do zaciągnięcia pożyczki i wypłaty ${cashGained.toLocaleString('pl-PL')} zł w gotówce (${bankSpot.label}).`
+        : `Zmuszono kierowcę (${driver.name}) pod groźbą (${weaponName}) do wypłaty ${cashGained.toLocaleString('pl-PL')} zł z bankomatu (${bankSpot.label}).`,
+    estimatedFine: clampNum(Math.round(5000 + cashGained * 1.4), 5000, 45000),
+    estimatedPrisonDays: clampNum(Math.round(540 + cashGained * 0.08), 540, 2190),
+    wantedDelta: action === 'take_loan' ? 2 : 1,
+    reportedImmediately,
+    wasDaylight: !isNight,
+    witnessesCount: Math.max(1, witnessesCount),
+  });
+
+  const robberyRecord: DriverRobberyCrimeRecord = {
+    id: makeUid('rob'),
+    date: state.currentDate,
+    type: action === 'take_loan' ? 'forced_bank_loan' : 'forced_atm_cash',
+    victimName: driver.name,
+    vehicleLabel: `${driver.brand} ${driver.modelName}`,
+    plateNumber: driver.plateNumber,
+    vehicleValue: driver.marketValue,
+    cashStolen: cashGained,
+    weaponUsed: weaponName,
+    witnessesCount: Math.max(1, witnessesCount),
+    reportedToPolice: reported,
+    wantedLevelAfter,
+    locationLabel: `${bankSpot.shortLabel} · ${locationLabel}`,
+  };
+
+  const ev: LifeEventItem = {
+    id: makeUid(action === 'take_loan' ? 'ev_bank_loan' : 'ev_atm_cash'),
+    date: state.currentDate,
+    title:
+      action === 'take_loan'
+        ? `Wymuszona pożyczka pod bankiem: +${cashGained.toLocaleString('pl-PL')} zł`
+        : `Wymuszona wypłata z bankomatu: +${cashGained.toLocaleString('pl-PL')} zł`,
+    description:
+      action === 'take_loan'
+        ? `Pod ${bankSpot.shortLabel} zmusiłeś ${driver.name} do wzięcia szybkiej pożyczki i oddania +${cashGained.toLocaleString('pl-PL')} zł w gotówce.${
+            reported ? ' Monitoring / system bankowy uruchomił alert policyjny!' : ''
+          }`
+        : `Pod ${bankSpot.shortLabel} zmusiłeś ${driver.name} do wypłaty +${cashGained.toLocaleString('pl-PL')} zł gotówki z bankomatu.${
+            reported ? ' Kamery bankomatu zgłosiły zdarzenie na policję!' : ''
+          }`,
+    tone: 'warning',
+    amount: cashGained,
+  };
+
+  const driverDialogue =
+    action === 'take_loan'
+      ? bankSpot.isBankBranch
+        ? `„Wziąłem ekspresowy kredyt gotówkowy w okienku... Masz całe ${cashGained.toLocaleString('pl-PL')} zł w kopercie! Odjedźmy stąd zanim sprawdzą kamery!”`
+        : `„Zatwierdziłem pożyczkę w aplikacji i wypłaciłem w bankomacie ${cashGained.toLocaleString('pl-PL')} zł! Bierz wszystko i ruszajmy!”`
+      : `„Wypłaciłem z bankomatu wszystko do limitu karty — ${cashGained.toLocaleString('pl-PL')} zł w banknotach! Proszę, odjedźmy już spod kamer!”`;
+
+  return {
+    nextState: {
+      ...state,
+      cashBalance: Math.round(((state.cashBalance || 0) + cashGained) * 100) / 100,
+      illegalEarningsTotal: Math.round(((state.illegalEarningsTotal || 0) + cashGained) * 100) / 100,
+      stress: clampNum((state.stress || 0) + (action === 'take_loan' ? 10 : 7), 0, 100),
+      criminalRecordCount: (state.criminalRecordCount || 0) + 1,
+      recentCrimeInStolenOrLoot: true,
+      legal: nextLegal,
+      driverRobberyHistory: [robberyRecord, ...(state.driverRobberyHistory || [])].slice(0, 60),
+      events: [ev, ...(state.events || [])].slice(0, 120),
+    },
+    accepted: true,
+    driverFledAtBank: false,
+    cashGained,
+    reportedToPolice: reported,
+    wantedLevelAfter,
+    driverDialogue,
+    message:
+      action === 'take_loan'
+        ? `🏦 Wymuszono pożyczkę i wypłatę +${cashGained.toLocaleString('pl-PL')} zł w gotówce pod ${bankSpot.shortLabel}!${
+            reported ? ` 🚨 Alert bankowy / CCTV (${wantedLevelAfter}/5)!` : ' ⚠️ Jedź szybko w ustronne miejsce lub do Dziupli!'
+          }`
+        : `🏧 Kierowca wypłacił z bankomatu +${cashGained.toLocaleString('pl-PL')} zł i oddał Ci gotówkę!${
+            reported ? ` 🚨 Kamery bankomatu wezwały patrol (${wantedLevelAfter}/5)!` : ''
+          }`,
+  };
+}
+
+// ============================================================================
+// STOLEN VEHICLE INTERIOR & TRUNK SEARCH (WHILE DRIVING A STOLEN CAR)
+// ============================================================================
+
+export interface StolenCarSearchResult {
+  nextState: SaveGame;
+  carLabel: string;
+  plateNumber: string;
+  cashFound: number;
+  valuablesCashFound: number;
+  valuablesLabel: string | null;
+  totalCashGained: number;
+  itemsAdded: Array<{ itemId: string; name: string; icon: string; quantity: number }>;
+  itemsSkippedFullBackpack: number;
+  foundDocuments: boolean;
+  foundGpsTracker: boolean;
+  compartments: {
+    glovebox: string;
+    cabin: string;
+    trunk: string;
+  };
+  summaryMessage: string;
+  error?: string;
+}
+
+export function resolveStolenCarSearch(
+  state: SaveGame,
+  carId: string
+): StolenCarSearchResult {
+  const car = (state.ownedCars || []).find((c) => c.id === carId);
+  if (!car) {
+    return {
+      nextState: state,
+      carLabel: '',
+      plateNumber: '',
+      cashFound: 0,
+      valuablesCashFound: 0,
+      valuablesLabel: null,
+      totalCashGained: 0,
+      itemsAdded: [],
+      itemsSkippedFullBackpack: 0,
+      foundDocuments: false,
+      foundGpsTracker: false,
+      compartments: { glovebox: '', cabin: '', trunk: '' },
+      summaryMessage: 'Nie znaleziono pojazdu.',
+      error: 'Nie znaleziono prowadzonego pojazdu.',
+    };
+  }
+  if (!car.isStolenUnregistered) {
+    return {
+      nextState: state,
+      carLabel: `${car.config.brand} ${car.config.modelName}`,
+      plateNumber: car.plateNumber,
+      cashFound: 0,
+      valuablesCashFound: 0,
+      valuablesLabel: null,
+      totalCashGained: 0,
+      itemsAdded: [],
+      itemsSkippedFullBackpack: 0,
+      foundDocuments: false,
+      foundGpsTracker: false,
+      compartments: { glovebox: '', cabin: '', trunk: '' },
+      summaryMessage: 'Ten pojazd należy do Ciebie.',
+      error: 'Przeszukiwanie łupu dotyczy skradzionych pojazdów.',
+    };
+  }
+  if (car.stolenCarSearched) {
+    return {
+      nextState: state,
+      carLabel: `${car.config.brand} ${car.config.modelName}`,
+      plateNumber: car.plateNumber,
+      cashFound: car.stolenSearchCashFound || 0,
+      valuablesCashFound: 0,
+      valuablesLabel: null,
+      totalCashGained: car.stolenSearchCashFound || 0,
+      itemsAdded: [],
+      itemsSkippedFullBackpack: 0,
+      foundDocuments: Boolean(car.stolenSearchHasDocs),
+      foundGpsTracker: false,
+      compartments: {
+        glovebox: car.stolenSearchSummary || 'Schowek został już sprawdzony.',
+        cabin: 'Kabina i kieszenie drzwi sprawdzone wcześniej.',
+        trunk: 'Bagażnik pusty — wszystko zostało już zabrane.',
+      },
+      summaryMessage: car.stolenSearchSummary || 'Ten skradziony pojazd został już dokładnie przeszukany.',
+      error: 'Ten skradziony pojazd został już przeszukany.',
+    };
+  }
+
+  const carLabel = `${car.config.brand} ${car.config.modelName}`;
+  const val = Math.max(25000, car.currentValue || 90000);
+  const tierMult = val >= 350000 ? 2.2 : val >= 180000 ? 1.45 : 1.0;
+
+  // 1. Glovebox & center console: cash envelope + optional registration docs + optional GPS tracker warning
+  const existingStash = Math.max(0, Math.round((car.stashedCash || 0) * 100) / 100);
+  const gloveCashRoll =
+    Math.random() < 0.85
+      ? Math.round(((90 + Math.random() * 680) * tierMult) / 10) * 10
+      : 0;
+  const cashFound = Math.round((gloveCashRoll + existingStash) * 100) / 100;
+  const foundDocuments = Math.random() < 0.58;
+  const foundGpsTracker = Math.random() < 0.18;
+
+  const gloveParts: string[] = [];
+  if (cashFound > 0) {
+    gloveParts.push(`koperta / drobne z podłokietnika (+${cashFound.toLocaleString('pl-PL')} zł)`);
+  }
+  if (foundDocuments) {
+    gloveParts.push('dowód rejestracyjny i karta pojazdu (+2% wartości w Dziupli)');
+  }
+  if (foundGpsTracker) {
+    gloveParts.push('⚠️ ukryty nadajnik GPS pod deską (jedź prosto do Dziupli!)');
+  }
+  const gloveboxText =
+    gloveParts.length > 0
+      ? `Znaleziono: ${gloveParts.join(', ')}.`
+      : 'Schowek pusty — tylko instrukcja obsługi i kwity z myjni.';
+
+  // 2. Cabin / under seats: useful backpack items
+  const candidatePool: Array<{ id: string; weight: number }> = [
+    { id: 'energol', weight: 20 },
+    { id: 'coffee', weight: 16 },
+    { id: 'water_still', weight: 18 },
+    { id: 'cigarettes_classic', weight: 14 },
+    { id: 'hotdog', weight: 10 },
+    { id: 'gloves_work', weight: 10 },
+    { id: 'gloves_leather', weight: 7 },
+    { id: 'balaclava_neck_gaiter', weight: 6 },
+    { id: 'knife_swiss', weight: 7 },
+    { id: 'knife_folder_edc', weight: 4 },
+  ];
+
+  const pickedItemIds: string[] = [];
+  const itemRollCount = Math.random() < 0.35 ? 2 : Math.random() < 0.78 ? 1 : 0;
+  for (let i = 0; i < itemRollCount; i++) {
+    const totalW = candidatePool.reduce((s, c) => s + c.weight, 0);
+    let r = Math.random() * totalW;
+    for (const cand of candidatePool) {
+      r -= cand.weight;
+      if (r <= 0) {
+        pickedItemIds.push(cand.id);
+        break;
+      }
+    }
+  }
+
+  const curBackpack: BackpackItemStack[] = (state.backpack || []).map((s) => ({ ...s }));
+  let currentCap = curBackpack.reduce((sum, s) => sum + (s.quantity || 0), 0);
+  const itemsAdded: Array<{ itemId: string; name: string; icon: string; quantity: number }> = [];
+  let itemsSkippedFullBackpack = 0;
+
+  for (const itemId of pickedItemIds) {
+    const spec = getZabkaItemById(itemId);
+    if (!spec) continue;
+    if (currentCap + 1 > MAX_BACKPACK_CAPACITY) {
+      itemsSkippedFullBackpack += 1;
+      continue;
+    }
+    const existing = curBackpack.find((s) => s.itemId === itemId);
+    if (existing) {
+      existing.quantity += 1;
+    } else {
+      curBackpack.push({ itemId, quantity: 1 });
+    }
+    currentCap += 1;
+    const addedRow = itemsAdded.find((a) => a.itemId === itemId);
+    if (addedRow) {
+      addedRow.quantity += 1;
+    } else {
+      itemsAdded.push({
+        itemId,
+        name: spec.name,
+        icon: spec.icon || '📦',
+        quantity: 1,
+      });
+    }
+  }
+
+  const cabinText =
+    itemsAdded.length > 0
+      ? `Zabrano do Plecaka: ${itemsAdded.map((it) => `${it.icon} ${it.name} ×${it.quantity}`).join(', ')}${
+          itemsSkippedFullBackpack > 0 ? ` (${itemsSkippedFullBackpack} szt. nie zmieściło się w plecaku)` : ''
+        }.`
+      : itemsSkippedFullBackpack > 0
+        ? 'Pod fotelami leżały drobiazgi, ale Twój plecak jest pełny!'
+        : 'Pod fotelami i w kieszeniach drzwi tylko paragony i ładowarka.';
+
+  // 3. Trunk: valuables / sports bag / electronics
+  let valuablesCashFound = 0;
+  let valuablesLabel: string | null = null;
+  if (Math.random() < 0.62) {
+    const trunkFinds = [
+      { label: 'Torba sportowa z gotówką w kieszeni', min: 220, max: 1150 },
+      { label: 'Markowy zegarek / okulary i elektronika w etui', min: 260, max: 980 },
+      { label: 'Walizka narzędziowa / sprzęt audio do spieniężenia', min: 180, max: 760 },
+      { label: 'Kasetka / koperta z gotówką pod matą bagażnika', min: 350, max: 1650 },
+    ];
+    const pickedTrunk = pickOne(trunkFinds);
+    valuablesLabel = pickedTrunk.label;
+    valuablesCashFound =
+      Math.round(
+        ((pickedTrunk.min + Math.random() * (pickedTrunk.max - pickedTrunk.min)) *
+          Math.min(1.8, tierMult)) /
+          10
+      ) * 10;
+  }
+
+  const trunkText =
+    valuablesCashFound > 0 && valuablesLabel
+      ? `W bagażniku: ${valuablesLabel} (+${valuablesCashFound.toLocaleString('pl-PL')} zł).`
+      : 'Bagażnik pusty — tylko trójkąt ostrzegawczy, gaśnica i koło zapasowe.';
+
+  const totalCashGained = Math.round((cashFound + valuablesCashFound) * 100) / 100;
+
+  const summaryBits: string[] = [];
+  if (totalCashGained > 0) {
+    summaryBits.push(`+${totalCashGained.toLocaleString('pl-PL')} zł gotówki`);
+  }
+  if (itemsAdded.length > 0) {
+    summaryBits.push(itemsAdded.map((i) => `${i.icon} ${i.name}`).join(', '));
+  }
+  if (foundDocuments) {
+    summaryBits.push('komplet dokumentów (+2% w Dziupli)');
+  }
+  if (foundGpsTracker) {
+    summaryBits.push('wykryto nadajnik GPS');
+  }
+  const summaryShort =
+    summaryBits.length > 0
+      ? `Przeszukano ${carLabel}: ${summaryBits.join(' · ')}.`
+      : `Przeszukano ${carLabel} — brak wartościowego łupu w środku.`;
+
+  const updatedCars = (state.ownedCars || []).map((c) =>
+    c.id === carId
+      ? {
+          ...c,
+          stashedCash: 0,
+          stolenCarSearched: true,
+          stolenSearchSummary: summaryShort,
+          stolenSearchCashFound: totalCashGained,
+          stolenSearchHasDocs: foundDocuments,
+        }
+      : c
+  );
+
+  const ev: LifeEventItem = {
+    id: makeUid('ev_car_search'),
+    date: state.currentDate,
+    title:
+      totalCashGained > 0
+        ? `Przeszukano skradzione auto (${carLabel}): +${totalCashGained.toLocaleString('pl-PL')} zł`
+        : `Przeszukano skradzione auto (${carLabel})`,
+    description: `${gloveboxText} ${cabinText} ${trunkText}`,
+    tone: totalCashGained > 0 || itemsAdded.length > 0 ? 'positive' : 'neutral',
+    ...(totalCashGained > 0 ? { amount: totalCashGained } : {}),
+  };
+
+  return {
+    nextState: {
+      ...state,
+      cashBalance: Math.round(((state.cashBalance || 0) + totalCashGained) * 100) / 100,
+      illegalEarningsTotal: Math.round(((state.illegalEarningsTotal || 0) + totalCashGained) * 100) / 100,
+      stress: clampNum((state.stress || 0) + (foundGpsTracker ? 6 : 2) - (foundDocuments ? 2 : 0), 0, 100),
+      backpack: curBackpack,
+      ownedCars: updatedCars,
+      events: [ev, ...(state.events || [])].slice(0, 120),
+    },
+    carLabel,
+    plateNumber: car.plateNumber,
+    cashFound,
+    valuablesCashFound,
+    valuablesLabel,
+    totalCashGained,
+    itemsAdded,
+    itemsSkippedFullBackpack,
+    foundDocuments,
+    foundGpsTracker,
+    compartments: {
+      glovebox: gloveboxText,
+      cabin: cabinText,
+      trunk: trunkText,
+    },
+    summaryMessage: summaryShort,
+  };
+}
+
 
 
 

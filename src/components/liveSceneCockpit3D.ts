@@ -1413,6 +1413,35 @@ export function renderLiveWorldCockpit3D(
           ctx.lineWidth = 1;
           ctx.stroke();
 
+          if (opts.isPolice) {
+            // New Polish Police fluorescent yellow-lime + blue band on 3D sides/front/rear
+            const pM0 = proj(a.lat, bodyH * 0.46, a.fwd);
+            const pM1 = proj(b.lat, bodyH * 0.46, b.fwd);
+            const pM2 = proj(b.lat, bodyH * 0.72, b.fwd);
+            const pM3 = proj(a.lat, bodyH * 0.72, a.fwd);
+            ctx.beginPath();
+            ctx.moveTo(pM0.x, pM0.y);
+            ctx.lineTo(pM1.x, pM1.y);
+            ctx.lineTo(pM2.x, pM2.y);
+            ctx.lineTo(pM3.x, pM3.y);
+            ctx.closePath();
+            ctx.fillStyle = f.kind === 'side' ? '#1d4ed8' : '#e5ff00';
+            ctx.fill();
+
+            const pY0 = proj(a.lat, bodyH * 0.72, a.fwd);
+            const pY1 = proj(b.lat, bodyH * 0.72, b.fwd);
+            const pY2 = proj(b.lat, bodyH * 0.92, b.fwd);
+            const pY3 = proj(a.lat, bodyH * 0.92, a.fwd);
+            ctx.beginPath();
+            ctx.moveTo(pY0.x, pY0.y);
+            ctx.lineTo(pY1.x, pY1.y);
+            ctx.lineTo(pY2.x, pY2.y);
+            ctx.lineTo(pY3.x, pY3.y);
+            ctx.closePath();
+            ctx.fillStyle = '#e5ff00';
+            ctx.fill();
+          }
+
           // Upper cabin / glass for non-trucks
           if (!opts.isBus && !opts.isTruck) {
             const cT1 = proj(b.lat * 0.99 + c.lat * 0.01, opts.height, b.fwd * 0.99 + c.fwd * 0.01);

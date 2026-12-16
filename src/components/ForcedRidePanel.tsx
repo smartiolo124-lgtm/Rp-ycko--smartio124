@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import {
   ActiveForcedRideState,
   computeForcedRideStealthMetrics,
+  computeRobberyPoliceReportDelay,
   FORCED_RIDE_DRIVING_STYLES,
   ForcedRideDestinationOption,
   ForcedRideDrivingStyle,
@@ -16,11 +17,15 @@ interface ForcedRidePanelProps {
   secludedInfo: SecludedLocationInfo;
   hasBalaclava: boolean;
   distanceToTargetPx: number | null;
+  nearbyBankSpot?: ForcedRideDestinationOption | null;
   onSelectDestination: (dest: ForcedRideDestinationOption) => void;
   onChangeDrivingStyle: (style: ForcedRideDrivingStyle) => void;
   onStealPhone: () => void;
   onDemandCash: (amount: number) => void;
   onDemandBlik: (amount: number) => void;
+  onDriveToNearestBank?: () => void;
+  onForceBankCash?: () => void;
+  onForceBankLoan?: () => void;
   onOpenVictimPhone: () => void;
   onOrderDriverExit: (stealPhoneToo: boolean) => void;
   onTakeDriverWheel: () => void;
@@ -33,18 +38,22 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
   secludedInfo,
   hasBalaclava,
   distanceToTargetPx,
+  nearbyBankSpot,
   onSelectDestination,
   onChangeDrivingStyle,
   onStealPhone,
   onDemandCash,
   onDemandBlik,
+  onDriveToNearestBank,
+  onForceBankCash,
+  onForceBankLoan,
   onOpenVictimPhone,
   onOrderDriverExit,
   onTakeDriverWheel,
   onAbortExit,
 }) => {
   const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
-  const [destTab, setDestTab] = useState<'secluded' | 'addresses'>('secluded');
+  const [destTab, setDestTab] = useState<'secluded' | 'bank_atm' | 'addresses'>('secluded');
   const [addressQuery, setAddressQuery] = useState('');
   const [demandAmount, setDemandAmount] = useState<number>(250);
   const [showDestPicker, setShowDestPicker] = useState<boolean>(
@@ -63,11 +72,26 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
     [secludedInfo, ride.phoneStolen, hasBalaclava, ride.drivingStyle]
   );
 
+  const reportDelay = useMemo(
+    () =>
+      computeRobberyPoliceReportDelay({
+        secluded: secludedInfo,
+        phoneStolen: ride.phoneStolen,
+        witnessCount: secludedInfo.nearbyPedCount + Math.min(2, secludedInfo.nearbyTrafficCount),
+      }),
+    [secludedInfo, ride.phoneStolen]
+  );
+
   const secludedList = useMemo(
     () =>
       destinations.filter(
         (d) => d.category === 'secluded_forest' || d.category === 'secluded_village'
       ),
+    [destinations]
+  );
+
+  const bankAtmList = useMemo(
+    () => destinations.filter((d) => d.category === 'bank_atm'),
     [destinations]
   );
 
@@ -186,10 +210,17 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
               className={`rounded-xl border p-2.5 text-[11px] leading-relaxed ${
                 ride.ejectionSummary.reportedToPolice
                   ? 'border-rose-500/70 bg-rose-950/60 text-rose-100'
-                  : 'border-emerald-500/70 bg-emerald-950/60 text-emerald-100'
+                  : (ride.ejectionSummary.delayedReportMinutes ?? 0) > 0
+                    ? 'border-amber-500/70 bg-amber-950/60 text-amber-100'
+                    : 'border-emerald-500/70 bg-emerald-950/60 text-emerald-100'
               }`}
             >
-              {ride.ejectionSummary.message}
+              <div>{ride.ejectionSummary.message}</div>
+              {(ride.ejectionSummary.delayedReportMinutes ?? 0) > 0 && (
+                <div className="mt-1.5 font-black text-amber-300">
+                  ⏱️ Odliczanie zgłoszenia na 112: ~{ride.ejectionSummary.delayedReportMinutes} min
+                </div>
+              )}
             </div>
             {ride.phoneStolen && (
               <button
@@ -241,28 +272,39 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
 
               {showDestPicker && (
                 <div className="pt-1.5 border-t border-slate-800 space-y-1.5">
-                  <div className="grid grid-cols-2 gap-1">
+                  <div className="grid grid-cols-3 gap-1">
                     <button
                       type="button"
                       onClick={() => setDestTab('secluded')}
-                      className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                      className={`rounded-lg px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate ${
                         destTab === 'secluded'
                           ? 'bg-emerald-600 text-white'
                           : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                       }`}
                     >
-                      🌲 Las / Wieś poza domami
+                      🌲 Las / Wieś
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDestTab('bank_atm')}
+                      className={`rounded-lg px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate ${
+                        destTab === 'bank_atm'
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      🏦 Bank / ATM
                     </button>
                     <button
                       type="button"
                       onClick={() => setDestTab('addresses')}
-                      className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                      className={`rounded-lg px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate ${
                         destTab === 'addresses'
                           ? 'bg-sky-600 text-white'
                           : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                       }`}
                     >
-                      📍 Adresy na mapie
+                      📍 Adresy
                     </button>
                   </div>
 
@@ -277,7 +319,12 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
                   )}
 
                   <div className="max-h-[145px] overflow-y-auto space-y-1 pr-0.5">
-                    {(destTab === 'secluded' ? secludedList : addressList).map((dest) => {
+                    {(destTab === 'secluded'
+                      ? secludedList
+                      : destTab === 'bank_atm'
+                        ? bankAtmList
+                        : addressList
+                    ).map((dest) => {
                       const active = ride.destination?.id === dest.id;
                       return (
                         <button
@@ -410,6 +457,18 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
                   style={{ width: `${stealth.cleanEscapePct}%` }}
                 />
               </div>
+              <div className="flex items-center justify-between gap-2 text-[10px] pt-1 border-t border-slate-800/80">
+                <span className="text-slate-300">Czas powiadomienia 112:</span>
+                <span
+                  className={`font-black text-right ${
+                    reportDelay.isDelayed ? 'text-amber-300' : 'text-rose-400'
+                  }`}
+                >
+                  {reportDelay.isDelayed
+                    ? `⏱️ za ~${reportDelay.delayMinutes} min (~${reportDelay.nearestBuildingMeters} m do domów)`
+                    : '🚨 Natychmiast (blisko zabudowań)'}
+                </span>
+              </div>
             </div>
 
             {/* Money Coercion: Cash or BLIK */}
@@ -470,6 +529,68 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
                       : `📲 Wymuś BLIK (${demandAmount} zł)`}
                 </button>
               </div>
+            </div>
+
+            {/* Bank / ATM Coercion Section (Drive to Bank -> Force Withdrawal or Loan) */}
+            <div className="rounded-xl border border-amber-500/45 bg-amber-950/25 p-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-1.5 text-[9px] uppercase tracking-wider font-bold text-amber-300">
+                <span>🏦 Wymuszenie pod Bankiem / Bankomatem</span>
+                {nearbyBankSpot && (
+                  <span className="normal-case text-emerald-300 font-bold truncate">
+                    {nearbyBankSpot.icon} {nearbyBankSpot.shortLabel}
+                  </span>
+                )}
+              </div>
+
+              {nearbyBankSpot ? (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={Boolean(ride.bankCashWithdrawn)}
+                    onClick={() => onForceBankCash?.()}
+                    className="min-h-[34px] rounded-xl border border-emerald-500/60 bg-emerald-950/85 hover:bg-emerald-900 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1 text-[10px] font-bold text-emerald-100 cursor-pointer"
+                  >
+                    {ride.bankCashWithdrawn
+                      ? `🏧 Wypłacono (+${ride.bankCashGained || 0} zł)`
+                      : '🏧 Zmuś do wypłaty gotówki'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(
+                      ride.bankLoanTaken || (!nearbyBankSpot.isBankBranch && ride.phoneStolen)
+                    )}
+                    onClick={() => onForceBankLoan?.()}
+                    title={
+                      !nearbyBankSpot.isBankBranch && ride.phoneStolen
+                        ? 'Zabrałeś telefon — pożyczka wymaga podjazdu pod Oddział mBank lub NBP'
+                        : 'Zmuś kierowcę do wzięcia pożyczki i oddania gotówki'
+                    }
+                    className="min-h-[34px] rounded-xl border border-amber-400/65 bg-amber-950/90 hover:bg-amber-900 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1 text-[10px] font-black text-amber-100 cursor-pointer"
+                  >
+                    {ride.bankLoanTaken
+                      ? `🏦 Pożyczka (+${ride.bankLoanGained || 0} zł)`
+                      : !nearbyBankSpot.isBankBranch && ride.phoneStolen
+                        ? '🏦 Jedź do oddziału banku'
+                        : '🏦 Zmuś do wzięcia pożyczki'}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onDriveToNearestBank) {
+                      onDriveToNearestBank();
+                      setShowDestPicker(false);
+                    } else {
+                      setDestTab('bank_atm');
+                      setShowDestPicker(true);
+                    }
+                  }}
+                  className="w-full min-h-[34px] rounded-xl border border-amber-400/60 bg-amber-950/80 hover:bg-amber-900/90 px-2.5 py-1.5 text-[10.5px] font-bold text-amber-100 cursor-pointer"
+                >
+                  🏦 Groź kierowcy i każ jechać pod Bank / Bankomat (wypłata lub pożyczka)
+                </button>
+              )}
             </div>
 
             {/* Action Controls */}

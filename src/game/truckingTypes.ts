@@ -364,6 +364,8 @@ export interface TruckJobOffer {
   description: string;
 }
 
+export type CompanyBonusPolicyTier = 'standard' | 'motywacyjny' | 'ekspresowy';
+
 export interface ActiveTruckEmployment {
   offerId: string;
   companyName: string;
@@ -375,6 +377,12 @@ export interface ActiveTruckEmployment {
   hiredDate: string;
   completedOrdersInJob: number;
   totalEarnedInJob: number;
+  onTimeOrdersInJob?: number;
+  lateOrdersInJob?: number;
+  onTimeStreakInJob?: number;
+  monthlyOrdersCount?: number;
+  monthlyOnTimeCount?: number;
+  totalPunctualityBonusesEarned?: number;
 }
 
 export interface EmploymentHistoryEntry {
@@ -436,6 +444,10 @@ export interface CompletedFreightRecord {
   distanceKm: number;
   basePayout: number;
   bonusPayout: number;
+  expressBonus?: number;
+  qualityBonus?: number;
+  streakBonus?: number;
+  streakAtDelivery?: number;
   deductions: number;
   netPayout: number;
   onTime: boolean;
@@ -485,6 +497,9 @@ export interface AiCompanyDriver {
   hiredDate: string;
   assignedTruckUid: string | null;
   totalOrdersCompleted: number;
+  onTimeOrders?: number;
+  lateOrders?: number;
+  lastDeliveryOnTime?: boolean;
   totalRevenueGenerated: number;
   workHistoryNote: string;
   status: 'active_route' | 'resting' | 'idle_no_truck';
@@ -536,6 +551,11 @@ export interface TransportCompanyState {
   totalRevenue: number;
   totalExpenses: number;
   lastMonthlySettleMonth: string | null;
+  bonusPolicyTier?: CompanyBonusPolicyTier;
+  punctualityScorePct?: number;
+  onTimeDeliveriesCount?: number;
+  lateDeliveriesCount?: number;
+  totalPunctualityBonusesPln?: number;
 }
 
 export interface TruckingEconomySummary {
@@ -568,6 +588,10 @@ export interface TruckingState {
   finesHistory: TruckingFineRecord[];
   totalDrivenKm: number;
   experiencePoints: number;
+  onTimeStreak?: number;
+  bestOnTimeStreak?: number;
+  totalOnTimeOrders?: number;
+  totalLateOrders?: number;
   economy: TruckingEconomySummary;
   ledger: CompanyLedgerEntry[];
   company: TransportCompanyState;

@@ -503,6 +503,10 @@ export interface OwnedCar {
   isStolenUnregistered?: boolean;
   stolenFromDriverName?: string;
   stolenReportedToPolice?: boolean;
+  stolenCarSearched?: boolean;
+  stolenSearchSummary?: string;
+  stolenSearchCashFound?: number;
+  stolenSearchHasDocs?: boolean;
   idlingShopTheftOrigin?: IdlingShopTheftOrigin;
   // Mandatory OC + Technical Inspection (Przegląd techniczny) & AC Insurance
   ocPolicyActive?: boolean;

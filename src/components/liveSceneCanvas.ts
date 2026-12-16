@@ -1508,66 +1508,283 @@ export function drawTopDownMotoVehicle(
   ctx.restore();
 }
 
+const NEW_POLICE_CRUISER_IMG_SRC = '/assets/aistudio/file_0000000072a0820a8760216e70ac6ada_40bf06c6.png';
+
+interface ProcessedCruiserSprite {
+  ready: boolean;
+  loading: boolean;
+  canvas: HTMLCanvasElement | null;
+  cropX: number;
+  cropY: number;
+  cropW: number;
+  cropH: number;
+}
+
+let cachedPoliceCruiserSprite: ProcessedCruiserSprite | null = null;
+
+function getProcessedPoliceCruiserSprite(): ProcessedCruiserSprite | null {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+  if (cachedPoliceCruiserSprite) return cachedPoliceCruiserSprite;
+
+  const state: ProcessedCruiserSprite = {
+    ready: false,
+    loading: true,
+    canvas: null,
+    cropX: 0,
+    cropY: 0,
+    cropW: 1,
+    cropH: 1,
+  };
+  cachedPoliceCruiserSprite = state;
+
+  const img = new Image();
+  img.onload = () => {
+    try {
+      const cw = 420;
+      const ch = Math.max(120, Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * cw));
+      const off = document.createElement('canvas');
+      off.width = cw;
+      off.height = ch;
+      const octx = off.getContext('2d', { willReadFrequently: true });
+      if (!octx) return;
+
+      octx.drawImage(img, 0, 0, cw, ch);
+      const imgData = octx.getImageData(0, 0, cw, ch);
+      const d = imgData.data;
+
+      // Clear right-edge white lane dash present in source photo
+      const clearRightX = Math.floor(cw * 0.955);
+      for (let y = 0; y < ch; y++) {
+        for (let x = clearRightX; x < cw; x++) {
+          d[(y * cw + x) * 4 + 3] = 0;
+        }
+      }
+
+      // BFS flood-fill exterior dark-grey asphalt pixels while preserving inner car silhouette & bright mirror caps
+      const visited = new Uint8Array(cw * ch);
+      const queue = new Int32Array(cw * ch);
+      let head = 0;
+      let tail = 0;
+
+      const coreCx = cw * 0.5;
+      const coreCy = ch * 0.498;
+      const coreRx = cw * 0.422;
+      const coreRy = ch * 0.278;
+
+      const isExteriorAsphalt = (x: number, y: number): boolean => {
+        if (x >= clearRightX) return true;
+        const dx = (x - coreCx) / coreRx;
+        const dy = (y - coreCy) / coreRy;
+        if (dx * dx + dy * dy < 0.88) return false;
+        const idx = (y * cw + x) * 4;
+        const r = d[idx];
+        const g = d[idx + 1];
+        const b = d[idx + 2];
+        const maxC = Math.max(r, g, b);
+        const minC = Math.min(r, g, b);
+        const sat = maxC - minC;
+        const lum = (r + g + b) / 3;
+        return sat <= 24 && lum <= 118;
+      };
+
+      const tryPush = (x: number, y: number) => {
+        if (x < 0 || x >= cw || y < 0 || y >= ch) return;
+        const p = y * cw + x;
+        if (visited[p]) return;
+        if (!isExteriorAsphalt(x, y)) return;
+        visited[p] = 1;
+        queue[tail++] = p;
+      };
+
+      for (let x = 0; x < cw; x++) {
+        tryPush(x, 0);
+        tryPush(x, ch - 1);
+      }
+      for (let y = 0; y < ch; y++) {
+        tryPush(0, y);
+        tryPush(cw - 1, y);
+      }
+
+      while (head < tail) {
+        const p = queue[head++];
+        const px = p % cw;
+        const py = (p - px) / cw;
+        d[p * 4 + 3] = 0;
+        tryPush(px + 1, py);
+        tryPush(px - 1, py);
+        tryPush(px, py + 1);
+        tryPush(px, py - 1);
+      }
+
+      // Soften 1px anti-aliased fringe against removed asphalt
+      for (let y = 1; y < ch - 1; y++) {
+        for (let x = 1; x < cw - 1; x++) {
+          const p = y * cw + x;
+          if (visited[p]) continue;
+          const idx = p * 4;
+          const r = d[idx];
+          const g = d[idx + 1];
+          const b = d[idx + 2];
+          const sat = Math.max(r, g, b) - Math.min(r, g, b);
+          const lum = (r + g + b) / 3;
+          if (
+            sat <= 26 &&
+            lum <= 105 &&
+            (visited[p - 1] || visited[p + 1] || visited[p - cw] || visited[p + cw])
+          ) {
+            d[idx + 3] = 95;
+          }
+        }
+      }
+
+      octx.putImageData(imgData, 0, 0);
+
+      // Compute tight non-transparent bounding box for clean centered rendering
+      let minX = cw;
+      let minY = ch;
+      let maxX = 0;
+      let maxY = 0;
+      for (let y = 0; y < ch; y++) {
+        for (let x = 0; x < cw; x++) {
+          if (d[(y * cw + x) * 4 + 3] > 20) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+
+      state.canvas = off;
+      state.cropX = minX;
+      state.cropY = minY;
+      state.cropW = Math.max(1, maxX - minX + 1);
+      state.cropH = Math.max(1, maxY - minY + 1);
+      state.ready = true;
+      state.loading = false;
+    } catch {
+      state.loading = false;
+    }
+  };
+  img.onerror = () => {
+    state.loading = false;
+  };
+  img.src = NEW_POLICE_CRUISER_IMG_SRC;
+  return state;
+}
+
 function drawPoliceCruiser(
   ctx: CanvasRenderingContext2D,
   patrol: DrawablePolicePatrol,
   nowSec: number,
   headlightsOn: boolean
 ) {
-  const length = 76;
-  const width = 34;
+  const length = 78;
+  const width = 36;
   const hl = length / 2;
   const hw = width / 2;
   const angle = patrol.angle ?? (patrol.lane === 0 ? Math.PI : 0);
+  const sprite = getProcessedPoliceCruiserSprite();
+  const flashPhase = Math.floor(nowSec * 10) % 2 === 0;
 
   ctx.save();
   ctx.translate(patrol.x, patrol.y);
   ctx.rotate(angle);
 
+  // Ground shadow
   ctx.fillStyle = 'rgba(0,0,0,0.38)';
-  drawRoundedRect(ctx, -hl + 3, -hw + 4, length, width, 7);
+  drawRoundedRect(ctx, -hl + 3, -hw + 4, length, width, 9);
   ctx.fill();
 
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(hl - 18, -hw - 1.5, 12, 4);
-  ctx.fillRect(hl - 18, hw - 2.5, 12, 4);
-  ctx.fillRect(-hl + 7, -hw - 1.5, 12, 4);
-  ctx.fillRect(-hl + 7, hw - 2.5, 12, 4);
+  if (sprite?.ready && sprite.canvas) {
+    // Source photo faces LEFT (-X), whereas game canvas vehicles face RIGHT (+X)
+    const aspect = sprite.cropH / Math.max(1, sprite.cropW);
+    const drawLen = 82;
+    const drawWid = drawLen * aspect;
+    ctx.save();
+    ctx.rotate(Math.PI);
+    ctx.drawImage(
+      sprite.canvas,
+      sprite.cropX,
+      sprite.cropY,
+      sprite.cropW,
+      sprite.cropH,
+      -drawLen / 2,
+      -drawWid / 2,
+      drawLen,
+      drawWid
+    );
+    ctx.restore();
 
-  ctx.fillStyle = '#e2e8f0';
-  drawRoundedRect(ctx, -hl, -hw, length, width, 7);
-  ctx.fill();
-  ctx.strokeStyle = '#1e3a8a';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
+    // Animated roof strobe pulses over the blue LED lightbar
+    ctx.fillStyle = flashPhase ? 'rgba(59, 130, 246, 0.92)' : 'rgba(239, 68, 68, 0.92)';
+    ctx.fillRect(-3, -10.5, 6, 6.5);
+    ctx.fillStyle = flashPhase ? 'rgba(239, 68, 68, 0.92)' : 'rgba(59, 130, 246, 0.92)';
+    ctx.fillRect(-3, 4, 6, 6.5);
 
-  ctx.fillStyle = '#1d4ed8';
-  ctx.fillRect(-hl + 5, -hw + 2, length - 10, 4);
-  ctx.fillRect(-hl + 5, hw - 6, length - 10, 4);
-  ctx.fillStyle = '#facc15';
-  ctx.fillRect(-hl + 8, -hw + 5.5, length - 16, 1.5);
-  ctx.fillRect(-hl + 8, hw - 7, length - 16, 1.5);
+    if (headlightsOn) {
+      ctx.fillStyle = 'rgba(254, 249, 195, 0.85)';
+      ctx.fillRect(hl - 3, -hw + 5, 3, 5);
+      ctx.fillRect(hl - 3, hw - 10, 3, 5);
+    }
+  } else {
+    // Fallback vector rendering matching the new fluorescent yellow-lime + royal blue livery
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(hl - 18, -hw - 1.5, 12, 4);
+    ctx.fillRect(hl - 18, hw - 2.5, 12, 4);
+    ctx.fillRect(-hl + 7, -hw - 1.5, 12, 4);
+    ctx.fillRect(-hl + 7, hw - 2.5, 12, 4);
 
-  ctx.fillStyle = '#0f172a';
-  drawRoundedRect(ctx, -hl * 0.62, -hw + 5, length * 0.48, width - 10, 4);
-  ctx.fill();
+    // White base body
+    ctx.fillStyle = '#f8fafc';
+    drawRoundedRect(ctx, -hl, -hw, length, width, 8);
+    ctx.fill();
+    ctx.strokeStyle = '#1e3a8a';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
 
-  ctx.fillStyle = '#f8fafc';
-  drawRoundedRect(ctx, -hl * 0.36, -hw + 7, length * 0.28, width - 14, 3);
-  ctx.fill();
+    // Royal blue hood & trunk
+    ctx.fillStyle = '#1d4ed8';
+    drawRoundedRect(ctx, hl - 25, -hw + 2.5, 23, width - 5, 6);
+    ctx.fill();
+    drawRoundedRect(ctx, -hl + 2, -hw + 3, 12, width - 6, 4);
+    ctx.fill();
 
-  const flashPhase = Math.floor(nowSec * 10) % 2 === 0;
-  ctx.fillStyle = flashPhase ? '#2563eb' : '#ef4444';
-  ctx.fillRect(-4, -hw + 7, 7, (width - 14) / 2);
-  ctx.fillStyle = flashPhase ? '#ef4444' : '#2563eb';
-  ctx.fillRect(-4, 0, 7, (width - 14) / 2);
+    // High-vis fluorescent yellow-lime stripes along hood, flanks & rear
+    ctx.fillStyle = '#e5ff00';
+    ctx.fillRect(-hl + 4, -hw + 2, length - 8, 3.8);
+    ctx.fillRect(-hl + 4, hw - 5.8, length - 8, 3.8);
+    ctx.fillRect(-hl + 7, -hw + 4, 3.5, width - 8);
 
-  ctx.fillStyle = headlightsOn ? '#fef9c3' : '#f8fafc';
-  ctx.fillRect(hl - 3, -hw + 4, 3, 6);
-  ctx.fillRect(hl - 3, hw - 10, 3, 6);
-  ctx.fillStyle = '#ef4444';
-  ctx.fillRect(-hl, -hw + 4, 2.5, 6);
-  ctx.fillRect(-hl, hw - 10, 2.5, 6);
+    // Checkered blue-white upper flank strip
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(-hl + 14, -hw + 5.5, length - 34, 2.2);
+    ctx.fillRect(-hl + 14, hw - 7.7, length - 34, 2.2);
+
+    // Tinted cabin glass + white roof
+    ctx.fillStyle = '#0f172a';
+    drawRoundedRect(ctx, -hl * 0.62, -hw + 5, length * 0.5, width - 10, 4);
+    ctx.fill();
+
+    ctx.fillStyle = '#f8fafc';
+    drawRoundedRect(ctx, -hl * 0.36, -hw + 6.5, length * 0.28, width - 13, 3);
+    ctx.fill();
+
+    // Blue LED lightbar + strobes
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(-4, -hw + 6.5, 7, width - 13);
+    ctx.fillStyle = flashPhase ? '#38bdf8' : '#ef4444';
+    ctx.fillRect(-3.5, -hw + 7, 6, 6);
+    ctx.fillStyle = flashPhase ? '#ef4444' : '#38bdf8';
+    ctx.fillRect(-3.5, hw - 13, 6, 6);
+
+    ctx.fillStyle = headlightsOn ? '#fef9c3' : '#f8fafc';
+    ctx.fillRect(hl - 3, -hw + 4, 3, 6);
+    ctx.fillRect(hl - 3, hw - 10, 3, 6);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(-hl, -hw + 4, 2.5, 6);
+    ctx.fillRect(-hl, hw - 10, 2.5, 6);
+  }
 
   const glowColor = flashPhase ? 'rgba(37, 99, 235, 0.55)' : 'rgba(239, 68, 68, 0.55)';
   const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, 58);

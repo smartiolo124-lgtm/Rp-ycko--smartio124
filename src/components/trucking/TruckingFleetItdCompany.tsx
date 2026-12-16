@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Award,
   Building2,
   Camera,
   CheckCircle2,
@@ -22,10 +23,12 @@ import {
 } from '../../game/engine';
 import {
   COMPANY_BASE_TIERS,
+  COMPANY_BONUS_POLICIES,
   COMPANY_FOUNDING_COST,
   COMPANY_MIN_KM,
   COMPANY_MIN_ORDERS,
   DIESEL_PRICE_PER_LITER,
+  getOnTimeStreakTier,
   getTruckSpecById,
   TRAILER_SPECS,
   TRUCK_DEALERSHIP_CATALOG,
@@ -54,12 +57,13 @@ import {
   sellOwnedTruck,
   serviceOwnedTruck,
   setActivePlayerTruck,
+  setCompanyBonusPolicyTier,
   signCompanyContract,
   triggerManualRoadsideInspection,
   updateAiDriverSalary,
   upgradeCompanyBase,
 } from '../../game/truckingEngine';
-import { TrailerTypeId, TruckBrand, TruckingSubTab } from '../../game/truckingTypes';
+import { CompanyBonusPolicyTier, TrailerTypeId, TruckBrand, TruckingSubTab } from '../../game/truckingTypes';
 import { SaveGame } from '../../game/types';
 import { FleetFuelAndOcStatusCard } from '../FleetFuelAndOcStatusCard';
 
@@ -1333,32 +1337,51 @@ export const TruckingHistoryTab: React.FC<{ save: SaveGame }> = ({ save }) => {
   return (
     <div className="space-y-6">
       {/* Career Totals */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 font-mono tabular-nums">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs font-sans text-slate-500 dark:text-slate-400">Przejechany dystans</p>
-          <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100">
-            {Math.round(t.totalDrivenKm).toLocaleString('pl-PL')} km
-          </p>
-        </div>
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs font-sans text-slate-500 dark:text-slate-400">Dostarczone zlecenia</p>
-          <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100">
-            {t.completedOrders.length}
-          </p>
-        </div>
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs font-sans text-slate-500 dark:text-slate-400">Doświadczenie (XP)</p>
-          <p className="mt-1 text-xl font-bold text-blue-600 dark:text-blue-400">
-            {t.experiencePoints} XP
-          </p>
-        </div>
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs font-sans text-slate-500 dark:text-slate-400">Bilans netto kariery</p>
-          <p className={`mt-1 text-xl font-bold ${netTransport >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-            {formatPLN(netTransport)}
-          </p>
-        </div>
-      </div>
+      {(() => {
+        const onTimeTotal = t.totalOnTimeOrders ?? t.completedOrders.filter((c) => c.onTime).length;
+        const totalOrders = t.completedOrders.length;
+        const pct = totalOrders > 0 ? Math.round((onTimeTotal / totalOrders) * 100) : 100;
+        const curStreak = t.onTimeStreak ?? 0;
+        const bestStreak = t.bestOnTimeStreak ?? curStreak;
+        const streakTier = getOnTimeStreakTier(curStreak);
+        return (
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 font-mono tabular-nums">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <p className="text-xs font-sans text-slate-500 dark:text-slate-400">Przejechany dystans</p>
+              <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100">
+                {Math.round(t.totalDrivenKm).toLocaleString('pl-PL')} km
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <p className="text-xs font-sans text-slate-500 dark:text-slate-400">Dostarczone zlecenia</p>
+              <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100">
+                {totalOrders} ({pct}% na czas)
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <p className="text-xs font-sans text-slate-500 dark:text-slate-400">Seria terminowości</p>
+              <p className="mt-1 text-xl font-bold text-emerald-700 dark:text-emerald-400">
+                {curStreak} (rekord {bestStreak})
+              </p>
+              <p className="text-[10px] font-sans text-slate-500 dark:text-slate-400 mt-0.5">
+                {streakTier.label} (+{streakTier.bonusPct}%)
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <p className="text-xs font-sans text-slate-500 dark:text-slate-400">Doświadczenie (XP)</p>
+              <p className="mt-1 text-xl font-bold text-blue-600 dark:text-blue-400">
+                {t.experiencePoints} XP
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <p className="text-xs font-sans text-slate-500 dark:text-slate-400">Bilans netto kariery</p>
+              <p className={`mt-1 text-xl font-bold ${netTransport >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                {formatPLN(netTransport)}
+              </p>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Detailed Economy Breakdown */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
@@ -1425,9 +1448,16 @@ export const TruckingHistoryTab: React.FC<{ save: SaveGame }> = ({ save }) => {
                       {c.date} · {c.distanceKm} km · {c.onTime ? 'Na czas' : 'Opóźniony'} · {c.vehicleName}
                     </p>
                   </div>
-                  <span className="font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400 shrink-0">
-                    +{formatPLN(c.netPayout)}
-                  </span>
+                  <div className="text-right shrink-0 font-mono tabular-nums">
+                    <span className="font-bold text-emerald-700 dark:text-emerald-400 block">
+                      +{formatPLN(c.netPayout)}
+                    </span>
+                    {c.bonusPayout > 0 && (
+                      <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block">
+                        w tym premia +{formatPLN(c.bonusPayout)}
+                      </span>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -1613,6 +1643,104 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
         </div>
       </div>
 
+      {/* Company Punctuality & Delivery Bonus System */}
+      {(() => {
+        const score = Math.round(comp.punctualityScorePct ?? 85);
+        const onTimeCnt = comp.onTimeDeliveriesCount ?? 0;
+        const lateCnt = comp.lateDeliveriesCount ?? 0;
+        const totalBonusesPln = comp.totalPunctualityBonusesPln ?? 0;
+        const currentPolicy: CompanyBonusPolicyTier = comp.bonusPolicyTier ?? 'standard';
+        const isJitPartner = score >= 90;
+
+        return (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Award className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  System Premii i Terminowości Dostaw Firmy
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Wysoka punktualność załogi i własnych tras buduje wskaźnik terminowości firmy. Od 90% otrzymujesz certyfikat <strong>Just-in-Time (+10% bonusu do kursów i +6% dla floty AI)</strong>.
+                </p>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold shrink-0 ${
+                  isJitPartner
+                    ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {isJitPartner ? '✓ Certyfikat Just-in-Time (Aktywny)' : `Do certyfikatu JIT: brakuje ${Math.max(0, 90 - score)}%`}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono tabular-nums">
+              <div className="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+                <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400 block">Ocena terminowości firmy</span>
+                <span className={`text-base font-bold ${score >= 90 ? 'text-emerald-700 dark:text-emerald-400' : score >= 75 ? 'text-blue-600 dark:text-blue-400' : 'text-amber-600'}`}>
+                  {score}%
+                </span>
+              </div>
+              <div className="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+                <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400 block">Dostawy terminowe / spóźnione</span>
+                <span className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {onTimeCnt} / {lateCnt}
+                </span>
+              </div>
+              <div className="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+                <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400 block">Suma premii terminowych</span>
+                <span className="text-base font-bold text-emerald-700 dark:text-emerald-400">
+                  +{formatPLN(totalBonusesPln)}
+                </span>
+              </div>
+              <div className="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+                <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400 block">Aktywny bonus klienta AI</span>
+                <span className="text-base font-bold text-blue-600 dark:text-blue-400">
+                  +{COMPANY_BONUS_POLICIES[currentPolicy].clientBonusPct + (isJitPartner ? 6 : 0)}%
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                Polityka premiowa dla kierowców AI za dostawy na czas:
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {(['standard', 'motywacyjny', 'ekspresowy'] as CompanyBonusPolicyTier[]).map((tierId) => {
+                  const spec = COMPANY_BONUS_POLICIES[tierId];
+                  const active = currentPolicy === tierId;
+                  return (
+                    <button
+                      key={tierId}
+                      type="button"
+                      onClick={() => {
+                        const res = setCompanyBonusPolicyTier(save, tierId);
+                        onUpdateSave(res.nextState);
+                        onNotify(res.ok ? 'ok' : 'err', res.message);
+                      }}
+                      className={`text-left rounded-xl border p-3.5 transition cursor-pointer ${
+                        active
+                          ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/35 ring-1 ring-blue-500/30'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-slate-100">{spec.title}</span>
+                        {active && <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />}
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                        {spec.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Fleet Fuel & OC Insurance Status Card for Company */}
       <FleetFuelAndOcStatusCard
         save={save}
@@ -1653,7 +1781,7 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
                   </p>
                   <p className="text-xs text-slate-600 dark:text-slate-400">{drv.workHistoryNote}</p>
                   <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                    Skil: {drv.skillRating}/100 · Eco-driving: {drv.ecoDrivingRating}/100 · {drv.hasAdr ? 'ADR + C+E' : 'C+E'} · Kursy: {drv.totalOrdersCompleted} · Wygenerował: {formatPLN(drv.totalRevenueGenerated)}
+                    Skil: {drv.skillRating}/100 · Eco: {drv.ecoDrivingRating}/100 · {drv.hasAdr ? 'ADR + C+E' : 'C+E'} · Kursy: {drv.totalOrdersCompleted} (Na czas: {drv.onTimeOrders ?? 0} / Spóźn.: {drv.lateOrders ?? 0}) · Wygenerował: {formatPLN(drv.totalRevenueGenerated)}
                   </p>
                 </div>
 

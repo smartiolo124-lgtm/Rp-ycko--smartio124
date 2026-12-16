@@ -46,6 +46,7 @@ import {
   updateCaseRegistryStatus,
 } from './justiceSystem';
 import { tickPoliceUnitOperations } from './policeSystem';
+import { advancePendingCarjackingReports } from './carjackingSystem';
 import {
   closeActiveCareerEntry,
   ensureActiveCareerEntry,
@@ -2546,7 +2547,13 @@ export function advanceDays(
 export function advanceGameMinutes(
   state: SaveGame,
   minutesToAdd: number,
-  options?: { skipRestDecay?: boolean; phoneOpen?: boolean; phoneMinimized?: boolean }
+  options?: {
+    skipRestDecay?: boolean;
+    phoneOpen?: boolean;
+    phoneMinimized?: boolean;
+    truckingSpeedOverrideKmh?: number;
+    truckingExtraCargoDamagePct?: number;
+  }
 ): SaveGame {
   const safeAdd = Math.max(0, Math.floor(minutesToAdd));
   if (safeAdd === 0) return state;
@@ -2672,7 +2679,10 @@ export function advanceGameMinutes(
     });
     const afterMechanic = tickMechanicOrdersInternal(ticked, safeAdd, ticked.currentDate).nextState;
     const afterLegal = advanceLegalTimers(afterMechanic, safeAdd).nextState;
-    const afterTrucking = tickTruckingMinutes(afterLegal, safeAdd);
+    const afterTrucking = tickTruckingMinutes(afterLegal, safeAdd, {
+      speedOverrideKmh: options?.truckingSpeedOverrideKmh,
+      extraCargoDamagePct: options?.truckingExtraCargoDamagePct,
+    });
     const afterMoto = tickMotoOrdersAndServices(afterTrucking, safeAdd).nextState;
     const afterPrisonCheck = applyPrisonFatigueBehaviorCheck(afterMoto);
     const afterThefts = tickParkedVehicleThefts(afterPrisonCheck, safeAdd);
@@ -2710,7 +2720,10 @@ export function advanceGameMinutes(
     phoneChargeSource: batteryResult.nextCharging ? effectiveChargeSource : 'brak',
   };
   const afterLegal = advanceLegalTimers(withClock, safeAdd).nextState;
-  const afterTrucking = tickTruckingMinutes(afterLegal, safeAdd);
+  const afterTrucking = tickTruckingMinutes(afterLegal, safeAdd, {
+    speedOverrideKmh: options?.truckingSpeedOverrideKmh,
+    extraCargoDamagePct: options?.truckingExtraCargoDamagePct,
+  });
   const afterPrison = applyPrisonFatigueBehaviorCheck(afterTrucking);
   return tickPoliceUnitOperations(afterPrison, safeAdd);
 }
@@ -12978,6 +12991,13 @@ export function advanceLegalTimers(
   workingState = nbpRes.nextState;
   if (nbpRes.highlight) {
     accumulatedHighlight = nbpRes.highlight;
+  }
+
+  // 00a. Advance delayed 112 robbery reports when drivers thrown out in forest/field reach buildings
+  const pendRobRes = advancePendingCarjackingReports(workingState, elapsedMinutes);
+  workingState = pendRobRes.nextState;
+  if (!accumulatedHighlight && pendRobRes.highlight) {
+    accumulatedHighlight = pendRobRes.highlight;
   }
 
   // 00b. Automatically merge multiple active sentences/cases into ONE Wyrok łączny (Art. 85 k.k.)

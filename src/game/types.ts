@@ -611,6 +611,7 @@ export interface DriverRobberyCrimeRecord {
   witnessesCount?: number;
   wantedLevelAfter?: number;
   locationLabel?: string;
+  reportDelayMinutes?: number;
 }
 
 export interface StolenVehicleCrimeRecord {
@@ -683,11 +684,34 @@ export interface LegalState {
   licenseSuspensionUntilDate?: string | null; // Administracyjne zatrzymanie prawa jazdy na 3 mies. (>50 km/h w zabudowanym)
   licenseSuspensionReason?: string | null;
   lastLegalNotice: LegalNotification | null;
+  pendingPoliceRobberyReports?: PendingPoliceRobberyReport[];
   // Expanded RP Police, Prosecutor, Court & Penitentiary State
   activeHeavyArrestProcedure?: HeavyArrestProcedureState | null;
   preventiveMeasures?: PreventiveMeasureRecord[];
   caseRegistry?: CriminalCaseRegistryEntry[];
   electronicMonitoringSde?: ElectronicMonitoringSdeState | null;
+}
+
+export interface PendingPoliceRobberyReport {
+  id: string;
+  createdDate: string;
+  totalDelayMinutes: number;
+  remainingMinutes: number;
+  crimeTitle: string;
+  crimeDesc: string;
+  estimatedFine: number;
+  estimatedPrisonDays: number;
+  wantedDelta: number;
+  stolenPlate?: string;
+  carId?: string;
+  robberyRecordId?: string;
+  wasDaylight: boolean;
+  witnessesCount: number;
+  locationLabel: string;
+  terrainLabel: string;
+  victimName: string;
+  vehicleLabel: string;
+  phoneStolen: boolean;
 }
 
 export type PrisonBehaviorId = 'normal' | 'friendly' | 'serious' | 'angry';

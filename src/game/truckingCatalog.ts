@@ -2,6 +2,7 @@ import {
   AiCompanyDriver,
   CargoTypeId,
   CompanyBaseTierSpec,
+  CompanyBonusPolicyTier,
   FreightOrder,
   TrailerTypeId,
   TruckBodyVariantSpec,
@@ -2088,6 +2089,63 @@ export const COMPANY_BASE_TIERS: CompanyBaseTierSpec[] = [
     description: 'Własna stacja paliw, magazyn wysokiego składowania, prestiżowe kontrakty międzynarodowe (+25%).',
   },
 ];
+
+export interface OnTimeStreakTier {
+  id: 'base' | 'bronze' | 'silver' | 'gold';
+  label: string;
+  minStreak: number;
+  bonusPct: number;
+}
+
+export const ON_TIME_STREAK_TIERS: OnTimeStreakTier[] = [
+  { id: 'gold', label: 'Złoty Partner VIP', minStreak: 10, bonusPct: 50 },
+  { id: 'silver', label: 'Srebrna Niezawodność', minStreak: 5, bonusPct: 30 },
+  { id: 'bronze', label: 'Brązowa Punktualność', minStreak: 3, bonusPct: 15 },
+  { id: 'base', label: 'Poziom Standardowy', minStreak: 0, bonusPct: 0 },
+];
+
+export function getOnTimeStreakTier(streakAfterDelivery: number): OnTimeStreakTier {
+  for (const tier of ON_TIME_STREAK_TIERS) {
+    if (streakAfterDelivery >= tier.minStreak) return tier;
+  }
+  return ON_TIME_STREAK_TIERS[ON_TIME_STREAK_TIERS.length - 1];
+}
+
+export interface CompanyBonusPolicySpec {
+  id: CompanyBonusPolicyTier;
+  title: string;
+  driverBonusPerOnTimePln: number;
+  punctualityChanceBoostPct: number;
+  clientBonusPct: number;
+  description: string;
+}
+
+export const COMPANY_BONUS_POLICIES: Record<CompanyBonusPolicyTier, CompanyBonusPolicySpec> = {
+  standard: {
+    id: 'standard',
+    title: 'Standardowa (brak dopłat)',
+    driverBonusPerOnTimePln: 0,
+    punctualityChanceBoostPct: 0,
+    clientBonusPct: 10,
+    description: 'Kierowcy AI otrzymują tylko pensję zasadniczą. Kontrahenci dopłacają +10% za terminowe kursy.',
+  },
+  motywacyjny: {
+    id: 'motywacyjny',
+    title: 'Premia Motywacyjna (+250 zł / kurs)',
+    driverBonusPerOnTimePln: 250,
+    punctualityChanceBoostPct: 12,
+    clientBonusPct: 16,
+    description: 'Płacisz kierowcom AI 250 zł za dostawę na czas. Zwiększa punktualność floty o +12% i premię od klienta do +16%.',
+  },
+  ekspresowy: {
+    id: 'ekspresowy',
+    title: 'SLA Ekspresowe (+550 zł / kurs)',
+    driverBonusPerOnTimePln: 550,
+    punctualityChanceBoostPct: 22,
+    clientBonusPct: 24,
+    description: 'Najwyższa premia motywacyjna dla załogi AI (+22% do szans na termin) i prestiżowy bonus +24% od klientów.',
+  },
+};
 
 export const AI_DRIVER_POOL_TEMPLATES: Array<
   Omit<AiCompanyDriver, 'id' | 'hiredDate' | 'assignedTruckUid' | 'totalOrdersCompleted' | 'totalRevenueGenerated' | 'status'>

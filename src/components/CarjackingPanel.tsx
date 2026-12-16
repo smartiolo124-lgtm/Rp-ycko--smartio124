@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Banknote,
   Car,
+  Clock,
   DoorOpen,
   Eye,
   Flame,
@@ -26,6 +27,12 @@ import { formatPLN } from '../game/catalog';
 interface CarjackingPanelProps {
   scene: ActiveCarjackingScene;
   hasBalaclava: boolean;
+  robberyDelayPreview?: {
+    isDelayed: boolean;
+    delayMinutes: number;
+    terrainShort: string;
+    nearestBuildingMeters: number;
+  } | null;
   onAction: (action: CarjackingAction) => void;
   onEnterHijackedCar: () => void;
   onOpenVictimPhone?: (phoneId?: string) => void;
@@ -120,6 +127,7 @@ const DriverMimicAvatar: React.FC<{
 export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
   scene,
   hasBalaclava,
+  robberyDelayPreview,
   onAction,
   onEnterHijackedCar,
   onOpenVictimPhone,
@@ -242,12 +250,22 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
               {hasBalaclava ? '🥷 Kominiarka' : '⚠️ Bez maski'}
             </span>
           </div>
-          {(scene.driverCallingPolice || scene.witnessCallingPolice) && (
+          {(scene.delayedReportMinutes ?? 0) > 0 ? (
+            <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
+              <Clock className="w-3 h-3" />
+              Policja 112 za ~{scene.delayedReportMinutes} min
+            </span>
+          ) : (scene.driverCallingPolice || scene.witnessCallingPolice) ? (
             <span className="inline-flex items-center gap-1 text-rose-400 font-bold animate-pulse">
               <PhoneCall className="w-3 h-3" />
               Zgłoszenie 112!
             </span>
-          )}
+          ) : robberyDelayPreview?.isDelayed ? (
+            <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
+              <Clock className="w-3 h-3" />
+              112 za ~{robberyDelayPreview.delayMinutes} min ({robberyDelayPreview.terrainShort})
+            </span>
+          ) : null}
         </div>
 
         {scene.statusNote && (

@@ -553,7 +553,7 @@ export async function generateGeminiStudioFallback(
         } catch {
           // ignore parse failure
         }
-        const isQuotaOrAuth = res.status === 429 || res.status === 403;
+        const isQuotaOrAuth = res.status === 429 || res.status === 403 || res.status === 503;
         if (isQuotaOrAuth) {
           geminiCooldownUntil = Date.now() + 1000 * 60 * 5;
           lastGeminiBlockMessage = serverError;
