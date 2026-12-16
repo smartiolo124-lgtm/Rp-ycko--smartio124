@@ -17,6 +17,10 @@ import {
 } from 'lucide-react';
 import { formatGameTime, formatPLN } from '../../game/catalog';
 import {
+  selectActiveVehicle,
+  toggleTractorTrailerCoupling,
+} from '../../game/engine';
+import {
   COMPANY_BASE_TIERS,
   COMPANY_FOUNDING_COST,
   COMPANY_MIN_KM,
@@ -374,6 +378,36 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
                         className="min-h-[40px] rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
                       >
                         Ustaw jako aktywny
+                      </button>
+                    )}
+                    {!assignedAi && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = selectActiveVehicle(save, `truck_key_${tr.uid}`);
+                          onUpdateSave(next);
+                          onNotify(
+                            'ok',
+                            `🚛 Wybrano ${getBrandLabel(tr.brand)} ${tr.model} do jazdy w scenerii — wyjdź na mapę i kliknij „Wsiądź i jedź”.`
+                          );
+                        }}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+                      >
+                        <Truck className="w-3.5 h-3.5" />
+                        Jedź po scenerii
+                      </button>
+                    )}
+                    {!tr.isSoloRigidTruck && !assignedAi && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = toggleTractorTrailerCoupling(save, `truck_key_${tr.uid}`);
+                          onUpdateSave(res.nextState);
+                          onNotify(res.error ? 'err' : 'ok', res.error || res.message);
+                        }}
+                        className="min-h-[40px] rounded-lg border border-sky-400/70 dark:border-sky-700 bg-sky-50/70 dark:bg-sky-950/40 px-3 py-1.5 text-xs font-semibold text-sky-800 dark:text-sky-200 hover:bg-sky-100 dark:hover:bg-sky-900/50 cursor-pointer"
+                      >
+                        {tr.hasTrailer ? '🔓 Odepnij naczepę (solo C)' : '🔗 Podepnij naczepę (C+E)'}
                       </button>
                     )}
                     <button

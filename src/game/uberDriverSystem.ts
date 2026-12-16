@@ -1,5 +1,6 @@
 import { addDaysISO, formatPLN, getExactAge } from './catalog';
 import { OwnedCar } from './cars';
+import { awardSkillExperience } from './skillsExperience';
 import { BankTransaction, SaveGame } from './types';
 import {
   getResolvedLiveLocations,
@@ -1838,8 +1839,8 @@ export function completeUberDriverRide(
     partnerCommissionPln > 0 ? ` (po prowizji partnera -${partnerCommissionPln} zł)` : ''
   }.${dirtyNote}`;
 
-  return {
-    nextSave: {
+  const nextWithSave = awardSkillExperience(
+    {
       ...save,
       balance: nextBalance,
       bankBalance: nextBankBalance,
@@ -1858,6 +1859,11 @@ export function completeUberDriverRide(
         ...save.events,
       ].slice(0, 50),
     },
+    { automotive: 1.1, retail: 0.6 }
+  );
+
+  return {
+    nextSave: nextWithSave,
     record,
     message,
   };

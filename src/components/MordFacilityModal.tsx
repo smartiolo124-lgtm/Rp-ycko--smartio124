@@ -254,10 +254,10 @@ export const MordFacilityModal: React.FC<MordFacilityModalProps> = ({
                       Zasady zdawania prawa jazdy w MORD Nowe Miasto Bursztynowe (Kat. AM, A1, B, C, C+E):
                     </p>
                     <p>
-                      1. Zapisu dokonujesz bezpośrednio w aplikacji <strong>MORD</strong> na telefonie (opłata z mBanku). <strong>Zapis i przystąpienie do egzaminu możliwe są na 3 miesiące przed osiągnięciem wymaganego wieku minimalnego</strong>: kat. <strong>AM</strong> od 13 lat i 9 mies. (odbiór od <strong>14 lat</strong>), kat. <strong>A1</strong> od 15 lat i 9 mies. (odbiór od <strong>16 lat</strong>), kat. <strong>B</strong> od 17 lat i 9 mies. (odbiór od <strong>18 lat</strong>), kat. <strong>C / C+E</strong> od 20 lat i 9 mies. (odbiór od <strong>21 lat</strong>).
+                      1. Zapisu dokonujesz bezpośrednio w aplikacji <strong>MORD</strong> na telefonie (opłata z mBanku). Kat. <strong>AM</strong> od 13 lat i 9 mies. (odbiór od <strong>14 lat</strong>), kat. <strong>A1</strong> od 15 lat i 9 mies. (odbiór od <strong>16 lat</strong>), kat. <strong>B</strong> od 17 lat i 9 mies. (odbiór od <strong>18 lat</strong>). Po uzyskaniu kat. <strong>B</strong> można od <strong>18 lat</strong> przystąpić do egzaminu na kat. <strong>C</strong> (a po uzyskaniu kat. C — do <strong>C+E</strong>).
                     </p>
                     <p>
-                      2. <strong>Wyłącznie plac manewrowy WORD (222 zł):</strong> brak testów teoretycznych i brak jazdy po mieście! Kat. AM, A1 oraz B obejmują rzeczywistą jazdę po łuku (przodem i tyłem, z drugą próbą przy błędzie powtarzalnym). Kat. C i C+E obejmują zadania manewrowe na placu (łuk, parkowanie skośne, ruszanie na wzniesieniu, cofanie pod rampę, sprzęganie naczepy).
+                      2. <strong>Wyłącznie plac manewrowy WORD (B: 222 zł · C: 1 450 zł · C+E: 1 980 zł):</strong> kat. AM, A1 oraz B obejmują rzeczywistą jazdę po łuku (przodem i tyłem). Kat. <strong>C</strong> odbywa się ciężarówką rozłączoną (4 wymagające manewry: łuk, górka, parkowanie skośne, rampa), a kat. <strong>C+E</strong> obejmuje <strong>sprzęganie ciągnika z naczepą</strong> oraz trudne manewry całym zestawem złączonym z naczepą.
                     </p>
                     <p>
                       3. Po zdaniu egzaminu na placu manewrowym dokument prawa jazdy drukuje się w <strong>30 minut czasu w grze</strong>, a odbiór gotowego dokumentu wymaga ukończenia pełnego wieku minimalnego dla danej kategorii.
@@ -635,7 +635,7 @@ export const MordFacilityModal: React.FC<MordFacilityModalProps> = ({
                   </h4>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  <strong>Kategoria AM</strong> (od 14 lat) i <strong>Kategoria A1</strong> (od 16 lat) otwierają drogę do jednośladów, <strong>kategoria B</strong> (od 18 lat) do aut osobowych oraz dalej do <strong>C</strong> i <strong>C+E</strong> (od 21 lat). Dla każdej kategorii zapis na kurs i egzamin są możliwe <strong>na 3 miesiące wcześniej</strong>, a odbiór dokumentu po ukończeniu pełnego wieku minimalnego.
+                  <strong>Kategoria AM</strong> (od 14 lat) i <strong>Kategoria A1</strong> (od 16 lat) otwierają drogę do jednośladów, <strong>kategoria B</strong> (od 18 lat) do aut osobowych, a po jej uzyskaniu od <strong>18 lat</strong> możesz ubiegać się o wymagające egzaminy zawodowe <strong>C</strong> (ciężarówka rozłączona, 1 450 zł) oraz <strong>C+E</strong> (ciągnik + sprzęganie z naczepą, 1 980 zł).
                 </p>
               </div>
             </div>

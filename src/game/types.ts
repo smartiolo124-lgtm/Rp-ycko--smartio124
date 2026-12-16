@@ -1,5 +1,15 @@
 export type SlotId = 1 | 2 | 3;
 
+export type SkillDomainId =
+  | 'automotive'
+  | 'gastronomy'
+  | 'retail'
+  | 'logistics'
+  | 'agriculture'
+  | 'it_digital'
+  | 'management'
+  | 'construction';
+
 export type ActiveTab =
   | 'me'
   | 'live'
@@ -2429,6 +2439,7 @@ export interface SaveGame {
   selectedCarId: string | null;
   parkedVehiclePos: LiveVehiclePosition | null;
   intoxicationLevel: number; // 0-100 (20-54: Wstawiony, 55+: Pijany)
+  industryExperience?: Partial<Record<SkillDomainId, number>>;
 
   // Rest / Fatigue, Inventory Backpack & Active Driving Session
   restLevel: number; // 0-100 (⚡ Wypoczęcie; <40 triggers fatigue penalties & microsleep)
@@ -2831,6 +2842,10 @@ export interface OwnedBusinessPlot {
   closedByAuthorityReason?: string | null; // Sealed by Sanepid / PSP / WIOŚ until remediated
   closedByAuthorityId?: BusinessAuthorityId | null;
   lastInspectionDate?: string;
+  unpreparedOutcome?: 'prepared' | 'stumbling' | 'lucky_success';
+  competenceScoreAtStart?: number;
+  stumbleCount?: number;
+  lastStumbleDate?: string | null;
 }
 
 export interface MBiznesLedgerItem {
@@ -2874,6 +2889,8 @@ export interface MBiznesState {
   activeCrisis?: BusinessCrisisState | null;
   crisisHistory?: BusinessCrisisHistoryItem[];
   lastCrisisEndedDate?: string;
+  primaryReadinessOutcome?: 'prepared' | 'stumbling' | 'lucky_success';
+  primaryCompetenceAtStart?: number;
 }
 
 export type MechanicFacilityType = 'independent_mechanic' | 'aso_centrum';

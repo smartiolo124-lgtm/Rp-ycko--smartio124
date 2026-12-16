@@ -101,7 +101,7 @@ export interface UsedCarModelDef {
   isPassengerVariant?: boolean;
   includeInVanMarket?: boolean;
   isTruckCatC?: boolean;
-  requiredLicenseCategory?: 'C';
+  requiredLicenseCategory?: 'C' | 'CE';
   hasTrailer?: boolean;
   cargoSpecsApproximate?: boolean;
   cargoVariants?: DeliveryVanCargoVariant[];

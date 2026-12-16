@@ -1410,6 +1410,57 @@ export const JOBS_CATALOG: JobOffer[] = [
     description: 'Stabilna praca na pełny etat w sklepie stacjonarnym. Wymaga czystej kartoteki KRK w mObywatelu.',
   },
   {
+    id: 'mechanic_etat',
+    title: 'Mechanik samochodowy',
+    employer: 'AutoSerwis Naprawczy Sp. z o.o.',
+    category: 'etat',
+    minAge: 18,
+    minKnowledge: 15,
+    grossMonthly: 5400,
+    energyCost: 30,
+    stressGain: 15,
+    knowledgeGain: 3,
+    shiftStartMinutes: 7 * 60, // 07:00
+    shiftHours: 8, // 07:00–15:00
+    workDays: [1, 2, 3, 4, 5],
+    workDaysLabel: 'Pn–Pt',
+    description: 'Praca na podnośniku, diagnostyka usterek, wymiana rozrządów i hamulców. Buduje cenne doświadczenie pod własny warsztat.',
+  },
+  {
+    id: 'gastro_cook',
+    title: 'Kucharz / Piekarz',
+    employer: 'Piekarnia & Bistro Miejskie',
+    category: 'etat',
+    minAge: 18,
+    minKnowledge: 10,
+    grossMonthly: 4550,
+    energyCost: 28,
+    stressGain: 16,
+    knowledgeGain: 2,
+    shiftStartMinutes: 6 * 60, // 06:00
+    shiftHours: 8, // 06:00–14:00
+    workDays: [1, 2, 3, 4, 5, 6],
+    workDaysLabel: 'Pn–Sob',
+    description: 'Wypiek pieczywa, przygotowanie dań i logistyka kuchni pod okiem szefa. Praktyka przed otwarciem własnej gastronomii.',
+  },
+  {
+    id: 'farm_worker',
+    title: 'Pracownik gospodarstwa rolnego',
+    employer: 'Agro-Farma Dolina',
+    category: 'etat',
+    minAge: 18,
+    minKnowledge: 5,
+    grossMonthly: 4400,
+    energyCost: 31,
+    stressGain: 12,
+    knowledgeGain: 2,
+    shiftStartMinutes: 6 * 60, // 06:00
+    shiftHours: 8, // 06:00–14:00
+    workDays: [1, 2, 3, 4, 5, 6],
+    workDaysLabel: 'Pn–Sob',
+    description: 'Praca przy hodowli bydła, sadzie i maszynach rolniczych. Daje praktykę przed własnym gospodarstwem.',
+  },
+  {
     id: 'company_driver',
     title: 'Kierowca firmowy',
     employer: 'ExpressKurier Flota Sp. z o.o.',
@@ -1971,11 +2022,11 @@ export const DRIVING_LICENSE_CATEGORIES: Record<
     shortLabel: 'Kat. C',
     displayCode: 'C',
     title: 'Kategoria C',
-    vehicleLabel: 'Ciężarówka powyżej 3,5 t',
+    vehicleLabel: 'Ciężarówka powyżej 3,5 t (rozłączona)',
     description:
-      'Samochody ciężarowe powyżej 3,5 t DMC (wymaga kat. B). Egzamin teoretyczny + plac WORD (od 18 lat).',
+      'Samochody ciężarowe powyżej 3,5 t DMC (pojazd ciężarowy bez naczepy, wymaga kat. B). Wymagający i drogi egzamin na placu WORD: łuk, górka, parkowanie skośne oraz dokowanie pod rampę (od 18 lat).',
     minAgeYears: 18,
-    earlyExamMonths: LICENSE_EARLY_ENROLL_MONTHS,
+    earlyExamMonths: 0,
     prerequisiteCategory: 'B',
   },
   CE: {
@@ -1985,9 +2036,9 @@ export const DRIVING_LICENSE_CATEGORIES: Record<
     title: 'Kategoria C+E',
     vehicleLabel: 'Ciągnik siodłowy z naczepą',
     description:
-      'Zestawy członowe do 40 t (wymaga kat. C). Egzamin państwowy WORD obejmuje sprzęganie naczepy i manewry (od 18 lat).',
+      'Zestawy członowe do 40 t (wymaga kat. C). Wymagający i drogi egzamin na placu WORD: sprzęganie ciągnika z naczepą, łuk, parkowanie zestawem oraz cofanie z naczepą pod rampę (od 18 lat).',
     minAgeYears: 18,
-    earlyExamMonths: LICENSE_EARLY_ENROLL_MONTHS,
+    earlyExamMonths: 0,
     prerequisiteCategory: 'C',
   },
   D: {

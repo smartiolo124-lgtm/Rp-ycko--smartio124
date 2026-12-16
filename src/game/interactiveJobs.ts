@@ -7,6 +7,7 @@ import {
   ensureActiveCareerEntry,
   recordCareerEarnings,
 } from './careerHistory';
+import { awardSkillExperience } from './skillsExperience';
 
 // ============================================================================
 // INTERACTIVE JOBS SYSTEM: ŻABKA (ALL STORES) & INPOST COURIER (OUTSIDE CITY)
@@ -389,6 +390,7 @@ export function completeZabkaShift(
     addShifts: 1,
     monthlyNetPln: baseShiftPayPln * 20,
   });
+  nextState = awardSkillExperience(nextState, { retail: 2.2, management: 0.4 });
 
   const payDestLabel = params.payoutMethod === 'bank' ? 'na konto mBank' : 'gotówką do ręki';
   const shiftLabel = params.shiftType === 'night' ? 'nocna' : 'dzienna';
@@ -1092,6 +1094,10 @@ export function claimInPostRoutePayout(
       date: save.currentDate,
       netPln: paidPln,
       addShifts: parcelCount > 0 ? 1 : 0,
+    });
+    nextState = awardSkillExperience(nextState, {
+      logistics: Math.max(1.2, Math.min(4, parcelCount * 0.35)),
+      management: 0.3,
     });
   }
 

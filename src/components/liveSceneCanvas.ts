@@ -493,6 +493,12 @@ export interface DrawablePlayerVehicle {
   windowTintPct?: number;
   spoilerStyle?: 'none' | 'lip' | 'sport' | 'gt_wing';
   motoCategory?: MotoVehicleCategory;
+  isTruckCatC?: boolean;
+  isTractorUnit?: boolean;
+  hasTrailer?: boolean;
+  trailerAngle?: number;
+  truckBodyTypeLabel?: string;
+  trailerHex?: string;
 }
 
 export function drawRoundedRect(
@@ -515,6 +521,411 @@ export function drawRoundedRect(
   ctx.lineTo(x, y + rad);
   ctx.quadraticCurveTo(x, y, x + rad, y);
   ctx.closePath();
+}
+
+export function drawTopDownSemiTrailer(
+  ctx: CanvasRenderingContext2D,
+  params: {
+    x: number;
+    y: number;
+    angle: number;
+    scale?: number;
+    paintHex?: string;
+    isMordL?: boolean;
+    touchedLine?: boolean;
+    braking?: boolean;
+    reversing?: boolean;
+    hazardBlink?: boolean;
+    blinkerDir?: 'left' | 'right' | null;
+    blinkerOn?: boolean;
+    highlight?: boolean;
+    highlightColor?: string;
+    parkedOnLegs?: boolean;
+    labelText?: string;
+  }
+) {
+  const {
+    x,
+    y,
+    angle,
+    scale = 1,
+    paintHex = '#f1f5f9',
+    isMordL = false,
+    touchedLine = false,
+    braking = false,
+    reversing = false,
+    hazardBlink = false,
+    blinkerDir = null,
+    blinkerOn = false,
+    highlight = false,
+    highlightColor = 'rgba(56, 189, 248, 0.9)',
+    parkedOnLegs = false,
+    labelText,
+  } = params;
+
+  const tLen = 80 * scale;
+  const tWid = 26 * scale;
+  const hl = tLen / 2;
+  const hw = tWid / 2;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+
+  // Soft shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+  drawRoundedRect(ctx, -hl + 2 * scale, -hw + 3 * scale, tLen, tWid, 4 * scale);
+  ctx.fill();
+
+  if (highlight) {
+    ctx.strokeStyle = highlightColor;
+    ctx.lineWidth = 2.6;
+    drawRoundedRect(ctx, -hl - 4, -hw - 4, tLen + 8, tWid + 8, 6);
+    ctx.stroke();
+  }
+
+  // Tri-axle semi-trailer wheels at rear
+  ctx.fillStyle = '#0f172a';
+  for (const axOff of [-hl + 12 * scale, -hl + 21 * scale, -hl + 30 * scale]) {
+    ctx.fillRect(axOff - 4 * scale, -hw - 1.5 * scale, 8 * scale, 3 * scale);
+    ctx.fillRect(axOff - 4 * scale, hw - 1.5 * scale, 8 * scale, 3 * scale);
+  }
+
+  // Extended landing legs when parked uncoupled
+  if (parkedOnLegs) {
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(hl - 18 * scale, -hw - 2 * scale, 4 * scale, 3 * scale);
+    ctx.fillRect(hl - 18 * scale, hw - 1 * scale, 4 * scale, 3 * scale);
+    // Kingpin target glow at front
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(hl + 2 * scale, 0, 7 * scale, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(hl + 2 * scale, 0, 3 * scale, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Trailer body
+  ctx.fillStyle = touchedLine ? '#fca5a5' : isMordL ? '#e2e8f0' : paintHex;
+  drawRoundedRect(ctx, -hl, -hw, tLen, tWid, 4 * scale);
+  ctx.fill();
+  ctx.strokeStyle = touchedLine ? '#dc2626' : isMordL ? '#1d4ed8' : 'rgba(15, 23, 42, 0.55)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Roof ribs & MORD / company stripe
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
+  ctx.lineWidth = 1;
+  for (let rx = -hl + 10 * scale; rx <= hl - 10 * scale; rx += 10 * scale) {
+    ctx.beginPath();
+    ctx.moveTo(rx, -hw + 2 * scale);
+    ctx.lineTo(rx, hw - 2 * scale);
+    ctx.stroke();
+  }
+
+  if (isMordL) {
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(-hl + 6 * scale, -hw + 2.5 * scale, tLen - 12 * scale, 4 * scale);
+    ctx.fillRect(-hl + 6 * scale, hw - 6.5 * scale, tLen - 12 * scale, 4 * scale);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `900 ${Math.round(8 * scale)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('MORD · L · C+E', 0, 3 * scale);
+  } else if (labelText) {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+    ctx.font = `800 ${Math.round(7.5 * scale)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(labelText.slice(0, 18), 0, 2.5 * scale);
+  }
+
+  // Rear doors / reflective bumper strip
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(-hl, -hw + 2 * scale, 2.2 * scale, 4.5 * scale);
+  ctx.fillRect(-hl, hw - 6.5 * scale, 2.2 * scale, 4.5 * scale);
+  if (braking) {
+    ctx.fillStyle = '#ff2d2d';
+    ctx.fillRect(-hl - 1 * scale, -hw + 1.5 * scale, 3 * scale, 5 * scale);
+    ctx.fillRect(-hl - 1 * scale, hw - 6.5 * scale, 3 * scale, 5 * scale);
+  }
+  if (reversing) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-hl - 1 * scale, -2.5 * scale, 3 * scale, 5 * scale);
+  }
+  if (blinkerOn && (hazardBlink || blinkerDir === 'left')) {
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(-hl - 1 * scale, -hw - 0.5 * scale, 3 * scale, 3 * scale);
+  }
+  if (blinkerOn && (hazardBlink || blinkerDir === 'right')) {
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(-hl - 1 * scale, hw - 2.5 * scale, 3 * scale, 3 * scale);
+  }
+
+  ctx.restore();
+}
+
+export function drawTopDownTruckRig(
+  ctx: CanvasRenderingContext2D,
+  params: {
+    x: number;
+    y: number;
+    angle: number;
+    scale?: number;
+    paintHex: string;
+    isSoloRigid: boolean;
+    hasTrailer: boolean;
+    trailerAngle?: number;
+    trailerHex?: string;
+    isMordL?: boolean;
+    touchedLine?: boolean;
+    headlightsOn: boolean;
+    drlOn?: boolean;
+    braking: boolean;
+    reversing?: boolean;
+    steerInput?: number;
+    highlight?: boolean;
+    highlightColor?: string;
+    plateNumber?: string;
+    blinkerDir?: 'left' | 'right' | null;
+    blinkerOn?: boolean;
+    hazardBlink?: boolean;
+    bodyTypeLabel?: string;
+  }
+) {
+  const {
+    x,
+    y,
+    angle,
+    scale = 1,
+    paintHex,
+    isSoloRigid,
+    hasTrailer,
+    trailerAngle = angle,
+    trailerHex = '#f1f5f9',
+    isMordL = false,
+    touchedLine = false,
+    headlightsOn,
+    drlOn = false,
+    braking,
+    reversing = false,
+    steerInput = 0,
+    highlight = false,
+    highlightColor = 'rgba(56, 189, 248, 0.9)',
+    plateNumber,
+    blinkerDir = null,
+    blinkerOn = false,
+    hazardBlink = false,
+    bodyTypeLabel,
+  } = params;
+
+  // Draw coupled semi-trailer FIRST so tractor fifth wheel sits cleanly on top
+  if (!isSoloRigid && hasTrailer) {
+    const hitchX = x - Math.cos(angle) * (10 * scale);
+    const hitchY = y - Math.sin(angle) * (10 * scale);
+    const tX = hitchX - Math.cos(trailerAngle) * (42 * scale);
+    const tY = hitchY - Math.sin(trailerAngle) * (42 * scale);
+    drawTopDownSemiTrailer(ctx, {
+      x: tX,
+      y: tY,
+      angle: trailerAngle,
+      scale,
+      paintHex: trailerHex,
+      isMordL,
+      touchedLine,
+      braking,
+      reversing,
+      hazardBlink,
+      blinkerDir,
+      blinkerOn,
+      highlight,
+      highlightColor,
+    });
+  }
+
+  const totalLen = (isSoloRigid ? 60 : 44) * scale;
+  const totalWid = (isSoloRigid ? 26 : 25) * scale;
+  const hl = totalLen / 2;
+  const hw = totalWid / 2;
+  const cabLen = 20 * scale;
+  const cabFrontX = hl;
+  const cabBackX = cabFrontX - cabLen;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+  drawRoundedRect(ctx, -hl + 2 * scale, -hw + 3 * scale, totalLen, totalWid, 4 * scale);
+  ctx.fill();
+
+  if (highlight) {
+    ctx.strokeStyle = highlightColor;
+    ctx.lineWidth = 2.6;
+    drawRoundedRect(ctx, -hl - 4, -hw - 4, totalLen + 8, totalWid + 8, 6);
+    ctx.stroke();
+  }
+
+  // Front steerable wheels & rear dual drive wheels
+  ctx.fillStyle = '#0f172a';
+  const wheelTurn = Math.max(-0.44, Math.min(0.44, steerInput * 0.38));
+  for (const wy of [-hw - 1 * scale, hw + 1 * scale]) {
+    ctx.save();
+    ctx.translate(cabFrontX - 7 * scale, wy);
+    if (wheelTurn !== 0) ctx.rotate(wheelTurn);
+    ctx.fillRect(-4.5 * scale, -1.8 * scale, 9 * scale, 3.6 * scale);
+    ctx.restore();
+  }
+  ctx.fillRect(-hl + 7 * scale, -hw - 2 * scale, 10 * scale, 4 * scale);
+  ctx.fillRect(-hl + 7 * scale, hw - 2 * scale, 10 * scale, 4 * scale);
+  if (isSoloRigid) {
+    ctx.fillRect(-hl + 19 * scale, -hw - 2 * scale, 9 * scale, 4 * scale);
+    ctx.fillRect(-hl + 19 * scale, hw - 2 * scale, 9 * scale, 4 * scale);
+  }
+
+  // Rear half: cargo box (Cat C solo) OR tractor chassis + exposed fifth wheel (uncoupled tractor)
+  if (isSoloRigid) {
+    const cargoW = totalLen - cabLen - 2 * scale;
+    const isPlandeka = Boolean(bodyTypeLabel && /plandeka|firanka/i.test(bodyTypeLabel));
+    const isWywrotka = Boolean(bodyTypeLabel && /wywrotka/i.test(bodyTypeLabel));
+    const cargoFill = touchedLine
+      ? '#fca5a5'
+      : isMordL
+        ? '#f8fafc'
+        : isPlandeka
+          ? '#1e40af'
+          : isWywrotka
+            ? '#b45309'
+            : '#e2e8f0';
+    ctx.fillStyle = cargoFill;
+    drawRoundedRect(ctx, -hl, -hw, cargoW, totalWid, 3 * scale);
+    ctx.fill();
+    ctx.strokeStyle = isMordL ? '#1d4ed8' : 'rgba(15, 23, 42, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Box ribs
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.16)';
+    ctx.lineWidth = 1;
+    for (let rx = -hl + 8 * scale; rx < cabBackX - 5 * scale; rx += 8 * scale) {
+      ctx.beginPath();
+      ctx.moveTo(rx, -hw + 2 * scale);
+      ctx.lineTo(rx, hw - 2 * scale);
+      ctx.stroke();
+    }
+    if (isMordL) {
+      ctx.fillStyle = '#1d4ed8';
+      ctx.font = `900 ${Math.round(7.5 * scale)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText('MORD · KAT. C', -hl + cargoW * 0.5, 2.8 * scale);
+    }
+  } else {
+    // Exposed tractor chassis frame rails + fifth wheel coupling saddle
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-hl, -hw + 3 * scale, totalLen - cabLen + 2 * scale, totalWid - 6 * scale);
+    // Frame rails
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(-hl + 1 * scale, -5 * scale, totalLen - cabLen, 2.5 * scale);
+    ctx.fillRect(-hl + 1 * scale, 2.5 * scale, totalLen - cabLen, 2.5 * scale);
+    // Mudguards over drive axle
+    ctx.fillStyle = '#0f172a';
+    drawRoundedRect(ctx, -hl + 2 * scale, -hw, 16 * scale, 5 * scale, 2 * scale);
+    ctx.fill();
+    drawRoundedRect(ctx, -hl + 2 * scale, hw - 5 * scale, 16 * scale, 5 * scale, 2 * scale);
+    ctx.fill();
+    // Fifth-wheel coupling plate ("Siodło")
+    const hitchLocalX = -10 * scale;
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath();
+    ctx.arc(hitchLocalX, 0, 5.5 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(hitchLocalX - 1.5 * scale, 0, 2.2 * scale, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Heavy Truck Cab
+  const cabBodyColor = touchedLine ? '#dc2626' : isMordL ? '#1d4ed8' : paintHex;
+  ctx.fillStyle = cabBodyColor;
+  drawRoundedRect(ctx, cabBackX, -hw, cabLen, totalWid, 4 * scale);
+  ctx.fill();
+  ctx.strokeStyle = isMordL ? '#ffffff' : 'rgba(15, 23, 42, 0.65)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Wide truck mirrors on arms
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(cabFrontX - 4 * scale, -hw - 3.2 * scale, 4.5 * scale, 3 * scale);
+  ctx.fillRect(cabFrontX - 4 * scale, hw + 0.2 * scale, 4.5 * scale, 3 * scale);
+
+  // Panoramic windshield + side cab windows
+  ctx.fillStyle = '#0f172a';
+  drawRoundedRect(ctx, cabFrontX - 6.5 * scale, -hw + 2.5 * scale, 5 * scale, totalWid - 5 * scale, 1.5 * scale);
+  ctx.fill();
+
+  // Sleeper roof / "L" roof sign
+  ctx.fillStyle = isMordL ? '#f8fafc' : 'rgba(255, 255, 255, 0.16)';
+  drawRoundedRect(ctx, cabBackX + 2.5 * scale, -hw + 3.5 * scale, cabLen - 10 * scale, totalWid - 7 * scale, 2.5 * scale);
+  ctx.fill();
+  if (isMordL) {
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(cabBackX + 4 * scale, -4.5 * scale, 7 * scale, 9 * scale);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 ${Math.round(7.5 * scale)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('L', cabBackX + 7.5 * scale, 2.6 * scale);
+  }
+
+  // Headlights & turn signals
+  if (headlightsOn || drlOn || isMordL) {
+    ctx.fillStyle = headlightsOn ? '#fef08a' : '#e0f2fe';
+    ctx.fillRect(cabFrontX - 1.5 * scale, -hw + 2.5 * scale, 2.2 * scale, 4.5 * scale);
+    ctx.fillRect(cabFrontX - 1.5 * scale, hw - 7 * scale, 2.2 * scale, 4.5 * scale);
+  }
+  if (blinkerOn && (hazardBlink || blinkerDir === 'left')) {
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(cabFrontX - 1.5 * scale, -hw, 2.5 * scale, 2.5 * scale);
+    if (isSoloRigid || !hasTrailer) {
+      ctx.fillRect(-hl - 1 * scale, -hw, 2.5 * scale, 2.5 * scale);
+    }
+  }
+  if (blinkerOn && (hazardBlink || blinkerDir === 'right')) {
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(cabFrontX - 1.5 * scale, hw - 2.5 * scale, 2.5 * scale, 2.5 * scale);
+    if (isSoloRigid || !hasTrailer) {
+      ctx.fillRect(-hl - 1 * scale, hw - 2.5 * scale, 2.5 * scale, 2.5 * scale);
+    }
+  }
+
+  // Rear tractor/rigid brake & reverse lights
+  if (braking) {
+    ctx.fillStyle = '#ff2d2d';
+    ctx.fillRect(-hl - 1 * scale, -hw + 2 * scale, 2.8 * scale, 4.5 * scale);
+    ctx.fillRect(-hl - 1 * scale, hw - 6.5 * scale, 2.8 * scale, 4.5 * scale);
+  }
+  if (reversing) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-hl - 1 * scale, -2.5 * scale, 2.8 * scale, 5 * scale);
+  }
+
+  ctx.restore();
+
+  // Plate tag beneath heavy truck
+  if (plateNumber) {
+    ctx.save();
+    ctx.font = '800 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    const pw = Math.max(46, ctx.measureText(plateNumber).width + 8);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+    drawRoundedRect(ctx, x - pw / 2, y + hw + 6, pw, 13, 3);
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(plateNumber, x, y + hw + 15.5);
+    ctx.restore();
+  }
 }
 
 export function drawTopDownCar(
@@ -2145,14 +2556,48 @@ function drawHomeInterior(
     ctx.fillStyle = '#92400e';
     drawRoundedRect(ctx, 536 + MC_DX, 78 + MC_DY, 66, 44, 5);
     ctx.fill();
-  } else if (isDirtyOldBlock) {
-    // Gritty trash dumpster outside Dirty Old Block
-    ctx.fillStyle = '#365314';
-    drawRoundedRect(ctx, b.x - 48, b.y + b.h - 46, 38, 22, 3);
-    ctx.fill();
-    ctx.strokeStyle = '#1a2e05';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+
+    // Additional front-curb parking bays (P2 & P3) along ul. Słoneczna 12
+    const extraParentSpots = layout.carParkSpots.slice(1);
+    extraParentSpots.forEach((spot, idx) => {
+      ctx.save();
+      ctx.fillStyle = 'rgba(71, 85, 105, 0.85)';
+      drawRoundedRect(ctx, spot.x - 32, spot.y - 16, 64, 32, 5);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(241, 245, 249, 0.5)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+      ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`P${idx + 2}`, spot.x, spot.y + 3);
+      ctx.restore();
+    });
+  } else {
+    const spots = layout.carParkSpots?.length ? layout.carParkSpots : [layout.drivewaySpot];
+    spots.forEach((spot, idx) => {
+      ctx.save();
+      ctx.fillStyle = options?.isActiveHome ? 'rgba(16, 185, 129, 0.22)' : 'rgba(15, 23, 42, 0.42)';
+      drawRoundedRect(ctx, spot.x - 32, spot.y - 16, 64, 32, 5);
+      ctx.fill();
+      ctx.strokeStyle = options?.isActiveHome ? 'rgba(52, 211, 153, 0.7)' : 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = options?.isActiveHome ? 'rgba(167, 243, 208, 0.82)' : 'rgba(148, 163, 184, 0.65)';
+      ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`P${idx + 1}`, spot.x, spot.y + 3);
+      ctx.restore();
+    });
+    if (isDirtyOldBlock) {
+      // Gritty trash dumpster outside Dirty Old Block
+      ctx.fillStyle = '#365314';
+      drawRoundedRect(ctx, b.x - 48, b.y + b.h - 46, 38, 22, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#1a2e05';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
   }
 
   // Foundation shadow
@@ -4831,7 +5276,7 @@ function drawExpresswaysAndHighway(
       ctx.stroke();
       ctx.fillStyle = '#ffffff';
       ctx.font = '900 12px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('🟦 PLAC MANEWROWY MORD · ZADANIE: JAZDA PO ŁUKU (PRZÓD I TYŁ)', my.x + 470, my.y + 36);
+      ctx.fillText('🟦 PLAC MANEWROWY MORD · EGZAMINY KAT. B · C · C+E', my.x + 470, my.y + 36);
 
       // Waiting shelter area on yard (Miejsce oczekiwania na egzamin)
       const wr = g.waitingAreaRect;
@@ -4911,15 +5356,23 @@ function drawExpresswaysAndHighway(
       ctx.font = '900 10px "Plus Jakarta Sans", sans-serif';
       ctx.fillText('KOPERTA STOP B', g.endBox.x + g.endBox.w / 2, g.endBox.y - 8);
 
-      // Stanowisko Parkowania Skośnego (Kat. C — Plac Manewrowy)
+      // Stanowisko Parkowania (Kat. C / C+E — Plac Manewrowy)
       ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
       ctx.fillRect(g.skewParkBox.x, g.skewParkBox.y, g.skewParkBox.w, g.skewParkBox.h);
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2;
       ctx.strokeRect(g.skewParkBox.x, g.skewParkBox.y, g.skewParkBox.w, g.skewParkBox.h);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.32)';
+      ctx.lineWidth = 1.5;
+      for (let gx = g.skewParkBox.x + 22; gx < g.skewParkBox.x + g.skewParkBox.w - 14; gx += 26) {
+        ctx.beginPath();
+        ctx.moveTo(gx, g.skewParkBox.y + 8);
+        ctx.lineTo(gx - 14, g.skewParkBox.y + g.skewParkBox.h - 8);
+        ctx.stroke();
+      }
       ctx.fillStyle = '#bae6fd';
       ctx.font = '900 9px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('PARKOWANIE SKOŚNE (C)', g.skewParkBox.x + g.skewParkBox.w / 2, g.skewParkBox.y - 7);
+      ctx.fillText('PARKOWANIE (C / C+E)', g.skewParkBox.x + g.skewParkBox.w / 2, g.skewParkBox.y - 7);
 
       // Wzniesienie Egzaminacyjne / Górka WORD (Kat. C — Plac Manewrowy)
       ctx.fillStyle = 'rgba(245, 158, 11, 0.16)';
@@ -4927,19 +5380,41 @@ function drawExpresswaysAndHighway(
       ctx.strokeStyle = '#f59e0b';
       ctx.lineWidth = 2;
       ctx.strokeRect(g.hillStartBox.x, g.hillStartBox.y, g.hillStartBox.w, g.hillStartBox.h);
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.35)';
+      ctx.font = '900 13px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('▸ ▸ ▸', g.hillStartBox.x + g.hillStartBox.w / 2, g.hillStartBox.y + g.hillStartBox.h / 2 + 5);
       ctx.fillStyle = '#fde68a';
       ctx.font = '900 9px "Plus Jakarta Sans", sans-serif';
       ctx.fillText('WZNIESIENIE / GÓRKA (C)', g.hillStartBox.x + g.hillStartBox.w / 2, g.hillStartBox.y - 7);
 
-      // Stanowisko Rampy & Sprzęgania Naczepy (Kat. C / C+E — Plac Manewrowy)
+      // Stanowisko Rampy Załadunkowej z Odbojnikami (Kat. C / C+E — Cofanie tyłem pod rampę)
       ctx.fillStyle = 'rgba(168, 85, 247, 0.16)';
       ctx.fillRect(g.rampDockBox.x, g.rampDockBox.y, g.rampDockBox.w, g.rampDockBox.h);
       ctx.strokeStyle = '#c084fc';
       ctx.lineWidth = 2;
       ctx.strokeRect(g.rampDockBox.x, g.rampDockBox.y, g.rampDockBox.w, g.rampDockBox.h);
+      // Concrete loading dock & yellow/black safety bumpers on west edge
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(g.rampWallX - 20, g.rampDockBox.y + 8, 20, g.rampDockBox.h - 16);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(g.rampWallX - 3, g.rampDockBox.y + 18, 4, 22);
+      ctx.fillRect(g.rampWallX - 3, g.rampDockBox.y + g.rampDockBox.h - 40, 4, 22);
       ctx.fillStyle = '#e9d5ff';
       ctx.font = '900 9px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('RAMPA / SPRZĘGANIE (C/CE)', g.rampDockBox.x + g.rampDockBox.w / 2, g.rampDockBox.y - 7);
+      ctx.fillText('RAMPA ZAŁADUNKOWA (COFANIE TYŁEM)', g.rampDockBox.x + g.rampDockBox.w / 2, g.rampDockBox.y - 7);
+
+      // Stanowisko Sprzęgania Naczepy (Kat. C+E)
+      const cb = g.couplingBayRect;
+      ctx.fillStyle = 'rgba(14, 165, 233, 0.14)';
+      ctx.fillRect(cb.x, cb.y, cb.w, cb.h);
+      ctx.strokeStyle = '#0ea5e9';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 6]);
+      ctx.strokeRect(cb.x, cb.y, cb.w, cb.h);
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = '900 9px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('STANOWISKO SPRZĘGANIA NACZEPY (C+E)', cb.x + cb.w / 2, cb.y - 7);
 
       // Additional horizontal markings: arrows & auxiliary maneuver bay
       ctx.fillStyle = 'rgba(248, 250, 252, 0.65)';
@@ -7805,15 +8280,20 @@ function drawCityResidentialBuildings(
     }
 
     ctx.save();
-    // Curb / private parking bay marker outside each residential address
-    if (b.carParkSpot) {
+    // Curb / private parking bay markers outside each residential address (minimum 3 bays)
+    const parkSpots = b.carParkSpots?.length ? b.carParkSpots : b.carParkSpot ? [b.carParkSpot] : [];
+    parkSpots.forEach((spot, idx) => {
       ctx.fillStyle = isPlayerHomeHere ? 'rgba(16, 185, 129, 0.22)' : 'rgba(15, 23, 42, 0.42)';
-      drawRoundedRect(ctx, b.carParkSpot.x - 32, b.carParkSpot.y - 16, 64, 32, 5);
+      drawRoundedRect(ctx, spot.x - 32, spot.y - 16, 64, 32, 5);
       ctx.fill();
       ctx.strokeStyle = isPlayerHomeHere ? 'rgba(52, 211, 153, 0.7)' : 'rgba(148, 163, 184, 0.35)';
       ctx.lineWidth = 1.2;
       ctx.stroke();
-    }
+      ctx.fillStyle = isPlayerHomeHere ? 'rgba(167, 243, 208, 0.8)' : 'rgba(148, 163, 184, 0.6)';
+      ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`P${idx + 1}`, spot.x, spot.y + 3);
+    });
 
     // Building drop shadow
     ctx.fillStyle = 'rgba(0,0,0,0.28)';
@@ -8103,7 +8583,12 @@ export interface RenderLiveWorldArgs {
         | 'luk_passed_ready'
         | 'yard_extra_task'
         | 'done';
-      activeYardTaskTarget?: 'start' | 'end' | 'skew_park' | 'hill_start' | 'ramp_dock';
+      activeYardTaskTarget?: 'start' | 'end' | 'skew_park' | 'hill_start' | 'ramp_dock' | 'coupling';
+      vehicleMode?: 'moto' | 'car_b' | 'truck_c_solo' | 'tractor_ce';
+      trailerCoupled?: boolean;
+      trailerAngle?: number;
+      parkedTrailer?: { x: number; y: number; angle: number } | null;
+      steerInput?: number;
     } | null;
   };
   /** Synchronized live trains circulating the 45x45 km PKP railway loop */
@@ -11351,20 +11836,22 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     const carY = examCar ? examCar.y : MORD_LUK_GEOMETRY.examCarParkingPoint.y;
     const carA = examCar ? examCar.angle : MORD_LUK_GEOMETRY.examCarParkingPoint.angle;
 
-    if (Math.abs(carX - camX) < cw / scale + 280 && Math.abs(carY - camY) < chH / scale + 280) {
+    if (Math.abs(carX - camX) < cw / scale + 360 && Math.abs(carY - camY) < chH / scale + 360) {
       ctx.save();
       // Active target box pulse during practical yard exam
       if (examCar) {
         const targetBox =
-          examCar.activeYardTaskTarget === 'skew_park'
-            ? MORD_LUK_GEOMETRY.skewParkBox
-            : examCar.activeYardTaskTarget === 'hill_start'
-            ? MORD_LUK_GEOMETRY.hillStartBox
-            : examCar.activeYardTaskTarget === 'ramp_dock'
-            ? MORD_LUK_GEOMETRY.rampDockBox
-            : examCar.stage === 'drive_forward' || examCar.stage === 'stop_end'
-            ? MORD_LUK_GEOMETRY.endBox
-            : MORD_LUK_GEOMETRY.startBox;
+          examCar.activeYardTaskTarget === 'coupling'
+            ? MORD_LUK_GEOMETRY.couplingBayRect
+            : examCar.activeYardTaskTarget === 'skew_park'
+              ? MORD_LUK_GEOMETRY.skewParkBox
+              : examCar.activeYardTaskTarget === 'hill_start'
+                ? MORD_LUK_GEOMETRY.hillStartBox
+                : examCar.activeYardTaskTarget === 'ramp_dock'
+                  ? MORD_LUK_GEOMETRY.rampDockBox
+                  : examCar.stage === 'drive_forward' || examCar.stage === 'stop_end'
+                    ? MORD_LUK_GEOMETRY.endBox
+                    : MORD_LUK_GEOMETRY.startBox;
         const pulse = 0.45 + Math.sin(nowSec * 6) * 0.35;
         ctx.strokeStyle = examCar.touchedLine
           ? '#ef4444'
@@ -11382,55 +11869,89 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
             ctx.stroke();
           }
         }
+
+        // Parked MORD Semi-Trailer waiting for coupling in Cat. C+E
+        if (examCar.parkedTrailer) {
+          drawTopDownSemiTrailer(ctx, {
+            x: examCar.parkedTrailer.x,
+            y: examCar.parkedTrailer.y,
+            angle: examCar.parkedTrailer.angle,
+            scale: 1,
+            isMordL: true,
+            parkedOnLegs: true,
+            highlight: examCar.activeYardTaskTarget === 'coupling',
+            highlightColor: `rgba(56, 189, 248, ${0.55 + Math.sin(nowSec * 5) * 0.3})`,
+          });
+        }
       }
 
-      // Draw MORD Blue & White "L" Exam Vehicle (44 x 24)
-      ctx.translate(carX, carY);
-      ctx.rotate(carA);
+      if (examCar && (examCar.vehicleMode === 'truck_c_solo' || examCar.vehicleMode === 'tractor_ce')) {
+        drawTopDownTruckRig(ctx, {
+          x: carX,
+          y: carY,
+          angle: carA,
+          scale: 1,
+          paintHex: '#1d4ed8',
+          isSoloRigid: examCar.vehicleMode === 'truck_c_solo',
+          hasTrailer: Boolean(examCar.trailerCoupled && examCar.vehicleMode === 'tractor_ce'),
+          trailerAngle: examCar.trailerAngle ?? carA,
+          isMordL: true,
+          touchedLine: examCar.touchedLine,
+          headlightsOn: lighting.headlightsOn,
+          drlOn: true,
+          braking: examCar.braking,
+          reversing: examCar.reversing,
+          steerInput: examCar.steerInput ?? 0,
+        });
+      } else {
+        // Draw MORD Blue & White "L" Exam Vehicle (44 x 24)
+        ctx.translate(carX, carY);
+        ctx.rotate(carA);
 
-      // Soft shadow
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
-      drawRoundedRect(ctx, -21, -10, 44, 24, 6);
-      ctx.fill();
+        // Soft shadow
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+        drawRoundedRect(ctx, -21, -10, 44, 24, 6);
+        ctx.fill();
 
-      // Car body (official MORD royal blue with white stripe)
-      ctx.fillStyle = examCar?.touchedLine ? '#dc2626' : '#1d4ed8';
-      drawRoundedRect(ctx, -22, -11, 44, 22, 6);
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
+        // Car body (official MORD royal blue with white stripe)
+        ctx.fillStyle = examCar?.touchedLine ? '#dc2626' : '#1d4ed8';
+        drawRoundedRect(ctx, -22, -11, 44, 22, 6);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
 
-      // Windshield & rear glass
-      ctx.fillStyle = '#0f172a';
-      drawRoundedRect(ctx, 4, -8.5, 9, 17, 2);
-      ctx.fill();
-      drawRoundedRect(ctx, -14, -8.5, 7, 17, 2);
-      ctx.fill();
+        // Windshield & rear glass
+        ctx.fillStyle = '#0f172a';
+        drawRoundedRect(ctx, 4, -8.5, 9, 17, 2);
+        ctx.fill();
+        drawRoundedRect(ctx, -14, -8.5, 7, 17, 2);
+        ctx.fill();
 
-      // White roof with official blue "L" sign
-      ctx.fillStyle = '#f8fafc';
-      drawRoundedRect(ctx, -7, -8, 12, 16, 3);
-      ctx.fill();
-      ctx.fillStyle = '#1d4ed8';
-      ctx.fillRect(-4, -5, 7, 10);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '900 8px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('L', -0.5, 3);
-
-      // Headlights & brake/reverse lights
-      ctx.fillStyle = '#fef08a';
-      ctx.fillRect(20, -8, 2.5, 4);
-      ctx.fillRect(20, 4, 2.5, 4);
-      if (examCar?.braking) {
-        ctx.fillStyle = '#ef4444';
-        ctx.fillRect(-23, -8.5, 3, 5);
-        ctx.fillRect(-23, 3.5, 3, 5);
-      }
-      if (examCar?.reversing) {
+        // White roof with official blue "L" sign
+        ctx.fillStyle = '#f8fafc';
+        drawRoundedRect(ctx, -7, -8, 12, 16, 3);
+        ctx.fill();
+        ctx.fillStyle = '#1d4ed8';
+        ctx.fillRect(-4, -5, 7, 10);
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(-23, -3, 3, 6);
+        ctx.font = '900 8px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('L', -0.5, 3);
+
+        // Headlights & brake/reverse lights
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(20, -8, 2.5, 4);
+        ctx.fillRect(20, 4, 2.5, 4);
+        if (examCar?.braking) {
+          ctx.fillStyle = '#ef4444';
+          ctx.fillRect(-23, -8.5, 3, 5);
+          ctx.fillRect(-23, 3.5, 3, 5);
+        }
+        if (examCar?.reversing) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-23, -3, 3, 6);
+        }
       }
 
       ctx.restore();
@@ -11718,6 +12239,30 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         plateNumber: playerVehicle.plateNumber,
         hazardBlink: Boolean(playerVehicle.hazardBlink),
         blinkerOn: pvBlinkerOn,
+      });
+    } else if (playerVehicle.isTruckCatC) {
+      drawTopDownTruckRig(ctx, {
+        x: playerVehicle.x,
+        y: playerVehicle.y,
+        angle: playerVehicle.angle,
+        scale: 1.32,
+        paintHex: playerVehicle.paintHex,
+        isSoloRigid: !playerVehicle.isTractorUnit,
+        hasTrailer: Boolean(playerVehicle.hasTrailer && playerVehicle.isTractorUnit),
+        trailerAngle: playerVehicle.trailerAngle ?? playerVehicle.angle,
+        trailerHex: playerVehicle.trailerHex || '#f1f5f9',
+        headlightsOn: pvHeadlightsMode === 'low',
+        drlOn: pvHeadlightsMode === 'drl',
+        braking: Boolean(playerVehicle.braking),
+        reversing: Boolean(playerVehicle.reversing),
+        steerInput: playerVehicle.steerInput ?? 0,
+        highlight: playerVehicle.highlight || playerVehicle.occupied,
+        highlightColor: playerVehicle.occupied ? 'rgba(56, 189, 248, 0.9)' : 'rgba(250, 204, 21, 0.85)',
+        plateNumber: playerVehicle.plateNumber,
+        blinkerDir: playerVehicle.blinkerDir ?? null,
+        hazardBlink: Boolean(playerVehicle.hazardBlink),
+        blinkerOn: pvBlinkerOn,
+        bodyTypeLabel: playerVehicle.truckBodyTypeLabel,
       });
     } else {
       drawTopDownCar(ctx, {
@@ -13080,28 +13625,33 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.globalCompositeOperation = 'lighter';
     ctx.translate(playerVehicle.x, playerVehicle.y);
     ctx.rotate(playerVehicle.angle);
+    const pvFrontX = playerVehicle.isTruckCatC
+      ? playerVehicle.isTractorUnit
+        ? 29
+        : 39
+      : 38;
     for (const offsetY of [-11, 11]) {
-      const coneGrad = ctx.createLinearGradient(39, offsetY, 195, offsetY);
+      const coneGrad = ctx.createLinearGradient(pvFrontX + 1, offsetY, pvFrontX + 160, offsetY);
       coneGrad.addColorStop(0, `rgba(254, 249, 195, ${coneStrength})`);
       coneGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
       ctx.fillStyle = coneGrad;
       ctx.beginPath();
-      ctx.moveTo(38, offsetY - 3.5);
-      ctx.lineTo(195, offsetY - 28);
-      ctx.lineTo(195, offsetY + 28);
-      ctx.lineTo(38, offsetY + 3.5);
+      ctx.moveTo(pvFrontX, offsetY - 3.5);
+      ctx.lineTo(pvFrontX + 160, offsetY - 28);
+      ctx.lineTo(pvFrontX + 160, offsetY + 28);
+      ctx.lineTo(pvFrontX, offsetY + 3.5);
       ctx.closePath();
       ctx.fill();
 
       // Soft warm lens bloom on player headlights during cannabis phase
       if (cannabisCi > 0.14) {
         const pvHaloR = 20 + cannabisCi * 26;
-        const pvHalo = ctx.createRadialGradient(38, offsetY, 2, 38, offsetY, pvHaloR);
+        const pvHalo = ctx.createRadialGradient(pvFrontX, offsetY, 2, pvFrontX, offsetY, pvHaloR);
         pvHalo.addColorStop(0, `rgba(255, 250, 212, ${0.32 * cannabisCi})`);
         pvHalo.addColorStop(1, 'rgba(255, 250, 212, 0)');
         ctx.fillStyle = pvHalo;
         ctx.beginPath();
-        ctx.arc(38, offsetY, pvHaloR, 0, Math.PI * 2);
+        ctx.arc(pvFrontX, offsetY, pvHaloR, 0, Math.PI * 2);
         ctx.fill();
       }
     }

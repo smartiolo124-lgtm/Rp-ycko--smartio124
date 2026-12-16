@@ -43,6 +43,7 @@ import {
   MBIZNES_BRANCH_DOCUMENTS,
   RANDOM_COMPANY_NAMES,
 } from '../../game/business';
+import { evaluateBusinessIndustryReadiness } from '../../game/skillsExperience';
 import {
   calculateMonthlyBusinessTaxBreakdown,
   getBusinessObligationsSummary,
@@ -2167,6 +2168,7 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                     <div className="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto pr-0.5">
                       {BUSINESS_INDUSTRIES.map((ind) => {
                         const active = bizIndustryId === ind.id;
+                        const readiness = evaluateBusinessIndustryReadiness(save, ind.id);
                         return (
                           <button
                             key={ind.id}
@@ -2183,7 +2185,16 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                                 {ind.emoji} {ind.name}
                               </div>
                               <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                                PKD {ind.pkdCode} · ~{formatPLN(ind.baseDailyRevenue)}/dzień
+                                PKD {ind.pkdCode} · ~{formatPLN(ind.baseDailyRevenue)}/dzień ·{' '}
+                                <span
+                                  className={
+                                    readiness.isPrepared
+                                      ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                                      : 'text-amber-600 dark:text-amber-400 font-semibold'
+                                  }
+                                >
+                                  Wiedza {readiness.scorePct}%
+                                </span>
                               </div>
                             </div>
                             {active && <Check className="w-3.5 h-3.5 text-[#008520] shrink-0" />}
@@ -2191,6 +2202,24 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                         );
                       })}
                     </div>
+                    {(() => {
+                      const selReadiness = evaluateBusinessIndustryReadiness(save, bizIndustryId);
+                      return (
+                        <div
+                          className={`rounded-lg border px-2.5 py-2 text-[10px] leading-relaxed ${
+                            selReadiness.isPrepared
+                              ? 'border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/25 text-emerald-900 dark:text-emerald-200'
+                              : 'border-amber-500/45 bg-amber-50/80 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                          }`}
+                        >
+                          <div className="font-bold">
+                            Twoje przygotowanie: {selReadiness.scorePct}% ({selReadiness.levelLabel})
+                          </div>
+                          <div>{selReadiness.riskSummary}</div>
+                          <div className="opacity-80 mt-0.5">{selReadiness.helpfulHint}</div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="space-y-1">

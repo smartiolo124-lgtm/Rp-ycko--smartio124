@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Briefcase,
   Check,
   Compass,
   Dumbbell,
@@ -15,6 +16,11 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import {
+  getSkillLevelMeta,
+  getSkillScoresMap,
+  SKILL_DOMAIN_SPECS,
+} from '../game/skillsExperience';
 import { getCharacterEnergyVisualState, getPlayerAppearance } from '../game/characterAppearance';
 import { formatPLN, getExactAge } from '../game/catalog';
 import {
@@ -89,6 +95,11 @@ export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
   const equippedWatch = useMemo(() => getEquippedWatch(save), [save]);
   const totalPrestige = useMemo(() => getPlayerTotalPrestige(save), [save]);
   const masking = useMemo(() => getCharacterMaskingSummary(save), [save]);
+  const skillScores = useMemo(() => getSkillScoresMap(save), [save]);
+  const readyDomainsCount = useMemo(
+    () => SKILL_DOMAIN_SPECS.filter((d) => (skillScores[d.id] ?? 0) >= 35).length,
+    [skillScores]
+  );
 
   const ownedBalaclavas = useMemo(() => {
     const ownedIds = new Set(backpack.filter((b) => b.quantity > 0).map((b) => b.itemId));
@@ -1169,6 +1180,76 @@ export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
               )}
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Doświadczenie zawodowe i umiejętności (Podpowiedź do zakładania firmy) */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Briefcase className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <div>
+              <h3 className="font-display text-base font-bold text-slate-950 dark:text-white">
+                Doświadczenie i umiejętności branżowe
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Wskazówka przy zakładaniu własnej firmy (próg praktyka: 35%). Bez doświadczenia w branży grożą potknięcia finansowe i niechęć.
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 font-mono tabular-nums">
+            Gotowe branże: {readyDomainsCount}/{SKILL_DOMAIN_SPECS.length}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {SKILL_DOMAIN_SPECS.map((spec) => {
+            const score = skillScores[spec.id] ?? 0;
+            const lvl = getSkillLevelMeta(score);
+            const ready = score >= 35;
+            return (
+              <div
+                key={spec.id}
+                className={`rounded-xl border p-3 space-y-1.5 ${
+                  ready
+                    ? 'border-emerald-300/70 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                    {spec.emoji} {spec.name}
+                  </span>
+                  <span className="font-mono text-xs font-bold tabular-nums text-slate-900 dark:text-white shrink-0">
+                    {score}%
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      score >= 60
+                        ? 'bg-emerald-500'
+                        : score >= 35
+                          ? 'bg-sky-500'
+                          : score >= 15
+                            ? 'bg-amber-500'
+                            : 'bg-rose-400'
+                    }`}
+                    style={{ width: `${Math.max(3, score)}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span className={`font-semibold ${lvl.toneClass}`}>{lvl.label}</span>
+                  <span className={ready ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-400'}>
+                    {ready ? '✓ Pewny start firmy' : '⚠️ Ryzyko potknięć'}
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                  {spec.helpfulJobsHint}
+                </p>
+              </div>
+            );
+          })}
         </div>
       </div>
 

@@ -43,20 +43,20 @@ export type MordRoomId =
 
 export const MORD_CENTER_NAME = 'MORD · Ośrodek Egzaminowania Kierowców (Nowe Miasto Bursztynowe)';
 export const MORD_THEORY_FEE_PLN = 55;
-export const MORD_PRACTICAL_FEE_PLN = 680;
+export const MORD_PRACTICAL_FEE_PLN = 222;
 export const MORD_PRACTICAL_FEES_BY_CATEGORY: Record<MordLicenseCategory, number> = {
   AM: 140,
   A1: 180,
   A2: 200,
   A: 200,
   B: 222,
-  C: 680,
-  CE: 940,
-  D: 740,
+  C: 1450,
+  CE: 1980,
+  D: 1200,
 };
 
 export function getMordPracticalFeePln(category: MordLicenseCategory): number {
-  return MORD_PRACTICAL_FEES_BY_CATEGORY[category] ?? 680;
+  return MORD_PRACTICAL_FEES_BY_CATEGORY[category] ?? 222;
 }
 export const MORD_LICENSE_ISSUANCE_MINUTES = 30;
 export const MORD_THEORY_MIN_PASS_SCORE = 8; // out of 10 questions (7 basic + 3 extended)
@@ -103,38 +103,38 @@ export const MORD_YARD_TASK_DEFINITIONS: Record<MordYardTaskId, MordYardTaskDefi
   },
   yard_park_skew: {
     id: 'yard_park_skew',
-    category: ['C'],
-    title: 'Parkowanie skośne na placu manewrowym (wjazd przodem – wyjazd tyłem)',
+    category: ['C', 'CE'],
+    title: 'Parkowanie skośne w zatoce placu manewrowego',
     shortLabel: 'Parkowanie skośne na placu',
     description:
-      'Manewrowanie pojazdem na placu manewrowym: wjazd na stanowisko parkowania skośnego na placu, pełne zatrzymanie w obrysie stanowiska bez naruszenia linii i pachołków.',
+      'Precyzyjny wjazd ciężarówką lub zestawem członowym na stanowisko parkowania skośnego na placu WORD i pełne zatrzymanie równolegle w obrysie linii bez naruszenia obrysu.',
     targetZoneLabel: 'Stanowisko Parkowania Skośnego (Plac WORD)',
   },
   yard_hill_start: {
     id: 'yard_hill_start',
     category: ['C'],
-    title: 'Ruszanie z miejsca do przodu na wzniesieniu (górka na placu)',
+    title: 'Ruszanie z miejsca do przodu na wzniesieniu (górka ciężarówką)',
     shortLabel: 'Ruszanie na wzniesieniu (górka)',
     description:
-      'Wjazd na wzniesienie na placu manewrowym, zatrzymanie na pochyłości z użyciem hamulca postojowego i płynne ruszenie do przodu bez stoczenia się pojazdu do tyłu o więcej niż 0,2 m.',
+      'Wjazd ciężarówką na wzniesienie na placu manewrowym, zatrzymanie pojazdu, zaciągnięcie hamulca postojowego (Spacja / przycisk) i płynne ruszenie pod górę bez stoczenia pojazdu do tyłu.',
     targetZoneLabel: 'Wzniesienie egzaminacyjne (Górka WORD)',
   },
   yard_ramp_reverse: {
     id: 'yard_ramp_reverse',
     category: ['C', 'CE'],
-    title: 'Cofanie po prostej i dokowanie tyłem do stanowiska / rampy na placu',
-    shortLabel: 'Cofanie do stanowiska / rampy',
+    title: 'Cofanie po prostej i dokowanie tyłem pod rampę załadunkową',
+    shortLabel: 'Cofanie i dokowanie pod rampę',
     description:
-      'Manewr cofania pojazdem ciężarowym z kontrolą w lusterkach bocznych i zatrzymanie tylną krawędzią w strefie dokowania rampy na placu manewrowym.',
+      'Precyzyjne cofanie pojazdem ciężarowym (kat. C — solówka) lub zestawem z naczepą (kat. C+E) i zatrzymanie tylnej krawędzi dokładnie przy odbojnikach rampy na placu WORD — bez uderzenia w ścianę rampy.',
     targetZoneLabel: 'Stanowisko Rampy / Dokowania (Plac WORD)',
   },
   yard_trailer_coupling: {
     id: 'yard_trailer_coupling',
     category: ['CE'],
-    title: 'Sprzęganie ciągnika z naczepą / przyczepą na placu manewrowym',
-    shortLabel: 'Sprzęganie przyczepy / naczepy',
+    title: 'Sprzęganie ciągnika siodłowego z naczepą na placu WORD',
+    shortLabel: 'Sprzęganie ciągnika z naczepą',
     description:
-      'Podjazd tyłem pod naczepę na placu manewrowym, zabezpieczenie siodła, podłączenie przewodów pneumatycznych i elektrycznych oraz podniesienie podpór.',
+      'Podjazd tyłem rozłączonym ciągnikiem siodłowym dokładnie pod sworzeń królewski naczepy, zamknięcie siodła, podłączenie przewodów pneumatycznych i ABS oraz podniesienie podpór przed dalszymi manewrami.',
     targetZoneLabel: 'Stanowisko Sprzęgania Naczepy (Plac WORD)',
   },
 };
@@ -145,13 +145,11 @@ export function drawMordYardTasksForCategory(category: MordLicenseCategory): Mor
     return ['luk_curve'];
   }
   if (category === 'C') {
-    const extraPool: MordYardTaskId[] = ['yard_park_skew', 'yard_hill_start', 'yard_ramp_reverse'];
-    const picked = extraPool[Math.floor(Math.random() * extraPool.length)];
-    return ['luk_curve', picked];
+    // Kat. C (ciężarówka solówka — rozłączona): pełny wymagający 4-etapowy plan manewrowy
+    return ['luk_curve', 'yard_hill_start', 'yard_park_skew', 'yard_ramp_reverse'];
   }
-  // CE: sprzęganie naczepy + losowe zadanie manewrowe na placu (łuk lub cofanie do stanowiska)
-  const ceSecond: MordYardTaskId = Math.random() < 0.5 ? 'luk_curve' : 'yard_ramp_reverse';
-  return ['yard_trailer_coupling', ceSecond];
+  // Kat. C+E: najpierw sprzęganie ciągnika z naczepą, a następnie wymagające manewry całym zestawem złączonym z naczepą
+  return ['yard_trailer_coupling', 'luk_curve', 'yard_park_skew', 'yard_ramp_reverse'];
 }
 
 export interface MordExamBooking {
@@ -1671,7 +1669,10 @@ export function checkMordBookingEligibility(
   if (!ageCheck.canEnrollAndTakeExam) {
     return {
       ok: false,
-      reason: `Kategoria ${catDisplay} wymaga ukończenia ${spec.minAgeYears} lat do odbioru dokumentu — zapis na kurs i egzamin jest możliwy na 3 miesiące wcześniej (od ${ageCheck.enrollMinAgeLabel}, tj. od ${formatDatePL(ageCheck.enrollEligibleDate)}). Obecny wiek: ${ageCheck.currentAgeLabel} (pozostało ${ageCheck.daysUntilEnroll} dni).`,
+      reason:
+        spec.earlyExamMonths > 0
+          ? `Kategoria ${catDisplay} wymaga ukończenia ${spec.minAgeYears} lat do odbioru dokumentu — zapis na kurs i egzamin jest możliwy na ${spec.earlyExamMonths} miesiące wcześniej (od ${ageCheck.enrollMinAgeLabel}, tj. od ${formatDatePL(ageCheck.enrollEligibleDate)}). Obecny wiek: ${ageCheck.currentAgeLabel} (pozostało ${ageCheck.daysUntilEnroll} dni).`
+          : `Kategoria ${catDisplay} wymaga ukończenia ${spec.minAgeYears} lat (od ${formatDatePL(ageCheck.enrollEligibleDate)}). Obecny wiek: ${ageCheck.currentAgeLabel} (pozostało ${ageCheck.daysUntilEnroll} dni).`,
     };
   }
 

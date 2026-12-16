@@ -750,12 +750,21 @@ export function computePlotDailyFinancials(
   const crisisRevMult = crisisApplies && activeCrisis ? activeCrisis.revenueMultiplier : 1;
   const crisisCostMult = crisisApplies && activeCrisis ? activeCrisis.operatingCostMultiplier : 1;
 
+  const competenceRevMult =
+    ownedPlot.unpreparedOutcome === 'stumbling'
+      ? 0.68
+      : ownedPlot.unpreparedOutcome === 'lucky_success'
+        ? 1.07
+        : 1;
+  const competenceCostMult = ownedPlot.unpreparedOutcome === 'stumbling' ? 1.32 : 1;
+
   const rawDailyRev =
     (ind.baseDailyRevenue * levelMult + staffBoost) *
     (1 + synergyBonusPct / 100) *
     repMult *
     legal.revenueMultiplier *
-    crisisRevMult;
+    crisisRevMult *
+    competenceRevMult;
 
   const monthlyEmployeeWages = Math.max(0, ownedPlot.employees) * ind.employeeMonthlyWage;
   const dailyPayrollReserve = Math.round(monthlyEmployeeWages / 30);
@@ -765,7 +774,8 @@ export function computePlotDailyFinancials(
     (ind.baseDailyOperatingCost * (1 + (ownedPlot.level - 1) * 0.18) +
       dailyFixed +
       staffExtraConsumables) *
-      crisisCostMult
+      crisisCostMult *
+      competenceCostMult
   );
   const dailyCost = dailyOperatingCost + dailyPayrollReserve;
   const dailyRevenue = Math.round(rawDailyRev);

@@ -27,6 +27,7 @@ import {
   getPlotUpgradeCost,
   isIndustrySynergyMatch,
 } from '../game/business';
+import { evaluateBusinessIndustryReadiness } from '../game/skillsExperience';
 import { getPlotComplianceSnapshot } from '../game/businessCompliance';
 import { calculateMonthlyInstallment, formatPLN } from '../game/catalog';
 import {
@@ -465,6 +466,24 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
                 </div>
               </div>
 
+              {/* Unprepared / Lucky Debut Status Banner */}
+              {ownedPlot.unpreparedOutcome === 'stumbling' && (
+                <div className="rounded-xl border border-amber-500/60 bg-amber-950/35 px-4 py-3 text-xs text-amber-100 space-y-1">
+                  <div className="font-bold text-amber-300 flex items-center justify-between gap-2">
+                    <span>⚠️ Brak doświadczenia w tej branży (start: {ownedPlot.competenceScoreAtStart ?? 0}%)</span>
+                    <span className="font-mono text-[11px]">Potknięcia: {ownedPlot.stumbleCount ?? 0}</span>
+                  </div>
+                  <p className="text-[11px] text-amber-100/90 leading-relaxed">
+                    Klienci i załoga widzą błędy organizacyjne (-32% przychodu, +32% kosztów, częste potknięcia finansowe i spadek reputacji). Pracuj na własnych zmianach w tym lokalu lub na etacie, aż zdobędziesz min. 38% wiedzy.
+                  </p>
+                </div>
+              )}
+              {ownedPlot.unpreparedOutcome === 'lucky_success' && (
+                <div className="rounded-xl border border-emerald-500/50 bg-emerald-950/30 px-4 py-2.5 text-xs text-emerald-100">
+                  <strong className="text-emerald-300">🍀 Szczęście debiutanta!</strong> Mimo niskiego doświadczenia przy starcie ({ownedPlot.competenceScoreAtStart ?? 0}%), lokal świetnie wstrzelił się w rynek (+7% utargu).
+                </div>
+              )}
+
               {/* Owner Shift + Staff + Upgrades */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="rounded-xl border border-emerald-700/50 bg-emerald-950/20 p-4 flex flex-col justify-between gap-3">
@@ -882,6 +901,7 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
                 {filteredIndustries.map((ind) => {
                   const selected = selectedIndustryId === ind.id;
                   const synergy = isIndustrySynergyMatch(plot, ind.id);
+                  const readiness = evaluateBusinessIndustryReadiness(save, ind.id);
                   const setupPrice =
                     ownedPlot.industryId === ind.id
                       ? 0
@@ -915,6 +935,11 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
                             </>
                           )}
                         </div>
+                        <div className="text-[10.5px] mt-0.5 font-semibold">
+                          <span className={readiness.isPrepared ? 'text-emerald-400' : 'text-amber-400'}>
+                            Twoja wiedza: {readiness.scorePct}% ({readiness.isPrepared ? 'Gotowy' : 'Ryzyko potknięć'})
+                          </span>
+                        </div>
                         <p className="text-[11px] text-slate-300 mt-1.5 line-clamp-2 leading-relaxed">
                           {ind.description}
                         </p>
@@ -929,6 +954,25 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
                   );
                 })}
               </div>
+
+              {(() => {
+                const chosenReadiness = evaluateBusinessIndustryReadiness(save, selectedIndustryId);
+                return (
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
+                      chosenReadiness.isPrepared
+                        ? 'border-emerald-600/45 bg-emerald-950/25 text-emerald-200'
+                        : 'border-amber-600/50 bg-amber-950/25 text-amber-200'
+                    }`}
+                  >
+                    <div className="font-bold">
+                      Gotowość do „{chosenIndustrySpec.shortName}”: {chosenReadiness.scorePct}% ({chosenReadiness.levelLabel})
+                    </div>
+                    <div className="text-[11px] mt-0.5">{chosenReadiness.riskSummary}</div>
+                    <div className="text-[11px] opacity-80 mt-0.5">{chosenReadiness.helpfulHint}</div>
+                  </div>
+                );
+              })()}
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end pt-2 border-t border-slate-800">
                 <div className="sm:col-span-6 space-y-1">

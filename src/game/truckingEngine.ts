@@ -10,6 +10,7 @@ import {
 } from './catalog';
 import { calculateLeasingQuote } from './carService';
 import { ensureTruckKeyProfile } from './carKeys';
+import { awardSkillExperience } from './skillsExperience';
 import {
   AI_DRIVER_POOL_TEMPLATES,
   CAT_C_BODY_VARIANTS,
@@ -2093,13 +2094,21 @@ export function completeActiveOrderDelivery(
     nextT = appendLedger(nextT, save.currentDate, 'expense', 'taxes', `Podatek od zlecenia transportowego (12%)`, taxDeduction);
   }
 
-  return {
-    ok: true,
-    nextState: {
+  const nextWithXp = awardSkillExperience(
+    {
       ...fin.nextState,
       trucking: nextT,
       happiness: clamp((fin.nextState.happiness ?? 65) + (onTime ? 4 : -2), 0, 100),
     },
+    {
+      logistics: Math.max(1.5, Math.min(4.5, ord.distanceKm / 120)),
+      management: isOwnTruck ? 0.8 : 0.3,
+    }
+  );
+
+  return {
+    ok: true,
+    nextState: nextWithXp,
     message: `Dostawa potwierdzona! Przelano na konto ${formatPLN(netPayout)} (${onTime ? 'terminowo + premia!' : 'opóźnienie -22%'}).`,
   };
 }

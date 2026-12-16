@@ -380,6 +380,7 @@ export interface CityResidentialBuilding {
   walkPoint: Vec2;
   curbPoint: Vec2;
   carParkSpot: Vec2 & { angle: number };
+  carParkSpots: Array<Vec2 & { angle: number }>;
   propertyIds: PropertyId[];
   roofHex: string;
   facadeHex: string;
@@ -427,6 +428,7 @@ export interface HomeWorldLayout {
   walkPoint: Vec2;
   curbPoint: Vec2;
   drivewaySpot: Vec2 & { angle: number };
+  carParkSpots: Array<Vec2 & { angle: number }>;
   roofHex: string;
   facadeHex: string;
   accentHex: string;
@@ -1154,21 +1156,28 @@ export interface MordLukCone {
 export const MORD_LUK_GEOMETRY = {
   laneHalfWidth: 38,
   straightStartX: MC_DX + 24690,
-  straightStartYMin: MC_DY + 2010,
+  straightStartYMin: MC_DY + 1930,
   straightStartYMax: MC_DY + 2310,
   arcCenterX: MC_DX + 24970,
   arcCenterY: MC_DY + 2310,
   arcRadius: 280,
   straightEndY: MC_DY + 2590,
   straightEndXMin: MC_DX + 24970,
-  straightEndXMax: MC_DX + 25190,
+  straightEndXMax: MC_DX + 25290,
   startSpawn: { x: MC_DX + 24690, y: MC_DY + 2075, angle: Math.PI / 2 },
-  startBox: sRect(24652, 2015, 76, 122),
-  endBox: sRect(25055, 2552, 126, 76),
+  truckStartSpawn: { x: MC_DX + 24690, y: MC_DY + 2035, angle: Math.PI / 2 },
+  ceCoupledStartSpawn: { x: MC_DX + 24690, y: MC_DY + 2052, angle: Math.PI / 2 },
+  startBox: sRect(24648, 1936, 84, 178),
+  endBox: sRect(25055, 2548, 224, 84),
   /** Additional maneuvering-yard stations for Category C and C+E practical exams */
-  skewParkBox: sRect(24855, 1985, 118, 86),
-  hillStartBox: sRect(25035, 1985, 132, 86),
-  rampDockBox: sRect(24525, 2655, 146, 88),
+  skewParkBox: sRect(24815, 1935, 175, 92),
+  hillStartBox: sRect(25050, 1935, 170, 92),
+  rampDockBox: sRect(24510, 2675, 220, 110),
+  rampWallX: MC_DX + 24508,
+  /** C+E coupling bay in south-east yard (parked semi-trailer + offset tractor spawn) */
+  couplingBayRect: sRect(24975, 2675, 345, 130),
+  couplingTrailerPose: { x: MC_DX + 25055, y: MC_DY + 2745, angle: 0 },
+  couplingTractorSpawn: { x: MC_DX + 25225, y: MC_DY + 2718, angle: -0.1 },
   waitingAreaRect: sRect(24510, 1910, 130, 90),
   examCarParkingPoint: { x: MC_DX + 24690, y: MC_DY + 2075, angle: Math.PI / 2 },
 };
@@ -1204,6 +1213,8 @@ export const MORD_LUK_CONES: MordLukCone[] = (() => {
   cones.push(
     { id: 'c_end_t1', x: MC_DX + 25085, y: g.straightEndY - off, kind: 'edge' },
     { id: 'c_end_b1', x: MC_DX + 25085, y: g.straightEndY + off, kind: 'edge' },
+    { id: 'c_end_t2', x: MC_DX + 25210, y: g.straightEndY - off, kind: 'edge' },
+    { id: 'c_end_b2', x: MC_DX + 25210, y: g.straightEndY + off, kind: 'edge' },
     { id: 'c_end_back_t', x: g.straightEndXMax + 4, y: g.straightEndY - 24, kind: 'stop_limit' },
     { id: 'c_end_back_b', x: g.straightEndXMax + 4, y: g.straightEndY + 24, kind: 'stop_limit' }
   );
@@ -1230,6 +1241,15 @@ function distanceToMordLukCenterline(px: number, py: number): number {
   return Math.min(d1, d2, d3);
 }
 
+export type MordExamVehicleMode = 'moto' | 'car_b' | 'truck_c_solo' | 'tractor_ce';
+
+export interface MordVehicleEvalOptions {
+  vehicleMode?: MordExamVehicleMode;
+  trailerCoupled?: boolean;
+  trailerAngle?: number;
+  parkedTrailer?: { x: number; y: number; angle: number } | null;
+}
+
 export interface MordLukEvaluation {
   inCorridor: boolean;
   touchedLine: boolean;
@@ -1246,18 +1266,56 @@ export interface MordLukEvaluation {
   rearLeftClearancePx: number;
   /** Clearance (in px) from the rear-right corner to the nearest lane line */
   rearRightClearancePx: number;
+  /** Articulated semi-trailer diagnostics */
+  jackknifeDeg: number;
+  trailerRearX: number;
+  trailerRearY: number;
+  rampRearClearancePx: number;
+  hitRampWall: boolean;
+  couplingKingpinDistPx: number;
+  couplingAngleDiffDeg: number;
+  /** True when all corners of vehicle (and coupled trailer) fit cleanly inside skewParkBox */
+  skewParkAlignedOk: boolean;
+}
+
+export function normalizeAngleDiffRad(a: number, b: number): number {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+export function computeTrailerWorldPose(
+  tractorX: number,
+  tractorY: number,
+  tractorAngle: number,
+  trailerAngle: number,
+  hitchOffsetPx = 10,
+  trailerCenterFromHitchPx = 42
+): { hitchX: number; hitchY: number; trailerX: number; trailerY: number } {
+  const hitchX = tractorX - Math.cos(tractorAngle) * hitchOffsetPx;
+  const hitchY = tractorY - Math.sin(tractorAngle) * hitchOffsetPx;
+  const trailerX = hitchX - Math.cos(trailerAngle) * trailerCenterFromHitchPx;
+  const trailerY = hitchY - Math.sin(trailerAngle) * trailerCenterFromHitchPx;
+  return { hitchX, hitchY, trailerX, trailerY };
 }
 
 export function evaluateMordLukCarPosition(
   carX: number,
   carY: number,
-  carAngle: number
+  carAngle: number,
+  options?: MordVehicleEvalOptions
 ): MordLukEvaluation {
   const g = MORD_LUK_GEOMETRY;
+  const mode: MordExamVehicleMode = options?.vehicleMode ?? 'car_b';
+  const trailerCoupled = Boolean(options?.trailerCoupled && mode === 'tractor_ce');
+  const trailerAngle = options?.trailerAngle ?? carAngle;
+
+  const halfL = mode === 'truck_c_solo' ? 30 : mode === 'tractor_ce' ? 22 : mode === 'moto' ? 14 : 19;
+  const halfW = mode === 'truck_c_solo' ? 13 : mode === 'tractor_ce' ? 12.5 : mode === 'moto' ? 6.5 : 10.5;
+
   const cosA = Math.cos(carAngle);
   const sinA = Math.sin(carAngle);
-  const halfL = 19;
-  const halfW = 10.5;
   const localCorners = [
     { lx: halfL, ly: halfW },   // 0: front-right
     { lx: halfL, ly: -halfW },  // 1: front-left
@@ -1265,6 +1323,7 @@ export function evaluateMordLukCarPosition(
     { lx: -halfL, ly: -halfW }, // 3: rear-left
   ];
 
+  const allCornerWorldPts: Array<{ wx: number; wy: number }> = [];
   let maxCornerDist = 0;
   let hitConeId: string | null = null;
   let rearRightDist = 0;
@@ -1273,6 +1332,7 @@ export function evaluateMordLukCarPosition(
   localCorners.forEach((c, idx) => {
     const wx = carX + c.lx * cosA - c.ly * sinA;
     const wy = carY + c.lx * sinA + c.ly * cosA;
+    allCornerWorldPts.push({ wx, wy });
     const d = distanceToMordLukCenterline(wx, wy);
     if (d > maxCornerDist) maxCornerDist = d;
     if (idx === 2) rearRightDist = d;
@@ -1288,9 +1348,50 @@ export function evaluateMordLukCarPosition(
     }
   });
 
+  // Evaluate coupled semi-trailer corners (for C+E)
+  const hitchPose = computeTrailerWorldPose(carX, carY, carAngle, trailerAngle);
+  let trailerRearX = carX - halfL * cosA;
+  let trailerRearY = carY - halfL * sinA;
+
+  if (trailerCoupled) {
+    const tHalfL = 40;
+    const tHalfW = 13;
+    const cosT = Math.cos(trailerAngle);
+    const sinT = Math.sin(trailerAngle);
+    trailerRearX = hitchPose.trailerX - tHalfL * cosT;
+    trailerRearY = hitchPose.trailerY - tHalfL * sinT;
+    const tCorners = [
+      { lx: tHalfL, ly: tHalfW },
+      { lx: tHalfL, ly: -tHalfW },
+      { lx: -tHalfL, ly: tHalfW },
+      { lx: -tHalfL, ly: -tHalfW },
+    ];
+    tCorners.forEach((c, idx) => {
+      const wx = hitchPose.trailerX + c.lx * cosT - c.ly * sinT;
+      const wy = hitchPose.trailerY + c.lx * sinT + c.ly * cosT;
+      allCornerWorldPts.push({ wx, wy });
+      const d = distanceToMordLukCenterline(wx, wy);
+      if (d > maxCornerDist) maxCornerDist = d;
+      if (idx === 2) rearRightDist = d;
+      if (idx === 3) rearLeftDist = d;
+      if (!hitConeId) {
+        for (const cone of MORD_LUK_CONES) {
+          if (Math.hypot(wx - cone.x, wy - cone.y) < 11.5) {
+            hitConeId = cone.id;
+            break;
+          }
+        }
+      }
+    });
+  }
+
   if (!hitConeId) {
     for (const cone of MORD_LUK_CONES) {
       if (Math.hypot(carX - cone.x, carY - cone.y) < 16) {
+        hitConeId = cone.id;
+        break;
+      }
+      if (trailerCoupled && Math.hypot(hitchPose.trailerX - cone.x, hitchPose.trailerY - cone.y) < 16) {
         hitConeId = cone.id;
         break;
       }
@@ -1300,34 +1401,65 @@ export function evaluateMordLukCarPosition(
   const touchedLine = maxCornerDist > g.laneHalfWidth - 1;
   const leftLaneCompletely = maxCornerDist > g.laneHalfWidth + 16;
 
+  const isInsideRect = (x: number, y: number, r: Rect, pad = 4) =>
+    x >= r.x + pad && x <= r.x + r.w - pad && y >= r.y + pad && y <= r.y + r.h - pad;
+
   const inStartBox =
-    carX >= g.startBox.x + 8 &&
-    carX <= g.startBox.x + g.startBox.w - 8 &&
-    carY >= g.startBox.y + 16 &&
-    carY <= g.startBox.y + g.startBox.h - 14;
+    isInsideRect(carX, carY, g.startBox, 6) &&
+    (!trailerCoupled || isInsideRect(hitchPose.trailerX, hitchPose.trailerY, g.startBox, 4));
+
   const inEndBox =
-    carX >= g.endBox.x + 14 &&
-    carX <= g.endBox.x + g.endBox.w - 14 &&
-    carY >= g.endBox.y + 8 &&
-    carY <= g.endBox.y + g.endBox.h - 8;
+    isInsideRect(carX, carY, g.endBox, 6) &&
+    (!trailerCoupled || isInsideRect(hitchPose.trailerX, hitchPose.trailerY, g.endBox, 4));
+
+  const skewBoxPad = 4;
+  const skewCornersInside = allCornerWorldPts.every(
+    (p) =>
+      p.wx >= g.skewParkBox.x + skewBoxPad &&
+      p.wx <= g.skewParkBox.x + g.skewParkBox.w - skewBoxPad &&
+      p.wy >= g.skewParkBox.y + skewBoxPad &&
+      p.wy <= g.skewParkBox.y + g.skewParkBox.h - skewBoxPad
+  );
+  const skewHeadingOk =
+    Math.abs(normalizeAngleDiffRad(carAngle, 0)) < 0.22 ||
+    Math.abs(normalizeAngleDiffRad(carAngle, Math.PI)) < 0.22;
+  const skewTrailerAligned =
+    !trailerCoupled || Math.abs(normalizeAngleDiffRad(carAngle, trailerAngle)) < 0.16;
 
   const inSkewParkBox =
-    carX >= g.skewParkBox.x + 10 &&
-    carX <= g.skewParkBox.x + g.skewParkBox.w - 10 &&
-    carY >= g.skewParkBox.y + 10 &&
-    carY <= g.skewParkBox.y + g.skewParkBox.h - 10;
+    isInsideRect(carX, carY, g.skewParkBox, 8) &&
+    (!trailerCoupled || isInsideRect(hitchPose.trailerX, hitchPose.trailerY, g.skewParkBox, 4));
 
-  const inHillStartBox =
-    carX >= g.hillStartBox.x + 10 &&
-    carX <= g.hillStartBox.x + g.hillStartBox.w - 10 &&
-    carY >= g.hillStartBox.y + 10 &&
-    carY <= g.hillStartBox.y + g.hillStartBox.h - 10;
+  const skewParkAlignedOk = skewCornersInside && skewHeadingOk && skewTrailerAligned;
+
+  const inHillStartBox = isInsideRect(carX, carY, g.hillStartBox, 10);
+
+  const rampRearClearancePx = Math.round(trailerRearX - g.rampWallX);
+  const hitRampWall =
+    trailerRearX < g.rampWallX - 2 &&
+    trailerRearY >= g.rampDockBox.y - 10 &&
+    trailerRearY <= g.rampDockBox.y + g.rampDockBox.h + 10;
 
   const inRampDockBox =
-    carX >= g.rampDockBox.x + 10 &&
-    carX <= g.rampDockBox.x + g.rampDockBox.w - 10 &&
-    carY >= g.rampDockBox.y + 10 &&
-    carY <= g.rampDockBox.y + g.rampDockBox.h - 10;
+    trailerRearX >= g.rampWallX + 2 &&
+    trailerRearX <= g.rampWallX + 56 &&
+    trailerRearY >= g.rampDockBox.y + 12 &&
+    trailerRearY <= g.rampDockBox.y + g.rampDockBox.h - 12 &&
+    Math.abs(normalizeAngleDiffRad(trailerCoupled ? trailerAngle : carAngle, 0)) < 0.22 &&
+    (!trailerCoupled || Math.abs(normalizeAngleDiffRad(carAngle, trailerAngle)) < 0.18);
+
+  const parkedT = options?.parkedTrailer ?? g.couplingTrailerPose;
+  const parkedKingpinX = parkedT.x + Math.cos(parkedT.angle) * 42;
+  const parkedKingpinY = parkedT.y + Math.sin(parkedT.angle) * 42;
+  const couplingKingpinDistPx = Math.round(
+    Math.hypot(hitchPose.hitchX - parkedKingpinX, hitchPose.hitchY - parkedKingpinY)
+  );
+  const couplingAngleDiffDeg = Math.round(
+    (Math.abs(normalizeAngleDiffRad(carAngle, parkedT.angle)) * 180) / Math.PI
+  );
+  const jackknifeDeg = trailerCoupled
+    ? Math.round((Math.abs(normalizeAngleDiffRad(carAngle, trailerAngle)) * 180) / Math.PI)
+    : 0;
 
   return {
     inCorridor: !touchedLine && !hitConeId,
@@ -1342,6 +1474,14 @@ export function evaluateMordLukCarPosition(
     maxCornerDist,
     rearLeftClearancePx: Math.round(g.laneHalfWidth - rearLeftDist),
     rearRightClearancePx: Math.round(g.laneHalfWidth - rearRightDist),
+    jackknifeDeg,
+    trailerRearX,
+    trailerRearY,
+    rampRearClearancePx,
+    hitRampWall,
+    couplingKingpinDistPx,
+    couplingAngleDiffDeg,
+    skewParkAlignedOk,
   };
 }
 
@@ -2979,6 +3119,21 @@ function makeResidentialBuilding(params: {
   const doorWidth = 56;
   const doorX = Math.round(params.rect.x + params.rect.w / 2);
   const doorY = doorSide === 'south' ? params.rect.y + params.rect.h : params.rect.y;
+  const spot1 = {
+    x: Math.max(params.rect.x + 34, doorX - 100),
+    y: params.parkY,
+    angle: 0,
+  };
+  const spot2 = {
+    x: Math.min(params.rect.x + params.rect.w - 102, doorX + 68),
+    y: params.parkY,
+    angle: 0,
+  };
+  const spot3 = {
+    x: Math.min(params.rect.x + params.rect.w - 34, doorX + 136),
+    y: params.parkY,
+    angle: 0,
+  };
   return {
     id: params.id,
     name: params.name,
@@ -2995,7 +3150,8 @@ function makeResidentialBuilding(params: {
     outsidePoint: { x: doorX, y: doorSide === 'south' ? doorY + 26 : doorY - 26 },
     walkPoint: { x: doorX, y: params.walkY },
     curbPoint: { x: doorX, y: params.walkY },
-    carParkSpot: { x: Math.max(params.rect.x + 48, doorX - 64), y: params.parkY, angle: 0 },
+    carParkSpot: spot1,
+    carParkSpots: [spot1, spot2, spot3],
     propertyIds: [params.propertyId],
     roofHex: params.roofHex,
     facadeHex: params.facadeHex,
@@ -3501,6 +3657,11 @@ export const PARENTS_HOME_WORLD_LAYOUT: HomeWorldLayout = {
   walkPoint: { x: DOOR_X, y: NORTH_SIDEWALK_Y },
   curbPoint: { x: DOOR_X, y: NORTH_SIDEWALK_Y },
   drivewaySpot: { x: MC_DX + 562, y: MC_DY + 266, angle: Math.PI / 2 },
+  carParkSpots: [
+    { x: MC_DX + 562, y: MC_DY + 266, angle: Math.PI / 2 },
+    { x: MC_DX + 148, y: MC_DY + 334, angle: 0 },
+    { x: MC_DX + 398, y: MC_DY + 334, angle: 0 },
+  ],
   roofHex: '#475569',
   facadeHex: '#f1f5f9',
   accentHex: '#3b82f6',
@@ -3687,6 +3848,7 @@ function buildResidentialHomeLayout(b: CityResidentialBuilding): HomeWorldLayout
     walkPoint: b.walkPoint,
     curbPoint: b.curbPoint,
     drivewaySpot: b.carParkSpot,
+    carParkSpots: b.carParkSpots,
     roofHex: b.roofHex,
     facadeHex: b.facadeHex,
     accentHex: b.accentHex,
@@ -8170,6 +8332,11 @@ export function getLiveTrafficCarAngle(car: Pick<LiveTrafficCar, 'customAngle' |
   return car.lane === 0 ? Math.PI : 0;
 }
 
+export interface ShopIdlingControlState {
+  cooldownUntilMs: number;
+  spotSkipUntilMs?: Record<string, number>;
+}
+
 export function syncShopStandingCars(params: {
   existingTraffic: LiveTrafficCar[];
   parkedCars: LiveParkedCar[];
@@ -8178,6 +8345,7 @@ export function syncShopStandingCars(params: {
   playerY: number;
   currentTimeMinutes: number;
   stolenSpotCooldowns?: Record<string, number>;
+  idlingControl?: ShopIdlingControlState;
   nowMs: number;
 }): LiveTrafficCar[] {
   const {
@@ -8188,13 +8356,18 @@ export function syncShopStandingCars(params: {
     playerY,
     currentTimeMinutes,
     stolenSpotCooldowns,
+    idlingControl,
     nowMs,
   } = params;
 
   const existingBySpot = new Set<string>();
+  let existingIdlingCount = 0;
   for (const tc of existingTraffic) {
     if (tc.isShopStanding && tc.standingSpotId) {
       existingBySpot.add(tc.standingSpotId);
+    }
+    if (tc.isShopStanding && tc.standingKind === 'idling_unattended') {
+      existingIdlingCount += 1;
     }
   }
 
@@ -8207,6 +8380,8 @@ export function syncShopStandingCars(params: {
     if (existingBySpot.has(spot.id)) continue;
     const cooldownUntil = stolenSpotCooldowns?.[spot.id] ?? 0;
     if (cooldownUntil > nowMs) continue;
+    const skipUntil = idlingControl?.spotSkipUntilMs?.[spot.id] ?? 0;
+    if (skipUntil > nowMs) continue;
     if (Math.hypot(spot.x - playerX, spot.y - playerY) > spawnRadius) continue;
 
     // Prevent overlapping with LiveParkedCar break-in vehicles, player's own car, or nearby traffic
@@ -8244,14 +8419,27 @@ export function syncShopStandingCars(params: {
     const isEven = i % 2 === 0;
     if (lighting.isNight && i % 3 === 2) continue;
 
-    const standingKind: 'idling_unattended' | 'occupied_waiting' =
-      spot.defaultKind === 'idling_unattended'
-        ? Math.random() < 0.72
-          ? 'idling_unattended'
-          : 'occupied_waiting'
-        : Math.random() < 0.65
-          ? 'occupied_waiting'
-          : 'idling_unattended';
+    const canSpawnIdling =
+      existingIdlingCount < 1 &&
+      (!idlingControl || nowMs >= idlingControl.cooldownUntilMs);
+
+    let standingKind: 'idling_unattended' | 'occupied_waiting';
+    if (canSpawnIdling && Math.random() < (spot.defaultKind === 'idling_unattended' ? 0.2 : 0.1)) {
+      standingKind = 'idling_unattended';
+      existingIdlingCount += 1;
+      if (idlingControl) {
+        idlingControl.cooldownUntilMs = nowMs + 75_000 + Math.random() * 55_000;
+      }
+    } else if (spot.defaultKind === 'occupied_waiting' || Math.random() < 0.55) {
+      standingKind = 'occupied_waiting';
+    } else {
+      // Skip this spot temporarily so unattended idling spots can rotate later without flooding the map
+      if (idlingControl) {
+        if (!idlingControl.spotSkipUntilMs) idlingControl.spotSkipUntilMs = {};
+        idlingControl.spotSkipUntilMs[spot.id] = nowMs + 35_000 + Math.random() * 25_000;
+      }
+      continue;
+    }
 
     const carClass: LiveCarClass = isEven
       ? pickRandom(['compact', 'sedan', 'suv'])

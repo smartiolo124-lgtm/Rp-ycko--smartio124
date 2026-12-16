@@ -30,12 +30,12 @@ import {
   getDaysUntilIso,
   getMordDocumentForCategory,
   getMordDocumentMinutesRemaining,
+  getMordPracticalFeePln,
   getMordState,
   getUnreadMordNotificationsCount,
   isBookingDueOrReady,
   markAllMordNotificationsRead,
   MORD_CENTER_NAME,
-  MORD_PRACTICAL_FEE_PLN,
   MordLicenseCategory,
   MordSlotOption,
   syncMordDocumentIssuanceTimer,
@@ -183,7 +183,7 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
   };
 
   const activeEligibility = practicalEligibility;
-  const activeFee = MORD_PRACTICAL_FEE_PLN;
+  const activeFee = getMordPracticalFeePln(selectedCategory);
 
   return (
     <div className="h-full flex flex-col bg-[#f4f7fb] text-slate-900 overflow-hidden">
@@ -404,7 +404,11 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
                       : `Odbiór od ${selectedSpec.minAgeYears} lat`}
                   </p>
                   <p className="text-[10px] text-slate-500 mt-0.5">
-                    Zapis i egzamin od {selectedAgeCheck.enrollMinAgeLabel} (3 mies. przed {selectedSpec.minAgeYears}. urodzinami)
+                    {selectedSpec.earlyExamMonths > 0
+                      ? `Zapis i egzamin od ${selectedAgeCheck.enrollMinAgeLabel} (${selectedSpec.earlyExamMonths} mies. przed ${selectedSpec.minAgeYears}. urodzinami)`
+                      : selectedSpec.prerequisiteCategory
+                        ? `Wymagane ukończone ${selectedSpec.minAgeYears} lat oraz posiadanie kat. ${formatLicenseCategoryCode(selectedSpec.prerequisiteCategory)}`
+                        : `Wymagane ukończone ${selectedSpec.minAgeYears} lat`}
                   </p>
                 </div>
                 <ShieldCheck
@@ -426,7 +430,7 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
                     Egzamin praktyczny kat. {selectedSpec.displayCode} — wyłącznie plac manewrowy WORD
                   </p>
                   <span className="font-mono text-[11px] font-black text-[#0d3b8e] shrink-0">
-                    {formatPLN(MORD_PRACTICAL_FEE_PLN)}
+                    {formatPLN(activeFee)}
                   </span>
                 </div>
                 <p className="text-[10px] text-slate-600 mt-0.5">
@@ -530,7 +534,9 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
                           {catSpec.title} ({catSpec.vehicleLabel})
                         </p>
                         <p className="text-[10px] text-slate-500">
-                          Odbiór od {catSpec.minAgeYears} lat · zapis na 3 mies. przed ({catAge.enrollMinAgeLabel})
+                          {catSpec.earlyExamMonths > 0
+                            ? `Odbiór od ${catSpec.minAgeYears} lat · zapis na ${catSpec.earlyExamMonths} mies. przed (${catAge.enrollMinAgeLabel})`
+                            : `Od ${catSpec.minAgeYears} lat${catSpec.prerequisiteCategory ? ` (po uzyskaniu kat. ${formatLicenseCategoryCode(catSpec.prerequisiteCategory)})` : ''}`}
                         </p>
                       </div>
                       <span className={`text-[10px] font-bold shrink-0 text-right ${statusColor}`}>

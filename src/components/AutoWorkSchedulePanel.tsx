@@ -20,7 +20,8 @@ import {
 } from '../game/catalog';
 import { advanceGameMinutes } from '../game/engine';
 import { getInteractiveJobsState, getZabkaCurrentShiftPay } from '../game/interactiveJobs';
-import { SaveGame } from '../game/types';
+import { awardSkillExperience, getJobSkillDomainWeights } from '../game/skillsExperience';
+import { BankTransaction, SaveGame } from '../game/types';
 
 export type AutoWorkStepType =
   | 'HOME_SLEEP'
@@ -42,6 +43,7 @@ interface AutoJobSpec {
   hungerDelta: number;
   fuelDelta: number;
   sourceKind: 'catalog' | 'zabka_emp' | 'inpost_emp' | 'business' | 'freelance';
+  payoutDest: 'bank' | 'cash';
 }
 
 interface CustomExpenseEntry {
@@ -94,6 +96,7 @@ const BUILTIN_JOBS: Record<string, AutoJobSpec> = {
     hungerDelta: 30,
     fuelDelta: -8,
     sourceKind: 'freelance',
+    payoutDest: 'cash',
   },
   STACJA: {
     id: 'STACJA',
@@ -107,6 +110,7 @@ const BUILTIN_JOBS: Record<string, AutoJobSpec> = {
     hungerDelta: 25,
     fuelDelta: -6,
     sourceKind: 'freelance',
+    payoutDest: 'cash',
   },
   INPOST: {
     id: 'INPOST',
@@ -120,6 +124,7 @@ const BUILTIN_JOBS: Record<string, AutoJobSpec> = {
     hungerDelta: 35,
     fuelDelta: -20,
     sourceKind: 'freelance',
+    payoutDest: 'cash',
   },
   MAGAZYN: {
     id: 'MAGAZYN',
@@ -133,6 +138,7 @@ const BUILTIN_JOBS: Record<string, AutoJobSpec> = {
     hungerDelta: 32,
     fuelDelta: -10,
     sourceKind: 'freelance',
+    payoutDest: 'cash',
   },
 };
 
@@ -296,6 +302,7 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
         hungerDelta: 28,
         fuelDelta: -8,
         sourceKind: 'catalog',
+        payoutDest: activeCatalogJob.category === 'etat' ? 'bank' : 'cash',
       });
     }
     if (interactiveJobs.zabka.employed) {
@@ -313,6 +320,7 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
         hungerDelta: 28,
         fuelDelta: -6,
         sourceKind: 'zabka_emp',
+        payoutDest: 'bank',
       });
     }
     if (interactiveJobs.inpost.employed) {
@@ -329,6 +337,7 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
         hungerDelta: 34,
         fuelDelta: -18,
         sourceKind: 'inpost_emp',
+        payoutDest: 'bank',
       });
     }
     if (save.business?.status === 'active') {
@@ -347,6 +356,7 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
         hungerDelta: 24,
         fuelDelta: -8,
         sourceKind: 'business',
+        payoutDest: 'bank',
       });
     }
 
@@ -506,6 +516,7 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
     stepElapsedHours: 0,
     hunger: 30,
     startCash: 0,
+    startBank: 0,
     endDate: dateTo,
     lastExpenseDate: '',
     steps,
@@ -578,8 +589,11 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
     setStepPct(0);
     setLiveActionText('Zatrzymano');
     const latestCash = saveRef.current.cashBalance ?? 0;
-    const diff = round2(latestCash - loopStateRef.current.startCash);
-    pushLog(`${reasonMsg} • Bilans: ${diff >= 0 ? '+' : ''}${fmtPLNShort(diff)}`, 'ok');
+    const latestBank = saveRef.current.bankBalance ?? saveRef.current.balance ?? 0;
+    const diff = round2(
+      latestCash + latestBank - (loopStateRef.current.startCash + loopStateRef.current.startBank)
+    );
+    pushLog(`${reasonMsg} • Bilans łączny: ${diff >= 0 ? '+' : ''}${fmtPLNShort(diff)}`, 'ok');
     if (onSetTimeSpeed) {
       onSetTimeSpeed(1);
     }
@@ -629,7 +643,11 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
           const exp = loopStateRef.current.expenses;
           if (exp.total > 0) {
             const curCash = round2(nextSave.cashBalance ?? 0);
-            const paid = Math.min(curCash, exp.total);
+            const curBank = round2(nextSave.bankBalance ?? nextSave.balance ?? 0);
+            const paidFromCash = Math.min(curCash, exp.total);
+            const remainingForCard = Math.max(0, round2(exp.total - paidFromCash));
+            const paidFromBank = Math.min(curBank, remainingForCard);
+            const paid = round2(paidFromCash + paidFromBank);
             const ratio = exp.total > 0 ? paid / exp.total : 0;
             const alcPaid = Math.round(exp.alcohol * ratio);
             const stimPaid = Math.round(exp.stimulants * ratio);
@@ -658,9 +676,27 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
               loopStateRef.current.hunger = clampVal(loopStateRef.current.hunger - 22, 0, 100);
             }
 
+            const nextBankAfterExp = round2(curBank - paidFromBank);
+            let nextTransactionsExp = nextSave.transactions || [];
+            if (paidFromBank > 0) {
+              const expTx: BankTransaction = {
+                id: `tx-auto-exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                date: nextSave.currentDate,
+                title: 'Harmonogram dnia: płatność kartą za wydatki',
+                counterparty: 'Rozliczenie dzienne',
+                category: 'living',
+                amount: -paidFromBank,
+                balanceAfter: nextBankAfterExp,
+              };
+              nextTransactionsExp = [expTx, ...nextTransactionsExp].slice(0, 200);
+            }
+
             nextSave = {
               ...nextSave,
-              cashBalance: round2(curCash - paid),
+              cashBalance: round2(curCash - paidFromCash),
+              bankBalance: nextBankAfterExp,
+              balance: nextBankAfterExp,
+              transactions: nextTransactionsExp,
               intoxicationLevel: nextIntox,
               stress: nextStress,
             };
@@ -716,7 +752,6 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
             if (safetyIter <= 2) pushLog(`[${stamp}] 🏠 Sen: 100% energii`, 'info');
           } else if (currentType === 'WORK') {
             const earnedShift = loopStateRef.current.effectiveJobPay;
-            const nextCash = round2(curCash + earnedShift);
             const nextCarFuel = clampVal(round2(curCarFuel + job.fuelDelta), 0, 100);
             loopStateRef.current.earned = round2(loopStateRef.current.earned + earnedShift);
             loopStateRef.current.shiftsDone += 1;
@@ -725,9 +760,29 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
               0,
               100
             );
+            const curBank = round2(nextSave.bankBalance ?? nextSave.balance ?? 0);
+            const paysToBank = job.payoutDest === 'bank';
+            const nextBank = paysToBank ? round2(curBank + earnedShift) : curBank;
+            const nextCash = paysToBank ? curCash : round2(curCash + earnedShift);
+            const salaryTx: BankTransaction | null = paysToBank
+              ? {
+                  id: `tx-auto-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  date: nextSave.currentDate,
+                  title: `Wypłata z pracy (${job.title})`,
+                  counterparty: job.employer,
+                  category: 'salary',
+                  amount: earnedShift,
+                  balanceAfter: nextBank,
+                }
+              : null;
             nextSave = {
               ...nextSave,
+              bankBalance: nextBank,
+              balance: nextBank,
               cashBalance: nextCash,
+              transactions: salaryTx
+                ? [salaryTx, ...(nextSave.transactions || [])].slice(0, 200)
+                : nextSave.transactions,
               energy: clampVal(Math.round((nextSave.energy || 80) + job.energyDelta), 5, 100),
               restLevel: clampVal(round2(curRest + job.energyDelta * 0.6), 5, 100),
               lastWorkedShiftDate: nextSave.currentDate,
@@ -738,20 +793,54 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
                   )
                 : nextSave.ownedCars,
             };
+            const domainXp =
+              job.sourceKind === 'zabka_emp' || job.id === 'ZABKA'
+                ? { retail: 1.8, management: 0.3 }
+                : job.sourceKind === 'inpost_emp' || job.id === 'INPOST'
+                  ? { logistics: 1.8, management: 0.3 }
+                  : job.sourceKind === 'business'
+                    ? { management: 1.5 }
+                    : job.id.startsWith('CATALOG:')
+                      ? getJobSkillDomainWeights(job.id.replace('CATALOG:', ''))
+                      : job.id === 'STACJA'
+                        ? { retail: 1.2, automotive: 0.8 }
+                        : { logistics: 1.5, construction: 0.5 };
+            nextSave = awardSkillExperience(nextSave, domainXp);
             if (safetyIter <= 2) {
               pushLog(
-                `[${stamp}] 💼 ${job.title}: +${earnedShift} zł (${loopStateRef.current.efficiencyPct}%)`,
+                `[${stamp}] ${paysToBank ? '💳' : '💵'} ${job.title}: +${earnedShift} zł ${paysToBank ? 'na konto' : 'gotówką'} (${loopStateRef.current.efficiencyPct}%)`,
                 'ok'
               );
             }
           } else if (currentType === 'GAS_STATION') {
             const rawCost = targetCar ? Math.round((100 - curCarFuel) * 0.85) + 18 : 18;
-            const cost = Math.min(curCash, rawCost);
+            const curBank = round2(nextSave.bankBalance ?? nextSave.balance ?? 0);
+            const paidCash = Math.min(curCash, rawCost);
+            const paidBank = Math.min(curBank, Math.max(0, round2(rawCost - paidCash)));
+            const cost = round2(paidCash + paidBank);
             loopStateRef.current.spent = round2(loopStateRef.current.spent + cost);
             loopStateRef.current.hunger = clampVal(loopStateRef.current.hunger - 30, 0, 100);
+            const nextBankFuel = round2(curBank - paidBank);
+            const fuelTx: BankTransaction | null =
+              paidBank > 0
+                ? {
+                    id: `tx-auto-fuel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    date: nextSave.currentDate,
+                    title: 'Tankowanie / Stacja (karta)',
+                    counterparty: 'Stacja Paliw',
+                    category: 'car',
+                    amount: -paidBank,
+                    balanceAfter: nextBankFuel,
+                  }
+                : null;
             nextSave = {
               ...nextSave,
-              cashBalance: round2(curCash - cost),
+              cashBalance: round2(curCash - paidCash),
+              bankBalance: nextBankFuel,
+              balance: nextBankFuel,
+              transactions: fuelTx
+                ? [fuelTx, ...(nextSave.transactions || [])].slice(0, 200)
+                : nextSave.transactions,
               energy: clampVal(Math.round((nextSave.energy || 70) + 18), 0, 100),
               restLevel: clampVal(round2(curRest + 8), 0, 100),
               ownedCars: targetCar
@@ -865,6 +954,7 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
       stepElapsedHours: 0,
       hunger: 30,
       startCash: initialSave.cashBalance ?? 0,
+      startBank: initialSave.bankBalance ?? initialSave.balance ?? 0,
       endDate: dateTo,
       lastExpenseDate: initialSave.currentDate,
       earned: 0,
@@ -950,13 +1040,14 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
 
   if (!isOpen) return null;
 
+  const totalLiquidBalance = (save.bankBalance ?? save.balance ?? 0) + (save.cashBalance ?? 0);
   const goalProgressPct =
     savingsGoalPln > 0
-      ? Math.min(100, Math.max(0, Math.round(((save.cashBalance ?? 0) / savingsGoalPln) * 100)))
+      ? Math.min(100, Math.max(0, Math.round((totalLiquidBalance / savingsGoalPln) * 100)))
       : 0;
   const daysToGoal =
-    projectedNetPerDay.netDay > 0 && (save.cashBalance ?? 0) < savingsGoalPln
-      ? Math.ceil((savingsGoalPln - (save.cashBalance ?? 0)) / projectedNetPerDay.netDay)
+    projectedNetPerDay.netDay > 0 && totalLiquidBalance < savingsGoalPln
+      ? Math.ceil((savingsGoalPln - totalLiquidBalance) / projectedNetPerDay.netDay)
       : null;
 
   return (
@@ -1096,6 +1187,12 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
                   ))}
               </optgroup>
             </select>
+            <div className="flex items-center justify-between text-[8px] font-bold text-slate-400 px-0.5">
+              <span>Wypłata za zmianę:</span>
+              <span className={currentJob.payoutDest === 'bank' ? 'text-sky-300' : 'text-amber-300'}>
+                {currentJob.payoutDest === 'bank' ? '💳 Przelew na konto mBank' : '💵 Gotówka do ręki'}
+              </span>
+            </div>
           </div>
 
           {/* Compact Live Metrics Bar (Efficiency + Cash + Progress) */}
@@ -1103,7 +1200,9 @@ export const AutoWorkSchedulePanel: React.FC<AutoWorkSchedulePanelProps> = ({
             <div className="flex items-center justify-between gap-1 text-[9px] font-bold">
               <span className="text-emerald-300 truncate">{liveActionText}</span>
               <span className="text-emerald-400 font-mono tabular-nums whitespace-nowrap">
-                {fmtPLNShort(save.cashBalance ?? 0)}
+                {currentJob.payoutDest === 'bank'
+                  ? `💳 ${fmtPLNShort(save.bankBalance ?? save.balance ?? 0)}`
+                  : `💵 ${fmtPLNShort(save.cashBalance ?? 0)}`}
               </span>
             </div>
             <div className="w-full h-1 rounded-full bg-slate-800 overflow-hidden">

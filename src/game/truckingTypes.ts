@@ -330,6 +330,8 @@ export interface OwnedTruck {
   exteriorImage?: string;
   linkedOwnedCarId?: string;
   keyProfile?: import('./carKeys').CarKeyProfile;
+  parkedPos?: import('./types').LiveVehiclePosition | null;
+  keyStoredAtHome?: boolean;
 }
 
 export interface OwnedTrailer {

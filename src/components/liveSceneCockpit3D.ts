@@ -77,6 +77,8 @@ export interface Cockpit3DCameraState {
   cameraPitchDeg?: number;
   playerCarPaintHex?: string;
   playerCarIsTruck?: boolean;
+  playerCarHasTrailer?: boolean;
+  playerCarTrailerAngle?: number;
 }
 
 interface Building3DSpec {
@@ -1962,11 +1964,29 @@ export function renderLiveWorldCockpit3D(
       });
     } else {
       const isTruck = Boolean(camState.playerCarIsTruck);
+      if (isTruck && camState.playerCarHasTrailer) {
+        const tAngle = camState.playerCarTrailerAngle ?? camState.angle;
+        const hitchX = camState.x - Math.cos(camState.angle) * 14;
+        const hitchY = camState.y - Math.sin(camState.angle) * 14;
+        const trailerX = hitchX - Math.cos(tAngle) * 54;
+        const trailerY = hitchY - Math.sin(tAngle) * 54;
+        pushVehicle3D({
+          x: trailerX,
+          y: trailerY,
+          vehAngle: tAngle,
+          length: 98,
+          width: 26,
+          height: 31,
+          paintHex: '#e2e8f0',
+          braking: camState.braking,
+          isTruck: true,
+        });
+      }
       pushVehicle3D({
         x: camState.x,
         y: camState.y,
         vehAngle: camState.angle + camState.steerInput * 0.04,
-        length: isTruck ? 74 : 52,
+        length: isTruck ? (camState.playerCarHasTrailer ? 56 : 74) : 52,
         width: isTruck ? 26 : 24,
         height: isTruck ? 29 : 16,
         paintHex: camState.playerCarPaintHex || '#ef4444',

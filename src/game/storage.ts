@@ -112,8 +112,10 @@ import {
   VictimRelativeContact,
   SaveGame,
   SaveSlotsStore,
+  SkillDomainId,
   SlotId,
 } from './types';
+import type { TruckingState } from './truckingTypes';
 import { getHappinessStageInfo } from './happiness';
 import {
   createDefaultInstagramHandle,
@@ -947,22 +949,50 @@ export function normalizeSaveGame(
               typeof c.parkedSinceTotalMinutes === 'number' && Number.isFinite(c.parkedSinceTotalMinutes)
                 ? Math.max(0, Math.round(c.parkedSinceTotalMinutes))
                 : undefined,
+            parkedPos:
+              c.parkedPos &&
+              typeof c.parkedPos.x === 'number' &&
+              Number.isFinite(c.parkedPos.x) &&
+              typeof c.parkedPos.y === 'number' &&
+              Number.isFinite(c.parkedPos.y)
+                ? {
+                    x: c.parkedPos.x,
+                    y: c.parkedPos.y,
+                    angle: typeof c.parkedPos.angle === 'number' && Number.isFinite(c.parkedPos.angle) ? c.parkedPos.angle : 0,
+                    locationId: typeof c.parkedPos.locationId === 'string' ? c.parkedPos.locationId : undefined,
+                  }
+                : c.parkedPos === null
+                  ? null
+                  : undefined,
+            keyStoredAtHome: Boolean(c.keyStoredAtHome),
           };
         }).map((c) => ensureCarKeyProfile(c))
       : [];
 
   const rawOwnedCars: OwnedCar[] = mappedRawCars.filter((c) => c.id !== 'car_rs5_kacper_1');
 
-  const normalizedSelectedCarId =
+  const rawTruckSelectedValid =
     typeof raw.selectedCarId === 'string' &&
-    rawOwnedCars.some(
-      (c) =>
-        c.id === raw.selectedCarId &&
-        !c.confiscatedByPolice &&
-        !c.repossessedByLessor &&
-        c.vehicleStatus !== 'skradziony'
-    )
-      ? raw.selectedCarId
+    raw.selectedCarId.startsWith('truck_key_') &&
+    Array.isArray((raw.trucking as { ownedTrucks?: Array<{ uid?: string; assignedDriverId?: string | null }> } | undefined)?.ownedTrucks) &&
+    Boolean(
+      (raw.trucking as { ownedTrucks: Array<{ uid?: string; assignedDriverId?: string | null }> }).ownedTrucks.some(
+        (tr) => tr && `truck_key_${tr.uid}` === raw.selectedCarId && !tr.assignedDriverId
+      )
+    );
+
+  const normalizedSelectedCarId =
+    rawTruckSelectedValid
+      ? (raw.selectedCarId as string)
+      : typeof raw.selectedCarId === 'string' &&
+          rawOwnedCars.some(
+            (c) =>
+              c.id === raw.selectedCarId &&
+              !c.confiscatedByPolice &&
+              !c.repossessedByLessor &&
+              c.vehicleStatus !== 'skradziony'
+          )
+        ? raw.selectedCarId
       : rawOwnedCars.find(
           (c) =>
             !c.confiscatedByPolice &&
@@ -1927,7 +1957,97 @@ export function normalizeSaveGame(
     mord: raw.mord,
     bankAml: raw.bankAml,
     adulthoodHousing: raw.adulthoodHousing,
-    trucking: raw.trucking,
+    trucking: (() => {
+      const rt = raw.trucking as TruckingState | undefined;
+      if (!rt || typeof rt !== 'object') return rt;
+      return {
+        ...rt,
+        ownedTrucks: Array.isArray(rt.ownedTrucks)
+          ? rt.ownedTrucks.map((tr) => ({
+              ...tr,
+              parkedPos:
+                tr.parkedPos &&
+                typeof tr.parkedPos.x === 'number' &&
+                Number.isFinite(tr.parkedPos.x) &&
+                typeof tr.parkedPos.y === 'number' &&
+                Number.isFinite(tr.parkedPos.y)
+                  ? {
+                      x: tr.parkedPos.x,
+                      y: tr.parkedPos.y,
+                      angle:
+                        typeof tr.parkedPos.angle === 'number' && Number.isFinite(tr.parkedPos.angle)
+                          ? tr.parkedPos.angle
+                          : 0,
+                      locationId: typeof tr.parkedPos.locationId === 'string' ? tr.parkedPos.locationId : undefined,
+                    }
+                  : tr.parkedPos === null
+                    ? null
+                    : undefined,
+              keyStoredAtHome: Boolean(tr.keyStoredAtHome),
+            }))
+          : [],
+      };
+    })(),
+    business: (() => {
+      const rb = raw.business;
+      if (!rb || typeof rb !== 'object') return rb;
+      return {
+        ...rb,
+        primaryReadinessOutcome:
+          rb.primaryReadinessOutcome === 'prepared' ||
+          rb.primaryReadinessOutcome === 'stumbling' ||
+          rb.primaryReadinessOutcome === 'lucky_success'
+            ? rb.primaryReadinessOutcome
+            : undefined,
+        primaryCompetenceAtStart:
+          typeof rb.primaryCompetenceAtStart === 'number' && Number.isFinite(rb.primaryCompetenceAtStart)
+            ? Math.max(0, Math.min(100, Math.round(rb.primaryCompetenceAtStart)))
+            : undefined,
+        ownedPlots: Array.isArray(rb.ownedPlots)
+          ? rb.ownedPlots.map((p) => ({
+              ...p,
+              unpreparedOutcome:
+                p.unpreparedOutcome === 'prepared' ||
+                p.unpreparedOutcome === 'stumbling' ||
+                p.unpreparedOutcome === 'lucky_success'
+                  ? p.unpreparedOutcome
+                  : undefined,
+              competenceScoreAtStart:
+                typeof p.competenceScoreAtStart === 'number' && Number.isFinite(p.competenceScoreAtStart)
+                  ? Math.max(0, Math.min(100, Math.round(p.competenceScoreAtStart)))
+                  : undefined,
+              stumbleCount:
+                typeof p.stumbleCount === 'number' && Number.isFinite(p.stumbleCount)
+                  ? Math.max(0, Math.floor(p.stumbleCount))
+                  : 0,
+              lastStumbleDate: typeof p.lastStumbleDate === 'string' ? p.lastStumbleDate : null,
+            }))
+          : [],
+      };
+    })(),
+    industryExperience: (() => {
+      const validDomains: SkillDomainId[] = [
+        'automotive',
+        'gastronomy',
+        'retail',
+        'logistics',
+        'agriculture',
+        'it_digital',
+        'management',
+        'construction',
+      ];
+      const out: Partial<Record<SkillDomainId, number>> = {};
+      const src = raw.industryExperience as Partial<Record<string, unknown>> | undefined;
+      if (src && typeof src === 'object') {
+        for (const d of validDomains) {
+          const v = src[d];
+          if (typeof v === 'number' && Number.isFinite(v)) {
+            out[d] = Math.max(0, Math.min(100, Math.round(v * 10) / 10));
+          }
+        }
+      }
+      return out;
+    })(),
     uberDriver: raw.uberDriver
       ? {
           ...raw.uberDriver,

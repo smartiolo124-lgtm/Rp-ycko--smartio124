@@ -79,7 +79,11 @@ import {
   STANDARD_GSR2_SAFETY_SYSTEMS,
   AcInsuranceTier,
 } from './cars';
-import { DEFAULT_CAR_KEY_SETTINGS, ensureCarKeyProfile } from './carKeys';
+import {
+  buildOwnedCarWrapperFromTruck,
+  DEFAULT_CAR_KEY_SETTINGS,
+  ensureCarKeyProfile,
+} from './carKeys';
 import {
   AC_INSURANCE_TIERS,
   applyCompletedServiceOrderToCar,
@@ -232,6 +236,12 @@ import {
   maybeRollNewBusinessCrisis,
   tickActiveBusinessCrisis,
 } from './businessCrises';
+import {
+  awardSkillExperience,
+  evaluateBusinessIndustryReadiness,
+  getJobSkillDomainWeights,
+  mapIndustryToSkillDomains,
+} from './skillsExperience';
 import {
   ActiveDrivingSession,
   AtmDailyUsage,
@@ -660,6 +670,7 @@ export function createNewSaveGame(
     accruedWorkJobId: null,
     lastSalaryPaidMonth: null,
     careerHistory: [],
+    industryExperience: {},
     anxietyLevel: 0,
     familyLoans: [],
     bankLoans: [],
@@ -3217,6 +3228,8 @@ export function executeScheduledWorkShift(
     accruedWorkJobId: job.id,
     lastSavedAt: new Date().toISOString(),
   };
+
+  workingState = awardSkillExperience(workingState, getJobSkillDomainWeights(job.id));
 
   if (wasTired) {
     workingState = applyHappinessDelta(
@@ -16251,8 +16264,85 @@ export function payUberRide(
 
 export function selectActiveVehicle(state: SaveGame, carId: string): SaveGame {
   const target = (state.ownedCars || []).find((c) => c.id === carId && !c.confiscatedByPolice);
-  if (!target) return state;
-  return { ...state, selectedCarId: carId };
+  if (target) {
+    return { ...state, selectedCarId: carId };
+  }
+  if (carId.startsWith('truck_key_') && state.trucking?.ownedTrucks) {
+    const uid = carId.slice('truck_key_'.length);
+    const truck = state.trucking.ownedTrucks.find((t) => t.uid === uid && !t.assignedDriverId);
+    if (!truck) return state;
+    return {
+      ...state,
+      selectedCarId: carId,
+      trucking: {
+        ...state.trucking,
+        activeTruckUid: truck.uid,
+      },
+    };
+  }
+  return state;
+}
+
+export function toggleTractorTrailerCoupling(
+  state: SaveGame,
+  carOrTruckId: string
+): { nextState: SaveGame; coupled: boolean; message: string; error?: string } {
+  const truckUid = carOrTruckId.startsWith('truck_key_')
+    ? carOrTruckId.slice('truck_key_'.length)
+    : (state.ownedCars || []).find((c) => c.id === carOrTruckId)?.linkedTruckUid ?? null;
+
+  if (!truckUid || !state.trucking?.ownedTrucks) {
+    return {
+      nextState: state,
+      coupled: false,
+      message: '',
+      error: 'Ten pojazd nie jest ciągnikiem siodłowym z możliwością sprzęgania naczepy.',
+    };
+  }
+
+  const truck = state.trucking.ownedTrucks.find((tr) => tr.uid === truckUid);
+  if (!truck) {
+    return { nextState: state, coupled: false, message: '', error: 'Nie znaleziono ciągnika.' };
+  }
+  const spec = getTruckSpecById(truck.specId);
+  const isSoloRigid = Boolean(truck.isSoloRigidTruck ?? spec.isSoloRigidTruck);
+  if (isSoloRigid) {
+    return {
+      nextState: state,
+      coupled: false,
+      message: '',
+      error: 'Ciężarówka solowa (kat. C) ma stałą zabudowę i nie posiada siodła pod naczepę.',
+    };
+  }
+
+  const nextCoupled = !Boolean(truck.hasTrailer);
+  const nextTrucking = {
+    ...state.trucking,
+    ownedTrucks: state.trucking.ownedTrucks.map((tr) =>
+      tr.uid === truckUid ? { ...tr, hasTrailer: nextCoupled } : tr
+    ),
+  };
+  const nextOwnedCars = (state.ownedCars || []).map((c) =>
+    c.linkedTruckUid === truckUid
+      ? {
+          ...c,
+          hasTrailer: nextCoupled,
+          requiredLicenseCategory: nextCoupled ? ('CE' as const) : ('C' as const),
+        }
+      : c
+  );
+
+  return {
+    nextState: {
+      ...state,
+      trucking: nextTrucking,
+      ownedCars: nextOwnedCars,
+    },
+    coupled: nextCoupled,
+    message: nextCoupled
+      ? `🔗 Sprzęgnięto naczepę z ciągnikiem ${truck.brand} ${truck.model} (zestaw kat. C+E).`
+      : `🔓 Rozłączono naczepę — ciągnik ${truck.brand} ${truck.model} jedzie solo.`,
+  };
 }
 
 export function updateParkedVehiclePos(state: SaveGame, pos: LiveVehiclePosition | null): SaveGame {
@@ -16367,10 +16457,30 @@ export function consumeVehicleTripResources(
         }
       : state.parentsVehicle;
 
+  let nextTrucking = state.trucking;
+  if (carId.startsWith('truck_key_') && state.trucking?.ownedTrucks) {
+    const uid = carId.slice('truck_key_'.length);
+    nextTrucking = {
+      ...state.trucking,
+      ownedTrucks: state.trucking.ownedTrucks.map((tr) => {
+        if (tr.uid !== uid) return tr;
+        const litersBurn = Math.max(0.2, round2((distancePx / 1000) * 4.2 * styleCfg.fuelMult));
+        const wearPct = Math.max(0.03, round2(baseTechWear * 0.75));
+        return {
+          ...tr,
+          mileageKm: tr.mileageKm + kmAdded,
+          fuelLiters: clamp(round2(tr.fuelLiters - litersBurn), 0, tr.fuelTankLiters),
+          conditionPct: clamp(round2(tr.conditionPct - wearPct), 10, 100),
+        };
+      }),
+    };
+  }
+
   return {
     ...state,
     stress: clamp(round2(state.stress + unlicensedStressAdd), 0, 100),
     ownedCars: updatedOwnedCars,
+    trucking: nextTrucking,
     parentsVehicle: nextParentsVehicle,
     startPreferences:
       nextParentsVehicle && state.startPreferences
@@ -16385,7 +16495,13 @@ export function refuelOwnedCar(
   method: 'bank' | 'cash',
   fuelQuality: FuelQualityType = 'standard'
 ): { nextState: SaveGame; error?: string; message?: string } {
-  const car = (state.ownedCars || []).find((c) => c.id === carId);
+  const backingTruckUid = carId.startsWith('truck_key_') ? carId.slice('truck_key_'.length) : null;
+  const backingTruck = backingTruckUid
+    ? (state.trucking?.ownedTrucks || []).find((tr) => tr.uid === backingTruckUid)
+    : undefined;
+  const car =
+    (state.ownedCars || []).find((c) => c.id === carId) ??
+    (backingTruck ? buildOwnedCarWrapperFromTruck(backingTruck) : undefined);
   if (!car) return { nextState: state, error: 'Nie wybrano pojazdu do zatankowania.' };
   if (car.confiscatedByPolice) {
     return {
@@ -16437,11 +16553,22 @@ export function refuelOwnedCar(
       ? { ...next.parentsVehicle, fuelPct: 100 }
       : next.parentsVehicle;
 
+  const nextTruckingAfterRefuel =
+    backingTruck && next.trucking
+      ? {
+          ...next.trucking,
+          ownedTrucks: next.trucking.ownedTrucks.map((tr) =>
+            tr.uid === backingTruck.uid ? { ...tr, fuelLiters: tr.fuelTankLiters } : tr
+          ),
+        }
+      : next.trucking;
+
   next = {
     ...next,
     ownedCars: (next.ownedCars || []).map((c) =>
       c.id === carId ? { ...c, fuelPct: 100, fuelQuality } : c
     ),
+    trucking: nextTruckingAfterRefuel,
     parentsVehicle: nextParentsAfterRefuel,
     startPreferences:
       nextParentsAfterRefuel && next.startPreferences
@@ -27330,6 +27457,13 @@ function tickMBiznesDay(
   let nextPlots: OwnedBusinessPlot[] = (biz.ownedPlots || []).map((plot) => {
     if (!plot.industryId || !plot.isOpen) return plot;
     const spec = getBusinessPlotById(plot.plotId);
+    const indSpec = getBusinessIndustryById(plot.industryId);
+    const domains = mapIndustryToSkillDomains(plot.industryId);
+    nextState = awardSkillExperience(nextState, {
+      [domains.primary]: 0.5,
+      [domains.secondary]: 0.2,
+    });
+
     const fin = computePlotDailyFinancials(spec, plot, biz.legalForm, nextCrisis);
     // Realistic volatile market variance (-22% .. +14%)
     const variance = 0.78 + Math.random() * 0.36;
@@ -27350,8 +27484,77 @@ function tickMBiznesDay(
     if (hasOverduePayroll) repDelta -= 0.75;
     if (crisisHitsThisPlot && nextCrisis) repDelta -= nextCrisis.dailyReputationDrop;
 
+    let nextUnpreparedOutcome = plot.unpreparedOutcome;
+    let nextStumbleCount = plot.stumbleCount || 0;
+    let nextLastStumbleDate = plot.lastStumbleDate || null;
+    let nextEmployees = plot.employees;
+
+    if (nextUnpreparedOutcome === 'stumbling') {
+      const readinessNow = evaluateBusinessIndustryReadiness(nextState, plot.industryId);
+      if (readinessNow.scorePct >= 38 && nextStumbleCount >= 10) {
+        nextUnpreparedOutcome = 'prepared';
+        nextState = addEvent(nextState, {
+          date: nextDate,
+          title: `📈 Wyjście z błędów początkującego (${indSpec.shortName})`,
+          description: `Zdobyłeś już realne doświadczenie w branży „${indSpec.shortName}” (${readinessNow.scorePct}%). Kosztowne potknięcia i niechęć klientów ustąpiły!`,
+          tone: 'positive',
+        });
+        highlightList.push(`📈 ${indSpec.shortName}: nabrałeś praktyki i opanowałeś chaos w lokalu!`);
+      } else {
+        // Customer/staff reluctance due to lack of expertise
+        repDelta -= 0.55;
+        if (Math.random() < 0.24) {
+          const stumbleCost = Math.max(
+            180,
+            Math.round(Math.max(300, opCost) * (0.45 + Math.random() * 0.65))
+          );
+          const mistakes = [
+            'Błędna wycena usługi i konieczność zwrotu pieniędzy klientom',
+            'Nietrafione zatowarowanie i straty magazynowe z braku doświadczenia',
+            'Uszkodzenie sprzętu przez brak znajomości procedur branżowych',
+            'Niezadowolenie klientów i kosztowne poprawki reklamacyjne',
+            'Chaos organizacyjny i przestoje w obsłudze zamówień',
+          ];
+          const chosenMistake = mistakes[Math.floor(Math.random() * mistakes.length)];
+          let staffQuitNote = '';
+          if (nextEmployees > 0 && Math.random() < 0.18) {
+            nextEmployees = Math.max(0, nextEmployees - 1);
+            staffQuitNote = ' Jeden pracownik zrezygnował z powodu chaosu i niechęci w zespole!';
+          }
+          nextBalance = round2(nextBalance - stumbleCost);
+          nextStumbleCount += 1;
+          nextLastStumbleDate = nextDate;
+          repDelta -= 1.4;
+          nextLedger = appendMBiznesLedger(
+            { ...biz, ledger: nextLedger },
+            {
+              date: nextDate,
+              title: `⚠️ Potknięcie (${indSpec.shortName}): ${chosenMistake}`,
+              amount: -stumbleCost,
+              kind: 'cost',
+            },
+            nextBalance
+          );
+          nextState = addEvent(nextState, {
+            date: nextDate,
+            title: `⚠️ Potknięcie w firmie (${indSpec.shortName}): -${formatPLN(stumbleCost)}`,
+            description: `${chosenMistake} (brak doświadczenia w branży).${staffQuitNote} Pracuj w tym obszarze, aby opanować firmę.`,
+            tone: 'negative',
+            amount: -stumbleCost,
+          });
+          highlightList.push(
+            `⚠️ ${indSpec.shortName}: potknięcie z braku doświadczenia (-${formatPLN(stumbleCost)})${staffQuitNote ? ' · odszedł pracownik!' : ''}`
+          );
+        }
+      }
+    }
+
     let updatedPlot: OwnedBusinessPlot = {
       ...plot,
+      employees: nextEmployees,
+      unpreparedOutcome: nextUnpreparedOutcome,
+      stumbleCount: nextStumbleCount,
+      lastStumbleDate: nextLastStumbleDate,
       reputation: clamp(round2((plot.reputation ?? 55) + repDelta), 0, 100),
       totalRevenueEarned: round2((plot.totalRevenueEarned || 0) + rev),
       totalNetProfitEarned: round2((plot.totalNetProfitEarned || 0) + fullEconomicNet),
@@ -27682,6 +27885,12 @@ export function startMBiznesApplication(
     };
   }
   const ind = getBusinessIndustryById(params.primaryIndustryId);
+  const readiness = evaluateBusinessIndustryReadiness(state, params.primaryIndustryId);
+  const primaryReadinessOutcome = readiness.isPrepared
+    ? 'prepared'
+    : Math.random() < 0.14
+      ? 'lucky_success'
+      : 'stumbling';
   const refNum = `MBIZ-${state.currentDate.slice(0, 4)}-${Math.floor(1000 + Math.random() * 8999)}`;
   const nextBiz: MBiznesState = {
     status: 'pending_branch_signing',
@@ -27703,6 +27912,8 @@ export function startMBiznesApplication(
     totalNetProfitAllTime: state.business?.totalNetProfitAllTime || 0,
     ownedPlots: state.business?.ownedPlots || [],
     ledger: state.business?.ledger || [],
+    primaryReadinessOutcome,
+    primaryCompetenceAtStart: readiness.scorePct,
   };
 
   let next = addEvent(
@@ -28072,6 +28283,13 @@ export function configureBusinessPlotActivity(
     }
   }
 
+  const readiness = evaluateBusinessIndustryReadiness(state, industryId);
+  const unpreparedOutcome: 'prepared' | 'stumbling' | 'lucky_success' = readiness.isPrepared
+    ? 'prepared'
+    : Math.random() < 0.14
+      ? 'lucky_success'
+      : 'stumbling';
+
   const nextPlots = biz.ownedPlots.map((p) =>
     p.plotId === plotId
       ? {
@@ -28079,6 +28297,10 @@ export function configureBusinessPlotActivity(
           industryId,
           customUnitName: customUnitName?.trim() || `${biz.companyName} — ${ind.shortName}`,
           isOpen: true,
+          unpreparedOutcome,
+          competenceScoreAtStart: readiness.scorePct,
+          stumbleCount: 0,
+          lastStumbleDate: null,
         }
       : p
   );
@@ -28094,16 +28316,23 @@ export function configureBusinessPlotActivity(
     },
   };
 
+  const readinessNote =
+    unpreparedOutcome === 'stumbling'
+      ? ` Uwaga: Twoje doświadczenie w branży to tylko ${readiness.scorePct}% — spodziewaj się potknięć finansowych, reklamacji i niechęci!`
+      : unpreparedOutcome === 'lucky_success'
+        ? ` Rzadkie szczęście debiutanta! Mimo niskiej praktyki (${readiness.scorePct}%) lokal przyjął się świetnie!`
+        : '';
+
   next = addEvent(next, {
     date: state.currentDate,
     title: `Otwarto ${ind.emoji} ${ind.shortName} (${plotSpec.shortName})`,
-    description: `Obiekt rozpoczął codzienną działalność pod szyldem „${biz.companyName}”${synergy ? ' z premią lokalizacji +25%!' : '.'}`,
-    tone: 'positive',
+    description: `Obiekt rozpoczął codzienną działalność pod szyldem „${biz.companyName}”${synergy ? ' z premią lokalizacji +25%!' : '.'}${readinessNote}`,
+    tone: unpreparedOutcome === 'stumbling' ? 'warning' : 'positive',
   });
 
   return {
     ok: true,
-    message: `Uruchomiono ${ind.emoji} ${ind.name} w lokalizacji ${plotSpec.shortName}${synergy ? ' (+25% bonus lokalizacji!)' : ''}!`,
+    message: `Uruchomiono ${ind.emoji} ${ind.name} w lokalizacji ${plotSpec.shortName}${synergy ? ' (+25% bonus lokalizacji!)' : ''}.${readinessNote}`,
     nextState: next,
   };
 }
@@ -28387,11 +28616,16 @@ export function performBusinessOwnerShift(
       ),
     },
   };
+  const domains = mapIndustryToSkillDomains(target.industryId);
+  next = awardSkillExperience(next, {
+    [domains.primary]: 1.8,
+    [domains.secondary]: 0.6,
+  });
   next = advanceGameMinutes(next, 120);
 
   return {
     ok: true,
-    message: `Zmiana ukończona (+2h, -20% Energii, +7 Stresu)! Na Konto Firmowe wpłynęło +${formatPLN(bonus)} oraz +2 pkt reputacji.`,
+    message: `Zmiana ukończona (+2h, -20% Energii, +7 Stresu)! Na Konto Firmowe wpłynęło +${formatPLN(bonus)}, +2 pkt reputacji oraz praktyka branżowa.`,
     nextState: next,
   };
 }

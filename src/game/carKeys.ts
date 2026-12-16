@@ -1,4 +1,5 @@
 import type { OwnedCar } from './cars';
+import { getTruckSpecById } from './truckingCatalog';
 import type { OwnedTruck } from './truckingTypes';
 import type { SaveGame } from './types';
 
@@ -538,6 +539,9 @@ export function ensureCarKeyProfile(
  * Wraps an OwnedTruck as an OwnedCar-compatible representation for key profile generation and HUD interaction.
  */
 export function buildOwnedCarWrapperFromTruck(truck: OwnedTruck): OwnedCar & { _backingTruckUid?: string } {
+  const spec = getTruckSpecById(truck.specId);
+  const isSoloRigid = Boolean(truck.isSoloRigidTruck ?? spec.isSoloRigidTruck);
+  const hasTrailerNow = !isSoloRigid && Boolean(truck.hasTrailer);
   const wrapper: OwnedCar & { _backingTruckUid?: string } = {
     id: `truck_key_${truck.uid}`,
     _backingTruckUid: truck.uid,
@@ -545,16 +549,16 @@ export function buildOwnedCarWrapperFromTruck(truck: OwnedTruck): OwnedCar & { _
       brand: truck.brand,
       modelId: truck.specId,
       modelName: truck.model,
-      photoUrl: truck.exteriorImage,
+      photoUrl: truck.exteriorImage || spec.exteriorImage,
       bodyType: 'suv',
       trimLevel: truck.isUsedPurchase ? 1 : 2,
-      trimName: truck.bodyTypeLabel || 'Ciężarowy',
+      trimName: truck.bodyTypeLabel || (isSoloRigid ? 'Ciężarowy (Kat. C)' : 'Ciągnik siodłowy (C+E)'),
       engineId: truck.specId,
-      engineLabel: truck.engineLabel || `${truck.horsepower ?? 450} KM`,
+      engineLabel: truck.engineLabel || `${truck.horsepower ?? spec.horsepower ?? 450} KM`,
       drive: 'RWD',
-      hp: truck.horsepower ?? 450,
+      hp: truck.horsepower ?? spec.horsepower ?? 450,
       paintId: 'truck_paint',
-      paintHex: '#1e293b',
+      paintHex: spec.accentHex || '#1e293b',
       paintMetalness: 0.4,
       paintRoughness: 0.35,
       wheelId: 'truck_wheel',
@@ -580,13 +584,33 @@ export function buildOwnedCarWrapperFromTruck(truck: OwnedTruck): OwnedCar & { _
     fuelPct: Math.round((truck.fuelLiters / Math.max(1, truck.fuelTankLiters)) * 100),
     techPct: truck.conditionPct,
     isTruckCatC: true,
-    requiredLicenseCategory: 'C',
-    hasTrailer: truck.hasTrailer,
-    truckBodyTypeLabel: truck.bodyTypeLabel,
+    isSoloRigidTruck: isSoloRigid,
+    requiredLicenseCategory: hasTrailerNow ? 'CE' : 'C',
+    hasTrailer: hasTrailerNow,
+    truckBodyTypeLabel: truck.bodyTypeLabel || (isSoloRigid ? 'Kontener' : 'Ciągnik siodłowy'),
     linkedTruckUid: truck.uid,
     keyProfile: truck.keyProfile,
   };
   return wrapper;
+}
+
+export function getDrivableTruckWrappers(save: SaveGame): Array<OwnedCar & { _backingTruckUid?: string }> {
+  const ownedTrucks = save.trucking?.ownedTrucks || [];
+  if (ownedTrucks.length === 0) return [];
+  const existingOwnedIds = new Set<string>();
+  for (const c of save.ownedCars || []) {
+    existingOwnedIds.add(c.id);
+    if (c.linkedTruckUid) existingOwnedIds.add(`truck_key_${c.linkedTruckUid}`);
+  }
+  const result: Array<OwnedCar & { _backingTruckUid?: string }> = [];
+  for (const truck of ownedTrucks) {
+    if (truck.assignedDriverId) continue;
+    const keyId = `truck_key_${truck.uid}`;
+    if (existingOwnedIds.has(keyId)) continue;
+    const ensured = ensureTruckKeyProfile(truck);
+    result.push(buildOwnedCarWrapperFromTruck(ensured));
+  }
+  return result;
 }
 
 export function ensureTruckKeyProfile(

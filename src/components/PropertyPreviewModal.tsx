@@ -82,7 +82,12 @@ export const PropertyPreviewModal: React.FC<PropertyPreviewModalProps> = ({
   // Floorplan coordinate transformation
   const b = layout.bounds;
   const padTop = 58; // room for street/driveway/entrance north of building
-  const padBottom = property.hasGarden || property.hasPool ? 66 : 26;
+  const padBottom =
+    property.hasGarden || property.hasPool
+      ? 66
+      : layout.doorSide === 'south'
+        ? 58
+        : 26;
   const padX = 28;
   const svgW = b.w + padX * 2;
   const svgH = b.h + padTop + padBottom;
@@ -109,8 +114,12 @@ export const PropertyPreviewModal: React.FC<PropertyPreviewModalProps> = ({
   const kBottom = toLocalRect(layout.kitchenBottomRect);
   const fridge = toLocalRect(layout.fridgeRect);
   const wc = toLocalRect(layout.wcRect);
-  const driveX = layout.drivewaySpot.x - ox;
-  const driveY = layout.drivewaySpot.y - oy;
+  const localParkSpots = (layout.carParkSpots?.length ? layout.carParkSpots : [layout.drivewaySpot]).map(
+    (s) => ({
+      x: s.x - ox,
+      y: Math.max(24, Math.min(svgH - 18, s.y - oy)),
+    })
+  );
 
   // Mini-map markers
   const parentsPin = mapWorldToMiniMap(
@@ -224,28 +233,32 @@ export const PropertyPreviewModal: React.FC<PropertyPreviewModalProps> = ({
                     CHODNIK / PODJAZD ({property.address.toUpperCase()})
                   </text>
 
-                  {/* Parked car / driveway pad */}
-                  <rect
-                    x={driveX - 24}
-                    y={driveY - 13}
-                    width={48}
-                    height={26}
-                    rx={4}
-                    fill="#334155"
-                    stroke="#64748b"
-                    strokeDasharray="3 2"
-                    strokeWidth={1}
-                  />
-                  <text
-                    x={driveX}
-                    y={driveY + 3}
-                    textAnchor="middle"
-                    fill="#cbd5e1"
-                    fontSize={8}
-                    fontWeight="bold"
-                  >
-                    AUTO
-                  </text>
+                  {/* Parked car / driveway pads (min. 3 places) */}
+                  {localParkSpots.map((spot, idx) => (
+                    <g key={idx}>
+                      <rect
+                        x={spot.x - 24}
+                        y={spot.y - 13}
+                        width={48}
+                        height={26}
+                        rx={4}
+                        fill="#334155"
+                        stroke="#64748b"
+                        strokeDasharray="3 2"
+                        strokeWidth={1}
+                      />
+                      <text
+                        x={spot.x}
+                        y={spot.y + 3}
+                        textAnchor="middle"
+                        fill="#cbd5e1"
+                        fontSize={8}
+                        fontWeight="bold"
+                      >
+                        P{idx + 1}
+                      </text>
+                    </g>
+                  ))}
 
                   {/* Optional Garden & Pool behind the house */}
                   {(property.hasGarden || property.hasPool) && (

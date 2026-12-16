@@ -16,7 +16,7 @@ export interface VehicleSpecsSummaryProps {
   isTruckCatC?: boolean;
   truckBodyTypeLabel?: string;
   wheelbaseLabel?: string;
-  requiredLicenseCategory?: 'C';
+  requiredLicenseCategory?: 'C' | 'CE';
   hasTrailer?: boolean;
   cargoLengthM?: number;
   cargoWidthM?: number;
@@ -116,7 +116,7 @@ export const VehicleSpecsSummaryCard: React.FC<VehicleSpecsSummaryProps> = ({
           {isTruckCatC && (
             <span className="inline-flex items-center gap-1 rounded-md border border-blue-500/40 bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-bold text-blue-700 dark:text-blue-300">
               <Truck className="w-3 h-3 shrink-0" />
-              Kat. {requiredLicenseCategory || 'C'} · Ciężarówka ({hasTrailer === false ? 'bez naczepy' : 'solówka'})
+              Kat. {requiredLicenseCategory || 'C'} · Ciężarówka ({hasTrailer ? 'z naczepą' : 'bez naczepy'})
             </span>
           )}
           {isPassengerVariant && (

@@ -421,7 +421,7 @@ export interface CarConfiguration {
   gvwKg?: number;
   payloadKg?: number;
   isTruckCatC?: boolean;
-  requiredLicenseCategory?: 'C';
+  requiredLicenseCategory?: 'C' | 'CE';
   hasTrailer?: boolean;
   truckBodyTypeLabel?: string;
   wheelbaseLabel?: string;
@@ -567,7 +567,8 @@ export interface OwnedCar {
   cargoCatalogVolumeNote?: string;
   cargoVariant?: string;
   isTruckCatC?: boolean;
-  requiredLicenseCategory?: 'C';
+  isSoloRigidTruck?: boolean;
+  requiredLicenseCategory?: 'C' | 'CE';
   hasTrailer?: boolean;
   truckBodyTypeLabel?: string;
   wheelbaseLabel?: string;
@@ -600,6 +601,8 @@ export interface OwnedCar {
   parkedPedestrianTraffic?: 'low' | 'medium' | 'high';
   parkedSinceDate?: string;
   parkedSinceTotalMinutes?: number;
+  parkedPos?: import('./types').LiveVehiclePosition | null;
+  keyStoredAtHome?: boolean;
 }
 
 export interface CarAdasCapabilities {
@@ -696,7 +699,7 @@ export interface OlxCarListing {
   cargoCatalogVolumeNote?: string;
   cargoVariant?: string;
   isTruckCatC?: boolean;
-  requiredLicenseCategory?: 'C';
+  requiredLicenseCategory?: 'C' | 'CE';
   hasTrailer?: boolean;
   truckBodyTypeLabel?: string;
   wheelbaseLabel?: string;

@@ -21,6 +21,7 @@ import {
   MBIZNES_BRANCH_DOCUMENTS,
   RANDOM_COMPANY_NAMES,
 } from '../game/business';
+import { evaluateBusinessIndustryReadiness } from '../game/skillsExperience';
 import { formatPLN } from '../game/catalog';
 import {
   finalizeMBiznesInBranch,
@@ -597,6 +598,7 @@ export const LiveMBankBranchModal: React.FC<LiveMBankBranchModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[400px] overflow-y-auto pr-1">
                     {filteredIndustries.map((ind) => {
                       const active = industryId === ind.id;
+                      const readiness = evaluateBusinessIndustryReadiness(save, ind.id);
                       return (
                         <button
                           key={ind.id}
@@ -614,8 +616,15 @@ export const LiveMBankBranchModal: React.FC<LiveMBankBranchModalProps> = ({
                             </span>
                             {active && <Check className="w-4 h-4 text-sky-400 shrink-0" />}
                           </div>
-                          <div className="text-[11px] text-slate-400 mt-1">
-                            PKD {ind.pkdCode} · {ind.category}
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 mt-1">
+                            <span>PKD {ind.pkdCode} · {ind.category}</span>
+                            <span
+                              className={`font-mono font-bold ${
+                                readiness.isPrepared ? 'text-emerald-400' : 'text-amber-400'
+                              }`}
+                            >
+                              Wiedza: {readiness.scorePct}%
+                            </span>
                           </div>
                           <p className="text-[11px] text-slate-300 mt-1.5 line-clamp-2 leading-relaxed">
                             {ind.description}
@@ -628,6 +637,25 @@ export const LiveMBankBranchModal: React.FC<LiveMBankBranchModalProps> = ({
                       );
                     })}
                   </div>
+
+                  {(() => {
+                    const selReadiness = evaluateBusinessIndustryReadiness(save, industryId);
+                    return (
+                      <div
+                        className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
+                          selReadiness.isPrepared
+                            ? 'border-emerald-600/50 bg-emerald-950/25 text-emerald-200'
+                            : 'border-amber-600/50 bg-amber-950/25 text-amber-200'
+                        }`}
+                      >
+                        <div className="font-bold">
+                          Przygotowanie do branży „{selectedInd.shortName}”: {selReadiness.scorePct}% ({selReadiness.levelLabel})
+                        </div>
+                        <div className="text-[11px] mt-0.5">{selReadiness.riskSummary}</div>
+                        <div className="text-[11px] opacity-80 mt-0.5">{selReadiness.helpfulHint}</div>
+                      </div>
+                    );
+                  })()}
 
                   <div className="pt-2">
                     <button

@@ -174,12 +174,16 @@ import {
   syncPlayerLocationState,
   toggleEquipMilitariaItem,
   toggleRideBikeInLive,
+  toggleTractorTrailerCoupling,
   triggerBikeDuiPoliceStop,
   updateParkedVehiclePos,
   useStreetSubstance,
   markSchoolRecruitmentPromptShown,
 } from '../game/engine';
-import { hasPlayerCatCLicense } from '../game/truckingEngine';
+import {
+  hasPlayerCatCELicense,
+  hasPlayerCatCLicense,
+} from '../game/truckingEngine';
 import { getStressBadge } from '../game/smuggling';
 import {
   A2_EB_LANES,
@@ -351,6 +355,7 @@ import {
   type RailwayStationId,
   type RailwayStationSpec,
   type RailTicketQuote,
+  type MordExamVehicleMode,
 } from '../game/liveWorld';
 import { startStationDetentionSession } from '../game/policeSystem';
 import {
@@ -390,6 +395,7 @@ import {
   normalizeCarKeySettings,
   updateActiveVehicleKeyInSave,
   ensureCarKeyProfile,
+  getDrivableTruckWrappers,
 } from '../game/carKeys';
 import {
   getPrisonCellAssignment,
@@ -637,6 +643,7 @@ interface ActiveCarDriveState {
   x: number;
   y: number;
   angle: number;
+  trailerAngle?: number;
   speed: number; // signed px/sec (>0 forward, <0 reverse)
   speedKmh: number;
   gear: 'P' | 'D' | 'R';
@@ -721,16 +728,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const prevRenderModeRef = useRef<'fullscreen' | 'pip'>(mode);
   modeRef.current = mode;
 
-  const usableOwnedCars = useMemo(
-    () =>
-      (save.ownedCars || []).filter(
-        (c) =>
-          !c.confiscatedByPolice &&
-          c.vehicleStatus !== 'skradziony' &&
-          c.activeP2PRental?.status !== 'active'
-      ),
-    [save.ownedCars]
-  );
+  const usableOwnedCars = useMemo(() => {
+    const owned = (save.ownedCars || []).filter(
+      (c) =>
+        !c.confiscatedByPolice &&
+        c.vehicleStatus !== 'skradziony' &&
+        c.activeP2PRental?.status !== 'active'
+    );
+    const fleetTrucks = getDrivableTruckWrappers(save);
+    return [...owned, ...fleetTrucks];
+  }, [save]);
   const hasOwnedCars = usableOwnedCars.length > 0;
   const activeOwnedCar: OwnedCar | null = useMemo(() => {
     if (usableOwnedCars.length === 0) return null;
@@ -740,19 +747,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const initialPrisonWorld =
     isPlayerInPrison(save) && Boolean(getLegalState(save).prisonSentence);
   const initialOwnedCar =
-    (save.ownedCars || []).find(
-      (c) =>
-        c.id === save.selectedCarId &&
-        !c.confiscatedByPolice &&
-        c.vehicleStatus !== 'skradziony' &&
-        c.activeP2PRental?.status !== 'active'
-    ) ??
-    (save.ownedCars || []).find(
-      (c) =>
-        !c.confiscatedByPolice &&
-        c.vehicleStatus !== 'skradziony' &&
-        c.activeP2PRental?.status !== 'active'
-    ) ??
+    usableOwnedCars.find((c) => c.id === save.selectedCarId) ??
+    usableOwnedCars[0] ??
     null;
   const initialHomeLayout = getActiveHomeWorldLayout(save);
   const initialHomeless = isPlayerHomeless(save);
@@ -904,6 +900,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           x: initialOwnCarPos.x,
           y: initialOwnCarPos.y,
           angle: initialOwnCarPos.angle,
+          trailerAngle: initialOwnCarPos.angle,
           speed: 0,
           speedKmh: 0,
           gear: 'P',
@@ -1456,6 +1453,22 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const mordLukSessionRef = useRef<{
     booking: MordExamBooking;
     examiner: MordExaminerProfile;
+    vehicleMode: MordExamVehicleMode;
+    taskQueue: MordYardTaskId[];
+    taskIndex: number;
+    trailerCoupled: boolean;
+    trailerAngle: number;
+    parkedTrailer: { x: number; y: number; angle: number } | null;
+    steerInput: number;
+    handbrakeOn: boolean;
+    hillStoppedOk: boolean;
+    hillOriginX: number | null;
+    couplingStep: 0 | 1 | 2 | 3;
+    hasReversedTowardRamp: boolean;
+    kingpinDistPx: number;
+    kingpinAngleDeg: number;
+    rampClearancePx: number | null;
+    jackknifeDeg: number;
     x: number;
     y: number;
     angle: number;
@@ -1463,6 +1476,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     braking: boolean;
     reversing: boolean;
     stage:
+      | 'coupling_approach'
+      | 'coupling_checklist'
       | 'drive_forward'
       | 'reverse_curve'
       | 'luk_passed_ready'
@@ -1485,11 +1500,24 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   } | null>(null);
   const [mordLukHud, setMordLukHud] = useState<{
     stage:
+      | 'coupling_approach'
+      | 'coupling_checklist'
       | 'drive_forward'
       | 'reverse_curve'
       | 'luk_passed_ready'
       | 'yard_extra_task'
       | 'stage_passed';
+    vehicleMode: MordExamVehicleMode;
+    taskQueue: MordYardTaskId[];
+    taskIndex: number;
+    trailerCoupled: boolean;
+    handbrakeOn: boolean;
+    hillStoppedOk: boolean;
+    couplingStep: 0 | 1 | 2 | 3;
+    kingpinDistPx: number;
+    kingpinAngleDeg: number;
+    rampClearancePx: number | null;
+    jackknifeDeg: number;
     attempt: 1 | 2;
     speedKmh: number;
     examinerName: string;
@@ -1723,6 +1751,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const forcedRideRef = useRef<ActiveForcedRideState | null>(null);
   forcedRideRef.current = activeForcedRide;
   const shopStandingCooldownsRef = useRef<Record<string, number>>({});
+  const shopIdlingControlRef = useRef<{ cooldownUntilMs: number; spotSkipUntilMs?: Record<string, number> }>({
+    cooldownUntilMs: 0,
+    spotSkipUntilMs: {},
+  });
   const lastShopStandingSyncMsRef = useRef<number>(0);
   const preTheftLegalSnapshotRef = useRef<Record<string, SaveGame['legal']>>({});
   const forcedRidePreResolvedCarRef = useRef<{
@@ -2167,7 +2199,37 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     activeMordRoomRef.current = null;
     setActiveMordRoom(null);
 
-    const sp = MORD_LUK_GEOMETRY.startSpawn;
+    const drawnTasks =
+      booking.yardTasks && booking.yardTasks.length > 0
+        ? [...booking.yardTasks]
+        : drawMordYardTasksForCategory(booking.category);
+
+    const vehicleMode: MordExamVehicleMode =
+      booking.category === 'CE'
+        ? 'tractor_ce'
+        : booking.category === 'C'
+          ? 'truck_c_solo'
+          : booking.category === 'AM' || booking.category === 'A1'
+            ? 'moto'
+            : 'car_b';
+
+    const taskQueue: MordYardTaskId[] =
+      vehicleMode === 'tractor_ce'
+        ? [
+            'yard_trailer_coupling',
+            ...drawnTasks.filter((t) => t !== 'yard_trailer_coupling'),
+          ]
+        : drawnTasks;
+
+    const firstTask: MordYardTaskId = taskQueue[0] ?? 'luk_curve';
+    const isCECouplingStart = vehicleMode === 'tractor_ce' && firstTask === 'yard_trailer_coupling';
+
+    const sp = isCECouplingStart
+      ? MORD_LUK_GEOMETRY.couplingTractorSpawn
+      : vehicleMode === 'truck_c_solo'
+        ? MORD_LUK_GEOMETRY.truckStartSpawn
+        : MORD_LUK_GEOMETRY.startSpawn;
+
     charRef.current.x = sp.x;
     charRef.current.y = sp.y;
     charRef.current.angle = sp.angle;
@@ -2176,28 +2238,47 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     charRef.current.isMoving = false;
     keysRef.current = { up: false, down: false, left: false, right: false };
 
-    const drawnTasks =
-      booking.yardTasks && booking.yardTasks.length > 0
-        ? booking.yardTasks
-        : drawMordYardTasksForCategory(booking.category);
-    const extraTask: MordYardTaskId | null =
-      booking.category === 'AM' || booking.category === 'A1' || booking.category === 'B'
-        ? null
-        : drawnTasks.find((t) => t !== 'luk_curve') ?? 'yard_ramp_reverse';
+    const parkedTrailerInit = isCECouplingStart
+      ? { ...MORD_LUK_GEOMETRY.couplingTrailerPose }
+      : null;
 
-    const initialLine =
-      'Jedź płynnie PRZODEM (↑ / W) pasem ruchu po łuku do Koperty B i zatrzymaj pojazd w wyznaczonym miejscu — bez potrącenia pachołków i najechania na linie.';
+    const initialStage = isCECouplingStart ? 'coupling_approach' : 'drive_forward';
+    const initialExtraTask = isCECouplingStart
+      ? 'yard_trailer_coupling'
+      : taskQueue.find((t) => t !== 'luk_curve') ?? null;
+
+    const initialLine = isCECouplingStart
+      ? 'Egzamin kat. C+E: Ciągnik jest rozłączony. Cofnij precyzyjnie siodłem pod sworzeń zaparkowanej naczepy WORD (≤ 16 px, kąt ≤ 14°), zatrzymaj się i wykonaj procedurę sprzęgania.'
+      : vehicleMode === 'truck_c_solo'
+        ? 'Egzamin kat. C (ciężarówka solowa — bez naczepy): Jedź PRZODEM (↑ / W) pasem ruchu po łuku do Koperty B, zatrzymaj się i przygotuj do cofania.'
+        : 'Jedź płynnie PRZODEM (↑ / W) pasem ruchu po łuku do Koperty B i zatrzymaj pojazd w wyznaczonym miejscu — bez potrącenia pachołków i najechania na linie.';
 
     mordLukSessionRef.current = {
       booking,
       examiner,
+      vehicleMode,
+      taskQueue,
+      taskIndex: 0,
+      trailerCoupled: false,
+      trailerAngle: sp.angle,
+      parkedTrailer: parkedTrailerInit,
+      steerInput: 0,
+      handbrakeOn: false,
+      hillStoppedOk: false,
+      hillOriginX: null,
+      couplingStep: 0,
+      hasReversedTowardRamp: false,
+      kingpinDistPx: 99,
+      kingpinAngleDeg: 0,
+      rampClearancePx: null,
+      jackknifeDeg: 0,
       x: sp.x,
       y: sp.y,
       angle: sp.angle,
       speed: 0,
       braking: false,
       reversing: false,
-      stage: 'drive_forward',
+      stage: initialStage,
       attempt: 1,
       touchedLine: false,
       hitConeId: null,
@@ -2210,11 +2291,22 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       stoppedInExtraBoxSec: 0,
       stagePassedAtMs: 0,
       lastHudSyncMs: 0,
-      extraYardTask: extraTask,
+      extraYardTask: initialExtraTask,
     };
 
     setMordLukHud({
-      stage: 'drive_forward',
+      stage: initialStage,
+      vehicleMode,
+      taskQueue,
+      taskIndex: 0,
+      trailerCoupled: false,
+      handbrakeOn: false,
+      hillStoppedOk: false,
+      couplingStep: 0,
+      kingpinDistPx: 99,
+      kingpinAngleDeg: 0,
+      rampClearancePx: null,
+      jackknifeDeg: 0,
       attempt: 1,
       speedKmh: 0,
       examinerName: examiner.fullName,
@@ -2222,11 +2314,17 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       stageBanner: null,
       touchedLine: false,
       category: booking.category,
-      extraYardTask: extraTask,
+      extraYardTask: initialExtraTask,
     });
     showToast(
       'ok',
-      `🚗 Plac manewrowy WORD — Egzaminator ${examiner.fullName}: rozpocznij jazdę po łuku (kat. ${booking.category}).`
+      `🚛 Plac manewrowy WORD — Egzaminator ${examiner.fullName}: ${
+        isCECouplingStart
+          ? 'sprzęganie ciągnika z naczepą (kat. C+E).'
+          : vehicleMode === 'truck_c_solo'
+            ? 'ciężarówka solowa bez naczepy (kat. C).'
+            : `rozpocznij jazdę po łuku (kat. ${booking.category}).`
+      }`
     );
   };
 
@@ -2743,10 +2841,20 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       return;
     }
     const isCatCTruck = Boolean(car.isTruckCatC || car.config?.isTruckCatC);
+    const isTractorTrailerCoupled = Boolean(
+      isCatCTruck && car.linkedTruckUid && !car.isSoloRigidTruck && car.hasTrailer
+    );
+    if (isCatCTruck && isTractorTrailerCoupled && !hasPlayerCatCELicense(saveRef.current)) {
+      showToast(
+        'err',
+        'Brak uprawnień kat. C+E! Aby prowadzić ciągnik z zapiętą naczepą, zdaj egzamin kat. C+E w MORD lub odepnij naczepę (jazda solo na kat. C).'
+      );
+      return;
+    }
     if (isCatCTruck && !hasPlayerCatCLicense(saveRef.current)) {
       showToast(
         'err',
-        'Brak uprawnień! Aby prowadzić samochód ciężarowy powyżej 3,5 t (12 t DMC), zdaj prawo jazdy kategorii C w Ośrodku Szkolenia (Praca → Transport ciężarowy → Kursy) lub w MORD.'
+        'Brak uprawnień! Aby prowadzić ciężarówkę (kat. C), zdaj kurs i egzamin państwowy kategorii C w MORD.'
       );
       return;
     }
@@ -2767,6 +2875,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       x: carPos.x,
       y: carPos.y,
       angle: carPos.angle,
+      trailerAngle: carPos.angle,
       speed: 0,
       speedKmh: 0,
       gear: 'P',
@@ -5091,10 +5200,20 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       return;
     }
     const isCatCTruck = Boolean(car.isTruckCatC || car.config?.isTruckCatC);
+    const isTractorTrailerCoupled = Boolean(
+      isCatCTruck && car.linkedTruckUid && !car.isSoloRigidTruck && car.hasTrailer
+    );
+    if (isCatCTruck && isTractorTrailerCoupled && !hasPlayerCatCELicense(saveRef.current)) {
+      showToast(
+        'err',
+        'Brak uprawnień kat. C+E! Aby prowadzić ciągnik z zapiętą naczepą, zdaj egzamin kat. C+E w MORD lub odepnij naczepę.'
+      );
+      return;
+    }
     if (isCatCTruck && !hasPlayerCatCLicense(saveRef.current)) {
       showToast(
         'err',
-        'Brak uprawnień! Aby prowadzić samochód ciężarowy powyżej 3,5 t (12 t DMC), zdaj prawo jazdy kategorii C w Ośrodku Szkolenia (Praca → Transport ciężarowy → Kursy) lub w MORD.'
+        'Brak uprawnień! Aby prowadzić ciężarówkę (kat. C), zdaj kurs i egzamin państwowy kategorii C w MORD.'
       );
       return;
     }
@@ -5129,6 +5248,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       x: currentCarPos.x,
       y: currentCarPos.y,
       angle: currentCarPos.angle,
+      trailerAngle: activeDriveRef.current?.trailerAngle ?? currentCarPos.angle,
       speed: activeDriveRef.current?.speed ?? 0,
       speedKmh: activeDriveRef.current?.speedKmh ?? 0,
       gear: 'D',
@@ -5761,10 +5881,19 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         return;
       }
 
-      if ((e.code === 'Space' || e.key === ' ') && (charRef.current.mode === 'manual_drive' || charRef.current.mode === 'auto_drive')) {
-        e.preventDefault();
-        handbrakeRef.current = true;
-        return;
+      if (e.code === 'Space' || e.key === ' ') {
+        if (mordLukSessionRef.current && !e.repeat) {
+          e.preventDefault();
+          const lukNow = mordLukSessionRef.current;
+          lukNow.handbrakeOn = !lukNow.handbrakeOn;
+          playLiveSfx('car_door');
+          return;
+        }
+        if (charRef.current.mode === 'manual_drive' || charRef.current.mode === 'auto_drive') {
+          e.preventDefault();
+          handbrakeRef.current = true;
+          return;
+        }
       }
       if (
         (e.code === 'KeyE' || e.key === 'e' || e.key === 'E') &&
@@ -5920,22 +6049,64 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       // ======================================================================
       const lukSess = mordLukSessionRef.current;
       if (lukSess) {
+        const syncMordHud = (overrideBanner?: string | null) => {
+          setMordLukHud({
+            stage: lukSess.stage === 'done' ? 'stage_passed' : lukSess.stage,
+            vehicleMode: lukSess.vehicleMode,
+            taskQueue: lukSess.taskQueue,
+            taskIndex: lukSess.taskIndex,
+            trailerCoupled: lukSess.trailerCoupled,
+            handbrakeOn: lukSess.handbrakeOn,
+            hillStoppedOk: lukSess.hillStoppedOk,
+            couplingStep: lukSess.couplingStep,
+            kingpinDistPx: lukSess.kingpinDistPx,
+            kingpinAngleDeg: lukSess.kingpinAngleDeg,
+            rampClearancePx: lukSess.rampClearancePx,
+            jackknifeDeg: lukSess.jackknifeDeg,
+            attempt: lukSess.attempt,
+            speedKmh: Math.round(Math.abs(lukSess.speed) * DRIVE_PX_TO_KMH),
+            examinerName: lukSess.examiner.fullName,
+            examinerLine: lukSess.examinerLine,
+            stageBanner:
+              overrideBanner !== undefined
+                ? overrideBanner
+                : lukSess.stageBanner && nowMs < lukSess.stageBannerUntilMs
+                  ? lukSess.stageBanner
+                  : null,
+            touchedLine: lukSess.touchedLine,
+            category: lukSess.booking.category,
+            extraYardTask: lukSess.extraYardTask,
+          });
+        };
+
         if (lukSess.stage === 'stage_passed') {
           lukSess.speed = 0;
           lukSess.braking = true;
           if (nowMs - lukSess.stagePassedAtMs >= 2600) {
-            finishMordLukPracticalDrive(
-              true,
-              'Zadanie wykonane prawidłowo. Bezbłędna jazda po łuku (przód i tył) z obserwacją lusterek i otoczenia na placu manewrowym WORD.'
-            );
+            const passedMsg =
+              lukSess.vehicleMode === 'tractor_ce'
+                ? 'Zadanie wykonane prawidłowo. Egzamin praktyczny kat. C+E zaliczony: sprzęganie naczepy, jazda po łuku zestawem, parkowanie oraz cofanie pod rampę bez błędów.'
+                : lukSess.vehicleMode === 'truck_c_solo'
+                  ? 'Zadanie wykonane prawidłowo. Egzamin praktyczny kat. C zaliczony: jazda po łuku ciężarówką solową (rozłączoną), ruszanie pod górkę, parkowanie oraz cofanie pod rampę.'
+                  : 'Zadanie wykonane prawidłowo. Bezbłędna jazda po łuku (przód i tył) z obserwacją lusterek i otoczenia na placu manewrowym WORD.';
+            finishMordLukPracticalDrive(true, passedMsg);
           }
           return;
         }
 
         if (lukSess.stage === 'luk_passed_ready') {
-          // Vehicle is stopped in Koperta A displaying „Zadanie wykonane prawidłowo. Zapraszam do dalszej części egzaminu”
           lukSess.speed = 0;
           lukSess.braking = true;
+          return;
+        }
+
+        if (lukSess.stage === 'coupling_checklist') {
+          lukSess.speed = 0;
+          lukSess.braking = true;
+          if (nowMs - lukSess.lastHudSyncMs > 120) {
+            lukSess.lastHudSyncMs = nowMs;
+            syncMordHud();
+          }
           return;
         }
 
@@ -5943,14 +6114,20 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           const kLuk = keysRef.current;
           const throttleIn = (kLuk.up ? 1 : 0) - (kLuk.down ? 1 : 0);
           const steerIn = (kLuk.right ? 1 : 0) - (kLuk.left ? 1 : 0);
+          lukSess.steerInput += (steerIn - lukSess.steerInput) * Math.min(1, dt * 12);
 
-          const maxFwd = 112; // ~28 km/h realistic yard pace
-          const maxRev = -76; // ~19 km/h reverse pace
-          const accelRate = 118;
-          const brakeDrag = 225;
-          const coastDrag = 92;
+          const isHeavyRig =
+            lukSess.vehicleMode === 'truck_c_solo' || lukSess.vehicleMode === 'tractor_ce';
+          const maxFwd = isHeavyRig ? 96 : 112;
+          const maxRev = isHeavyRig ? -62 : -76;
+          const accelRate = isHeavyRig ? 94 : 118;
+          const brakeDrag = isHeavyRig ? 210 : 225;
+          const coastDrag = isHeavyRig ? 82 : 92;
 
-          if (throttleIn > 0) {
+          if (lukSess.handbrakeOn) {
+            lukSess.speed = 0;
+            lukSess.braking = true;
+          } else if (throttleIn > 0) {
             if (lukSess.speed < 0) {
               lukSess.speed = Math.min(0, lukSess.speed + brakeDrag * dt);
               lukSess.braking = true;
@@ -5975,12 +6152,37 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             }
           }
 
+          // Hill slope gravity on 'yard_hill_start' when inside hillStartBox with handbrake released
+          const evalBeforeMove = evaluateMordLukCarPosition(lukSess.x, lukSess.y, lukSess.angle, {
+            vehicleMode: lukSess.vehicleMode,
+            trailerCoupled: lukSess.trailerCoupled,
+            trailerAngle: lukSess.trailerAngle,
+            parkedTrailer: lukSess.parkedTrailer,
+          });
+          if (
+            lukSess.stage === 'yard_extra_task' &&
+            lukSess.extraYardTask === 'yard_hill_start' &&
+            evalBeforeMove.inHillStartBox &&
+            !lukSess.handbrakeOn &&
+            throttleIn <= 0
+          ) {
+            lukSess.speed = Math.max(-68, lukSess.speed - 48 * dt);
+          }
+
           lukSess.reversing = lukSess.speed < -2;
+          if (
+            lukSess.stage === 'yard_extra_task' &&
+            lukSess.extraYardTask === 'yard_ramp_reverse' &&
+            lukSess.speed < -6
+          ) {
+            lukSess.hasReversedTowardRamp = true;
+          }
+
           if (Math.abs(lukSess.speed) > 2.5 && steerIn !== 0) {
-            // Realistic steering (reverses angular direction while backing up)
             const speedFactor = Math.min(1, Math.abs(lukSess.speed) / 42);
             const dirSign = lukSess.speed >= 0 ? 1 : -1;
-            lukSess.angle += steerIn * dirSign * 2.02 * speedFactor * dt;
+            const turnRate = isHeavyRig ? (lukSess.trailerCoupled ? 1.52 : 1.72) : 2.02;
+            lukSess.angle += steerIn * dirSign * turnRate * speedFactor * dt;
           }
 
           const nextX = clamp(
@@ -5995,6 +6197,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           );
           lukSess.x = nextX;
           lukSess.y = nextY;
+          if (lukSess.trailerCoupled) {
+            const hitchL = 56;
+            lukSess.trailerAngle +=
+              (lukSess.speed / hitchL) * Math.sin(lukSess.angle - lukSess.trailerAngle) * dt;
+          } else {
+            lukSess.trailerAngle = lukSess.angle;
+          }
           ch.x = nextX;
           ch.y = nextY;
           ch.angle = lukSess.angle;
@@ -6004,29 +6213,53 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             lukSess.errorCooldownSec = Math.max(0, lukSess.errorCooldownSec - dt);
           }
 
-          const evalRes = evaluateMordLukCarPosition(lukSess.x, lukSess.y, lukSess.angle);
+          const evalRes = evaluateMordLukCarPosition(lukSess.x, lukSess.y, lukSess.angle, {
+            vehicleMode: lukSess.vehicleMode,
+            trailerCoupled: lukSess.trailerCoupled,
+            trailerAngle: lukSess.trailerAngle,
+            parkedTrailer: lukSess.parkedTrailer,
+          });
           lukSess.touchedLine = evalRes.touchedLine;
           lukSess.hitConeId = evalRes.hitConeId;
+          lukSess.kingpinDistPx = Math.round(evalRes.couplingKingpinDistPx);
+          lukSess.kingpinAngleDeg = Math.round(evalRes.couplingAngleDiffDeg);
+          lukSess.rampClearancePx =
+            evalRes.rampRearClearancePx !== null ? Math.round(evalRes.rampRearClearancePx) : null;
+          lukSess.jackknifeDeg = Math.round(evalRes.jackknifeDeg);
 
           // Helper to trigger a repeatable error (grants Attempt 2 on Attempt 1, or fails on Attempt 2)
           const triggerRepeatableYardMistake = (
             bannerTextAttempt2: string,
             warningLineAttempt2: string,
-            failReasonAttempt2: string
+            failReasonAttempt2: string,
+            resetMode: 'luk_start' | 'task_spot' = 'luk_start'
           ): boolean => {
             playLiveSfx('alarm');
             if (lukSess.attempt === 1) {
               lukSess.attempt = 2;
-              const spReset = MORD_LUK_GEOMETRY.startSpawn;
-              lukSess.x = spReset.x;
-              lukSess.y = spReset.y;
-              lukSess.angle = spReset.angle;
+              if (resetMode === 'luk_start') {
+                const spReset =
+                  lukSess.vehicleMode === 'tractor_ce' && lukSess.trailerCoupled
+                    ? MORD_LUK_GEOMETRY.ceCoupledStartSpawn
+                    : lukSess.vehicleMode === 'truck_c_solo'
+                      ? MORD_LUK_GEOMETRY.truckStartSpawn
+                      : MORD_LUK_GEOMETRY.startSpawn;
+                lukSess.x = spReset.x;
+                lukSess.y = spReset.y;
+                lukSess.angle = spReset.angle;
+                lukSess.trailerAngle = spReset.angle;
+                lukSess.stage = 'drive_forward';
+              } else {
+                lukSess.x = Math.max(MORD_YARD_RECT.x + 80, lukSess.x + 28);
+                lukSess.hillStoppedOk = false;
+                lukSess.hillOriginX = null;
+                lukSess.handbrakeOn = false;
+              }
               lukSess.speed = 0;
-              lukSess.stage = 'drive_forward';
               lukSess.stoppedInEndSec = 0;
               lukSess.stoppedInStartSec = 0;
               lukSess.stoppedInExtraBoxSec = 0;
-              lukSess.errorCooldownSec = 1.5;
+              lukSess.errorCooldownSec = 1.6;
               lukSess.examinerLine = warningLineAttempt2;
               lukSess.stageBanner = bannerTextAttempt2;
               lukSess.stageBannerUntilMs = nowMs + 4800;
@@ -6038,7 +6271,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             }
           };
 
-          // 1. CRITICAL NON-REPEATABLE ERROR: Knocking over a cone or stop-limit pole -> Immediate Fail (even on Attempt 1!)
+          // 1. CRITICAL NON-REPEATABLE ERROR: Knocking over a cone or stop-limit pole -> Immediate Fail
           if (evalRes.hitConeId) {
             finishMordLukPracticalDrive(
               false,
@@ -6047,9 +6280,19 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             return;
           }
 
-          // While on the curved lane (drive_forward or reverse_curve), check lane boundaries and mirror observation
+          // Jackknife check for coupled semi-trailer
+          if (lukSess.trailerCoupled && evalRes.jackknifeDeg >= 80 && lukSess.errorCooldownSec <= 0) {
+            const ended = triggerRepeatableYardMistake(
+              'DRUGA PRÓBA (2/2) — Nadmierne załamanie naczepy (jackknife)! Ustawiono zestaw na starcie.',
+              'Uwaga na kąt łamania naczepy — doprowadził Pan do niebezpiecznego zbliżenia ciągnika z naczepą! Druga próba.',
+              'Nadmierne załamanie naczepy względem ciągnika siodłowego (jackknife) w drugiej próbie.',
+              lukSess.stage === 'yard_extra_task' ? 'task_spot' : 'luk_start'
+            );
+            if (ended) return;
+          }
+
+          // While on the curved lane (drive_forward or reverse_curve), check lane boundaries
           if (lukSess.stage === 'drive_forward' || lukSess.stage === 'reverse_curve') {
-            // 2. CRITICAL NON-REPEATABLE ERROR: Driving completely outside the curved lane corridor -> Immediate Fail (even on Attempt 1!)
             if (evalRes.leftLaneCompletely) {
               finishMordLukPracticalDrive(
                 false,
@@ -6057,20 +6300,65 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               );
               return;
             }
-
-            // 3. REPEATABLE ERROR: Touching / driving onto the white lane boundary line
             if (evalRes.touchedLine && lukSess.errorCooldownSec <= 0) {
               const ended = triggerRepeatableYardMistake(
                 'DRUGA PRÓBA (2/2) — Najechanie na linię pasa ruchu! Ustawiono pojazd na starcie — wykonaj cały łuk od początku.',
                 lukSess.examiner.mistakeWarningLine,
-                'Powtórzone najechanie na linię wyznaczającą pas ruchu podczas drugiej próby na łuku.'
+                'Powtórzone najechanie na linię wyznaczającą pas ruchu podczas drugiej próby na łuku.',
+                'luk_start'
               );
               if (ended) return;
             }
           }
 
-          // Stage progression: Koperta A -> Forward to Koperta B -> Reverse smoothly to Koperta A
-          if (lukSess.stage === 'drive_forward') {
+          const completeCurrentYardStage = (passedLine: string) => {
+            playLiveSfx('success');
+            lukSess.speed = 0;
+            lukSess.braking = true;
+            lukSess.handbrakeOn = false;
+            lukSess.stoppedInEndSec = 0;
+            lukSess.stoppedInStartSec = 0;
+            lukSess.stoppedInExtraBoxSec = 0;
+            if (lukSess.taskIndex + 1 < lukSess.taskQueue.length) {
+              lukSess.taskIndex += 1;
+              lukSess.extraYardTask = lukSess.taskQueue[lukSess.taskIndex] ?? null;
+              lukSess.stage = 'luk_passed_ready';
+              lukSess.stagePassedAtMs = nowMs;
+              lukSess.stageBanner = passedLine;
+              lukSess.stageBannerUntilMs = nowMs + 60000;
+              lukSess.examinerLine = passedLine;
+              showToast('ok', `✅ ${lukSess.examiner.fullName}: „${passedLine}”`);
+              syncMordHud(passedLine);
+            } else {
+              lukSess.stage = 'stage_passed';
+              lukSess.stagePassedAtMs = nowMs;
+              lukSess.stageBanner = passedLine;
+              lukSess.stageBannerUntilMs = nowMs + 4000;
+              lukSess.examinerLine = passedLine;
+              syncMordHud(passedLine);
+            }
+          };
+
+          // STAGE 0 (Cat. C+E): Coupling Approach -> Coupling Checklist
+          if (lukSess.stage === 'coupling_approach') {
+            if (
+              evalRes.couplingKingpinDistPx <= 16 &&
+              evalRes.couplingAngleDiffDeg <= 14 &&
+              Math.abs(lukSess.speed) < 8
+            ) {
+              playLiveSfx('success');
+              lukSess.stage = 'coupling_checklist';
+              lukSess.speed = 0;
+              lukSess.braking = true;
+              lukSess.couplingStep = 0;
+              lukSess.examinerLine =
+                'Ciągnik ustawiony pod sworzniem naczepy! Wykonaj 3-stopniową procedurę sprzęgania na panelu poniżej: zamknij siodło, podłącz przewody pneumatyczne/ABS i podnieś podpory.';
+              lukSess.stageBanner = 'CIĄGNIK POD SWORZNIEM · WYKONAJ PROCEDURĘ SPRZĘGANIA';
+              lukSess.stageBannerUntilMs = nowMs + 60000;
+              syncMordHud(lukSess.stageBanner);
+              return;
+            }
+          } else if (lukSess.stage === 'drive_forward') {
             if (evalRes.inEndBox && Math.abs(lukSess.speed) < 10) {
               lukSess.stoppedInEndSec += dt;
               if (lukSess.stoppedInEndSec >= 0.25) {
@@ -6078,9 +6366,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 lukSess.stage = 'reverse_curve';
                 lukSess.stoppedInEndSec = 0;
                 lukSess.examinerLine =
-                  'Pojazd zatrzymany w Kopercie B. Teraz cofaj płynnie po łuku (↓ / S) pasem ruchu i zatrzymaj pojazd w wyznaczonym polu Koperty A — bez najeżdżania na linie i pachołki.';
-                lukSess.stageBanner =
-                  'KOPERTA B ZALICZONA · COFAJ PO ŁUKU DO KOPERTY A';
+                  lukSess.trailerCoupled
+                    ? 'Zestaw zatrzymany w Kopercie B. Teraz cofaj płynnie z naczepą po łuku (↓ / S) do Koperty A — pilnuj łamania zestawu w lusterkach!'
+                    : 'Pojazd zatrzymany w Kopercie B. Teraz cofaj płynnie po łuku (↓ / S) pasem ruchu i zatrzymaj pojazd w Kopercie A — bez najeżdżania na linie i pachołki.';
+                lukSess.stageBanner = 'KOPERTA B ZALICZONA · COFAJ PO ŁUKU DO KOPERTY A';
                 lukSess.stageBannerUntilMs = nowMs + 4500;
               }
             } else {
@@ -6090,90 +6379,103 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             if (evalRes.inStartBox && Math.abs(lukSess.speed) < 10) {
               lukSess.stoppedInStartSec += dt;
               if (lukSess.stoppedInStartSec >= 0.25) {
-                playLiveSfx('success');
-                lukSess.stage = 'luk_passed_ready';
-                lukSess.speed = 0;
-                lukSess.braking = true;
-                lukSess.stagePassedAtMs = nowMs;
-                const exactPassMsg =
-                  'Zadanie wykonane prawidłowo. Zapraszam do dalszej części egzaminu';
-                lukSess.stageBanner = exactPassMsg;
-                lukSess.stageBannerUntilMs = nowMs + 60000;
-                lukSess.examinerLine = exactPassMsg;
-                showToast('ok', `✅ ${lukSess.examiner.fullName}: „${exactPassMsg}”`);
-                setMordLukHud({
-                  stage: 'luk_passed_ready',
-                  attempt: lukSess.attempt,
-                  speedKmh: 0,
-                  examinerName: lukSess.examiner.fullName,
-                  examinerLine: exactPassMsg,
-                  stageBanner: exactPassMsg,
-                  touchedLine: false,
-                  category: lukSess.booking.category,
-                  extraYardTask: lukSess.extraYardTask,
-                });
+                completeCurrentYardStage(
+                  'Zadanie (jazda po łuku przód i tył) wykonane prawidłowo. Zapraszam do kolejnego zadania na placu!'
+                );
                 return;
               }
             } else {
               lukSess.stoppedInStartSec = 0;
             }
           } else if (lukSess.stage === 'yard_extra_task') {
-            // Second drawn maneuvering-yard task for Category C or C+E (exclusively on the maneuvering yard!)
             const tId = lukSess.extraYardTask;
-            const inTarget =
-              tId === 'yard_park_skew'
-                ? evalRes.inSkewParkBox
-                : tId === 'yard_hill_start'
-                ? evalRes.inHillStartBox
-                : evalRes.inRampDockBox;
-
-            if (inTarget && Math.abs(lukSess.speed) < 10) {
-              lukSess.stoppedInExtraBoxSec += dt;
-              if (lukSess.stoppedInExtraBoxSec >= 0.3) {
-                playLiveSfx('success');
-                lukSess.stage = 'stage_passed';
-                lukSess.speed = 0;
-                lukSess.braking = true;
-                lukSess.stagePassedAtMs = nowMs;
-                const exactPassMsg =
-                  'Zadanie wykonane prawidłowo. Zapraszam do dalszej części egzaminu';
-                lukSess.stageBanner = exactPassMsg;
-                lukSess.stageBannerUntilMs = nowMs + 4000;
-                lukSess.examinerLine = exactPassMsg;
-                setMordLukHud({
-                  stage: 'stage_passed',
-                  attempt: lukSess.attempt,
-                  speedKmh: 0,
-                  examinerName: lukSess.examiner.fullName,
-                  examinerLine: exactPassMsg,
-                  stageBanner: exactPassMsg,
-                  touchedLine: false,
-                  category: lukSess.booking.category,
-                  extraYardTask: lukSess.extraYardTask,
-                });
-                return;
+            if (tId === 'yard_hill_start') {
+              if (evalRes.inHillStartBox) {
+                if (lukSess.handbrakeOn && Math.abs(lukSess.speed) < 5) {
+                  lukSess.stoppedInExtraBoxSec += dt;
+                  if (lukSess.stoppedInExtraBoxSec >= 0.8 && !lukSess.hillStoppedOk) {
+                    lukSess.hillStoppedOk = true;
+                    lukSess.hillOriginX = lukSess.x;
+                    playLiveSfx('success');
+                    lukSess.examinerLine =
+                      'Hamulec postojowy zaciągnięty prawidłowo! Teraz zwolnij hamulec [Spacja] i rusz płynnie PRZODEM poza strefę Górki — bez stoczenia się w tył!';
+                    lukSess.stageBanner = 'ZWOLNIJ HAMULEC [SPACJA] I RUSZ PRZODEM BEZ STOCZENIA';
+                    lukSess.stageBannerUntilMs = nowMs + 6000;
+                  }
+                } else if (!lukSess.hillStoppedOk) {
+                  lukSess.stoppedInExtraBoxSec = 0;
+                }
               }
-            } else {
-              lukSess.stoppedInExtraBoxSec = 0;
+              if (lukSess.hillStoppedOk && lukSess.hillOriginX !== null) {
+                if (lukSess.x < lukSess.hillOriginX - 15 && lukSess.errorCooldownSec <= 0) {
+                  const ended = triggerRepeatableYardMistake(
+                    'DRUGA PRÓBA (2/2) — Pojazd stoczył się na wzniesieniu! Wjedź ponownie na Górkę i zaciągnij hamulec.',
+                    'Pojazd stoczył się do tyłu podczas ruszania na wzniesieniu! Ma Pan drugą próbę — pamiętaj o zaciągnięciu hamulca postojowego.',
+                    'Powtórne stoczenie się pojazdu ciężarowego podczas ruszania na wzniesieniu (Górka).',
+                    'task_spot'
+                  );
+                  if (ended) return;
+                }
+                const hillRightEdge =
+                  MORD_LUK_GEOMETRY.hillStartBox.x + MORD_LUK_GEOMETRY.hillStartBox.w - 10;
+                if (lukSess.x >= hillRightEdge && lukSess.speed > 5 && !lukSess.handbrakeOn) {
+                  completeCurrentYardStage(
+                    'Ruszanie na wzniesieniu (Górka) wykonane wzorowo bez stoczenia się!'
+                  );
+                  return;
+                }
+              }
+            } else if (tId === 'yard_ramp_reverse') {
+              if (evalRes.hitRampWall) {
+                if (Math.abs(lukSess.speed) > 32) {
+                  finishMordLukPracticalDrive(
+                    false,
+                    'Uderzenie tyłem pojazdu/naczepy w ścianę rampy przeładunkowej (błąd krytyczny przerywający egzamin).'
+                  );
+                  return;
+                } else if (lukSess.errorCooldownSec <= 0) {
+                  const ended = triggerRepeatableYardMistake(
+                    'DRUGA PRÓBA (2/2) — Dotknięcie ściany rampy! Podjedź do przodu i cofnij precyzyjniej.',
+                    'Zbyt głębokie cofnięcie — dotknął Pan odbojników rampy! Ma Pan drugą próbę.',
+                    'Powtórne uderzenie w ścianę rampy podczas manewru dokowania tyłem.',
+                    'task_spot'
+                  );
+                  if (ended) return;
+                }
+              }
+              if (
+                lukSess.hasReversedTowardRamp &&
+                evalRes.inRampDockBox &&
+                Math.abs(lukSess.speed) < 6
+              ) {
+                lukSess.stoppedInExtraBoxSec += dt;
+                if (lukSess.stoppedInExtraBoxSec >= 0.55) {
+                  completeCurrentYardStage(
+                    'Zadokowanie tyłem pod rampę przeładunkową wykonane precyzyjnie!'
+                  );
+                  return;
+                }
+              } else {
+                lukSess.stoppedInExtraBoxSec = 0;
+              }
+            } else if (tId === 'yard_park_skew') {
+              if (evalRes.skewParkAlignedOk && Math.abs(lukSess.speed) < 6) {
+                lukSess.stoppedInExtraBoxSec += dt;
+                if (lukSess.stoppedInExtraBoxSec >= 0.55) {
+                  completeCurrentYardStage(
+                    'Parkowanie w wyznaczonym stanowisku wykonane prawidłowo!'
+                  );
+                  return;
+                }
+              } else {
+                lukSess.stoppedInExtraBoxSec = 0;
+              }
             }
           }
 
           if (nowMs - lukSess.lastHudSyncMs > 90) {
             lukSess.lastHudSyncMs = nowMs;
-            setMordLukHud({
-              stage: lukSess.stage === 'done' ? 'stage_passed' : lukSess.stage,
-              attempt: lukSess.attempt,
-              speedKmh: Math.round(Math.abs(lukSess.speed) * DRIVE_PX_TO_KMH),
-              examinerName: lukSess.examiner.fullName,
-              examinerLine: lukSess.examinerLine,
-              stageBanner:
-                lukSess.stageBanner && nowMs < lukSess.stageBannerUntilMs
-                  ? lukSess.stageBanner
-                  : null,
-              touchedLine: lukSess.touchedLine,
-              category: lukSess.booking.category,
-              extraYardTask: lukSess.extraYardTask,
-            });
+            syncMordHud();
           }
         }
         return;
@@ -6464,6 +6766,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         const anyManualInput = gasPressed || brakeRevPressed || steerLeft || steerRight || handbrake;
 
         const activeCarNow = activeOwnedCarRef.current;
+        const isTruckNow = Boolean(activeCarNow?.isTruckCatC || activeCarNow?.config?.isTruckCatC);
+        const hasTrailerNow = Boolean(
+          isTruckNow && activeCarNow?.linkedTruckUid && !activeCarNow?.isSoloRigidTruck && activeCarNow?.hasTrailer
+        );
         const carAdas = activeCarNow ? getCarAdasCapabilities(activeCarNow) : null;
         const carHp = activeCarNow?.config.hp ?? 180;
         const activeStyleSpec = DRIVE_STYLE_SPECS[drivingStyleRef.current];
@@ -6485,9 +6791,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           motoMeta?.motoCategory === 'enduro' ||
           motoMeta?.motoCategory === 'electric_cross' ||
           motoMeta?.motoCategory === 'quad';
-        const baseTopForwardPx = motoMeta?.topSpeedKmh
-          ? clamp(motoMeta.topSpeedKmh / DRIVE_PX_TO_KMH, 70, 1050) * fuelPowerMult
-          : clamp(440 + (carHp - 100) * 1.15, 420, 960) * fuelPowerMult; // up to ~240 km/h uncapped (+8% on VERVA 98)
+        const baseTopForwardPx = isTruckNow
+          ? 360 * fuelPowerMult // ~90 km/h EU truck limiter
+          : motoMeta?.topSpeedKmh
+            ? clamp(motoMeta.topSpeedKmh / DRIVE_PX_TO_KMH, 70, 1050) * fuelPowerMult
+            : clamp(440 + (carHp - 100) * 1.15, 420, 960) * fuelPowerMult; // up to ~240 km/h uncapped (+8% on VERVA 98)
         const customLimNow = customSpeedLimitRef.current;
         const limitMaxPx = customLimNow !== null ? clamp(customLimNow, 20, 260) / DRIVE_PX_TO_KMH : baseTopForwardPx;
         const onPavedRoad = isPointOnPavedSurface(drv.x, drv.y);
@@ -6506,7 +6814,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         const maxReversePx =
           motoMeta && motoMeta.motoCategory !== 'quad'
             ? -38 // walking push-back speed for 2-wheelers
-            : -135; // ~34 km/h reverse
+            : isTruckNow
+              ? -95 // ~24 km/h heavy truck reverse
+              : -135; // ~34 km/h reverse
         const driveWeatherNow = resolveLiveWeatherState({
           isoDate: sNow.currentDate,
           timeMinutes: sNow.currentTimeMinutes,
@@ -6515,6 +6825,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         });
         const accelRate =
           clamp(240 + (carHp - 120) * 0.32, 230, 380) *
+          (isTruckNow ? (hasTrailerNow ? 0.52 : 0.64) : 1.0) *
           activeStyleSpec.accelMult *
           modeAccelMult *
           fuelPowerMult *
@@ -6742,10 +7053,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   : activeStyleSpec.id === 'aggressive' && absSpeed > 240
                     ? Math.sin(simPhaseMs / 135) * 0.07
                     : 0;
+              const truckSteerScale = isTruckNow ? (hasTrailerNow ? 0.62 : 0.74) : 1.0;
               drv.angle +=
                 (drv.steerInput + duiSway * 0.45 + styleJitter) *
                 steerDir *
                 3.2 *
+                truckSteerScale *
                 activeStyleSpec.steerMult *
                 wxSteerGrip *
                 speedTurnFactor *
@@ -6784,8 +7097,25 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               }
             } else if (Math.abs(drv.steerInput) > 0.03) {
               // Responsive stationary turn so steering keys/buttons orient the car cleanly even from standstill
-              drv.angle += drv.steerInput * 1.85 * activeStyleSpec.steerMult * manualDt;
+              drv.angle +=
+                drv.steerInput *
+                (isTruckNow ? 1.15 : 1.85) *
+                activeStyleSpec.steerMult *
+                manualDt;
             }
+          }
+
+          if (hasTrailerNow) {
+            if (typeof drv.trailerAngle !== 'number') drv.trailerAngle = drv.angle;
+            drv.trailerAngle += (drv.speed / 68) * Math.sin(drv.angle - drv.trailerAngle) * manualDt;
+            let relTA = drv.angle - drv.trailerAngle;
+            while (relTA > Math.PI) relTA -= Math.PI * 2;
+            while (relTA < -Math.PI) relTA += Math.PI * 2;
+            if (Math.abs(relTA) > 1.48) {
+              drv.trailerAngle = drv.angle - Math.sign(relTA) * 1.48;
+            }
+          } else {
+            drv.trailerAngle = drv.angle;
           }
 
           const prevX = drv.x;
@@ -6852,6 +7182,17 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             const damagedCars = (saveRef.current.ownedCars || []).map((c) =>
               c.id === drv.carId ? { ...c, techPct: Math.max(5, Math.round((c.techPct ?? 100) - 2)) } : c
             );
+            const damagedTrucking =
+              drv.carId.startsWith('truck_key_') && saveRef.current.trucking?.ownedTrucks
+                ? {
+                    ...saveRef.current.trucking,
+                    ownedTrucks: saveRef.current.trucking.ownedTrucks.map((tr) =>
+                      `truck_key_${tr.uid}` === drv.carId
+                        ? { ...tr, conditionPct: Math.max(5, Math.round(tr.conditionPct - 2)) }
+                        : tr
+                    ),
+                  }
+                : saveRef.current.trucking;
             const damagedCar = damagedCars.find((c) => c.id === drv.carId);
             const nextParentsVeh =
               damagedCar?.isFamilyLoaner && saveRef.current.parentsVehicle?.hasCar
@@ -6860,13 +7201,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             onUpdateSaveRef.current({
               ...saveRef.current,
               ownedCars: damagedCars,
+              trucking: damagedTrucking,
               parentsVehicle: nextParentsVeh,
               startPreferences:
                 nextParentsVeh && saveRef.current.startPreferences
                   ? { ...saveRef.current.startPreferences, parentsVehicle: nextParentsVeh }
                   : saveRef.current.startPreferences,
             });
-            showToast('err', '💥 Stłuczka w ruchu miejskim! Stan techniczny auta: -2%.');
+            showToast('err', '💥 Stłuczka w ruchu miejskim! Stan techniczny pojazdu: -2%.');
           }
 
           const moved = Math.hypot(drv.x - prevX, drv.y - prevY);
@@ -7045,9 +7387,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             );
             drv.distAccumPx = 0;
             onUpdateSaveRef.current(updated);
-            const curCar = (updated.ownedCars || []).find((c) => c.id === drv.carId);
+            const curCar =
+              (updated.ownedCars || []).find((c) => c.id === drv.carId) ??
+              getDrivableTruckWrappers(updated).find((c) => c.id === drv.carId);
             if (curCar && (curCar.fuelPct ?? 100) <= 0.5) {
-              showToast('err', '⛽ Skończyło się paliwo! Auto stanęło na ulicy.');
+              showToast('err', '⛽ Skończyło się paliwo! Pojazd stanął na ulicy.');
               handleExitOwnCar();
             }
           }
@@ -7141,6 +7485,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               drv.x += (dx / dist) * step;
               drv.y += (dy / dist) * step;
               drv.distAccumPx += step;
+              if (hasTrailerNow) {
+                if (typeof drv.trailerAngle !== 'number') drv.trailerAngle = drv.angle;
+                drv.trailerAngle += (drv.speed / 68) * Math.sin(drv.angle - drv.trailerAngle) * dt;
+              } else {
+                drv.trailerAngle = drv.angle;
+              }
             }
             drv.speedKmh = Math.round(Math.abs(drv.speed) * DRIVE_PX_TO_KMH);
             drv.gear = drv.speed > 5 ? 'D' : 'P';
@@ -7252,9 +7602,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               );
               drv.distAccumPx = 0;
               onUpdateSaveRef.current(updated);
-              const curCar = (updated.ownedCars || []).find((c) => c.id === drv.carId);
+              const curCar =
+                (updated.ownedCars || []).find((c) => c.id === drv.carId) ??
+                getDrivableTruckWrappers(updated).find((c) => c.id === drv.carId);
               if (curCar && (curCar.fuelPct ?? 100) <= 0.5) {
-                showToast('err', '⛽ Skończyło się paliwo w trasie! Auto stanęło.');
+                showToast('err', '⛽ Skończyło się paliwo w trasie! Pojazd stanął.');
                 handleExitOwnCar();
               }
             }
@@ -8420,6 +8772,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           playerY: ch.y,
           currentTimeMinutes: sNow.currentTimeMinutes,
           stolenSpotCooldowns: shopStandingCooldownsRef.current,
+          idlingControl: shopIdlingControlRef.current,
           nowMs,
         });
       }
@@ -10281,6 +10634,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   emergencyPullOverRef.current ||
                     (keyCfgNow.blinkerAnimationEnabled && ownedCar.keyProfile?.hazardLightsOn)
                 );
+                const isTruckPl = Boolean(ownedCar.isTruckCatC || ownedCar.config?.isTruckCatC);
+                const isTractorPl = Boolean(
+                  isTruckPl && ownedCar.linkedTruckUid && !ownedCar.isSoloRigidTruck
+                );
+                const hasTrailerPl = Boolean(isTractorPl && ownedCar.hasTrailer);
                 return {
                   x: ownPos.x,
                   y: ownPos.y,
@@ -10308,6 +10666,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   hazardBlink: continuousHazard || keyPulseActive,
                   hazardBlinkSolid: !continuousHazard && keyPulseActive,
                   trunkOpen: Boolean(ownedCar.keyProfile?.trunkOpen),
+                  isTruckCatC: isTruckPl,
+                  isTractorUnit: isTractorPl,
+                  hasTrailer: hasTrailerPl,
+                  trailerAngle: drv?.trailerAngle ?? ownPos.angle,
+                  truckBodyTypeLabel: ownedCar.truckBodyTypeLabel,
+                  trailerHex: '#e2e8f0',
                 };
               })()
             : null,
@@ -10386,26 +10750,37 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   reversing: lukNow.reversing,
                   touchedLine: lukNow.touchedLine,
                   hitConeId: lukNow.hitConeId,
+                  vehicleMode: lukNow.vehicleMode,
+                  trailerCoupled: lukNow.trailerCoupled,
+                  trailerAngle: lukNow.trailerAngle,
+                  parkedTrailer: lukNow.parkedTrailer,
+                  steerInput: lukNow.steerInput,
                   stage:
-                    lukNow.stage === 'drive_forward'
-                      ? 'drive_forward'
-                      : lukNow.stage === 'reverse_curve'
-                      ? 'reverse_curve'
-                      : lukNow.stage === 'luk_passed_ready'
-                      ? 'luk_passed_ready'
-                      : lukNow.stage === 'yard_extra_task'
+                    lukNow.stage === 'coupling_approach' ||
+                    lukNow.stage === 'coupling_checklist'
                       ? 'yard_extra_task'
-                      : 'done',
-                  activeYardTaskTarget:
-                    lukNow.stage === 'yard_extra_task'
-                      ? lukNow.extraYardTask === 'yard_park_skew'
-                        ? 'skew_park'
-                        : lukNow.extraYardTask === 'yard_hill_start'
-                        ? 'hill_start'
-                        : 'ramp_dock'
                       : lukNow.stage === 'drive_forward'
-                      ? 'end'
-                      : 'start',
+                        ? 'drive_forward'
+                        : lukNow.stage === 'reverse_curve'
+                          ? 'reverse_curve'
+                          : lukNow.stage === 'luk_passed_ready' ||
+                              lukNow.stage === 'stage_passed'
+                            ? 'luk_passed_ready'
+                            : lukNow.stage === 'yard_extra_task'
+                              ? 'yard_extra_task'
+                              : 'done',
+                  activeYardTaskTarget:
+                    lukNow.stage === 'coupling_approach' || lukNow.stage === 'coupling_checklist'
+                      ? 'coupling'
+                      : lukNow.stage === 'yard_extra_task'
+                        ? lukNow.extraYardTask === 'yard_park_skew'
+                          ? 'skew_park'
+                          : lukNow.extraYardTask === 'yard_hill_start'
+                            ? 'hill_start'
+                            : 'ramp_dock'
+                        : lukNow.stage === 'drive_forward'
+                          ? 'end'
+                          : 'start',
                 }
               : null,
           };
@@ -10446,6 +10821,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           playerCarIsTruck: Boolean(
             activeOwnedCarRef.current?.isTruckCatC || activeOwnedCarRef.current?.config?.isTruckCatC
           ),
+          playerCarHasTrailer: Boolean(
+            (activeOwnedCarRef.current?.isTruckCatC || activeOwnedCarRef.current?.config?.isTruckCatC) &&
+              activeOwnedCarRef.current?.linkedTruckUid &&
+              !activeOwnedCarRef.current?.isSoloRigidTruck &&
+              activeOwnedCarRef.current?.hasTrailer
+          ),
+          playerCarTrailerAngle: drv.trailerAngle ?? drv.angle,
         });
       } else {
         renderLiveWorldCanvas(worldRenderArgs);
@@ -14492,6 +14874,26 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 </span>
               </button>
 
+              {(activeOwnedCar.isTruckCatC || activeOwnedCar.config?.isTruckCatC) &&
+                activeOwnedCar.linkedTruckUid &&
+                !activeOwnedCar.isSoloRigidTruck && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = toggleTractorTrailerCoupling(save, activeOwnedCar.id);
+                      onUpdateSave(res.nextState);
+                      showToast(res.error ? 'err' : 'ok', res.error || res.message);
+                    }}
+                    className="w-full min-h-[36px] rounded-xl border border-amber-400/60 bg-amber-950/90 hover:bg-amber-900 px-3 py-1.5 text-[11px] font-bold text-amber-100 shadow-lg cursor-pointer inline-flex items-center justify-center gap-1.5"
+                  >
+                    <span>
+                      {activeOwnedCar.hasTrailer
+                        ? '🔓 Rozłącz naczepę (jazda solo kat. C)'
+                        : '🔗 Podepnij naczepę (zestaw kat. C+E)'}
+                    </span>
+                  </button>
+                )}
+
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
@@ -15030,6 +15432,26 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                               <span>Przesiądź się</span>
                             </button>
                           )}
+                          {(activeOwnedCar.isTruckCatC || activeOwnedCar.config?.isTruckCatC) &&
+                            activeOwnedCar.linkedTruckUid &&
+                            !activeOwnedCar.isSoloRigidTruck && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = toggleTractorTrailerCoupling(save, activeOwnedCar.id);
+                                  onUpdateSave(res.nextState);
+                                  if (activeDriveRef.current) {
+                                    activeDriveRef.current.trailerAngle = activeDriveRef.current.angle;
+                                  }
+                                  showToast(res.error ? 'err' : 'ok', res.error || res.message);
+                                }}
+                                className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-sky-400/55 bg-[#122030] hover:bg-[#192d44] px-2.5 text-[10.5px] font-bold text-sky-100 cursor-pointer whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all active:scale-[0.96]"
+                              >
+                                <span>
+                                  {activeOwnedCar.hasTrailer ? '🔓 Odepnij naczepę' : '🔗 Podepnij naczepę'}
+                                </span>
+                              </button>
+                            )}
                           {activeOwnedCar.idlingShopTheftOrigin && (
                             <button
                               type="button"
@@ -15084,9 +15506,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       )}
 
                       {(activeOwnedCar.isTruckCatC || activeOwnedCar.config?.isTruckCatC)
-                        ? !hasPlayerCatCLicense(save) && (
-                            <span className="text-[10.5px] font-bold text-rose-400">Brak Kat. C!</span>
-                          )
+                        ? activeOwnedCar.hasTrailer && !activeOwnedCar.isSoloRigidTruck
+                          ? !hasPlayerCatCELicense(save) && (
+                              <span className="text-[10.5px] font-bold text-rose-400">Brak Kat. C+E!</span>
+                            )
+                          : !hasPlayerCatCLicense(save) && (
+                              <span className="text-[10.5px] font-bold text-rose-400">Brak Kat. C!</span>
+                            )
                         : !save.hasDrivingLicense && (
                             <span className="text-[10.5px] font-bold text-amber-300">Brak Kat. B</span>
                           )}
@@ -15955,11 +16381,21 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           {/* Top-Center Exam Telemetry Banner (mirrors section removed to uncover yard scenery) */}
           <div className="pointer-events-auto fixed top-14 left-1/2 -translate-x-1/2 z-[65] w-[94vw] max-w-2xl space-y-2">
             <div className="rounded-2xl bg-[#0d3b8e]/95 text-white border-2 border-[#facc15] shadow-2xl px-3.5 py-2.5 space-y-2">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="font-black text-[#facc15] tracking-wide uppercase">
-                  EGZAMIN PRAKTYCZNY WORD · KAT. {mordLukHud.category} · WYŁĄCZNIE PLAC MANEWROWY
+                  EGZAMIN WORD · KAT. {mordLukHud.category} ·{' '}
+                  {mordLukHud.vehicleMode === 'tractor_ce'
+                    ? mordLukHud.trailerCoupled
+                      ? 'ZESTAW ZŁĄCZONY (C+E)'
+                      : 'CIĄGNIK ROZŁĄCZONY (C+E)'
+                    : mordLukHud.vehicleMode === 'truck_c_solo'
+                      ? 'SOLÓWKA ROZŁĄCZONA (KAT. C)'
+                      : 'PLAC MANEWROWY'}
                 </span>
                 <div className="flex items-center gap-2 font-mono font-bold shrink-0">
+                  <span className="px-2 py-0.5 rounded-md bg-blue-950/80 text-[#facc15]">
+                    Etap {mordLukHud.taskIndex + 1}/{mordLukHud.taskQueue.length}
+                  </span>
                   <span
                     className={`px-2 py-0.5 rounded-md ${
                       mordLukHud.attempt === 2
@@ -15978,17 +16414,52 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 „{mordLukHud.examinerLine}”
               </p>
 
+              {/* Live Truck Telemetry Strip for C & C+E */}
+              {(mordLukHud.vehicleMode === 'truck_c_solo' ||
+                mordLukHud.vehicleMode === 'tractor_ce') && (
+                <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono bg-blue-950/65 rounded-lg px-2.5 py-1 border border-blue-400/30">
+                  {mordLukHud.stage === 'coupling_approach' && (
+                    <span>
+                      🎯 Do sworznia: <strong>{mordLukHud.kingpinDistPx} px</strong> (≤16) · Kąt:{' '}
+                      <strong>{mordLukHud.kingpinAngleDeg}°</strong> (≤14°)
+                    </span>
+                  )}
+                  {mordLukHud.trailerCoupled && (
+                    <span className={mordLukHud.jackknifeDeg >= 60 ? 'text-amber-300 font-bold' : ''}>
+                      📐 Kąt zestawu: <strong>{mordLukHud.jackknifeDeg}°</strong> (limit 80°)
+                    </span>
+                  )}
+                  {mordLukHud.stage === 'yard_extra_task' && mordLukHud.extraYardTask === 'yard_ramp_reverse' && (
+                    <span>
+                      🏭 Dystans do rampy:{' '}
+                      <strong>
+                        {mordLukHud.rampClearancePx !== null ? `${mordLukHud.rampClearancePx} px` : '—'}
+                      </strong>{' '}
+                      (cel: 2–56 px)
+                    </span>
+                  )}
+                  {mordLukHud.stage === 'yard_extra_task' && mordLukHud.extraYardTask === 'yard_hill_start' && (
+                    <span className={mordLukHud.handbrakeOn ? 'text-emerald-300 font-bold' : 'text-amber-200'}>
+                      🅿️ Hamulec postojowy: {mordLukHud.handbrakeOn ? 'ZACIĄGNIĘTY' : 'ZWOLNIONY'} ·{' '}
+                      {mordLukHud.hillStoppedOk ? 'Ruszaj przodem!' : 'Zatrzymaj i zaciągnij'}
+                    </span>
+                  )}
+                </div>
+              )}
+
               <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-blue-200">
                 <span>
-                  Sterowanie: strzałki / WASD lub pedały poniżej · Zadanie:{' '}
+                  Sterowanie: strzałki / WASD + [Spacja] hamulec · Zadanie:{' '}
                   <strong className="text-white">
-                    {mordLukHud.stage === 'drive_forward'
-                      ? 'Jazda po łuku przodem do Koperty B'
-                      : mordLukHud.stage === 'reverse_curve'
-                      ? 'Cofanie po łuku do Koperty A'
-                      : mordLukHud.stage === 'yard_extra_task' && mordLukHud.extraYardTask
-                      ? MORD_YARD_TASK_DEFINITIONS[mordLukHud.extraYardTask].shortLabel
-                      : 'Zadanie na łuku wykonane prawidłowo'}
+                    {mordLukHud.stage === 'coupling_approach' || mordLukHud.stage === 'coupling_checklist'
+                      ? 'Sprzęganie ciągnika z naczepą'
+                      : mordLukHud.stage === 'drive_forward'
+                        ? 'Jazda po łuku przodem do Koperty B'
+                        : mordLukHud.stage === 'reverse_curve'
+                          ? 'Cofanie po łuku do Koperty A'
+                          : mordLukHud.stage === 'yard_extra_task' && mordLukHud.extraYardTask
+                            ? MORD_YARD_TASK_DEFINITIONS[mordLukHud.extraYardTask].shortLabel
+                            : 'Zadanie wykonane prawidłowo'}
                   </strong>
                 </span>
                 <button
@@ -16006,7 +16477,79 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               </div>
             </div>
 
-            {mordLukHud.stageBanner && (
+            {/* Interactive 3-step Coupling Checklist for Cat. C+E */}
+            {mordLukHud.stage === 'coupling_checklist' && (
+              <div className="rounded-2xl bg-slate-950/95 border-2 border-[#facc15] text-white p-3.5 shadow-2xl space-y-2.5">
+                <p className="text-xs font-black text-[#facc15] uppercase tracking-wide">
+                  Procedura sprzęgania ciągnika z naczepą (kat. C+E)
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {[
+                    { step: 1 as const, label: '1. Zarygluj siodło (Kingpin)' },
+                    { step: 2 as const, label: '2. Podepnij przewody ABS i pneumatykę' },
+                    { step: 3 as const, label: '3. Podnieś nogi podporowe naczepy' },
+                  ].map((item) => {
+                    const done = mordLukHud.couplingStep >= item.step;
+                    const active = mordLukHud.couplingStep === item.step - 1;
+                    return (
+                      <button
+                        key={item.step}
+                        type="button"
+                        disabled={!active}
+                        onClick={() => {
+                          const sess = mordLukSessionRef.current;
+                          if (!sess) return;
+                          sess.couplingStep = item.step;
+                          playLiveSfx('success');
+                          if (item.step === 3) {
+                            sess.trailerCoupled = true;
+                            sess.parkedTrailer = null;
+                            sess.trailerAngle = sess.angle;
+                            sess.taskIndex = Math.min(sess.taskQueue.length - 1, sess.taskIndex + 1);
+                            sess.extraYardTask = sess.taskQueue[sess.taskIndex] ?? 'luk_curve';
+                            sess.stage = 'luk_passed_ready';
+                            const msg =
+                              'Naczepa sprzęgnięta prawidłowo! Przewody i zabezpieczenie siodła potwierdzone. Zapraszam do kolejnego etapu: jazda po łuku zestawem C+E.';
+                            sess.examinerLine = msg;
+                            sess.stageBanner = msg;
+                            sess.stageBannerUntilMs = performance.now() + 60000;
+                            setMordLukHud((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    stage: 'luk_passed_ready',
+                                    trailerCoupled: true,
+                                    couplingStep: 3,
+                                    taskIndex: sess.taskIndex,
+                                    extraYardTask: sess.extraYardTask,
+                                    examinerLine: msg,
+                                    stageBanner: msg,
+                                  }
+                                : prev
+                            );
+                          } else {
+                            setMordLukHud((prev) =>
+                              prev ? { ...prev, couplingStep: item.step } : prev
+                            );
+                          }
+                        }}
+                        className={`min-h-[42px] rounded-xl px-3 py-2 text-xs font-bold border transition-all ${
+                          done
+                            ? 'bg-emerald-700 border-emerald-300 text-white'
+                            : active
+                              ? 'bg-[#facc15] border-white text-slate-950 hover:bg-yellow-300 cursor-pointer'
+                              : 'bg-slate-900 border-slate-700 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        {done ? `✓ ${item.label}` : item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {mordLukHud.stageBanner && mordLukHud.stage !== 'coupling_checklist' && (
               <div
                 className={`rounded-xl px-4 py-3 text-center text-xs sm:text-sm font-black shadow-xl border-2 space-y-2 ${
                   mordLukHud.stage === 'stage_passed' || mordLukHud.stage === 'luk_passed_ready'
@@ -16017,16 +16560,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 <p>„{mordLukHud.stageBanner}”</p>
                 {mordLukHud.stage === 'luk_passed_ready' && (
                   <div className="pt-1 flex justify-center">
-                    {mordLukHud.category === 'AM' ||
-                    mordLukHud.category === 'A1' ||
-                    mordLukHud.category === 'B' ||
-                    !mordLukHud.extraYardTask ? (
+                    {!mordLukHud.extraYardTask ? (
                       <button
                         type="button"
                         onClick={() =>
                           finishMordLukPracticalDrive(
                             true,
-                            'Zadanie wykonane prawidłowo. Zapraszam do dalszej części egzaminu — pozytywnie zaliczono jazdę po łuku (przodem i tyłem) na placu manewrowym WORD.'
+                            'Zadanie wykonane prawidłowo. Zapraszam do dalszej części egzaminu — pozytywnie zaliczono zadania na placu manewrowym WORD.'
                           )
                         }
                         className="rounded-xl bg-white text-emerald-900 hover:bg-emerald-50 px-4 py-2 text-xs font-black shadow-md cursor-pointer"
@@ -16039,25 +16579,56 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         onClick={() => {
                           const sess = mordLukSessionRef.current;
                           if (!sess || !sess.extraYardTask) return;
-                          const def = MORD_YARD_TASK_DEFINITIONS[sess.extraYardTask];
-                          sess.stage = 'yard_extra_task';
-                          sess.examinerLine = `Wylosowane zadanie nr 2 na placu manewrowym (kat. ${sess.booking.category}): ${def.title}. Podjedź pojazdem na wyznaczone stanowisko (${def.targetZoneLabel}) i zatrzymaj się w jego obrysie.`;
-                          sess.stageBanner = `ZADANIE 2 NA PLACU: ${def.shortLabel.toUpperCase()}`;
-                          sess.stageBannerUntilMs = performance.now() + 5000;
+                          const nextTaskId = sess.extraYardTask;
+                          const def = MORD_YARD_TASK_DEFINITIONS[nextTaskId];
+                          sess.stoppedInEndSec = 0;
+                          sess.stoppedInStartSec = 0;
+                          sess.stoppedInExtraBoxSec = 0;
+                          sess.hillStoppedOk = false;
+                          sess.hillOriginX = null;
+                          sess.hasReversedTowardRamp = false;
+                          sess.handbrakeOn = false;
+
+                          if (nextTaskId === 'luk_curve') {
+                            const spLuk =
+                              sess.vehicleMode === 'tractor_ce' && sess.trailerCoupled
+                                ? MORD_LUK_GEOMETRY.ceCoupledStartSpawn
+                                : sess.vehicleMode === 'truck_c_solo'
+                                  ? MORD_LUK_GEOMETRY.truckStartSpawn
+                                  : MORD_LUK_GEOMETRY.startSpawn;
+                            sess.x = spLuk.x;
+                            sess.y = spLuk.y;
+                            sess.angle = spLuk.angle;
+                            sess.trailerAngle = spLuk.angle;
+                            sess.stage = 'drive_forward';
+                            sess.examinerLine =
+                              sess.trailerCoupled
+                                ? 'Zestaw sprzęgnięty (kat. C+E) ustawiony w Kopercie A. Jedź PRZODEM po łuku do Koperty B, zatrzymaj się, a następnie cofnij zestawem do Koperty A.'
+                                : 'Jedź płynnie PRZODEM po łuku do Koperty B, zatrzymaj się, a następnie cofnij do Koperty A.';
+                            sess.stageBanner = `ETAP ${sess.taskIndex + 1}: JAZDA PO ŁUKU`;
+                          } else {
+                            sess.stage = 'yard_extra_task';
+                            sess.examinerLine = `Zadanie ${sess.taskIndex + 1}/${sess.taskQueue.length} (kat. ${sess.booking.category}): ${def.title} — ${def.description}`;
+                            sess.stageBanner = `ETAP ${sess.taskIndex + 1}: ${def.shortLabel.toUpperCase()}`;
+                          }
+                          sess.stageBannerUntilMs = performance.now() + 5500;
                           setMordLukHud((prev) =>
                             prev
                               ? {
                                   ...prev,
-                                  stage: 'yard_extra_task',
+                                  stage:
+                                    nextTaskId === 'luk_curve' ? 'drive_forward' : 'yard_extra_task',
                                   examinerLine: sess.examinerLine,
                                   stageBanner: sess.stageBanner,
+                                  handbrakeOn: false,
+                                  hillStoppedOk: false,
                                 }
                               : prev
                           );
                         }}
                         className="rounded-xl bg-white text-emerald-900 hover:bg-emerald-50 px-4 py-2 text-xs font-black shadow-md cursor-pointer"
                       >
-                        Przejdź do kolejnego wylosowanego zadania na placu manewrowym →
+                        Przejdź do kolejnego zadania: {MORD_YARD_TASK_DEFINITIONS[mordLukHud.extraYardTask].shortLabel} →
                       </button>
                     )}
                   </div>
@@ -16066,7 +16637,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             )}
           </div>
 
-          {/* Bottom Real-Physics Steering & Pedal Controls for MORD "L" Exam Car */}
+          {/* Bottom Real-Physics Steering & Pedal Controls for MORD "L" Exam Car / Truck */}
           <div className="pointer-events-auto fixed bottom-3 inset-x-3 z-[65] flex items-end justify-between gap-3">
             {/* Left: Steering Left / Right */}
             <div className="flex items-center gap-1.5 touch-none">
@@ -16102,8 +16673,32 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               </button>
             </div>
 
-            {/* Right: Reverse/Brake & Gas/Forward */}
+            {/* Right: Parking Brake + Reverse/Brake + Gas/Forward */}
             <div className="flex items-center gap-1.5 touch-none">
+              {(mordLukHud.vehicleMode === 'truck_c_solo' ||
+                mordLukHud.vehicleMode === 'tractor_ce' ||
+                mordLukHud.extraYardTask === 'yard_hill_start') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sess = mordLukSessionRef.current;
+                    if (!sess) return;
+                    sess.handbrakeOn = !sess.handbrakeOn;
+                    playLiveSfx('car_door');
+                    setMordLukHud((prev) =>
+                      prev ? { ...prev, handbrakeOn: sess.handbrakeOn } : prev
+                    );
+                  }}
+                  className={`min-h-[54px] px-3.5 rounded-2xl ring-1 font-bold text-[11px] flex flex-col items-center justify-center gap-0.5 cursor-pointer shadow-xl transition-all whitespace-nowrap ${
+                    mordLukHud.handbrakeOn
+                      ? 'ring-amber-300 bg-amber-500 text-slate-950'
+                      : 'ring-amber-400/50 bg-slate-950/85 hover:bg-slate-900 text-amber-200'
+                  }`}
+                >
+                  <span className="font-mono font-black text-xs">🅿️</span>
+                  <span>{mordLukHud.handbrakeOn ? 'Ręczny: WŁ' : 'Ręczny [Spacja]'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onPointerDown={(e) => {

@@ -67,8 +67,14 @@ export const MordPracticalVehicleCheckModal: React.FC<
     setLastClickedId(clickedId);
 
     if (clickedId === task.id) {
+      const nextAreaLabel =
+        booking.category === 'C'
+          ? 'ciężarówki egzaminacyjnej „L” (bez naczepy — pojazd rozłączony) i przechodzimy na pełny plan manewrowy placu WORD'
+          : booking.category === 'CE'
+            ? 'ciągnika siodłowego „L” i przechodzimy na plac WORD (rozpoczynamy od sprzęgania z naczepą)'
+            : 'pojazdu egzaminacyjnego — przechodzimy na pas do jazdy po łuku na placu manewrowym WORD';
       setExaminerComment(
-        `„Bardzo dobrze! Prawidłowo wskazano i sprawdzono: ${task.title.toLowerCase()}. ${task.verificationHint} Proszę wsiąść do pojazdu egzaminacyjnego — przechodzimy na pas do jazdy po łuku na placu manewrowym WORD.”`
+        `„Bardzo dobrze! Prawidłowo wskazano i sprawdzono: ${task.title.toLowerCase()}. ${task.verificationHint} Proszę wsiąść do ${nextAreaLabel}.”`
       );
       setStep('passed_check');
       return;
@@ -158,9 +164,14 @@ export const MordPracticalVehicleCheckModal: React.FC<
                     pasem ruchu przodem do Koperty B, zatrzymanie, a następnie manewr powrotny po łuku do Koperty A z obowiązkową obserwacją lusterek i otoczenia. Przy pierwszym powtarzalnym błędzie przysługuje druga próba od początku łuku.
                   </p>
                 ) : (
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <p>
-                      2. <strong>Wylosowane zadania manewrowe na placu WORD (kat. {booking.category}):</strong>
+                      2.{' '}
+                      <strong>
+                        {booking.category === 'C'
+                          ? 'Pełny plan manewrowy kat. C (ciężarówka solówka — rozłączona):'
+                          : 'Pełny plan manewrowy kat. C+E (sprzęganie ciągnika z naczepą + manewry zestawem):'}
+                      </strong>
                     </p>
                     <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
                       {drawnYardTasks.map((yt) => (
@@ -192,7 +203,9 @@ export const MordPracticalVehicleCheckModal: React.FC<
                       ? 'Podejdź do motocykla 125 cm³ „L” →'
                       : booking.category === 'B'
                         ? 'Podejdź do samochodu egzaminacyjnego „L” →'
-                        : 'Podejdź do pojazdu egzaminacyjnego „L” →'}
+                        : booking.category === 'C'
+                          ? 'Podejdź do ciężarówki „L” (rozłączonej) →'
+                          : 'Podejdź do ciągnika siodłowego „L” (C+E) →'}
                 </button>
               </div>
             </div>
@@ -478,7 +491,11 @@ export const MordPracticalVehicleCheckModal: React.FC<
                     ? 'Wsiądź na motorower „L” i rozpocznij jazdę po łuku →'
                     : booking.category === 'A1'
                       ? 'Wsiądź na motocykl „L” i rozpocznij jazdę po łuku →'
-                      : 'Wsiądź do pojazdu „L” i rozpocznij jazdę po łuku →'}
+                      : booking.category === 'C'
+                        ? 'Wsiądź do ciężarówki „L” (kat. C) i rozpocznij plan manewrowy →'
+                        : booking.category === 'CE'
+                          ? 'Wsiądź do ciągnika „L” (kat. C+E) i rozpocznij od sprzęgania naczepy →'
+                          : 'Wsiądź do pojazdu „L” i rozpocznij jazdę po łuku →'}
                 </button>
               )}
 
