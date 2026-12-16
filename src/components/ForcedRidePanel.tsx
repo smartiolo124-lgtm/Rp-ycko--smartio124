@@ -19,6 +19,9 @@ interface ForcedRidePanelProps {
   onSelectDestination: (dest: ForcedRideDestinationOption) => void;
   onChangeDrivingStyle: (style: ForcedRideDrivingStyle) => void;
   onStealPhone: () => void;
+  onDemandCash: () => void;
+  onDemandBlik: () => void;
+  onTextFamilyBlik: () => void;
   onOrderDriverExit: (stealPhoneToo: boolean) => void;
   onTakeDriverWheel: () => void;
   onAbortExit: () => void;
@@ -33,6 +36,9 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
   onSelectDestination,
   onChangeDrivingStyle,
   onStealPhone,
+  onDemandCash,
+  onDemandBlik,
+  onTextFamilyBlik,
   onOrderDriverExit,
   onTakeDriverWheel,
   onAbortExit,
@@ -398,6 +404,48 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
 
             {/* Action Controls */}
             <div className="space-y-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={ride.cashTaken}
+                  onClick={onDemandCash}
+                  className={`min-h-[34px] rounded-xl border px-2 py-1.5 text-[10px] font-bold cursor-pointer ${
+                    ride.cashTaken
+                      ? 'border-slate-800 bg-slate-900 text-slate-500 cursor-not-allowed'
+                      : 'border-amber-500/60 bg-amber-950/85 hover:bg-amber-900 text-amber-100'
+                  }`}
+                >
+                  💵 Zażądaj gotówki {ride.cashTaken ? '(Pusta)' : ''}
+                </button>
+                <button
+                  type="button"
+                  disabled={ride.blikDemanded}
+                  onClick={onDemandBlik}
+                  className={`min-h-[34px] rounded-xl border px-2 py-1.5 text-[10px] font-bold cursor-pointer ${
+                    ride.blikDemanded
+                      ? 'border-slate-800 bg-slate-900 text-slate-500 cursor-not-allowed'
+                      : 'border-sky-500/60 bg-sky-950/85 hover:bg-sky-900 text-sky-100'
+                  }`}
+                >
+                  💳 Zażądaj BLIK {ride.blikDemanded ? '(Wysłany)' : ''}
+                </button>
+              </div>
+
+              {ride.phoneStolen && (
+                <button
+                  type="button"
+                  disabled={ride.familyBlikTexted}
+                  onClick={onTextFamilyBlik}
+                  className={`w-full min-h-[34px] rounded-xl border px-2 py-1.5 text-[10px] font-black cursor-pointer ${
+                    ride.familyBlikTexted
+                      ? 'border-slate-800 bg-slate-900 text-slate-500 cursor-not-allowed'
+                      : 'border-purple-500/70 bg-purple-950/90 hover:bg-purple-900 text-purple-100 shadow'
+                  }`}
+                >
+                  📱💬 Napisz do bliskich SMS z prośbą o pilny przelew BLIK {ride.familyBlikTexted ? '(Wysłano)' : ''}
+                </button>
+              )}
+
               {!ride.phoneStolen && (
                 <div className="grid grid-cols-2 gap-1.5">
                   <button

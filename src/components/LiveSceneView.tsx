@@ -546,6 +546,7 @@ import {
   retrieveCarFromDziuplaToDrive,
   sellCarAtDziuplaFence,
   storeCarInDziuplaUnlimited,
+  clampNum,
 } from '../game/carjackingSystem';
 import { VehicleSeatPicker } from './VehicleSeatPicker';
 import {
@@ -3775,6 +3776,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       phoneStolen: false,
       stolenPhoneValuePln: driver.phoneValuePln || 850,
       distanceDrivenPx: 0,
+      cashTaken: false,
+      blikDemanded: false,
+      familyBlikTexted: false,
       ejectionSummary: null,
     };
     forcedRideRef.current = newRide;
@@ -3856,6 +3860,92 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     forcedRideRef.current = nextRide;
     setActiveForcedRide(nextRide);
     showToast('ok', `${meta.icon} Styl jazdy: ${meta.label} (~${meta.displayKmh} km/h).`);
+  };
+
+  const handleExecuteForcedRideAction = (action: CarjackingAction) => {
+    const cur = forcedRideRef.current;
+    if (!cur) return;
+    const sNow = saveRef.current;
+    const hasBalaclava = Boolean(sNow.equippedGear?.balaclavaId);
+
+    const evalRes = evaluateDriverRobberyAction({
+      scene: {
+        carId: cur.carId,
+        driver: cur.driver,
+        weapon: cur.weapon,
+        phase: 'confronting',
+        phaseTimerSec: 0,
+        approachProgress: 1,
+        driverExitProgress: 0,
+        moneyHandoverProgress: 0,
+        cashFlyingAmount: 0,
+        driverFootX: 0,
+        driverFootY: 0,
+        driverFootAngle: 0,
+        driverHandsUp: true,
+        driverCallingPolice: false,
+        driverDialogue: cur.driverDialogue,
+        statusNote: '',
+        witnessCount: 1,
+        witnessCallingPolice: false,
+        witnessAlertX: 0,
+        witnessAlertY: 0,
+        moneyTaken: cur.cashTaken,
+        driverExited: false,
+        carSurrendered: false,
+        negotiationOfferedAmount: null,
+        personalityRevealed: true,
+        resolvedEnded: false,
+        fearLevel: cur.fearLevel,
+        weaponShown: true,
+        weaponPressed: true,
+        threatenedVerbally: true,
+        intimidationStepCount: 2,
+        driverPulledOut: false,
+        victimDecisionTag: '',
+        carX: 0,
+        carY: 0,
+        carAngle: 0,
+        carLength: 4.5,
+        carWidth: 1.8,
+      },
+      action,
+      hasBalaclava,
+    });
+
+    const cashGained = evalRes.cashGained;
+    const nextCash = Math.round(((sNow.cashBalance || 0) + cashGained) * 100) / 100;
+    const nextStress = clampNum((sNow.stress || 0) + evalRes.playerStressGain, 0, 100);
+
+    const nextRide: ActiveForcedRideState = {
+      ...cur,
+      driverDialogue: evalRes.dialogue,
+      fearLevel: clampNum(cur.fearLevel + evalRes.fearDelta, 0, 100),
+      cashTaken: cur.cashTaken || cashGained > 0 || action === 'demand_cash',
+      blikDemanded: cur.blikDemanded || action === 'demand_blik',
+      familyBlikTexted: cur.familyBlikTexted || action === 'text_family_blik',
+    };
+    forcedRideRef.current = nextRide;
+    setActiveForcedRide(nextRide);
+
+    let nextSave = {
+      ...sNow,
+      cashBalance: nextCash,
+      stress: nextStress,
+    };
+    if (evalRes.callsPoliceImmediately) {
+      triggerPolicePatrolAlertNear(charRef.current.x, charRef.current.y);
+      playLiveSfx('alarm');
+    } else if (cashGained > 0) {
+      playLiveSfx('cash');
+    }
+
+    saveRef.current = nextSave;
+    onUpdateSaveRef.current(nextSave);
+
+    if (evalRes.statusNote) {
+      showToast(evalRes.callsPoliceImmediately ? 'err' : 'ok', evalRes.statusNote);
+    }
   };
 
   const handleStealForcedRidePhone = () => {
@@ -15190,6 +15280,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               onSelectDestination={handleSelectForcedRideDestination}
               onChangeDrivingStyle={handleChangeForcedRideStyle}
               onStealPhone={handleStealForcedRidePhone}
+              onDemandCash={() => handleExecuteForcedRideAction('demand_cash')}
+              onDemandBlik={() => handleExecuteForcedRideAction('demand_blik')}
+              onTextFamilyBlik={() => handleExecuteForcedRideAction('text_family_blik')}
               onOrderDriverExit={handleOrderForcedRideDriverExit}
               onTakeDriverWheel={handleTakeForcedRideWheel}
               onAbortExit={handleExitPassengerVehicle}

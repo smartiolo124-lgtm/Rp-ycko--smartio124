@@ -57,6 +57,9 @@ export type CarjackingAction =
   | 'demand_car'
   | 'order_exit'
   | 'let_drive_away'
+  | 'demand_cash'
+  | 'demand_blik'
+  | 'text_family_blik'
   | 'cancel'
   | 'accept_negotiation';
 
@@ -122,6 +125,9 @@ export interface ActiveCarjackingScene {
   witnessAlertX: number;
   witnessAlertY: number;
   moneyTaken: boolean;
+  cashTaken?: boolean;
+  blikDemanded?: boolean;
+  familyBlikTexted?: boolean;
   driverExited: boolean;
   carSurrendered: boolean;
   negotiationOfferedAmount: number | null;
@@ -222,7 +228,7 @@ function pickOne<T>(arr: readonly T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
-function clampNum(v: number, min: number, max: number): number {
+export function clampNum(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
@@ -1114,17 +1120,39 @@ export function evaluateDriverRobberyAction(params: {
   }
 
   // =========================================================================
-  // 5. DEMAND MONEY ("Zażądaj pieniędzy")
+  // 5. DEMAND CASH ("Zażądaj gotówki") OR DEMAND BLIK TRANSFER
   // =========================================================================
-  if (action === 'demand_money') {
-    if (scene.moneyTaken) {
+  if (action === 'demand_cash' || action === 'demand_blik') {
+    const isBlik = action === 'demand_blik';
+    if (isBlik && scene.blikDemanded) {
+      return {
+        nextPhase: 'confronting',
+        nextExpression: 'terrified',
+        victimDecisionTag: 'BLIK już wysłany',
+        fearDelta: 0,
+        dialogue: '„Przecież już wykonałem przelew BLIK na Twój numer! Moja aplikacja bankowa więcej nie puści!”',
+        statusNote: 'Przelew BLIK od kierowcy został już zrealizowany.',
+        cashGained: 0,
+        driverExits: false,
+        carSurrendered: false,
+        driverFleesInCar: false,
+        driverResists: false,
+        playerEnergyLoss: 0,
+        playerStressGain: 1,
+        negotiationOffer: null,
+        callsPoliceImmediately: false,
+        revealPersonality: true,
+        closeAfterDelaySec: null,
+      };
+    }
+    if (!isBlik && scene.cashTaken) {
       return {
         nextPhase: 'confronting',
         nextExpression: 'terrified',
         victimDecisionTag: 'Pusty portfel',
         fearDelta: 0,
-        dialogue: '„Przecież oddałem Ci już cały portfel! Nie mam przy sobie ani złotówki więcej!”',
-        statusNote: 'Kierowca nie ma już przy sobie gotówki.',
+        dialogue: '„Przecież oddałem Ci już cały portfel! Nie mam przy sobie ani złotówki w gotówce!”',
+        statusNote: 'Kierowca nie ma już przy sobie gotówki w portfelu.',
         cashGained: 0,
         driverExits: false,
         carSurrendered: false,
@@ -1139,158 +1167,80 @@ export function evaluateDriverRobberyAction(params: {
       };
     }
 
-    if (p === 'scared' || p === 'submissive' || currentFear >= 70) {
-      return {
-        nextPhase: 'handing_money',
-        nextExpression: 'terrified',
-        victimDecisionTag: 'Poddaje się · Oddaje portfel',
-        fearDelta: 8,
-        dialogue: `„Już, już! Bierz wszystko co mam w portfelu — ${driver.cashOnHand.toLocaleString('pl-PL')} zł! Tylko zostaw mnie w spokoju!”`,
-        statusNote: `Kierowca oddaje ${driver.cashOnHand.toLocaleString('pl-PL')} zł gotówki.`,
-        cashGained: driver.cashOnHand,
-        driverExits: false,
-        carSurrendered: false,
-        driverFleesInCar: false,
-        driverResists: false,
-        playerEnergyLoss: 0,
-        playerStressGain: 6,
-        negotiationOffer: null,
-        callsPoliceImmediately: false,
-        revealPersonality: true,
-        closeAfterDelaySec: null,
-      };
-    }
+    const amount = isBlik
+      ? Math.max(300, Math.round((driver.marketValue >= 250000 ? 1200 : 650) / 50) * 50)
+      : driver.cashOnHand;
 
-    if (p === 'reasonable') {
-      const offer = Math.max(120, Math.round((driver.cashOnHand * 0.85) / 10) * 10);
-      return {
-        nextPhase: 'handing_money',
-        nextExpression: 'negotiating',
-        victimDecisionTag: 'Rozsądny · Płaci dla spokoju',
-        fearDelta: 5,
-        dialogue: `„Słuchaj, nie warto robić awantury. Oddam Ci ${offer.toLocaleString('pl-PL')} zł gotówką, tylko schowaj broń.”`,
-        statusNote: `Rozsądny kierowca przekazuje ${offer.toLocaleString('pl-PL')} zł, aby uniknąć eskalacji.`,
-        cashGained: offer,
-        driverExits: false,
-        carSurrendered: false,
-        driverFleesInCar: false,
-        driverResists: false,
-        playerEnergyLoss: 0,
-        playerStressGain: 5,
-        negotiationOffer: null,
-        callsPoliceImmediately: false,
-        revealPersonality: true,
-        closeAfterDelaySec: null,
-      };
-    }
+    return {
+      nextPhase: 'handing_money',
+      nextExpression: 'terrified',
+      victimDecisionTag: isBlik ? 'Wpisuje kod BLIK w telefonie' : 'Oddaje gotówkę z portfela',
+      fearDelta: isBlik ? 14 : 10,
+      dialogue: isBlik
+        ? `„O rany, BLIK...? Dobra, już generuję kod w aplikacji mobilnej na telefonie i dyktuję: dyktuję kod BLIK na ${amount.toLocaleString('pl-PL')} zł, tylko nie rób mi krzywdy!”`
+        : `„Już, już! Masz całą gotówkę z portfela — ${amount.toLocaleString('pl-PL')} zł! Tylko mnie wypuść!”`,
+      statusNote: isBlik
+        ? `Kierowca podyktował kod BLIK i przelał ${amount.toLocaleString('pl-PL')} zł na Twoje konto!`
+        : `Kierowca oddał ${amount.toLocaleString('pl-PL')} zł w gotówce.`,
+      cashGained: amount,
+      driverExits: false,
+      carSurrendered: false,
+      driverFleesInCar: false,
+      driverResists: false,
+      playerEnergyLoss: 0,
+      playerStressGain: 6,
+      negotiationOffer: null,
+      callsPoliceImmediately: Math.random() < (isBlik ? 0.35 : 0.2),
+      revealPersonality: true,
+      closeAfterDelaySec: null,
+    };
+  }
 
-    if (p === 'nervous') {
-      if (Math.random() < 0.42 && !isGun && currentFear < 55) {
-        return {
-          nextPhase: 'driver_fleeing_car',
-          nextExpression: 'fleeing',
-          victimDecisionTag: 'Nerwowy · Ucieka autem!',
-          fearDelta: 10,
-          dialogue: '„Nie! Nie dam rady... Muszę uciekać!” *wciska gaz do dechy*',
-          statusNote: 'Nerwowy kierowca wpadł w panikę i ruszył z piskiem opon!',
-          cashGained: 0,
-          driverExits: false,
-          carSurrendered: false,
-          driverFleesInCar: true,
-          driverResists: false,
-          playerEnergyLoss: 0,
-          playerStressGain: 8,
-          negotiationOffer: null,
-          callsPoliceImmediately: true,
-          revealPersonality: true,
-          closeAfterDelaySec: 1.5,
-        };
-      }
-      const partial = Math.max(100, Math.round((driver.cashOnHand * 0.75) / 10) * 10);
-      return {
-        nextPhase: 'handing_money',
-        nextExpression: 'terrified',
-        victimDecisionTag: 'Nerwowy · Rzuca gotówkę',
-        fearDelta: 12,
-        dialogue: `„Trzymaj, bierz te ${partial.toLocaleString('pl-PL')} zł! Ręce mi się trzęsą, proszę odsuń się!”`,
-        statusNote: `Nerwowy kierowca w pośpiechu rzuca ${partial.toLocaleString('pl-PL')} zł.`,
-        cashGained: partial,
-        driverExits: false,
-        carSurrendered: false,
-        driverFleesInCar: false,
-        driverResists: false,
-        playerEnergyLoss: 0,
-        playerStressGain: 7,
-        negotiationOffer: null,
-        callsPoliceImmediately: false,
-        revealPersonality: true,
-        closeAfterDelaySec: null,
-      };
-    }
-
-    if (p === 'brave') {
-      if ((isGun || scene.weaponPressed || currentFear >= 45) && Math.random() < 0.65) {
-        const reluctantCash = Math.max(120, Math.round((driver.cashOnHand * 0.65) / 10) * 10);
-        return {
-          nextPhase: 'handing_money',
-          nextExpression: 'defiant',
-          victimDecisionTag: 'Pewny siebie · Niechętnie płaci',
-          fearDelta: 10,
-          dialogue: `„Tchórz z bronią... Masz ${reluctantCash.toLocaleString('pl-PL')} zł, ale zapamiętam Cię na długo!”`,
-          statusNote: `Pewny siebie kierowca niechętnie oddał ${reluctantCash.toLocaleString('pl-PL')} zł pod groźbą broni.`,
-          cashGained: reluctantCash,
-          driverExits: false,
-          carSurrendered: false,
-          driverFleesInCar: false,
-          driverResists: false,
-          playerEnergyLoss: 0,
-          playerStressGain: 9,
-          negotiationOffer: null,
-          callsPoliceImmediately: true,
-          revealPersonality: true,
-          closeAfterDelaySec: null,
-        };
-      }
+  // =========================================================================
+  // 6. TEXT FAMILY BLIK VIA STOLEN PHONE ("Napisz do bliskich o pilną gotówkę")
+  // =========================================================================
+  if (action === 'text_family_blik') {
+    if (scene.familyBlikTexted) {
       return {
         nextPhase: 'confronting',
-        nextExpression: 'defiant',
-        victimDecisionTag: 'Pewny siebie · Odmawia!',
-        fearDelta: 4,
-        dialogue: '„Nie dostaniesz ode mnie ani grosza! Ludzie wszystko widzą — przyłóż mocniej albo spadaj!”',
-        statusNote: 'Pewny siebie kierowca odmawia współpracy — przyłóż broń albo wyrzuć go z auta!',
+        nextExpression: 'terrified',
+        victimDecisionTag: 'SMS do bliskich wysłany',
+        fearDelta: 0,
+        dialogue: '„Przecież już wysłałem rozpaczliwy SMS do żony z Twoim numerem BLIK! Ktoś zaraz odeśle przelew!”',
+        statusNote: 'SMS z prośbą o pilny przelew BLIK został już wysłany z telefonu ofiary.',
         cashGained: 0,
         driverExits: false,
         carSurrendered: false,
         driverFleesInCar: false,
         driverResists: false,
         playerEnergyLoss: 0,
-        playerStressGain: 7,
+        playerStressGain: 1,
         negotiationOffer: null,
-        callsPoliceImmediately: true,
+        callsPoliceImmediately: false,
         revealPersonality: true,
         closeAfterDelaySec: null,
       };
     }
 
-    // Aggressive ("Wkurzony")
+    const familyAmount = Math.max(500, Math.round((700 + Math.random() * 1800) / 100) * 100);
     return {
-      nextPhase: 'driver_resisting',
-      nextExpression: 'angry',
-      victimDecisionTag: 'Wkurzony · Stawia opór!',
-      fearDelta: 0,
-      dialogue: '„Chcesz moich pieniędzy?! To masz!” *uderza drzwiami i odpycha Cię z impetem*',
-      statusNote: 'Wkurzony kierowca stawił fizyczny opór i ruszył z miejsca!',
-      cashGained: 0,
+      nextPhase: 'handing_money',
+      nextExpression: 'terrified',
+      victimDecisionTag: 'Wysyła SMS do bliskich o pilną kasę',
+      fearDelta: 16,
+      dialogue: `„Piszę na Messengerze / SMS do bliskich z mojego telefonu: „Cześć kochanie, mam pilną stówkę do zapłaty w warsztacie, odeślij pilnie ${familyAmount.toLocaleString('pl-PL')} zł BLIKiem na ten numer!”... Już wysłane!”`,
+      statusNote: `Bliski kierowcy odkmenił SMS i odesłał pilny przelew BLIK na kwotę ${familyAmount.toLocaleString('pl-PL')} zł!`,
+      cashGained: familyAmount,
       driverExits: false,
       carSurrendered: false,
-      driverFleesInCar: true,
-      driverResists: true,
-      playerEnergyLoss: 12,
-      playerStressGain: 14,
+      driverFleesInCar: false,
+      driverResists: false,
+      playerEnergyLoss: 0,
+      playerStressGain: 5,
       negotiationOffer: null,
-      callsPoliceImmediately: true,
+      callsPoliceImmediately: Math.random() < 0.25,
       revealPersonality: true,
-      closeAfterDelaySec: 1.7,
+      closeAfterDelaySec: null,
     };
   }
 
@@ -2628,6 +2578,9 @@ export interface ActiveForcedRideState {
   phoneStolen: boolean;
   stolenPhoneValuePln: number;
   distanceDrivenPx: number;
+  cashTaken: boolean;
+  blikDemanded: boolean;
+  familyBlikTexted: boolean;
   ejectionSummary: {
     reportedToPolice: boolean;
     cleanEscapeChancePct: number;
