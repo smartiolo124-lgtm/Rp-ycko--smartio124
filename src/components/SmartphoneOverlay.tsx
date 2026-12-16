@@ -98,6 +98,7 @@ import {
 } from './phone/PhoneUtilitiesApps';
 import { CasinoView } from './CasinoView';
 import { TradingView } from './TradingView';
+import { StolenVictimPhoneModal } from './StolenVictimPhoneModal';
 import { PhoneUberDriverApp } from './phone/PhoneUberDriverApp';
 import { PhoneDatingPortalApp } from './phone/PhoneDatingPortalApp';
 import { getUnreadDatingMatchesCount } from '../game/datingPortal';
@@ -266,6 +267,7 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
   const [pendingTarget, setPendingTarget] = useState<ActiveContactTarget | null>(null);
   const [storeInitialTab, setStoreInitialTab] = useState<'shop' | 'service'>('shop');
   const [browserInitialSite, setBrowserInitialSite] = useState<string | null>(null);
+  const [openVictimPhoneOverlay, setOpenVictimPhoneOverlay] = useState(false);
 
   // Minimized live floating window drag position
   const [miniPos, setMiniPos] = useState<{ x: number; y: number }>(() => {
@@ -1028,6 +1030,27 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                 </button>
               </div>
 
+              {(save.stolenVictimPhones || []).some((p) => p.disposedStatus === 'active') && (
+                <div className="rounded-2xl border border-amber-400/60 bg-amber-950/75 px-3 py-2 text-amber-100 shadow-sm flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold text-amber-300 leading-tight">
+                      📱 Skradziony telefon ofiary (
+                      {(save.stolenVictimPhones || []).filter((p) => p.disposedStatus === 'active').length})
+                    </p>
+                    <p className="text-[10px] text-amber-100/85 truncate leading-tight">
+                      Napisz do bliskich o pilny przelew BLIK
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOpenVictimPhoneOverlay(true)}
+                    className="rounded-xl bg-amber-500 hover:bg-amber-400 px-2.5 py-1.5 text-[10px] font-black text-slate-950 cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    Otwórz
+                  </button>
+                </div>
+              )}
+
               {/* Apps Grid */}
               <div
                 className={`grid gap-2.5 ${
@@ -1756,6 +1779,14 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
       >
         {renderInnerDisplay(false)}
       </div>
+
+      {openVictimPhoneOverlay && (
+        <StolenVictimPhoneModal
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenVictimPhoneOverlay(false)}
+        />
+      )}
     </div>
   );
 };

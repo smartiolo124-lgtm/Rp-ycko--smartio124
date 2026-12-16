@@ -19,9 +19,9 @@ interface ForcedRidePanelProps {
   onSelectDestination: (dest: ForcedRideDestinationOption) => void;
   onChangeDrivingStyle: (style: ForcedRideDrivingStyle) => void;
   onStealPhone: () => void;
-  onDemandCash: () => void;
-  onDemandBlik: () => void;
-  onTextFamilyBlik: () => void;
+  onDemandCash: (amount: number) => void;
+  onDemandBlik: (amount: number) => void;
+  onOpenVictimPhone: () => void;
   onOrderDriverExit: (stealPhoneToo: boolean) => void;
   onTakeDriverWheel: () => void;
   onAbortExit: () => void;
@@ -38,7 +38,7 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
   onStealPhone,
   onDemandCash,
   onDemandBlik,
-  onTextFamilyBlik,
+  onOpenVictimPhone,
   onOrderDriverExit,
   onTakeDriverWheel,
   onAbortExit,
@@ -46,6 +46,7 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
   const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
   const [destTab, setDestTab] = useState<'secluded' | 'addresses'>('secluded');
   const [addressQuery, setAddressQuery] = useState('');
+  const [demandAmount, setDemandAmount] = useState<number>(250);
   const [showDestPicker, setShowDestPicker] = useState<boolean>(
     ride.phase === 'choosing_address'
   );
@@ -190,6 +191,15 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
             >
               {ride.ejectionSummary.message}
             </div>
+            {ride.phoneStolen && (
+              <button
+                type="button"
+                onClick={onOpenVictimPhone}
+                className="w-full min-h-[36px] rounded-xl border border-amber-400/70 bg-amber-950/85 hover:bg-amber-900 text-amber-100 font-black text-[11px] px-3 py-2 cursor-pointer shadow"
+              >
+                📱 Telefon ofiary ({phoneName}) — napisz do bliskich o pilny BLIK
+              </button>
+            )}
             <button
               type="button"
               onClick={onTakeDriverWheel}
@@ -402,51 +412,69 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
               </div>
             </div>
 
-            {/* Action Controls */}
-            <div className="space-y-1.5">
+            {/* Money Coercion: Cash or BLIK */}
+            <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-2 space-y-1.5">
+              <div className="flex items-center justify-between text-[9px] uppercase tracking-wider font-bold text-slate-400">
+                <span>Pieniądze od kierowcy</span>
+                <span className="text-emerald-300 normal-case font-semibold">
+                  {[
+                    ride.cashGained ? `Gotówka +${ride.cashGained} zł` : null,
+                    ride.blikGained ? `BLIK +${ride.blikGained} zł` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'Wybierz kwotę i formę'}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {[100, 250, 500, 1000].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => setDemandAmount(amt)}
+                    className={`rounded-lg border py-1 text-[10px] font-bold cursor-pointer ${
+                      demandAmount === amt
+                        ? 'border-emerald-400 bg-emerald-600 text-white'
+                        : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    {amt} zł
+                  </button>
+                ))}
+              </div>
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  disabled={ride.cashTaken}
-                  onClick={onDemandCash}
-                  className={`min-h-[34px] rounded-xl border px-2 py-1.5 text-[10px] font-bold cursor-pointer ${
-                    ride.cashTaken
-                      ? 'border-slate-800 bg-slate-900 text-slate-500 cursor-not-allowed'
-                      : 'border-amber-500/60 bg-amber-950/85 hover:bg-amber-900 text-amber-100'
-                  }`}
+                  disabled={Boolean(ride.cashDemanded)}
+                  onClick={() => onDemandCash(demandAmount)}
+                  className="min-h-[32px] rounded-xl border border-emerald-500/55 bg-emerald-950/80 hover:bg-emerald-900 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1 text-[10px] font-bold text-emerald-100 cursor-pointer"
                 >
-                  💵 Zażądaj gotówki {ride.cashTaken ? '(Pusta)' : ''}
+                  {ride.cashDemanded
+                    ? `💵 Gotówka (+${ride.cashGained || 0} zł)`
+                    : `💵 Zażądaj gotówki (${demandAmount} zł)`}
                 </button>
                 <button
                   type="button"
-                  disabled={ride.blikDemanded}
-                  onClick={onDemandBlik}
-                  className={`min-h-[34px] rounded-xl border px-2 py-1.5 text-[10px] font-bold cursor-pointer ${
-                    ride.blikDemanded
-                      ? 'border-slate-800 bg-slate-900 text-slate-500 cursor-not-allowed'
-                      : 'border-sky-500/60 bg-sky-950/85 hover:bg-sky-900 text-sky-100'
-                  }`}
+                  disabled={Boolean(ride.blikDemanded || ride.phoneStolen)}
+                  onClick={() => onDemandBlik(demandAmount)}
+                  title={
+                    ride.phoneStolen
+                      ? 'Zabrałeś już kierowcy telefon — nie ma z czego wysłać BLIKa'
+                      : 'Wymuś przelew BLIK na konto mBank (zostawia ślad bankowy)'
+                  }
+                  className="min-h-[32px] rounded-xl border border-sky-500/55 bg-sky-950/80 hover:bg-sky-900 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1 text-[10px] font-bold text-sky-100 cursor-pointer"
                 >
-                  💳 Zażądaj BLIK {ride.blikDemanded ? '(Wysłany)' : ''}
+                  {ride.phoneStolen
+                    ? '📲 Brak tel. (BLIK zabl.)'
+                    : ride.blikDemanded
+                      ? `📲 BLIK (+${ride.blikGained || 0} zł)`
+                      : `📲 Wymuś BLIK (${demandAmount} zł)`}
                 </button>
               </div>
+            </div>
 
-              {ride.phoneStolen && (
-                <button
-                  type="button"
-                  disabled={ride.familyBlikTexted}
-                  onClick={onTextFamilyBlik}
-                  className={`w-full min-h-[34px] rounded-xl border px-2 py-1.5 text-[10px] font-black cursor-pointer ${
-                    ride.familyBlikTexted
-                      ? 'border-slate-800 bg-slate-900 text-slate-500 cursor-not-allowed'
-                      : 'border-purple-500/70 bg-purple-950/90 hover:bg-purple-900 text-purple-100 shadow'
-                  }`}
-                >
-                  📱💬 Napisz do bliskich SMS z prośbą o pilny przelew BLIK {ride.familyBlikTexted ? '(Wysłano)' : ''}
-                </button>
-              )}
-
-              {!ride.phoneStolen && (
+            {/* Action Controls */}
+            <div className="space-y-1.5">
+              {!ride.phoneStolen ? (
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
@@ -463,6 +491,14 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
                     🚪📱 Wyrzuć kierowcę i ukradnij telefon
                   </button>
                 </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenVictimPhone}
+                  className="w-full min-h-[36px] rounded-xl border border-amber-400/70 bg-gradient-to-r from-amber-950/90 to-orange-950/90 hover:from-amber-900 hover:to-orange-900 px-2.5 py-1.5 text-[11px] font-black text-amber-100 cursor-pointer shadow"
+                >
+                  📲 Napisz z telefonu ofiary ({phoneName}) do bliskich o pilny przelew!
+                </button>
               )}
 
               <div className="grid grid-cols-2 gap-1.5">

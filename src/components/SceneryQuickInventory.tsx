@@ -22,35 +22,51 @@ import {
 import { MAX_BACKPACK_CAPACITY, getZabkaItemById } from '../game/realEstate';
 import { EquippedMilitariaGear, SaveGame } from '../game/types';
 import { dispatchInventoryUsedEffect } from './InventoryView';
+import { StolenVictimPhoneModal } from './StolenVictimPhoneModal';
 
 interface SceneryQuickInventoryProps {
   save: SaveGame;
   onUpdateSave: (next: SaveGame) => void;
   onOpenFullInventory: () => void;
   onToast: (type: 'ok' | 'err', text: string) => void;
+  onOpenStolenPhone?: (phoneId?: string) => void;
   inVehicle?: boolean;
   inlineTopBar?: boolean;
 }
 
-type QuickCategory = 'all' | 'consumables' | 'militaria' | 'parts';
+type QuickCategory = 'all' | 'consumables' | 'militaria' | 'parts' | 'stolen_phones';
 
 export const SceneryQuickInventory: React.FC<SceneryQuickInventoryProps> = ({
   save,
   onUpdateSave,
   onOpenFullInventory,
   onToast,
+  onOpenStolenPhone,
   inVehicle = false,
   inlineTopBar = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState<QuickCategory>('all');
   const [dropdownTopPx, setDropdownTopPx] = useState<number>(180);
+  const [fallbackPhoneId, setFallbackPhoneId] = useState<string | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   const backpack = getPlayerBackpack(save);
   const totalItemsCount = backpack.reduce((sum, s) => sum + Math.max(0, s.quantity), 0);
   const strippedParts = save.strippedPartsInventory || [];
+  const activeStolenPhones = (save.stolenVictimPhones || []).filter(
+    (p) => p.disposedStatus === 'active'
+  );
   const equippedGear: EquippedMilitariaGear = getEquippedGear(save);
+
+  const handleOpenPhone = (phoneId?: string) => {
+    setIsOpen(false);
+    if (onOpenStolenPhone) {
+      onOpenStolenPhone(phoneId);
+    } else {
+      setFallbackPhoneId(phoneId || activeStolenPhones[0]?.id || 'open');
+    }
+  };
 
   const hasEquippedWeapon = Boolean(equippedGear.weaponId);
   const hasEquippedBalaclava = Boolean(equippedGear.balaclavaId);
@@ -144,7 +160,9 @@ export const SceneryQuickInventory: React.FC<SceneryQuickInventoryProps> = ({
         >
           <Backpack className="w-3 h-3 text-amber-300 shrink-0" />
           <span>Ekwipunek</span>
-          <span className="font-mono text-[9.5px] opacity-90">({totalItemsCount})</span>
+          <span className="font-mono text-[9.5px] opacity-90">
+            ({totalItemsCount}{activeStolenPhones.length > 0 ? `+${activeStolenPhones.length}📱` : ''})
+          </span>
           {isOpen ? (
             <ChevronUp className="w-3 h-3 shrink-0" />
           ) : (
@@ -310,11 +328,64 @@ export const SceneryQuickInventory: React.FC<SceneryQuickInventoryProps> = ({
                 🔧 Części ({strippedParts.length})
               </button>
             )}
+            {activeStolenPhones.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveCategory('stolen_phones')}
+                className={`rounded-lg px-2 py-1 text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  activeCategory === 'stolen_phones'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-amber-300 hover:bg-amber-950/60'
+                }`}
+              >
+                📱 Tel. ofiar ({activeStolenPhones.length})
+              </button>
+            )}
           </div>
 
           {/* Items Scrollable List */}
           <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5 max-h-[46vh]">
-            {activeCategory === 'parts' ? (
+            {activeStolenPhones.length > 0 && activeCategory === 'all' && (
+              <div className="rounded-xl border border-amber-500/45 bg-amber-950/35 p-2 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-black text-amber-200 truncate">
+                    📱 Skradzione telefony ofiar ({activeStolenPhones.length})
+                  </p>
+                  <p className="text-[10px] text-amber-100/80 truncate">
+                    Napisz do bliskich o pilny BLIK lub sprzedaj aparat
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleOpenPhone(activeStolenPhones[0]?.id)}
+                  className="shrink-0 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 px-2.5 py-1 text-[10px] font-black cursor-pointer"
+                >
+                  Otwórz
+                </button>
+              </div>
+            )}
+            {activeCategory === 'stolen_phones' ? (
+              activeStolenPhones.map((ph) => (
+                <div
+                  key={ph.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-slate-900/70 p-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-amber-200 truncate">📱 {ph.phoneModel}</p>
+                    <p className="text-[10px] text-slate-400 truncate">
+                      Ofiara: {ph.victimName} · Skup: {ph.phoneValuePln} zł
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenPhone(ph.id)}
+                    className="rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 px-2.5 py-1 text-[10px] font-black cursor-pointer shrink-0"
+                  >
+                    Napisz / Sprzedaj
+                  </button>
+                </div>
+              ))
+            ) : activeCategory === 'parts' ? (
               strippedParts.map((pkg) => (
                 <div
                   key={pkg.id}
@@ -430,6 +501,15 @@ export const SceneryQuickInventory: React.FC<SceneryQuickInventoryProps> = ({
             </button>
           </div>
         </div>
+      )}
+      {fallbackPhoneId && !onOpenStolenPhone && (
+        <StolenVictimPhoneModal
+          save={save}
+          initialPhoneId={fallbackPhoneId === 'open' ? null : fallbackPhoneId}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setFallbackPhoneId(null)}
+          onToast={onToast}
+        />
       )}
     </div>
   );

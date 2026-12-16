@@ -519,6 +519,7 @@ import { GsmShopPanel } from './phone/GsmShopPanel';
 import { CarjackingPanel } from './CarjackingPanel';
 import { ForcedRidePanel } from './ForcedRidePanel';
 import { DziuplaDriveInModal } from './DziuplaDriveInModal';
+import { StolenVictimPhoneModal } from './StolenVictimPhoneModal';
 import {
   ActiveCarjackingScene,
   ActiveForcedRideState,
@@ -538,15 +539,17 @@ import {
   getInitialDriverDialogue,
   getPlayerRobberyWeapon,
   isCarjackableTrafficCar,
+  registerStolenVictimPhone,
   resolveCarjackingIncidentReport,
   resolveCarjackingMoneyTaken,
   resolveCarjackingVehicleStolen,
+  resolveDriverMoneyRequest,
   resolveForcedRideDriverEjection,
   resolveUnattendedIdlingCarTheft,
   retrieveCarFromDziuplaToDrive,
   sellCarAtDziuplaFence,
   storeCarInDziuplaUnlimited,
-  clampNum,
+  TrafficDriverProfile,
 } from '../game/carjackingSystem';
 import { VehicleSeatPicker } from './VehicleSeatPicker';
 import {
@@ -624,6 +627,10 @@ interface UberSessionState {
   finalWalkPos: Vec2;
   timerSec: number;
   destLabel: string;
+  driver?: TrafficDriverProfile;
+  askedCash?: boolean;
+  askedBlik?: boolean;
+  driverReply?: string | null;
 }
 
 interface ActiveCarDriveState {
@@ -1514,6 +1521,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [wcUsePowderGrams, setWcUsePowderGrams] = useState<number>(0.5);
   const [openCarStashModal, setOpenCarStashModal] = useState(false);
   const [openInventoryModal, setOpenInventoryModal] = useState(false);
+  const [openStolenPhoneId, setOpenStolenPhoneId] = useState<string | null>(null);
+  const [passengerAskAmount, setPassengerAskAmount] = useState<number>(100);
   const [openCarSleepModal, setOpenCarSleepModal] = useState(false);
   const [selectedInmateId, setSelectedInmateId] = useState<PrisonInmateId | null>(null);
   const [nearbyInmateId, setNearbyInmateId] = useState<PrisonInmateId | null>(null);
@@ -1561,11 +1570,21 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     x: number;
     y: number;
     angle: number;
+    driver?: TrafficDriverProfile;
+    askedCash?: boolean;
+    askedBlik?: boolean;
+    driverReply?: string | null;
   } | null>(null);
   const passengerCarContextRef = useRef(passengerCarContext);
   passengerCarContextRef.current = passengerCarContext;
 
   const [uberSelectedSeat, setUberSelectedSeat] = useState<VehicleSeatId>('rear_right');
+  const [uberAskState, setUberAskState] = useState<{
+    driverName: string;
+    askedCash: boolean;
+    askedBlik: boolean;
+    driverReply: string | null;
+  } | null>(null);
 
   const [activeAlarmBanner, setActiveAlarmBanner] = useState(false);
   const [policeAlertActive, setPoliceAlertActive] = useState(false);
@@ -1662,6 +1681,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       Boolean(openWcToiletModal) ||
       openCarStashModal ||
       openInventoryModal ||
+      Boolean(openStolenPhoneId) ||
       openCarSleepModal ||
       openHospitalModal ||
       openPoliceStationModal ||
@@ -2972,16 +2992,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       }
       return;
     }
-    if (
-      seatId === 'front_right' &&
-      !liveCar.abandonedForPlayer &&
-      liveCar.standingKind !== 'idling_unattended' &&
-      isCarjackableTrafficCar(liveCar) &&
-      getPlayerRobberyWeapon(saveRef.current)
-    ) {
-      handleStartForcedRide(liveCar, 'front_right');
-      return;
-    }
     const metrics = getTrafficCarSeatMetrics(liveCar);
     const validSeat = normalizePassengerSeatForVehicle(seatId, {
       seatsCount: metrics.seatsCount,
@@ -3008,6 +3018,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     nearbyTrafficCarRef.current = null;
     nearbyTrafficCarIdRef.current = null;
     setNearbyTrafficCar(null);
+    const driverProfile = liveCar.abandonedForPlayer
+      ? undefined
+      : createDriverProfileForTrafficCar(liveCar);
     setPassengerCarContext({
       kind: 'traffic_car',
       carId: liveCar.id,
@@ -3022,6 +3035,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       x: liveCar.x,
       y: liveCar.y,
       angle: carAngle,
+      driver: driverProfile,
+      askedCash: false,
+      askedBlik: false,
+      driverReply: null,
     });
     const synced = syncPlayerLocationState(saveRef.current, {
       zone: 'auto',
@@ -3230,6 +3247,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
     let nextSaveState = sNow;
     let saveMutated = false;
+    let takenPhoneRecordId: string | null = baseScene.stolenPhoneRecordId ?? null;
 
     if (ev.cashGained > 0) {
       const moneyRes = resolveCarjackingMoneyTaken(nextSaveState, {
@@ -3249,6 +3267,18 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       if (moneyRes.reported) {
         triggerPolicePatrolAlertNear(baseScene.carX, baseScene.carY);
       }
+    }
+
+    if (ev.takesVictimPhone && !baseScene.phoneTaken) {
+      const reg = registerStolenVictimPhone(nextSaveState, { driver: baseScene.driver });
+      nextSaveState = reg.nextState;
+      saveMutated = true;
+      takenPhoneRecordId = reg.phoneRecord.id;
+      playLiveSfx('cash');
+      showToast(
+        'ok',
+        `📱 Zabrałeś kierowcy ${reg.phoneRecord.phoneModel}! Możesz teraz napisać z niego do bliskich ofiary o pilny BLIK.`
+      );
     }
 
     if (ev.driverResists || (ev.driverFleesInCar && ev.callsPoliceImmediately)) {
@@ -3288,6 +3318,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     }
 
     if (saveMutated) {
+      saveRef.current = nextSaveState;
       onUpdateSaveRef.current(nextSaveState);
     }
 
@@ -3338,6 +3369,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         (ev.marksWeaponShown || ev.marksWeaponPressed || ev.marksThreatened ? 1 : 0),
       driverPulledOut: baseScene.driverPulledOut || Boolean(ev.driverPulledOut),
       moneyTaken: baseScene.moneyTaken || ev.cashGained > 0,
+      phoneTaken: Boolean(baseScene.phoneTaken || ev.takesVictimPhone),
+      stolenPhoneRecordId: takenPhoneRecordId,
       driverExited: baseScene.driverExited || ev.driverExits,
       carSurrendered: baseScene.carSurrendered || ev.carSurrendered,
       negotiationOfferedAmount:
@@ -3442,6 +3475,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       witnessAlertX,
       witnessAlertY,
       moneyTaken: false,
+      phoneTaken: false,
+      stolenPhoneRecordId: null,
       driverExited: false,
       carSurrendered: false,
       negotiationOfferedAmount: null,
@@ -3699,7 +3734,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     showToast('ok', cancelRes.message);
   };
 
-  const handleStartForcedRide = (car: LiveTrafficCar, desiredSeat: VehicleSeatId = 'front_right') => {
+  const handleStartForcedRide = (
+    car: LiveTrafficCar,
+    desiredSeat: VehicleSeatId = 'front_right',
+    existingDriver?: TrafficDriverProfile
+  ) => {
     const sNow = saveRef.current;
     const weapon = getPlayerRobberyWeapon(sNow);
     if (!weapon) {
@@ -3712,7 +3751,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       return;
     }
     ensureTrafficCarVehicleIdentity(liveCar);
-    const driver = createDriverProfileForTrafficCar(liveCar);
+    const driver = existingDriver ?? createDriverProfileForTrafficCar(liveCar);
     const metrics = getTrafficCarSeatMetrics(liveCar);
     const validSeat = normalizePassengerSeatForVehicle(desiredSeat, {
       seatsCount: metrics.seatsCount,
@@ -3758,6 +3797,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       x: liveCar.x,
       y: liveCar.y,
       angle: carAngle,
+      driver,
     });
 
     const newRide: ActiveForcedRideState = {
@@ -3775,10 +3815,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       fearLevel: weapon.kind === 'firearm' ? 78 : 64,
       phoneStolen: false,
       stolenPhoneValuePln: driver.phoneValuePln || 850,
-      distanceDrivenPx: 0,
-      cashTaken: false,
+      stolenPhoneRecordId: null,
+      cashDemanded: false,
       blikDemanded: false,
-      familyBlikTexted: false,
+      cashGained: 0,
+      blikGained: 0,
+      distanceDrivenPx: 0,
       ejectionSummary: null,
     };
     forcedRideRef.current = newRide;
@@ -3806,7 +3848,226 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     if (!ctx || ctx.kind !== 'traffic_car' || ctx.canTakeDriverSeat) return;
     const liveCar = trafficCarsRef.current.find((c) => c.id === ctx.carId);
     if (!liveCar) return;
-    handleStartForcedRide(liveCar, currentSeatIdRef.current);
+    handleStartForcedRide(liveCar, currentSeatIdRef.current, ctx.driver);
+  };
+
+  const handleAskSeatedDriverForMoney = (method: 'cash' | 'blik', amount: number) => {
+    const ctx = passengerCarContextRef.current;
+    if (!ctx || ctx.kind !== 'traffic_car' || ctx.canTakeDriverSeat) return;
+    if (method === 'cash' && ctx.askedCash) {
+      showToast('err', 'Już pytałeś tego kierowcę o gotówkę w tym kursie.');
+      return;
+    }
+    if (method === 'blik' && ctx.askedBlik) {
+      showToast('err', 'Już prosiłeś tego kierowcę o przelew BLIK w tym kursie.');
+      return;
+    }
+    const liveCar = trafficCarsRef.current.find((c) => c.id === ctx.carId);
+    const driver =
+      ctx.driver ??
+      (liveCar
+        ? createDriverProfileForTrafficCar(ensureTrafficCarVehicleIdentity(liveCar))
+        : createDriverProfileForTrafficCar({
+            id: ctx.carId,
+            brand: ctx.brand,
+            modelName: ctx.modelName,
+            plateNumber: ctx.plateNumber,
+            x: ctx.x,
+            y: ctx.y,
+            carClass: ctx.carClass,
+            paintHex: '#334155',
+            length: 44,
+            width: 22,
+            speed: 0,
+            maxSpeed: 120,
+            lane: 0,
+            axis: 'ew',
+            dir: 1,
+            braking: true,
+          } as LiveTrafficCar));
+
+    const locationLabel = getRoadZoneInfoAtPoint(ctx.x, ctx.y).roadName;
+    const res = resolveDriverMoneyRequest(saveRef.current, {
+      mode: 'peaceful_ask',
+      method,
+      requestedAmount: amount,
+      driver,
+      locationLabel,
+    });
+
+    saveRef.current = res.nextState;
+    onUpdateSaveRef.current(res.nextState);
+
+    if (res.accepted) {
+      playLiveSfx('cash');
+    } else {
+      playLiveSfx('horn');
+    }
+
+    if (res.shouldEjectPlayer) {
+      showToast('err', res.message);
+      handleExitPassengerVehicle();
+      return;
+    }
+
+    setPassengerCarContext({
+      ...ctx,
+      driver,
+      askedCash: method === 'cash' ? true : ctx.askedCash,
+      askedBlik: method === 'blik' ? true : ctx.askedBlik,
+      driverReply: res.driverDialogue,
+    });
+    showToast(res.accepted ? 'ok' : 'err', res.message);
+  };
+
+  const handleAskUberDriverForMoney = (method: 'cash' | 'blik', amount: number) => {
+    const ub = uberRef.current;
+    const ch = charRef.current;
+    if (!ub.active || ch.mode !== 'in_uber') return;
+    if (method === 'cash' && ub.askedCash) {
+      showToast('err', 'Już pytałeś kierowcę Ubera o gotówkę w tym kursie.');
+      return;
+    }
+    if (method === 'blik' && ub.askedBlik) {
+      showToast('err', 'Już prosiłeś kierowcę Ubera o przelew BLIK w tym kursie.');
+      return;
+    }
+    const uberDriver =
+      ub.driver ??
+      createDriverProfileForTrafficCar({
+        id: 'uber_live_driver',
+        axis: 'ew',
+        lane: 1,
+        x: ub.x,
+        y: ub.y,
+        length: 46,
+        width: 22,
+        speed: 190,
+        maxSpeed: 190,
+        paintHex: '#18181b',
+        carClass: 'sedan',
+        braking: false,
+        brand: 'Toyota',
+        modelName: 'Corolla (Uber)',
+        marketValue: 115000,
+      } as LiveTrafficCar);
+    ub.driver = uberDriver;
+
+    const locationLabel = getRoadZoneInfoAtPoint(ub.x, ub.y).roadName;
+    const res = resolveDriverMoneyRequest(saveRef.current, {
+      mode: 'peaceful_ask',
+      method,
+      requestedAmount: amount,
+      driver: uberDriver,
+      locationLabel,
+    });
+
+    saveRef.current = res.nextState;
+    onUpdateSaveRef.current(res.nextState);
+
+    if (res.accepted) {
+      playLiveSfx('cash');
+    } else {
+      playLiveSfx('horn');
+    }
+
+    if (res.shouldEjectPlayer) {
+      const snapped = snapPointToNearestRoad(ub.x, ub.y);
+      ch.x = snapped.walkPoint.x;
+      ch.y = snapped.walkPoint.y;
+      ch.mode = 'free_roam';
+      ch.waypoints = [];
+      const leaveEast = ub.y > (STREET_Y_TOP + STREET_Y_BOTTOM) / 2;
+      ub.phase = 'leaving';
+      ub.waypoints = [
+        { x: ub.x, y: leaveEast ? LANE_1_Y : LANE_0_Y },
+        { x: leaveEast ? WORLD_W + 140 : -140, y: leaveEast ? LANE_1_Y : LANE_0_Y },
+      ];
+      activeDestMarkerRef.current = null;
+      setCharModeHud('free_roam');
+      setUberAskState(null);
+      const synced = syncPlayerLocationState(saveRef.current, {
+        zone: 'zewnatrz',
+        x: ch.x,
+        y: ch.y,
+      });
+      saveRef.current = synced.nextState;
+      onUpdateSaveRef.current(synced.nextState);
+      playLiveSfx('door');
+      showToast('err', res.message);
+      return;
+    }
+
+    ub.askedCash = method === 'cash' ? true : ub.askedCash;
+    ub.askedBlik = method === 'blik' ? true : ub.askedBlik;
+    ub.driverReply = res.driverDialogue;
+    setUberAskState({
+      driverName: uberDriver.name,
+      askedCash: Boolean(ub.askedCash),
+      askedBlik: Boolean(ub.askedBlik),
+      driverReply: ub.driverReply ?? null,
+    });
+    showToast(res.accepted ? 'ok' : 'err', res.message);
+  };
+
+  const handleDemandForcedRideMoney = (method: 'cash' | 'blik', amount: number) => {
+    const cur = forcedRideRef.current;
+    if (!cur || cur.phase === 'driver_ejected') return;
+    const liveCar = trafficCarsRef.current.find((c) => c.id === cur.carId);
+    const carX = liveCar ? liveCar.x : charRef.current.x;
+    const carY = liveCar ? liveCar.y : charRef.current.y;
+    const sNow = saveRef.current;
+    const secluded = evaluateSecludedLocation({
+      x: carX,
+      y: carY,
+      currentTimeMinutes: sNow.currentTimeMinutes,
+      trafficCars: trafficCarsRef.current,
+      pedestrians: pedestriansRef.current,
+      excludeCarId: cur.carId,
+    });
+    const locationLabel = getRoadZoneInfoAtPoint(carX, carY).roadName;
+
+    const res = resolveDriverMoneyRequest(sNow, {
+      mode: 'forced_demand',
+      method,
+      requestedAmount: amount,
+      driver: cur.driver,
+      weaponName: cur.weapon.name,
+      fearLevel: cur.fearLevel,
+      locationLabel,
+      witnessesCount: secluded.nearbyPedCount + Math.min(2, secluded.nearbyTrafficCount),
+      wasDaylight: !secluded.isNight,
+      phoneStolen: cur.phoneStolen,
+    });
+
+    if (res.error) {
+      showToast('err', res.error);
+      return;
+    }
+
+    saveRef.current = res.nextState;
+    onUpdateSaveRef.current(res.nextState);
+
+    if (res.accepted) {
+      playLiveSfx('cash');
+    } else {
+      playLiveSfx('horn');
+    }
+    if (res.reportedToPolice) {
+      triggerPolicePatrolAlertNear(carX, carY);
+    }
+
+    const nextRide: ActiveForcedRideState = {
+      ...cur,
+      driverDialogue: res.driverDialogue,
+      cashDemanded: method === 'cash' ? true : cur.cashDemanded,
+      blikDemanded: method === 'blik' ? true : cur.blikDemanded,
+      cashGained: (cur.cashGained || 0) + (method === 'cash' ? res.grantedAmount : 0),
+      blikGained: (cur.blikGained || 0) + (method === 'blik' ? res.grantedAmount : 0),
+    };
+    forcedRideRef.current = nextRide;
+    setActiveForcedRide(nextRide);
+    showToast(res.accepted ? 'ok' : 'err', res.message);
   };
 
   const handleSelectForcedRideDestination = (dest: ForcedRideDestinationOption) => {
@@ -3862,99 +4123,18 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     showToast('ok', `${meta.icon} Styl jazdy: ${meta.label} (~${meta.displayKmh} km/h).`);
   };
 
-  const handleExecuteForcedRideAction = (action: CarjackingAction) => {
-    const cur = forcedRideRef.current;
-    if (!cur) return;
-    const sNow = saveRef.current;
-    const hasBalaclava = Boolean(sNow.equippedGear?.balaclavaId);
-
-    const evalRes = evaluateDriverRobberyAction({
-      scene: {
-        carId: cur.carId,
-        driver: cur.driver,
-        weapon: cur.weapon,
-        phase: 'confronting',
-        phaseTimerSec: 0,
-        approachProgress: 1,
-        driverExitProgress: 0,
-        moneyHandoverProgress: 0,
-        cashFlyingAmount: 0,
-        driverFootX: 0,
-        driverFootY: 0,
-        driverFootAngle: 0,
-        driverHandsUp: true,
-        driverCallingPolice: false,
-        driverDialogue: cur.driverDialogue,
-        statusNote: '',
-        witnessCount: 1,
-        witnessCallingPolice: false,
-        witnessAlertX: 0,
-        witnessAlertY: 0,
-        moneyTaken: cur.cashTaken,
-        driverExited: false,
-        carSurrendered: false,
-        negotiationOfferedAmount: null,
-        personalityRevealed: true,
-        resolvedEnded: false,
-        fearLevel: cur.fearLevel,
-        weaponShown: true,
-        weaponPressed: true,
-        threatenedVerbally: true,
-        intimidationStepCount: 2,
-        driverPulledOut: false,
-        victimDecisionTag: '',
-        carX: 0,
-        carY: 0,
-        carAngle: 0,
-        carLength: 4.5,
-        carWidth: 1.8,
-      },
-      action,
-      hasBalaclava,
-    });
-
-    const cashGained = evalRes.cashGained;
-    const nextCash = Math.round(((sNow.cashBalance || 0) + cashGained) * 100) / 100;
-    const nextStress = clampNum((sNow.stress || 0) + evalRes.playerStressGain, 0, 100);
-
-    const nextRide: ActiveForcedRideState = {
-      ...cur,
-      driverDialogue: evalRes.dialogue,
-      fearLevel: clampNum(cur.fearLevel + evalRes.fearDelta, 0, 100),
-      cashTaken: cur.cashTaken || cashGained > 0 || action === 'demand_cash',
-      blikDemanded: cur.blikDemanded || action === 'demand_blik',
-      familyBlikTexted: cur.familyBlikTexted || action === 'text_family_blik',
-    };
-    forcedRideRef.current = nextRide;
-    setActiveForcedRide(nextRide);
-
-    let nextSave = {
-      ...sNow,
-      cashBalance: nextCash,
-      stress: nextStress,
-    };
-    if (evalRes.callsPoliceImmediately) {
-      triggerPolicePatrolAlertNear(charRef.current.x, charRef.current.y);
-      playLiveSfx('alarm');
-    } else if (cashGained > 0) {
-      playLiveSfx('cash');
-    }
-
-    saveRef.current = nextSave;
-    onUpdateSaveRef.current(nextSave);
-
-    if (evalRes.statusNote) {
-      showToast(evalRes.callsPoliceImmediately ? 'err' : 'ok', evalRes.statusNote);
-    }
-  };
-
   const handleStealForcedRidePhone = () => {
     const cur = forcedRideRef.current;
     if (!cur || cur.phoneStolen) return;
     const phoneName = cur.driver.phoneModel || 'telefon';
+    const reg = registerStolenVictimPhone(saveRef.current, { driver: cur.driver });
+    saveRef.current = reg.nextState;
+    onUpdateSaveRef.current(reg.nextState);
+
     const nextRide: ActiveForcedRideState = {
       ...cur,
       phoneStolen: true,
+      stolenPhoneRecordId: reg.phoneRecord.id,
       driverDialogue: `„Masz mój ${phoneName}, zabierz go sobie! Nie zadzwonię po nikogo, przysięgam!”`,
     };
     forcedRideRef.current = nextRide;
@@ -3962,7 +4142,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     playLiveSfx('cash');
     showToast(
       'ok',
-      `📱 Zabrałeś kierowcy ${phoneName} — po wyrzuceniu z auta nie wezwie tak szybko policji na 112!`
+      `📱 Zabrałeś kierowcy ${phoneName}! Możesz teraz napisać z niego do bliskich ofiary o pilny BLIK albo sprzedać aparat.`
     );
   };
 
@@ -3992,6 +4172,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       secluded,
       drivingStyle: cur.drivingStyle,
       stealPhoneNow: stealPhoneFinal,
+      existingStolenPhoneId: cur.stolenPhoneRecordId,
       locationLabel,
       parkX: carX,
       parkY: carY,
@@ -4038,6 +4219,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       phase: 'driver_ejected',
       waypoints: [],
       phoneStolen: stealPhoneFinal,
+      stolenPhoneRecordId: res.stolenPhoneRecord?.id ?? cur.stolenPhoneRecordId ?? null,
       driverDialogue: stealPhoneFinal
         ? '„Wysiadam! Zostawiam auto i telefon, tylko daj mi uciec!”'
         : '„Wysiadam! Pożałujesz tego, dzwonię na policję!”',
@@ -4836,6 +5018,23 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       const spawnX = clamp(pickupCurb.x + (spawnFromLeft ? -280 : 280), -90, WORLD_W + 90);
       const spawnY = pickupRoadPos.y;
       const dropoffCurb: Vec2 = { ...target.curbPoint };
+      const uberDriver = createDriverProfileForTrafficCar({
+        id: `uber_${Date.now().toString(36)}`,
+        axis: 'ew',
+        lane: 1,
+        x: spawnX,
+        y: spawnY,
+        length: 46,
+        width: 22,
+        speed: 190,
+        maxSpeed: 190,
+        paintHex: '#18181b',
+        carClass: 'sedan',
+        braking: false,
+        brand: 'Toyota',
+        modelName: 'Corolla (Uber)',
+        marketValue: 115000,
+      } as LiveTrafficCar);
       uberRef.current = {
         active: true,
         phase: 'pickup',
@@ -4848,7 +5047,21 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         finalWalkPos: { ...target.walkPoint },
         timerSec: 0,
         destLabel: target.label,
+        driver: {
+          ...uberDriver,
+          brand: 'Toyota',
+          modelName: 'Corolla (Uber)',
+        },
+        askedCash: false,
+        askedBlik: false,
+        driverReply: null,
       };
+      setUberAskState({
+        driverName: uberDriver.name,
+        askedCash: false,
+        askedBlik: false,
+        driverReply: null,
+      });
       activeDestMarkerRef.current = { x: target.walkPoint.x, y: target.walkPoint.y, label: target.label };
       setCharModeHud('waiting_uber');
       setNavOpen(false);
@@ -6167,6 +6380,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             ch.mode = 'in_uber';
             ch.x = ub.x;
             ch.y = ub.y;
+            setCharModeHud('in_uber');
             playLiveSfx('door');
           }
         } else if (ub.phase === 'boarding') {
@@ -6203,6 +6417,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             ch.y = ub.finalWalkPos.y;
             ch.mode = 'free_roam';
             activeDestMarkerRef.current = null;
+            setCharModeHud('free_roam');
+            setUberAskState(null);
             playLiveSfx('door');
             showToast('ok', `Uber dowiózł Cię na miejsce: ${ub.destLabel}.`);
           }
@@ -11518,26 +11734,28 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           </div>
         )}
 
-        {/* Floating Top-Left Pill: HARMONOGRAM DNIA (AUTO) + Interactive Auto-Praca Panel */}
+        {/* Floating Top-Left Pill: HARMONOGRAM DNIA (AUTO) */}
         {!inPrison && !mordLukHud && !isCompactCockpitDriving && (
-          <div className="pointer-events-none absolute top-2.5 left-2.5 z-25 flex flex-col items-start">
-            <button
-              type="button"
-              onClick={() => {
-                setScheduleMenuOpen((v) => !v);
-                setWeatherMenuOpen(false);
-              }}
-              className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] sm:text-[11px] font-bold tracking-wide uppercase transition-colors cursor-pointer ${
-                autoWorkRunning ? 'text-emerald-300' : 'text-slate-200 hover:text-white'
-              }`}
-            >
-              <Calendar className={`w-3.5 h-3.5 shrink-0 ${autoWorkRunning ? 'text-emerald-400' : 'text-sky-400'}`} />
-              <span>
-                {autoWorkRunning && autoWorkProgress
-                  ? `AUTO-PRACA • ${autoWorkProgress.actionLabel}`
-                  : 'HARMONOGRAM DNIA (AUTO)'}
-              </span>
-            </button>
+          <>
+            <div className="pointer-events-none absolute top-2.5 left-2.5 z-25 flex flex-col items-start">
+              <button
+                type="button"
+                onClick={() => {
+                  setScheduleMenuOpen((v) => !v);
+                  setWeatherMenuOpen(false);
+                }}
+                className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] sm:text-[11px] font-bold tracking-wide uppercase transition-colors cursor-pointer ${
+                  autoWorkRunning ? 'text-emerald-300' : 'text-slate-200 hover:text-white'
+                }`}
+              >
+                <Calendar className={`w-3.5 h-3.5 shrink-0 ${autoWorkRunning ? 'text-emerald-400' : 'text-sky-400'}`} />
+                <span>
+                  {autoWorkRunning && autoWorkProgress
+                    ? `AUTO-PRACA • ${autoWorkProgress.actionLabel}`
+                    : 'HARMONOGRAM DNIA (AUTO)'}
+                </span>
+              </button>
+            </div>
 
             <AutoWorkSchedulePanel
               save={save}
@@ -11549,8 +11767,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               autoWorkRunning={autoWorkRunning}
               onAutoWorkRunningChange={handleAutoWorkRunningChange}
               onLiveProgressChange={setAutoWorkProgress}
+              boundsRef={containerRef}
             />
-          </div>
+          </>
         )}
 
         {/* First-person Car Interior Cockpit Overlay (Steering wheel, hood, mirrors, wipers) when Cockpit 3D is active */}
@@ -13888,7 +14107,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             </div>
           )}
 
-          {/* 4c-11d. Active Uber Passenger Ride HUD Bar with USB Phone Charging */}
+          {/* 4c-11d. Active Uber Passenger Ride HUD Bar with Driver Money Request & USB Charging */}
           {charModeHud === 'in_uber' && (() => {
             const maxCapNow = getActivePhoneMaxChargeCap(save);
             const batteryPctNow = Math.max(
@@ -13899,6 +14118,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               getEffectivePhoneChargeSource(save) === 'auto' && batteryPctNow < maxCapNow;
             const isFullNow = batteryPctNow >= maxCapNow;
             const destLabel = uberRef.current.destLabel || 'Cel podróży';
+            const driverNameNow = uberAskState?.driverName || uberRef.current.driver?.name || 'Kierowca Ubera';
+            const askedUberCash = Boolean(uberAskState?.askedCash ?? uberRef.current.askedCash);
+            const askedUberBlik = Boolean(uberAskState?.askedBlik ?? uberRef.current.askedBlik);
+            const uberDriverReply = uberAskState?.driverReply ?? uberRef.current.driverReply ?? null;
             return (
               <div className="w-full rounded-2xl border-2 border-emerald-400/85 bg-zinc-950/95 backdrop-blur px-3.5 py-2.5 text-white shadow-2xl space-y-2">
                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -13910,10 +14133,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       <span className="truncate">Przejazd → {destLabel}</span>
                     </div>
                     <div className="text-[11px] text-zinc-300 truncate mt-0.5">
-                      💺 {getSeatDisplayName(uberSelectedSeat)} ·{' '}
+                      💺 {getSeatDisplayName(uberSelectedSeat)} · Kierowca: {driverNameNow} ·{' '}
                       {isChargingNow
-                        ? '⚡ Kabel USB podłączony do gniazda w Uberze'
-                        : 'Dostępne gniazdo USB do ładowania telefonu'}
+                        ? '⚡ USB podłączone'
+                        : 'USB wolne'}
                     </div>
                   </div>
                   <span
@@ -13928,6 +14151,57 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     {isChargingNow ? `⚡ ${batteryPctNow}%` : `🔋 ${batteryPctNow}%`}
                   </span>
                 </div>
+
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900/85 p-2 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] text-zinc-300">
+                    <span className="font-bold text-sky-300">💬 Poproś kierowcę o pieniądze</span>
+                    <span className="text-[9px] text-zinc-400">Gotówka lub BLIK</span>
+                  </div>
+                  {uberDriverReply && (
+                    <div className="rounded-lg border border-zinc-800 bg-zinc-950/90 px-2 py-1 text-[10px] text-amber-100 italic">
+                      {uberDriverReply}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-4 gap-1">
+                    {[50, 100, 250, 500].map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setPassengerAskAmount(amt)}
+                        className={`rounded-lg border py-1 text-[10px] font-bold cursor-pointer ${
+                          passengerAskAmount === amt
+                            ? 'border-sky-400 bg-sky-600 text-white'
+                            : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600'
+                        }`}
+                      >
+                        {amt} zł
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={askedUberCash}
+                      onClick={() => handleAskUberDriverForMoney('cash', passengerAskAmount)}
+                      className="min-h-[30px] rounded-lg border border-emerald-500/55 bg-emerald-950/75 hover:bg-emerald-900 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1 text-[10px] font-bold text-emerald-100 cursor-pointer"
+                    >
+                      {askedUberCash
+                        ? '💵 Zapytano o gotówkę'
+                        : `💵 Poproś o gotówkę (${passengerAskAmount} zł)`}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={askedUberBlik}
+                      onClick={() => handleAskUberDriverForMoney('blik', passengerAskAmount)}
+                      className="min-h-[30px] rounded-lg border border-sky-500/55 bg-sky-950/75 hover:bg-sky-900 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1 text-[10px] font-bold text-sky-100 cursor-pointer"
+                    >
+                      {askedUberBlik
+                        ? '📲 Zapytano o BLIKa'
+                        : `📲 Poproś o BLIKa (${passengerAskAmount} zł)`}
+                    </button>
+                  </div>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => handleToggleBuildingPhoneCharging('auto')}
@@ -13979,7 +14253,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     </div>
                     {hasTrafficDriverInside && (
                       <div className="text-[10px] text-amber-200/90 truncate mt-0.5">
-                        👤 Kierowca w środku · kliknij fotel na ikonie auta w rogu, by zmienić miejsce
+                        👤 Kierowca ({passengerCarContext.driver?.name || 'Właściciel'}) w środku · zmień fotel w rogu ekranu
                       </div>
                     )}
                   </div>
@@ -13992,6 +14266,58 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   </button>
                 </div>
 
+                {hasTrafficDriverInside && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-900/85 p-2 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] text-slate-300">
+                      <span className="font-bold text-sky-300">💬 Poproś kierowcę o pieniądze</span>
+                      <span className="text-[9px] text-slate-400">Gotówka lub BLIK</span>
+                    </div>
+                    {passengerCarContext.driverReply && (
+                      <div className="rounded-lg border border-slate-800 bg-slate-950/90 px-2 py-1 text-[10px] text-amber-100 italic">
+                        {passengerCarContext.driverReply}
+                      </div>
+                    )}
+                    <div className="grid grid-cols-4 gap-1">
+                      {[50, 100, 250, 500].map((amt) => (
+                        <button
+                          key={amt}
+                          type="button"
+                          onClick={() => setPassengerAskAmount(amt)}
+                          className={`rounded-lg border py-1 text-[10px] font-bold cursor-pointer ${
+                            passengerAskAmount === amt
+                              ? 'border-sky-400 bg-sky-600 text-white'
+                              : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-600'
+                          }`}
+                        >
+                          {amt} zł
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={Boolean(passengerCarContext.askedCash)}
+                        onClick={() => handleAskSeatedDriverForMoney('cash', passengerAskAmount)}
+                        className="min-h-[30px] rounded-lg border border-emerald-500/55 bg-emerald-950/75 hover:bg-emerald-900 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1 text-[10px] font-bold text-emerald-100 cursor-pointer"
+                      >
+                        {passengerCarContext.askedCash
+                          ? '💵 Zapytano o gotówkę'
+                          : `💵 Poproś o gotówkę (${passengerAskAmount} zł)`}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(passengerCarContext.askedBlik)}
+                        onClick={() => handleAskSeatedDriverForMoney('blik', passengerAskAmount)}
+                        className="min-h-[30px] rounded-lg border border-sky-500/55 bg-sky-950/75 hover:bg-sky-900 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1 text-[10px] font-bold text-sky-100 cursor-pointer"
+                      >
+                        {passengerCarContext.askedBlik
+                          ? '📲 Zapytano o BLIKa'
+                          : `📲 Poproś o BLIKa (${passengerAskAmount} zł)`}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {robberyWeaponHere && (
                   <button
                     type="button"
@@ -13999,6 +14325,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     className="w-full min-h-[34px] rounded-xl bg-gradient-to-r from-rose-600 to-orange-600 hover:from-rose-500 hover:to-orange-500 px-3 py-1.5 text-[11px] font-black text-white cursor-pointer shadow"
                   >
                     {robberyWeaponHere.icon} Sterroryzuj kierowcę ({isRearHere ? 'z tyłu' : 'z przodu'})
+                  </button>
+                )}
+
+                {(save.stolenVictimPhones || []).some((p) => p.disposedStatus === 'active') && (
+                  <button
+                    type="button"
+                    onClick={() => setOpenStolenPhoneId('open')}
+                    className="w-full min-h-[32px] rounded-xl border border-amber-500/60 bg-amber-950/80 hover:bg-amber-900 px-3 py-1 text-[11px] font-bold text-amber-100 cursor-pointer"
+                  >
+                    📱 Telefon ofiary — napisz do bliskich o pilny BLIK
                   </button>
                 )}
 
@@ -14741,6 +15077,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                           onUpdateSave={onUpdateSave}
                           onOpenFullInventory={() => setOpenInventoryModal(true)}
                           onToast={showToast}
+                          onOpenStolenPhone={(phoneId) => setOpenStolenPhoneId(phoneId || 'open')}
                           inVehicle
                           inlineTopBar
                         />
@@ -14783,7 +15120,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             </div>
           )}
         {/* FLOATING INVERTED-T WALKING D-PAD OVER BOTTOM-LEFT OF LIVE MAP */}
-        {!mordLukHud && !isDrivingMode && (
+        {!mordLukHud &&
+          !isDrivingMode &&
+          charModeHud !== 'car_passenger' &&
+          charModeHud !== 'in_uber' &&
+          charModeHud !== 'in_bus' &&
+          !activeForcedRide &&
+          !activeCarjackingScene && (
           <div
             className="pointer-events-auto absolute bottom-3 left-3 z-25 grid grid-cols-3 gap-1.5 select-none touch-none"
             role="group"
@@ -15053,8 +15396,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             ? 88
             : isCarStopped && robberyWeapon
               ? hasRearSeats
-                ? 192
-                : 154
+                ? 224
+                : 186
               : isCarStopped && !isAbandoned
                 ? 104
                 : 66;
@@ -15147,25 +15490,44 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   >
                     {robberyWeapon.icon} Wsiądź z przodu i sterroryzuj kierowcę
                   </button>
-                  {hasRearSeats && (
-                    <div className="grid grid-cols-2 gap-1">
+                  {hasRearSeats ? (
+                    <div className="grid grid-cols-3 gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleBoardTrafficCarAsPassenger(nearbyTrafficCar, 'front_right')
+                        }
+                        className="min-h-[29px] rounded-lg border border-sky-500/60 bg-sky-950/85 hover:bg-sky-900 text-sky-100 px-1 py-1 text-[10px] font-bold cursor-pointer truncate"
+                      >
+                        💺 Z przodu
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
                           handleBoardTrafficCarAsPassenger(nearbyTrafficCar, defaultRearSeat)
                         }
-                        className="min-h-[29px] rounded-lg border border-sky-500/60 bg-sky-950/85 hover:bg-sky-900 text-sky-100 px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate"
+                        className="min-h-[29px] rounded-lg border border-sky-500/60 bg-sky-950/85 hover:bg-sky-900 text-sky-100 px-1 py-1 text-[10px] font-bold cursor-pointer truncate"
                       >
-                        🛋️ Wsiądź z tyłu
+                        🛋️ Z tyłu
                       </button>
                       <button
                         type="button"
                         onClick={() => handleStartForcedRide(nearbyTrafficCar, defaultRearSeat)}
-                        className="min-h-[29px] rounded-lg border border-rose-500/60 bg-rose-950/85 hover:bg-rose-900 text-rose-100 px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate"
+                        className="min-h-[29px] rounded-lg border border-rose-500/60 bg-rose-950/85 hover:bg-rose-900 text-rose-100 px-1 py-1 text-[10px] font-bold cursor-pointer truncate"
                       >
-                        {robberyWeapon.icon} Z tyłu i groź
+                        {robberyWeapon.icon} Tył i groź
                       </button>
                     </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleBoardTrafficCarAsPassenger(nearbyTrafficCar, 'front_right')
+                      }
+                      className="w-full min-h-[29px] rounded-lg border border-sky-500/60 bg-sky-950/85 hover:bg-sky-900 text-sky-100 px-2 py-1 text-[10px] font-bold cursor-pointer truncate"
+                    >
+                      💺 Wsiądź spokojnie z przodu (poproś o pomoc)
+                    </button>
                   )}
                   <div className="grid grid-cols-2 gap-1">
                     <button
@@ -15280,9 +15642,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               onSelectDestination={handleSelectForcedRideDestination}
               onChangeDrivingStyle={handleChangeForcedRideStyle}
               onStealPhone={handleStealForcedRidePhone}
-              onDemandCash={() => handleExecuteForcedRideAction('demand_cash')}
-              onDemandBlik={() => handleExecuteForcedRideAction('demand_blik')}
-              onTextFamilyBlik={() => handleExecuteForcedRideAction('text_family_blik')}
+              onDemandCash={(amount) => handleDemandForcedRideMoney('cash', amount)}
+              onDemandBlik={(amount) => handleDemandForcedRideMoney('blik', amount)}
+              onOpenVictimPhone={() =>
+                setOpenStolenPhoneId(activeForcedRide.stolenPhoneRecordId || 'open')
+              }
               onOrderDriverExit={handleOrderForcedRideDriverExit}
               onTakeDriverWheel={handleTakeForcedRideWheel}
               onAbortExit={handleExitPassengerVehicle}
@@ -15294,7 +15658,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       {/* Active Staged Carjacking / Driver Robbery Panel (positioned right beside the stopped vehicle) */}
       {!inPrison && activeCarjackingScene && (() => {
         const panelW = 372;
-        const panelH = 385;
+        const panelH = 435;
         const hasAnchor =
           nearbyTrafficCarScreenPos && nearbyTrafficCarScreenPos.cw >= 640;
         let stylePos: React.CSSProperties | undefined;
@@ -15326,19 +15690,25 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               hasBalaclava={Boolean(save.equippedGear?.balaclavaId)}
               onAction={handleCarjackingAction}
               onEnterHijackedCar={() => handleEnterHijackedCar()}
+              onOpenVictimPhone={(phoneId) => setOpenStolenPhoneId(phoneId || 'open')}
               onClose={handleCloseCarjackingScene}
             />
           </div>
         );
       })()}
 
-      {!inPrison && !isDrivingMode && (
+      {!inPrison && !isDrivingMode && !activeForcedRide && !activeCarjackingScene && (
         <SceneryQuickInventory
           save={save}
           onUpdateSave={onUpdateSave}
           onOpenFullInventory={() => setOpenInventoryModal(true)}
           onToast={showToast}
-          inVehicle={false}
+          onOpenStolenPhone={(phoneId) => setOpenStolenPhoneId(phoneId || 'open')}
+          inVehicle={
+            charModeHud === 'car_passenger' ||
+            charModeHud === 'in_uber' ||
+            charModeHud === 'in_bus'
+          }
         />
       )}
 
@@ -15349,6 +15719,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           onClose={() => setOpenInventoryModal(false)}
           onToast={showToast}
           hidingPlace={resolveLiveHidingPlace()}
+        />
+      )}
+
+      {openStolenPhoneId && (
+        <StolenVictimPhoneModal
+          save={save}
+          initialPhoneId={openStolenPhoneId === 'open' ? null : openStolenPhoneId}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenStolenPhoneId(null)}
+          onToast={showToast}
         />
       )}
 

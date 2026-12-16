@@ -11,6 +11,7 @@ import {
   Megaphone,
   PhoneCall,
   ShieldAlert,
+  Smartphone,
   Swords,
   UserMinus,
   X,
@@ -27,6 +28,7 @@ interface CarjackingPanelProps {
   hasBalaclava: boolean;
   onAction: (action: CarjackingAction) => void;
   onEnterHijackedCar: () => void;
+  onOpenVictimPhone?: (phoneId?: string) => void;
   onClose: () => void;
 }
 
@@ -120,6 +122,7 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
   hasBalaclava,
   onAction,
   onEnterHijackedCar,
+  onOpenVictimPhone,
   onClose,
 }) => {
   const { driver, weapon, phase } = scene;
@@ -265,6 +268,16 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
               <KeyRound className="w-4 h-4 shrink-0" />
               <span>Zajmij miejsce kierowcy (Wsiądź i jedź)</span>
             </button>
+            {scene.phoneTaken && onOpenVictimPhone && (
+              <button
+                type="button"
+                onClick={() => onOpenVictimPhone(scene.stolenPhoneRecordId || undefined)}
+                className="w-full min-h-[32px] rounded-xl border border-amber-400/65 bg-amber-950/85 hover:bg-amber-900 text-amber-100 px-2.5 py-1.5 text-[11px] font-bold cursor-pointer inline-flex items-center justify-center gap-1.5"
+              >
+                <Smartphone className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>📲 Napisz z telefonu ofiary do bliskich (BLIK)</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -384,6 +397,28 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
                     <span>Zażądaj auta</span>
                   </button>
                 </div>
+
+                {!scene.phoneTaken ? (
+                  <button
+                    type="button"
+                    disabled={isBusyAnim || scene.driverExited || scene.resolvedEnded}
+                    onClick={() => onAction('demand_phone')}
+                    className="w-full min-h-[32px] rounded-xl border border-amber-500/55 bg-amber-950/80 hover:bg-amber-900/90 disabled:opacity-45 disabled:cursor-not-allowed px-2.5 py-1.5 text-[11px] font-bold text-amber-100 cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Smartphone className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span>📱 Zabierz telefon ({driver.phoneModel || 'Smartfon'})</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isBusyAnim || !onOpenVictimPhone}
+                    onClick={() => onOpenVictimPhone?.(scene.stolenPhoneRecordId || undefined)}
+                    className="w-full min-h-[32px] rounded-xl border border-amber-400/75 bg-amber-900/85 hover:bg-amber-800 disabled:opacity-45 px-2.5 py-1.5 text-[11px] font-bold text-amber-50 cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors shadow"
+                  >
+                    <Smartphone className="w-3.5 h-3.5 text-amber-200 shrink-0" />
+                    <span>📲 Napisz z telefonu ofiary do bliskich (pilny BLIK)</span>
+                  </button>
+                )}
 
                 <button
                   type="button"

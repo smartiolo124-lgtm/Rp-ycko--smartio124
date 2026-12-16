@@ -43,7 +43,21 @@ export type MordRoomId =
 
 export const MORD_CENTER_NAME = 'MORD · Ośrodek Egzaminowania Kierowców (Nowe Miasto Bursztynowe)';
 export const MORD_THEORY_FEE_PLN = 55;
-export const MORD_PRACTICAL_FEE_PLN = 222;
+export const MORD_PRACTICAL_FEE_PLN = 680;
+export const MORD_PRACTICAL_FEES_BY_CATEGORY: Record<MordLicenseCategory, number> = {
+  AM: 140,
+  A1: 180,
+  A2: 200,
+  A: 200,
+  B: 222,
+  C: 680,
+  CE: 940,
+  D: 740,
+};
+
+export function getMordPracticalFeePln(category: MordLicenseCategory): number {
+  return MORD_PRACTICAL_FEES_BY_CATEGORY[category] ?? 680;
+}
 export const MORD_LICENSE_ISSUANCE_MINUTES = 30;
 export const MORD_THEORY_MIN_PASS_SCORE = 8; // out of 10 questions (7 basic + 3 extended)
 
@@ -1755,11 +1769,12 @@ export function checkMordBookingEligibility(
       reason: `Masz już pozytywnie zdany egzamin praktyczny na placu manewrowym kat. ${catDisplay} — odbierz dokument w Biurze MORD lub mObywatelu.`,
     };
   }
+  const practicalFee = getMordPracticalFeePln(category);
   const bankBal = save.bankBalance ?? save.balance ?? 0;
-  if (bankBal < MORD_PRACTICAL_FEE_PLN) {
+  if (bankBal < practicalFee) {
     return {
       ok: false,
-      reason: `Niewystarczające środki na koncie mBank (opłata za egzamin na placu manewrowym: ${formatPLN(MORD_PRACTICAL_FEE_PLN)}).`,
+      reason: `Niewystarczające środki na koncie mBank (opłata za egzamin na placu manewrowym: ${formatPLN(practicalFee)}).`,
     };
   }
 
@@ -1826,7 +1841,7 @@ export function bookMordExam(
     return { ok: false, nextState: save, message: check.reason || 'Nie spełniasz warunków zapisu.' };
   }
 
-  const fee = params.examType === 'theory' ? MORD_THEORY_FEE_PLN : MORD_PRACTICAL_FEE_PLN;
+  const fee = params.examType === 'theory' ? MORD_THEORY_FEE_PLN : getMordPracticalFeePln(category);
   const currentBank = save.bankBalance ?? save.balance ?? 0;
   const nextBank = Math.round((currentBank - fee) * 100) / 100;
 

@@ -1973,8 +1973,8 @@ export const DRIVING_LICENSE_CATEGORIES: Record<
     title: 'Kategoria C',
     vehicleLabel: 'Ciężarówka powyżej 3,5 t',
     description:
-      'Samochody ciężarowe powyżej 3,5 t DMC (wymaga kat. B). Egzamin teoretyczny + plac WORD (od 20 lat i 9 mies.).',
-    minAgeYears: 21,
+      'Samochody ciężarowe powyżej 3,5 t DMC (wymaga kat. B). Egzamin teoretyczny + plac WORD (od 18 lat).',
+    minAgeYears: 18,
     earlyExamMonths: LICENSE_EARLY_ENROLL_MONTHS,
     prerequisiteCategory: 'B',
   },
@@ -1985,8 +1985,8 @@ export const DRIVING_LICENSE_CATEGORIES: Record<
     title: 'Kategoria C+E',
     vehicleLabel: 'Ciągnik siodłowy z naczepą',
     description:
-      'Zestawy członowe do 40 t (wymaga kat. C). Egzamin państwowy WORD obejmuje sprzęganie naczepy i manewry (od 20 lat i 9 mies.).',
-    minAgeYears: 21,
+      'Zestawy członowe do 40 t (wymaga kat. C). Egzamin państwowy WORD obejmuje sprzęganie naczepy i manewry (od 18 lat).',
+    minAgeYears: 18,
     earlyExamMonths: LICENSE_EARLY_ENROLL_MONTHS,
     prerequisiteCategory: 'C',
   },

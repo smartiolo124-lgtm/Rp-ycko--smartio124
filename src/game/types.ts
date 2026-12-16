@@ -617,6 +617,37 @@ export interface StolenVehicleCrimeRecord {
   method?: string;
 }
 
+export type VictimRelativeStatus = 'idle' | 'accepted' | 'rejected';
+
+export interface VictimRelativeContact {
+  id: string;
+  name: string;
+  relation: string;
+  phoneHint: string;
+  maxAmount: number;
+  trustBias: number; // 0.35..0.95 likelihood of helping
+  contacted: boolean;
+  status: VictimRelativeStatus;
+  requestedAmount?: number;
+  receivedAmount?: number;
+  pretextId?: string;
+  sentText?: string;
+  replyText?: string;
+}
+
+export interface StolenVictimPhoneRecord {
+  id: string;
+  victimName: string;
+  phoneModel: string;
+  phoneValuePln: number;
+  stolenDate: string;
+  vehicleLabel: string;
+  plateNumber: string;
+  relatives: VictimRelativeContact[];
+  policeTraceTriggered: boolean;
+  disposedStatus: 'active' | 'sold' | 'discarded';
+}
+
 export interface LegalState {
   status: LegalStatus;
   wantedByPolice: boolean;
@@ -2240,6 +2271,7 @@ export interface SaveGame {
   cash?: number;
   driverRobberyHistory?: DriverRobberyCrimeRecord[];
   stolenVehicleRecords?: StolenVehicleCrimeRecord[];
+  stolenVictimPhones?: StolenVictimPhoneRecord[];
   casinoBalance?: number; // Dedicated Total Casino account balance
   underBedCash?: number; // Physical cash stashed under the bedroom bed at home (max 40 000 PLN)
   tableCash?: number; // Physical cash placed openly on the living room table at home (unlimited)

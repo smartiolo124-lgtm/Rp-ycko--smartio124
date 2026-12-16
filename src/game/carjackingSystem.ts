@@ -23,12 +23,15 @@ import {
   updateCaseRegistryStatus,
 } from './justiceSystem';
 import {
+  BankTransaction,
   CourtCaseRecord,
   DriverRobberyCrimeRecord,
   LegalState,
   LifeEventItem,
   SaveGame,
   StolenVehicleCrimeRecord,
+  StolenVictimPhoneRecord,
+  VictimRelativeContact,
 } from './types';
 
 export type DriverPersonality =
@@ -54,12 +57,10 @@ export type CarjackingAction =
   | 'threaten_verbally'
   | 'pull_out_car'
   | 'demand_money'
+  | 'demand_phone'
   | 'demand_car'
   | 'order_exit'
   | 'let_drive_away'
-  | 'demand_cash'
-  | 'demand_blik'
-  | 'text_family_blik'
   | 'cancel'
   | 'accept_negotiation';
 
@@ -99,8 +100,10 @@ export interface TrafficDriverProfile {
   plateNumber: string;
   paintHex: string;
   cashOnHand: number;
+  bankBlikLimit?: number;
   phoneModel?: string;
   phoneValuePln?: number;
+  relativesContacts?: VictimRelativeContact[];
 }
 
 export interface ActiveCarjackingScene {
@@ -125,9 +128,8 @@ export interface ActiveCarjackingScene {
   witnessAlertX: number;
   witnessAlertY: number;
   moneyTaken: boolean;
-  cashTaken?: boolean;
-  blikDemanded?: boolean;
-  familyBlikTexted?: boolean;
+  phoneTaken?: boolean;
+  stolenPhoneRecordId?: string | null;
   driverExited: boolean;
   carSurrendered: boolean;
   negotiationOfferedAmount: number | null;
@@ -155,6 +157,7 @@ export interface CarjackingActionEvaluation {
   victimDecisionTag: string;
   fearDelta: number;
   cashGained: number;
+  takesVictimPhone?: boolean;
   driverExits: boolean;
   driverPulledOut?: boolean;
   carSurrendered: boolean;
@@ -228,7 +231,7 @@ function pickOne<T>(arr: readonly T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
-export function clampNum(v: number, min: number, max: number): number {
+function clampNum(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
@@ -395,8 +398,11 @@ export function createDriverProfileForTrafficCar(car: LiveTrafficCar): TrafficDr
       ? pickOne(phoneCatalog.slice(0, 3))
       : pickOne(phoneCatalog.slice(2));
 
+  const fullName = `${firstName} ${lastName}`;
+  const bankBlikLimit = Math.round(((400 + Math.random() * 1450) * cashTierMult) / 50) * 50;
+
   return {
-    name: `${firstName} ${lastName}`,
+    name: fullName,
     age: 22 + Math.floor(Math.random() * 38),
     shirtHex: pickOne(DRIVER_SHIRTS),
     hairHex: pickOne(DRIVER_HAIRS),
@@ -412,8 +418,10 @@ export function createDriverProfileForTrafficCar(car: LiveTrafficCar): TrafficDr
     plateNumber: car.plateNumber || generatePolishPlate(),
     paintHex: car.paintHex,
     cashOnHand,
+    bankBlikLimit,
     phoneModel: pickedPhone.model,
     phoneValuePln: pickedPhone.value,
+    relativesContacts: generateVictimRelativesForDriver(fullName, marketValue),
   };
 }
 
@@ -490,13 +498,20 @@ export function evaluateDriverRobberyAction(params: {
   // 0. CANCEL ("Odpuść") OR LET DRIVE AWAY ("Pozwól odjechać")
   // =========================================================================
   if (action === 'cancel' || action === 'let_drive_away') {
-    const escalated = scene.weaponShown || scene.weaponPressed || scene.threatenedVerbally || scene.moneyTaken;
+    const escalated =
+      scene.weaponShown ||
+      scene.weaponPressed ||
+      scene.threatenedVerbally ||
+      scene.moneyTaken ||
+      Boolean(scene.phoneTaken);
     const callsPolice = escalated
-      ? scene.moneyTaken ||
-        p === 'brave' ||
-        p === 'aggressive' ||
-        (p === 'nervous' && Math.random() < 0.72) ||
-        Math.random() < 0.48
+      ? scene.phoneTaken
+        ? scene.witnessCallingPolice && Math.random() < 0.35
+        : scene.moneyTaken ||
+          p === 'brave' ||
+          p === 'aggressive' ||
+          (p === 'nervous' && Math.random() < 0.72) ||
+          Math.random() < 0.48
       : false;
     return {
       nextPhase: 'driver_fleeing_car',
@@ -1120,39 +1135,17 @@ export function evaluateDriverRobberyAction(params: {
   }
 
   // =========================================================================
-  // 5. DEMAND CASH ("Zażądaj gotówki") OR DEMAND BLIK TRANSFER
+  // 5. DEMAND MONEY ("Zażądaj pieniędzy")
   // =========================================================================
-  if (action === 'demand_cash' || action === 'demand_blik') {
-    const isBlik = action === 'demand_blik';
-    if (isBlik && scene.blikDemanded) {
-      return {
-        nextPhase: 'confronting',
-        nextExpression: 'terrified',
-        victimDecisionTag: 'BLIK już wysłany',
-        fearDelta: 0,
-        dialogue: '„Przecież już wykonałem przelew BLIK na Twój numer! Moja aplikacja bankowa więcej nie puści!”',
-        statusNote: 'Przelew BLIK od kierowcy został już zrealizowany.',
-        cashGained: 0,
-        driverExits: false,
-        carSurrendered: false,
-        driverFleesInCar: false,
-        driverResists: false,
-        playerEnergyLoss: 0,
-        playerStressGain: 1,
-        negotiationOffer: null,
-        callsPoliceImmediately: false,
-        revealPersonality: true,
-        closeAfterDelaySec: null,
-      };
-    }
-    if (!isBlik && scene.cashTaken) {
+  if (action === 'demand_money') {
+    if (scene.moneyTaken) {
       return {
         nextPhase: 'confronting',
         nextExpression: 'terrified',
         victimDecisionTag: 'Pusty portfel',
         fearDelta: 0,
-        dialogue: '„Przecież oddałem Ci już cały portfel! Nie mam przy sobie ani złotówki w gotówce!”',
-        statusNote: 'Kierowca nie ma już przy sobie gotówki w portfelu.',
+        dialogue: '„Przecież oddałem Ci już cały portfel! Nie mam przy sobie ani złotówki więcej!”',
+        statusNote: 'Kierowca nie ma już przy sobie gotówki.',
         cashGained: 0,
         driverExits: false,
         carSurrendered: false,
@@ -1167,48 +1160,176 @@ export function evaluateDriverRobberyAction(params: {
       };
     }
 
-    const amount = isBlik
-      ? Math.max(300, Math.round((driver.marketValue >= 250000 ? 1200 : 650) / 50) * 50)
-      : driver.cashOnHand;
+    if (p === 'scared' || p === 'submissive' || currentFear >= 70) {
+      return {
+        nextPhase: 'handing_money',
+        nextExpression: 'terrified',
+        victimDecisionTag: 'Poddaje się · Oddaje portfel',
+        fearDelta: 8,
+        dialogue: `„Już, już! Bierz wszystko co mam w portfelu — ${driver.cashOnHand.toLocaleString('pl-PL')} zł! Tylko zostaw mnie w spokoju!”`,
+        statusNote: `Kierowca oddaje ${driver.cashOnHand.toLocaleString('pl-PL')} zł gotówki.`,
+        cashGained: driver.cashOnHand,
+        driverExits: false,
+        carSurrendered: false,
+        driverFleesInCar: false,
+        driverResists: false,
+        playerEnergyLoss: 0,
+        playerStressGain: 6,
+        negotiationOffer: null,
+        callsPoliceImmediately: false,
+        revealPersonality: true,
+        closeAfterDelaySec: null,
+      };
+    }
 
+    if (p === 'reasonable') {
+      const offer = Math.max(120, Math.round((driver.cashOnHand * 0.85) / 10) * 10);
+      return {
+        nextPhase: 'handing_money',
+        nextExpression: 'negotiating',
+        victimDecisionTag: 'Rozsądny · Płaci dla spokoju',
+        fearDelta: 5,
+        dialogue: `„Słuchaj, nie warto robić awantury. Oddam Ci ${offer.toLocaleString('pl-PL')} zł gotówką, tylko schowaj broń.”`,
+        statusNote: `Rozsądny kierowca przekazuje ${offer.toLocaleString('pl-PL')} zł, aby uniknąć eskalacji.`,
+        cashGained: offer,
+        driverExits: false,
+        carSurrendered: false,
+        driverFleesInCar: false,
+        driverResists: false,
+        playerEnergyLoss: 0,
+        playerStressGain: 5,
+        negotiationOffer: null,
+        callsPoliceImmediately: false,
+        revealPersonality: true,
+        closeAfterDelaySec: null,
+      };
+    }
+
+    if (p === 'nervous') {
+      if (Math.random() < 0.42 && !isGun && currentFear < 55) {
+        return {
+          nextPhase: 'driver_fleeing_car',
+          nextExpression: 'fleeing',
+          victimDecisionTag: 'Nerwowy · Ucieka autem!',
+          fearDelta: 10,
+          dialogue: '„Nie! Nie dam rady... Muszę uciekać!” *wciska gaz do dechy*',
+          statusNote: 'Nerwowy kierowca wpadł w panikę i ruszył z piskiem opon!',
+          cashGained: 0,
+          driverExits: false,
+          carSurrendered: false,
+          driverFleesInCar: true,
+          driverResists: false,
+          playerEnergyLoss: 0,
+          playerStressGain: 8,
+          negotiationOffer: null,
+          callsPoliceImmediately: true,
+          revealPersonality: true,
+          closeAfterDelaySec: 1.5,
+        };
+      }
+      const partial = Math.max(100, Math.round((driver.cashOnHand * 0.75) / 10) * 10);
+      return {
+        nextPhase: 'handing_money',
+        nextExpression: 'terrified',
+        victimDecisionTag: 'Nerwowy · Rzuca gotówkę',
+        fearDelta: 12,
+        dialogue: `„Trzymaj, bierz te ${partial.toLocaleString('pl-PL')} zł! Ręce mi się trzęsą, proszę odsuń się!”`,
+        statusNote: `Nerwowy kierowca w pośpiechu rzuca ${partial.toLocaleString('pl-PL')} zł.`,
+        cashGained: partial,
+        driverExits: false,
+        carSurrendered: false,
+        driverFleesInCar: false,
+        driverResists: false,
+        playerEnergyLoss: 0,
+        playerStressGain: 7,
+        negotiationOffer: null,
+        callsPoliceImmediately: false,
+        revealPersonality: true,
+        closeAfterDelaySec: null,
+      };
+    }
+
+    if (p === 'brave') {
+      if ((isGun || scene.weaponPressed || currentFear >= 45) && Math.random() < 0.65) {
+        const reluctantCash = Math.max(120, Math.round((driver.cashOnHand * 0.65) / 10) * 10);
+        return {
+          nextPhase: 'handing_money',
+          nextExpression: 'defiant',
+          victimDecisionTag: 'Pewny siebie · Niechętnie płaci',
+          fearDelta: 10,
+          dialogue: `„Tchórz z bronią... Masz ${reluctantCash.toLocaleString('pl-PL')} zł, ale zapamiętam Cię na długo!”`,
+          statusNote: `Pewny siebie kierowca niechętnie oddał ${reluctantCash.toLocaleString('pl-PL')} zł pod groźbą broni.`,
+          cashGained: reluctantCash,
+          driverExits: false,
+          carSurrendered: false,
+          driverFleesInCar: false,
+          driverResists: false,
+          playerEnergyLoss: 0,
+          playerStressGain: 9,
+          negotiationOffer: null,
+          callsPoliceImmediately: true,
+          revealPersonality: true,
+          closeAfterDelaySec: null,
+        };
+      }
+      return {
+        nextPhase: 'confronting',
+        nextExpression: 'defiant',
+        victimDecisionTag: 'Pewny siebie · Odmawia!',
+        fearDelta: 4,
+        dialogue: '„Nie dostaniesz ode mnie ani grosza! Ludzie wszystko widzą — przyłóż mocniej albo spadaj!”',
+        statusNote: 'Pewny siebie kierowca odmawia współpracy — przyłóż broń albo wyrzuć go z auta!',
+        cashGained: 0,
+        driverExits: false,
+        carSurrendered: false,
+        driverFleesInCar: false,
+        driverResists: false,
+        playerEnergyLoss: 0,
+        playerStressGain: 7,
+        negotiationOffer: null,
+        callsPoliceImmediately: true,
+        revealPersonality: true,
+        closeAfterDelaySec: null,
+      };
+    }
+
+    // Aggressive ("Wkurzony")
     return {
-      nextPhase: 'handing_money',
-      nextExpression: 'terrified',
-      victimDecisionTag: isBlik ? 'Wpisuje kod BLIK w telefonie' : 'Oddaje gotówkę z portfela',
-      fearDelta: isBlik ? 14 : 10,
-      dialogue: isBlik
-        ? `„O rany, BLIK...? Dobra, już generuję kod w aplikacji mobilnej na telefonie i dyktuję: dyktuję kod BLIK na ${amount.toLocaleString('pl-PL')} zł, tylko nie rób mi krzywdy!”`
-        : `„Już, już! Masz całą gotówkę z portfela — ${amount.toLocaleString('pl-PL')} zł! Tylko mnie wypuść!”`,
-      statusNote: isBlik
-        ? `Kierowca podyktował kod BLIK i przelał ${amount.toLocaleString('pl-PL')} zł na Twoje konto!`
-        : `Kierowca oddał ${amount.toLocaleString('pl-PL')} zł w gotówce.`,
-      cashGained: amount,
+      nextPhase: 'driver_resisting',
+      nextExpression: 'angry',
+      victimDecisionTag: 'Wkurzony · Stawia opór!',
+      fearDelta: 0,
+      dialogue: '„Chcesz moich pieniędzy?! To masz!” *uderza drzwiami i odpycha Cię z impetem*',
+      statusNote: 'Wkurzony kierowca stawił fizyczny opór i ruszył z miejsca!',
+      cashGained: 0,
       driverExits: false,
       carSurrendered: false,
-      driverFleesInCar: false,
-      driverResists: false,
-      playerEnergyLoss: 0,
-      playerStressGain: 6,
+      driverFleesInCar: true,
+      driverResists: true,
+      playerEnergyLoss: 12,
+      playerStressGain: 14,
       negotiationOffer: null,
-      callsPoliceImmediately: Math.random() < (isBlik ? 0.35 : 0.2),
+      callsPoliceImmediately: true,
       revealPersonality: true,
-      closeAfterDelaySec: null,
+      closeAfterDelaySec: 1.7,
     };
   }
 
   // =========================================================================
-  // 6. TEXT FAMILY BLIK VIA STOLEN PHONE ("Napisz do bliskich o pilną gotówkę")
+  // 5b. DEMAND PHONE ("Zabierz telefon ofiary")
   // =========================================================================
-  if (action === 'text_family_blik') {
-    if (scene.familyBlikTexted) {
+  if (action === 'demand_phone') {
+    const phoneModel = driver.phoneModel || 'smartfon';
+    if (scene.phoneTaken) {
       return {
         nextPhase: 'confronting',
         nextExpression: 'terrified',
-        victimDecisionTag: 'SMS do bliskich wysłany',
+        victimDecisionTag: 'Telefon już zabrany',
         fearDelta: 0,
-        dialogue: '„Przecież już wysłałem rozpaczliwy SMS do żony z Twoim numerem BLIK! Ktoś zaraz odeśle przelew!”',
-        statusNote: 'SMS z prośbą o pilny przelew BLIK został już wysłany z telefonu ofiary.',
+        dialogue: '„Oddałem Ci już telefon! Nie mam przy sobie drugiego aparatu!”',
+        statusNote: 'Zabrałeś już telefon kierowcy — otwórz go, aby napisać do bliskich o pilny BLIK.',
         cashGained: 0,
+        takesVictimPhone: false,
         driverExits: false,
         carSurrendered: false,
         driverFleesInCar: false,
@@ -1222,25 +1343,161 @@ export function evaluateDriverRobberyAction(params: {
       };
     }
 
-    const familyAmount = Math.max(500, Math.round((700 + Math.random() * 1800) / 100) * 100);
+    if (p === 'scared' || p === 'submissive' || p === 'reasonable' || currentFear >= 62) {
+      return {
+        nextPhase: 'confronting',
+        nextExpression: 'terrified',
+        victimDecisionTag: 'Oddaje odblokowany smartfon!',
+        fearDelta: 8,
+        dialogue: `„Masz mój ${phoneModel}, jest odblokowany! Tylko nie niszcz mi go i zostaw mnie w spokoju!”`,
+        statusNote: `Zabrałeś ${phoneModel} kierowcy! Możesz napisać z niego do bliskich ofiary o pilny przelew BLIK.`,
+        cashGained: 0,
+        takesVictimPhone: true,
+        driverExits: false,
+        carSurrendered: false,
+        driverFleesInCar: false,
+        driverResists: false,
+        playerEnergyLoss: 0,
+        playerStressGain: 7,
+        negotiationOffer: null,
+        callsPoliceImmediately: false,
+        revealPersonality: true,
+        closeAfterDelaySec: null,
+      };
+    }
+
+    if (p === 'nervous') {
+      if (!isGun && currentFear < 50 && Math.random() < 0.35) {
+        return {
+          nextPhase: 'driver_fleeing_car',
+          nextExpression: 'fleeing',
+          victimDecisionTag: 'Nerwowy · Ucieka autem!',
+          fearDelta: 10,
+          dialogue: '„Nie oddam telefonu! Tam mam wszystko!” *wciska gaz i ucieka*',
+          statusNote: 'Nerwowy kierowca przestraszył się utraty telefonu i uciekł samochodem!',
+          cashGained: 0,
+          takesVictimPhone: false,
+          driverExits: false,
+          carSurrendered: false,
+          driverFleesInCar: true,
+          driverResists: false,
+          playerEnergyLoss: 0,
+          playerStressGain: 8,
+          negotiationOffer: null,
+          callsPoliceImmediately: true,
+          revealPersonality: true,
+          closeAfterDelaySec: 1.5,
+        };
+      }
+      return {
+        nextPhase: 'confronting',
+        nextExpression: 'terrified',
+        victimDecisionTag: 'Nerwowy · Rzuca telefon!',
+        fearDelta: 10,
+        dialogue: `„Trzymaj ten ${phoneModel}, tylko odsuń broń! Ręce mi się trzęsą...”`,
+        statusNote: `Nerwowy kierowca rzucił Ci ${phoneModel}! Możesz z niego napisać do jego bliskich.`,
+        cashGained: 0,
+        takesVictimPhone: true,
+        driverExits: false,
+        carSurrendered: false,
+        driverFleesInCar: false,
+        driverResists: false,
+        playerEnergyLoss: 0,
+        playerStressGain: 7,
+        negotiationOffer: null,
+        callsPoliceImmediately: false,
+        revealPersonality: true,
+        closeAfterDelaySec: null,
+      };
+    }
+
+    if (p === 'brave') {
+      if ((isGun || scene.weaponPressed || currentFear >= 45) && Math.random() < 0.68) {
+        return {
+          nextPhase: 'confronting',
+          nextExpression: 'defiant',
+          victimDecisionTag: 'Pewny siebie · Oddaje telefon',
+          fearDelta: 9,
+          dialogue: `„Dobra, bierz ten ${phoneModel}, mam w nim lokalizator i tak Cię namierzą!”`,
+          statusNote: `Zabrałeś ${phoneModel} kierowcy! Napisz szybko do bliskich albo sprzedaj aparat paserowi.`,
+          cashGained: 0,
+          takesVictimPhone: true,
+          driverExits: false,
+          carSurrendered: false,
+          driverFleesInCar: false,
+          driverResists: false,
+          playerEnergyLoss: 0,
+          playerStressGain: 8,
+          negotiationOffer: null,
+          callsPoliceImmediately: false,
+          revealPersonality: true,
+          closeAfterDelaySec: null,
+        };
+      }
+      return {
+        nextPhase: 'confronting',
+        nextExpression: 'defiant',
+        victimDecisionTag: 'Pewny siebie · Odmawia!',
+        fearDelta: 4,
+        dialogue: '„Telefonu Ci nie oddam, bez szans! Przyłóż mocniej albo spadaj!”',
+        statusNote: 'Pewny siebie kierowca trzyma telefon w kieszeni — przyłóż broń mocniej!',
+        cashGained: 0,
+        takesVictimPhone: false,
+        driverExits: false,
+        carSurrendered: false,
+        driverFleesInCar: false,
+        driverResists: false,
+        playerEnergyLoss: 0,
+        playerStressGain: 7,
+        negotiationOffer: null,
+        callsPoliceImmediately: true,
+        revealPersonality: true,
+        closeAfterDelaySec: null,
+      };
+    }
+
+    // Aggressive ("Wkurzony")
+    if ((isGun || scene.weaponPressed) && currentFear >= 50 && Math.random() < 0.55) {
+      return {
+        nextPhase: 'confronting',
+        nextExpression: 'angry',
+        victimDecisionTag: 'Wkurzony · Rzuca smartfon',
+        fearDelta: 8,
+        dialogue: `„Masz ten ${phoneModel} i dław się nim, gnoju! Ale zapamiętam Twoją twarz!”`,
+        statusNote: `Wkurzony kierowca rzucił Ci ${phoneModel}! Możesz z niego wyłudzić pilny BLIK od bliskich.`,
+        cashGained: 0,
+        takesVictimPhone: true,
+        driverExits: false,
+        carSurrendered: false,
+        driverFleesInCar: false,
+        driverResists: false,
+        playerEnergyLoss: 0,
+        playerStressGain: 10,
+        negotiationOffer: null,
+        callsPoliceImmediately: false,
+        revealPersonality: true,
+        closeAfterDelaySec: null,
+      };
+    }
     return {
-      nextPhase: 'handing_money',
-      nextExpression: 'terrified',
-      victimDecisionTag: 'Wysyła SMS do bliskich o pilną kasę',
-      fearDelta: 16,
-      dialogue: `„Piszę na Messengerze / SMS do bliskich z mojego telefonu: „Cześć kochanie, mam pilną stówkę do zapłaty w warsztacie, odeślij pilnie ${familyAmount.toLocaleString('pl-PL')} zł BLIKiem na ten numer!”... Już wysłane!”`,
-      statusNote: `Bliski kierowcy odkmenił SMS i odesłał pilny przelew BLIK na kwotę ${familyAmount.toLocaleString('pl-PL')} zł!`,
-      cashGained: familyAmount,
+      nextPhase: 'driver_resisting',
+      nextExpression: 'angry',
+      victimDecisionTag: 'Wkurzony · Odepchnął Cię i ucieka!',
+      fearDelta: 0,
+      dialogue: '„Łapy precz od mojej kieszeni!” *szarpie drzwiami i daje po gazie*',
+      statusNote: 'Wkurzony kierowca nie oddał telefonu, odepchnął Cię i odjechał!',
+      cashGained: 0,
+      takesVictimPhone: false,
       driverExits: false,
       carSurrendered: false,
-      driverFleesInCar: false,
-      driverResists: false,
-      playerEnergyLoss: 0,
-      playerStressGain: 5,
+      driverFleesInCar: true,
+      driverResists: true,
+      playerEnergyLoss: 11,
+      playerStressGain: 13,
       negotiationOffer: null,
-      callsPoliceImmediately: Math.random() < 0.25,
+      callsPoliceImmediately: true,
       revealPersonality: true,
-      closeAfterDelaySec: null,
+      closeAfterDelaySec: 1.7,
     };
   }
 
@@ -2577,10 +2834,12 @@ export interface ActiveForcedRideState {
   fearLevel: number;
   phoneStolen: boolean;
   stolenPhoneValuePln: number;
+  stolenPhoneRecordId?: string | null;
+  cashDemanded?: boolean;
+  blikDemanded?: boolean;
+  cashGained?: number;
+  blikGained?: number;
   distanceDrivenPx: number;
-  cashTaken: boolean;
-  blikDemanded: boolean;
-  familyBlikTexted: boolean;
   ejectionSummary: {
     reportedToPolice: boolean;
     cleanEscapeChancePct: number;
@@ -2975,6 +3234,7 @@ export function resolveForcedRideDriverEjection(
     secluded: SecludedLocationInfo;
     drivingStyle: ForcedRideDrivingStyle;
     stealPhoneNow: boolean;
+    existingStolenPhoneId?: string | null;
     locationLabel: string;
     parkX: number;
     parkY: number;
@@ -2987,6 +3247,7 @@ export function resolveForcedRideDriverEjection(
   wantedLevelAfter: number;
   cleanEscapeChancePct: number;
   phoneValueGained: number;
+  stolenPhoneRecord: StolenVictimPhoneRecord | null;
   message: string;
 } {
   const {
@@ -2995,6 +3256,7 @@ export function resolveForcedRideDriverEjection(
     secluded,
     drivingStyle,
     stealPhoneNow,
+    existingStolenPhoneId,
     locationLabel,
     parkX,
     parkY,
@@ -3038,6 +3300,21 @@ export function resolveForcedRideDriverEjection(
     wantedLevelAfter = legalRes.wantedLevelAfter;
   }
 
+  let updatedStolenPhones = state.stolenVictimPhones || [];
+  let createdOrExistingPhone: StolenVictimPhoneRecord | null = null;
+  if (stealPhoneNow) {
+    const foundExisting = existingStolenPhoneId
+      ? updatedStolenPhones.find((p) => p.id === existingStolenPhoneId) ?? null
+      : null;
+    if (foundExisting) {
+      createdOrExistingPhone = foundExisting;
+    } else {
+      const reg = registerStolenVictimPhone(state, { driver });
+      updatedStolenPhones = reg.nextState.stolenVictimPhones || updatedStolenPhones;
+      createdOrExistingPhone = reg.phoneRecord;
+    }
+  }
+
   const stolenRecord: StolenVehicleCrimeRecord = {
     id: makeUid('stcar'),
     carId: stolenCar.id,
@@ -3060,7 +3337,7 @@ export function resolveForcedRideDriverEjection(
     vehicleLabel: `${driver.brand} ${driver.modelName}`,
     plateNumber: driver.plateNumber,
     vehicleValue: driver.marketValue,
-    cashStolen: phoneValueGained,
+    cashStolen: 0,
     weaponUsed: weaponName,
     witnessesCount: witnesses,
     reportedToPolice: reported,
@@ -3078,20 +3355,19 @@ export function resolveForcedRideDriverEjection(
     description: `Kazałeś kierowcy (${driver.name}) opuścić pojazd (${secluded.terrainLabel}${
       secluded.isNight ? ', noc' : ''
     }${secluded.isLowTraffic ? ', mały ruch' : ''}).${
-      stealPhoneNow ? ` Zabrano telefon (${phoneName}, wart ${phoneValueGained} zł).` : ' Kierowca zachował telefon.'
+      stealPhoneNow
+        ? ` Zabrano telefon (${phoneName}, wart ok. ${phoneValueGained} zł — możesz napisać do bliskich lub sprzedać go później).`
+        : ' Kierowca zachował telefon.'
     } ${
       reported
         ? `Zgłoszenie na 112 poszło natychmiast (${'★'.repeat(wantedLevelAfter)}).`
         : `Brak szybkiego zgłoszenia na policję (${stealth.cleanEscapePct}% osłony)!`
     }`,
     tone: reported ? 'negative' : 'warning',
-    amount: phoneValueGained > 0 ? phoneValueGained : undefined,
   };
 
   const nextState: SaveGame = {
     ...state,
-    cashBalance: Math.round(((state.cashBalance || 0) + phoneValueGained) * 100) / 100,
-    illegalEarningsTotal: Math.round(((state.illegalEarningsTotal || 0) + phoneValueGained) * 100) / 100,
     ownedCars: [stolenCar, ...(state.ownedCars || [])],
     selectedCarId: stolenCar.id,
     parkedVehiclePos: { x: parkX, y: parkY, angle: parkAngle },
@@ -3100,13 +3376,14 @@ export function resolveForcedRideDriverEjection(
     stress: clampNum((state.stress || 0) + (reported ? 14 : 7), 0, 100),
     recentCrimeInStolenOrLoot: true,
     legal: nextLegal ?? state.legal,
+    stolenVictimPhones: updatedStolenPhones,
     stolenVehicleRecords: [stolenRecord, ...(state.stolenVehicleRecords || [])].slice(0, 60),
     driverRobberyHistory: [robberyRecord, ...(state.driverRobberyHistory || [])].slice(0, 60),
     events: [eventItem, ...(state.events || [])].slice(0, 120),
   };
 
   const phoneNote = stealPhoneNow
-    ? ` 📱 Zabrano telefon (${phoneName}, +${phoneValueGained.toLocaleString('pl-PL')} zł).`
+    ? ` 📱 Zabrano telefon (${phoneName}, wart ok. ${phoneValueGained.toLocaleString('pl-PL')} zł) — możesz napisać do bliskich o pilny BLIK lub sprzedać aparat!`
     : ' ⚠️ Kierowca został z telefonem!';
 
   const message = reported
@@ -3120,8 +3397,833 @@ export function resolveForcedRideDriverEjection(
     wantedLevelAfter,
     cleanEscapeChancePct: stealth.cleanEscapePct,
     phoneValueGained,
+    stolenPhoneRecord: createdOrExistingPhone,
     message,
   };
 }
+
+// ============================================================================
+// DRIVER CASH / BLIK REQUESTS & STOLEN VICTIM PHONE RELATIVES SCAM SYSTEM
+// ============================================================================
+
+function randomPhoneDigits(len: number): string {
+  let out = '';
+  for (let i = 0; i < len; i += 1) {
+    out += Math.floor(Math.random() * 10).toString();
+  }
+  return out;
+}
+
+export function generateVictimRelativesForDriver(
+  driverName: string,
+  marketValue: number
+): VictimRelativeContact[] {
+  const parts = driverName.trim().split(/\s+/);
+  const lastName = parts[1] || 'Kowalski';
+  const maleLast = lastName.endsWith('a') ? `${lastName.slice(0, -1)}i` : lastName;
+  const femaleLast = lastName.endsWith('i') ? `${lastName.slice(0, -1)}a` : lastName;
+  const tierMult = marketValue >= 350000 ? 1.85 : marketValue >= 180000 ? 1.35 : 1.0;
+
+  const momNames = ['Halina', 'Barbara', 'Krystyna', 'Beata', 'Grażyna', 'Danuta', 'Ewa'];
+  const partnerPool = [
+    { name: `Magda ${femaleLast}`, rel: 'Żona / Partnerka' },
+    { name: `Karolina ${femaleLast}`, rel: 'Narzeczona' },
+    { name: `Marcin ${maleLast}`, rel: 'Mąż / Partner' },
+    { name: `Kasia ${femaleLast}`, rel: 'Żona' },
+  ];
+  const siblingPool = [
+    { name: `Patryk ${maleLast}`, rel: 'Brat' },
+    { name: `Łukasz ${maleLast}`, rel: 'Brat' },
+    { name: `Ania ${femaleLast}`, rel: 'Siostra' },
+    { name: `Wujek Mirek`, rel: 'Wujek' },
+  ];
+
+  const pickedMom = pickOne(momNames);
+  const pickedPartner = pickOne(partnerPool);
+  const pickedSibling = pickOne(siblingPool);
+
+  return [
+    {
+      id: makeUid('rel'),
+      name: `Mama (${pickedMom})`,
+      relation: 'Mama',
+      phoneHint: `+48 5${randomPhoneDigits(2)} ••• ${randomPhoneDigits(3)}`,
+      maxAmount: Math.round((800 * tierMult) / 50) * 50,
+      trustBias: 0.84,
+      contacted: false,
+      status: 'idle',
+    },
+    {
+      id: makeUid('rel'),
+      name: pickedPartner.name,
+      relation: pickedPartner.rel,
+      phoneHint: `+48 6${randomPhoneDigits(2)} ••• ${randomPhoneDigits(3)}`,
+      maxAmount: Math.round((1300 * tierMult) / 50) * 50,
+      trustBias: 0.72,
+      contacted: false,
+      status: 'idle',
+    },
+    {
+      id: makeUid('rel'),
+      name: pickedSibling.name,
+      relation: pickedSibling.rel,
+      phoneHint: `+48 7${randomPhoneDigits(2)} ••• ${randomPhoneDigits(3)}`,
+      maxAmount: Math.round((550 * tierMult) / 50) * 50,
+      trustBias: 0.58,
+      contacted: false,
+      status: 'idle',
+    },
+  ];
+}
+
+export function registerStolenVictimPhone(
+  state: SaveGame,
+  params: {
+    driver: TrafficDriverProfile;
+    announceEvent?: boolean;
+  }
+): {
+  nextState: SaveGame;
+  phoneRecord: StolenVictimPhoneRecord;
+} {
+  const { driver, announceEvent = true } = params;
+  const phoneModel = driver.phoneModel || 'Smartfon kierowcy';
+  const phoneValuePln = Math.max(450, driver.phoneValuePln || 850);
+  const relatives =
+    driver.relativesContacts && driver.relativesContacts.length > 0
+      ? driver.relativesContacts
+      : generateVictimRelativesForDriver(driver.name, driver.marketValue);
+
+  const phoneRecord: StolenVictimPhoneRecord = {
+    id: makeUid('vphone'),
+    victimName: driver.name,
+    phoneModel,
+    phoneValuePln,
+    stolenDate: state.currentDate,
+    vehicleLabel: `${driver.brand} ${driver.modelName}`,
+    plateNumber: driver.plateNumber,
+    relatives,
+    policeTraceTriggered: false,
+    disposedStatus: 'active',
+  };
+
+  const eventItem: LifeEventItem = {
+    id: makeUid('ev_vphone'),
+    date: state.currentDate,
+    title: `Zabrano telefon ofiary: ${phoneModel}`,
+    description: `Masz przy sobie telefon kierowcy ${driver.name} (${phoneModel}, wart ok. ${phoneValuePln.toLocaleString('pl-PL')} zł). W kontaktach są bliscy ofiary.`,
+    tone: 'warning',
+  };
+
+  const nextState: SaveGame = {
+    ...state,
+    stolenVictimPhones: [phoneRecord, ...(state.stolenVictimPhones || [])].slice(0, 30),
+    events: announceEvent
+      ? [eventItem, ...(state.events || [])].slice(0, 120)
+      : state.events,
+  };
+
+  return { nextState, phoneRecord };
+}
+
+export function resolveDriverMoneyRequest(
+  state: SaveGame,
+  params: {
+    mode: 'peaceful_ask' | 'forced_demand';
+    method: 'cash' | 'blik';
+    requestedAmount: number;
+    driver: TrafficDriverProfile;
+    locationLabel: string;
+    weaponName?: string;
+    fearLevel?: number;
+    witnessesCount?: number;
+    wasDaylight?: boolean;
+    phoneStolen?: boolean;
+  }
+): {
+  nextState: SaveGame;
+  accepted: boolean;
+  grantedAmount: number;
+  shouldEjectPlayer: boolean;
+  reportedToPolice: boolean;
+  driverDialogue: string;
+  message: string;
+  error?: string;
+} {
+  const {
+    mode,
+    method,
+    requestedAmount,
+    driver,
+    locationLabel,
+    weaponName = 'Zastraszenie',
+    fearLevel = 65,
+    witnessesCount = 1,
+    wasDaylight = true,
+    phoneStolen = false,
+  } = params;
+
+  const cleanReq = Math.max(20, Math.min(5000, Math.round(requestedAmount)));
+
+  if (method === 'blik' && phoneStolen) {
+    return {
+      nextState: state,
+      accepted: false,
+      grantedAmount: 0,
+      shouldEjectPlayer: false,
+      reportedToPolice: false,
+      driverDialogue: '„Przecież zabrałeś mi telefon! Nie mam z czego puścić Ci BLIKa!”',
+      message: 'Kierowca nie ma już swojego telefonu — nie zrobi przelewu BLIK!',
+      error: 'Kierowca nie ma już swojego telefonu — przelew BLIK niemożliwy!',
+    };
+  }
+
+  const p = driver.personality;
+  const maxCashAvail = Math.max(40, driver.cashOnHand || 250);
+  const maxBlikAvail = Math.max(250, driver.bankBlikLimit || 900);
+
+  if (mode === 'peaceful_ask') {
+    let baseAccept = 0.45;
+    if (p === 'scared' || p === 'submissive') baseAccept = 0.72;
+    else if (p === 'reasonable') baseAccept = 0.58;
+    else if (p === 'nervous') baseAccept = 0.42;
+    else if (p === 'brave') baseAccept = 0.2;
+    else if (p === 'aggressive') baseAccept = 0.06;
+
+    const amountPenalty =
+      cleanReq <= 50
+        ? 0.14
+        : cleanReq <= 100
+          ? 0.04
+          : cleanReq <= 250
+            ? -0.14
+            : cleanReq <= 500
+              ? -0.28
+              : -0.45;
+    const methodAdj = method === 'blik' ? -0.05 : 0.03;
+    const chance = clampNum(baseAccept + amountPenalty + methodAdj, 0.03, 0.9);
+    const accepted = Math.random() < chance;
+
+    if (!accepted) {
+      const ejectPlayer =
+        p === 'aggressive' || (p === 'brave' && cleanReq >= 250) || (cleanReq >= 500 && Math.random() < 0.45);
+      const dialogue = ejectPlayer
+        ? `„Co Ty sobie myślisz, ${cleanReq} zł?! Wyłaź z mojego auta w tej chwili, zanim wezwę patrol!”`
+        : p === 'reasonable'
+          ? `„Przykro mi, ale nie rozdaję tak po prostu ${cleanReq} zł nieznajomym. Mogę Cię tylko podwieźć kawałek.”`
+          : `„Słuchaj, sam ledwo wiążę koniec z końcem — nie wyślę Ci ${cleanReq} zł.”`;
+
+      return {
+        nextState: {
+          ...state,
+          stress: clampNum((state.stress || 0) + (ejectPlayer ? 4 : 2), 0, 100),
+        },
+        accepted: false,
+        grantedAmount: 0,
+        shouldEjectPlayer: ejectPlayer,
+        reportedToPolice: false,
+        driverDialogue: dialogue,
+        message: ejectPlayer
+          ? `🚪 Kierowca (${driver.name}) wściekł się na prośbę o ${cleanReq} zł i kazał Ci wysiąść z auta!`
+          : `💬 Kierowca (${driver.name}) odmówił prośby o ${cleanReq} zł.`,
+      };
+    }
+
+    const grantedAmount =
+      method === 'cash'
+        ? Math.min(cleanReq, maxCashAvail)
+        : Math.min(cleanReq, maxBlikAvail);
+
+    if (method === 'cash') {
+      const ev: LifeEventItem = {
+        id: makeUid('ev_ask_cash'),
+        date: state.currentDate,
+        title: `Wsparcie od kierowcy (gotówka): +${grantedAmount.toLocaleString('pl-PL')} zł`,
+        description: `Zagadałeś kierowcę ${driver.name} w aucie ${driver.brand} ${driver.modelName} i poratował Cię gotówką (+${grantedAmount.toLocaleString('pl-PL')} zł).`,
+        tone: 'positive',
+        amount: grantedAmount,
+      };
+      return {
+        nextState: {
+          ...state,
+          cashBalance: Math.round(((state.cashBalance || 0) + grantedAmount) * 100) / 100,
+          happiness: clampNum((state.happiness ?? 70) + 3, 0, 100),
+          events: [ev, ...(state.events || [])].slice(0, 120),
+        },
+        accepted: true,
+        grantedAmount,
+        shouldEjectPlayer: false,
+        reportedToPolice: false,
+        driverDialogue:
+          grantedAmount < cleanReq
+            ? `„Nie mam całych ${cleanReq} zł przy sobie, ale trzymaj ${grantedAmount} zł w gotówce — powinno pomóc.”`
+            : `„Dobra, widzę że jesteś w potrzebie. Masz tu ${grantedAmount} zł w gotówce, powodzenia.”`,
+        message: `💵 Kierowca (${driver.name}) dał Ci +${grantedAmount.toLocaleString('pl-PL')} zł w gotówce!`,
+      };
+    }
+
+    // Peaceful BLIK transfer
+    const nextBank = Math.round(((state.bankBalance || 0) + grantedAmount) * 100) / 100;
+    const tx: BankTransaction = {
+      id: makeUid('tx_drv_blik'),
+      date: state.currentDate,
+      title: `BLIK na telefon od kierowcy (${driver.brand})`,
+      counterparty: driver.name,
+      category: 'event',
+      amount: grantedAmount,
+      balanceAfter: nextBank,
+    };
+    const ev: LifeEventItem = {
+      id: makeUid('ev_ask_blik'),
+      date: state.currentDate,
+      title: `Przelew BLIK od kierowcy: +${grantedAmount.toLocaleString('pl-PL')} zł`,
+      description: `Poprosiłeś kierowcę ${driver.name} w aucie ${driver.brand} ${driver.modelName} o szybkiego BLIKa. Na konto mBank wpłynęło +${grantedAmount.toLocaleString('pl-PL')} zł.`,
+      tone: 'positive',
+      amount: grantedAmount,
+    };
+    return {
+      nextState: {
+        ...state,
+        bankBalance: nextBank,
+        balance: nextBank,
+        happiness: clampNum((state.happiness ?? 70) + 3, 0, 100),
+        transactions: [tx, ...(state.transactions || [])].slice(0, 160),
+        events: [ev, ...(state.events || [])].slice(0, 120),
+      },
+      accepted: true,
+      grantedAmount,
+      shouldEjectPlayer: false,
+      reportedToPolice: false,
+      driverDialogue:
+        grantedAmount < cleanReq
+          ? `„Limit mam ustawiony niżej, ale puszczam Ci BLIKiem ${grantedAmount} zł na numer — już poszło.”`
+          : `„Jasne, podaj numer. Już wysłałem Ci ${grantedAmount} zł BLIKiem na telefon!”`,
+      message: `📲 Kierowca (${driver.name}) wysłał Ci +${grantedAmount.toLocaleString('pl-PL')} zł BLIKiem na konto mBank!`,
+    };
+  }
+
+  // FORCED DEMAND (Armed passenger inside the vehicle)
+  const fearBoost = clampNum(fearLevel / 100, 0.25, 1.0);
+  let forcedCompliance = 0.88;
+  if (p === 'brave') forcedCompliance = 0.54 + fearBoost * 0.3;
+  else if (p === 'aggressive') forcedCompliance = 0.42 + fearBoost * 0.34;
+  else if (p === 'nervous') forcedCompliance = 0.78 + fearBoost * 0.16;
+
+  if (Math.random() > clampNum(forcedCompliance, 0.35, 0.97)) {
+    return {
+      nextState: {
+        ...state,
+        stress: clampNum((state.stress || 0) + 6, 0, 100),
+      },
+      accepted: false,
+      grantedAmount: 0,
+      shouldEjectPlayer: false,
+      reportedToPolice: false,
+      driverDialogue:
+        method === 'blik'
+          ? '„Nie pamiętam PINu ze stresu, ręce mi latają! Nie puszczę tego BLIKa!”'
+          : '„Nie dam rady sięgnąć po portfel jak patrzysz na mnie z tym sprzętem!”',
+      message: `⚠️ Kierowca (${driver.name}) spanikował i nie przekazał pieniędzy — spróbuj ponownie lub zmień żądanie.`,
+    };
+  }
+
+  const grantedAmount =
+    method === 'cash'
+      ? Math.min(cleanReq, maxCashAvail)
+      : Math.min(cleanReq, maxBlikAvail);
+
+  const reportedImmediately =
+    method === 'blik'
+      ? Math.random() < 0.36 // BLIK leaves an electronic bank trail if victim later flags it
+      : Math.random() < 0.14;
+
+  const { nextLegal, wantedLevelAfter, reported } = escalateLegalForCarjacking(state, {
+    crimeTitle:
+      method === 'blik'
+        ? `Wymuszenie przelewu BLIK w pojeździe (${driver.brand} ${driver.modelName})`
+        : `Wymuszenie gotówki w pojeździe (${driver.brand} ${driver.modelName})`,
+    crimeDesc: `Wymuszenie ${grantedAmount.toLocaleString('pl-PL')} zł (${method === 'blik' ? 'przelew BLIK' : 'gotówka'}) od kierowcy ${driver.name} przy użyciu: ${weaponName} (${locationLabel}).`,
+    estimatedFine: clampNum(Math.round(4000 + grantedAmount * 2), 4000, 22000),
+    estimatedPrisonDays: clampNum(Math.round(365 + grantedAmount * 0.3), 365, 1460),
+    wantedDelta: method === 'blik' ? 2 : 1,
+    reportedImmediately,
+    wasDaylight,
+    witnessesCount,
+  });
+
+  const robberyRecord: DriverRobberyCrimeRecord = {
+    id: makeUid('rob'),
+    date: state.currentDate,
+    type: method === 'blik' ? 'forced_ride_blik' : 'forced_ride_cash',
+    victimName: driver.name,
+    vehicleLabel: `${driver.brand} ${driver.modelName}`,
+    plateNumber: driver.plateNumber,
+    vehicleValue: driver.marketValue,
+    cashStolen: grantedAmount,
+    weaponUsed: weaponName,
+    witnessesCount,
+    reportedToPolice: reported,
+    wantedLevelAfter,
+    locationLabel,
+  };
+
+  if (method === 'cash') {
+    const ev: LifeEventItem = {
+      id: makeUid('ev_f_cash'),
+      date: state.currentDate,
+      title: `Wymuszona gotówka w aucie: +${grantedAmount.toLocaleString('pl-PL')} zł`,
+      description: `Zmusiłeś kierowcę ${driver.name} (${driver.brand} ${driver.modelName}) do oddania ${grantedAmount.toLocaleString('pl-PL')} zł w gotówce.`,
+      tone: 'warning',
+      amount: grantedAmount,
+    };
+    return {
+      nextState: {
+        ...state,
+        cashBalance: Math.round(((state.cashBalance || 0) + grantedAmount) * 100) / 100,
+        illegalEarningsTotal: Math.round(((state.illegalEarningsTotal || 0) + grantedAmount) * 100) / 100,
+        stress: clampNum((state.stress || 0) + 5, 0, 100),
+        criminalRecordCount: (state.criminalRecordCount || 0) + (reported ? 1 : 0),
+        recentCrimeInStolenOrLoot: true,
+        legal: nextLegal,
+        driverRobberyHistory: [robberyRecord, ...(state.driverRobberyHistory || [])].slice(0, 60),
+        events: [ev, ...(state.events || [])].slice(0, 120),
+      },
+      accepted: true,
+      grantedAmount,
+      shouldEjectPlayer: false,
+      reportedToPolice: reported,
+      driverDialogue: `„Masz cały mój portfel — ${grantedAmount} zł! Tylko odłóż ${weaponName.toLowerCase()}!”`,
+      message: `💵 Wymuszono +${grantedAmount.toLocaleString('pl-PL')} zł w gotówce od kierowcy!${
+        reported ? ` 🚨 Zgłoszono patrolom (${wantedLevelAfter}/5)!` : ''
+      }`,
+    };
+  }
+
+  // Forced BLIK
+  const nextBank = Math.round(((state.bankBalance || 0) + grantedAmount) * 100) / 100;
+  const tx: BankTransaction = {
+    id: makeUid('tx_f_blik'),
+    date: state.currentDate,
+    title: `Przelew BLIK (zastraszenie kierowcy)`,
+    counterparty: driver.name,
+    category: 'event',
+    amount: grantedAmount,
+    balanceAfter: nextBank,
+    flaggedSuspicious: true,
+    suspicionReason: 'Nagły przelew BLIK z konta osoby trzeciej bez wcześniejszej historii kontaktów.',
+  };
+  const ev: LifeEventItem = {
+    id: makeUid('ev_f_blik'),
+    date: state.currentDate,
+    title: `Wymuszony przelew BLIK: +${grantedAmount.toLocaleString('pl-PL')} zł`,
+    description: `Zmusiłeś kierowcę ${driver.name} do wysłania +${grantedAmount.toLocaleString('pl-PL')} zł BLIKiem na Twoje konto mBank (ślad bankowy podnosi ryzyko AML/Policji).`,
+    tone: 'warning',
+    amount: grantedAmount,
+  };
+
+  return {
+    nextState: {
+      ...state,
+      bankBalance: nextBank,
+      balance: nextBank,
+      illegalEarningsTotal: Math.round(((state.illegalEarningsTotal || 0) + grantedAmount) * 100) / 100,
+      nbpAmlSuspicionLevel: clampNum((state.nbpAmlSuspicionLevel || 0) + 12, 0, 100),
+      stress: clampNum((state.stress || 0) + 6, 0, 100),
+      criminalRecordCount: (state.criminalRecordCount || 0) + (reported ? 1 : 0),
+      recentCrimeInStolenOrLoot: true,
+      legal: nextLegal,
+      transactions: [tx, ...(state.transactions || [])].slice(0, 160),
+      driverRobberyHistory: [robberyRecord, ...(state.driverRobberyHistory || [])].slice(0, 60),
+      events: [ev, ...(state.events || [])].slice(0, 120),
+    },
+    accepted: true,
+    grantedAmount,
+    shouldEjectPlayer: false,
+    reportedToPolice: reported,
+    driverDialogue: `„Wpisałem kod, wysłałem Ci ${grantedAmount} zł BLIKiem! Zostaw mnie już!”`,
+    message: `📲 Wymuszono przelew BLIK +${grantedAmount.toLocaleString('pl-PL')} zł na konto mBank!${
+      reported ? ` 🚨 Ślad bankowy wywołał alert (${wantedLevelAfter}/5)!` : ' ⚠️ Uwaga: przelew zostawił ślad AML w banku.'
+    }`,
+  };
+}
+
+export interface UrgentPhonePretextOption {
+  id: 'breakdown' | 'wallet_lost' | 'police_fine' | 'emergency';
+  label: string;
+  icon: string;
+  buildMessage: (params: { victimFirstName: string; vehicleLabel: string; amount: number }) => string;
+}
+
+export const URGENT_PHONE_PRETEXTS: UrgentPhonePretextOption[] = [
+  {
+    id: 'breakdown',
+    label: 'Awaria auta i laweta',
+    icon: '🚗',
+    buildMessage: ({ vehicleLabel, amount }) =>
+      `Hej, zepsuło mi się auto (${vehicleLabel}) na trasie! Laweta chce ${amount} zł od ręki, a terminal nie przyjmuje mojej karty. Wyślesz mi proszę pilnie BLIKiem? Oddam wieczorem!`,
+  },
+  {
+    id: 'wallet_lost',
+    label: 'Zgubiony portfel',
+    icon: '👛',
+    buildMessage: ({ amount }) =>
+      `Pilne!! Zgubiłem portfel z dokumentami i kartą, stoję daleko od domu. Potrzebuję na szybko ${amount} zł BLIKiem żeby zapłacić i wrócić, proszę przelej jak najszybciej!`,
+  },
+  {
+    id: 'police_fine',
+    label: 'Pilny mandat / kaucja',
+    icon: '🚔',
+    buildMessage: ({ amount }) =>
+      `Słuchaj, zatrzymała mnie kontrola drogowa, muszę zapłacić od ręki ${amount} zł bo inaczej odholują mi samochód na parking policyjny. Proszę puść szybki przelew BLIK!`,
+  },
+  {
+    id: 'emergency',
+    label: 'Nagła sytuacja / leki',
+    icon: '🏥',
+    buildMessage: ({ amount }) =>
+      `Hej, mam nagłą sytuację i potrzebuję pilnie ${amount} zł na już, bank zablokował mi aplikację. Przelej proszę BLIKiem na telefon, oddam jak tylko wrócę do domu!`,
+  },
+];
+
+export function sendUrgentMoneyRequestFromVictimPhone(
+  state: SaveGame,
+  params: {
+    phoneId: string;
+    relativeId: string;
+    requestedAmount: number;
+    pretextId: UrgentPhonePretextOption['id'];
+    customMessage?: string;
+  }
+): {
+  nextState: SaveGame;
+  accepted: boolean;
+  receivedAmount: number;
+  policeTraceTriggered: boolean;
+  replyText: string;
+  message: string;
+  error?: string;
+} {
+  const phones = state.stolenVictimPhones || [];
+  const phone = phones.find((p) => p.id === params.phoneId);
+  if (!phone) {
+    return {
+      nextState: state,
+      accepted: false,
+      receivedAmount: 0,
+      policeTraceTriggered: false,
+      replyText: '',
+      message: 'Nie znaleziono skradzionego telefonu.',
+      error: 'Nie znaleziono skradzionego telefonu.',
+    };
+  }
+  if (phone.disposedStatus !== 'active') {
+    return {
+      nextState: state,
+      accepted: false,
+      receivedAmount: 0,
+      policeTraceTriggered: false,
+      replyText: '',
+      message: 'Ten telefon został już sprzedany lub wyrzucony.',
+      error: 'Ten telefon nie jest już aktywny.',
+    };
+  }
+  const relative = phone.relatives.find((r) => r.id === params.relativeId);
+  if (!relative) {
+    return {
+      nextState: state,
+      accepted: false,
+      receivedAmount: 0,
+      policeTraceTriggered: false,
+      replyText: '',
+      message: 'Nie znaleziono kontaktu.',
+      error: 'Nie znaleziono wskazanego kontaktu.',
+    };
+  }
+  if (relative.contacted) {
+    return {
+      nextState: state,
+      accepted: false,
+      receivedAmount: 0,
+      policeTraceTriggered: false,
+      replyText: relative.replyText || '',
+      message: 'Do tej osoby wiadomość została już wysłana.',
+      error: 'Już wysłano prośbę do tej osoby.',
+    };
+  }
+
+  const cleanReq = Math.max(50, Math.min(4000, Math.round(params.requestedAmount)));
+  const pretext =
+    URGENT_PHONE_PRETEXTS.find((p) => p.id === params.pretextId) ?? URGENT_PHONE_PRETEXTS[0];
+  const victimFirstName = phone.victimName.split(/\s+/)[0] || phone.victimName;
+  const sentText =
+    params.customMessage && params.customMessage.trim().length > 4
+      ? params.customMessage.trim().slice(0, 260)
+      : pretext.buildMessage({
+          victimFirstName,
+          vehicleLabel: phone.vehicleLabel,
+          amount: cleanReq,
+        });
+
+  const ratio = cleanReq / Math.max(200, relative.maxAmount);
+  const alreadyAcceptedCount = phone.relatives.filter((r) => r.status === 'accepted').length;
+  // Slightly harder to scam a second/third relative because family talks
+  const chainPenalty = alreadyAcceptedCount * 0.14;
+  let acceptProb = relative.trustBias - chainPenalty;
+  if (ratio > 1.0 && ratio <= 1.45) acceptProb -= 0.18;
+  else if (ratio > 1.45) acceptProb -= 0.48;
+  acceptProb = clampNum(acceptProb, 0.08, 0.92);
+
+  const accepted = Math.random() < acceptProb;
+
+  if (!accepted) {
+    const traceRisk = clampNum(0.18 + (ratio > 1.3 ? 0.18 : 0) + alreadyAcceptedCount * 0.12, 0.15, 0.58);
+    const triggeredTrace = Math.random() < traceRisk;
+    const replyText = triggeredTrace
+      ? `„Co Ty wypisujesz?! To nie brzmi jak ${victimFirstName}! Dzwonię na Twój stary numer i zgłaszam na policję!”`
+      : `„Sory, nie mogę teraz przelać ${cleanReq} zł — zadzwoń do mnie normalnie i pogadajmy, bo to wygląda podejrzanie.”`;
+
+    let nextLegal = state.legal;
+    if (triggeredTrace) {
+      const legalRes = escalateLegalForCarjacking(state, {
+        crimeTitle: `Podejrzenie podszywania się pod ${phone.victimName} (skradziony telefon)`,
+        crimeDesc: `${relative.name} nabrał podejrzeń po wiadomości z żądaniem ${cleanReq} zł z telefonu ${phone.phoneModel} i zawiadomił policję.`,
+        estimatedFine: 5000,
+        estimatedPrisonDays: 365,
+        wantedDelta: 1,
+        reportedImmediately: true,
+        wasDaylight: true,
+        witnessesCount: 1,
+      });
+      nextLegal = legalRes.nextLegal;
+    }
+
+    const updatedPhones = phones.map((p) =>
+      p.id !== phone.id
+        ? p
+        : {
+            ...p,
+            policeTraceTriggered: p.policeTraceTriggered || triggeredTrace,
+            relatives: p.relatives.map((r) =>
+              r.id !== relative.id
+                ? r
+                : {
+                    ...r,
+                    contacted: true,
+                    status: 'rejected' as const,
+                    requestedAmount: cleanReq,
+                    receivedAmount: 0,
+                    pretextId: params.pretextId,
+                    sentText,
+                    replyText,
+                  }
+            ),
+          }
+    );
+
+    const ev: LifeEventItem = {
+      id: makeUid('ev_vphone_rej'),
+      date: state.currentDate,
+      title: `Odmowa od ${relative.name} (tel. ${phone.victimName})`,
+      description: triggeredTrace
+        ? `${relative.name} nie uwierzył w SMSa o ${cleanReq} zł i powiadomił policję!`
+        : `${relative.name} odmówił wysłania ${cleanReq} zł BLIKiem.`,
+      tone: triggeredTrace ? 'negative' : 'warning',
+    };
+
+    return {
+      nextState: {
+        ...state,
+        stress: clampNum((state.stress || 0) + (triggeredTrace ? 10 : 3), 0, 100),
+        legal: nextLegal,
+        stolenVictimPhones: updatedPhones,
+        events: [ev, ...(state.events || [])].slice(0, 120),
+      },
+      accepted: false,
+      receivedAmount: 0,
+      policeTraceTriggered: triggeredTrace,
+      replyText,
+      message: triggeredTrace
+        ? `🚨 ${relative.name} przejrzał podstęp i zawiadomił policję! Lepiej pozbądź się tego telefonu!`
+        : `❌ ${relative.name} odmówił przelewu. Spróbuj napisać do innego bliskiego lub sprzedaj telefon.`,
+    };
+  }
+
+  // Accepted! Partial if requested exceeded relative.maxAmount
+  const receivedAmount =
+    cleanReq > relative.maxAmount
+      ? Math.max(100, Math.round((relative.maxAmount * (0.8 + Math.random() * 0.2)) / 50) * 50)
+      : cleanReq;
+
+  const replyText =
+    receivedAmount < cleanReq
+      ? `„Jejku, nie miałem całych ${cleanReq} zł na koncie, ale puściłem Ci od razu BLIKiem ${receivedAmount} zł! Daj znać jak będziesz bezpieczny!”`
+      : `„Boże, trzymaj się! Już puściłem Ci pilny przelew BLIK na ${receivedAmount} zł! Odezwij się potem!”`;
+
+  const traceChance = clampNum(
+    (receivedAmount >= 1200 ? 0.28 : 0.12) + alreadyAcceptedCount * 0.18,
+    0.1,
+    0.65
+  );
+  const triggeredTrace = Math.random() < traceChance;
+
+  let nextLegal = state.legal;
+  if (triggeredTrace) {
+    const legalRes = escalateLegalForCarjacking(state, {
+      crimeTitle: `Ślad BLIK ze skradzionego telefonu (${phone.victimName})`,
+      crimeDesc: `Przelew ${receivedAmount.toLocaleString('pl-PL')} zł od ${relative.name} na konto gracza powiązano ze skradzionym smartfonem ${phone.phoneModel}.`,
+      estimatedFine: clampNum(Math.round(4500 + receivedAmount * 1.5), 4500, 20000),
+      estimatedPrisonDays: 540,
+      wantedDelta: 1,
+      reportedImmediately: true,
+      wasDaylight: true,
+      witnessesCount: 1,
+    });
+    nextLegal = legalRes.nextLegal;
+  }
+
+  const nextBank = Math.round(((state.bankBalance || 0) + receivedAmount) * 100) / 100;
+  const tx: BankTransaction = {
+    id: makeUid('tx_vphone_blik'),
+    date: state.currentDate,
+    title: `BLIK pilna pomoc (tel. ${victimFirstName})`,
+    counterparty: `${relative.name} (${relative.relation})`,
+    category: 'event',
+    amount: receivedAmount,
+    balanceAfter: nextBank,
+    flaggedSuspicious: receivedAmount >= 900 || alreadyAcceptedCount >= 1,
+    suspicionReason:
+      receivedAmount >= 900 || alreadyAcceptedCount >= 1
+        ? 'Przelew BLIK z niepowiązanego kręgu rodzinnego po incydencie ze skradzionym urządzeniem.'
+        : undefined,
+  };
+
+  const updatedPhones = phones.map((p) =>
+    p.id !== phone.id
+      ? p
+      : {
+          ...p,
+          policeTraceTriggered: p.policeTraceTriggered || triggeredTrace,
+          relatives: p.relatives.map((r) =>
+            r.id !== relative.id
+              ? r
+              : {
+                  ...r,
+                  contacted: true,
+                  status: 'accepted' as const,
+                  requestedAmount: cleanReq,
+                  receivedAmount,
+                  pretextId: params.pretextId,
+                  sentText,
+                  replyText,
+                }
+          ),
+        }
+  );
+
+  const ev: LifeEventItem = {
+    id: makeUid('ev_vphone_ok'),
+    date: state.currentDate,
+    title: `Wyłudzony przelew BLIK od bliskich ofiary: +${receivedAmount.toLocaleString('pl-PL')} zł`,
+    description: `Z telefonu ${phone.victimName} napisałeś do ${relative.name} (${relative.relation}). Wpłynęło +${receivedAmount.toLocaleString('pl-PL')} zł na konto mBank.${
+      triggeredTrace ? ' Uwaga: namierzanie SIM/BLIK podniosło zainteresowanie policji!' : ''
+    }`,
+    tone: 'warning',
+    amount: receivedAmount,
+  };
+
+  return {
+    nextState: {
+      ...state,
+      bankBalance: nextBank,
+      balance: nextBank,
+      illegalEarningsTotal: Math.round(((state.illegalEarningsTotal || 0) + receivedAmount) * 100) / 100,
+      nbpAmlSuspicionLevel: clampNum((state.nbpAmlSuspicionLevel || 0) + (receivedAmount >= 1000 ? 14 : 7), 0, 100),
+      stress: clampNum((state.stress || 0) + 6, 0, 100),
+      recentCrimeInStolenOrLoot: true,
+      legal: nextLegal,
+      stolenVictimPhones: updatedPhones,
+      transactions: [tx, ...(state.transactions || [])].slice(0, 160),
+      events: [ev, ...(state.events || [])].slice(0, 120),
+    },
+    accepted: true,
+    receivedAmount,
+    policeTraceTriggered: triggeredTrace,
+    replyText,
+    message: `📲 ${relative.name} wysłał +${receivedAmount.toLocaleString('pl-PL')} zł BLIKiem na Twoje konto mBank!${
+      triggeredTrace ? ' 🚨 Przelew wywołał ślad policyjny — rozważ wyrzucenie lub sprzedaż telefonu!' : ''
+    }`,
+  };
+}
+
+export function resolveStolenVictimPhoneDisposal(
+  state: SaveGame,
+  phoneId: string,
+  action: 'sell' | 'discard'
+): {
+  nextState: SaveGame;
+  cashGained: number;
+  message: string;
+  error?: string;
+} {
+  const phones = state.stolenVictimPhones || [];
+  const phone = phones.find((p) => p.id === phoneId);
+  if (!phone || phone.disposedStatus !== 'active') {
+    return {
+      nextState: state,
+      cashGained: 0,
+      message: 'Ten telefon nie jest już dostępny.',
+      error: 'Telefon został już sprzedany lub wyrzucony.',
+    };
+  }
+
+  const updatedPhones = phones.map((p) =>
+    p.id === phoneId
+      ? { ...p, disposedStatus: action === 'sell' ? ('sold' as const) : ('discarded' as const) }
+      : p
+  );
+
+  if (action === 'sell') {
+    const payout = Math.max(250, phone.phoneValuePln);
+    const ev: LifeEventItem = {
+      id: makeUid('ev_vphone_sell'),
+      date: state.currentDate,
+      title: `Sprzedano telefon ofiary (${phone.phoneModel}): +${payout.toLocaleString('pl-PL')} zł`,
+      description: `Oddałeś skradziony smartfon ${phone.phoneModel} (po ${phone.victimName}) paserowi GSM za +${payout.toLocaleString('pl-PL')} zł gotówki.`,
+      tone: 'positive',
+      amount: payout,
+    };
+    return {
+      nextState: {
+        ...state,
+        cashBalance: Math.round(((state.cashBalance || 0) + payout) * 100) / 100,
+        illegalEarningsTotal: Math.round(((state.illegalEarningsTotal || 0) + payout) * 100) / 100,
+        stolenVictimPhones: updatedPhones,
+        events: [ev, ...(state.events || [])].slice(0, 120),
+      },
+      cashGained: payout,
+      message: `💵 Sprzedano ${phone.phoneModel} paserowi GSM za +${payout.toLocaleString('pl-PL')} zł w gotówce!`,
+    };
+  }
+
+  // Discard evidence
+  const ev: LifeEventItem = {
+    id: makeUid('ev_vphone_drop'),
+    date: state.currentDate,
+    title: `Wyrzucono telefon ofiary (${phone.phoneModel})`,
+    description: `Pozbyłeś się skradzionego telefonu ${phone.phoneModel} (${phone.victimName}), przerywając namierzanie karty SIM.`,
+    tone: 'neutral',
+  };
+  return {
+    nextState: {
+      ...state,
+      stress: clampNum((state.stress || 0) - 4, 0, 100),
+      stolenVictimPhones: updatedPhones,
+      events: [ev, ...(state.events || [])].slice(0, 120),
+    },
+    cashGained: 0,
+    message: `🗑️ Wyrzuciłeś ${phone.phoneModel} do studzienki — karta SIM nie nadaje już sygnału.`,
+  };
+}
+
 
 

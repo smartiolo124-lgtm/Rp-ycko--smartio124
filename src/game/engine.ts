@@ -675,6 +675,7 @@ export function createNewSaveGame(
     casinoHistory: [],
     activePhoneId: DEFAULT_PHONE_ID,
     ownedPhoneIds: [DEFAULT_PHONE_ID],
+    stolenVictimPhones: [],
     ownedPhones: [
       {
         phoneId: DEFAULT_PHONE_ID,

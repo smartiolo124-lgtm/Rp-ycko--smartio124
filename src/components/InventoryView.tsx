@@ -49,7 +49,11 @@ import {
   StreetSubstanceId,
   SubstanceUseHidingPlace,
 } from '../game/types';
+import {
+  resolveStolenVictimPhoneDisposal,
+} from '../game/carjackingSystem';
 import { PhoneBackPreview } from './phone/PhoneBackPreview';
+import { StolenVictimPhoneModal } from './StolenVictimPhoneModal';
 
 export interface InventoryUsedEventDetail {
   text: string;
@@ -108,6 +112,10 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
 
   const backpack = getPlayerBackpack(save);
   const ownedPhones = getOwnedPhonesList(save);
+  const activeStolenPhones = (save.stolenVictimPhones || []).filter(
+    (p) => p.disposedStatus === 'active'
+  );
+  const [openVictimPhoneId, setOpenVictimPhoneId] = useState<string | null>(null);
   const totalCount = getBackpackCount(save);
   const energolUsedToday = getEnergolUsageToday(save);
   const restLevel = Math.round(typeof save.restLevel === 'number' ? save.restLevel : 92);
@@ -1158,6 +1166,101 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
             })}
           </div>
         </div>
+      )}
+
+      {/* STOLEN VICTIM PHONES (SMS RELATIVES FOR URGENT BLIK / SELL / DISCARD) */}
+      {activeStolenPhones.length > 0 && (
+        <div className="rounded-xl border border-amber-500/45 bg-amber-950/15 dark:bg-slate-900/85 p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-600 dark:text-amber-300">
+              <Smartphone className="w-4 h-4 text-amber-500 shrink-0" />
+              📱 Skradzione telefony ofiar ({activeStolenPhones.length})
+            </span>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400">
+              Napisz do bliskich o pilny BLIK lub sprzedaj paserowi GSM
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {activeStolenPhones.map((ph) => {
+              const contactedCount = ph.relatives.filter((r) => r.contacted).length;
+              return (
+                <div
+                  key={ph.id}
+                  className="rounded-xl border border-amber-500/40 bg-white/85 dark:bg-slate-950/80 p-2.5 flex items-center justify-between gap-2.5"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {ph.phoneModel} · {ph.victimName}
+                    </p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      {ph.vehicleLabel} [{ph.plateNumber}] · Kontakty: {contactedCount}/{ph.relatives.length} użyte
+                    </p>
+                    <p className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold">
+                      Wycena pasera GSM: {formatPLN(ph.phoneValuePln)}
+                      {ph.policeTraceTriggered && (
+                        <span className="ml-2 text-rose-500">· ⚠️ Ślad SIM</span>
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setOpenVictimPhoneId(ph.id)}
+                      className="rounded-lg bg-amber-500 hover:bg-amber-400 px-2.5 py-1 text-[10px] font-black text-slate-950 cursor-pointer"
+                    >
+                      📲 SMS do bliskich
+                    </button>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = resolveStolenVictimPhoneDisposal(save, ph.id, 'sell');
+                          if (res.error) {
+                            emitToast('err', res.error);
+                            return;
+                          }
+                          onUpdateSave(res.nextState);
+                          playLiveSfx('cash');
+                          emitToast('ok', res.message);
+                        }}
+                        className="flex-1 rounded-lg border border-emerald-500/50 bg-emerald-500/15 hover:bg-emerald-500/25 px-2 py-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                      >
+                        Sprzedaj
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = resolveStolenVictimPhoneDisposal(save, ph.id, 'discard');
+                          if (res.error) {
+                            emitToast('err', res.error);
+                            return;
+                          }
+                          onUpdateSave(res.nextState);
+                          emitToast('ok', res.message);
+                        }}
+                        className="rounded-lg border border-rose-500/45 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1 text-[10px] font-bold text-rose-600 dark:text-rose-300 cursor-pointer"
+                        title="Wyrzuć telefon (usuń ślad)"
+                      >
+                        Wyrzuć
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {openVictimPhoneId && (
+        <StolenVictimPhoneModal
+          save={save}
+          initialPhoneId={openVictimPhoneId}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setOpenVictimPhoneId(null)}
+          onToast={emitToast}
+        />
       )}
     </div>
   );

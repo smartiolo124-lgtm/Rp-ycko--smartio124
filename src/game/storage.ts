@@ -106,6 +106,10 @@ import {
   StartingHappinessMood,
   VehicleTheftClaim,
   VehicleTheftPolicy,
+  DriverRobberyCrimeRecord,
+  StolenVehicleCrimeRecord,
+  StolenVictimPhoneRecord,
+  VictimRelativeContact,
   SaveGame,
   SaveSlotsStore,
   SlotId,
@@ -2734,6 +2738,54 @@ export function normalizeSaveGame(
               : [],
           }
         : undefined,
+    driverRobberyHistory: Array.isArray(raw.driverRobberyHistory)
+      ? (raw.driverRobberyHistory as DriverRobberyCrimeRecord[])
+          .filter((r) => Boolean(r && typeof r.id === 'string' && typeof r.plateNumber === 'string'))
+          .slice(0, 60)
+      : [],
+    stolenVehicleRecords: Array.isArray(raw.stolenVehicleRecords)
+      ? (raw.stolenVehicleRecords as StolenVehicleCrimeRecord[])
+          .filter((r) => Boolean(r && typeof r.id === 'string' && typeof r.plateNumber === 'string'))
+          .slice(0, 60)
+      : [],
+    stolenVictimPhones: Array.isArray(raw.stolenVictimPhones)
+      ? (raw.stolenVictimPhones as Partial<StolenVictimPhoneRecord>[])
+          .filter(
+            (p): p is StolenVictimPhoneRecord =>
+              Boolean(p && typeof p.id === 'string' && typeof p.victimName === 'string' && Array.isArray(p.relatives))
+          )
+          .slice(0, 30)
+          .map((p) => ({
+            id: p.id,
+            victimName: p.victimName,
+            phoneModel: typeof p.phoneModel === 'string' ? p.phoneModel : 'Smartfon ofiary',
+            phoneValuePln: Math.max(200, Math.round(Number(p.phoneValuePln) || 650)),
+            stolenDate: typeof p.stolenDate === 'string' ? p.stolenDate : safeDate,
+            vehicleLabel: typeof p.vehicleLabel === 'string' ? p.vehicleLabel : 'Samochód',
+            plateNumber: typeof p.plateNumber === 'string' ? p.plateNumber : '',
+            policeTraceTriggered: Boolean(p.policeTraceTriggered),
+            disposedStatus:
+              p.disposedStatus === 'sold' || p.disposedStatus === 'discarded' ? p.disposedStatus : 'active',
+            relatives: (p.relatives as Partial<VictimRelativeContact>[])
+              .filter((r): r is VictimRelativeContact => Boolean(r && typeof r.id === 'string' && typeof r.name === 'string'))
+              .slice(0, 5)
+              .map((r) => ({
+                id: r.id,
+                name: r.name,
+                relation: typeof r.relation === 'string' ? r.relation : 'Bliski',
+                phoneHint: typeof r.phoneHint === 'string' ? r.phoneHint : '+48 5•• ••• •••',
+                maxAmount: Math.max(100, Math.round(Number(r.maxAmount) || 500)),
+                trustBias: Math.max(0.2, Math.min(0.95, Number(r.trustBias) || 0.65)),
+                contacted: Boolean(r.contacted),
+                status: r.status === 'accepted' || r.status === 'rejected' ? r.status : 'idle',
+                requestedAmount: typeof r.requestedAmount === 'number' ? r.requestedAmount : undefined,
+                receivedAmount: typeof r.receivedAmount === 'number' ? r.receivedAmount : undefined,
+                pretextId: typeof r.pretextId === 'string' ? r.pretextId : undefined,
+                sentText: typeof r.sentText === 'string' ? r.sentText : undefined,
+                replyText: typeof r.replyText === 'string' ? r.replyText : undefined,
+              })),
+          }))
+      : [],
   };
 }
 
