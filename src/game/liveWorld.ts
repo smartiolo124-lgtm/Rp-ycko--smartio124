@@ -20,6 +20,17 @@ import {
   A2_FULL_Y_BOTTOM,
   A2_WEST_EXT_RECT,
   A2_EAST_EXT_RECT,
+  BORDER_HIGHWAY_RECT,
+  BORDER_PLAZA_RECT,
+  BORDER_INSPECTION_BAY_RECT,
+  BORDER_SOUTH_PARKING_RECT,
+  BORDER_DROPOFF_COMPOUND_RECT,
+  BORDER_DROPOFF_PAD_RECT,
+  BORDER_TURNAROUND_RECT,
+  BORDER_CHECKPOINT_LINE_X,
+  BORDER_FOREIGN_START_X,
+  BORDER_ROAD_START_X,
+  BORDER_ROAD_END_X,
   A1_X_LEFT,
   A1_X_RIGHT,
   A1_CENTER_X,
@@ -348,6 +359,8 @@ export type LiveLocationId =
   | 'coastal_lighthouse'
   | 'coastal_fish_tavern'
   | 'prison_complex'
+  | 'border_crossing'
+  | 'border_dropoff'
   | 'station_gryfow'
   | 'station_zakopane'
   | 'station_nowe_miasto'
@@ -1821,6 +1834,40 @@ export interface RoadZoneInfo {
 }
 
 export function getRoadZoneInfoAtPoint(x: number, y: number): RoadZoneInfo {
+  // 0. Far-East Border Approach, Border Crossing Plaza & Foreign Territory
+  if (x >= BORDER_ROAD_START_X && x <= BORDER_ROAD_END_X + 80 && y >= A2_Y_TOP - 320 && y <= A2_Y_BOTTOM + 320) {
+    if (x >= 51650 && x <= 53100 && y >= BORDER_PLAZA_RECT.y - 20 && y <= BORDER_PLAZA_RECT.y + BORDER_PLAZA_RECT.h + 20) {
+      return {
+        zoneId: 'highway_a2',
+        roadName:
+          y < A2_Y_TOP
+            ? 'Przejście Graniczne Wschód · Zatoka Kontroli Szczegółowej'
+            : 'Przejście Graniczne Wschód · Odprawa Dokumentów i Celna',
+        badge: 'PL/BY',
+        speedLimitKmh: 30,
+        inBuiltUpArea: true,
+      };
+    }
+    if (x > BORDER_FOREIGN_START_X) {
+      return {
+        zoneId: 'highway_a2',
+        roadName:
+          x >= 54400 && x <= 55500
+            ? 'Terytorium Zagraniczne · Magazyn Odbioru Towaru'
+            : 'Terytorium Zagraniczne · Trasa E30 Wschód',
+        badge: 'E30',
+        speedLimitKmh: 90,
+        inBuiltUpArea: false,
+      };
+    }
+    return {
+      zoneId: 'highway_a2',
+      roadName: 'Prosta Graniczna E30 / A2 — Dojazd do Przejścia Granicznego',
+      badge: 'E30',
+      speedLimitKmh: 120,
+      inBuiltUpArea: false,
+    };
+  }
   // 1. Paid Motorways A2 & A1
   if (x >= A2_X_LEFT - 40 && x <= A2_X_RIGHT + 40 && y >= A2_Y_TOP - 25 && y <= A2_Y_BOTTOM + 25) {
     return {
@@ -2399,8 +2446,14 @@ export const CITY_ROAD_RECTS: Rect[] = [
   { x: S7_X_LEFT, y: S7_Y_TOP, w: S7_X_RIGHT - S7_X_LEFT, h: S7_Y_BOTTOM - S7_Y_TOP },
   S7_NORTH_EXT_RECT,
   { x: S8_X_LEFT, y: S8_Y_TOP, w: S8_X_RIGHT - S8_X_LEFT, h: S8_Y_BOTTOM - S8_Y_TOP },
-  // Full Coast-to-Coast Autostrada A2 (x: 40..44960) & North-South Autostrada A1
+  // Full Coast-to-Coast Autostrada A2 (x: 40..44960), Border Straight (x: 44960..56400) & North-South Autostrada A1
   { x: A2_X_LEFT, y: A2_Y_TOP, w: A2_X_RIGHT - A2_X_LEFT, h: A2_Y_BOTTOM - A2_Y_TOP },
+  BORDER_HIGHWAY_RECT,
+  BORDER_PLAZA_RECT,
+  BORDER_INSPECTION_BAY_RECT,
+  BORDER_SOUTH_PARKING_RECT,
+  BORDER_DROPOFF_PAD_RECT,
+  BORDER_TURNAROUND_RECT,
   A1_RECT,
   A1_DK15_RAMP_EW_RECT,
   A1_DK15_RAMP_NS_RECT,
@@ -2833,6 +2886,7 @@ export function snapPointToNearestRoad(worldX: number, worldY: number): RoadSnap
   addVertical('Droga Ekspresowa S7 (Wybrany punkt)', S7_X_LEFT, S7_X_RIGHT, 2300, S7_Y_BOTTOM, S7_SB_LANE_0, S7_NB_LANE_0);
   addHorizontal('Droga Ekspresowa S8 (Wybrany punkt)', S8_X_LEFT, S8_X_RIGHT, S8_Y_TOP, S8_Y_BOTTOM, S8_WB_LANE_0, S8_EB_LANE_0);
   addHorizontal('Autostrada A2 (Wybrany punkt)', A2_X_LEFT, A2_X_RIGHT, A2_Y_TOP, A2_Y_BOTTOM, A2_WB_LANES[0], A2_EB_LANES[2]);
+  addHorizontal('Prosta Graniczna E30 / Przejście Graniczne', BORDER_ROAD_START_X, BORDER_ROAD_END_X, A2_Y_TOP, A2_Y_BOTTOM, A2_WB_LANES[0], A2_EB_LANES[1]);
   addVertical('Autostrada A1 (Wybrany punkt)', A1_X_LEFT, A1_X_RIGHT, A1_Y_TOP, A1_Y_BOTTOM, A1_SB_LANES[0], A1_NB_LANES[2]);
   addVertical('Droga Ekspresowa S11 (Wybrany punkt)', S11_X_LEFT, S11_X_RIGHT, 2300, 38600, S11_SB_LANES[0], S11_NB_LANES[1]);
   addVertical('Droga Ekspresowa S17 (Wybrany punkt)', S17_X_LEFT, S17_X_RIGHT, 2300, 38600, S17_SB_LANES[0], S17_NB_LANES[1]);
@@ -2907,7 +2961,7 @@ export function getLaneAssistTarget(
     const headingSign: 1 | -1 = headingRight ? 1 : -1;
     let laneY: number | null = null;
 
-    if (y >= A2_Y_TOP - 15 && y <= A2_Y_BOTTOM + 15 && x >= A2_X_LEFT && x <= A2_X_RIGHT) {
+    if (y >= A2_Y_TOP - 15 && y <= A2_Y_BOTTOM + 15 && x >= A2_X_LEFT && x <= BORDER_ROAD_END_X) {
       laneY = pickNearest(y, headingRight ? A2_EB_LANES : A2_WB_LANES);
     } else if (x >= S8_X_LEFT && x <= S8_X_RIGHT && y >= S8_Y_TOP - 15 && y <= S8_Y_BOTTOM + 15) {
       laneY = pickNearest(y, headingRight ? [S8_EB_LANE_0, S8_EB_LANE_1] : [S8_WB_LANE_0, S8_WB_LANE_1]);
@@ -5198,6 +5252,30 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     carParkSpot: { x: 39590, y: 30730, angle: -Math.PI / 2 },
     icon: '⛓️',
   },
+  {
+    id: 'border_crossing',
+    name: 'Przejście Graniczne Wschód (Kontrola Dokumentów & Rewizje Celne)',
+    shortName: '🛃 Przejście Graniczne Wschód (E30 / A2)',
+    category: 'service',
+    side: 'north',
+    buildingRect: BORDER_PLAZA_RECT,
+    walkPoint: { x: BORDER_CHECKPOINT_LINE_X - 180, y: A2_Y_BOTTOM - 90 },
+    curbPoint: { x: BORDER_CHECKPOINT_LINE_X - 180, y: A2_EB_LANES[0] },
+    carParkSpot: { x: BORDER_CHECKPOINT_LINE_X - 180, y: A2_EB_LANES[0], angle: 0 },
+    icon: '🛃',
+  },
+  {
+    id: 'border_dropoff',
+    name: 'Magazyn Odbioru Za Granicą (Zbyt hurtowy .onion)',
+    shortName: '📦 Magazyn Odbioru Za Granicą (E30)',
+    category: 'service',
+    side: 'north',
+    buildingRect: BORDER_DROPOFF_COMPOUND_RECT,
+    walkPoint: { x: BORDER_DROPOFF_COMPOUND_RECT.x + 420, y: A2_Y_TOP + 30 },
+    curbPoint: { x: BORDER_DROPOFF_COMPOUND_RECT.x + 420, y: A2_WB_LANES[0] },
+    carParkSpot: { x: BORDER_DROPOFF_COMPOUND_RECT.x + 420, y: A2_Y_TOP + 55, angle: 0 },
+    icon: '📦',
+  },
   ...RAILWAY_STATIONS.map((st): LiveLocationSpec => ({
     id: st.id,
     name: st.name,
@@ -6095,6 +6173,8 @@ export const STATIC_COLLIDERS: Rect[] = [
   { x: PRISON_COMPLEX_COMPOUND_RECT.x + PRISON_COMPLEX_COMPOUND_RECT.w - 28, y: PRISON_COMPLEX_COMPOUND_RECT.y, w: 28, h: PRISON_COMPLEX_COMPOUND_RECT.h },
   { x: PRISON_COMPLEX_COMPOUND_RECT.x, y: PRISON_COMPLEX_COMPOUND_RECT.y + PRISON_COMPLEX_COMPOUND_RECT.h - 28, w: PRISON_GATEHOUSE_RECT.x - PRISON_COMPLEX_COMPOUND_RECT.x, h: 28 },
   { x: PRISON_GATEHOUSE_RECT.x + PRISON_GATEHOUSE_RECT.w, y: PRISON_COMPLEX_COMPOUND_RECT.y + PRISON_COMPLEX_COMPOUND_RECT.h - 28, w: (PRISON_COMPLEX_COMPOUND_RECT.x + PRISON_COMPLEX_COMPOUND_RECT.w) - (PRISON_GATEHOUSE_RECT.x + PRISON_GATEHOUSE_RECT.w), h: 28 },
+  // Border Foreign Drop-off Warehouse building shell (leaving road & pad wide open)
+  { x: BORDER_DROPOFF_COMPOUND_RECT.x + 120, y: BORDER_DROPOFF_COMPOUND_RECT.y + 20, w: 680, h: 210 },
   ...WORLD_MOCKUP_BUILDINGS.map((m) => m.rect),
 ];
 
@@ -7497,7 +7577,11 @@ const REGIONAL_45K_ROAD_GRAPH_NODES: RoadGraphNode[] = [
   { id: 'a2_dk11', x: 2800, y: 12580, neighbors: ['foothill_dk11', 'a2_s11', 'dk15_dk11'] },
   { id: 'a2_s11', x: 6840, y: 12580, neighbors: ['foothill_s11', 'a2_dk11', 'a2_w', 'dk15_s11'] },
   { id: 'a2_s17', x: 36500, y: 12580, neighbors: ['foothill_s17', 'a2_far_e', 'a2_dk58', 'dk15_s17'] },
-  { id: 'a2_dk58', x: 41800, y: 12580, neighbors: ['foothill_dk58', 'a2_s17', 'dk15_dk58'] },
+  { id: 'a2_dk58', x: 41800, y: 12580, neighbors: ['foothill_dk58', 'a2_s17', 'dk15_dk58', 'a2_border_approach'] },
+  { id: 'a2_border_approach', x: 48000, y: 12580, neighbors: ['a2_dk58', 'a2_border_plaza'] },
+  { id: 'a2_border_plaza', x: 52280, y: 12580, neighbors: ['a2_border_approach', 'a2_border_dropoff'] },
+  { id: 'a2_border_dropoff', x: 54900, y: 12580, neighbors: ['a2_border_plaza', 'a2_border_end'] },
+  { id: 'a2_border_end', x: 56000, y: 12580, neighbors: ['a2_border_dropoff'] },
 
   // MIDLANDS CORRIDOR DK-15 (y = 25800: Stary Toruń, Wieś Złotopolice, Katowice-Południe)
   { id: 'dk15_dk11', x: 2800, y: 25800, neighbors: ['a2_dk11', 'dk15_s11', 'dw400_dk11'] },
@@ -8711,7 +8795,7 @@ export function getTrafficRoadBounds(roadId: NonNullable<LiveTrafficCar['roadId'
     case 'coast_ring_e':
       return { axis: 'ns', min: 5200, max: 39440 };
     case 'a2':
-      return { axis: 'ew', min: 40, max: 44960 };
+      return { axis: 'ew', min: 40, max: BORDER_ROAD_END_X };
     case 's8':
       return { axis: 'ew', min: S8_X_LEFT - 80, max: S8_X_RIGHT + 80 };
     case 'village':
@@ -9714,7 +9798,7 @@ export function formatSpotterPhotoComment(carLabel: string, isMoving: boolean): 
   return `${base.replace('📸 ', `📸 [${carLabel}] `)}`;
 }
 
-function isSportyCarSpec(params: {
+export function isSportyCarSpec(params: {
   brand: string;
   modelName: string;
   trimName?: string;

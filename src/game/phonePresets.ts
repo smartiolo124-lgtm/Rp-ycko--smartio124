@@ -691,6 +691,13 @@ export const OTHER_CONTACT_PRESETS: Record<Exclude<PresetContactRole, 'parent'>,
         'Dzień dobry, jestem osobą poszukiwaną przez policję. Chcę się dobrowolnie zgłosić i złożyć wyjaśnienia — podaję swoją lokalizację i czekam na patrol.',
     },
     {
+      id: 'e112_report_robbery',
+      role: 'emergency_112',
+      badge: 'Zgłoszenie napadu / kradzieży gotówki',
+      renderText: () =>
+        'Halo 112! Chcę zgłosić nocny napad rabunkowy — zostałem zatrzymany w ciemnej okolicy i okradziony z gotówki. Proszę o wszczęcie poszukiwań sprawców!',
+    },
+    {
       id: 'e112_accidental',
       role: 'emergency_112',
       badge: 'Pomyłka',
@@ -1402,6 +1409,13 @@ export function evaluatePresetPhoneMessage(
         senderName: contactName,
         replyText:
           'Operator 112: Zgłoszenie dobrowolnego stawiennictwa zostało przyjęte. Patrol odebrał wyjaśnienia bez użycia siły, list gończy został zdjęty, a do akt w mSĄD dopisano okoliczność łagodzącą (+35% do ugody).',
+      };
+    }
+    if (preset.id === 'e112_report_robbery') {
+      return {
+        senderName: contactName,
+        replyText:
+          'Operator 112: Przyjęliśmy zgłoszenie nocnego napadu rabunkowego. Patrol kryminalny rozpoczął poszukiwania sprawców i zabezpiecza monitoring — śledź komunikaty w aplikacji Newsy.',
       };
     }
     return {

@@ -1496,7 +1496,7 @@ export function equipModularClothingItem(
 // 2. ELECTRONICS CATALOG (POWERBANKS, LAPTOPS, DESKTOP PCs, ACCESSORIES)
 // ============================================================================
 
-export type ElectronicsCategory = 'powerbank' | 'laptop' | 'pc' | 'accessory';
+export type ElectronicsCategory = 'powerbank' | 'laptop' | 'pc' | 'camera' | 'accessory';
 
 export interface ElectronicsItemSpec {
   id: string;
@@ -1519,6 +1519,11 @@ export interface ElectronicsItemSpec {
   relaxHappinessGain?: number;
   /** Passive remote income multiplier (e.g., ergonomic desk) */
   remotePayBonusPct?: number;
+  /** For cameras: car spotting & photography specs */
+  cameraTier?: number;
+  hasBuiltinFlash?: boolean;
+  photoRewardMult?: number;
+  photoZoomRangePx?: number;
 }
 
 export const ELECTRONICS_CATALOG: ElectronicsItemSpec[] = [
@@ -1688,6 +1693,54 @@ export const ELECTRONICS_CATALOG: ElectronicsItemSpec[] = [
     prestigeBonus: 12,
     remotePayBonusPct: 0.2,
   },
+  {
+    id: 'cam_entry_dslr',
+    category: 'camera',
+    brand: 'Canon EOS',
+    name: 'Lustrzanka Canon EOS 2000D + 18-55mm + Flash',
+    shortName: 'Canon EOS 2000D',
+    price: 1990,
+    icon: '📷',
+    specsSummary: '24 MP · wbudowana lampa błyskowa · zasięg 380 px · zdjęcia aut',
+    description: 'Klasyczna lustrzanka dla początkującego car-spottera — odblokowuje fotografowanie sportowych aut w mieście (klawisz P) z opcjonalnym flashem.',
+    prestigeBonus: 5,
+    cameraTier: 1,
+    hasBuiltinFlash: true,
+    photoRewardMult: 1,
+    photoZoomRangePx: 380,
+  },
+  {
+    id: 'cam_mirrorless_pro',
+    category: 'camera',
+    brand: 'Sony Alpha',
+    name: 'Bezlusterkowiec Sony A7 IV + 35mm f/1.4 + TTL Flash',
+    shortName: 'Sony A7 IV Pro',
+    price: 7490,
+    icon: '📸',
+    specsSummary: '33 MP Full-Frame · lampa TTL · zasięg 520 px · +40% premia',
+    description: 'Szybki autofocus śledzący sportowe samochody w ruchu i mocna lampa błyskowa na nocne zloty i wyjazdy pod Kasyno Royal.',
+    prestigeBonus: 15,
+    cameraTier: 2,
+    hasBuiltinFlash: true,
+    photoRewardMult: 1.4,
+    photoZoomRangePx: 520,
+  },
+  {
+    id: 'cam_flagship_leica',
+    category: 'camera',
+    brand: 'Leica / Hasselblad',
+    name: 'Zestaw VIP Leica Q3 + Flash Profoto A10',
+    shortName: 'Leica Q3 VIP',
+    price: 18500,
+    icon: '🎥',
+    specsSummary: '60 MP Summilux · flash studyjny · zasięg 680 px · +85% premia',
+    description: 'Sprzęt topowych fotografów motorsportu — ostre jak brzytwa kadry supercarów w każdych warunkach oświetleniowych.',
+    prestigeBonus: 32,
+    cameraTier: 3,
+    hasBuiltinFlash: true,
+    photoRewardMult: 1.85,
+    photoZoomRangePx: 680,
+  },
 ];
 
 export function getElectronicsById(id: string): ElectronicsItemSpec | null {
@@ -1711,6 +1764,12 @@ export function getPlayerElectronics(state: SaveGame): PlayerElectronicsState {
     powerBankChargePct,
     lastRemoteGigDate: raw?.lastRemoteGigDate ?? null,
     remoteGigsToday: raw?.remoteGigsToday ?? 0,
+    spottedPhotosCount:
+      typeof raw?.spottedPhotosCount === 'number' && Number.isFinite(raw.spottedPhotosCount)
+        ? Math.max(0, Math.round(raw.spottedPhotosCount))
+        : 0,
+    spottedCarLog:
+      raw?.spottedCarLog && typeof raw.spottedCarLog === 'object' ? raw.spottedCarLog : {},
   };
 }
 
@@ -1746,6 +1805,24 @@ export function getElectronicsPrestigeBonus(state: SaveGame): number {
     sum += getElectronicsById(id)?.prestigeBonus ?? 0;
   }
   return sum;
+}
+
+export function getBestPlayerCamera(state: SaveGame): ElectronicsItemSpec | null {
+  const el = getPlayerElectronics(state);
+  let best: ElectronicsItemSpec | null = null;
+  for (const id of el.ownedIds) {
+    const spec = getElectronicsById(id);
+    if (spec && spec.category === 'camera') {
+      if (!best || (spec.cameraTier ?? 0) > (best.cameraTier ?? 0)) {
+        best = spec;
+      }
+    }
+  }
+  return best;
+}
+
+export function hasPlayerCamera(state: SaveGame): boolean {
+  return Boolean(getBestPlayerCamera(state));
 }
 
 // ============================================================================
@@ -2148,7 +2225,9 @@ export function buyItemInStore(
         ? ' Sprzęt gotowy w Twojej domowej siłowni!'
         : kind === 'electronics' && getElectronicsById(itemId)?.category === 'powerbank'
           ? ' Powerbank naładowany i gotowy przy pasku telefonu!'
-          : ' Sprzęt czeka na biurku w Twoim domu!';
+          : kind === 'electronics' && getElectronicsById(itemId)?.category === 'camera'
+            ? ' Aparat gotowy w scenerii — kliknij „Aparat” lub wciśnij klawisz P, aby fotografować sportowe auta!'
+            : ' Sprzęt czeka na biurku w Twoim domu!';
 
   return {
     nextState,

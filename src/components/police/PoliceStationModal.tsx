@@ -23,6 +23,7 @@ import {
 } from '../../game/policeSystem';
 import { recoverDetainedRegistration } from '../../game/trafficOffenses';
 import { IssuedMandatDocument, PoliceTheftKind, SaveGame } from '../../game/types';
+import { reportRobberyToPolice } from '../../game/nightMuggingAndSafes';
 import { formatTimeMinutesClock, submitPoliceTheftReport } from '../../game/vehicleTheftSystem';
 import { MandatDocumentModal } from './MandatDocumentModal';
 
@@ -499,8 +500,71 @@ export const PoliceStationModal: React.FC<PoliceStationModalProps> = ({
                 )}
               </div>
             ) : (
-              /* Preserved Zgłoszenie Kradzieży */
+              /* Preserved Zgłoszenie Kradzieży + Nocne Napady Rabunkowe */
               <div className="space-y-4">
+                {(save.robberyReports || []).length > 0 && (
+                  <div className="rounded-xl border border-rose-500/45 bg-rose-950/20 p-3.5 space-y-2.5">
+                    <div className="text-xs font-black text-rose-300 uppercase tracking-wider">
+                      Zgłoszenia nocnych napadów rabunkowych ({(save.robberyReports || []).length})
+                    </div>
+                    <div className="space-y-2">
+                      {(save.robberyReports || []).map((rep) => (
+                        <div
+                          key={rep.id}
+                          className="rounded-lg border border-slate-800 bg-slate-950/80 p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <p className="font-bold text-white">
+                              {rep.caseNumber ? `[${rep.caseNumber}] ` : ''}
+                              {rep.locationLabel} · -{formatPLN(rep.cashStolen)}
+                            </p>
+                            <p className="text-[11px] text-slate-400">
+                              {rep.date} · {rep.robbersDesc}
+                              {rep.playerInjured ? ' · Z obrażeniami' : ''}
+                            </p>
+                            {rep.resolutionNote && (
+                              <p className="text-[11px] text-emerald-300 font-semibold">{rep.resolutionNote}</p>
+                            )}
+                          </div>
+                          {!rep.reportedToPolice ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = reportRobberyToPolice(save, rep.id, 'komisariat');
+                                if (res.error) {
+                                  onToast('err', res.error);
+                                  return;
+                                }
+                                onUpdateSave(res.nextState);
+                                onToast('ok', res.message || 'Zgłoszenie przyjęte!');
+                              }}
+                              className="shrink-0 rounded-lg bg-rose-600 hover:bg-rose-500 px-3 py-1.5 text-[11px] font-black text-white cursor-pointer"
+                            >
+                              Zgłoś napad
+                            </button>
+                          ) : (
+                            <span
+                              className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-black uppercase ${
+                                rep.status === 'zatrzymano_sprawce'
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                  : rep.status === 'umorzono'
+                                    ? 'bg-slate-800 text-slate-400 border border-slate-700'
+                                    : 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                              }`}
+                            >
+                              {rep.status === 'zatrzymano_sprawce'
+                                ? 'Sprawca zatrzymany'
+                                : rep.status === 'umorzono'
+                                  ? 'Umorzono'
+                                  : 'Poszukiwania w toku'}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3.5 space-y-3">
                   <div className="text-xs font-black text-rose-300 uppercase tracking-wider">
                     Formularz przyjęcia zawiadomienia o kradzieży

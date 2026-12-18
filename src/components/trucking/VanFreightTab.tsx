@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BatteryCharging,
@@ -47,6 +47,12 @@ export const VanFreightTab: React.FC<VanFreightTabProps> = ({
   }, [ownedCars]);
 
   const [selectedCarId, setSelectedCarId] = useState<string>(defaultCarId);
+
+  useEffect(() => {
+    if (save.selectedCarId && ownedCars.some((c) => c.id === save.selectedCarId)) {
+      setSelectedCarId(save.selectedCarId);
+    }
+  }, [save.selectedCarId, ownedCars]);
 
   const activeCar = useMemo(
     () => ownedCars.find((c) => c.id === selectedCarId) ?? ownedCars[0] ?? null,
@@ -160,6 +166,11 @@ export const VanFreightTab: React.FC<VanFreightTabProps> = ({
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-1 justify-end">
+                      {save.selectedCarId === car.id && (
+                        <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          Wybrany w scenerii
+                        </span>
+                      )}
                       {car.isRental && (
                         <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
                           Wynajęty

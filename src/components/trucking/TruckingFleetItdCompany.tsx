@@ -1,11 +1,16 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Award,
   Building2,
   Camera,
   CheckCircle2,
   FileSearch,
+  FileText,
   Fuel,
+  Globe2,
+  MapPin,
+  Palette,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -21,6 +26,7 @@ import {
   selectActiveVehicle,
   toggleTractorTrailerCoupling,
 } from '../../game/engine';
+import { getTruckLiveStatusLabel } from '../../game/companyLiveTrucks';
 import {
   COMPANY_BASE_TIERS,
   COMPANY_BONUS_POLICIES,
@@ -34,38 +40,60 @@ import {
   TRUCK_DEALERSHIP_CATALOG,
 } from '../../game/truckingCatalog';
 import {
+  acceptCompanyOrderForPlayer,
   assignAiDriverToTruck,
+  assignTrailerToTruck,
   buyCompanyTrailer,
   buyOrLeaseTruck,
   buyUsedCatCTruck,
+  calculateCompanyTruckRentalQuote,
   calculateOwnedTruckRepairCost,
   calculateOwnedTruckResaleValue,
+  calculateTrailerRepairCost,
   calculateTruckCreditQuote,
   calculateTruckLeasingQuote,
   canFoundTransportCompany,
+  dispatchCompanyOrderToDriver,
   fireAiDriver,
   foundTransportCompany,
   getTruckingState,
   hasPlayerCatCLicense,
   hireAiDriver,
   inspectUsedCatCTruck,
+  markAllSettlementReportsRead,
   payoffTruckFinancing,
   payUnpaidTruckingFine,
+  promoteAiDriver,
   refuelOwnedTruck,
+  refreshCompanyFreightBoard,
   refreshUsedCatCTruckMarket,
+  rentCompanyTruck,
   resolveRoadsideInspection,
+  sellCompanyTrailer,
   sellOwnedTruck,
+  serviceCompanyTrailer,
   serviceOwnedTruck,
   setActivePlayerTruck,
   setCompanyBonusPolicyTier,
   signCompanyContract,
   triggerManualRoadsideInspection,
   updateAiDriverSalary,
+  updateCompanyTruckStyle,
   upgradeCompanyBase,
 } from '../../game/truckingEngine';
 import { CompanyBonusPolicyTier, TrailerTypeId, TruckBrand, TruckingSubTab } from '../../game/truckingTypes';
 import { SaveGame } from '../../game/types';
 import { FleetFuelAndOcStatusCard } from '../FleetFuelAndOcStatusCard';
+
+const FLEET_COLOR_SWATCHES = [
+  '#2563eb',
+  '#0f172a',
+  '#dc2626',
+  '#059669',
+  '#d97706',
+  '#7c3aed',
+  '#f8fafc',
+];
 
 interface FullTabProps {
   save: SaveGame;
@@ -135,13 +163,18 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
   const [selectedVariantBySpec, setSelectedVariantBySpec] = useState<Record<string, string>>({});
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
 
-  // Financing configurator state
+  // Financing & rental configurator state
   const [cashSource, setCashSource] = useState<'cash' | 'bank'>(payMethod);
   const [creditDownPct, setCreditDownPct] = useState<number>(20);
   const [creditMonths, setCreditMonths] = useState<24 | 36 | 48 | 60>(48);
   const [leaseInitPct, setLeaseInitPct] = useState<number>(15);
   const [leaseMonths, setLeaseMonths] = useState<24 | 36 | 48>(48);
-  const [activeFinanceTab, setActiveFinanceTab] = useState<'buy' | 'credit' | 'lease'>('buy');
+  const [rentDays, setRentDays] = useState<number>(7);
+  const [rentOtherDriver, setRentOtherDriver] = useState<boolean>(false);
+  const [rentPesel, setRentPesel] = useState<string>('');
+  const [rentDriverId, setRentDriverId] = useState<string>('');
+  const [activeFinanceTab, setActiveFinanceTab] = useState<'buy' | 'credit' | 'lease' | 'rent'>('buy');
+  const [liveryDraftByTruck, setLiveryDraftByTruck] = useState<Record<string, string>>({});
 
   const bankBal = typeof save.bankBalance === 'number' ? save.bankBalance : save.balance;
   const cashBal = save.cashBalance ?? 0;
@@ -257,15 +290,47 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
               const assignedAi = tr.assignedDriverId
                 ? t.company.drivers.find((d) => d.id === tr.assignedDriverId)
                 : null;
+              const assignedTrailer = tr.assignedTrailerUid
+                ? t.company.trailers.find((tl) => tl.uid === tr.assignedTrailerUid)
+                : null;
+              const liveDispatch = (t.company.activeDispatches || []).find((ad) => ad.truckUid === tr.uid);
+              const livePos = t.liveTruckPositions?.[tr.uid];
+              const isDrivenInScenery = Boolean(
+                t.livePlayerScenery?.truckUid === tr.uid &&
+                  (t.livePlayerScenery.mode === 'manual_drive' || t.livePlayerScenery.mode === 'auto_drive')
+              );
+              const isSelectedInScenery = Boolean(
+                save.selectedCarId &&
+                  (save.selectedCarId === tr.linkedOwnedCarId || save.selectedCarId === `truck_key_${tr.uid}`)
+              );
               const garageImgKey = `garage_${tr.uid}`;
               const repairEstimate = calculateOwnedTruckRepairCost(save, tr);
               const resaleEstimate = calculateOwnedTruckResaleValue(tr);
+              const liveStatus = liveDispatch
+                ? liveDispatch.phase === 'loading'
+                  ? 'zaladunek'
+                  : liveDispatch.phase === 'unloading'
+                    ? 'rozladunek'
+                    : liveDispatch.phase === 'breakdown'
+                      ? 'awaria'
+                      : liveDispatch.phase === 'returning'
+                        ? 'powrot_do_bazy'
+                        : 'w_trasie'
+                : (livePos?.liveStatus ?? tr.liveStatus ?? 'postoj');
+              const liveLocationText =
+                livePos?.locationLabel || tr.currentLocationLabel || 'Baza Żerań-CARGO (ul. Przemysłowa)';
+              const liveSpeedText =
+                (livePos?.speedKmh ?? 0) > 1 ? ` · ${Math.round(livePos?.speedKmh ?? 0)} km/h` : '';
+              const liveBadgeText = getTruckLiveStatusLabel(liveStatus);
               const statusLabel =
-                tr.purchaseType === 'leased'
-                  ? `Leasing (${tr.leaseMonthsRemaining} rat · ${formatPLN(tr.leaseMonthlyPayment)}/m.)`
-                  : tr.purchaseType === 'credit'
-                    ? `Kredyt (${tr.creditMonthsRemaining ?? 0}/${tr.creditTotalMonths ?? 48} rat · ${formatPLN(tr.creditMonthlyPayment ?? 0)}/m.)`
-                    : 'Własność';
+                tr.purchaseType === 'rented'
+                  ? `Wynajem do ${tr.rentalMeta?.endDate || '-'}`
+                  : tr.purchaseType === 'leased'
+                    ? `Leasing (${tr.leaseMonthsRemaining} rat · ${formatPLN(tr.leaseMonthlyPayment)}/m.)`
+                    : tr.purchaseType === 'credit'
+                      ? `Kredyt (${tr.creditMonthsRemaining ?? 0}/${tr.creditTotalMonths ?? 48} rat · ${formatPLN(tr.creditMonthlyPayment ?? 0)}/m.)`
+                      : 'Własność';
+              const liveryDraft = liveryDraftByTruck[tr.uid] ?? tr.companyLiveryLabel ?? t.company.name ?? '';
 
               return (
                 <div
@@ -311,10 +376,37 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
                             >
                               {tr.isSoloRigidTruck ? 'Kat. C · Bez naczepy' : 'Kat. C+E · Ciągnik'}
                             </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                liveStatus === 'awaria'
+                                  ? 'bg-rose-600 text-white'
+                                  : liveStatus === 'w_trasie'
+                                    ? 'bg-emerald-600 text-white'
+                                    : liveStatus === 'zaladunek' || liveStatus === 'rozladunek'
+                                      ? 'bg-amber-500 text-slate-950'
+                                      : liveStatus === 'powrot_do_bazy'
+                                        ? 'bg-sky-600 text-white'
+                                        : 'bg-slate-600/20 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              {liveBadgeText}{liveSpeedText}
+                            </span>
+                            {isDrivenInScenery ? (
+                              <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-indigo-600 text-white">
+                                Prowadzisz w scenerii
+                              </span>
+                            ) : isSelectedInScenery ? (
+                              <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-blue-600/15 text-blue-700 dark:text-blue-300">
+                                Wybrany w scenerii
+                              </span>
+                            ) : null}
                           </div>
                         </div>
-                        <span className="text-xs font-bold font-mono tabular-nums text-slate-700 dark:text-slate-300 shrink-0">
-                          {isActive ? 'Aktywny' : assignedAi ? `Kierowca: ${assignedAi.fullName}` : 'W garażu'}
+                        <span className="text-xs font-bold font-mono tabular-nums text-slate-700 dark:text-slate-300 shrink-0 text-right">
+                          {isDrivenInScenery ? 'Za kierownicą' : isActive ? 'Aktywny' : assignedAi ? `Kierowca: ${assignedAi.fullName}` : 'W bazie'}
+                          <span className="block text-[10px] font-sans font-normal text-slate-500 dark:text-slate-400">
+                            {liveLocationText}
+                          </span>
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
@@ -322,6 +414,73 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
                       </p>
                     </div>
                   </div>
+
+                  {tr.purchaseType === 'rented' && tr.rentalMeta && (
+                    <div
+                      className={`rounded-lg border px-3 py-2 text-[11px] space-y-1 ${
+                        tr.rentalMeta.criminalCaseFiled
+                          ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200'
+                          : tr.rentalMeta.otherDriverDeclared
+                            ? 'border-sky-300 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-sky-900 dark:text-sky-200'
+                            : 'border-amber-400 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+                        <span>
+                          {tr.rentalMeta.otherDriverDeclared
+                            ? `✓ Zgłoszono innego kierowcę (+50% · PESEL: ${tr.rentalMeta.employeePesel || '-'})`
+                            : '⚠️ Wynajem bez zgłoszenia innego kierowcy — kolizja pracownika grozi sprawą karną!'}
+                        </span>
+                        <span className="font-mono">
+                          Otarcia: {tr.rentalMeta.scuffIncidents ?? 0} · Awarie: {tr.rentalMeta.breakdownCount ?? 0}
+                        </span>
+                      </div>
+                      {tr.rentalMeta.criminalCaseFiled && (
+                        <p className="font-bold text-rose-700 dark:text-rose-300">
+                          ⚖️ Wszczęto sprawę karną ({tr.rentalMeta.criminalCaseNumber}) — sprawdź aplikację mSĄD!
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {!tr.isSoloRigidTruck && t.company.trailers.length > 0 && (
+                    <div className="rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-white/80 dark:bg-slate-900/60 px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-slate-700 dark:text-slate-300">
+                        Naczepa:{' '}
+                        <strong>
+                          {assignedTrailer ? `${assignedTrailer.name} (${assignedTrailer.plate || ''})` : 'Brak przypisanej'}
+                        </strong>
+                      </span>
+                      <select
+                        value={tr.assignedTrailerUid || ''}
+                        onChange={(e) => {
+                          const newTrailerUid = e.target.value;
+                          if (newTrailerUid) {
+                            const res = assignTrailerToTruck(save, newTrailerUid, tr.uid);
+                            onUpdateSave(res.nextState);
+                            onNotify(res.ok ? 'ok' : 'err', res.message);
+                          } else if (tr.assignedTrailerUid) {
+                            const res = assignTrailerToTruck(save, tr.assignedTrailerUid, null);
+                            onUpdateSave(res.nextState);
+                            onNotify(res.ok ? 'ok' : 'err', res.message);
+                          }
+                        }}
+                        className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-[11px]"
+                      >
+                        <option value="">Brak naczepy</option>
+                        {t.company.trailers.map((tl) => (
+                          <option
+                            key={tl.uid}
+                            value={tl.uid}
+                            disabled={Boolean(tl.assignedTruckUid && tl.assignedTruckUid !== tr.uid)}
+                          >
+                            {tl.name} ({Math.round(tl.conditionPct)}%)
+                            {tl.assignedTruckUid && tl.assignedTruckUid !== tr.uid ? ' [zajęta]' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   {tr.isSoloRigidTruck && (
                     <div className="rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-white/80 dark:bg-slate-900/60 px-3 py-2 text-[11px] text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
@@ -365,9 +524,58 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
                     </div>
                   </div>
 
+                  {/* Truck Paint & Company Livery */}
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <Palette className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <div className="flex items-center gap-1">
+                      {FLEET_COLOR_SWATCHES.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          title={`Kolor ${hex}`}
+                          onClick={() => {
+                            onUpdateSave(updateCompanyTruckStyle(save, tr.uid, hex, liveryDraft));
+                            onNotify('ok', `Zmieniono barwy pojazdu ${tr.plate} w bazie i w świecie gry.`);
+                          }}
+                          className={`w-4 h-4 rounded-full border cursor-pointer ${
+                            (tr.paintHex || '').toLowerCase() === hex.toLowerCase()
+                              ? 'ring-2 ring-blue-500 border-white'
+                              : 'border-slate-400'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      maxLength={22}
+                      value={liveryDraft}
+                      onChange={(e) => setLiveryDraftByTruck((p) => ({ ...p, [tr.uid]: e.target.value }))}
+                      placeholder="Napis firmowy na kabinie"
+                      className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-0.5 text-[11px] w-36"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateSave(
+                          updateCompanyTruckStyle(save, tr.uid, tr.paintHex || '#2563eb', liveryDraft)
+                        );
+                        onNotify('ok', `Zapisano malowanie firmowe dla ${tr.plate}.`);
+                      }}
+                      className="rounded border border-slate-300 dark:border-slate-700 px-2 py-0.5 text-[10px] font-bold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      Zapisz napis
+                    </button>
+                  </div>
+
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     <span>
-                      Wartość odkupu: <strong className="text-emerald-700 dark:text-emerald-400">{formatPLN(resaleEstimate.netResale)}</strong>
+                      {tr.purchaseType === 'rented' ? 'Pojazd wynajęty' : 'Wartość odkupu:'}{' '}
+                      {tr.purchaseType !== 'rented' && (
+                        <strong className="text-emerald-700 dark:text-emerald-400">
+                          {formatPLN(resaleEstimate.netResale)}
+                        </strong>
+                      )}
                     </span>
                     <span>
                       Szac. koszt serwisu: <strong>{repairEstimate > 0 ? formatPLN(repairEstimate) : 'Sprawny (0 zł)'}</strong>
@@ -439,13 +647,15 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
                         {tr.purchaseType === 'credit' ? 'Spłać kredyt' : 'Wykup leasing'}
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => handleSell(tr.uid)}
-                      className="min-h-[40px] rounded-lg border border-rose-300 dark:border-rose-800 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer ml-auto"
-                    >
-                      {tr.purchaseType === 'leased' ? 'Zdaj leasing' : `Sprzedaj (${formatPLN(resaleEstimate.netResale)})`}
-                    </button>
+                    {tr.purchaseType !== 'rented' && (
+                      <button
+                        type="button"
+                        onClick={() => handleSell(tr.uid)}
+                        className="min-h-[40px] rounded-lg border border-rose-300 dark:border-rose-800 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer ml-auto"
+                      >
+                        {tr.purchaseType === 'leased' ? 'Zdaj leasing' : `Sprzedaj (${formatPLN(resaleEstimate.netResale)})`}
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -723,6 +933,17 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
               >
                 W leasingu
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveFinanceTab('rent')}
+                className={`min-h-[36px] rounded-lg px-3 py-1 text-xs font-bold cursor-pointer transition ${
+                  activeFinanceTab === 'rent'
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                Wynajem dla firmy / kierowcy
+              </button>
             </div>
           </div>
 
@@ -835,6 +1056,97 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
                 Wykup końcowy 15% wartości pojazdu po zakończeniu umowy.
               </span>
+            </div>
+          )}
+
+          {activeFinanceTab === 'rent' && (
+            <div className="space-y-3 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-slate-600 dark:text-slate-400">Okres najmu:</span>
+                {[3, 7, 14, 30, 60, 90].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setRentDays(d)}
+                    className={`min-h-[34px] rounded-md border px-2.5 font-mono font-bold cursor-pointer ${
+                      rentDays === d
+                        ? 'border-amber-600 bg-amber-600 text-white'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {d} dni
+                  </button>
+                ))}
+                <input
+                  type="range"
+                  min={1}
+                  max={90}
+                  value={rentDays}
+                  onChange={(e) => setRentDays(Number(e.target.value))}
+                  className="w-36 accent-amber-600"
+                />
+              </div>
+
+              <div className="rounded-lg border border-amber-400/70 bg-amber-50 dark:bg-amber-950/30 p-3 space-y-2">
+                <label className="flex items-start gap-2 cursor-pointer font-bold text-slate-900 dark:text-slate-100">
+                  <input
+                    type="checkbox"
+                    checked={rentOtherDriver}
+                    onChange={(e) => setRentOtherDriver(e.target.checked)}
+                    className="mt-0.5 accent-amber-600"
+                  />
+                  <span>
+                    Ktoś inny będzie korzystał z ciągnika/pojazdu{' '}
+                    <span className="text-amber-700 dark:text-amber-400">(dodatkowa opłata +50%)</span>
+                  </span>
+                </label>
+
+                {rentOtherDriver ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        PESEL pracownika (11 cyfr)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={11}
+                        value={rentPesel}
+                        onChange={(e) => setRentPesel(e.target.value.replace(/\D/g, '').slice(0, 11))}
+                        placeholder="np. 89031504821"
+                        className="w-full min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs font-mono"
+                      />
+                    </div>
+                    {t.company.drivers.length > 0 && (
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Przypisz bezpośrednio do pracownika
+                        </label>
+                        <select
+                          value={rentDriverId}
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            setRentDriverId(id);
+                            const found = t.company.drivers.find((d) => d.id === id);
+                            if (found?.pesel && !rentPesel) setRentPesel(found.pesel);
+                          }}
+                          className="w-full min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs"
+                        >
+                          <option value="">Przypiszę później w firmie</option>
+                          {t.company.drivers.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.fullName} {d.pesel ? `(${d.pesel})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                    ⚠️ Ostrzeżenie: Wynajem pojazdu dla pracownika jest ryzykowny (przy długim najmie dochodzi do otarć, zarysowań i awarii). Brak zaznaczenia opcji innego kierowcy (+50%) i podania numeru PESEL skutkuje możliwą sprawą karną w sądzie w razie kolizji lub wypadku pracownika!
+                  </p>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -1055,44 +1367,80 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
                 </div>
               </div>
 
-              {/* 3 Purchase Options: Cash/Bank, Credit, Leasing */}
+              {/* 4 Purchase/Rental Options: Cash/Bank, Credit, Leasing, Rental */}
               <div className="px-5 pb-5 pt-1 space-y-2">
-                <button
-                  type="button"
-                  onClick={() => handlePurchase(spec.id, 'buy', cashSource, activeVariant?.id)}
-                  className={`w-full min-h-[44px] rounded-lg px-4 py-2 text-xs font-bold cursor-pointer transition font-mono tabular-nums ${
-                    activeFinanceTab === 'buy'
-                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90'
-                      : 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {cashSource === 'cash' ? 'Kup za gotówkę' : 'Kup przelewem'} ({formatPLN(effectivePrice)})
-                </button>
+                {activeFinanceTab === 'rent' ? (
+                  (() => {
+                    const rQuote = calculateCompanyTruckRentalQuote(spec, rentDays, rentOtherDriver);
+                    return (
+                      <div className="space-y-2">
+                        <div className="rounded-lg border border-amber-300/70 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 p-2.5 text-[11px] font-mono tabular-nums flex flex-wrap justify-between gap-1">
+                          <span>
+                            Najem ({rQuote.days} dni): {formatPLN(rQuote.baseRentalPln)}
+                            {rQuote.surchargePln > 0 ? ` + ${formatPLN(rQuote.surchargePln)} (+50%)` : ''}
+                          </span>
+                          <span>Kaucja: {formatPLN(rQuote.depositPln)}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = rentCompanyTruck(save, spec.id, rentDays, payMethod, {
+                              forEmployee: rentOtherDriver || Boolean(rentDriverId),
+                              otherDriverDeclared: rentOtherDriver,
+                              employeePesel: rentPesel,
+                              driverId: rentDriverId || null,
+                              bodyVariantId: activeVariant?.id,
+                            });
+                            onUpdateSave(res.nextState);
+                            onNotify(res.ok ? 'ok' : 'err', res.message);
+                          }}
+                          className="w-full min-h-[44px] rounded-lg bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 text-xs font-bold cursor-pointer transition font-mono tabular-nums"
+                        >
+                          Wynajmij na {rQuote.days} dni ({formatPLN(rQuote.totalUpfrontPln)})
+                        </button>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handlePurchase(spec.id, 'buy', cashSource, activeVariant?.id)}
+                      className={`w-full min-h-[44px] rounded-lg px-4 py-2 text-xs font-bold cursor-pointer transition font-mono tabular-nums ${
+                        activeFinanceTab === 'buy'
+                          ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90'
+                          : 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {cashSource === 'cash' ? 'Kup za gotówkę' : 'Kup przelewem'} ({formatPLN(effectivePrice)})
+                    </button>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handlePurchase(spec.id, 'credit', undefined, activeVariant?.id)}
-                    className={`min-h-[44px] rounded-lg px-3 py-2 text-xs font-bold cursor-pointer transition font-mono tabular-nums ${
-                      activeFinanceTab === 'credit'
-                        ? 'bg-emerald-700 text-white hover:bg-emerald-800'
-                        : 'border border-emerald-600/70 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60'
-                    }`}
-                  >
-                    Na kredyt: {formatPLN(creditQuote.downPaymentPln)} + {formatPLN(creditQuote.monthlyInstallment)}/m. ({creditQuote.termMonths}m)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handlePurchase(spec.id, 'lease', undefined, activeVariant?.id)}
-                    className={`min-h-[44px] rounded-lg px-3 py-2 text-xs font-bold cursor-pointer transition font-mono tabular-nums ${
-                      activeFinanceTab === 'lease'
-                        ? 'bg-blue-600 text-white hover:bg-blue-700'
-                        : 'border border-blue-600/70 bg-blue-50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/60'
-                    }`}
-                  >
-                    Leasing: {formatPLN(leaseQuote.initialFeePln)} + {formatPLN(leaseQuote.monthlyLeasePln)}/m. ({leaseQuote.termMonths}m)
-                  </button>
-                </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handlePurchase(spec.id, 'credit', undefined, activeVariant?.id)}
+                        className={`min-h-[44px] rounded-lg px-3 py-2 text-xs font-bold cursor-pointer transition font-mono tabular-nums ${
+                          activeFinanceTab === 'credit'
+                            ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                            : 'border border-emerald-600/70 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60'
+                        }`}
+                      >
+                        Na kredyt: {formatPLN(creditQuote.downPaymentPln)} + {formatPLN(creditQuote.monthlyInstallment)}/m. ({creditQuote.termMonths}m)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePurchase(spec.id, 'lease', undefined, activeVariant?.id)}
+                        className={`min-h-[44px] rounded-lg px-3 py-2 text-xs font-bold cursor-pointer transition font-mono tabular-nums ${
+                          activeFinanceTab === 'lease'
+                            ? 'bg-blue-600 text-white hover:bg-blue-700'
+                            : 'border border-blue-600/70 bg-blue-50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/60'
+                        }`}
+                      >
+                        Leasing: {formatPLN(leaseQuote.initialFeePln)} + {formatPLN(leaseQuote.monthlyLeasePln)}/m. ({leaseQuote.termMonths}m)
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           );
@@ -1499,10 +1847,14 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
   payMethod,
   onUpdateSave,
   onNotify,
+  onSwitchSubTab,
 }) => {
   const t = getTruckingState(save);
   const comp = t.company;
   const [companyNameInput, setCompanyNameInput] = useState('Bursztyn Trans Logistics Sp. z o.o.');
+  const [orderScopeFilter, setOrderScopeFilter] = useState<'all' | 'krajowe' | 'miedzynarodowe'>('all');
+  const [selectedDriverByOrder, setSelectedDriverByOrder] = useState<Record<string, string>>({});
+  const [expandedDriverHistoryId, setExpandedDriverHistoryId] = useState<string | null>(null);
   const checkFound = canFoundTransportCompany(save);
   const curBase = COMPANY_BASE_TIERS.find((b) => b.level === comp.baseLevel) || COMPANY_BASE_TIERS[0];
   const nextBase = COMPANY_BASE_TIERS.find((b) => b.level === comp.baseLevel + 1) || null;
@@ -1524,7 +1876,7 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
               Załóż własną firmę transportową i spedycję
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Uzyskaj licencję wspólnotową przewoźnika drogowego, kupuj własne naczepy, rozbudowuj bazę logistyczną i zatrudniaj kierowców AI, którzy zarabiają dla Ciebie każdego dnia.
+              Uzyskaj licencję wspólnotową przewoźnika drogowego, kupuj własne naczepy, rozbudowuj bazę logistyczną i zatrudniaj kierowców AI, którzy wykonują zlecenia na żywo na drogach i generują rozliczenia po każdym kursie.
             </p>
           </div>
         </div>
@@ -1571,7 +1923,6 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
           </button>
         </form>
 
-        {/* Fleet Fuel & OC Insurance Status Card */}
         <FleetFuelAndOcStatusCard
           save={save}
           onUpdateSave={onUpdateSave}
@@ -1590,9 +1941,38 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
   }
 
   const companyProfit = comp.totalRevenue - comp.totalExpenses;
+  const activeDispatches = comp.activeDispatches || [];
+  const companyOrders = (comp.companyFreightBoard || []).filter((o) =>
+    orderScopeFilter === 'all' ? true : o.scope === orderScopeFilter
+  );
+  const settlementReports = comp.settlementReports || [];
+  const unreadIds = new Set(comp.unreadSettlementIds || []);
 
   return (
     <div className="space-y-6">
+      {/* Unread Settlement Reports Notification */}
+      {unreadIds.size > 0 && settlementReports.length > 0 && (
+        <div className="rounded-xl border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="text-sm font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
+              <FileText className="w-4 h-4 text-emerald-600" />
+              Nowe rozliczenia zakończonych kursów ({unreadIds.size})
+            </p>
+            <p className="text-xs text-emerald-800 dark:text-emerald-300">
+              Ostatni kurs: <strong>{settlementReports[0].route}</strong> ({settlementReports[0].driverName}) · Czysty zysk firmy:{' '}
+              <strong className="font-mono">{formatPLN(settlementReports[0].netProfitPln)}</strong> · +{settlementReports[0].driverXpEarned} XP
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onUpdateSave(markAllSettlementReportsRead(save))}
+            className="min-h-[38px] rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer shrink-0"
+          >
+            Oznacz jako przeczytane
+          </button>
+        </div>
+      )}
+
       {/* Company Executive Dashboard */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
@@ -1602,23 +1982,33 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
             </p>
             <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">{comp.name}</h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              {curBase.name} · Flota ciągników: {t.ownedTrucks.length}/{curBase.maxTrucks} · Kierowcy AI: {comp.drivers.length}/{curBase.maxDrivers} · Naczepy: {comp.trailers.length}
+              {curBase.name} · Flota ciężarówek: {t.ownedTrucks.length}/{curBase.maxTrucks} · Kierowcy: {comp.drivers.length}/{curBase.maxDrivers} · Naczepy: {comp.trailers.length} · Aktywne trasy: {activeDispatches.length}
             </p>
           </div>
-          {nextBase && (
+          <div className="flex flex-wrap gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                const res = upgradeCompanyBase(save, payMethod);
-                onUpdateSave(res.nextState);
-                onNotify(res.ok ? 'ok' : 'err', res.message);
-              }}
-              className="min-h-[44px] inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => onSwitchSubTab('trucks')}
+              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
             >
-              <TrendingUp className="w-4 h-4" />
-              Rozbuduj bazę do poz. {nextBase.level} ({formatPLN(nextBase.upgradeCost)})
+              <Truck className="w-4 h-4 text-blue-600" />
+              Kup / Wynajmij ciężarówkę
             </button>
-          )}
+            {nextBase && (
+              <button
+                type="button"
+                onClick={() => {
+                  const res = upgradeCompanyBase(save, payMethod);
+                  onUpdateSave(res.nextState);
+                  onNotify(res.ok ? 'ok' : 'err', res.message);
+                }}
+                className="min-h-[42px] inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer whitespace-nowrap"
+              >
+                <TrendingUp className="w-4 h-4" />
+                Rozbuduj bazę do poz. {nextBase.level} ({formatPLN(nextBase.upgradeCost)})
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono tabular-nums">
@@ -1627,11 +2017,11 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
             <span className="text-base font-bold text-emerald-700 dark:text-emerald-400">{formatPLN(comp.totalRevenue)}</span>
           </div>
           <div className="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3">
-            <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400 block">Wydatki i inwestycje</span>
+            <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400 block">Wydatki i koszty</span>
             <span className="text-base font-bold text-rose-600 dark:text-rose-400">{formatPLN(comp.totalExpenses)}</span>
           </div>
           <div className="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3">
-            <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400 block">Bilans firmy</span>
+            <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400 block">Czysty bilans firmy</span>
             <span className={`text-base font-bold ${companyProfit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
               {formatPLN(companyProfit)}
             </span>
@@ -1641,6 +2031,428 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
             <span className="text-base font-bold text-slate-900 dark:text-slate-100">-{curBase.repairDiscountPct}% · +{curBase.contractBonusPct}% fracht</span>
           </div>
         </div>
+      </div>
+
+      {/* Live Fleet Dispatches Tracking */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <MapPin className="w-4 h-4 text-emerald-600" />
+            Śledzenie aktywnych transportów na żywo ({activeDispatches.length})
+          </h3>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            Ciężarówki AI realizujące zlecenia jeżdżą po mapie świata w scenariuszu na żywo i automatycznie wracają do bazy.
+          </span>
+        </div>
+
+        {activeDispatches.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Żaden kierowca nie jest teraz w trasie. Przydziel zlecenie z firmowej giełdy poniżej, aby wysłać ciężarówkę na drogę!
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            {activeDispatches.map((ad) => {
+              const livePos = t.liveTruckPositions?.[ad.truckUid];
+              const liveLocLabel = livePos?.locationLabel || ad.currentLocationLabel;
+              const liveSpeed = livePos?.speedKmh ?? ad.currentSpeedKmh;
+              const pct =
+                ad.phase === 'returning'
+                  ? Math.round(ad.returningProgressPct)
+                  : Math.min(100, Math.round((ad.progressKm / Math.max(1, ad.totalDistanceKm)) * 100));
+              const phaseLabel =
+                ad.phase === 'loading'
+                  ? `Załadunek (${Math.ceil(ad.loadingMinutesLeft)} min)`
+                  : ad.phase === 'unloading'
+                    ? `Rozładunek (${Math.ceil(ad.unloadingMinutesLeft)} min)`
+                    : ad.phase === 'breakdown'
+                      ? `Awaria / Serwis (${Math.ceil(ad.breakdownMinutesLeft)} min)`
+                      : ad.phase === 'returning'
+                        ? `Powrót do bazy (${pct}%)`
+                        : `W trasie (${liveSpeed} km/h)`;
+
+              return (
+                <div
+                  key={ad.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-2.5 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="font-bold text-slate-900 dark:text-slate-100">
+                        {ad.order.originCity} → {ad.order.destinationCity} ({ad.order.cargoLabel})
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                        Kierowca: <strong>{ad.driverName}</strong> · {ad.truckName}
+                        {ad.trailerName ? ` + ${ad.trailerName}` : ''}
+                      </p>
+                    </div>
+                    <span
+                      className={`rounded px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                        ad.phase === 'breakdown'
+                          ? 'bg-rose-600 text-white'
+                          : ad.phase === 'en_route'
+                            ? 'bg-emerald-600 text-white'
+                            : ad.phase === 'returning'
+                              ? 'bg-sky-600 text-white'
+                              : 'bg-amber-500 text-slate-950'
+                      }`}
+                    >
+                      {phaseLabel}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between font-mono text-[11px]">
+                      <span>Sceneria: {liveLocLabel}</span>
+                      <span>
+                        {Math.round(ad.progressKm)} / {ad.totalDistanceKm} km
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                      <div
+                        className={`h-full transition-all ${ad.phase === 'breakdown' ? 'bg-rose-500' : ad.phase === 'returning' ? 'bg-sky-500' : 'bg-emerald-500'}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-2 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                    <span>Paliwo: {formatPLN(ad.fuelCostPln)}</span>
+                    <span>Myto: {formatPLN(ad.tollsPaidPln)}</span>
+                    <span>Płaca: {formatPLN(ad.accruedDriverWagePln)}</span>
+                    <span>Szkody: {ad.cargoDamagePct.toFixed(1)}%</span>
+                  </div>
+
+                  {ad.incidents.length > 0 && (
+                    <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                      ⚠️ Zdarzenia: {ad.incidents[ad.incidents.length - 1]}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {t.ownedTrucks.length > 0 && (
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+            <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
+              Pozycja całej floty w scenerii na żywo ({t.ownedTrucks.length} pojazdów):
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {t.ownedTrucks.map((tr) => {
+                const lp = t.liveTruckPositions?.[tr.uid];
+                const drv = tr.assignedDriverId
+                  ? comp.drivers.find((d) => d.id === tr.assignedDriverId)
+                  : null;
+                const trl = tr.assignedTrailerUid
+                  ? comp.trailers.find((tl) => tl.uid === tr.assignedTrailerUid)
+                  : null;
+                const st = lp?.liveStatus ?? tr.liveStatus ?? 'postoj';
+                return (
+                  <div
+                    key={tr.uid}
+                    className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 px-3 py-2 text-[11px] flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {getBrandLabel(tr.brand)} {tr.model} ({tr.plate})
+                      </p>
+                      <p className="text-slate-500 dark:text-slate-400 truncate">
+                        {lp?.locationLabel || tr.currentLocationLabel || 'Baza Żerań-CARGO'}
+                        {drv ? ` · ${drv.fullName}` : lp?.isPlayerInside ? ' · Gracz' : ''}
+                        {trl ? ` · ${trl.name}` : ''}
+                      </p>
+                    </div>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold shrink-0 ${
+                        st === 'awaria'
+                          ? 'bg-rose-600 text-white'
+                          : st === 'w_trasie'
+                            ? 'bg-emerald-600 text-white'
+                            : st === 'zaladunek' || st === 'rozladunek'
+                              ? 'bg-amber-500 text-slate-950'
+                              : st === 'powrot_do_bazy'
+                                ? 'bg-sky-600 text-white'
+                                : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {getTruckLiveStatusLabel(st)}
+                      {(lp?.speedKmh ?? 0) > 1 ? ` ${Math.round(lp?.speedKmh ?? 0)} km/h` : ''}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Company Dispatch Freight Board (Krajowe & Międzynarodowe) */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Globe2 className="w-4 h-4 text-blue-600" />
+              Giełda Zleceń Firmowych ({companyOrders.length} dostępnych)
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Wybieraj zlecenia krajowe i międzynarodowe — zrealizuj kurs samodzielnie lub wyślij wybranego pracownika z odpowiednią naczepą.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(['all', 'krajowe', 'miedzynarodowe'] as const).map((sc) => (
+              <button
+                key={sc}
+                type="button"
+                onClick={() => setOrderScopeFilter(sc)}
+                className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                  orderScopeFilter === sc
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {sc === 'all' ? 'Wszystkie' : sc === 'krajowe' ? 'Krajowe (PL)' : 'Międzynarodowe (UE)'}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                onUpdateSave(refreshCompanyFreightBoard(save));
+                onNotify('ok', 'Odświeżono firmową tablicę zleceń krajowych i międzynarodowych.');
+              }}
+              className="min-h-[34px] inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Nowe zlecenia
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          {companyOrders.map((order) => {
+            const pickedDriverId =
+              selectedDriverByOrder[order.id] ??
+              comp.drivers.find((d) => d.assignedTruckUid && !activeDispatches.some((ad) => ad.driverId === d.id))?.id ??
+              comp.drivers[0]?.id ??
+              '';
+
+            return (
+              <div
+                key={order.id}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4 space-y-3 text-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          order.scope === 'miedzynarodowe'
+                            ? 'bg-indigo-600/15 text-indigo-700 dark:text-indigo-300'
+                            : 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {order.countryPairLabel || (order.scope === 'miedzynarodowe' ? 'Międzynarodowe' : 'Krajowe')}
+                      </span>
+                      <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                        {order.requiresCatCE ? `C+E · ${TRAILER_SPECS[order.trailerType].name}` : 'Kat. C · Solówka'}
+                      </span>
+                      {order.requiresAdr && (
+                        <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-amber-500/20 text-amber-800 dark:text-amber-300">
+                          ADR
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {order.originCity} → {order.destinationCity}
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                      {order.cargoLabel} ({order.weightTons} t) · {order.distanceKm} km · Limit {order.deadlineHours}h
+                    </p>
+                  </div>
+                  <div className="text-right font-mono tabular-nums shrink-0">
+                    <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
+                      {formatPLN(order.payoutPln)}
+                    </p>
+                    <p className="text-[10px] text-slate-500">+{formatPLN(order.onTimeBonusPln)} termin</p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = acceptCompanyOrderForPlayer(save, order.id);
+                      onUpdateSave(res.nextState);
+                      onNotify(res.ok ? 'ok' : 'err', res.message);
+                      if (res.ok) onSwitchSubTab('orders');
+                    }}
+                    className="min-h-[38px] rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-3 py-1.5 font-bold hover:opacity-90 cursor-pointer"
+                  >
+                    Wykonaj sam
+                  </button>
+
+                  {comp.drivers.length > 0 ? (
+                    <div className="flex flex-1 min-w-[220px] items-center gap-1.5">
+                      <select
+                        value={pickedDriverId}
+                        onChange={(e) =>
+                          setSelectedDriverByOrder((p) => ({ ...p, [order.id]: e.target.value }))
+                        }
+                        className="flex-1 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs"
+                      >
+                        {comp.drivers.map((d) => {
+                          const busy = activeDispatches.some((ad) => ad.driverId === d.id);
+                          const trk = d.assignedTruckUid
+                            ? t.ownedTrucks.find((x) => x.uid === d.assignedTruckUid)
+                            : null;
+                          const trl = trk?.assignedTrailerUid
+                            ? comp.trailers.find((tl) => tl.uid === trk.assignedTrailerUid)
+                            : null;
+                          return (
+                            <option key={d.id} value={d.id}>
+                              {d.fullName}
+                              {busy ? ' [w trasie]' : trk ? ` [${trk.plate}${trl ? ` · ${trl.type}` : ''}]` : ' [brak ciężarówki]'}
+                            </option>
+                          );
+                        })}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!pickedDriverId) return;
+                          const res = dispatchCompanyOrderToDriver(save, order.id, pickedDriverId);
+                          onUpdateSave(res.nextState);
+                          onNotify(res.ok ? 'ok' : 'err', res.message);
+                        }}
+                        className="min-h-[38px] rounded-lg bg-blue-600 px-3 py-1.5 font-bold text-white hover:bg-blue-700 cursor-pointer shrink-0"
+                      >
+                        Przydziel kierowcy
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-slate-500">Zatrudnij kierowcę poniżej, aby wysyłać AI w trasy</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Detailed Post-Trip Settlement Reports (8 itemized categories) */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <FileText className="w-4 h-4 text-emerald-600" />
+            Raporty rozliczeń po kursach ({settlementReports.length})
+          </h3>
+          {unreadIds.size > 0 && (
+            <button
+              type="button"
+              onClick={() => onUpdateSave(markAllSettlementReportsRead(save))}
+              className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+            >
+              Oznacz wszystkie jako przeczytane
+            </button>
+          )}
+        </div>
+
+        {settlementReports.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Po każdym ukończonym transporcie tutaj pojawi się pełny raport zysku, paliwa, myta, podatków, płacy kierowcy, napraw oraz zdobytego XP.
+          </p>
+        ) : (
+          <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
+            {settlementReports.slice(0, 15).map((rep) => {
+              const isUnread = unreadIds.has(rep.id);
+              return (
+                <div
+                  key={rep.id}
+                  className={`rounded-xl border p-4 space-y-3 text-xs ${
+                    isUnread
+                      ? 'border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/25'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200/70 dark:border-slate-700/60 pb-2">
+                    <div>
+                      <p className="font-bold text-slate-900 dark:text-slate-100">
+                        {rep.route} · {rep.cargoLabel} ({rep.distanceKm} km)
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                        {rep.date} {rep.timeLabel} · Kierowca: <strong>{rep.driverName}</strong> · {rep.truckName}
+                        {rep.trailerName ? ` + ${rep.trailerName}` : ''}
+                      </p>
+                    </div>
+                    <div className="text-right font-mono tabular-nums">
+                      <span
+                        className={`text-sm font-black ${
+                          rep.netProfitPln >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        Czysty zysk: {rep.netProfitPln >= 0 ? '+' : ''}
+                        {formatPLN(rep.netProfitPln)}
+                      </span>
+                      <span className="block text-[10px] text-blue-600 dark:text-blue-400 font-bold">
+                        +{rep.driverXpEarned} XP (Poz. {rep.driverLevelBefore} → {rep.driverLevelAfter})
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono tabular-nums text-[11px]">
+                    <div className="rounded bg-white dark:bg-slate-900 p-2 border border-slate-200/70 dark:border-slate-800">
+                      <span className="font-sans text-[10px] text-slate-500 block">Przychód za zlecenie</span>
+                      <strong className="text-emerald-700 dark:text-emerald-400">
+                        +{formatPLN(rep.grossRevenuePln + rep.punctualityBonusPln)}
+                      </strong>
+                    </div>
+                    <div className="rounded bg-white dark:bg-slate-900 p-2 border border-slate-200/70 dark:border-slate-800">
+                      <span className="font-sans text-[10px] text-slate-500 block">Paliwo i opłaty drogowe</span>
+                      <strong className="text-rose-600 dark:text-rose-400">
+                        -{formatPLN(rep.fuelCostPln + rep.tollCostPln)}
+                      </strong>
+                    </div>
+                    <div className="rounded bg-white dark:bg-slate-900 p-2 border border-slate-200/70 dark:border-slate-800">
+                      <span className="font-sans text-[10px] text-slate-500 block">Wynagrodzenie kierowcy</span>
+                      <strong className="text-rose-600 dark:text-rose-400">-{formatPLN(rep.driverWagePln)}</strong>
+                    </div>
+                    <div className="rounded bg-white dark:bg-slate-900 p-2 border border-slate-200/70 dark:border-slate-800">
+                      <span className="font-sans text-[10px] text-slate-500 block">Podatki i opłaty firmowe</span>
+                      <strong className="text-rose-600 dark:text-rose-400">-{formatPLN(rep.taxAndCompanyFeesPln)}</strong>
+                    </div>
+                    <div className="rounded bg-white dark:bg-slate-900 p-2 border border-slate-200/70 dark:border-slate-800">
+                      <span className="font-sans text-[10px] text-slate-500 block">Naprawy i szkody</span>
+                      <strong className={rep.repairAndDamageCostPln > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-300'}>
+                        -{formatPLN(rep.repairAndDamageCostPln)}
+                      </strong>
+                    </div>
+                    <div className="rounded bg-white dark:bg-slate-900 p-2 border border-slate-200/70 dark:border-slate-800">
+                      <span className="font-sans text-[10px] text-slate-500 block">Kary (opóźn. / ładunek)</span>
+                      <strong className={rep.delayAndCargoPenaltyPln > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-300'}>
+                        -{formatPLN(rep.delayAndCargoPenaltyPln)}
+                      </strong>
+                    </div>
+                    <div className="rounded bg-white dark:bg-slate-900 p-2 border border-slate-200/70 dark:border-slate-800">
+                      <span className="font-sans text-[10px] text-slate-500 block">Czysty zysk firmy</span>
+                      <strong className={rep.netProfitPln >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600'}>
+                        {formatPLN(rep.netProfitPln)}
+                      </strong>
+                    </div>
+                    <div className="rounded bg-white dark:bg-slate-900 p-2 border border-slate-200/70 dark:border-slate-800">
+                      <span className="font-sans text-[10px] text-slate-500 block">XP pracownika</span>
+                      <strong className="text-blue-600 dark:text-blue-400">+{rep.driverXpEarned} XP</strong>
+                    </div>
+                  </div>
+                  {rep.incidents.length > 0 && (
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                      Zdarzenia na trasie: {rep.incidents.join(' · ')}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Company Punctuality & Delivery Bonus System */}
@@ -1661,7 +2473,7 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
                   System Premii i Terminowości Dostaw Firmy
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Wysoka punktualność załogi i własnych tras buduje wskaźnik terminowości firmy. Od 90% otrzymujesz certyfikat <strong>Just-in-Time (+10% bonusu do kursów i +6% dla floty AI)</strong>.
+                  Wysoka punktualność załogi buduje wskaźnik terminowości firmy. Od 90% otrzymujesz certyfikat <strong>Just-in-Time (+10% bonusu do kursów)</strong>.
                 </p>
               </div>
               <span
@@ -1702,40 +2514,35 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
               </div>
             </div>
 
-            <div className="space-y-2">
-              <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                Polityka premiowa dla kierowców AI za dostawy na czas:
-              </p>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {(['standard', 'motywacyjny', 'ekspresowy'] as CompanyBonusPolicyTier[]).map((tierId) => {
-                  const spec = COMPANY_BONUS_POLICIES[tierId];
-                  const active = currentPolicy === tierId;
-                  return (
-                    <button
-                      key={tierId}
-                      type="button"
-                      onClick={() => {
-                        const res = setCompanyBonusPolicyTier(save, tierId);
-                        onUpdateSave(res.nextState);
-                        onNotify(res.ok ? 'ok' : 'err', res.message);
-                      }}
-                      className={`text-left rounded-xl border p-3.5 transition cursor-pointer ${
-                        active
-                          ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/35 ring-1 ring-blue-500/30'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-900 dark:text-slate-100">{spec.title}</span>
-                        {active && <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />}
-                      </div>
-                      <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                        {spec.description}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {(['standard', 'motywacyjny', 'ekspresowy'] as CompanyBonusPolicyTier[]).map((tierId) => {
+                const spec = COMPANY_BONUS_POLICIES[tierId];
+                const active = currentPolicy === tierId;
+                return (
+                  <button
+                    key={tierId}
+                    type="button"
+                    onClick={() => {
+                      const res = setCompanyBonusPolicyTier(save, tierId);
+                      onUpdateSave(res.nextState);
+                      onNotify(res.ok ? 'ok' : 'err', res.message);
+                    }}
+                    className={`text-left rounded-xl border p-3.5 transition cursor-pointer ${
+                      active
+                        ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/35 ring-1 ring-blue-500/30'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900 dark:text-slate-100">{spec.title}</span>
+                      {active && <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />}
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {spec.description}
+                    </p>
+                  </button>
+                );
+              })}
             </div>
           </div>
         );
@@ -1755,90 +2562,217 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
         }}
       />
 
-      {/* AI Drivers Roster & Truck Assignments */}
+      {/* AI Drivers Roster & Profiles (Level, XP, PESEL, Rank, Promote, Trip History) */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <UserCheck className="w-4 h-4 text-emerald-600" />
-            Zatrudnieni kierowcy AI ({comp.drivers.length} / {curBase.maxDrivers})
+            Zatrudnieni kierowcy ({comp.drivers.length} / {curBase.maxDrivers})
           </h3>
+          {t.ownedTrucks.length === 0 && (
+            <span className="text-xs font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              Brak ciężarówek we flocie — kup lub wynajmij min. 1 ciężarówkę, aby zatrudnić kierowcę!
+            </span>
+          )}
         </div>
 
         {comp.drivers.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Nie zatrudniasz jeszcze żadnego kierowcy AI. Wybierz kandydata z listy rekrutacyjnej poniżej i przydziel mu wolną ciężarówkę!
+            Nie zatrudniasz jeszcze żadnego kierowcy. Każdy zatrudniony kierowca wymaga wolnej kupionej, wyleasingowanej lub wynajętej ciężarówki.
           </p>
         ) : (
           <div className="space-y-3">
-            {comp.drivers.map((drv) => (
-              <div
-                key={drv.id}
-                className="rounded-lg border border-slate-200 dark:border-slate-800 p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
-              >
-                <div className="space-y-1">
-                  <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    {drv.fullName} · {drv.age} lat · {drv.experienceYears} lat stażu
-                  </p>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">{drv.workHistoryNote}</p>
-                  <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                    Skil: {drv.skillRating}/100 · Eco: {drv.ecoDrivingRating}/100 · {drv.hasAdr ? 'ADR + C+E' : 'C+E'} · Kursy: {drv.totalOrdersCompleted} (Na czas: {drv.onTimeOrders ?? 0} / Spóźn.: {drv.lateOrders ?? 0}) · Wygenerował: {formatPLN(drv.totalRevenueGenerated)}
-                  </p>
-                </div>
+            {comp.drivers.map((drv) => {
+              const lvl = drv.level ?? 1;
+              const xp = drv.xp ?? 0;
+              const xpNext = drv.xpToNextLevel ?? 200;
+              const xpPct = Math.min(100, Math.round((xp / Math.max(1, xpNext)) * 100));
+              const rankLabel = drv.rank || 'Kierowca';
+              const assignedTrk = drv.assignedTruckUid
+                ? t.ownedTrucks.find((x) => x.uid === drv.assignedTruckUid)
+                : null;
+              const historyList = drv.tripHistory || [];
+              const showHistory = expandedDriverHistoryId === drv.id;
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <select
-                    value={drv.assignedTruckUid || ''}
-                    onChange={(e) => {
-                      const val = e.target.value || null;
-                      const res = assignAiDriverToTruck(save, drv.id, val);
-                      onUpdateSave(res.nextState);
-                      onNotify(res.ok ? 'ok' : 'err', res.message);
-                    }}
-                    className="min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
-                  >
-                    <option value="">Brak przydzielonej ciężarówki</option>
-                    {t.ownedTrucks.map((tr) => (
-                      <option
-                        key={tr.uid}
-                        value={tr.uid}
-                        disabled={Boolean(tr.assignedDriverId && tr.assignedDriverId !== drv.id)}
+              return (
+                <div
+                  key={drv.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3"
+                >
+                  <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+                    <div className="space-y-1.5 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {drv.fullName} · {drv.age} lat
+                        </p>
+                        <span className="rounded bg-blue-600/15 text-blue-700 dark:text-blue-300 px-2 py-0.5 text-[10px] font-bold">
+                          Poz. {lvl} · {rankLabel}
+                        </span>
+                        {drv.pesel && (
+                          <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                            PESEL: {drv.pesel}
+                          </span>
+                        )}
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                            drv.status === 'active_route'
+                              ? 'bg-emerald-600 text-white'
+                              : drv.status === 'idle_no_truck'
+                                ? 'bg-rose-600/15 text-rose-700 dark:text-rose-300'
+                                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {drv.status === 'active_route'
+                            ? `W trasie (${drv.currentLocationLabel || 'Aktywny'})`
+                            : drv.status === 'idle_no_truck'
+                              ? 'Brak pojazdu!'
+                              : 'Gotowy w bazie'}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-slate-600 dark:text-slate-400">{drv.workHistoryNote}</p>
+
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        <span>Skil: {drv.skillRating}/100</span>
+                        <span>Eco: {drv.ecoDrivingRating}/100</span>
+                        <span>Bezpieczeństwo: {drv.safetyRating ?? 78}/100</span>
+                        <span>Ładunek: {drv.cargoCareRating ?? 78}/100</span>
+                        <span>{drv.hasAdr ? 'ADR + C+E' : 'C+E'}</span>
+                        <span>
+                          Kursy: {drv.totalOrdersCompleted} ({drv.onTimeOrders ?? 0} na czas)
+                        </span>
+                        <span>Przychód: {formatPLN(drv.totalRevenueGenerated)}</span>
+                      </div>
+
+                      {/* XP bar */}
+                      <div className="max-w-md space-y-1">
+                        <div className="flex justify-between text-[10px] font-mono text-slate-500">
+                          <span>Doświadczenie kierowcy (XP)</span>
+                          <span>
+                            {xp} / {xpNext} XP ({xpPct}%)
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                          <div className="h-full bg-blue-600 transition-all" style={{ width: `${xpPct}%` }} />
+                        </div>
+                      </div>
+
+                      {assignedTrk?.purchaseType === 'rented' &&
+                        assignedTrk.rentalMeta &&
+                        !assignedTrk.rentalMeta.otherDriverDeclared && (
+                          <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                            ⚠️ Uwaga: Przypisana ciężarówka ({assignedTrk.plate}) została wynajęta bez opcji „Ktoś inny będzie korzystał” — kolizja tego kierowcy wywoła sprawę karną!
+                          </p>
+                        )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <select
+                        value={drv.assignedTruckUid || ''}
+                        onChange={(e) => {
+                          const val = e.target.value || null;
+                          const res = assignAiDriverToTruck(save, drv.id, val);
+                          onUpdateSave(res.nextState);
+                          onNotify(res.ok ? 'ok' : 'err', res.message);
+                        }}
+                        className="min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
                       >
-                        {tr.brand} {tr.plate} {tr.assignedDriverId && tr.assignedDriverId !== drv.id ? '(zajęty)' : ''}
-                      </option>
-                    ))}
-                  </select>
+                        <option value="">Brak przydzielonej ciężarówki</option>
+                        {t.ownedTrucks.map((tr) => (
+                          <option
+                            key={tr.uid}
+                            value={tr.uid}
+                            disabled={Boolean(tr.assignedDriverId && tr.assignedDriverId !== drv.id)}
+                          >
+                            {tr.brand} {tr.plate} {tr.purchaseType === 'rented' ? '[NAJEM]' : ''}{' '}
+                            {tr.assignedDriverId && tr.assignedDriverId !== drv.id ? '(zajęty)' : ''}
+                          </option>
+                        ))}
+                      </select>
 
-                  <div className="inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden text-xs font-mono">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSave(updateAiDriverSalary(save, drv.id, drv.monthlySalaryPln - 500))}
-                      className="px-2.5 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      -500
-                    </button>
-                    <span className="px-2.5 py-2 font-bold tabular-nums">{formatPLN(drv.monthlySalaryPln)}</span>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSave(updateAiDriverSalary(save, drv.id, drv.monthlySalaryPln + 500))}
-                      className="px-2.5 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      +500
-                    </button>
+                      <div className="inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden text-xs font-mono">
+                        <button
+                          type="button"
+                          onClick={() => onUpdateSave(updateAiDriverSalary(save, drv.id, drv.monthlySalaryPln - 500))}
+                          className="px-2.5 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          -500
+                        </button>
+                        <span className="px-2.5 py-2 font-bold tabular-nums">{formatPLN(drv.monthlySalaryPln)}</span>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateSave(updateAiDriverSalary(save, drv.id, drv.monthlySalaryPln + 500))}
+                          className="px-2.5 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          +500
+                        </button>
+                      </div>
+
+                      {lvl < 10 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = promoteAiDriver(save, drv.id);
+                            onUpdateSave(res.nextState);
+                            onNotify(res.ok ? 'ok' : 'err', res.message);
+                          }}
+                          className="min-h-[40px] rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                        >
+                          Awansuj ({formatPLN(1200 + lvl * 450)})
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setExpandedDriverHistoryId(showHistory ? null : drv.id)}
+                        className="min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        Historia ({historyList.length})
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateSave(fireAiDriver(save, drv.id));
+                          onNotify('ok', `Zwolniono kierowcę: ${drv.fullName}.`);
+                        }}
+                        className="min-h-[40px] rounded-lg border border-rose-300 dark:border-rose-800 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                      >
+                        Zwolnij
+                      </button>
+                    </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUpdateSave(fireAiDriver(save, drv.id));
-                      onNotify('ok', `Zwolniono kierowcę: ${drv.fullName}.`);
-                    }}
-                    className="min-h-[40px] rounded-lg border border-rose-300 dark:border-rose-800 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                  >
-                    Zwolnij
-                  </button>
+                  {showHistory && (
+                    <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/60 space-y-1.5">
+                      <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                        Historia ostatnich kursów pracownika:
+                      </p>
+                      {historyList.length === 0 ? (
+                        <p className="text-[11px] text-slate-500">Kierowca nie ukończył jeszcze przydzielonych kursów.</p>
+                      ) : (
+                        <div className="space-y-1">
+                          {historyList.slice(0, 6).map((h) => (
+                            <div
+                              key={h.id}
+                              className="flex flex-wrap justify-between gap-2 text-[11px] font-mono bg-slate-50 dark:bg-slate-800/40 px-2.5 py-1.5 rounded"
+                            >
+                              <span>
+                                {h.date} · {h.route} ({h.cargoLabel}, {h.distanceKm} km) · {h.onTime ? 'Na czas' : 'Opóźn.'}
+                              </span>
+                              <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                                Zysk: {formatPLN(h.netProfitPln)} · +{h.xpEarned} XP
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -1880,13 +2814,83 @@ export const TruckingCompanyTab: React.FC<FullTabProps> = ({
         </div>
       </div>
 
-      {/* Trailers Shop & Contracts */}
+      {/* Owned Trailers Management & Trailer Dealership */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-            Naczepy firmowe ({comp.trailers.length} posiadanych)
+            Flota naczep i przyczep ({comp.trailers.length})
           </h3>
-          <div className="space-y-2">
+
+          {comp.trailers.length > 0 && (
+            <div className="space-y-2">
+              {comp.trailers.map((trl) => {
+                const repCost = calculateTrailerRepairCost(save, trl);
+                const tractors = t.ownedTrucks.filter((x) => !x.isSoloRigidTruck);
+                return (
+                  <div
+                    key={trl.uid}
+                    className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 p-3 space-y-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-slate-900 dark:text-slate-100">
+                          {trl.name} <span className="font-mono text-blue-600 dark:text-blue-400">({trl.plate || 'Naczepa'})</span>
+                        </p>
+                        <p className="text-[11px] font-mono text-slate-500">
+                          Stan: <strong className={trl.conditionPct < 60 ? 'text-rose-600' : 'text-emerald-600'}>{Math.round(trl.conditionPct)}%</strong> · Zakup: {trl.purchaseDate}
+                        </p>
+                      </div>
+                      <select
+                        value={trl.assignedTruckUid || ''}
+                        onChange={(e) => {
+                          const res = assignTrailerToTruck(save, trl.uid, e.target.value || null);
+                          onUpdateSave(res.nextState);
+                          onNotify(res.ok ? 'ok' : 'err', res.message);
+                        }}
+                        className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-[11px]"
+                      >
+                        <option value="">Nieprzypisana (plac bazy)</option>
+                        {tractors.map((trk) => (
+                          <option key={trk.uid} value={trk.uid}>
+                            Ciągnik: {trk.brand} {trk.plate}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = serviceCompanyTrailer(save, trl.uid, payMethod);
+                          onUpdateSave(res.nextState);
+                          onNotify(res.ok ? 'ok' : 'err', res.message);
+                        }}
+                        className="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        Serwis naczepy {repCost > 0 ? `(${formatPLN(repCost)})` : '(OK)'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = sellCompanyTrailer(save, trl.uid);
+                          onUpdateSave(res.nextState);
+                          onNotify(res.ok ? 'ok' : 'err', res.message);
+                        }}
+                        className="rounded-md border border-rose-300 dark:border-rose-800 px-2.5 py-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer ml-auto"
+                      >
+                        Sprzedaj
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+            <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300">
+              Salon naczep (firanki, chłodnie, cysterny, wywrotki, lawety):
+            </h4>
             {(Object.keys(TRAILER_SPECS) as TrailerTypeId[]).map((tid) => {
               const spec = TRAILER_SPECS[tid];
               const ownedCount = comp.trailers.filter((tr) => tr.type === tid).length;

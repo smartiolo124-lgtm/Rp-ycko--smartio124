@@ -452,6 +452,15 @@ export const TruckingExchangeTab: React.FC<SharedTabProps> = ({
                         >
                           {order.requiresCatCE ? 'Kat. C+E · Ciągnik z naczepą' : 'Kat. C · Solówka (bez naczepy)'}
                         </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            order.scope === 'miedzynarodowe'
+                              ? 'bg-indigo-600/15 text-indigo-700 dark:text-indigo-300'
+                              : 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
+                          {order.countryPairLabel || (order.scope === 'miedzynarodowe' ? 'Międzynarodowe' : 'Krajowe')}
+                        </span>
                       </div>
                       <h3 className="mt-0.5 text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                         <MapPin className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
@@ -733,6 +742,11 @@ export const TruckingOrdersTab: React.FC<SharedTabProps> = ({
           <div className="space-y-1">
             <p className="text-xs font-semibold text-blue-600 dark:text-blue-400">
               {ord.clientCompany} · {ord.truckName}
+              {t.livePlayerScenery?.isTruckCatC
+                ? ` · Sceneria: ${t.livePlayerScenery.locationLabel} (${t.livePlayerScenery.speedKmh} km/h)`
+                : activeTruck?.currentLocationLabel
+                  ? ` · ${activeTruck.currentLocationLabel}`
+                  : ''}
             </p>
             <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
               {ord.originCity} → {ord.destinationCity}

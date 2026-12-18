@@ -1424,39 +1424,45 @@ export const PhoneOlxApp: React.FC<PhoneOlxAppProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        min={1000}
-                        step={500}
-                        value={val}
-                        onChange={(e) => setAskPrices((prev) => ({ ...prev, [car.id]: e.target.value }))}
-                        className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const raw = Number(askPrices[car.id] || car.currentValue);
-                          const res = listOwnedCarOnOlx(save, car.id, raw);
-                          if (res.error) setNotice({ ok: false, text: res.error });
-                          else {
-                            onUpdateSave(res.nextState);
-                            setNotice({ ok: true, text: res.message || 'Wystawiono ogłoszenie OLX!' });
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-                      >
-                        {alreadyListed ? 'Zmień cenę' : 'Wystaw'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSellCar(car.id, car.currentValue)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-emerald-800 cursor-pointer whitespace-nowrap"
-                      >
-                        <Tag className="w-3 h-3" />
-                        Sprzedaj
-                      </button>
-                    </div>
+                    {car.isStolenUnregistered ? (
+                      <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-2 text-[10px] font-semibold text-rose-600 dark:text-rose-300">
+                        🚫 Pojazd skradziony — sprzedaż przez OLX zablokowana. Aby go sprzedać, musisz posiadać własną Dziuple poza miastem (wypłata 30%–60% wartości).
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={1000}
+                          step={500}
+                          value={val}
+                          onChange={(e) => setAskPrices((prev) => ({ ...prev, [car.id]: e.target.value }))}
+                          className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const raw = Number(askPrices[car.id] || car.currentValue);
+                            const res = listOwnedCarOnOlx(save, car.id, raw);
+                            if (res.error) setNotice({ ok: false, text: res.error });
+                            else {
+                              onUpdateSave(res.nextState);
+                              setNotice({ ok: true, text: res.message || 'Wystawiono ogłoszenie OLX!' });
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                        >
+                          {alreadyListed ? 'Zmień cenę' : 'Wystaw'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSellCar(car.id, car.currentValue)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-emerald-800 cursor-pointer whitespace-nowrap"
+                        >
+                          <Tag className="w-3 h-3" />
+                          Sprzedaj
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -1702,7 +1708,7 @@ const DEALERSHIP_SUGGESTIONS: SavedDealershipSuggestion[] = [
     kind: 'dziupla',
   },
   {
-    label: 'arsenal.onion — Anonimowy Rynek Broni Palnej (.onion)',
+    label: 'arsenal.onion — Broń i Hurt Substancji kg (.onion)',
     brand: '__darkguns__',
     slug: 'arsenal',
     keywords: [
@@ -1723,6 +1729,15 @@ const DEALERSHIP_SUGGESTIONS: SavedDealershipSuggestion[] = [
       'amunicja',
       'anonimowo',
       'anonimowa',
+      'hurt',
+      'hurtownia',
+      'kilogram',
+      'kg',
+      'substancje',
+      'towar',
+      'przemyt',
+      'granica',
+      'przejscie graniczne',
     ],
     kind: 'onion',
   },

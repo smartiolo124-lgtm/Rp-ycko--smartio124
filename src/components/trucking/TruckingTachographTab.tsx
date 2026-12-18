@@ -44,6 +44,11 @@ export const TruckingTachographTab: React.FC<TachographTabProps> = ({
   const t = getTruckingState(save);
   const tacho = t.tachograph;
   const cred = t.credentials;
+  const liveScenery = t.livePlayerScenery;
+  const displayedSpeedKmh =
+    liveScenery?.isTruckCatC && (liveScenery.mode === 'manual_drive' || liveScenery.mode === 'auto_drive')
+      ? liveScenery.speedKmh
+      : tacho.currentSpeedKmh;
 
   const dailyLimitMin =
     tacho.extendedDaysUsedThisWeek < EU_TACHO_LIMITS.MAX_EXTENDED_DAYS_PER_WEEK
@@ -91,8 +96,13 @@ export const TruckingTachographTab: React.FC<TachographTabProps> = ({
               <span>·</span>
               <span>{formatGameTime(save.currentTimeMinutes)}</span>
               <span>·</span>
-              <span className="text-emerald-400">{Math.round(tacho.currentSpeedKmh)} km/h</span>
+              <span className="text-emerald-400">{Math.round(displayedSpeedKmh)} km/h</span>
             </h2>
+            {liveScenery?.isTruckCatC && (
+              <p className="text-[11px] text-emerald-300/90 font-mono">
+                Sceneria na żywo: {liveScenery.vehicleName || 'Ciężarówka'} · {liveScenery.locationLabel}
+              </p>
+            )}
           </div>
 
           <button

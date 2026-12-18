@@ -49,6 +49,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { AudioMixerPanel } from './AudioMixerPanel';
+import { gameAudio } from '../game/audio';
+import {
+  CITY_TRAFFIC_INTERSECTIONS,
+  getIntersectionSignalState,
+} from '../game/trafficSignals';
 import {
   getAudioVolumeSettings,
   setAudioChannelVolume,
@@ -56,6 +61,11 @@ import {
   updateAudioVolumeSettings,
 } from '../game/audioSettings';
 import { AmberMallModal } from './AmberMallModal';
+import {
+  CameraViewfinderModal,
+  type CameraTargetCandidate,
+  type LastCapturedShotPreview,
+} from './CameraViewfinderModal';
 import {
   HomeComputerDeskModal,
   HomeDeliveryPickupModal,
@@ -68,6 +78,7 @@ import {
   UBER_COSTS,
 } from '../game/uberDriverSystem';
 import {
+  getBestPlayerCamera,
   getBestPlayerComputer,
   getEquippedClothingCombo,
   getOnlineOrderStatusSummary,
@@ -162,11 +173,13 @@ import {
   isChopShopNightWindow,
   isNightCarSleepWindow,
   isPlayerInPrison,
+  issueCourtFine,
   FUEL_QUALITY_SPECS,
   type FuelQualityType,
   type RoadsideFuelOption,
   partyAtNightclub,
   payUberRide,
+  recordSpottedCarPhoto,
   refuelOwnedCar,
   resolveChopShopPursuitArrest,
   resolveCyclistRobbery,
@@ -192,7 +205,13 @@ import {
   useStreetSubstance,
   markSchoolRecruitmentPromptShown,
 } from '../game/engine';
-import { hasPlayerCatCLicense } from '../game/truckingEngine';
+import { hasPlayerCatCLicense, getTruckingState } from '../game/truckingEngine';
+import {
+  getTrailerPaintHex,
+  stepTrailerArticulation,
+  syncAndStepCompanyLiveTrucks,
+  type LiveCompanyTruckRuntime,
+} from '../game/companyLiveTrucks';
 import { getStressBadge } from '../game/smuggling';
 import {
   A2_EB_LANES,
@@ -261,6 +280,7 @@ import {
   isCasinoNightVipWindow,
   isLuxuryPlayerCarForSpotters,
   isParkedCarEligibleForSpotters,
+  isSportyCarSpec,
   isPointFarFromRoad,
   isPointInAnyHidingAlley,
   isPointInCasinoCctvZone,
@@ -353,6 +373,9 @@ import {
   A1_RECT,
   POLICE_STATION_RECT,
   WORLD_TOLL_BOOTHS,
+  BORDER_BOOTH_TRIGGER_RECT,
+  BORDER_DROPOFF_PAD_RECT,
+  BORDER_CHECKPOINT_LINE_X,
   RAILWAY_STATIONS,
   getAllLiveTrainSnapshots,
   getNearestRailwayStation,
@@ -560,7 +583,21 @@ import {
 } from './CarSleepPoliceModal';
 import { InventoryUsedEventDetail } from './InventoryView';
 import { SceneryQuickInventory } from './SceneryQuickInventory';
+import { NightMuggingModal } from './NightMuggingModal';
+import { SafeModal } from './SafeModal';
+import {
+  advanceRobberyInvestigations,
+  createNightMuggingEncounter,
+  evaluateDarkCityZone,
+  isNightHourForMugging,
+  type ActiveMuggingEncounter,
+} from '../game/nightMuggingAndSafes';
 import { LiveBreakInModal } from './LiveBreakInModal';
+import { BorderCheckpointModal } from './BorderCheckpointModal';
+import {
+  getWholesaleTotals,
+  sellWholesaleContrabandAcrossBorder,
+} from '../game/borderAndWholesale';
 import { LiveDealershipModal } from './LiveDealershipModal';
 import { NbpBankModal } from './NbpBankModal';
 import { LiveBusinessPlotModal } from './LiveBusinessPlotModal';
@@ -679,6 +716,12 @@ interface LiveSceneViewProps {
   onAutoWorkRunningChange?: (running: boolean) => void;
   onDrivingModeChange?: (driving: boolean) => void;
   onVehicleTimeModeChange?: (mode: 'none' | 'manual' | 'autopilot_or_passenger') => void;
+  onLiveTruckTelemetryChange?: (telemetry: {
+    isDrivingTruckInScenery: boolean;
+    speedKmh: number;
+    truckUid: string | null;
+    locationLabel: string;
+  }) => void;
   onOpenPhone?: () => void;
 }
 
@@ -789,6 +832,7 @@ interface ActiveCarDriveState {
     walkExit: Vec2;
   } | null;
   driftSlipAngle?: number;
+  trailerAngle?: number;
   physicsSim?: VehicleDriveSimState;
 }
 
@@ -796,6 +840,19 @@ const DRIVE_PX_TO_KMH = 0.25; // 200 px/s = 50 km/h lawful city speed
 
 function getCityStreetNameForPoint(x: number, y: number): string {
   return getRoadZoneInfoAtPoint(x, y).roadName;
+}
+
+function getTruckSceneryLocationLabel(x: number, y: number): string {
+  if (
+    x >= MC_DX + 1620 &&
+    x <= MC_DX + 3120 &&
+    y >= MC_DY + 2300 &&
+    y <= MC_DY + 2660
+  ) {
+    return 'Baza Żerań-CARGO (ul. Przemysłowa)';
+  }
+  const zone = getRoadZoneInfoAtPoint(x, y);
+  return zone.roadName || 'Droga krajowa';
 }
 
 function isPointInAnyParkingLot(x: number, y: number): boolean {
@@ -827,6 +884,14 @@ function isPointInAnyParkingLot(x: number, y: number): boolean {
     if (x >= bay.x - 20 && x <= bay.x + bay.w + 20 && y >= bay.y - 20 && y <= bay.y + bay.h + 36) {
       return true;
     }
+  }
+  // TIR base bays at Centrum Logistyczne „Żerań-CARGO”
+  if (
+    y >= MC_DY + 2355 &&
+    y <= MC_DY + 2625 &&
+    ((x >= MC_DX + 1650 && x <= MC_DX + 2090) || (x >= MC_DX + 2785 && x <= MC_DX + 3040))
+  ) {
+    return true;
   }
   return false;
 }
@@ -875,6 +940,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   onAutoWorkRunningChange,
   onDrivingModeChange,
   onVehicleTimeModeChange,
+  onLiveTruckTelemetryChange,
   onOpenPhone,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -885,6 +951,15 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   saveRef.current = save;
   const onUpdateSaveRef = useRef(onUpdateSave);
   onUpdateSaveRef.current = onUpdateSave;
+  const onLiveTruckTelemetryRef = useRef(onLiveTruckTelemetryChange);
+  onLiveTruckTelemetryRef.current = onLiveTruckTelemetryChange;
+  const lastLiveTruckTelemetrySentRef = useRef<{
+    isDrivingTruckInScenery: boolean;
+    speedKmh: number;
+    truckUid: string | null;
+    locationLabel: string;
+  }>({ isDrivingTruckInScenery: false, speedKmh: 0, truckUid: null, locationLabel: '' });
+  const lastTruckScenerySaveSyncMsRef = useRef<number>(0);
   const modeRef = useRef<'fullscreen' | 'pip'>(mode);
   const prevRenderModeRef = useRef<'fullscreen' | 'pip'>(mode);
   modeRef.current = mode;
@@ -998,6 +1073,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const cyclistsRef = useRef<LiveCyclistNpc[]>([]);
   const nextCyclistSpawnRef = useRef<number>(2.5);
   const trafficCarsRef = useRef<LiveTrafficCar[]>([]);
+  const companyLiveTrucksRef = useRef<Map<string, LiveCompanyTruckRuntime>>(new Map());
+  const companyLiveTrucksSnapshotRef = useRef<LiveCompanyTruckRuntime[]>([]);
   const nextTrafficSpawnRef = useRef<number>(1.6);
   const lastRotationAbsMinRef = useRef<number>(save.currentTimeMinutes);
   const wasInsideRef = useRef<boolean>(initialZone === 'dom');
@@ -1273,6 +1350,18 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   }, [nearbyPedestrian?.id]);
   const [openHospitalModal, setOpenHospitalModal] = useState(false);
   const [openPoliceStationModal, setOpenPoliceStationModal] = useState(false);
+  const [activeMuggingEncounter, setActiveMuggingEncounter] = useState<ActiveMuggingEncounter | null>(null);
+  const [borderCheckpoint, setBorderCheckpoint] = useState<{
+    open: boolean;
+    direction: 'eastbound' | 'westbound';
+  } | null>(null);
+  const borderCooldownUntilMsRef = useRef(0);
+  const borderDropoffCooldownUntilMsRef = useRef(0);
+  const borderCheckpointOpenRef = useRef(false);
+  borderCheckpointOpenRef.current = Boolean(borderCheckpoint?.open);
+  const [openSafeModal, setOpenSafeModal] = useState(false);
+  const lastMuggingAttemptMsRef = useRef<number>(Date.now());
+  const lastRobberyAdvanceMsRef = useRef<number>(0);
   const [openPoliceModalRoom, setOpenPoliceModalRoom] = useState<PoliceInteriorRoomId>('reception');
   const [activePoliceTransport, setActivePoliceTransport] = useState<{
     nextState: SaveGame;
@@ -1971,6 +2060,398 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [dziuplaDistM, setDziuplaDistM] = useState<number>(0);
   const [pendingChopShopSession, setPendingChopShopSession] = useState<ActiveDrivingSession | null>(null);
   const [openAmberMallModal, setOpenAmberMallModal] = useState(false);
+  const [cameraViewfinderOpen, setCameraViewfinderOpen] = useState(false);
+  const [cameraFlashEnabled, setCameraFlashEnabled] = useState(true);
+  const [cameraSelectedKey, setCameraSelectedKey] = useState<string | null>(null);
+  const [cameraCandidates, setCameraCandidates] = useState<CameraTargetCandidate[]>([]);
+  const [cameraLastShot, setCameraLastShot] = useState<LastCapturedShotPreview | null>(null);
+  const [cameraFlashBurst, setCameraFlashBurst] = useState(false);
+  const [cameraShutterBlink, setCameraShutterBlink] = useState(false);
+  const cameraFlashTimerRef = useRef<number | null>(null);
+  const cameraPreviewTimerRef = useRef<number | null>(null);
+
+  // Seatbelt (Pasy bezpieczeństwa: 4.5s fasten, 2.0s unfasten) & crash feedback state
+  const [seatbeltFastened, setSeatbeltFastened] = useState(false);
+  const seatbeltFastenedRef = useRef(false);
+  seatbeltFastenedRef.current = seatbeltFastened;
+  const [seatbeltAction, setSeatbeltAction] = useState<{
+    kind: 'fastening' | 'unfastening';
+    startedMs: number;
+    durationMs: number;
+  } | null>(null);
+  const seatbeltActionRef = useRef<{
+    kind: 'fastening' | 'unfastening';
+    startedMs: number;
+    durationMs: number;
+  } | null>(null);
+  seatbeltActionRef.current = seatbeltAction;
+  const [seatbeltProgressPct, setSeatbeltProgressPct] = useState(0);
+  const [crashFlashActive, setCrashFlashActive] = useState(false);
+  const crashFlashTimerRef = useRef<number | null>(null);
+  const redLightCooldownsRef = useRef<Record<string, number>>({});
+  const lastSeatbeltCheckMsRef = useRef<number>(0);
+  const lastSeatbeltBeepMsRef = useRef<number>(0);
+
+  const handleToggleSeatbelt = () => {
+    const chMode = charRef.current.mode;
+    if (chMode !== 'manual_drive' && chMode !== 'auto_drive' && chMode !== 'car_passenger') {
+      return;
+    }
+    if (seatbeltActionRef.current) {
+      // Allow cancelling mid-action
+      setSeatbeltAction(null);
+      setSeatbeltProgressPct(0);
+      showToast('ok', 'Przerwano operację z pasami bezpieczeństwa.');
+      return;
+    }
+    const fastening = !seatbeltFastenedRef.current;
+    const durationMs = fastening ? 4500 : 2000;
+    const startedMs = performance.now();
+    setSeatbeltAction({ kind: fastening ? 'fastening' : 'unfastening', startedMs, durationMs });
+    setSeatbeltProgressPct(0);
+    gameAudio.playSeatbeltClick(fastening);
+    showToast(
+      'ok',
+      fastening ? 'Zapinanie pasów bezpieczeństwa (4,5 s)...' : 'Odpinanie pasów bezpieczeństwa (2,0 s)...'
+    );
+  };
+
+  useEffect(() => {
+    if (!seatbeltAction) {
+      setSeatbeltProgressPct(0);
+      return;
+    }
+    const id = window.setInterval(() => {
+      const elapsed = performance.now() - seatbeltAction.startedMs;
+      const pct = Math.min(100, Math.round((elapsed / seatbeltAction.durationMs) * 100));
+      setSeatbeltProgressPct(pct);
+      if (elapsed >= seatbeltAction.durationMs) {
+        const doneFasten = seatbeltAction.kind === 'fastening';
+        setSeatbeltFastened(doneFasten);
+        seatbeltFastenedRef.current = doneFasten;
+        setSeatbeltAction(null);
+        setSeatbeltProgressPct(0);
+        gameAudio.playSeatbeltClick(doneFasten);
+        showToast(
+          'ok',
+          doneFasten
+            ? '✅ Pasy bezpieczeństwa zapięte!'
+            : '⚠️ Pasy bezpieczeństwa odpięte — zachowaj ostrożność!'
+        );
+      }
+    }, 60);
+    return () => window.clearInterval(id);
+  }, [seatbeltAction]);
+
+  useEffect(() => {
+    return () => {
+      if (crashFlashTimerRef.current) window.clearTimeout(crashFlashTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (cameraFlashTimerRef.current) window.clearTimeout(cameraFlashTimerRef.current);
+      if (cameraPreviewTimerRef.current) window.clearTimeout(cameraPreviewTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!cameraViewfinderOpen) {
+      setCameraCandidates([]);
+      return;
+    }
+
+    const scanTargets = () => {
+      const sNow = saveRef.current;
+      const camSpec = getBestPlayerCamera(sNow);
+      if (!camSpec) {
+        setCameraViewfinderOpen(false);
+        return;
+      }
+      const rangePx = camSpec.photoZoomRangePx ?? 380;
+      const ch = charRef.current;
+      const cam = cameraRef.current;
+      const canvas = canvasRef.current;
+      const rect = canvas?.getBoundingClientRect();
+      const vw = rect?.width ?? window.innerWidth;
+      const vh = rect?.height ?? window.innerHeight;
+      const originLeft = rect?.left ?? 0;
+      const originTop = rect?.top ?? 0;
+      const toScreen = (wx: number, wy: number) => ({
+        sx: originLeft + (wx - cam.x) * cam.scale + vw / 2,
+        sy: originTop + (wy - cam.y) * cam.scale + vh / 2,
+      });
+
+      const paidLog = sNow.electronics?.spottedCarLog ?? {};
+      const found: CameraTargetCandidate[] = [];
+
+      // 1. Parked cars (street, Casino Royal VIP, Car Meet exotics)
+      for (const pc of parkedCarsRef.current) {
+        const dist = Math.hypot(pc.x - ch.x, pc.y - ch.y);
+        if (dist > rangePx) continue;
+        const isSports = isSportyCarSpec({
+          brand: pc.brand,
+          modelName: pc.modelName,
+          bodyType: pc.bodyType,
+          carClass: pc.carClass,
+        });
+        const isSuper =
+          pc.bodyType === 'supercar' ||
+          Boolean(pc.isCasinoVipCar) ||
+          Boolean(pc.isCarMeetShowCar) ||
+          (pc.marketValue ?? 0) >= 850_000 ||
+          (pc.hp ?? 0) >= 520;
+        const pos = toScreen(pc.x, pc.y);
+        const key = `parked:${pc.id}`;
+        found.push({
+          key,
+          source: 'parked',
+          label: pc.carLabel || `${pc.brand} ${pc.modelName}`,
+          brand: pc.brand,
+          modelName: pc.modelName,
+          hp: pc.hp ?? 0,
+          marketValue: pc.marketValue ?? 0,
+          x: pc.x,
+          y: pc.y,
+          distancePx: dist,
+          isSportsCar: isSports || isSuper,
+          isSupercar: isSuper,
+          isMoving: false,
+          alreadyPaidToday: paidLog[key] === sNow.currentDate,
+          paintHex: pc.paintHex || '#38bdf8',
+          screenX: pos.sx,
+          screenY: pos.sy,
+        });
+      }
+
+      // 2. Live traffic cars on roads
+      for (const tc of trafficCarsRef.current) {
+        if (
+          tc.vehicleKind === 'semi_truck' ||
+          tc.vehicleKind === 'bus' ||
+          tc.vehicleKind === 'municipal' ||
+          tc.vehicleKind === 'van'
+        ) {
+          continue;
+        }
+        const dist = Math.hypot(tc.x - ch.x, tc.y - ch.y);
+        if (dist > rangePx) continue;
+        const brand = tc.brand || '';
+        const modelName = tc.modelName || 'Samochód';
+        const isSports =
+          tc.carClass === 'sport' ||
+          tc.vehicleKind === 'sport' ||
+          isSportyCarSpec({
+            brand,
+            modelName,
+            bodyType: tc.carClass === 'suv' ? 'suv' : 'sedan',
+            carClass: tc.carClass,
+          });
+        const isSuper =
+          (tc.marketValue ?? 0) >= 850_000 ||
+          /\b(GT3|GT2|SF90|Revuelto|Hurac|Aventador|911 Turbo|750S|720S|AMG GT|V12|V10)\b/i.test(
+            modelName
+          );
+        const pos = toScreen(tc.x, tc.y);
+        const key = `traffic:${tc.plateNumber || tc.id}`;
+        found.push({
+          key,
+          source: 'traffic',
+          label: brand ? `${brand} ${modelName}` : modelName,
+          brand: brand || 'Ruch uliczny',
+          modelName,
+          hp: isSuper ? 650 : isSports ? 380 : 140,
+          marketValue: tc.marketValue ?? (isSuper ? 1200000 : isSports ? 340000 : 55000),
+          x: tc.x,
+          y: tc.y,
+          distancePx: dist,
+          isSportsCar: isSports || isSuper,
+          isSupercar: isSuper,
+          isMoving: Math.abs(tc.speed) > 12,
+          alreadyPaidToday: paidLog[key] === sNow.currentDate,
+          paintHex: tc.paintHex || '#94a3b8',
+          screenX: pos.sx,
+          screenY: pos.sy,
+        });
+      }
+
+      // 3. Player's own parked car if close by
+      const ownCar = (sNow.ownedCars || []).find((c) => c.id === sNow.selectedCarId) ?? null;
+      const ownPos = sNow.parkedVehiclePos;
+      if (ownCar && ownPos) {
+        const dist = Math.hypot(ownPos.x - ch.x, ownPos.y - ch.y);
+        if (dist <= rangePx) {
+          const hp = ownCar.config?.hp ?? 0;
+          const mv = ownCar.currentValue ?? ownCar.purchasePrice ?? 0;
+          const isSports =
+            isSportyCarSpec({
+              brand: ownCar.config?.brand ?? '',
+              modelName: ownCar.config?.modelName ?? '',
+              trimName: ownCar.config?.trimName,
+              bodyType: ownCar.config?.bodyType ?? 'sedan',
+              pkg: ownCar.config?.package,
+            }) || hp >= 280;
+          const isSuper =
+            ownCar.config?.bodyType === 'supercar' || mv >= 850_000 || hp >= 520;
+          const pos = toScreen(ownPos.x, ownPos.y);
+          const key = `owned:${ownCar.id}`;
+          found.push({
+            key,
+            source: 'owned',
+            label: `${ownCar.config?.brand ?? ''} ${ownCar.config?.modelName ?? 'Twoje auto'}`.trim(),
+            brand: ownCar.config?.brand ?? '',
+            modelName: ownCar.config?.modelName ?? '',
+            hp,
+            marketValue: mv,
+            x: ownPos.x,
+            y: ownPos.y,
+            distancePx: dist,
+            isSportsCar: isSports || isSuper,
+            isSupercar: isSuper,
+            isMoving: false,
+            alreadyPaidToday: paidLog[key] === sNow.currentDate,
+            paintHex: ownCar.config?.paintHex || '#e2e8f0',
+            screenX: pos.sx,
+            screenY: pos.sy,
+          });
+        }
+      }
+
+      // Sort priority: Supercar -> Sports -> Nearest
+      found.sort((a, b) => {
+        if (a.isSupercar !== b.isSupercar) return a.isSupercar ? -1 : 1;
+        if (a.isSportsCar !== b.isSportsCar) return a.isSportsCar ? -1 : 1;
+        return a.distancePx - b.distancePx;
+      });
+
+      setCameraCandidates(found);
+      setCameraSelectedKey((prev) =>
+        prev && found.some((f) => f.key === prev) ? prev : found[0]?.key ?? null
+      );
+    };
+
+    scanTargets();
+    const id = window.setInterval(scanTargets, 160);
+    return () => window.clearInterval(id);
+  }, [cameraViewfinderOpen]);
+
+  const handleShootCamera = (target: CameraTargetCandidate | null) => {
+    const sNow = saveRef.current;
+    const camSpec = getBestPlayerCamera(sNow);
+    if (!camSpec) {
+      setCameraViewfinderOpen(false);
+      return;
+    }
+
+    const withFlash = cameraFlashEnabled;
+    gameAudio.playCameraShutter(withFlash);
+
+    if (cameraFlashTimerRef.current) window.clearTimeout(cameraFlashTimerRef.current);
+    if (withFlash) {
+      setCameraFlashBurst(true);
+      setCameraShutterBlink(false);
+      cameraFlashTimerRef.current = window.setTimeout(() => setCameraFlashBurst(false), 185);
+    } else {
+      setCameraShutterBlink(true);
+      setCameraFlashBurst(false);
+      cameraFlashTimerRef.current = window.setTimeout(() => setCameraShutterBlink(false), 115);
+    }
+
+    // Capture a cropped JPEG snapshot directly from the live canvas
+    let dataUrl = '';
+    const canvas = canvasRef.current;
+    if (canvas && canvas.width > 0 && canvas.height > 0) {
+      try {
+        const outW = 640;
+        const outH = 360;
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = outW;
+        outCanvas.height = outH;
+        const ctx = outCanvas.getContext('2d');
+        if (ctx) {
+          const rect = canvas.getBoundingClientRect();
+          const dprX = canvas.width / Math.max(1, rect.width);
+          const dprY = canvas.height / Math.max(1, rect.height);
+          const cropW = Math.min(canvas.width, Math.round(canvas.width * 0.56));
+          const cropH = Math.min(canvas.height, Math.round(cropW * (outH / outW)));
+          let cx = canvas.width / 2;
+          let cy = canvas.height / 2;
+          if (target) {
+            cx = (target.screenX - rect.left) * dprX;
+            cy = (target.screenY - rect.top) * dprY;
+          }
+          const sx = Math.max(0, Math.min(canvas.width - cropW, Math.round(cx - cropW / 2)));
+          const sy = Math.max(0, Math.min(canvas.height - cropH, Math.round(cy - cropH / 2)));
+          ctx.drawImage(canvas, sx, sy, cropW, cropH, 0, 0, outW, outH);
+
+          if (withFlash) {
+            // Realistic xenon flash brightness lift + subtle radial center falloff
+            const grad = ctx.createRadialGradient(
+              outW / 2,
+              outH / 2,
+              24,
+              outW / 2,
+              outH / 2,
+              outW * 0.68
+            );
+            grad.addColorStop(0, 'rgba(255, 252, 240, 0.24)');
+            grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.08)');
+            grad.addColorStop(1, 'rgba(0, 0, 0, 0.22)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, outW, outH);
+          }
+
+          // Subtle EXIF watermark stamp in bottom-left
+          ctx.fillStyle = 'rgba(0,0,0,0.48)';
+          ctx.fillRect(10, outH - 30, outW - 20, 22);
+          ctx.font = 'bold 11px monospace';
+          ctx.fillStyle = '#fde68a';
+          const stampText = `${camSpec.shortName}  |  ${target?.label ?? 'Ulica'}  |  ${withFlash ? 'FLASH ON' : 'FLASH OFF'}  |  ${sNow.currentDate}`;
+          ctx.fillText(stampText.slice(0, 74), 18, outH - 15);
+
+          dataUrl = outCanvas.toDataURL('image/jpeg', 0.76);
+        }
+      } catch {
+        dataUrl = '';
+      }
+    }
+
+    const isNightNow = getDayNightLighting(sNow.currentTimeMinutes).isNight;
+    const res = recordSpottedCarPhoto(sNow, {
+      carKey: target?.key ?? `street:${Math.round(charRef.current.x / 60)}_${Math.round(charRef.current.y / 60)}`,
+      carLabel: target?.label ?? 'Kadr uliczny',
+      carHp: target?.hp ?? 0,
+      marketValue: target?.marketValue ?? 0,
+      isSportsCar: Boolean(target?.isSportsCar),
+      isSupercar: Boolean(target?.isSupercar),
+      isMoving: Boolean(target?.isMoving),
+      isNight: isNightNow,
+      usedFlash: withFlash,
+      cameraModel: camSpec.shortName,
+      rewardMult: camSpec.photoRewardMult ?? 1,
+      sceneryLabel: isNightNow ? 'Nocny spotting' : 'Dzienny spotting',
+      dataUrl: dataUrl || 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#0f172a"/><text x="320" y="185" fill="#e2e8f0" text-anchor="middle" font-size="22" font-family="sans-serif">${target?.label ?? 'Kadr uliczny'}</text></svg>`),
+    });
+
+    saveRef.current = res.nextState;
+    onUpdateSave(res.nextState);
+    showToast('ok', res.summaryText);
+
+    setCameraLastShot({
+      dataUrl: res.nextState.galleryPhotos[0]?.dataUrl ?? dataUrl,
+      carLabel: target?.label ?? 'Kadr uliczny',
+      rating: res.rating,
+      usedFlash: withFlash,
+      rewardPln: res.rewardPln,
+      isSportsCar: Boolean(target?.isSportsCar),
+      isSupercar: Boolean(target?.isSupercar),
+      summaryText: res.summaryText,
+    });
+    if (cameraPreviewTimerRef.current) window.clearTimeout(cameraPreviewTimerRef.current);
+    cameraPreviewTimerRef.current = window.setTimeout(() => setCameraLastShot(null), 4600);
+  };
+
   const [openClothingShopModal, setOpenClothingShopModal] = useState(false);
   const [openLuxuryClothingShopModal, setOpenLuxuryClothingShopModal] = useState(false);
   const [openHomeDeliveryModal, setOpenHomeDeliveryModal] = useState(false);
@@ -2214,6 +2695,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const anyModalOpenRef = useRef(false);
   anyModalOpenRef.current = Boolean(
     activeBreakInCar ||
+      activeMuggingEncounter ||
+      openSafeModal ||
       activeBikeTheftTarget ||
       activeCyclistRobberyTarget ||
       openDealershipModal ||
@@ -2223,6 +2706,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       openDziuplaDriveInModal ||
       pendingChopShopSession ||
       openAmberMallModal ||
+      cameraViewfinderOpen ||
       openClothingShopModal ||
       openLuxuryClothingShopModal ||
       openHomeDeliveryModal ||
@@ -3683,6 +4167,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       x: carPos.x,
       y: carPos.y,
       angle: carPos.angle,
+      trailerAngle: carPos.angle,
       speed: 0,
       speedKmh: 0,
       gear: 'P',
@@ -3708,7 +4193,34 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       x: carPos.x,
       y: carPos.y,
     });
-    onUpdateSaveRef.current(synced.nextState);
+    let nextEnteredSave = synced.nextState;
+    const enteredTruckUid =
+      car.linkedTruckUid || (car.id.startsWith('truck_key_') ? car.id.slice('truck_key_'.length) : null);
+    if (enteredTruckUid && nextEnteredSave.trucking) {
+      const locLbl = getTruckSceneryLocationLabel(carPos.x, carPos.y);
+      nextEnteredSave = {
+        ...nextEnteredSave,
+        trucking: {
+          ...nextEnteredSave.trucking,
+          activeTruckUid: enteredTruckUid,
+          livePlayerScenery: {
+            vehicleCarId: car.id,
+            truckUid: enteredTruckUid,
+            vehicleName: `${car.config.brand} ${car.config.modelName} (${car.plateNumber})`,
+            isTruckCatC: true,
+            mode: 'manual_drive',
+            engineRunning: Boolean((car.fuelPct ?? 100) > 0.5),
+            speedKmh: 0,
+            locationLabel: locLbl,
+            x: Math.round(carPos.x),
+            y: Math.round(carPos.y),
+            updatedAtMs: Date.now(),
+          },
+        },
+      };
+    }
+    saveRef.current = nextEnteredSave;
+    onUpdateSaveRef.current(nextEnteredSave);
 
     const adas = getCarAdasCapabilities(car);
     emergencyPullOverRef.current = false;
@@ -6780,6 +7292,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       x: currentCarPos.x,
       y: currentCarPos.y,
       angle: currentCarPos.angle,
+      trailerAngle: activeDriveRef.current?.trailerAngle ?? currentCarPos.angle,
       speed: activeDriveRef.current?.speed ?? 0,
       speedKmh: activeDriveRef.current?.speedKmh ?? 0,
       gear: 'D',
@@ -7656,6 +8169,36 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       if (e.code === 'KeyI' || e.key === 'i' || e.key === 'I' || e.code === 'KeyB' || e.key === 'b' || e.key === 'B') {
         e.preventDefault();
         setOpenInventoryModal((prev) => !prev);
+        return;
+      }
+
+      if (
+        (e.code === 'KeyG' || e.key === 'g' || e.key === 'G') &&
+        (charRef.current.mode === 'manual_drive' ||
+          charRef.current.mode === 'auto_drive' ||
+          charRef.current.mode === 'car_passenger')
+      ) {
+        e.preventDefault();
+        handleToggleSeatbelt();
+        return;
+      }
+
+      if (e.code === 'KeyP' || e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        if (cameraViewfinderOpen) {
+          setCameraViewfinderOpen(false);
+          return;
+        }
+        const cam = getBestPlayerCamera(saveRef.current);
+        if (!cam) {
+          showToast('err', 'Nie masz aparatu! Kup aparat fotograficzny w Galerii Handlowej „Amber Mall” → Elektronika.');
+          return;
+        }
+        if (isPlayerInPrison(saveRef.current)) {
+          showToast('err', 'Nie możesz używać aparatu na terenie zakładu karnego.');
+          return;
+        }
+        setCameraViewfinderOpen(true);
         return;
       }
 
@@ -8936,9 +9479,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
             // Steering angle changes responsively when rolling forward, reversing, or turning in place
             const absSpeed = Math.abs(drv.speed);
-            if (absSpeed > 0.4) {
+            if (absSpeed > 2.4) {
               const steerDir = drv.speed >= 0 ? 1 : -1;
-              const speedTurnFactor = Math.max(0.65, Math.min(1, absSpeed / 32));
+              // True Ackermann speed-scaled turning: smoothly ramps from 0 at standstill (no spinning in place!)
+              const speedTurnFactor = Math.min(1, absSpeed / 44);
               const highSpeedDamp = absSpeed > 320 ? 0.8 : 1;
               const wxSteerGrip = 0.78 + 0.22 * driveWeatherNow.roadGripMult;
               const intox = sNow.intoxicationLevel || 0;
@@ -8950,10 +9494,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   : activeStyleSpec.id === 'aggressive' && absSpeed > 240
                     ? Math.sin(simPhaseMs / 135) * 0.07
                     : 0;
+              const truckSteerScale = Boolean(
+                activeOwnedCarRef.current?.isTruckCatC || activeOwnedCarRef.current?.config?.isTruckCatC
+              )
+                ? 0.62
+                : 1;
               drv.angle +=
                 (drv.steerInput + duiSway * 0.45 + styleJitter) *
                 steerDir *
                 3.2 *
+                truckSteerScale *
                 activeStyleSpec.steerMult *
                 wxSteerGrip *
                 speedTurnFactor *
@@ -8990,10 +9540,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   drv.angle += lkaDiff * Math.min(1, manualDt * 3.8);
                 }
               }
-            } else if (Math.abs(drv.steerInput) > 0.03) {
-              // Responsive stationary turn so steering keys/buttons orient the car cleanly even from standstill
-              drv.angle += drv.steerInput * 1.85 * activeStyleSpec.steerMult * manualDt;
             }
+            // No stationary vehicle rotation when speed ≈ 0 (prevents spinning in place when turning wheel while stopped)
           }
 
           if (streetRaceRef.current?.phase === 'countdown') {
@@ -9004,16 +9552,20 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           const prevY = drv.y;
           const vx = Math.cos(drv.angle) * drv.speed * manualDt;
           const vy = Math.sin(drv.angle) * drv.speed * manualDt;
+          const isPlayerTruckCatC = Boolean(
+            activeOwnedCarRef.current?.isTruckCatC || activeOwnedCarRef.current?.config?.isTruckCatC
+          );
+          const vehRadius = isPlayerTruckCatC ? 28 : 20;
 
-          const wasBlocked = isVehiclePositionBlocked(drv.x, drv.y, 20);
+          const wasBlocked = isVehiclePositionBlocked(drv.x, drv.y, vehRadius);
           let blockedX = false;
           let blockedY = false;
-          if (!isVehiclePositionBlocked(drv.x + vx, drv.y, 20) || wasBlocked) {
+          if (!isVehiclePositionBlocked(drv.x + vx, drv.y, vehRadius) || wasBlocked) {
             drv.x = clamp(drv.x + vx, 24, WORLD_W - 44);
           } else {
             blockedX = true;
           }
-          if (!isVehiclePositionBlocked(drv.x, drv.y + vy, 20) || wasBlocked) {
+          if (!isVehiclePositionBlocked(drv.x, drv.y + vy, vehRadius) || wasBlocked) {
             drv.y = clamp(drv.y + vy, 48, WORLD_H - 44);
           } else {
             blockedY = true;
@@ -9023,63 +9575,218 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           } else if (blockedX || blockedY) {
             drv.speed *= 0.88;
           }
+          drv.trailerAngle = stepTrailerArticulation(
+            drv.angle,
+            drv.trailerAngle ?? drv.angle,
+            drv.speed,
+            manualDt
+          );
 
-          // Gentle NPC traffic & bus collision bump
+          // Realistic NPC traffic, bus & company truck collision physics (with crash sound, head-on detection & seatbelt lethality)
           const impactSpeedKmh = Math.abs(drv.speed) * DRIVE_PX_TO_KMH;
           let hitVehicleHard = false;
+          let hitRelSpeedKmh = 0;
+          let hitHeadOn = false;
+          const pFwdX = Math.cos(drv.angle);
+          const pFwdY = Math.sin(drv.angle);
+
           for (const tc of trafficCarsRef.current) {
             const d = Math.hypot(drv.x - tc.x, drv.y - tc.y);
             if (d < 46 && d > 0.1) {
-              const push = (46 - d) * 0.55;
+              const tcAngle = getTrafficCarAngle(tc);
+              const tcFwdX = Math.cos(tcAngle);
+              const tcFwdY = Math.sin(tcAngle);
+              const relVx = pFwdX * drv.speed - tcFwdX * tc.speed;
+              const relVy = pFwdY * drv.speed - tcFwdY * tc.speed;
+              const relKmh = Math.round(Math.hypot(relVx, relVy) * DRIVE_PX_TO_KMH);
+              const headDot = pFwdX * tcFwdX + pFwdY * tcFwdY;
+              const isHeadOnNow = headDot < -0.45 && impactSpeedKmh >= 42;
+
+              const push = (46 - d) * 0.65;
               const nx = (drv.x - tc.x) / d;
               const ny = (drv.y - tc.y) / d;
-              if (!isVehiclePositionBlocked(drv.x + nx * push, drv.y + ny * push, 22)) {
+              if (!isVehiclePositionBlocked(drv.x + nx * push, drv.y + ny * push, vehRadius)) {
                 drv.x += nx * push;
                 drv.y += ny * push;
               }
-              if (impactSpeedKmh > 55) hitVehicleHard = true;
-              drv.speed *= 0.35;
+              if (relKmh >= 22 || impactSpeedKmh >= 24) {
+                hitVehicleHard = true;
+                hitRelSpeedKmh = Math.max(hitRelSpeedKmh, relKmh, impactSpeedKmh);
+                if (isHeadOnNow) hitHeadOn = true;
+              }
+              tc.speed = 0;
+              drv.speed *= isHeadOnNow ? -0.18 : 0.25;
               break;
             }
           }
           for (const bus of cityBusesRef.current) {
             const d = Math.hypot(drv.x - bus.x, drv.y - bus.y);
             if (d < 62 && d > 0.1) {
-              const push = (62 - d) * 0.55;
+              const push = (62 - d) * 0.65;
               const nx = (drv.x - bus.x) / d;
               const ny = (drv.y - bus.y) / d;
-              if (!isVehiclePositionBlocked(drv.x + nx * push, drv.y + ny * push, 22)) {
+              if (!isVehiclePositionBlocked(drv.x + nx * push, drv.y + ny * push, vehRadius)) {
                 drv.x += nx * push;
                 drv.y += ny * push;
               }
-              if (impactSpeedKmh > 50) hitVehicleHard = true;
-              drv.speed *= 0.25;
+              if (impactSpeedKmh >= 24) {
+                hitVehicleHard = true;
+                hitRelSpeedKmh = Math.max(hitRelSpeedKmh, impactSpeedKmh + 15);
+              }
+              drv.speed *= 0.18;
+              break;
+            }
+          }
+          for (const cTruck of companyLiveTrucksSnapshotRef.current) {
+            const d = Math.hypot(drv.x - cTruck.x, drv.y - cTruck.y);
+            if (d < 66 && d > 0.1) {
+              const push = (66 - d) * 0.6;
+              const nx = (drv.x - cTruck.x) / d;
+              const ny = (drv.y - cTruck.y) / d;
+              if (!isVehiclePositionBlocked(drv.x + nx * push, drv.y + ny * push, vehRadius)) {
+                drv.x += nx * push;
+                drv.y += ny * push;
+              }
+              if (impactSpeedKmh >= 24) {
+                hitVehicleHard = true;
+                hitRelSpeedKmh = Math.max(hitRelSpeedKmh, impactSpeedKmh + 18);
+              }
+              drv.speed *= 0.18;
               break;
             }
           }
 
-          if (hitVehicleHard && nowMs - lastCrashToastMsRef.current > 3500) {
+          if (hitVehicleHard && nowMs - lastCrashToastMsRef.current > 2400) {
             lastCrashToastMsRef.current = nowMs;
             recentErraticDrivingRef.current.lastCrashAtMs = nowMs;
-            playLiveSfx('alarm');
+            const crashIntensity = clamp(hitRelSpeedKmh / 135, 0.25, 1);
+            gameAudio.playCrashImpact(crashIntensity);
+
+            // Red/white impact flash overlay
+            setCrashFlashActive(true);
+            if (crashFlashTimerRef.current) window.clearTimeout(crashFlashTimerRef.current);
+            crashFlashTimerRef.current = window.setTimeout(
+              () => setCrashFlashActive(false),
+              hitRelSpeedKmh >= 80 ? 340 : 180
+            );
+
+            const hasBelt = seatbeltFastenedRef.current;
+            const activeCarCrash = (saveRef.current.ownedCars || []).find((c) => c.id === drv.carId);
+            const carLabelCrash = activeCarCrash
+              ? `${activeCarCrash.config.brand} ${activeCarCrash.config.modelName}`
+              : 'Pojazd';
+            const locCrash = getCityStreetNameForPoint(drv.x, drv.y);
+
+            // Fatal crash risk when crashing at high speed WITHOUT seatbelts!
+            const fatalChance = !hasBelt
+              ? hitHeadOn && hitRelSpeedKmh >= 92
+                ? hitRelSpeedKmh >= 150
+                  ? 0.96
+                  : hitRelSpeedKmh >= 120
+                    ? 0.8
+                    : 0.55
+                : hitRelSpeedKmh >= 135
+                  ? 0.72
+                  : hitRelSpeedKmh >= 105
+                    ? 0.42
+                    : 0
+              : 0;
+
+            if (fatalChance > 0 && Math.random() < fatalChance) {
+              const fatalSave: SaveGame = {
+                ...saveRef.current,
+                careerEnded: {
+                  reason: 'fatal_car_crash',
+                  date: saveRef.current.currentDate,
+                  timeMinutes: Math.round(saveRef.current.currentTimeMinutes ?? 0),
+                  speedKmh: Math.round(hitRelSpeedKmh),
+                  carLabel: carLabelCrash,
+                  locationLabel: locCrash,
+                  hadSeatbelt: false,
+                  summary: hitHeadOn
+                    ? `Doszło do czołowego zderzenia przy prędkości względnej ${Math.round(hitRelSpeedKmh)} km/h bez zapiętych pasów bezpieczeństwa.`
+                    : `Doszło do tragicznego wypadku drogowego przy prędkości ${Math.round(hitRelSpeedKmh)} km/h bez zapiętych pasów bezpieczeństwa.`,
+                },
+              };
+              drv.speed = 0;
+              saveRef.current = fatalSave;
+              onUpdateSaveRef.current(fatalSave);
+              return;
+            }
+
+            const techLoss =
+              hitRelSpeedKmh >= 105
+                ? hasBelt
+                  ? 22
+                  : 32
+                : hitRelSpeedKmh >= 70 || hitHeadOn
+                  ? hasBelt
+                    ? 14
+                    : 20
+                  : 3;
+
             const damagedCars = (saveRef.current.ownedCars || []).map((c) =>
-              c.id === drv.carId ? { ...c, techPct: Math.max(5, Math.round((c.techPct ?? 100) - 2)) } : c
+              c.id === drv.carId ? { ...c, techPct: Math.max(5, Math.round((c.techPct ?? 100) - techLoss)) } : c
             );
             const damagedCar = damagedCars.find((c) => c.id === drv.carId);
             const nextParentsVeh =
               damagedCar?.isFamilyLoaner && saveRef.current.parentsVehicle?.hasCar
                 ? { ...saveRef.current.parentsVehicle, techPct: damagedCar.techPct }
                 : saveRef.current.parentsVehicle;
-            onUpdateSaveRef.current({
+            const damagedTruckUid =
+              damagedCar?.linkedTruckUid ||
+              (drv.carId.startsWith('truck_key_') ? drv.carId.slice('truck_key_'.length) : null);
+            const curTrucking = saveRef.current.trucking;
+            const nextTruckingAfterCrash =
+              damagedTruckUid && curTrucking
+                ? {
+                    ...curTrucking,
+                    ownedTrucks: curTrucking.ownedTrucks.map((tr) =>
+                      tr.uid === damagedTruckUid
+                        ? { ...tr, conditionPct: Math.max(5, Math.round((tr.conditionPct ?? 100) - techLoss)) }
+                        : tr
+                    ),
+                    activeOrder:
+                      curTrucking.activeOrder &&
+                      (!curTrucking.activeOrder.truckUid || curTrucking.activeOrder.truckUid === damagedTruckUid)
+                        ? {
+                            ...curTrucking.activeOrder,
+                            cargoDamagePct: Math.min(
+                              100,
+                              Math.round((curTrucking.activeOrder.cargoDamagePct + techLoss * 0.6) * 10) / 10
+                            ),
+                          }
+                        : curTrucking.activeOrder,
+                  }
+                : curTrucking;
+            const stressJump = hitRelSpeedKmh >= 75 ? (hasBelt ? 18 : 34) : 6;
+            const energyDrop = hitRelSpeedKmh >= 75 ? (hasBelt ? 12 : 28) : 2;
+            const nextCrashSave: SaveGame = {
               ...saveRef.current,
+              stress: Math.min(100, Math.round((saveRef.current.stress ?? 0) + stressJump)),
+              energy: Math.max(5, Math.round((saveRef.current.energy ?? 80) - energyDrop)),
               ownedCars: damagedCars,
+              trucking: nextTruckingAfterCrash,
               parentsVehicle: nextParentsVeh,
               startPreferences:
                 nextParentsVeh && saveRef.current.startPreferences
                   ? { ...saveRef.current.startPreferences, parentsVehicle: nextParentsVeh }
                   : saveRef.current.startPreferences,
-            });
-            showToast('err', '💥 Stłuczka w ruchu miejskim! Stan techniczny auta: -2%.');
+            };
+            saveRef.current = nextCrashSave;
+            onUpdateSaveRef.current(nextCrashSave);
+
+            if (hitHeadOn || hitRelSpeedKmh >= 70) {
+              drv.speed = 0;
+              showToast(
+                'err',
+                hasBelt
+                  ? `💥 ${hitHeadOn ? 'Czołowe zderzenie' : 'Poważny wypadek'} (${Math.round(hitRelSpeedKmh)} km/h)! Pasy bezpieczeństwa uratowały Ci życie! Stan auta: -${techLoss}%.`
+                  : `🚨 ${hitHeadOn ? 'CZOŁOWE ZDERZENIE' : 'CIĘŻKI WYPADEK'} (${Math.round(hitRelSpeedKmh)} km/h) BEZ PASÓW! Cudem przeżyłeś — zapnij pasy [G]! Stan auta: -${techLoss}%.`
+              );
+            } else {
+              showToast('err', `💥 Stłuczka w ruchu miejskim (${Math.round(hitRelSpeedKmh)} km/h)! Stan auta: -${techLoss}%.`);
+            }
           }
 
           const moved = Math.hypot(drv.x - prevX, drv.y - prevY);
@@ -9464,6 +10171,79 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             }
           }
 
+          // Red-light violation enforcement (S-1 / S-3 / respects active S-2 conditional green right-turn arrow!)
+          if (drv.speedKmh > 12) {
+            const pCos = Math.cos(drv.angle);
+            const pSin = Math.sin(drv.angle);
+            const isEwTravel = Math.abs(pCos) >= Math.abs(pSin);
+            for (const jn of CITY_TRAFFIC_INTERSECTIONS) {
+              if (
+                drv.x >= jn.xLeft + 8 &&
+                drv.x <= jn.xRight - 8 &&
+                drv.y >= jn.yTop + 8 &&
+                drv.y <= jn.yBot - 8
+              ) {
+                const lastRlMs = redLightCooldownsRef.current[jn.id] ?? 0;
+                if (nowMs - lastRlMs > 26000) {
+                  const sig = getIntersectionSignalState(jn, simNowSec);
+                  const isRedNow = isEwTravel ? sig.ew === 'red' : sig.ns === 'red';
+                  const s2ArrowOk = isEwTravel ? sig.ewS2RightArrow : sig.nsS2RightArrow;
+                  const turningRight = drv.steerInput > 0.25 && drv.speedKmh <= 48;
+                  if (isRedNow && !(s2ArrowOk && turningRight)) {
+                    redLightCooldownsRef.current[jn.id] = nowMs;
+                    const finedSave = issueCourtFine(
+                      saveRef.current,
+                      `Przejazd na czerwonym świetle — ${jn.label} (Art. 92 § 1 KW)`,
+                      500,
+                      {
+                        authority: 'Policja / Monitoring Skrzyżowania',
+                        penaltyPoints: 15,
+                        location: jn.label,
+                      }
+                    );
+                    saveRef.current = finedSave;
+                    onUpdateSaveRef.current(finedSave);
+                    playLiveSfx('alarm');
+                    showToast(
+                      'err',
+                      `🔴 Mandat 500 zł (+15 pkt karnych)! Przejazd na czerwonym świetle (${jn.label}).`
+                    );
+                  }
+                }
+                break;
+              }
+            }
+          }
+
+          // Subtle seatbelt reminder chime + VERY, VERY rare police seatbelt control while driving without seatbelts
+          if (!seatbeltFastenedRef.current && drv.speedKmh >= 24) {
+            if (nowMs - lastSeatbeltBeepMsRef.current > 18000) {
+              lastSeatbeltBeepMsRef.current = nowMs;
+              gameAudio.playSeatbeltWarningBeep();
+            }
+            if (nowMs - lastSeatbeltCheckMsRef.current > 300000 && Math.random() < manualDt * 0.00095) {
+              lastSeatbeltCheckMsRef.current = nowMs;
+              const locBelt = getCityStreetNameForPoint(drv.x, drv.y);
+              const finedSave = issueCourtFine(
+                saveRef.current,
+                'Jazda bez zapiętych pasów bezpieczeństwa (Art. 39 PoRD)',
+                100,
+                {
+                  authority: 'Policja — Kontrola Drogowa',
+                  penaltyPoints: 5,
+                  location: locBelt,
+                }
+              );
+              saveRef.current = finedSave;
+              onUpdateSaveRef.current(finedSave);
+              playLiveSfx('alarm');
+              showToast(
+                'err',
+                '👮 Kontrola drogowa: Mandat 100 zł (+5 pkt karnych) za jazdę bez zapiętych pasów!'
+              );
+            }
+          }
+
           // Active Speed Cameras (Fotoradary) — flash & schedule delayed CANARD fine (1–3 months in-game; rarely never arrives)
           for (const cam of WORLD_SPEED_CAMERAS) {
             const dCam = Math.hypot(drv.x - cam.x, drv.y - cam.y);
@@ -9517,6 +10297,45 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   'ok',
                   `🛣️ Bramka ${tb.name} (${tb.highway}): pobrano opłatę autostradową -${tb.feePln} PLN (e-TOLL).`
                 );
+              }
+            }
+          }
+
+          // International Border Crossing Checkpoint & Foreign Wholesale Drop-off Hub
+          if (
+            !borderCheckpointOpenRef.current &&
+            nowMs >= borderCooldownUntilMsRef.current &&
+            drv.x >= BORDER_BOOTH_TRIGGER_RECT.x &&
+            drv.x <= BORDER_BOOTH_TRIGGER_RECT.x + BORDER_BOOTH_TRIGGER_RECT.w &&
+            drv.y >= BORDER_BOOTH_TRIGGER_RECT.y &&
+            drv.y <= BORDER_BOOTH_TRIGGER_RECT.y + BORDER_BOOTH_TRIGGER_RECT.h
+          ) {
+            const headingEast = Math.cos(drv.angle) >= 0;
+            drv.speed = 0;
+            drv.speedKmh = 0;
+            drv.x = headingEast ? BORDER_CHECKPOINT_LINE_X - 150 : BORDER_CHECKPOINT_LINE_X + 150;
+            borderCheckpointOpenRef.current = true;
+            setBorderCheckpoint({
+              open: true,
+              direction: headingEast ? 'eastbound' : 'westbound',
+            });
+          }
+
+          if (
+            nowMs >= borderDropoffCooldownUntilMsRef.current &&
+            drv.x >= BORDER_DROPOFF_PAD_RECT.x &&
+            drv.x <= BORDER_DROPOFF_PAD_RECT.x + BORDER_DROPOFF_PAD_RECT.w &&
+            drv.y >= BORDER_DROPOFF_PAD_RECT.y &&
+            drv.y <= BORDER_DROPOFF_PAD_RECT.y + BORDER_DROPOFF_PAD_RECT.h
+          ) {
+            const cargoTotals = getWholesaleTotals(saveRef.current);
+            if (cargoTotals.totalKg > 0 && Math.abs(drv.speedKmh) <= 55) {
+              borderDropoffCooldownUntilMsRef.current = nowMs + 8000;
+              const sold = sellWholesaleContrabandAcrossBorder(saveRef.current);
+              if (!sold.error) {
+                saveRef.current = sold.nextState;
+                onUpdateSaveRef.current(sold.nextState);
+                showToast('ok', `💰 ${sold.message || 'Towar sprzedany za granicą!'}`);
               }
             }
           }
@@ -9701,6 +10520,18 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 }
               }
             }
+            if (!blockedAhead) {
+              for (const cTruck of companyLiveTrucksSnapshotRef.current) {
+                const rx = cTruck.x - drv.x;
+                const ry = cTruck.y - drv.y;
+                const proj = rx * fwdX + ry * fwdY;
+                const lat = Math.abs(-rx * fwdY + ry * fwdX);
+                if (proj > 14 && proj < aheadGap + 30 && lat < 38) {
+                  blockedAhead = true;
+                  break;
+                }
+              }
+            }
 
             if (dist <= 14) {
               drv.x = nextWp.x;
@@ -9750,6 +10581,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               drv.x += (dx / dist) * step;
               drv.y += (dy / dist) * step;
               drv.distAccumPx += step;
+              drv.trailerAngle = stepTrailerArticulation(
+                drv.angle,
+                drv.trailerAngle ?? drv.angle,
+                drv.speed,
+                dt
+              );
             }
             drv.speedKmh = Math.round(Math.abs(drv.speed) * DRIVE_PX_TO_KMH);
             drv.gear = drv.speed > 5 ? 'D' : 'P';
@@ -10422,6 +11259,49 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           activeBreakInCar?.id ?? null,
           sNow.currentTimeMinutes
         );
+      }
+
+      // Advance active police searches for reported night robberies every ~12s
+      if (nowMs - lastRobberyAdvanceMsRef.current > 12_000) {
+        lastRobberyAdvanceMsRef.current = nowMs;
+        if ((sNow.robberyReports || []).some((r) => r.status === 'poszukiwania')) {
+          const advanced = advanceRobberyInvestigations(sNow);
+          if (advanced !== sNow) {
+            saveRef.current = advanced;
+            onUpdateSave(advanced);
+          }
+        }
+      }
+
+      // Very rare night-time mugging when walking on foot in dark city zones with loose cash in wallet
+      if (
+        !isPrisonWorldNow &&
+        !isNowInside &&
+        !activeInteriorBuildingRef.current &&
+        !anyModalOpenRef.current &&
+        ch.mode !== 'manual_drive' &&
+        ch.mode !== 'auto_drive' &&
+        ch.mode !== 'in_uber' &&
+        ch.mode !== 'in_bus' &&
+        ch.mode !== 'in_train' &&
+        ch.mode !== 'car_passenger' &&
+        (sNow.cashBalance ?? 0) >= 100 &&
+        !sNow.careerEnded &&
+        nowMs - lastMuggingAttemptMsRef.current > 180_000 &&
+        (() => {
+          const nl = getDayNightLighting(sNow.currentTimeMinutes);
+          return isNightHourForMugging(sNow.currentTimeMinutes, nl.isNight ? 1 : nl.stealthBonus);
+        })()
+      ) {
+        const darkZone = evaluateDarkCityZone(ch.x, ch.y);
+        if (darkZone.isDark) {
+          const chancePerTick = darkZone.isAlley ? 0.00018 : 0.000045;
+          if (Math.random() < chancePerTick) {
+            lastMuggingAttemptMsRef.current = nowMs;
+            const enc = createNightMuggingEncounter(sNow, darkZone.label, darkZone.isAlley);
+            setActiveMuggingEncounter(enc);
+          }
+        }
       }
 
       // Real walkable city building interiors (Żabki, Kasyno, NBP, Sklepy, Szpital, Policja, Restauracje, itp.)
@@ -11505,10 +12385,54 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           if (!mustStop && ownParkedPos) {
             const forwardDist = isNs ? (ownParkedPos.y - car.y) * dir : (ownParkedPos.x - car.x) * dir;
             const lateralDist = isNs ? Math.abs(ownParkedPos.x - car.x) : Math.abs(ownParkedPos.y - car.y);
-            if (lateralDist < 42 && forwardDist > 18 && forwardDist < 130) {
+            if (lateralDist < 46 && forwardDist > 14 && forwardDist < 145) {
               mustStop = true;
               if (isCarjackableTrafficCar(car)) {
                 car.stoppedByPlayerUntilMs = Math.max(car.stoppedByPlayerUntilMs || 0, nowMs + 8500);
+              }
+            }
+          }
+
+          // 2b. Yield to the player's ACTIVELY driven vehicle so traffic NEVER rams into the player!
+          if (!mustStop && drv) {
+            const forwardDist = isNs ? (drv.y - car.y) * dir : (drv.x - car.x) * dir;
+            const lateralDist = isNs ? Math.abs(drv.x - car.x) : Math.abs(drv.y - car.y);
+            if (lateralDist < 54 && forwardDist > 8 && forwardDist < 185) {
+              mustStop = true;
+              // Emergency match/clamp if already very close behind player
+              if (forwardDist < 72 && car.speed > 20) {
+                car.speed = Math.max(0, car.speed - 780 * dt);
+              }
+            }
+          }
+
+          // 2c. Stop cleanly at RED traffic lights (P-12 stop line)
+          if (!mustStop) {
+            for (const jn of CITY_TRAFFIC_INTERSECTIONS) {
+              if (isNs) {
+                if (Math.abs(car.x - jn.xCenter) < 62) {
+                  const stopDist =
+                    dir === 1 ? jn.yTop - 14 - car.y : car.y - (jn.yBot + 14);
+                  if (stopDist > 14 && stopDist < 112) {
+                    const sig = getIntersectionSignalState(jn, simNowSec);
+                    if (sig.ns === 'red' || sig.ns === 'red_yellow' || (sig.ns === 'yellow' && stopDist > 38)) {
+                      mustStop = true;
+                      break;
+                    }
+                  }
+                }
+              } else {
+                if (Math.abs(car.y - jn.yCenter) < 76) {
+                  const stopDist =
+                    dir === 1 ? jn.xLeft - 14 - car.x : car.x - (jn.xRight + 14);
+                  if (stopDist > 14 && stopDist < 112) {
+                    const sig = getIntersectionSignalState(jn, simNowSec);
+                    if (sig.ew === 'red' || sig.ew === 'red_yellow' || (sig.ew === 'yellow' && stopDist > 38)) {
+                      mustStop = true;
+                      break;
+                    }
+                  }
+                }
               }
             }
           }
@@ -11548,7 +12472,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         }
 
         const effectiveMaxSpeed = car.fleeingAfterRobbery ? car.maxSpeed * 1.48 : car.maxSpeed;
-        const brakeDecel = isCarInActiveRobbery ? 540 : 360;
+        const brakeDecel = isCarInActiveRobbery ? 560 : 520;
         const accelRate = car.fleeingAfterRobbery ? 310 : 185;
 
         car.braking = mustStop && !car.abandonedForPlayer;
@@ -11609,6 +12533,18 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         }
       }
       trafficCarsRef.current = nextTraffic;
+      companyLiveTrucksSnapshotRef.current = syncAndStepCompanyLiveTrucks({
+        runtimeMap: companyLiveTrucksRef.current,
+        save: sNow,
+        excludeLinkedCarId: activeOwnedCarRef.current?.id ?? null,
+        trafficCars: trafficCarsRef.current,
+        playerPos: drv
+          ? { x: drv.x, y: drv.y }
+          : ch.mode === 'manual_drive' || ch.mode === 'auto_drive'
+            ? { x: ch.x, y: ch.y }
+            : null,
+        dt,
+      });
 
       // Keep ForcedRide React panel synced smoothly every HUD tick while driving
       if (forcedRideRef.current && forcedRideRef.current.phase === 'driving' && hudSyncAccum + hudSyncDt >= 0.16) {
@@ -12016,6 +12952,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           !prevLoc ||
           (Math.hypot((prevLoc.x ?? 0) - ch.x, (prevLoc.y ?? 0) - ch.y) > 45 &&
             nowMs - lastSyncedLocTimeRef.current > 1600);
+        let latestSaveAfterLoc = sNow;
         if (zoneChanged || posMovedFar) {
           lastSyncedLocTimeRef.current = nowMs;
           const syncedLoc = syncPlayerLocationState(sNow, {
@@ -12023,6 +12960,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             x: ch.x,
             y: ch.y,
           });
+          latestSaveAfterLoc = syncedLoc.nextState;
+          saveRef.current = latestSaveAfterLoc;
           onUpdateSaveRef.current(syncedLoc.nextState);
           if (syncedLoc.autoStartedCharging) {
             showToast(
@@ -12042,6 +12981,186 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     : 'Opuszczono miejsce ładowania — odłączono ładowarkę telefonu.'
                 : 'Przerwano ładowanie telefonu.'
             );
+          }
+        }
+
+        // Sync live scenery telemetry & company truck positions to Trucking tab
+        const activeCarSync = activeOwnedCarRef.current;
+        const drvSync = activeDriveRef.current;
+        const isPlayerDrivingModeNow =
+          ch.mode === 'manual_drive' || ch.mode === 'auto_drive';
+        const isActiveCarTruckSync = Boolean(
+          activeCarSync && (activeCarSync.isTruckCatC || activeCarSync.config?.isTruckCatC)
+        );
+        const activeTruckUidSync =
+          activeCarSync?.linkedTruckUid ||
+          (activeCarSync?.id.startsWith('truck_key_')
+            ? activeCarSync.id.slice('truck_key_'.length)
+            : null);
+        const isDrivingTruckInScenery = Boolean(
+          isPlayerDrivingModeNow && drvSync && isActiveCarTruckSync && !isPrisonWorldNow
+        );
+        const actorX = drvSync?.x ?? ch.x;
+        const actorY = drvSync?.y ?? ch.y;
+        const actorLocLabel = getTruckSceneryLocationLabel(actorX, actorY);
+        const liveSpeedSync = drvSync ? Math.round(drvSync.speedKmh) : 0;
+
+        const prevTel = lastLiveTruckTelemetrySentRef.current;
+        if (
+          prevTel.isDrivingTruckInScenery !== isDrivingTruckInScenery ||
+          Math.abs(prevTel.speedKmh - liveSpeedSync) >= 3 ||
+          prevTel.truckUid !== activeTruckUidSync ||
+          prevTel.locationLabel !== actorLocLabel
+        ) {
+          const nextTel = {
+            isDrivingTruckInScenery,
+            speedKmh: liveSpeedSync,
+            truckUid: activeTruckUidSync,
+            locationLabel: actorLocLabel,
+          };
+          lastLiveTruckTelemetrySentRef.current = nextTel;
+          onLiveTruckTelemetryRef.current?.(nextTel);
+        }
+
+        if (nowMs - lastTruckScenerySaveSyncMsRef.current >= 1200) {
+          const trkStateSync = getTruckingState(latestSaveAfterLoc);
+          const prevSnap = trkStateSync.livePlayerScenery;
+          const prevPositions = trkStateSync.liveTruckPositions || {};
+          const sceneryModeNow: 'walking' | 'manual_drive' | 'auto_drive' | 'passenger' | 'inside' =
+            isInsideAnyBuildingNow
+              ? 'inside'
+              : ch.mode === 'manual_drive'
+                ? 'manual_drive'
+                : ch.mode === 'auto_drive'
+                  ? 'auto_drive'
+                  : ch.mode === 'car_passenger'
+                    ? 'passenger'
+                    : 'walking';
+
+          const nextPositions: NonNullable<typeof trkStateSync.liveTruckPositions> = {
+            ...prevPositions,
+          };
+          let positionsChanged = false;
+
+          for (const ct of companyLiveTrucksSnapshotRef.current) {
+            const locStr = getTruckSceneryLocationLabel(ct.x, ct.y);
+            const prevEntry = prevPositions[ct.truckUid];
+            const distDelta = prevEntry
+              ? Math.hypot(prevEntry.x - ct.x, prevEntry.y - ct.y)
+              : 999;
+            if (
+              !prevEntry ||
+              distDelta > 22 ||
+              prevEntry.liveStatus !== ct.liveStatus ||
+              prevEntry.locationLabel !== locStr ||
+              Math.abs((prevEntry.speedKmh ?? 0) - ct.speedKmh) >= 4 ||
+              prevEntry.isPlayerInside
+            ) {
+              positionsChanged = true;
+            }
+            nextPositions[ct.truckUid] = {
+              x: Math.round(ct.x),
+              y: Math.round(ct.y),
+              angle: ct.angle,
+              trailerAngle: ct.trailerAngle,
+              updatedAtMs: nowMs,
+              speedKmh: ct.speedKmh,
+              liveStatus: ct.liveStatus,
+              locationLabel: locStr,
+              driverName: ct.driverName ?? null,
+              routeSummary: ct.routeSummary,
+              isPlayerInside: false,
+            };
+          }
+
+          if (activeTruckUidSync && activeCarSync) {
+            const pCarPos = drvSync
+              ? { x: drvSync.x, y: drvSync.y, angle: drvSync.angle }
+              : getOwnCarWorldPos(latestSaveAfterLoc);
+            const pLocStr = getTruckSceneryLocationLabel(pCarPos.x, pCarPos.y);
+            const pStatus =
+              isDrivingTruckInScenery && liveSpeedSync > 2
+                ? ('w_trasie' as const)
+                : ('postoj' as const);
+            const prevPEntry = prevPositions[activeTruckUidSync];
+            if (
+              !prevPEntry ||
+              Math.hypot(prevPEntry.x - pCarPos.x, prevPEntry.y - pCarPos.y) > 18 ||
+              prevPEntry.liveStatus !== pStatus ||
+              prevPEntry.locationLabel !== pLocStr ||
+              Math.abs((prevPEntry.speedKmh ?? 0) - liveSpeedSync) >= 4 ||
+              Boolean(prevPEntry.isPlayerInside) !== isPlayerDrivingModeNow
+            ) {
+              positionsChanged = true;
+            }
+            nextPositions[activeTruckUidSync] = {
+              x: Math.round(pCarPos.x),
+              y: Math.round(pCarPos.y),
+              angle: pCarPos.angle,
+              trailerAngle: drvSync?.trailerAngle ?? pCarPos.angle,
+              updatedAtMs: nowMs,
+              speedKmh: liveSpeedSync,
+              liveStatus: pStatus,
+              locationLabel: pLocStr,
+              driverName: `${latestSaveAfterLoc.playerName || 'Gracz'} (Gracz)`,
+              routeSummary: trkStateSync.activeOrder
+                ? `${trkStateSync.activeOrder.originCity} → ${trkStateSync.activeOrder.destinationCity}`
+                : 'Pojazd gracza w scenerii',
+              isPlayerInside: isPlayerDrivingModeNow,
+            };
+          }
+
+          const playerMovedOrChanged =
+            !prevSnap ||
+            prevSnap.mode !== sceneryModeNow ||
+            prevSnap.vehicleCarId !== (activeCarSync?.id ?? null) ||
+            prevSnap.truckUid !== activeTruckUidSync ||
+            prevSnap.locationLabel !== actorLocLabel ||
+            Math.abs(prevSnap.speedKmh - liveSpeedSync) >= 4 ||
+            Math.hypot(prevSnap.x - actorX, prevSnap.y - actorY) > 28;
+
+          if (positionsChanged || playerMovedOrChanged) {
+            lastTruckScenerySaveSyncMsRef.current = nowMs;
+            const nextTrucks = trkStateSync.ownedTrucks.map((tr) => {
+              const lp = nextPositions[tr.uid];
+              if (!lp) return tr;
+              if (
+                tr.liveStatus === lp.liveStatus &&
+                tr.currentLocationLabel === lp.locationLabel
+              ) {
+                return tr;
+              }
+              return {
+                ...tr,
+                liveStatus: lp.liveStatus ?? tr.liveStatus,
+                currentLocationLabel: lp.locationLabel ?? tr.currentLocationLabel,
+              };
+            });
+            const syncedTruckingSave: SaveGame = {
+              ...latestSaveAfterLoc,
+              trucking: {
+                ...trkStateSync,
+                ownedTrucks: nextTrucks,
+                liveTruckPositions: nextPositions,
+                livePlayerScenery: {
+                  vehicleCarId: activeCarSync?.id ?? null,
+                  truckUid: activeTruckUidSync,
+                  vehicleName: activeCarSync
+                    ? `${activeCarSync.config.brand} ${activeCarSync.config.modelName} (${activeCarSync.plateNumber})`
+                    : null,
+                  isTruckCatC: isActiveCarTruckSync,
+                  mode: sceneryModeNow,
+                  engineRunning: Boolean(engineRunningRef.current),
+                  speedKmh: liveSpeedSync,
+                  locationLabel: actorLocLabel,
+                  x: Math.round(actorX),
+                  y: Math.round(actorY),
+                  updatedAtMs: Date.now(),
+                },
+              },
+            };
+            saveRef.current = syncedTruckingSave;
+            onUpdateSaveRef.current(syncedTruckingSave);
           }
         }
 
@@ -13865,11 +14984,36 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   (ownedCar.parentsVehicleId
                     ? getCachedVehicleSceneryMedia(ownedCar.parentsVehicleId)
                     : undefined);
+                const trkStateNow = getTruckingState(sNow);
+                const matchedTruck =
+                  ownedCar.isTruckCatC || ownedCar.config?.isTruckCatC
+                    ? trkStateNow.ownedTrucks.find(
+                        (tr) => tr.linkedOwnedCarId === ownedCar.id || tr.uid === ownedCar.linkedTruckUid
+                      )
+                    : undefined;
+                const matchedTrailer = matchedTruck?.assignedTrailerUid
+                  ? trkStateNow.company.trailers.find((tl) => tl.uid === matchedTruck.assignedTrailerUid)
+                  : undefined;
+                const isCatCTruckVehicle = Boolean(
+                  ownedCar.isTruckCatC || ownedCar.config?.isTruckCatC || matchedTruck
+                );
+                const isSoloRigidVehicle = Boolean(
+                  matchedTruck?.isSoloRigidTruck ?? ownedCar.isSoloRigidTruck
+                );
+                const hasSemiTrailerVehicle = Boolean(
+                  isCatCTruckVehicle &&
+                    !isSoloRigidVehicle &&
+                    (matchedTrailer ||
+                      matchedTruck?.assignedTrailerUid ||
+                      matchedTruck?.hasTrailer ||
+                      ownedCar.hasTrailer ||
+                      ownedCar.config?.hasTrailer)
+                );
                 return {
                   x: ownPos.x,
                   y: ownPos.y,
                   angle: ownPos.angle,
-                  paintHex: ownedCar.config.paintHex || '#2563eb',
+                  paintHex: matchedTruck?.paintHex || ownedCar.config.paintHex || '#2563eb',
                   carClass: getCarClassFromBody(ownedCar.config.bodyType),
                   windowTintPct: ownedCar.config.windowTintPct,
                   spoilerStyle: ownedCar.config.spoilerStyle,
@@ -13900,6 +15044,18 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       ? cachedSceneryMedia.topDownImg
                       : null,
                   customTopDownRotationDeg: customSceneryCfg?.topDownRotationDeg ?? 0,
+                  isTruckCatC: isCatCTruckVehicle,
+                  isSoloRigidTruck: isSoloRigidVehicle,
+                  hasTrailer: hasSemiTrailerVehicle,
+                  trailerAngle: drv?.trailerAngle ?? ownPos.angle,
+                  trailerHex: getTrailerPaintHex(matchedTrailer?.type, matchedTrailer?.colorHex),
+                  trailerType: matchedTrailer?.type,
+                  truckBodyType: matchedTruck?.bodyType,
+                  bodyTypeLabel: matchedTruck?.bodyTypeLabel ?? ownedCar.truckBodyTypeLabel,
+                  companyLiveryLabel:
+                    matchedTruck?.companyLiveryLabel ||
+                    (trkStateNow.company.founded ? trkStateNow.company.name : undefined),
+                  truckBrand: matchedTruck?.brand,
                 };
               })()
             : null,
@@ -14046,6 +15202,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           };
         })(),
         skidMarks: skidMarksRef.current,
+        companyLiveTrucks: companyLiveTrucksSnapshotRef.current,
       };
       const lukRenderSess = mordLukSessionRef.current;
       const isDrivingCockpit3D =
@@ -14529,6 +15686,15 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   }, [isDrivingMode]);
 
   useEffect(() => {
+    if (!isDrivingMode) {
+      setSeatbeltFastened(false);
+      seatbeltFastenedRef.current = false;
+      setSeatbeltAction(null);
+      setSeatbeltProgressPct(0);
+    }
+  }, [isDrivingMode]);
+
+  useEffect(() => {
     const clampedNow = clampTimeSpeed(save.timeSpeed);
     if (isTimeSpeedLockedHud && clampedNow !== 1) {
       if (onSetTimeSpeed) {
@@ -14905,6 +16071,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       routeWaypoints: drv ? drv.waypoints : walkGpsWaypointsRef.current,
       destination: activeDestMarkerRef.current,
       inpostParcels,
+      companyTrucks: companyLiveTrucksSnapshotRef.current.map((t) => ({
+        uid: t.truckUid,
+        x: t.x,
+        y: t.y,
+        plate: t.plateNumber,
+        liveStatus: t.liveStatus,
+      })),
     };
   };
 
@@ -19674,10 +20847,42 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       )}
 
                       {!inPrison && (
+                        <button
+                          type="button"
+                          onClick={handleToggleSeatbelt}
+                          className={`relative overflow-hidden h-8 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.96] ${
+                            seatbeltAction
+                              ? 'border-amber-400/75 bg-amber-950/70 text-amber-100'
+                              : seatbeltFastened
+                                ? 'border-emerald-400/70 bg-emerald-950/65 text-emerald-200 hover:bg-emerald-900/70'
+                                : 'border-rose-500/80 bg-rose-950/75 text-rose-200 hover:bg-rose-900/75'
+                          }`}
+                          title="Zapnij / odepnij pasy bezpieczeństwa [G] (4,5 s / 2,0 s)"
+                        >
+                          {seatbeltAction && (
+                            <span
+                              className="absolute inset-y-0 left-0 bg-amber-400/30 transition-[width] duration-75"
+                              style={{ width: `${seatbeltProgressPct}%` }}
+                            />
+                          )}
+                          <span className="relative z-10">
+                            {seatbeltAction
+                              ? seatbeltAction.kind === 'fastening'
+                                ? `Zapinanie ${seatbeltProgressPct}%`
+                                : `Odpinanie ${seatbeltProgressPct}%`
+                              : seatbeltFastened
+                                ? '🔒 Pasy ON [G]'
+                                : '⚠️ Pasy OFF [G]'}
+                          </span>
+                        </button>
+                      )}
+
+                      {!inPrison && (
                         <SceneryQuickInventory
                           save={save}
                           onUpdateSave={onUpdateSave}
                           onOpenFullInventory={() => setOpenInventoryModal(true)}
+                          onOpenSafe={() => setOpenSafeModal(true)}
                           onToast={showToast}
                           inVehicle
                           inlineTopBar
@@ -20375,13 +21580,57 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       })()}
 
       {!inPrison && !isDrivingMode && (
-        <SceneryQuickInventory
-          save={save}
-          onUpdateSave={onUpdateSave}
-          onOpenFullInventory={() => setOpenInventoryModal(true)}
-          onToast={showToast}
-          inVehicle={false}
-        />
+        <>
+          <SceneryQuickInventory
+            save={save}
+            onUpdateSave={onUpdateSave}
+            onOpenFullInventory={() => setOpenInventoryModal(true)}
+            onOpenCamera={() => {
+              const cam = getBestPlayerCamera(saveRef.current);
+              if (!cam) {
+                showToast('err', 'Nie masz aparatu! Kup go w Galerii Amber Mall → Elektronika.');
+                return;
+              }
+              setCameraViewfinderOpen(true);
+            }}
+            onOpenSafe={() => setOpenSafeModal(true)}
+            onToast={showToast}
+            inVehicle={false}
+          />
+          {!cameraViewfinderOpen && (() => {
+            const ownedCam = getBestPlayerCamera(save);
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!ownedCam) {
+                    showToast(
+                      'err',
+                      'Nie masz aparatu! Kup aparat fotograficzny w Galerii Handlowej „Amber Mall” → Elektronika.'
+                    );
+                    return;
+                  }
+                  setCameraViewfinderOpen(true);
+                }}
+                className={`pointer-events-auto fixed bottom-[188px] left-3 z-35 flex items-center gap-1.5 rounded-2xl border px-3 py-2 shadow-2xl backdrop-blur-md cursor-pointer transition-all active:scale-95 ${
+                  ownedCam
+                    ? 'border-sky-400/55 bg-slate-950/88 hover:bg-slate-900/95 text-sky-100 hover:border-sky-300'
+                    : 'border-slate-700/70 bg-slate-950/75 hover:bg-slate-900/85 text-slate-400 hover:text-slate-200'
+                }`}
+                title={
+                  ownedCam
+                    ? `Otwórz aparat ${ownedCam.shortName} (klawisz P)`
+                    : 'Kup aparat w Galerii Amber Mall → Elektronika'
+                }
+              >
+                <Camera className={`w-4 h-4 ${ownedCam ? 'text-sky-300' : 'text-slate-500'}`} />
+                <span className="text-[11px] font-bold hidden xs:inline">
+                  {ownedCam ? 'Aparat (P)' : 'Brak aparatu'}
+                </span>
+              </button>
+            );
+          })()}
+        </>
       )}
 
       {openInventoryModal && (
@@ -23029,6 +24278,92 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         />
       )}
 
+      {/* Home Safe Shop & Vault Modal */}
+      {openSafeModal && (
+        <SafeModal
+          isOpen={openSafeModal}
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onToast={showToast}
+          onClose={() => setOpenSafeModal(false)}
+        />
+      )}
+
+      {/* Night Dark-Alley Mugging Encounter Modal */}
+      {activeMuggingEncounter && (
+        <NightMuggingModal
+          save={save}
+          encounter={activeMuggingEncounter}
+          onUpdateSave={onUpdateSave}
+          onToast={showToast}
+          onClose={() => setActiveMuggingEncounter(null)}
+        />
+      )}
+
+      {/* International Border Crossing Inspection Modal */}
+      {borderCheckpoint?.open && (
+        <BorderCheckpointModal
+          save={save}
+          direction={borderCheckpoint.direction}
+          onUpdateSave={(next) => {
+            saveRef.current = next;
+            onUpdateSave(next);
+          }}
+          onPassThrough={() => {
+            const dir = borderCheckpoint.direction;
+            borderCooldownUntilMsRef.current = performance.now() + 20000;
+            const d = activeDriveRef.current;
+            if (d) {
+              d.x = dir === 'eastbound' ? BORDER_CHECKPOINT_LINE_X + 220 : BORDER_CHECKPOINT_LINE_X - 240;
+              d.speed = 0;
+              d.speedKmh = 0;
+            }
+            borderCheckpointOpenRef.current = false;
+            setBorderCheckpoint(null);
+            showToast(
+              'ok',
+              dir === 'eastbound'
+                ? '🛃 Szlaban otwarty! Jedź prosto 2,2 km do Magazynu Odbioru za granicą.'
+                : '🛃 Witamy z powrotem w kraju!'
+            );
+          }}
+          onTurnBack={() => {
+            const dir = borderCheckpoint.direction;
+            borderCooldownUntilMsRef.current = performance.now() + 12000;
+            const d = activeDriveRef.current;
+            if (d) {
+              d.x = dir === 'eastbound' ? BORDER_CHECKPOINT_LINE_X - 280 : BORDER_CHECKPOINT_LINE_X + 280;
+              d.speed = 0;
+              d.speedKmh = 0;
+            }
+            borderCheckpointOpenRef.current = false;
+            setBorderCheckpoint(null);
+          }}
+          onEscapeThrough={() => {
+            borderCooldownUntilMsRef.current = performance.now() + 30000;
+            const d = activeDriveRef.current;
+            if (d) {
+              d.x = BORDER_CHECKPOINT_LINE_X + 240;
+              d.angle = 0;
+            }
+            borderCheckpointOpenRef.current = false;
+            setBorderCheckpoint(null);
+          }}
+          onToast={showToast}
+        />
+      )}
+
+      {/* Minimal wholesale cargo reminder badge when driving toward the border */}
+      {(() => {
+        const ws = getWholesaleTotals(save);
+        if (ws.totalKg <= 0 || borderCheckpoint?.open) return null;
+        return (
+          <div className="pointer-events-none fixed bottom-20 left-3 z-30 rounded-xl border border-emerald-500/60 bg-slate-950/88 px-3 py-1.5 text-[11px] font-bold text-emerald-200 shadow-lg backdrop-blur">
+            📦 W bagażniku: <span className="text-white">{ws.totalKg} kg</span> · Jedź prosto na wschód (A2 / E30) za Przejście Graniczne →
+          </div>
+        );
+      })()}
+
       {/* Apteka, Przychodnia, MOPS, Schronisko Modals */}
       {openPharmacyModal && (
         <PharmacyModal
@@ -23636,6 +24971,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         playerY={activeDriveRef.current ? activeDriveRef.current.y : charRef.current.y}
         inVehicle={isDrivingMode}
         save={save}
+        companyLiveTrucks={companyLiveTrucksSnapshotRef.current}
         activeDestinationId={selectedTarget?.id ?? null}
         activeCustomDestination={
           selectedTarget?.id === 'custom'
@@ -24076,6 +25412,39 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               );
             }
             showToast(choice === 'stay_and_help' ? 'ok' : 'err', res.message);
+          }}
+        />
+      )}
+
+      {/* Live Camera Viewfinder Overlay for Sports Car Spotting */}
+      {cameraViewfinderOpen && (() => {
+        const ownedCam = getBestPlayerCamera(save);
+        if (!ownedCam) return null;
+        return (
+          <CameraViewfinderModal
+            camera={ownedCam}
+            candidates={cameraCandidates}
+            selectedKey={cameraSelectedKey}
+            onSelectKey={setCameraSelectedKey}
+            flashEnabled={cameraFlashEnabled}
+            onToggleFlash={() => setCameraFlashEnabled((v) => !v)}
+            isNight={getDayNightLighting(save.currentTimeMinutes).isNight}
+            spottedPhotosCount={save.electronics?.spottedPhotosCount ?? 0}
+            lastShot={cameraLastShot}
+            flashBurstActive={cameraFlashBurst}
+            shutterBlinkActive={cameraShutterBlink}
+            onShoot={handleShootCamera}
+            onClose={() => setCameraViewfinderOpen(false)}
+          />
+        );
+      })()}
+      {/* Red/White Crash Impact Flash */}
+      {crashFlashActive && (
+        <div
+          className="fixed inset-0 z-[140] pointer-events-none"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(255,255,255,0.45) 0%, rgba(220,38,38,0.55) 100%)',
           }}
         />
       )}

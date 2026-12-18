@@ -14,6 +14,14 @@ export interface GpsMinimapParcelPin {
   label: string;
 }
 
+export interface GpsMinimapCompanyTruckPin {
+  uid: string;
+  x: number;
+  y: number;
+  plate: string;
+  liveStatus: string;
+}
+
 export interface GpsMinimapSnapshot {
   x: number;
   y: number;
@@ -23,6 +31,7 @@ export interface GpsMinimapSnapshot {
   routeWaypoints: Vec2[];
   destination: { x: number; y: number; label: string } | null;
   inpostParcels?: GpsMinimapParcelPin[];
+  companyTrucks?: GpsMinimapCompanyTruckPin[];
 }
 
 interface GpsMinimapHudProps {
@@ -301,6 +310,28 @@ export const GpsMinimapHud: React.FC<GpsMinimapHudProps> = ({
                 ctx.restore();
               }
             }
+          }
+
+          // 3c. Live Company Trucks on tactical minimap
+          const cTrucks = snap.companyTrucks ?? [];
+          for (let i = 0; i < cTrucks.length; i++) {
+            const trk = cTrucks[i];
+            const tx = toScreenX(trk.x);
+            const ty = toScreenY(trk.y);
+            if (tx < 4 || tx > cssW - 4 || ty < 4 || ty > cssH - 4) continue;
+            ctx.save();
+            ctx.fillStyle = '#090d16';
+            ctx.fillRect(tx - 4, ty - 3, 8, 6);
+            ctx.fillStyle =
+              trk.liveStatus === 'awaria'
+                ? '#ef4444'
+                : trk.liveStatus === 'w_trasie'
+                  ? '#38bdf8'
+                  : trk.liveStatus === 'powrot_do_bazy'
+                    ? '#a855f7'
+                    : '#f59e0b';
+            ctx.fillRect(tx - 3, ty - 2, 6, 4);
+            ctx.restore();
           }
 
           // Destination pin or dynamic scale readout

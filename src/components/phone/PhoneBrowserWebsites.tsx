@@ -28,6 +28,13 @@ import {
 } from '../../game/engine';
 import { DARKNET_FIREARM_ITEMS, MAX_BACKPACK_CAPACITY } from '../../game/realEstate';
 import {
+  buyWholesaleContraband,
+  getWholesaleLoads,
+  getWholesaleTotals,
+  WHOLESALE_CONCEALMENT_RATE,
+  WHOLESALE_CONTRABAND_OFFERS,
+} from '../../game/borderAndWholesale';
+import {
   ELECTRONICS_CATALOG,
   getGameAbsoluteMinutes,
   getOnlineOrderStatusSummary,
@@ -295,8 +302,10 @@ export const PhoneBrowserWebsites: React.FC<PhoneBrowserWebsitesProps> = ({
   const [forumDraftBody, setForumDraftBody] = useState('');
   const [forumTopic, setForumTopic] = useState('Porady');
 
-  // Darknet anonymous gun shop payment preference
+  // Darknet anonymous gun shop & wholesale contraband state
   const [darkPayMethod, setDarkPayMethod] = useState<'crypto_card' | 'cash'>('crypto_card');
+  const [darkSection, setDarkSection] = useState<'guns' | 'wholesale'>('wholesale');
+  const [wholesaleConceal, setWholesaleConceal] = useState<boolean>(true);
 
   const electronics = useMemo(() => getPlayerElectronics(save), [save]);
   const homeGym = useMemo(() => getPlayerHomeGym(save), [save]);
@@ -355,9 +364,42 @@ export const PhoneBrowserWebsites: React.FC<PhoneBrowserWebsitesProps> = ({
           <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/35 bg-amber-950/35 px-2.5 py-1.5 text-[10px] text-amber-200/90 leading-snug">
             <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
             <span>
-              Prawdziwa broń palna dostępna <strong>wyłącznie na stronie anonimowej (.onion)</strong>.
-              Płatność tylko anonimową Kartą Krypto BTC lub gotówką przy zrzucie w lesie/skrytce.
+              Anonimowa giełda <strong>(.onion)</strong>: broń palna oraz{' '}
+              <strong>hurtowe partie substancji (2–10 kg)</strong> do przerzutu przez Przejście
+              Graniczne Wschód (prosta E30 / A2). Płatność Kartą Krypto BTC lub gotówką przy zrzucie.
             </span>
+          </div>
+
+          {/* Section switcher: Firearms vs Wholesale kg smuggling */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setDarkSection('guns');
+                setFeedback(null);
+              }}
+              className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                darkSection === 'guns'
+                  ? 'border-purple-400 bg-purple-600/35 text-white'
+                  : 'border-slate-800 bg-slate-900/90 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              🔫 Broń palna
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDarkSection('wholesale');
+                setFeedback(null);
+              }}
+              className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                darkSection === 'wholesale'
+                  ? 'border-emerald-400 bg-emerald-600/30 text-white'
+                  : 'border-slate-800 bg-slate-900/90 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              📦 Hurt (2–10 kg)
+            </button>
           </div>
 
           {/* Anonymous Payment Selector */}
@@ -414,6 +456,157 @@ export const PhoneBrowserWebsites: React.FC<PhoneBrowserWebsitesProps> = ({
           </div>
         )}
 
+        {darkSection === 'wholesale' ? (() => {
+          const loads = getWholesaleLoads(save);
+          const totals = getWholesaleTotals(save);
+          const borderStats = save.borderCrossingStats;
+
+          return (
+            <div className="space-y-2.5">
+              {/* Current Trunk Cargo Card */}
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/25 p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-bold text-emerald-200">
+                    🚗 Ładunek w bagażniku: {totals.totalKg} kg
+                  </span>
+                  {loads.length > 0 && (
+                    <span className="font-mono text-[10px] font-black text-amber-300">
+                      Pot. sprzedaż: {formatPLN(totals.totalSellMinPln)}–{formatPLN(totals.totalSellMaxPln)}
+                    </span>
+                  )}
+                </div>
+                {loads.length > 0 ? (
+                  <p className="text-[10px] text-emerald-100/85 leading-snug">
+                    Jedź <strong>prostą autostradą A2 / E30 na sam wschód mapy</strong> (za x = 45 000).
+                    Przejdź odprawę na <strong>Przejściu Granicznym</strong> i oddaj towar w{' '}
+                    <strong>Magazynie Odbioru za granicą</strong> (2,2 km za szlabanem).
+                    Szacowane ryzyko wykrycia przy wyrywkowej kontroli:{' '}
+                    <strong className="text-rose-300">{totals.effectiveDetectionPct}%</strong>.
+                  </p>
+                ) : (
+                  <p className="text-[10px] text-slate-300/85 leading-snug">
+                    Kup hurtową partię (od 2 kg do 10 kg), przewieź ją autem przez Przejście Graniczne
+                    na samym wschodzie mapy i zgarnij potężny zysk z jednego przejazdu!
+                  </p>
+                )}
+                {borderStats && borderStats.successfulRuns > 0 && (
+                  <div className="text-[9px] font-mono text-emerald-300/80 border-t border-emerald-500/20 pt-1">
+                    Udane kursy: {borderStats.successfulRuns} · Przewieziono: {borderStats.totalKgDelivered} kg · Łączny zysk: {formatPLN(borderStats.totalNetProfitPln)}
+                  </div>
+                )}
+              </div>
+
+              {/* Concealment Option Toggle */}
+              <button
+                type="button"
+                onClick={() => setWholesaleConceal((v) => !v)}
+                className={`w-full rounded-xl border px-3 py-2 text-left transition cursor-pointer flex items-center justify-between gap-2 ${
+                  wholesaleConceal
+                    ? 'border-sky-400/70 bg-sky-950/40 text-sky-100'
+                    : 'border-slate-800 bg-slate-900 text-slate-400'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold">
+                    🛡️ Podwójne dno + folia antyzapachowa (+{Math.round(WHOLESALE_CONCEALMENT_RATE * 100)}%)
+                  </div>
+                  <div className="text-[10px] opacity-80 leading-snug">
+                    Obniża szansę wykrycia podczas wyrywkowej kontroli celnej o ponad 40%.
+                  </div>
+                </div>
+                <span className="rounded px-1.5 py-0.5 text-[9px] font-black shrink-0 border border-current">
+                  {wholesaleConceal ? 'WŁĄCZONE' : 'WYŁ.'}
+                </span>
+              </button>
+
+              {/* Bulk kg Offers */}
+              <div className="space-y-2">
+                {WHOLESALE_CONTRABAND_OFFERS.map((offer) => {
+                  const concealCost = wholesaleConceal
+                    ? Math.round(offer.buyPricePln * WHOLESALE_CONCEALMENT_RATE)
+                    : 0;
+                  const totalCost = offer.buyPricePln + concealCost;
+                  const minProfit = offer.sellMinPln - totalCost;
+                  const maxProfit = offer.sellMaxPln - totalCost;
+                  const canAfford =
+                    darkPayMethod === 'crypto_card'
+                      ? cryptoState.cryptoBalancePln >= totalCost
+                      : (save.cashBalance || 0) >= totalCost;
+
+                  return (
+                    <div
+                      key={offer.id}
+                      className="rounded-xl border border-slate-800 bg-slate-900/95 p-3 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm">{offer.icon}</span>
+                            <span className="text-xs font-bold text-white">{offer.name}</span>
+                            <span className="rounded bg-rose-600/25 border border-rose-500/45 px-1.5 py-0.5 text-[9px] font-black text-rose-200">
+                              {offer.badge}
+                            </span>
+                          </div>
+                          <p className="text-[10px] font-mono text-emerald-300 mt-0.5">
+                            Sprzedaż za granicą: {formatPLN(offer.sellMinPln)} – {formatPLN(offer.sellMaxPln)}
+                          </p>
+                          <p className="text-[10px] font-mono text-amber-300">
+                            Zysk z 1 przejazdu: +{formatPLN(minProfit)} do +{formatPLN(maxProfit)}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="font-mono text-xs font-black text-white">
+                            {formatPLN(totalCost)}
+                          </div>
+                          {wholesaleConceal && (
+                            <div className="text-[9px] text-sky-300">+{formatPLN(concealCost)} skrytka</div>
+                          )}
+                        </div>
+                      </div>
+
+                      <p className="text-[10px] text-slate-400 leading-snug">{offer.description}</p>
+                      <div className="text-[9px] font-mono text-slate-400 flex items-center justify-between">
+                        <span>Ryzyko wyrywkowej kontroli: +{offer.basePullOverBonusPct}%</span>
+                        <span>Waga: {offer.kg} kg</span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={!canAfford || !onUpdateSave}
+                        onClick={() => {
+                          if (!onUpdateSave) return;
+                          const res = buyWholesaleContraband(
+                            save,
+                            offer.id,
+                            darkPayMethod,
+                            wholesaleConceal
+                          );
+                          if (res.error) {
+                            setFeedback({ type: 'err', text: res.error });
+                          } else {
+                            onUpdateSave(res.nextState);
+                            setFeedback({ type: 'ok', text: res.message || 'Zamówiono hurt!' });
+                          }
+                        }}
+                        className={`w-full rounded-lg py-1.5 px-2.5 text-[11px] font-black cursor-pointer transition ${
+                          canAfford
+                            ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow'
+                            : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        {canAfford
+                          ? darkPayMethod === 'crypto_card'
+                            ? `₿ Zamów ${offer.kg} kg anonimowo (${formatPLN(totalCost)})`
+                            : `💵 Odbierz ${offer.kg} kg za gotówkę (${formatPLN(totalCost)})`
+                          : `Za mało środków (${formatPLN(totalCost)})`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })() : (
         <div className="space-y-2">
           {DARKNET_FIREARM_ITEMS.map((item) => {
             const ownedStack = backpack.find((b) => b.itemId === item.id && b.quantity > 0);
@@ -513,6 +706,7 @@ export const PhoneBrowserWebsites: React.FC<PhoneBrowserWebsitesProps> = ({
             );
           })}
         </div>
+        )}
       </div>
     );
   }

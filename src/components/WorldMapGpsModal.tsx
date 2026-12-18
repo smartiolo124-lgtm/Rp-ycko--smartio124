@@ -10,6 +10,9 @@ import {
   WORLD_RIVERS,
   WORLD_BRIDGES,
   WORLD_TOLL_BOOTHS,
+  BORDER_PLAZA_RECT,
+  BORDER_DROPOFF_COMPOUND_RECT,
+  BORDER_ROAD_END_X,
   WORLD_FIELDS,
   CITY_RESIDENTIAL_BUILDINGS,
   PARENTS_HOME_WORLD_LAYOUT,
@@ -34,6 +37,7 @@ import {
   type InPostParcelItem,
 } from '../game/interactiveJobs';
 import type { SaveGame } from '../game/types';
+import type { CompanyLiveTruckDrawable } from './liveSceneCanvas';
 
 export interface SpeedFineRecord {
   id: string;
@@ -75,6 +79,7 @@ interface WorldMapGpsModalProps {
   save?: SaveGame;
   onStartAutopilotExtraInPost?: () => void;
   isAutopilotExtraActive?: boolean;
+  companyLiveTrucks?: CompanyLiveTruckDrawable[];
 }
 
 type RegionFilter =
@@ -218,6 +223,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
   save,
   onStartAutopilotExtraInPost,
   isAutopilotExtraActive = false,
+  companyLiveTrucks = [],
 }) => {
   const [regionFilter, setRegionFilter] = useState<RegionFilter>('all');
   const [showSpeedCams, setShowSpeedCams] = useState(true);
@@ -978,10 +984,43 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                     />
                   ))}
 
-                  {/* Autostrada A2 & A1 Highlight Ribbons & Toll Booths */}
-                  <rect x={40} y={12320} width={44920} height={540} fill="#0284c7" fillOpacity={0.42} />
+                  {/* Autostrada A2, Border Straight & A1 Highlight Ribbons & Toll Booths */}
+                  <rect x={40} y={12320} width={BORDER_ROAD_END_X - 40} height={540} fill="#0284c7" fillOpacity={0.42} />
                   <text x={28500} y={12680} fill="#bae6fd" fontSize={440} fontWeight={900} textAnchor="middle">
                     AUTOSTRADA PŁATNA A2 (140 km/h)
+                  </text>
+                  <text x={48800} y={12050} fill="#fde047" fontSize={360} fontWeight={900} textAnchor="middle">
+                    PROSTA GRANICZNA E30 →
+                  </text>
+                  {/* Border Crossing Plaza Marker */}
+                  <rect
+                    x={BORDER_PLAZA_RECT.x - 160}
+                    y={BORDER_PLAZA_RECT.y - 160}
+                    width={BORDER_PLAZA_RECT.w + 320}
+                    height={BORDER_PLAZA_RECT.h + 320}
+                    rx={120}
+                    fill="#ef4444"
+                    fillOpacity={0.55}
+                    stroke="#facc15"
+                    strokeWidth={60}
+                  />
+                  <text x={BORDER_PLAZA_RECT.x + BORDER_PLAZA_RECT.w / 2} y={BORDER_PLAZA_RECT.y - 340} fill="#fef08a" fontSize={360} fontWeight={900} textAnchor="middle">
+                    🛃 GRANICA (KONTROLA)
+                  </text>
+                  {/* Foreign Drop-off Hub Marker */}
+                  <rect
+                    x={BORDER_DROPOFF_COMPOUND_RECT.x - 120}
+                    y={BORDER_DROPOFF_COMPOUND_RECT.y - 120}
+                    width={BORDER_DROPOFF_COMPOUND_RECT.w + 240}
+                    height={BORDER_DROPOFF_COMPOUND_RECT.h + 240}
+                    rx={90}
+                    fill="#10b981"
+                    fillOpacity={0.65}
+                    stroke="#ecfdf5"
+                    strokeWidth={50}
+                  />
+                  <text x={BORDER_DROPOFF_COMPOUND_RECT.x + BORDER_DROPOFF_COMPOUND_RECT.w / 2} y={BORDER_DROPOFF_COMPOUND_RECT.y + 1100} fill="#6ee7b7" fontSize={320} fontWeight={900} textAnchor="middle">
+                    📦 ZBYT (HURT)
                   </text>
                   <rect x={22230} y={2300} width={540} height={37100} fill="#0284c7" fillOpacity={0.36} />
                   {WORLD_TOLL_BOOTHS.map((tb) => (
@@ -1369,6 +1408,66 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                       />
                     </g>
                   )}
+
+                  {/* Live Company Trucks (parked at base or active on routes) */}
+                  {(companyLiveTrucks || []).map((trk) => {
+                    const zScale = Math.sqrt(mapZoom);
+                    const badgeCol =
+                      trk.liveStatus === 'awaria'
+                        ? '#ef4444'
+                        : trk.liveStatus === 'w_trasie'
+                          ? '#38bdf8'
+                          : trk.liveStatus === 'powrot_do_bazy'
+                            ? '#a855f7'
+                            : '#f59e0b';
+                    return (
+                      <g
+                        key={trk.truckUid}
+                        data-poi-pin="true"
+                        className="cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onSelectCustomDestination) {
+                            onSelectCustomDestination({
+                              x: trk.x,
+                              y: trk.y,
+                              label: `🚛 ${trk.brand} (${trk.plateNumber}) — ${trk.statusLabel}`,
+                            });
+                          }
+                        }}
+                      >
+                        <circle
+                          cx={trk.x}
+                          cy={trk.y}
+                          r={680 / zScale}
+                          fill={`${badgeCol}33`}
+                          stroke={badgeCol}
+                          strokeWidth={60 / zScale}
+                        />
+                        <circle
+                          cx={trk.x}
+                          cy={trk.y}
+                          r={310 / zScale}
+                          fill={badgeCol}
+                          stroke="#ffffff"
+                          strokeWidth={70 / zScale}
+                        />
+                        <text
+                          x={trk.x}
+                          y={trk.y - 440 / zScale}
+                          fill="#f8fafc"
+                          stroke="#090d16"
+                          strokeWidth={110 / zScale}
+                          paintOrder="stroke"
+                          fontSize={260 / zScale}
+                          fontWeight={900}
+                          textAnchor="middle"
+                        >
+                          {`🚛 ${trk.plateNumber} · ${trk.statusLabel}`}
+                        </text>
+                      </g>
+                    );
+                  })}
 
                   {/* Player Position Marker */}
                   <g pointerEvents="none">

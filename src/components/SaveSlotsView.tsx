@@ -506,24 +506,40 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                     </div>
                     <div className="flex items-center justify-between py-2.5 gap-3">
                       <span className="text-slate-500 dark:text-slate-400 shrink-0">Status</span>
-                      <span className="text-right text-slate-800 dark:text-slate-200 truncate">{statusText}</span>
+                      {save.careerEnded ? (
+                        <span className="text-right font-bold text-rose-600 dark:text-rose-400 truncate">
+                          {save.careerEnded.reason === 'murdered_in_robbery'
+                            ? '☠️ Zginął w napadzie (Koniec kariery)'
+                            : '☠️ Zginął w wypadku (Koniec kariery)'}
+                        </span>
+                      ) : (
+                        <span className="text-right text-slate-800 dark:text-slate-200 truncate">{statusText}</span>
+                      )}
                     </div>
                   </div>
                 </div>
 
                 <div className="mt-6 space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => onSelectSlot(slotId)}
-                    className={`inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-emerald-700 text-white hover:bg-emerald-800'
-                        : 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90'
-                    }`}
-                  >
-                    <Play className="w-4 h-4" />
-                    {isActive ? 'Kontynuuj tę grę' : `Wczytaj Slot ${slotId}`}
-                  </button>
+                  {save.careerEnded ? (
+                    <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-center text-xs font-bold text-rose-700 dark:text-rose-300">
+                      {save.careerEnded.reason === 'murdered_in_robbery'
+                        ? `Kariera zakończona na stałe (${save.careerEnded.date} · napad rabunkowy). Usuń zapis, aby zacząć od nowa.`
+                        : `Kariera zakończona na stałe (${save.careerEnded.date} · ${save.careerEnded.speedKmh} km/h). Usuń zapis, aby zacząć od nowa.`}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onSelectSlot(slotId)}
+                      className={`inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                          : 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90'
+                      }`}
+                    >
+                      <Play className="w-4 h-4" />
+                      {isActive ? 'Kontynuuj tę grę' : `Wczytaj Slot ${slotId}`}
+                    </button>
+                  )}
 
                   <div className="grid grid-cols-3 gap-2">
                     <button

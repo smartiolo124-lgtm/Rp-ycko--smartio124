@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatPLN, formatShortDatePL } from '../../game/catalog';
+import { reportRobberyToPolice } from '../../game/nightMuggingAndSafes';
 import { SHOWROOM_MODELS } from '../../game/cars';
 import { getParentsAvailableVehicles } from '../../game/familySystem';
 import {
@@ -358,6 +359,22 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
       }
       return;
     }
+    if (activeTarget.role === 'emergency_112' && preset.id === 'e112_report_robbery') {
+      const unreported = (save.robberyReports || []).find((r) => !r.reportedToPolice);
+      if (!unreported) {
+        setStatusNotice({ tone: 'err', text: 'Brak niezgłoszonych napadów rabunkowych do przyjęcia.' });
+        return;
+      }
+      const repRes = reportRobberyToPolice(save, unreported.id, 'telefon_112');
+      if (repRes.error) {
+        setStatusNotice({ tone: 'err', text: repRes.error });
+        return;
+      }
+      const updated = logCall(repRes.nextState, activeTarget, '112: Zgłoszenie nocnego napadu rabunkowego');
+      onUpdateSave(updated);
+      setStatusNotice({ tone: 'ok', text: repRes.message || 'Policja przyjęła zgłoszenie!' });
+      return;
+    }
     setStatusNotice(null);
 
     const listing = activeTarget.listingId
@@ -651,6 +668,12 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
         ? (OTHER_CONTACT_PRESETS[activeTarget.role] ?? []).filter((p) => {
             if (p.id === 'e112_voluntary_surrender') {
               return activeTarget.role === 'emergency_112' && inCallMode && isWantedByPolice;
+            }
+            if (p.id === 'e112_report_robbery') {
+              return (
+                activeTarget.role === 'emergency_112' &&
+                (save.robberyReports || []).some((r) => !r.reportedToPolice)
+              );
             }
             return true;
           })

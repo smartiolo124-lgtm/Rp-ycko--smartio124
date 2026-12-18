@@ -170,6 +170,9 @@ export const PhoneAutomotivePortalsView: React.FC<PhoneAutomotivePortalsViewProp
   // Selected vehicle modal / detail sheet
   const [selectedOffer, setSelectedOffer] = useState<AutomotivePortalOffer | null>(null);
   const [rentalDays, setRentalDays] = useState<number>(3);
+  const [otherDriverDeclared, setOtherDriverDeclared] = useState<boolean>(false);
+  const [employeePesel, setEmployeePesel] = useState<string>('');
+  const [assignToDriverId, setAssignToDriverId] = useState<string>('');
   const [feedbackBanner, setFeedbackBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [purchasePaymentMethod, setPurchasePaymentMethod] = useState<'bank' | 'cash'>('cash');
 
@@ -183,6 +186,9 @@ export const PhoneAutomotivePortalsView: React.FC<PhoneAutomotivePortalsViewProp
     setMinYear('');
     setMaxPrice('');
     setSelectedOffer(null);
+    setOtherDriverDeclared(false);
+    setEmployeePesel('');
+    setAssignToDriverId('');
     setActiveTab('offers');
   }, [portalKey, initialCategory]);
 
@@ -303,11 +309,28 @@ export const PhoneAutomotivePortalsView: React.FC<PhoneAutomotivePortalsViewProp
   };
 
   const handleRentOffer = (offer: AutomotivePortalOffer) => {
-    const res = rentPortalVehicle(save, offer, rentalDays);
+    const isTruckRentalOffer = Boolean(
+      offer.portalKey === '__truckmarket__' || offer.isTruckCatC || offer.isTractorCatCE
+    );
+    const res = rentPortalVehicle(
+      save,
+      offer,
+      rentalDays,
+      isTruckRentalOffer
+        ? {
+            otherDriverDeclared,
+            employeePesel,
+            assignToDriverId: assignToDriverId || null,
+          }
+        : undefined
+    );
     if (res.error) {
       setFeedbackBanner({ type: 'error', message: res.error });
     } else {
       setFeedbackBanner({ type: 'success', message: res.message || 'Wynajęto pojazd!' });
+      setOtherDriverDeclared(false);
+      setEmployeePesel('');
+      setAssignToDriverId('');
       onUpdateSave(res.nextSave);
     }
   };
@@ -1174,22 +1197,121 @@ export const PhoneAutomotivePortalsView: React.FC<PhoneAutomotivePortalsViewProp
                   {(() => {
                     const terms = selectedOffer.rentalTerms!;
                     const calc = calculateRentalCostForDays(terms, rentalDays);
+                    const isTruckRentalOffer = Boolean(
+                      selectedOffer.portalKey === '__truckmarket__' ||
+                        selectedOffer.isTruckCatC ||
+                        selectedOffer.isTractorCatCE
+                    );
+                    const surchargePln =
+                      isTruckRentalOffer && otherDriverDeclared
+                        ? Math.round(calc.rentalFeePln * 0.5)
+                        : 0;
                     const totalKmLimit = terms.dailyKmLimit * rentalDays;
-                    const totalNow = calc.rentalFeePln + terms.depositPln;
+                    const totalNow = calc.rentalFeePln + surchargePln + terms.depositPln;
                     const hasLicense = hasRequiredDrivingLicense(save, terms.requiredLicense);
                     const meetsAge = playerAgeYears >= terms.minDriverAge;
                     const available = isOfferAvailable(selectedOffer);
+                    const companyDrivers = save.trucking?.company?.drivers || [];
 
                     return (
                       <div className="space-y-2.5 pt-1">
+                        {isTruckRentalOffer && (
+                          <div
+                            className={`p-3 rounded-lg border space-y-2 text-xs ${
+                              theme.darkTheme
+                                ? 'bg-neutral-900 border-amber-500/40'
+                                : 'bg-amber-50 border-amber-300'
+                            }`}
+                          >
+                            <label className="flex items-start gap-2 cursor-pointer font-bold">
+                              <input
+                                type="checkbox"
+                                checked={otherDriverDeclared}
+                                onChange={(e) => setOtherDriverDeclared(e.target.checked)}
+                                className="mt-0.5 accent-amber-500"
+                              />
+                              <span>
+                                Ktoś inny będzie korzystał z ciągnika/pojazdu{' '}
+                                <span className="text-amber-400">(+50% opłaty za najem)</span>
+                              </span>
+                            </label>
+                            {otherDriverDeclared ? (
+                              <div className="space-y-2 pt-1">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <div>
+                                    <label className="block text-[10px] opacity-75 mb-1">
+                                      PESEL pracownika / innego kierowcy (11 cyfr)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      maxLength={11}
+                                      value={employeePesel}
+                                      onChange={(e) =>
+                                        setEmployeePesel(e.target.value.replace(/\D/g, '').slice(0, 11))
+                                      }
+                                      placeholder="np. 88041205432"
+                                      className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-mono ${
+                                        theme.darkTheme
+                                          ? 'bg-neutral-950 border-neutral-700 text-white'
+                                          : 'bg-white border-slate-300 text-slate-900'
+                                      }`}
+                                    />
+                                  </div>
+                                  {companyDrivers.length > 0 && (
+                                    <div>
+                                      <label className="block text-[10px] opacity-75 mb-1">
+                                        Przypisz do kierowcy firmy (opcjonalnie)
+                                      </label>
+                                      <select
+                                        value={assignToDriverId}
+                                        onChange={(e) => {
+                                          const id = e.target.value;
+                                          setAssignToDriverId(id);
+                                          const drv = companyDrivers.find((d) => d.id === id);
+                                          if (drv?.pesel && !employeePesel) {
+                                            setEmployeePesel(drv.pesel);
+                                          }
+                                        }}
+                                        className={`w-full px-2.5 py-1.5 rounded-lg border text-xs ${
+                                          theme.darkTheme
+                                            ? 'bg-neutral-950 border-neutral-700 text-white'
+                                            : 'bg-white border-slate-300 text-slate-900'
+                                        }`}
+                                      >
+                                        <option value="">Wybierz później w firmie</option>
+                                        {companyDrivers.map((d) => (
+                                          <option key={d.id} value={d.id}>
+                                            {d.fullName} {d.pesel ? `(${d.pesel})` : ''}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-emerald-400">
+                                  ✓ Pojazd zostanie zalegalizowany do jazdy przez zgłoszonego pracownika.
+                                </p>
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-rose-400 font-semibold">
+                                ⚠️ Uwaga: Wynajem dla pracownika bez zaznaczenia tej opcji i podania PESEL jest ryzykowny! Przy długim najmie występują otarcia i awarie, a kolizja niezgłoszonego pracownika grozi sprawą karną w sądzie.
+                              </p>
+                            )}
+                          </div>
+                        )}
+
                         <div
                           className={`grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 rounded-lg border text-xs ${
                             theme.darkTheme ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-slate-200'
                           }`}
                         >
                           <div>
-                            <span className="opacity-60 block text-[10px]">Czynsz za {rentalDays} dni</span>
-                            <span className="font-extrabold">{formatPLN(calc.rentalFeePln)}</span>
+                            <span className="opacity-60 block text-[10px]">
+                              Czynsz za {rentalDays} dni{surchargePln > 0 ? ' (+50%)' : ''}
+                            </span>
+                            <span className="font-extrabold">
+                              {formatPLN(calc.rentalFeePln + surchargePln)}
+                            </span>
                           </div>
                           <div>
                             <span className="opacity-60 block text-[10px]">Kaucja zwrotna</span>
@@ -1221,12 +1343,16 @@ export const PhoneAutomotivePortalsView: React.FC<PhoneAutomotivePortalsViewProp
                           </span>
                           <span
                             className={`px-2.5 py-1 rounded-md font-bold ${
-                              hasLicense
+                              hasLicense || (isTruckRentalOffer && otherDriverDeclared)
                                 ? 'bg-emerald-500/15 text-emerald-500'
                                 : 'bg-rose-500/15 text-rose-500'
                             }`}
                           >
-                            {hasLicense ? '✓' : '✗'} Prawo jazdy kat. {terms.requiredLicense}
+                            {hasLicense
+                              ? `✓ Prawo jazdy kat. ${terms.requiredLicense}`
+                              : isTruckRentalOffer && otherDriverDeclared
+                                ? '✓ Wynajem flotowy dla pracownika (PESEL)'
+                                : `✗ Prawo jazdy kat. ${terms.requiredLicense}`}
                           </span>
                           <span
                             className={`px-2.5 py-1 rounded-md font-bold ${

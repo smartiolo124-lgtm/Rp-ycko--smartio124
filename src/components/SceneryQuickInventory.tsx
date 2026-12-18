@@ -1,9 +1,11 @@
 import React, { useRef, useState } from 'react';
 import {
   Backpack,
+  Camera,
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Lock,
   Plus,
   Shield,
   Sparkles,
@@ -20,6 +22,9 @@ import {
   useBackpackItem,
 } from '../game/engine';
 import { MAX_BACKPACK_CAPACITY, getZabkaItemById } from '../game/realEstate';
+import { getBestPlayerCamera } from '../game/mallAndWardrobe';
+import { getOwnedSafeSpec, getPlayerSafeState } from '../game/nightMuggingAndSafes';
+import { formatPLN } from '../game/catalog';
 import { EquippedMilitariaGear, SaveGame } from '../game/types';
 import { dispatchInventoryUsedEffect } from './InventoryView';
 import { StolenVictimPhoneModal } from './StolenVictimPhoneModal';
@@ -30,6 +35,8 @@ interface SceneryQuickInventoryProps {
   onOpenFullInventory: () => void;
   onToast: (type: 'ok' | 'err', text: string) => void;
   onOpenStolenPhone?: (phoneId?: string) => void;
+  onOpenCamera?: () => void;
+  onOpenSafe?: () => void;
   inVehicle?: boolean;
   inlineTopBar?: boolean;
 }
@@ -42,6 +49,8 @@ export const SceneryQuickInventory: React.FC<SceneryQuickInventoryProps> = ({
   onOpenFullInventory,
   onToast,
   onOpenStolenPhone,
+  onOpenCamera,
+  onOpenSafe,
   inVehicle = false,
   inlineTopBar = false,
 }) => {
@@ -52,6 +61,9 @@ export const SceneryQuickInventory: React.FC<SceneryQuickInventoryProps> = ({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   const backpack = getPlayerBackpack(save);
+  const ownedCamera = getBestPlayerCamera(save);
+  const ownedSafe = getOwnedSafeSpec(save);
+  const safeState = getPlayerSafeState(save);
   const totalItemsCount = backpack.reduce((sum, s) => sum + Math.max(0, s.quantity), 0);
   const strippedParts = save.strippedPartsInventory || [];
   const activeStolenPhones = (save.stolenVictimPhones || []).filter(
@@ -345,6 +357,58 @@ export const SceneryQuickInventory: React.FC<SceneryQuickInventoryProps> = ({
 
           {/* Items Scrollable List */}
           <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5 max-h-[46vh]">
+            {ownedCamera && onOpenCamera && activeCategory === 'all' && (
+              <div className="rounded-xl border border-sky-500/45 bg-sky-950/35 p-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Camera className="w-4 h-4 text-sky-300 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-black text-sky-100 truncate">
+                      {ownedCamera.shortName}
+                    </p>
+                    <p className="text-[10px] text-sky-200/80 truncate">
+                      Fotografuj sportowe auta z opcjonalnym flashem (klawisz P)
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onOpenCamera();
+                  }}
+                  className="shrink-0 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 px-2.5 py-1 text-[10px] font-black cursor-pointer"
+                >
+                  Aparat
+                </button>
+              </div>
+            )}
+            {onOpenSafe && activeCategory === 'all' && (
+              <div className="rounded-xl border border-emerald-500/45 bg-emerald-950/35 p-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Lock className="w-4 h-4 text-emerald-300 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-black text-emerald-100 truncate">
+                      {ownedSafe ? `${ownedSafe.name} (${ownedSafe.classLabel})` : 'Brak sejfu domowego'}
+                    </p>
+                    <p className="text-[10px] text-emerald-200/80 truncate">
+                      {ownedSafe
+                        ? `W sejfie: ${formatPLN(safeState.storedCash)} / ${formatPLN(ownedSafe.maxCashCapacity)}`
+                        : 'Chroń gotówkę przed nocnymi napadami'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onOpenSafe();
+                  }}
+                  className="shrink-0 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 px-2.5 py-1 text-[10px] font-black cursor-pointer"
+                >
+                  {ownedSafe ? 'Sejf' : 'Kup sejf'}
+                </button>
+              </div>
+            )}
             {activeStolenPhones.length > 0 && activeCategory === 'all' && (
               <div className="rounded-xl border border-amber-500/45 bg-amber-950/35 p-2 flex items-center justify-between gap-2">
                 <div className="min-w-0">

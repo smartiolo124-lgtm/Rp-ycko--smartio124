@@ -104,13 +104,21 @@ export const TRAILER_SPECS: Record<
     requiresCatCE: true,
     description: 'Wielokomorowa cysterna aluminiowa z certyfikatem TDT i wyposażeniem ADR.',
   },
+  tipper: {
+    id: 'tipper',
+    name: 'Naczepa Wywrotka Aluminiowa 35 m³',
+    buyPrice: 165000,
+    maxTons: 27,
+    requiresCatCE: true,
+    description: 'Wzmocniona wywrotka do przewozu kruszyw, żwiru, węgla, piasku i materiałów sypkich.',
+  },
   car_carrier: {
     id: 'car_carrier',
-    name: 'Autotransporter Lohr (8 aut)',
+    name: 'Laweta / Autotransporter Lohr (8 aut)',
     buyPrice: 260000,
     maxTons: 20,
     requiresCatCE: true,
-    description: 'Dwupoziomowa zabudowa hydrauliczna do przewozu nowych i używanych aut.',
+    description: 'Dwupoziomowa zabudowa hydrauliczna (laweta) do przewozu samochodów osobowych i dostawczych.',
   },
   container: {
     id: 'container',
@@ -159,6 +167,15 @@ export const CARGO_CATALOG: Record<
     reeferTargetTempC: null,
     ratePerKm: 6.8,
     weightRange: [18, 24],
+  },
+  bulk_aggregates: {
+    id: 'bulk_aggregates',
+    label: 'Kruszywa drogowe, żwir i piasek kwarcowy',
+    trailerType: 'tipper',
+    requiresAdr: false,
+    reeferTargetTempC: null,
+    ratePerKm: 7.3,
+    weightRange: [21, 26],
   },
   cars: {
     id: 'cars',
@@ -2152,10 +2169,19 @@ export const AI_DRIVER_POOL_TEMPLATES: Array<
 > = [
   {
     fullName: 'Marek Kowalczyk',
+    firstName: 'Marek',
+    lastName: 'Kowalczyk',
+    pesel: '87051404215',
     age: 39,
     experienceYears: 14,
     skillRating: 86,
     ecoDrivingRating: 82,
+    safetyRating: 89,
+    cargoCareRating: 88,
+    level: 4,
+    xp: 120,
+    xpToNextLevel: 500,
+    rank: 'Starszy Kierowca',
     hasCatCE: true,
     hasAdr: true,
     monthlySalaryPln: 9600,
@@ -2163,10 +2189,19 @@ export const AI_DRIVER_POOL_TEMPLATES: Array<
   },
   {
     fullName: 'Krzysztof Zieliński',
+    firstName: 'Krzysztof',
+    lastName: 'Zieliński',
+    pesel: '95032208134',
     age: 31,
     experienceYears: 7,
     skillRating: 78,
     ecoDrivingRating: 85,
+    safetyRating: 81,
+    cargoCareRating: 80,
+    level: 3,
+    xp: 80,
+    xpToNextLevel: 380,
+    rank: 'Kierowca Flotowy',
     hasCatCE: true,
     hasAdr: false,
     monthlySalaryPln: 8100,
@@ -2174,10 +2209,19 @@ export const AI_DRIVER_POOL_TEMPLATES: Array<
   },
   {
     fullName: 'Tomasz Nowakowski',
+    firstName: 'Tomasz',
+    lastName: 'Nowakowski',
+    pesel: '80091103318',
     age: 46,
     experienceYears: 21,
     skillRating: 93,
     ecoDrivingRating: 89,
+    safetyRating: 95,
+    cargoCareRating: 94,
+    level: 5,
+    xp: 210,
+    xpToNextLevel: 700,
+    rank: 'Mistrz Transportu',
     hasCatCE: true,
     hasAdr: true,
     monthlySalaryPln: 11400,
@@ -2185,10 +2229,19 @@ export const AI_DRIVER_POOL_TEMPLATES: Array<
   },
   {
     fullName: 'Anna Wiśniewska',
+    firstName: 'Anna',
+    lastName: 'Wiśniewska',
+    pesel: '97070406529',
     age: 29,
     experienceYears: 5,
     skillRating: 75,
     ecoDrivingRating: 91,
+    safetyRating: 87,
+    cargoCareRating: 89,
+    level: 2,
+    xp: 140,
+    xpToNextLevel: 280,
+    rank: 'Młodszy Kierowca',
     hasCatCE: true,
     hasAdr: false,
     monthlySalaryPln: 7800,
@@ -2196,10 +2249,19 @@ export const AI_DRIVER_POOL_TEMPLATES: Array<
   },
   {
     fullName: 'Dawid Majewski',
+    firstName: 'Dawid',
+    lastName: 'Majewski',
+    pesel: '01241802917',
     age: 25,
     experienceYears: 2,
     skillRating: 64,
     ecoDrivingRating: 70,
+    safetyRating: 68,
+    cargoCareRating: 71,
+    level: 1,
+    xp: 40,
+    xpToNextLevel: 200,
+    rank: 'Stażysta',
     hasCatCE: true,
     hasAdr: false,
     monthlySalaryPln: 6700,
@@ -2207,14 +2269,63 @@ export const AI_DRIVER_POOL_TEMPLATES: Array<
   },
   {
     fullName: 'Grzegorz Kamiński',
+    firstName: 'Grzegorz',
+    lastName: 'Kamiński',
+    pesel: '84110305192',
     age: 42,
     experienceYears: 16,
     skillRating: 88,
     ecoDrivingRating: 80,
+    safetyRating: 90,
+    cargoCareRating: 87,
+    level: 4,
+    xp: 260,
+    xpToNextLevel: 500,
+    rank: 'Starszy Kierowca',
     hasCatCE: true,
     hasAdr: true,
     monthlySalaryPln: 10200,
     workHistoryNote: '16 lat w dużych flotach spedycyjnych, bez punktów karnych i bez opóźnień.',
+  },
+  {
+    fullName: 'Paweł Kaczmarek',
+    firstName: 'Paweł',
+    lastName: 'Kaczmarek',
+    pesel: '92081607411',
+    age: 34,
+    experienceYears: 9,
+    skillRating: 81,
+    ecoDrivingRating: 79,
+    safetyRating: 83,
+    cargoCareRating: 84,
+    level: 3,
+    xp: 170,
+    xpToNextLevel: 380,
+    rank: 'Kierowca Flotowy',
+    hasCatCE: false,
+    hasAdr: false,
+    monthlySalaryPln: 7200,
+    workHistoryNote: 'Doświadczony kierowca dystrybucyjny kat. C (solówki 12–18t) oraz wywrotki budowlane.',
+  },
+  {
+    fullName: 'Łukasz Wójcik',
+    firstName: 'Łukasz',
+    lastName: 'Wójcik',
+    pesel: '89012709236',
+    age: 37,
+    experienceYears: 12,
+    skillRating: 84,
+    ecoDrivingRating: 84,
+    safetyRating: 86,
+    cargoCareRating: 85,
+    level: 3,
+    xp: 290,
+    xpToNextLevel: 380,
+    rank: 'Kierowca Flotowy',
+    hasCatCE: true,
+    hasAdr: true,
+    monthlySalaryPln: 9300,
+    workHistoryNote: 'Specjalista od wywrotek, lawet i ciężkiego sprzętu na trasach PL–CZ–AT.',
   },
 ];
 
@@ -2424,19 +2535,28 @@ export function generateUsedCatCTruckMarket(randomize = false): UsedTruckOffer[]
 // ============================================================================
 // FREIGHT EXCHANGE DYNAMIC ROUTE GENERATOR
 // ============================================================================
-const ROUTE_PAIRS: Array<{ origin: string; destination: string; distanceKm: number; tollPln: number }> = [
-  { origin: 'Nowe Miasto Bursztynowe', destination: 'Gdańsk Port', distanceKm: 135, tollPln: 48 },
-  { origin: 'Nowe Miasto Bursztynowe', destination: 'Warszawa Pruszków', distanceKm: 265, tollPln: 96 },
-  { origin: 'Warszawa', destination: 'Wrocław Bielany', distanceKm: 355, tollPln: 130 },
-  { origin: 'Poznań Komorniki', destination: 'Berlin Logistic Park', distanceKm: 280, tollPln: 165 },
-  { origin: 'Gdynia Terminal DCT', destination: 'Łódź Stryków', distanceKm: 345, tollPln: 122 },
-  { origin: 'Kraków Balice', destination: 'Katowice Sosnowiec', distanceKm: 92, tollPln: 36 },
-  { origin: 'Płock Rafineria', destination: 'Bydgoszcz Baza Paliw', distanceKm: 155, tollPln: 55 },
-  { origin: 'Szczecin Port', destination: 'Hamburg Terminal', distanceKm: 390, tollPln: 240 },
-  { origin: 'Wrocław', destination: 'Praga Centrum Logistyczne', distanceKm: 315, tollPln: 195 },
-  { origin: 'Tarnów Azoty', destination: 'Monachium Cargo', distanceKm: 860, tollPln: 480 },
-  { origin: 'Poznań', destination: 'Rotterdam Europort', distanceKm: 920, tollPln: 520 },
-  { origin: 'Katowice', destination: 'Wiedeń Freudenau', distanceKm: 410, tollPln: 260 },
+const ROUTE_PAIRS: Array<{
+  origin: string;
+  destination: string;
+  distanceKm: number;
+  tollPln: number;
+  scope: 'krajowe' | 'miedzynarodowe';
+  countryPairLabel: string;
+}> = [
+  { origin: 'Nowe Miasto Bursztynowe', destination: 'Gdańsk Port', distanceKm: 135, tollPln: 48, scope: 'krajowe', countryPairLabel: 'PL → PL' },
+  { origin: 'Nowe Miasto Bursztynowe', destination: 'Warszawa Pruszków', distanceKm: 265, tollPln: 96, scope: 'krajowe', countryPairLabel: 'PL → PL' },
+  { origin: 'Warszawa', destination: 'Wrocław Bielany', distanceKm: 355, tollPln: 130, scope: 'krajowe', countryPairLabel: 'PL → PL' },
+  { origin: 'Gdynia Terminal DCT', destination: 'Łódź Stryków', distanceKm: 345, tollPln: 122, scope: 'krajowe', countryPairLabel: 'PL → PL' },
+  { origin: 'Kraków Balice', destination: 'Katowice Sosnowiec', distanceKm: 92, tollPln: 36, scope: 'krajowe', countryPairLabel: 'PL → PL' },
+  { origin: 'Płock Rafineria', destination: 'Bydgoszcz Baza Paliw', distanceKm: 155, tollPln: 55, scope: 'krajowe', countryPairLabel: 'PL → PL' },
+  { origin: 'Lublin', destination: 'Rzeszów Jasionka', distanceKm: 175, tollPln: 62, scope: 'krajowe', countryPairLabel: 'PL → PL' },
+  { origin: 'Poznań Komorniki', destination: 'Berlin Logistic Park', distanceKm: 280, tollPln: 165, scope: 'miedzynarodowe', countryPairLabel: 'PL → DE' },
+  { origin: 'Szczecin Port', destination: 'Hamburg Terminal', distanceKm: 390, tollPln: 240, scope: 'miedzynarodowe', countryPairLabel: 'PL → DE' },
+  { origin: 'Wrocław', destination: 'Praga Centrum Logistyczne', distanceKm: 315, tollPln: 195, scope: 'miedzynarodowe', countryPairLabel: 'PL → CZ' },
+  { origin: 'Tarnów Azoty', destination: 'Monachium Cargo', distanceKm: 860, tollPln: 480, scope: 'miedzynarodowe', countryPairLabel: 'PL → DE' },
+  { origin: 'Poznań', destination: 'Rotterdam Europort', distanceKm: 920, tollPln: 520, scope: 'miedzynarodowe', countryPairLabel: 'PL → NL' },
+  { origin: 'Katowice', destination: 'Wiedeń Freudenau', distanceKm: 410, tollPln: 260, scope: 'miedzynarodowe', countryPairLabel: 'PL → AT' },
+  { origin: 'Gdańsk', destination: 'Antwerpia Port', distanceKm: 1180, tollPln: 640, scope: 'miedzynarodowe', countryPairLabel: 'PL → BE' },
 ];
 
 const CLIENT_COMPANIES = [
@@ -2450,12 +2570,14 @@ const CLIENT_COMPANIES = [
   'Nordic Fresh Foods',
   'AlpenCargo GmbH',
   'Vistula Spedycja',
+  'KruszBud Kopalnie',
 ];
 
-export function generateFreightBoard(seedDate: string, count = 10): FreightOrder[] {
+export function generateFreightBoard(seedDate: string, count = 12): FreightOrder[] {
   const cargoIds: CargoTypeId[] = [
     'food',
     'construction',
+    'bulk_aggregates',
     'cars',
     'containers',
     'fuel',
@@ -2463,7 +2585,7 @@ export function generateFreightBoard(seedDate: string, count = 10): FreightOrder
     'machinery',
     'refrigerated',
   ];
-  const catCSoloCargos: CargoTypeId[] = ['food', 'construction', 'refrigerated'];
+  const catCSoloCargos: CargoTypeId[] = ['food', 'construction', 'bulk_aggregates', 'refrigerated'];
   const orders: FreightOrder[] = [];
   const baseStamp = `${seedDate}_${Date.now().toString(36)}`;
 
@@ -2476,7 +2598,7 @@ export function generateFreightBoard(seedDate: string, count = 10): FreightOrder
     const cargo = CARGO_CATALOG[cargoId];
     const trailer = TRAILER_SPECS[cargo.trailerType];
     const routePool = isCatCSoloOrder
-      ? ROUTE_PAIRS.filter((r) => r.distanceKm <= 280)
+      ? ROUTE_PAIRS.filter((r) => r.distanceKm <= 280 && r.scope === 'krajowe')
       : ROUTE_PAIRS;
     const route = routePool[Math.floor(Math.random() * routePool.length)] || ROUTE_PAIRS[0];
     const client = CLIENT_COMPANIES[Math.floor(Math.random() * CLIENT_COMPANIES.length)];
@@ -2484,9 +2606,13 @@ export function generateFreightBoard(seedDate: string, count = 10): FreightOrder
     const weightTons = isCatCSoloOrder
       ? Math.round((3.1 + Math.random() * 2.3) * 10) / 10
       : Math.round((wMin + Math.random() * (wMax - wMin)) * 10) / 10;
-    const marketFactor = 0.92 + Math.random() * 0.24;
+    const marketFactor = 0.94 + Math.random() * 0.24;
+    const scopeBonus = route.scope === 'miedzynarodowe' ? 1.12 : 1.0;
     const payoutPln = Math.round(
-      route.distanceKm * (isCatCSoloOrder ? cargo.ratePerKm * 0.72 : cargo.ratePerKm) * marketFactor
+      route.distanceKm *
+        (isCatCSoloOrder ? cargo.ratePerKm * 0.75 : cargo.ratePerKm) *
+        marketFactor *
+        scopeBonus
     );
     const onTimeBonusPln = Math.round(payoutPln * 0.14);
     const driveHours = route.distanceKm / 72;
@@ -2498,6 +2624,8 @@ export function generateFreightBoard(seedDate: string, count = 10): FreightOrder
       clientCompany: client,
       originCity: route.origin,
       destinationCity: route.destination,
+      scope: route.scope,
+      countryPairLabel: route.countryPairLabel,
       cargoType: cargoId,
       cargoLabel: isCatCSoloOrder ? `${cargo.label} (Solówka kat. C)` : cargo.label,
       trailerType: cargo.trailerType,

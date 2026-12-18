@@ -13,7 +13,7 @@ export interface Vec2 {
 // ============================================================================
 // 45×45 KM UNIFIED REGIONAL WORLD CONSTANTS & LEGACY HEARTLAND SHIFT
 // ============================================================================
-export const WORLD_W_45 = 45000;
+export const WORLD_W_45 = 56800;
 export const WORLD_H_45 = 45000;
 
 // Shift applied to the original Main City -> A2 -> Nowe Miasto heartland
@@ -105,6 +105,60 @@ export const A2_FULL_Y_TOP = MC_DY + 3420; // 12420
 export const A2_FULL_Y_BOTTOM = MC_DY + 3740; // 12740
 export const A2_WEST_EXT_RECT: Rect = { x: 40, y: A2_FULL_Y_TOP, w: MC_DX - 32, h: 320 }; // connects Far West DK-11 & S11 to Main City West Ring
 export const A2_EAST_EXT_RECT: Rect = { x: MC_DX + 25600, y: A2_FULL_Y_TOP, w: 44960 - (MC_DX + 25600), h: 320 }; // 35100..44960
+
+// Far-East Dead-Straight Border Approach Highway & International Border Crossing Complex
+export const BORDER_ROAD_START_X = 44960;
+export const BORDER_ROAD_END_X = 56400;
+export const BORDER_CHECKPOINT_LINE_X = 52460;
+export const BORDER_FOREIGN_START_X = 52850;
+export const BORDER_HIGHWAY_RECT: Rect = {
+  x: BORDER_ROAD_START_X,
+  y: A2_FULL_Y_TOP,
+  w: BORDER_ROAD_END_X - BORDER_ROAD_START_X,
+  h: 320,
+};
+export const BORDER_PLAZA_RECT: Rect = {
+  x: 51300,
+  y: A2_FULL_Y_TOP - 300, // 12120
+  w: 2300,
+  h: 920, // 12120..13040
+};
+export const BORDER_INSPECTION_BAY_RECT: Rect = {
+  x: 51760,
+  y: A2_FULL_Y_TOP - 260, // 12160
+  w: 1320,
+  h: 250,
+};
+export const BORDER_SOUTH_PARKING_RECT: Rect = {
+  x: 51760,
+  y: A2_FULL_Y_BOTTOM + 10, // 12750
+  w: 1320,
+  h: 250,
+};
+export const BORDER_BOOTH_TRIGGER_RECT: Rect = {
+  x: 52100,
+  y: A2_FULL_Y_TOP - 10,
+  w: 440,
+  h: 340,
+};
+export const BORDER_DROPOFF_COMPOUND_RECT: Rect = {
+  x: 54450,
+  y: A2_FULL_Y_TOP - 360, // 12060
+  w: 920,
+  h: 360,
+};
+export const BORDER_DROPOFF_PAD_RECT: Rect = {
+  x: 54500,
+  y: A2_FULL_Y_TOP - 60,
+  w: 820,
+  h: 390,
+};
+export const BORDER_TURNAROUND_RECT: Rect = {
+  x: 55700,
+  y: A2_FULL_Y_TOP - 80,
+  w: 680,
+  h: 480,
+};
 
 // North-South Paid Autostrada A1 (x: 22340..22660, center x = 22500)
 // Passes cleanly between DK-92 (21200) and Wieś Brzozówka / Auto Centrum A2 (22700+)
@@ -425,6 +479,8 @@ export const WORLD_DIRECTION_SIGNS: WorldDirectionSignSpec[] = [
   { id: 'dir_gryfow_pass', x: 6620, y: 5130, kind: 'national', routeCode: 'DK28', title: '↑ Przełęcz pod Śnieżką (DK-28)', subtitle: '← DK-47 · → Gryfów-Zdrój', lines: ['↑ Przełęcz pod Śnieżką (DK-28)', '← DK-47 · → Gryfów-Zdrój', '↓ S11 Stary Toruń'] },
   { id: 'dir_zakopane_east', x: 36280, y: 5130, kind: 'national', routeCode: 'DK28', title: '↑ Tatry Wschodnie (DK-28)', subtitle: '→ Zakopane-Podhale · ↓ S17', lines: ['↑ Tatry Wschodnie (DK-28)', '→ Zakopane-Podhale', '↓ S17 Nowe Miasto / Katowice'] },
   { id: 'dir_prison_czarny_bor', x: 39480, y: 31670, kind: 'voivodeship_yellow', routeCode: 'SW', title: '↑ Zakład Karny „Czarny Bór” (Las)', subtitle: '← DW-400 Sosnowa · → DK-58', lines: ['↑ Zakład Karny i Areszt Śledczy', '⚠️ Teren Zamknięty Służby Więziennej', '← DW-400 Sosnowa · → DK-58'] },
+  { id: 'dir_border_east_approach', x: 44920, y: 12320, kind: 'motorway_blue', routeCode: 'E30', title: '→ PRZEJŚCIE GRANICZNE WSCHÓD (7,5 km)', subtitle: 'Dokumenty · Kontrola celna · Wyrywkowe rewizje', lines: ['→ Długa prosta graniczna E30 / A2', '🛃 Kolejka do kontroli paszportowej', '⚠️ Wyrywkowe kontrole bagażu i pojazdów'] },
+  { id: 'dir_border_plaza', x: 51120, y: 12320, kind: 'express', routeCode: 'PL/BY', title: '🛃 PRZEJŚCIE GRANICZNE — ZWOLNIJ!', subtitle: '↑ Zatoka kontroli szczegółowej · → Odprawa paszportowa', lines: ['↓ Przygotuj dokumenty (Dowód / Prawo jazdy)', '↑ Zatoka Kontroli Szczegółowej (wyrywkowa)', '→ Punkt odbioru za granicą (2,2 km za szlabanem)'] },
 ];
 
 const mkField = (

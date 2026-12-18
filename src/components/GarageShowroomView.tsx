@@ -3745,6 +3745,28 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                   <Sparkles className="w-5 h-5 text-sky-600 dark:text-sky-400 shrink-0" />
                 </button>
               </div>
+            ) : actionMenuCar.isStolenUnregistered ? (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-rose-500/40 bg-rose-950/35 p-4 space-y-2">
+                  <p className="text-xs font-black text-rose-300 uppercase tracking-wider">
+                    🚫 Sprzedaż przez OLX i skup zablokowana
+                  </p>
+                  <p className="text-xs text-slate-200 leading-relaxed">
+                    Ten pojazd jest <strong className="text-rose-300">skradziony i niezarejestrowany</strong> — nie możesz wystawić go na OLX ani sprzedać legalnie po cenie rynkowej.
+                  </p>
+                  <p className="text-xs text-amber-200 leading-relaxed">
+                    Aby go sprzedać, musisz posiadać własny garaż (<strong>Dziupla poza miastem</strong>). Paser wypłaci <strong>30%–60%</strong> wartości rynkowej pojazdu (ok. {formatPLN(Math.round(actionMenuCar.currentValue * 0.3))} – {formatPLN(Math.round(actionMenuCar.currentValue * 0.6))}).
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSellExpandedInModal(false)}
+                  className="text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  Wróć do wyboru akcji
+                </button>
+              </div>
             ) : (
               <div className="space-y-4">
                 <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 p-4 space-y-2.5">

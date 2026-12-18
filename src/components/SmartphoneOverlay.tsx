@@ -1358,7 +1358,7 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
         {activeApp === 'calculator' && <PhoneCalculatorApp />}
         {activeApp === 'radio' && <PhoneRadioApp />}
         {activeApp === 'notes' && <PhoneNotesApp save={save} onUpdateSave={onUpdateSave} />}
-        {activeApp === 'gallery' && <PhoneGalleryApp save={save} />}
+        {activeApp === 'gallery' && <PhoneGalleryApp save={save} onUpdateSave={onUpdateSave} />}
         {activeApp === 'instagram' && (
           <PhoneInstagramApp save={save} onUpdateSave={onUpdateSave} />
         )}

@@ -1465,6 +1465,51 @@ export function normalizeSaveGame(
       typeof rawPrisonObj?.lastParoleDeniedDate === 'string'
         ? rawPrisonObj.lastParoleDeniedDate
         : undefined,
+    regime:
+      rawPrisonObj?.regime === 'zamkniety' ||
+      rawPrisonObj?.regime === 'polotwarty' ||
+      rawPrisonObj?.regime === 'otwarty'
+        ? rawPrisonObj.regime
+        : undefined,
+    activePass:
+      rawPrisonObj?.activePass && typeof rawPrisonObj.activePass.id === 'string'
+        ? rawPrisonObj.activePass
+        : null,
+    passHistory: Array.isArray(rawPrisonObj?.passHistory)
+      ? (() => {
+          const seen = new Set<string>();
+          return rawPrisonObj.passHistory
+            .filter((entry) => {
+              if (!entry || typeof entry.id !== 'string' || seen.has(entry.id)) return false;
+              seen.add(entry.id);
+              return true;
+            })
+            .slice(0, 30);
+        })()
+      : undefined,
+    lastPassGrantedDate:
+      typeof rawPrisonObj?.lastPassGrantedDate === 'string' ? rawPrisonObj.lastPassGrantedDate : null,
+    passDaysUsedThisYear:
+      typeof rawPrisonObj?.passDaysUsedThisYear === 'number' &&
+      Number.isFinite(rawPrisonObj.passDaysUsedThisYear)
+        ? Math.max(0, Math.round(rawPrisonObj.passDaysUsedThisYear))
+        : undefined,
+    passYearTracker:
+      typeof rawPrisonObj?.passYearTracker === 'number' &&
+      Number.isFinite(rawPrisonObj.passYearTracker)
+        ? Math.round(rawPrisonObj.passYearTracker)
+        : undefined,
+    assignedCellNumber:
+      rawPrisonObj?.assignedCellNumber === 1 ||
+      rawPrisonObj?.assignedCellNumber === 2 ||
+      rawPrisonObj?.assignedCellNumber === 3 ||
+      rawPrisonObj?.assignedCellNumber === 4
+        ? rawPrisonObj.assignedCellNumber
+        : undefined,
+    lastGuardCheckDate:
+      typeof rawPrisonObj?.lastGuardCheckDate === 'string'
+        ? rawPrisonObj.lastGuardCheckDate
+        : undefined,
   };
 
   const normalizedCasinoBalance =
@@ -2160,8 +2205,41 @@ export function normalizeSaveGame(
                     ? null
                     : undefined,
               keyStoredAtHome: Boolean(tr.keyStoredAtHome),
+              assignedTrailerUid: tr.assignedTrailerUid ?? null,
             }))
           : [],
+        company: rt.company
+          ? {
+              ...rt.company,
+              trailers: Array.isArray(rt.company.trailers)
+                ? rt.company.trailers.map((tl) => ({
+                    ...tl,
+                    assignedTruckUid: tl.assignedTruckUid ?? null,
+                    mileageKm: typeof tl.mileageKm === 'number' ? tl.mileageKm : 0,
+                  }))
+                : [],
+              activeDispatches: Array.isArray(rt.company.activeDispatches)
+                ? rt.company.activeDispatches
+                : [],
+              settlementReports: Array.isArray(rt.company.settlementReports)
+                ? rt.company.settlementReports
+                : [],
+              unreadSettlementIds: Array.isArray(rt.company.unreadSettlementIds)
+                ? rt.company.unreadSettlementIds
+                : [],
+              companyFreightBoard: Array.isArray(rt.company.companyFreightBoard)
+                ? rt.company.companyFreightBoard
+                : [],
+            }
+          : rt.company,
+        liveTruckPositions:
+          rt.liveTruckPositions && typeof rt.liveTruckPositions === 'object'
+            ? rt.liveTruckPositions
+            : {},
+        livePlayerScenery:
+          rt.livePlayerScenery && typeof rt.livePlayerScenery === 'object'
+            ? rt.livePlayerScenery
+            : null,
       };
     })(),
     business: (() => {
@@ -2375,6 +2453,14 @@ export function normalizeSaveGame(
           powerBankChargePct: pbCharge,
           lastRemoteGigDate: typeof rawElec?.lastRemoteGigDate === 'string' ? rawElec.lastRemoteGigDate : null,
           remoteGigsToday: typeof rawElec?.remoteGigsToday === 'number' ? rawElec.remoteGigsToday : 0,
+          spottedPhotosCount:
+            typeof rawElec?.spottedPhotosCount === 'number' && Number.isFinite(rawElec.spottedPhotosCount)
+              ? Math.max(0, Math.round(rawElec.spottedPhotosCount))
+              : 0,
+          spottedCarLog:
+            rawElec?.spottedCarLog && typeof rawElec.spottedCarLog === 'object'
+              ? (rawElec.spottedCarLog as Record<string, string>)
+              : {},
         },
         homeGym: {
           ownedIds: ownedGym,
@@ -2793,6 +2879,57 @@ export function normalizeSaveGame(
           }))
           .slice(0, 30)
       : [],
+    safeState:
+      raw.safeState && typeof raw.safeState === 'object'
+        ? {
+            ownedSafeId:
+              typeof (raw.safeState as { ownedSafeId?: unknown }).ownedSafeId === 'string'
+                ? ((raw.safeState as { ownedSafeId: string }).ownedSafeId as SaveGame['safeState'] extends infer S
+                    ? S extends { ownedSafeId: infer I }
+                      ? I
+                      : never
+                    : never)
+                : null,
+            storedCash:
+              typeof (raw.safeState as { storedCash?: unknown }).storedCash === 'number' &&
+              Number.isFinite((raw.safeState as { storedCash: number }).storedCash)
+                ? Math.max(0, Math.round((raw.safeState as { storedCash: number }).storedCash))
+                : 0,
+            purchasedAtDate:
+              typeof (raw.safeState as { purchasedAtDate?: unknown }).purchasedAtDate === 'string'
+                ? (raw.safeState as { purchasedAtDate: string }).purchasedAtDate
+                : undefined,
+          }
+        : { ownedSafeId: null, storedCash: 0 },
+    manufacturing:
+      raw.manufacturing && typeof raw.manufacturing === 'object'
+        ? (raw.manufacturing as SaveGame['manufacturing'])
+        : null,
+    jobCareer:
+      raw.jobCareer && typeof raw.jobCareer === 'object' && !Array.isArray(raw.jobCareer)
+        ? (raw.jobCareer as SaveGame['jobCareer'])
+        : {},
+    wholesaleContraband: Array.isArray(raw.wholesaleContraband)
+      ? (raw.wholesaleContraband as SaveGame['wholesaleContraband'])!.filter(
+          (w) => w && typeof w.id === 'string' && typeof w.kg === 'number' && w.kg > 0
+        )
+      : [],
+    borderCrossingStats:
+      raw.borderCrossingStats && typeof raw.borderCrossingStats === 'object'
+        ? (raw.borderCrossingStats as SaveGame['borderCrossingStats'])
+        : undefined,
+    robberyReports: Array.isArray(raw.robberyReports)
+      ? (raw.robberyReports as SaveGame['robberyReports'])!.filter(
+          (r) => r && typeof r.id === 'string' && typeof r.date === 'string'
+        ).slice(0, 20)
+      : [],
+    careerEnded:
+      raw.careerEnded &&
+      typeof raw.careerEnded === 'object' &&
+      ((raw.careerEnded as { reason?: string }).reason === 'fatal_car_crash' ||
+        (raw.careerEnded as { reason?: string }).reason === 'murdered_in_robbery')
+        ? (raw.careerEnded as SaveGame['careerEnded'])
+        : null,
     happiness:
       typeof raw.happiness === 'number' && Number.isFinite(raw.happiness)
         ? Math.max(0, Math.min(100, Math.round(raw.happiness)))

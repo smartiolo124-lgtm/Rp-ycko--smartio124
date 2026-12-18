@@ -400,29 +400,95 @@ export const PhoneNotesApp: React.FC<{
 };
 
 // --- 6. GALLERY APP ---
-export const PhoneGalleryApp: React.FC<{ save: SaveGame }> = ({ save }) => {
+export const PhoneGalleryApp: React.FC<{
+  save: SaveGame;
+  onUpdateSave?: (next: SaveGame) => void;
+}> = ({ save, onUpdateSave }) => {
   const photos = save.galleryPhotos || [];
+  const totalSpotted = save.electronics?.spottedPhotosCount ?? 0;
+
+  const handleDelete = (photoId: string) => {
+    if (!onUpdateSave) return;
+    onUpdateSave({
+      ...save,
+      galleryPhotos: (save.galleryPhotos || []).filter((p) => p.id !== photoId),
+    });
+  };
+
   return (
     <div className="h-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-3.5 space-y-3 overflow-y-auto">
-      <div>
-        <p className="font-display text-sm font-semibold">Galeria ({photos.length})</p>
-        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-          Zrób zdjęcie w Garażu 3D lub Salonach, aby pojawiło się tutaj.
-        </p>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <p className="font-display text-sm font-semibold">Galeria ({photos.length})</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Zdjęcia z aparatu (klawisz P), Garażu 3D i Salonów.
+          </p>
+        </div>
+        {totalSpotted > 0 && (
+          <span className="shrink-0 rounded-md bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-300">
+            {totalSpotted} ujęć
+          </span>
+        )}
       </div>
 
       {photos.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-xs text-slate-500">
-          Brak zapisanych zdjęć samochodów. Otwórz podgląd 3D auta i kliknij przycisk „Zdjęcie”.
+          Brak zapisanych zdjęć samochodów. Kup aparat w Galerii Amber Mall i wciśnij klawisz P w mieście lub użyj przycisku „Zdjęcie” w Garażu.
         </div>
       ) : (
         <div className="space-y-3">
           {photos.map((p) => (
-            <div key={p.id} className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-              <img src={p.dataUrl} alt={p.title} className="w-full h-36 object-cover" />
-              <div className="p-2.5 flex justify-between items-center text-[11px]">
-                <span className="font-medium truncate">{p.title}</span>
-                <span className="font-mono text-slate-400 shrink-0">{p.date}</span>
+            <div
+              key={p.id}
+              className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+            >
+              <div className="relative">
+                <img src={p.dataUrl} alt={p.title} className="w-full h-36 object-cover" />
+                <div className="absolute top-1.5 left-1.5 flex items-center gap-1 flex-wrap">
+                  {p.isSportsCar && (
+                    <span className="rounded bg-rose-600/90 px-1.5 py-0.5 text-[9px] font-black text-white shadow">
+                      SPORT
+                    </span>
+                  )}
+                  {p.usedFlash && (
+                    <span className="rounded bg-amber-400/95 px-1.5 py-0.5 text-[9px] font-black text-slate-950 shadow">
+                      FLASH
+                    </span>
+                  )}
+                  {typeof p.photoRating === 'number' && p.photoRating > 0 && (
+                    <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                      {'★'.repeat(Math.min(5, Math.max(1, p.photoRating)))}
+                    </span>
+                  )}
+                </div>
+                {onUpdateSave && (
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(p.id)}
+                    className="absolute top-1.5 right-1.5 rounded bg-slate-950/75 hover:bg-rose-600 px-1.5 py-0.5 text-[9px] font-bold text-white cursor-pointer transition"
+                    title="Usuń zdjęcie"
+                  >
+                    Usuń
+                  </button>
+                )}
+              </div>
+              <div className="p-2.5 space-y-0.5 text-[11px]">
+                <div className="flex justify-between items-center gap-2">
+                  <span className="font-semibold truncate">{p.title}</span>
+                  <span className="font-mono text-[10px] text-slate-400 shrink-0">{p.date}</span>
+                </div>
+                {(p.cameraModel || (p.spotterRewardPln ?? 0) > 0) && (
+                  <div className="flex justify-between items-center text-[10px] text-slate-500 dark:text-slate-400">
+                    <span className="truncate">
+                      {p.cameraModel ? p.cameraModel : p.scenery}
+                    </span>
+                    {(p.spotterRewardPln ?? 0) > 0 && (
+                      <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                        +{p.spotterRewardPln} zł
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           ))}

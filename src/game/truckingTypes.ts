@@ -28,12 +28,12 @@ export type TruckBrand =
   | 'Renault Trucks'
   | 'Iveco';
 
-export type TruckBodyTypeId = 'kontener' | 'plandeka' | 'chlodnia' | 'skrzynia';
+export type TruckBodyTypeId = 'kontener' | 'plandeka' | 'chlodnia' | 'skrzynia' | 'wywrotka';
 
 export interface TruckBodyVariantSpec {
   id: string;
   bodyType: TruckBodyTypeId;
-  bodyTypeLabel: 'Kontener' | 'Plandeka' | 'Chłodnia' | 'Skrzynia otwarta';
+  bodyTypeLabel: 'Kontener' | 'Plandeka' | 'Chłodnia' | 'Skrzynia otwarta' | 'Wywrotka';
   wheelbaseLabel: string;
   cargoLengthM: number;
   cargoWidthM: number;
@@ -47,6 +47,7 @@ export type TrailerTypeId =
   | 'curtainsider'
   | 'reefer'
   | 'tanker'
+  | 'tipper'
   | 'car_carrier'
   | 'container'
   | 'lowboy';
@@ -54,6 +55,7 @@ export type TrailerTypeId =
 export type CargoTypeId =
   | 'food'
   | 'construction'
+  | 'bulk_aggregates'
   | 'cars'
   | 'containers'
   | 'fuel'
@@ -285,6 +287,34 @@ export interface UsedTruckOffer {
   highlights: string;
 }
 
+export type TruckLiveStatus =
+  | 'w_trasie'
+  | 'zaladunek'
+  | 'rozladunek'
+  | 'postoj'
+  | 'awaria'
+  | 'powrot_do_bazy';
+
+export interface TruckRentalMetadata {
+  contractId?: string;
+  startDate: string;
+  endDate: string;
+  daysRented: number;
+  dailyRatePln: number;
+  baseRentalCostPln: number;
+  otherDriverSurchargePct: number;
+  totalPaidPln: number;
+  otherDriverDeclared: boolean;
+  employeePesel?: string | null;
+  assignedEmployeeName?: string | null;
+  portalName?: string;
+  accumulatedWearPenaltyPln: number;
+  scuffIncidents: number;
+  breakdownCount: number;
+  criminalCaseFiled?: boolean;
+  criminalCaseNumber?: string;
+}
+
 export interface OwnedTruck {
   uid: string;
   specId: string;
@@ -292,7 +322,7 @@ export interface OwnedTruck {
   model: string;
   plate: string;
   year: number;
-  purchaseType: 'owned' | 'credit' | 'leased';
+  purchaseType: 'owned' | 'credit' | 'leased' | 'rented';
   purchaseDate: string;
   purchasePrice: number;
   mileageKm: number;
@@ -306,6 +336,7 @@ export interface OwnedTruck {
   creditTotalMonths?: number;
   creditRemainingPrincipal?: number;
   creditAprPct?: number;
+  rentalMeta?: TruckRentalMetadata;
   horsepower?: number;
   displacementL?: number;
   engineLabel?: string;
@@ -315,6 +346,12 @@ export interface OwnedTruck {
   dmcLabel?: string;
   monthlyInsurance: number;
   assignedDriverId: string | null; // null = player's truck or unassigned
+  assignedTrailerUid?: string | null;
+  paintHex?: string;
+  companyLiveryLabel?: string;
+  liveStatus?: TruckLiveStatus;
+  currentLocationLabel?: string;
+  lastServicedDate?: string;
   requiredLicenseCategory?: 'C' | 'CE';
   isSoloRigidTruck?: boolean;
   hasTrailer?: boolean;
@@ -338,6 +375,11 @@ export interface OwnedTrailer {
   uid: string;
   type: TrailerTypeId;
   name: string;
+  plate?: string;
+  assignedTruckUid?: string | null;
+  mileageKm?: number;
+  colorHex?: string;
+  lastServicedDate?: string;
   purchaseDate: string;
   purchasePrice: number;
   conditionPct: number;
@@ -401,6 +443,8 @@ export interface FreightOrder {
   clientCompany: string;
   originCity: string;
   destinationCity: string;
+  scope?: 'krajowe' | 'miedzynarodowe';
+  countryPairLabel?: string;
   cargoType: CargoTypeId;
   cargoLabel: string;
   trailerType: TrailerTypeId;
@@ -484,25 +528,129 @@ export interface TruckingFineRecord {
   paid: boolean;
 }
 
+export interface AiDriverCourseHistoryEntry {
+  id: string;
+  date: string;
+  orderId: string;
+  route: string;
+  cargoLabel: string;
+  distanceKm: number;
+  grossRevenuePln: number;
+  netProfitPln: number;
+  xpEarned: number;
+  onTime: boolean;
+  incidentSummary: string | null;
+}
+
+export type DriverRankId =
+  | 'Stażysta'
+  | 'Młodszy Kierowca'
+  | 'Kierowca Flotowy'
+  | 'Starszy Kierowca'
+  | 'Mistrz Transportu';
+
 export interface AiCompanyDriver {
   id: string;
   fullName: string;
+  firstName?: string;
+  lastName?: string;
+  pesel?: string;
   age: number;
   experienceYears: number;
   skillRating: number; // 1..100
   ecoDrivingRating: number; // 1..100
+  safetyRating?: number; // 1..100
+  cargoCareRating?: number; // 1..100
+  level?: number;
+  xp?: number;
+  xpToNextLevel?: number;
+  rank?: DriverRankId;
   hasCatCE: boolean;
   hasAdr: boolean;
   monthlySalaryPln: number;
+  accruedSalaryPln?: number;
   hiredDate: string;
   assignedTruckUid: string | null;
+  activeDispatchId?: string | null;
+  currentLocationLabel?: string;
   totalOrdersCompleted: number;
   onTimeOrders?: number;
   lateOrders?: number;
   lastDeliveryOnTime?: boolean;
   totalRevenueGenerated: number;
   workHistoryNote: string;
+  tripHistory?: AiDriverCourseHistoryEntry[];
   status: 'active_route' | 'resting' | 'idle_no_truck';
+}
+
+export interface CompanyActiveDispatch {
+  id: string;
+  order: FreightOrder;
+  driverId: string | null;
+  driverName: string;
+  truckUid: string;
+  truckName: string;
+  trailerUid: string | null;
+  trailerName: string | null;
+  isPlayerSelfOrder: boolean;
+  phase: 'loading' | 'en_route' | 'unloading' | 'breakdown' | 'returning';
+  progressKm: number;
+  totalDistanceKm: number;
+  loadingMinutesLeft: number;
+  unloadingMinutesLeft: number;
+  breakdownMinutesLeft: number;
+  returningProgressPct: number;
+  elapsedMinutes: number;
+  currentSpeedKmh: number;
+  currentLocationLabel: string;
+  worldX: number;
+  worldY: number;
+  angle: number;
+  incidents: string[];
+  fuelUsedLiters: number;
+  fuelCostPln: number;
+  tollsPaidPln: number;
+  repairCostPln: number;
+  delayPenaltyPln: number;
+  cargoDamagePct: number;
+  cargoDamagePenaltyPln: number;
+  accruedDriverWagePln: number;
+  startedDate: string;
+  startedTimeMinutes: number;
+}
+
+export interface CompanyTripSettlementReport {
+  id: string;
+  date: string;
+  timeLabel: string;
+  orderId: string;
+  dispatchId: string;
+  route: string;
+  scope: 'krajowe' | 'miedzynarodowe';
+  cargoLabel: string;
+  distanceKm: number;
+  driverId: string | null;
+  driverName: string;
+  isPlayerDriven: boolean;
+  truckUid: string;
+  truckName: string;
+  trailerName: string | null;
+  grossRevenuePln: number;
+  punctualityBonusPln: number;
+  fuelCostPln: number;
+  tollCostPln: number;
+  driverWagePln: number;
+  taxAndCompanyFeesPln: number;
+  repairAndDamageCostPln: number;
+  delayAndCargoPenaltyPln: number;
+  netProfitPln: number;
+  driverXpEarned: number;
+  driverLevelBefore: number;
+  driverLevelAfter: number;
+  onTime: boolean;
+  cargoDamagePct: number;
+  incidents: string[];
+  summaryNote: string;
 }
 
 export interface CompanyBaseTierSpec {
@@ -556,6 +704,12 @@ export interface TransportCompanyState {
   onTimeDeliveriesCount?: number;
   lateDeliveriesCount?: number;
   totalPunctualityBonusesPln?: number;
+  companyFreightBoard?: FreightOrder[];
+  companyFreightBoardLastRefreshDate?: string;
+  activeDispatches?: CompanyActiveDispatch[];
+  settlementReports?: CompanyTripSettlementReport[];
+  unreadSettlementIds?: string[];
+  companyColorHex?: string;
 }
 
 export interface TruckingEconomySummary {
@@ -568,6 +722,34 @@ export interface TruckingEconomySummary {
   totalLeasingPaid: number;
   totalInsurancePaid: number;
   totalTaxesPaid: number;
+}
+
+export interface LiveTruckPositionEntry {
+  x: number;
+  y: number;
+  angle: number;
+  trailerAngle?: number;
+  updatedAtMs?: number;
+  speedKmh?: number;
+  liveStatus?: TruckLiveStatus;
+  locationLabel?: string;
+  driverName?: string | null;
+  routeSummary?: string;
+  isPlayerInside?: boolean;
+}
+
+export interface LivePlayerScenerySnapshot {
+  vehicleCarId: string | null;
+  truckUid: string | null;
+  vehicleName: string | null;
+  isTruckCatC: boolean;
+  mode: 'walking' | 'manual_drive' | 'auto_drive' | 'passenger' | 'inside';
+  engineRunning: boolean;
+  speedKmh: number;
+  locationLabel: string;
+  x: number;
+  y: number;
+  updatedAtMs: number;
 }
 
 export interface TruckingState {
@@ -596,4 +778,6 @@ export interface TruckingState {
   ledger: CompanyLedgerEntry[];
   company: TransportCompanyState;
   lastMonthlyBillingMonth: string | null;
+  liveTruckPositions?: Record<string, LiveTruckPositionEntry>;
+  livePlayerScenery?: LivePlayerScenerySnapshot | null;
 }

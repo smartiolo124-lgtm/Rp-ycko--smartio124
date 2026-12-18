@@ -10,6 +10,7 @@ export type ActiveTab =
   | 'parents'
   | 'work'
   | 'trucking'
+  | 'manufacturing'
   | 'trading'
   | 'loans'
   | 'casino'
@@ -68,6 +69,10 @@ export interface PlayerElectronicsState {
   /** Last in-game date ISO or minute marker for remote PC/laptop task cooldown tracking */
   lastRemoteGigDate?: string | null;
   remoteGigsToday?: number;
+  /** Number of sports cars photographed with a camera */
+  spottedPhotosCount?: number;
+  /** Recent photographed car keys with ISO date to prevent spam payouts on the exact same car */
+  spottedCarLog?: Record<string, string>;
 }
 
 export interface PlayerHomeGymState {
@@ -583,6 +588,35 @@ export interface PlayerNewsArticle {
   promile?: number;
   carLabel?: string;
   urgent?: boolean;
+}
+
+export type SafeTierId = 'safe_mini' | 'safe_medium' | 'safe_large' | 'safe_vault';
+
+export interface PlayerSafeState {
+  ownedSafeId: SafeTierId | null;
+  storedCash: number;
+  purchasedAtDate?: string;
+}
+
+export interface RobberyReportRecord {
+  id: string;
+  caseNumber?: string;
+  date: string;
+  timeMinutes: number;
+  locationLabel: string;
+  groupSize: number;
+  weaponUsed: 'knife' | 'firearm';
+  robbersDesc: string;
+  cashStolen: number;
+  playerInjured: boolean;
+  reportedToPolice: boolean;
+  reportedChannel?: 'telefon_112' | 'komisariat';
+  reportedAtDate?: string;
+  reportedAtTimeMinutes?: number;
+  status: 'unreported' | 'poszukiwania' | 'zatrzymano_sprawce' | 'umorzono';
+  cashRecovered?: number;
+  resolutionNote?: string;
+  resolveAfterEpochMinutes?: number;
 }
 
 export interface DriverRobberyCrimeRecord {
@@ -2444,6 +2478,13 @@ export interface GalleryPhoto {
   date: string;
   scenery: string;
   dataUrl: string;
+  isSportsCar?: boolean;
+  usedFlash?: boolean;
+  cameraModel?: string;
+  photoRating?: number; // 1..5 stars
+  spotterRewardPln?: number;
+  carLabel?: string;
+  carHp?: number;
 }
 
 export interface PhoneNote {
@@ -2697,6 +2738,7 @@ export interface SaveGame {
   careerHistory?: CareerHistoryEntry[];
   industryExperience?: Partial<Record<SkillDomainId, number>>;
   interactiveJobs?: import('./interactiveJobs').InteractiveJobsState;
+  jobCareer?: Record<string, import('./jobCareerSystem').JobCareerRecord>;
   mord?: import('./mordSystem').MordState;
   bankAml?: import('./bankAmlSystem').BankAmlState;
   adulthoodHousing?: import('./adulthoodHousing').AdulthoodHousingState;
@@ -2888,6 +2930,32 @@ export interface SaveGame {
 
   // Permanent per-vehicle custom photo scenery settings (Moje Pojazdy app)
   customVehicleScenery?: Record<string, CustomVehicleSceneryConfig>;
+
+  // Home Safe (purchasable tiers with varying cash capacity — immune to night muggings)
+  safeState?: PlayerSafeState;
+
+  // Street Robbery / Night Mugging reports & police investigations
+  robberyReports?: RobberyReportRecord[];
+
+  // Own Production / Manufacturing Company (beverages, snacks, cosmetics, etc.)
+  manufacturing?: import('./manufacturingTypes').ManufacturingCompanyState | null;
+
+  // Wholesale illegal substances bought in bulk kg from anonymous .onion site for border runs
+  wholesaleContraband?: import('./borderAndWholesale').WholesaleContrabandLoad[];
+  borderCrossingStats?: import('./borderAndWholesale').BorderCrossingStats;
+
+  // Permanent end-of-career record (fatal car crash without seatbelts OR murdered in robbery — no continue allowed)
+  careerEnded?: {
+    reason: 'fatal_car_crash' | 'murdered_in_robbery';
+    date: string;
+    timeMinutes: number;
+    speedKmh: number;
+    carLabel: string;
+    locationLabel: string;
+    hadSeatbelt: boolean;
+    killerDesc?: string;
+    summary: string;
+  } | null;
 
   // Events & Last Skip Summary
   events: LifeEventItem[];

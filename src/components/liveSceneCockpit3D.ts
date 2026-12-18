@@ -746,11 +746,11 @@ export function renderLiveWorldCockpit3D(
   // Baltic Sea & Beach on southern coast
   if (camY > 36500) {
     drawGroundRect(
-      { x: 0, y: SEA_BEACH_Y_TOP, w: 45000, h: SEA_WATER_Y_TOP - SEA_BEACH_Y_TOP },
+      { x: 0, y: SEA_BEACH_Y_TOP, w: 56800, h: SEA_WATER_Y_TOP - SEA_BEACH_Y_TOP },
       lighting.phase === 'night' ? '#474337' : '#d6c192'
     );
     drawGroundRect(
-      { x: 0, y: SEA_WATER_Y_TOP, w: 45000, h: 4200 },
+      { x: 0, y: SEA_WATER_Y_TOP, w: 56800, h: 4200 },
       lighting.phase === 'night' ? '#082f49' : '#0284c7'
     );
   }

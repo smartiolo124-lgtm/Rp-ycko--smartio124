@@ -938,9 +938,9 @@ export const PrisonPanel: React.FC<PrisonPanelProps> = ({
                   Historia wniosków o przepustki ({prison.passHistory?.length})
                 </p>
                 <div className="space-y-1 max-h-24 overflow-y-auto pr-0.5">
-                  {(prison.passHistory ?? []).slice(0, 5).map((p) => (
+                  {(prison.passHistory ?? []).slice(0, 5).map((p, idx) => (
                     <div
-                      key={p.id}
+                      key={`${p.id}_${idx}`}
                       className="rounded-lg border border-slate-800 bg-slate-950/80 px-2 py-1.5 text-[10px] flex items-center justify-between gap-2"
                     >
                       <span className="text-slate-300 truncate">

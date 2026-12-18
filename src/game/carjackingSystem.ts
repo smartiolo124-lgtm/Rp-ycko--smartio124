@@ -2312,9 +2312,9 @@ export function getDziuplaSaleQuotes(car: OwnedCar, kosaBonus = false): DziuplaS
   const r3 = hashCarQuoteSeed(`${car.id}_${car.plateNumber}_q3`);
   const bonusPct = kosaBonus ? 5 : 0;
 
-  const quickPct = Math.round(40 + r1 * 4 + bonusPct); // 40% - 44% (+5% Kosa)
-  const partsPct = Math.round(45 + r2 * 4 + bonusPct); // 45% - 49% (+5% Kosa)
-  const exportPct = Math.round(50 + r3 * 6 + bonusPct); // 50% - 56% (+5% Kosa)
+  const quickPct = Math.min(60, Math.round(30 + r1 * 8 + bonusPct)); // 30% - 38% (+5% Kosa, max 60%)
+  const partsPct = Math.min(60, Math.round(39 + r2 * 9 + bonusPct)); // 39% - 48% (+5% Kosa, max 60%)
+  const exportPct = Math.min(60, Math.round(49 + r3 * 9 + bonusPct)); // 49% - 58% (+5% Kosa, max 60%)
 
   const round10 = (v: number) => Math.max(3200, Math.round(v / 10) * 10);
 
@@ -2501,6 +2501,12 @@ export function sellCarAtDziuplaFence(
   message?: string;
 } {
   const hideout = getSafeHideoutBase(state);
+  if (!hideout.ownedHideoutIds || hideout.ownedHideoutIds.length === 0) {
+    return {
+      nextState: state,
+      error: 'Aby sprzedać skradziony pojazd, musisz najpierw posiadać własny garaż (Dziuplę poza miastem).',
+    };
+  }
   const car =
     source === 'active_drive'
       ? (state.ownedCars || []).find((c) => c.id === carId)

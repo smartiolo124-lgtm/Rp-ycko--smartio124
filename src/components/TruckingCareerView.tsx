@@ -66,6 +66,23 @@ export const TruckingCareerView: React.FC<TruckingCareerViewProps> = ({
   const bankBal = typeof save.bankBalance === 'number' ? save.bankBalance : save.balance;
   const cashBal = save.cashBalance ?? 0;
   const unpaidCount = t.finesHistory.filter((f) => !f.paid).length;
+  const liveScenery = t.livePlayerScenery;
+  const activeCompanyDispatches = t.company.activeDispatches || [];
+  const activeSceneryCar = (save.ownedCars || []).find((c) => c.id === save.selectedCarId) ?? null;
+  const activeTruck =
+    t.ownedTrucks.find((tr) => tr.uid === t.activeTruckUid) ||
+    t.ownedTrucks.find((tr) => tr.linkedOwnedCarId === save.selectedCarId) ||
+    null;
+  const sceneryModeLabel =
+    liveScenery?.mode === 'manual_drive'
+      ? `Jazda ręczna (${liveScenery.speedKmh} km/h)`
+      : liveScenery?.mode === 'auto_drive'
+        ? `Autopilot (${liveScenery.speedKmh} km/h)`
+        : liveScenery?.mode === 'passenger'
+          ? 'Pasażer w pojeździe'
+          : liveScenery?.mode === 'inside'
+            ? 'Wewnątrz budynku'
+            : 'Pieszo w mieście';
 
   const handleNotify = (type: 'ok' | 'err', text: string) => {
     setNotice({ type, text });
@@ -74,7 +91,7 @@ export const TruckingCareerView: React.FC<TruckingCareerViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Career Header & Payment Switcher */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6">
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
         <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
           <div className="space-y-1">
             <p className="text-xs font-semibold text-blue-600 dark:text-blue-400">
@@ -117,6 +134,46 @@ export const TruckingCareerView: React.FC<TruckingCareerViewProps> = ({
                 Gotówka
               </button>
             </div>
+          </div>
+        </div>
+
+        {/* Live Scenery Synchronization Bar */}
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 px-4 py-2.5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 text-xs">
+          <div>
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 block">
+              Stan w scenerii na żywo
+            </span>
+            <span className="font-bold text-slate-900 dark:text-slate-100 font-mono">
+              {sceneryModeLabel}
+            </span>
+          </div>
+          <div>
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 block">
+              Aktualna lokalizacja
+            </span>
+            <span className="font-bold text-slate-900 dark:text-slate-100 truncate block">
+              {liveScenery?.locationLabel || activeTruck?.currentLocationLabel || activeSceneryCar?.parkedAtZoneLabel || 'Miasto / Baza Żerań-CARGO'}
+            </span>
+          </div>
+          <div>
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 block">
+              Wybrany pojazd w scenerii
+            </span>
+            <span className="font-bold text-slate-900 dark:text-slate-100 truncate block">
+              {activeTruck
+                ? `${activeTruck.brand} ${activeTruck.model} (${Math.round(activeTruck.fuelLiters)}/${activeTruck.fuelTankLiters} L · ${Math.round(activeTruck.conditionPct)}%)`
+                : activeSceneryCar
+                  ? `${activeSceneryCar.config.brand} ${activeSceneryCar.config.modelName} (${Math.round(activeSceneryCar.fuelPct ?? 100)}%)`
+                  : 'Brak wybranego pojazdu'}
+            </span>
+          </div>
+          <div>
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 block">
+              Flota na mapie świata
+            </span>
+            <span className="font-bold text-slate-900 dark:text-slate-100 font-mono">
+              {t.ownedTrucks.length} TIR-ów ({activeCompanyDispatches.length} w trasie · {Math.max(0, t.ownedTrucks.length - activeCompanyDispatches.length)} postój)
+            </span>
           </div>
         </div>
       </div>
@@ -167,7 +224,8 @@ export const TruckingCareerView: React.FC<TruckingCareerViewProps> = ({
           const active = subTab === tab.id;
           const showDot =
             (tab.id === 'itd' && (Boolean(t.pendingInspection) || unpaidCount > 0)) ||
-            (tab.id === 'orders' && Boolean(t.activeOrder));
+            (tab.id === 'orders' && Boolean(t.activeOrder)) ||
+            (tab.id === 'company' && ((t.company.unreadSettlementIds?.length ?? 0) > 0 || (t.company.activeDispatches?.length ?? 0) > 0));
           return (
             <button
               key={tab.id}

@@ -1462,6 +1462,24 @@ export const MILITARIA_ITEMS: ZabkaItemSpec[] = [
     intimidationBonus: 0.03,
     description: 'Zestaw 10 wkładów gazowo-pieprzowych do pistoletów i rewolwerów gazowych z działu Militaria.',
   },
+  {
+    id: 'pepper_spray_hand',
+    name: 'Ręczny gaz pieprzowy obronny (50 ml, 18+)',
+    price: 89,
+    category: 'militaria',
+    militariaSlot: 'ammo',
+    icon: '🧴',
+    requiresAdult: true,
+    isAlcohol: false,
+    actionVerb: 'Wyposaż',
+    effectSummary: 'Samoobrona nocą: możesz użyć przy napadzie (może odpędzić napastników lub ich rozzłościć)',
+    intoxDelta: 0,
+    energyDelta: 0,
+    restDelta: 0,
+    stressDelta: 0,
+    intimidationBonus: 0.25,
+    description: 'Kieszonkowy miotacz gazu pieprzowego w żelu. Przydatny w ciemnych zaułkach — potrafi odstraszyć rabusia, lecz wobec uzbrojonej grupy może sprowokować agresję.',
+  },
 ];
 
 // ============================================================================

@@ -1,10 +1,18 @@
 import { ShowroomBrandName } from '../game/cars';
-import { ActiveCarjackingScene } from '../game/carjackingSystem';
+import { ActiveCarjackingScene, ensureTrafficCarVehicleIdentity } from '../game/carjackingSystem';
+import { COMPANY_TRUCK_YARD_BAYS } from '../game/companyLiveTrucks';
 import type { VehicleSeatId } from '../game/hitchhikeAndSeatSystem';
 import { InPostParcelItem } from '../game/interactiveJobs';
+import type { TrailerTypeId, TruckBodyTypeId, TruckBrand, TruckLiveStatus } from '../game/truckingTypes';
 import { ParentsVehicleSpec, PoliceOfficerUnit } from '../game/types';
 import { ActiveUberDriverRide } from '../game/uberDriverSystem';
 import { LiveWeatherState } from '../game/weatherSeasons';
+import {
+  CITY_TRAFFIC_INTERSECTIONS,
+  getIntersectionSignalState,
+  type SignalColor,
+} from '../game/trafficSignals';
+import { getBorderQueueVisualVehicles } from '../game/borderAndWholesale';
 import {
   A2_COASTAL_EXTENSION_RECT,
   A2_EB_LANES,
@@ -219,6 +227,17 @@ import {
   WORLD_BRIDGES,
   WORLD_VIADUCTS,
   WORLD_TOLL_BOOTHS,
+  BORDER_HIGHWAY_RECT,
+  BORDER_PLAZA_RECT,
+  BORDER_INSPECTION_BAY_RECT,
+  BORDER_SOUTH_PARKING_RECT,
+  BORDER_DROPOFF_COMPOUND_RECT,
+  BORDER_DROPOFF_PAD_RECT,
+  BORDER_TURNAROUND_RECT,
+  BORDER_CHECKPOINT_LINE_X,
+  BORDER_FOREIGN_START_X,
+  BORDER_ROAD_START_X,
+  BORDER_ROAD_END_X,
   WORLD_DIRECTION_SIGNS,
   WORLD_FIELDS,
   WORLD_MOCKUP_BUILDINGS,
@@ -481,6 +500,33 @@ export interface DrawableUberVehicle {
   phase: 'pickup' | 'boarding' | 'driving' | 'dropoff' | 'leaving';
 }
 
+export interface CompanyLiveTruckDrawable {
+  truckUid: string;
+  brand: TruckBrand;
+  model: string;
+  plateNumber: string;
+  paintHex: string;
+  isSoloRigid: boolean;
+  hasTrailer: boolean;
+  trailerType?: TrailerTypeId;
+  trailerHex: string;
+  truckBodyType?: TruckBodyTypeId;
+  bodyTypeLabel?: string;
+  companyLiveryLabel?: string;
+  driverName?: string | null;
+  liveStatus: TruckLiveStatus;
+  statusLabel: string;
+  routeSummary: string;
+  x: number;
+  y: number;
+  angle: number;
+  trailerAngle: number;
+  speedKmh: number;
+  braking: boolean;
+  hazardBlink: boolean;
+  blinkerDir?: 'left' | 'right' | null;
+}
+
 export interface DrawablePlayerVehicle {
   x: number;
   y: number;
@@ -506,6 +552,16 @@ export interface DrawablePlayerVehicle {
   customTopDownRotationDeg?: 0 | 90 | 180 | 270;
   driftSlipAngle?: number;
   wheelieActive?: boolean;
+  isTruckCatC?: boolean;
+  isSoloRigidTruck?: boolean;
+  hasTrailer?: boolean;
+  trailerAngle?: number;
+  trailerHex?: string;
+  trailerType?: TrailerTypeId;
+  truckBodyType?: TruckBodyTypeId;
+  bodyTypeLabel?: string;
+  companyLiveryLabel?: string;
+  truckBrand?: TruckBrand;
 }
 
 export function drawRoundedRect(
@@ -542,6 +598,8 @@ export function drawTopDownTruckRig(
     hasTrailer: boolean;
     trailerAngle: number;
     trailerHex: string;
+    trailerType?: TrailerTypeId;
+    truckBodyType?: TruckBodyTypeId;
     headlightsOn: boolean;
     drlOn?: boolean;
     braking: boolean;
@@ -553,18 +611,22 @@ export function drawTopDownTruckRig(
     blinkerOn?: boolean;
     hazardBlink?: boolean;
     bodyTypeLabel?: string;
+    companyLiveryLabel?: string;
+    truckBrand?: TruckBrand;
   }
 ) {
   const {
     x,
     y,
     angle,
-    scale = 1,
+    scale = 1.24,
     paintHex,
     isSoloRigid,
     hasTrailer,
     trailerAngle,
     trailerHex,
+    trailerType = 'curtainsider',
+    truckBodyType = 'kontener',
     headlightsOn,
     drlOn = false,
     braking,
@@ -575,19 +637,21 @@ export function drawTopDownTruckRig(
     blinkerDir = null,
     blinkerOn = false,
     hazardBlink = false,
+    companyLiveryLabel,
+    truckBrand,
   } = params;
 
-  const cabLen = isSoloRigid ? 58 : 42;
-  const cabWid = 24;
-  const trailerLen = 84;
-  const trailerWid = 25;
+  const cabLen = isSoloRigid ? 76 : 48;
+  const cabWid = 32;
+  const trailerLen = 112;
+  const trailerWid = 33;
 
   // Draw articulated semi-trailer behind tractor fifth wheel when attached
   if (!isSoloRigid && hasTrailer) {
-    const fifthWheelOffset = -8;
+    const fifthWheelOffset = -11 * scale;
     const pivotX = x + Math.cos(angle) * fifthWheelOffset;
     const pivotY = y + Math.sin(angle) * fifthWheelOffset;
-    const trailerCenterOffset = -trailerLen * 0.44;
+    const trailerCenterOffset = -(trailerLen * 0.44) * scale;
     const tx = pivotX + Math.cos(trailerAngle) * trailerCenterOffset;
     const ty = pivotY + Math.sin(trailerAngle) * trailerCenterOffset;
 
@@ -597,8 +661,8 @@ export function drawTopDownTruckRig(
     ctx.scale(scale, scale);
 
     // Shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.34)';
-    drawRoundedRect(ctx, -trailerLen / 2 + 2, -trailerWid / 2 + 3, trailerLen, trailerWid, 4);
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    drawRoundedRect(ctx, -trailerLen / 2 + 2.5, -trailerWid / 2 + 3.5, trailerLen, trailerWid, 4.5);
     ctx.fill();
 
     if (highlight) {
@@ -608,46 +672,163 @@ export function drawTopDownTruckRig(
       ctx.stroke();
     }
 
-    // Trailer body
-    ctx.fillStyle = trailerHex || '#e2e8f0';
-    drawRoundedRect(ctx, -trailerLen / 2, -trailerWid / 2, trailerLen, trailerWid, 3.5);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
+    // Dual / triple trailer tires peeking slightly
+    ctx.fillStyle = '#0f172a';
+    for (const ax of [-trailerLen / 2 + 12, -trailerLen / 2 + 21, -trailerLen / 2 + 30]) {
+      ctx.fillRect(ax - 3.5, -trailerWid / 2 - 1, 7, 2);
+      ctx.fillRect(ax - 3.5, trailerWid / 2 - 1, 7, 2);
+    }
 
-    // Roof ribs
-    ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
-    ctx.lineWidth = 1;
-    for (let rx = -trailerLen / 2 + 12; rx < trailerLen / 2 - 6; rx += 12) {
-      ctx.beginPath();
-      ctx.moveTo(rx, -trailerWid / 2 + 2);
-      ctx.lineTo(rx, trailerWid / 2 - 2);
+    if (trailerType === 'tanker') {
+      // Cylindrical aluminum tanker barrel
+      const grad = ctx.createLinearGradient(0, -trailerWid / 2, 0, trailerWid / 2);
+      grad.addColorStop(0, '#94a3b8');
+      grad.addColorStop(0.35, '#f1f5f9');
+      grad.addColorStop(0.65, '#cbd5e1');
+      grad.addColorStop(1, '#64748b');
+      ctx.fillStyle = grad;
+      drawRoundedRect(ctx, -trailerLen / 2, -trailerWid / 2 + 1.5, trailerLen, trailerWid - 3, 10);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.lineWidth = 1.2;
       ctx.stroke();
+      // Manway hatches & ADR orange placard
+      ctx.fillStyle = '#334155';
+      for (const hx of [-26, 0, 26]) {
+        ctx.beginPath();
+        ctx.arc(hx, 0, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(-trailerLen / 2 + 3, -5, 5, 10);
+    } else if (trailerType === 'car_carrier') {
+      // Open double-deck car carrier (Laweta) with 3 colorful cars on top
+      ctx.fillStyle = '#1e3a8a';
+      drawRoundedRect(ctx, -trailerLen / 2, -trailerWid / 2 + 1, trailerLen, trailerWid - 2, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#60a5fa';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      // Steel ramp rails
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(-trailerLen / 2 + 3, -trailerWid / 2 + 4, trailerLen - 6, 4);
+      ctx.fillRect(-trailerLen / 2 + 3, trailerWid / 2 - 8, trailerLen - 6, 4);
+      const miniColors = ['#ef4444', '#f8fafc', '#38bdf8'];
+      [-34, 0, 34].forEach((cx, ci) => {
+        ctx.fillStyle = miniColors[ci % miniColors.length];
+        drawRoundedRect(ctx, cx - 13, -8.5, 26, 17, 4);
+        ctx.fill();
+        ctx.fillStyle = '#0f172a';
+        drawRoundedRect(ctx, cx - 4, -6.5, 10, 13, 2);
+        ctx.fill();
+      });
+    } else if (trailerType === 'tipper') {
+      // Ribbed dump bed (Wywrotka)
+      ctx.fillStyle = trailerHex || '#94a3b8';
+      drawRoundedRect(ctx, -trailerLen / 2, -trailerWid / 2, trailerLen, trailerWid, 3.5);
+      ctx.fill();
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      // Recessed cargo bed (gravel/aggregates)
+      ctx.fillStyle = '#57534e';
+      drawRoundedRect(ctx, -trailerLen / 2 + 5, -trailerWid / 2 + 4, trailerLen - 12, trailerWid - 8, 2);
+      ctx.fill();
+      // Side reinforcement ribs
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.4;
+      for (let rx = -trailerLen / 2 + 16; rx < trailerLen / 2 - 12; rx += 16) {
+        ctx.beginPath();
+        ctx.moveTo(rx, -trailerWid / 2 + 1);
+        ctx.lineTo(rx, trailerWid / 2 - 1);
+        ctx.stroke();
+      }
+    } else if (trailerType === 'lowboy') {
+      // Lowboy heavy machinery platform + yellow excavator load
+      ctx.fillStyle = '#1e293b';
+      drawRoundedRect(ctx, -trailerLen / 2, -trailerWid / 2, trailerLen, trailerWid, 2.5);
+      ctx.fill();
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      // Heavy yellow machine on deck
+      ctx.fillStyle = '#eab308';
+      drawRoundedRect(ctx, -20, -10, 38, 20, 3);
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(18, -3, 24, 6); // boom arm
+    } else if (trailerType === 'container') {
+      // Corrugated sea container on chassis
+      ctx.fillStyle = trailerHex || '#0f766e';
+      drawRoundedRect(ctx, -trailerLen / 2, -trailerWid / 2, trailerLen, trailerWid, 2.5);
+      ctx.fill();
+      ctx.strokeStyle = '#042f2e';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 1.2;
+      for (let rx = -trailerLen / 2 + 8; rx < trailerLen / 2 - 5; rx += 6) {
+        ctx.beginPath();
+        ctx.moveTo(rx, -trailerWid / 2 + 2);
+        ctx.lineTo(rx, trailerWid / 2 - 2);
+        ctx.stroke();
+      }
+    } else {
+      // Curtainsider (Firanka) or Reefer (Chłodnia)
+      ctx.fillStyle = trailerType === 'reefer' ? '#f8fafc' : trailerHex || '#e2e8f0';
+      drawRoundedRect(ctx, -trailerLen / 2, -trailerWid / 2, trailerLen, trailerWid, 3.5);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.58)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      if (trailerType === 'reefer') {
+        // Thermo King front evaporator pod + blue stripe
+        ctx.fillStyle = '#cbd5e1';
+        drawRoundedRect(ctx, trailerLen / 2 - 11, -trailerWid / 2 + 4, 8, trailerWid - 8, 2);
+        ctx.fill();
+        ctx.fillStyle = '#0284c7';
+        ctx.fillRect(-trailerLen / 2 + 6, -trailerWid / 2 + 2, trailerLen - 20, 2.2);
+        ctx.fillRect(-trailerLen / 2 + 6, trailerWid / 2 - 4.2, trailerLen - 20, 2.2);
+      } else {
+        // Curtainsider roof ribs + company livery stripe
+        ctx.strokeStyle = 'rgba(100, 116, 139, 0.36)';
+        ctx.lineWidth = 1;
+        for (let rx = -trailerLen / 2 + 12; rx < trailerLen / 2 - 6; rx += 12) {
+          ctx.beginPath();
+          ctx.moveTo(rx, -trailerWid / 2 + 2);
+          ctx.lineTo(rx, trailerWid / 2 - 2);
+          ctx.stroke();
+        }
+        if (companyLiveryLabel) {
+          ctx.fillStyle = paintHex || '#2563eb';
+          ctx.fillRect(-trailerLen / 2 + 10, -2.5, trailerLen - 20, 5);
+        }
+      }
     }
 
     // Trailer brake / tail lights
     ctx.fillStyle = braking ? '#ff2b2b' : '#991b1b';
-    ctx.fillRect(-trailerLen / 2 - 0.5, -trailerWid / 2 + 2, 2.8, 5);
-    ctx.fillRect(-trailerLen / 2 - 0.5, trailerWid / 2 - 7, 2.8, 5);
+    ctx.fillRect(-trailerLen / 2 - 0.5, -trailerWid / 2 + 2, 3, 6);
+    ctx.fillRect(-trailerLen / 2 - 0.5, trailerWid / 2 - 8, 3, 6);
 
     // Trailer blinkers
     if (blinkerOn && (hazardBlink || blinkerDir === 'left')) {
       ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(-trailerLen / 2 - 0.5, -trailerWid / 2 + 0.5, 3, 3.2);
+      ctx.fillRect(-trailerLen / 2 - 0.5, -trailerWid / 2 + 0.5, 3.2, 3.5);
     }
     if (blinkerOn && (hazardBlink || blinkerDir === 'right')) {
       ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(-trailerLen / 2 - 0.5, trailerWid / 2 - 3.7, 3, 3.2);
+      ctx.fillRect(-trailerLen / 2 - 0.5, trailerWid / 2 - 4, 3.2, 3.5);
     }
 
     if (plateNumber) {
       ctx.save();
       ctx.rotate(Math.PI / 2);
-      ctx.fillStyle = 'rgba(15,23,42,0.72)';
-      ctx.font = 'bold 5px monospace';
+      ctx.fillStyle = 'rgba(15,23,42,0.75)';
+      ctx.font = 'bold 5.5px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(plateNumber, 0, trailerLen / 2 - 4);
+      ctx.fillText(plateNumber, 0, trailerLen / 2 - 4.5);
       ctx.restore();
     }
 
@@ -661,8 +842,8 @@ export function drawTopDownTruckRig(
   ctx.scale(scale, scale);
 
   // Drop shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.36)';
-  drawRoundedRect(ctx, -cabLen / 2 + 2.5, -cabWid / 2 + 3.5, cabLen, cabWid, 5);
+  ctx.fillStyle = 'rgba(0,0,0,0.38)';
+  drawRoundedRect(ctx, -cabLen / 2 + 2.5, -cabWid / 2 + 3.5, cabLen, cabWid, 5.5);
   ctx.fill();
 
   if (highlight) {
@@ -672,39 +853,62 @@ export function drawTopDownTruckRig(
     ctx.stroke();
   }
 
-  // Steered front wheels
+  // Steered front wheels & rear drive wheels
   const wheelTurn = Math.max(-0.45, Math.min(0.45, steerInput * 0.42));
-  for (const wy of [-cabWid / 2 - 1, cabWid / 2 - 2]) {
+  for (const wy of [-cabWid / 2 - 1.2, cabWid / 2 - 2]) {
     ctx.save();
-    ctx.translate(cabLen / 2 - 10, wy + 1.5);
+    ctx.translate(cabLen / 2 - 11, wy + 1.6);
     ctx.rotate(wheelTurn);
     ctx.fillStyle = '#0f172a';
-    ctx.fillRect(-4, -1.5, 8, 3);
+    ctx.fillRect(-4.5, -1.6, 9, 3.2);
     ctx.restore();
+    // Rear drive axle tires
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(-cabLen / 2 + 8, wy + 0.2, 9, 2.8);
   }
 
   if (isSoloRigid) {
-    // Cargo box behind rigid cab
-    const boxLen = cabLen * 0.62;
-    ctx.fillStyle = trailerHex || '#e2e8f0';
+    // Cargo body behind rigid cab
+    const boxLen = cabLen * 0.64;
+    const rigidFill =
+      truckBodyType === 'chlodnia'
+        ? '#f8fafc'
+        : truckBodyType === 'wywrotka'
+          ? '#94a3b8'
+          : truckBodyType === 'plandeka'
+            ? '#cbd5e1'
+            : trailerHex || '#e2e8f0';
+    ctx.fillStyle = rigidFill;
     drawRoundedRect(ctx, -cabLen / 2, -cabWid / 2, boxLen, cabWid, 3.5);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.5)';
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
     ctx.lineWidth = 1.1;
     ctx.stroke();
 
+    if (truckBodyType === 'wywrotka') {
+      ctx.fillStyle = '#57534e';
+      drawRoundedRect(ctx, -cabLen / 2 + 3, -cabWid / 2 + 3.5, boxLen - 7, cabWid - 7, 2);
+      ctx.fill();
+    } else if (truckBodyType === 'chlodnia') {
+      ctx.fillStyle = '#0284c7';
+      ctx.fillRect(-cabLen / 2 + 3, -cabWid / 2 + 2.5, boxLen - 6, 2);
+      ctx.fillRect(-cabLen / 2 + 3, cabWid / 2 - 4.5, boxLen - 6, 2);
+    }
+
     // Cab at front
     ctx.fillStyle = paintHex || '#2563eb';
-    drawRoundedRect(ctx, -cabLen / 2 + boxLen - 1, -cabWid / 2 + 0.8, cabLen * 0.39, cabWid - 1.6, 5);
+    drawRoundedRect(ctx, -cabLen / 2 + boxLen - 1, -cabWid / 2 + 0.8, cabLen * 0.37, cabWid - 1.6, 5);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.5)';
+    ctx.stroke();
   } else {
     // Chassis frame tail (fifth wheel plate)
     ctx.fillStyle = '#1e293b';
-    drawRoundedRect(ctx, -cabLen / 2, -cabWid / 2 + 3.5, cabLen * 0.44, cabWid - 7, 2.5);
+    drawRoundedRect(ctx, -cabLen / 2, -cabWid / 2 + 4, cabLen * 0.44, cabWid - 8, 2.5);
     ctx.fill();
     ctx.fillStyle = '#475569';
     ctx.beginPath();
-    ctx.arc(-cabLen / 2 + 8, 0, 4.5, 0, Math.PI * 2);
+    ctx.arc(-cabLen / 2 + 9, 0, 5, 0, Math.PI * 2);
     ctx.fill();
 
     // Tractor cab
@@ -714,35 +918,49 @@ export function drawTopDownTruckRig(
     ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
     ctx.lineWidth = 1.1;
     ctx.stroke();
+
+    // Cab roof air deflector / sleeper rib & brand badge stripe
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    drawRoundedRect(ctx, -cabLen * 0.08, -cabWid / 2 + 4, 8, cabWid - 8, 2);
+    ctx.fill();
+    if (truckBrand === 'Scania' || truckBrand === 'Volvo' || truckBrand === 'DAF') {
+      ctx.fillStyle = truckBrand === 'Scania' ? '#f8fafc' : truckBrand === 'DAF' ? '#facc15' : '#38bdf8';
+      ctx.fillRect(cabLen * 0.33, -cabWid / 2 + 5, 2.2, cabWid - 10);
+    }
   }
+
+  // Side mirrors (realistic TIR wing mirrors)
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(cabLen / 2 - 7, -cabWid / 2 - 3.5, 4, 3.5);
+  ctx.fillRect(cabLen / 2 - 7, cabWid / 2, 4, 3.5);
 
   // Windshield
   ctx.fillStyle = '#0f172a';
-  drawRoundedRect(ctx, cabLen / 2 - 11, -cabWid / 2 + 3, 7, cabWid - 6, 2.5);
+  drawRoundedRect(ctx, cabLen / 2 - 12, -cabWid / 2 + 3.5, 8, cabWid - 7, 2.5);
   ctx.fill();
 
   // Headlights / DRL
   if (headlightsOn || drlOn) {
     ctx.fillStyle = headlightsOn ? '#fef9c3' : '#e0f2fe';
-    ctx.fillRect(cabLen / 2 - 1.5, -cabWid / 2 + 2.5, 2.5, 5);
-    ctx.fillRect(cabLen / 2 - 1.5, cabWid / 2 - 7.5, 2.5, 5);
+    ctx.fillRect(cabLen / 2 - 1.5, -cabWid / 2 + 3, 2.5, 5.5);
+    ctx.fillRect(cabLen / 2 - 1.5, cabWid / 2 - 8.5, 2.5, 5.5);
   }
 
   // Cab rear tail/brake lights (visible on solo rigid or bobtail tractor)
   if (isSoloRigid || !hasTrailer) {
     ctx.fillStyle = braking ? '#ff2b2b' : '#991b1b';
-    ctx.fillRect(-cabLen / 2 - 0.5, -cabWid / 2 + 2, 2.5, 4.5);
-    ctx.fillRect(-cabLen / 2 - 0.5, cabWid / 2 - 6.5, 2.5, 4.5);
+    ctx.fillRect(-cabLen / 2 - 0.5, -cabWid / 2 + 2.5, 2.8, 5);
+    ctx.fillRect(-cabLen / 2 - 0.5, cabWid / 2 - 7.5, 2.8, 5);
   }
 
   // Front/cab blinkers
   if (blinkerOn && (hazardBlink || blinkerDir === 'left')) {
     ctx.fillStyle = '#fbbf24';
-    ctx.fillRect(cabLen / 2 - 2, -cabWid / 2 - 0.5, 3, 3);
+    ctx.fillRect(cabLen / 2 - 2, -cabWid / 2 - 0.5, 3.2, 3.2);
   }
   if (blinkerOn && (hazardBlink || blinkerDir === 'right')) {
     ctx.fillStyle = '#fbbf24';
-    ctx.fillRect(cabLen / 2 - 2, cabWid / 2 - 2.5, 3, 3);
+    ctx.fillRect(cabLen / 2 - 2, cabWid / 2 - 2.7, 3.2, 3.2);
   }
 
   ctx.restore();
@@ -5965,6 +6183,337 @@ function drawExpresswaysAndHighway(
       ctx.restore();
     }
 
+    // ------------------------------------------------------------------------
+    // FAR-EAST STRAIGHT BORDER HIGHWAY, INTERNATIONAL BORDER CROSSING PLAZA,
+    // QUEUED VEHICLES, RANDOM FULL INSPECTION BAY & FOREIGN DROP-OFF HUB
+    // ------------------------------------------------------------------------
+    {
+      ctx.save();
+      const bh = BORDER_HIGHWAY_RECT;
+      // 1. Long dead-straight border approach & foreign road (44960..56400)
+      ctx.fillStyle = '#57534e';
+      ctx.fillRect(bh.x - 10, bh.y - 18, bh.w + 30, bh.h + 36);
+      ctx.fillStyle = '#1f2937';
+      ctx.fillRect(bh.x, bh.y, bh.w, bh.h);
+
+      // Edge lines
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.78)';
+      ctx.fillRect(bh.x, bh.y + 10, bh.w, 3);
+      ctx.fillRect(bh.x, bh.y + bh.h - 13, bh.w, 3);
+
+      // Lane separators (matching A2 lanes!)
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.56)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([28, 22]);
+      for (const ly of [
+        (A2_WB_LANES[0] + A2_WB_LANES[1]) / 2,
+        (A2_WB_LANES[1] + A2_WB_LANES[2]) / 2,
+        (A2_EB_LANES[0] + A2_EB_LANES[1]) / 2,
+        (A2_EB_LANES[1] + A2_EB_LANES[2]) / 2,
+      ]) {
+        ctx.beginPath();
+        ctx.moveTo(bh.x + 20, ly);
+        ctx.lineTo(bh.x + bh.w - 20, ly);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // Median strip (broken open inside plaza & turnaround)
+      for (const [m1, m2] of [
+        [bh.x, 51260],
+        [53640, 55660],
+      ]) {
+        ctx.fillStyle = '#365314';
+        ctx.fillRect(m1, bh.y + 140, m2 - m1, 40);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(m1, bh.y + 146, m2 - m1, 4);
+        ctx.fillRect(m1, bh.y + 170, m2 - m1, 4);
+      }
+
+      // Red/white approach rumble strips before border queue
+      for (let rx = 49600; rx < 51240; rx += 90) {
+        ctx.fillStyle = rx % 180 === 0 ? 'rgba(239,68,68,0.5)' : 'rgba(248,250,252,0.45)';
+        ctx.fillRect(rx, bh.y + 150, 48, 20);
+      }
+
+      // Road stencils / distance paint along straight road
+      ctx.fillStyle = 'rgba(255,255,255,0.42)';
+      ctx.font = '900 18px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      for (const [sx, txt] of [
+        [46200, '→ GRANICA 6 km'],
+        [47800, '→ GRANICA 4,5 km'],
+        [49300, '→ GRANICA 3 km · ZWOLNIJ'],
+        [50650, 'KOLEJKA GRANICZNA · 30'],
+        [53920, 'STREFA ZAGRANICZNA · E30'],
+      ] as Array<[number, string]>) {
+        ctx.fillText(txt, sx, bh.y + 245);
+      }
+
+      // Turnaround loop at far eastern end of the road
+      const tr = BORDER_TURNAROUND_RECT;
+      ctx.fillStyle = '#1f2937';
+      drawRoundedRect(ctx, tr.x, tr.y, tr.w, tr.h, 80);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(250,204,21,0.72)';
+      ctx.lineWidth = 4;
+      drawRoundedRect(ctx, tr.x + 12, tr.y + 12, tr.w - 24, tr.h - 24, 70);
+      ctx.stroke();
+      ctx.fillStyle = '#334155';
+      drawRoundedRect(ctx, tr.x + 140, tr.y + 150, tr.w - 280, tr.h - 300, 40);
+      ctx.fill();
+      ctx.fillStyle = '#facc15';
+      ctx.font = '900 16px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('↺ NAWRÓT', tr.x + tr.w / 2, tr.y + tr.h / 2 + 6);
+
+      // 2. Massive Border Crossing Terminal Plaza (51300..53600)
+      const pl = BORDER_PLAZA_RECT;
+      ctx.fillStyle = '#475569';
+      drawRoundedRect(ctx, pl.x, pl.y, pl.w, pl.h, 18);
+      ctx.fill();
+      ctx.fillStyle = '#273142';
+      ctx.fillRect(pl.x, A2_Y_TOP - 8, pl.w, 336);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 4;
+      drawRoundedRect(ctx, pl.x, pl.y, pl.w, pl.h, 18);
+      ctx.stroke();
+
+      // Painted international border line (dashed red/white/green divider)
+      for (let by = pl.y + 10; by < pl.y + pl.h - 10; by += 28) {
+        ctx.fillStyle = (Math.floor(by / 28) % 2 === 0) ? '#ef4444' : '#ffffff';
+        ctx.fillRect(BORDER_FOREIGN_START_X - 4, by, 8, 18);
+      }
+
+      // North Random Full Inspection Bay (Kontrola Szczegółowa / Wyrywkowa)
+      const bay = BORDER_INSPECTION_BAY_RECT;
+      ctx.fillStyle = '#1e293b';
+      drawRoundedRect(ctx, bay.x, bay.y, bay.w, bay.h, 10);
+      ctx.fill();
+      // Diagonal amber hazard hatching on bay border
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 3;
+      drawRoundedRect(ctx, bay.x + 2, bay.y + 2, bay.w - 4, bay.h - 4, 10);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.25)';
+      ctx.lineWidth = 6;
+      for (let hx = bay.x + 20; hx < bay.x + bay.w - 20; hx += 64) {
+        ctx.beginPath();
+        ctx.moveTo(hx, bay.y + 4);
+        ctx.lineTo(hx + 28, bay.y + 34);
+        ctx.stroke();
+      }
+      // X-Ray Scanner Arch in inspection bay
+      const scanX = bay.x + 680;
+      ctx.fillStyle = '#0284c7';
+      drawRoundedRect(ctx, scanX - 24, bay.y + 14, 48, bay.h - 28, 6);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+      ctx.fillRect(scanX - 10, bay.y + 26, 20, bay.h - 52);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = '900 10px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('SKANER RTG', scanX, bay.y + 12);
+
+      // Inspection desks & traffic cones
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(bay.x + 360, bay.y + 16, 110, 24);
+      ctx.fillStyle = '#f97316';
+      for (const cx of [bay.x + 120, bay.x + 220, bay.x + 920, bay.x + 1040, bay.x + 1180]) {
+        ctx.beginPath();
+        ctx.arc(cx, bay.y + bay.h - 14, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Sign banner above inspection bay
+      ctx.fillStyle = 'rgba(15,23,42,0.92)';
+      drawRoundedRect(ctx, bay.x + 180, bay.y - 34, 960, 26, 6);
+      ctx.fill();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2;
+      drawRoundedRect(ctx, bay.x + 180, bay.y - 34, 960, 26, 6);
+      ctx.stroke();
+      ctx.fillStyle = '#fde047';
+      ctx.font = '900 12px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('⚠️ ZATOKA KONTROLI SZCZEGÓŁOWEJ / WYRYWKOWEJ (REWIZJA BAGAŻU I POJAZDU)', bay.x + bay.w / 2, bay.y - 16);
+
+      // South Customs / Seized Vehicles Bay
+      const sp = BORDER_SOUTH_PARKING_RECT;
+      ctx.fillStyle = '#1e293b';
+      drawRoundedRect(ctx, sp.x, sp.y, sp.w, sp.h, 10);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(148,163,184,0.6)';
+      ctx.lineWidth = 2;
+      for (let lx = sp.x + 160; lx < sp.x + sp.w - 40; lx += 180) {
+        ctx.beginPath();
+        ctx.moveTo(lx, sp.y + 18);
+        ctx.lineTo(lx, sp.y + sp.h - 18);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '800 11px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('PARKING CELNY / TIR / POJAZDY ZATRZYMANE', sp.x + sp.w / 2, sp.y + sp.h - 10);
+
+      // 3. Border Check Booths & Red/White Boom Barriers across main lanes
+      const boothLineX = BORDER_CHECKPOINT_LINE_X;
+      const boothYs = [12412, 12472, 12558, 12606, 12648, 12690, 12732];
+      for (let bi = 0; bi < boothYs.length; bi++) {
+        const by = boothYs[bi];
+        if (bi === 2 || bi === 3) {
+          // Larger guard island booth in median
+          ctx.fillStyle = '#0f172a';
+          drawRoundedRect(ctx, boothLineX - 24, by - 14, 48, 28, 5);
+          ctx.fill();
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 1.5;
+          drawRoundedRect(ctx, boothLineX - 24, by - 14, 48, 28, 5);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = '#1e293b';
+          drawRoundedRect(ctx, boothLineX - 18, by - 7, 36, 14, 3);
+          ctx.fill();
+          // Boom barrier across lane
+          const armOpen = bi === 4 ? ((Math.sin(nowSec * 0.55) > 0.2) ? 0.85 : 0) : 0.15;
+          ctx.save();
+          ctx.translate(boothLineX + 18, by + 10);
+          ctx.rotate(-armOpen * 0.85);
+          ctx.fillStyle = '#ef4444';
+          ctx.fillRect(0, -2, 34, 4);
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillRect(8, -2, 9, 4);
+          ctx.fillRect(24, -2, 8, 4);
+          ctx.restore();
+        }
+      }
+
+      // Flashing amber border beacons
+      const strobeOn = Math.floor(nowSec * 4) % 2 === 0;
+      for (const beaconY of [12400, 12580, 12758, 12260]) {
+        ctx.fillStyle = strobeOn ? '#facc15' : '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(boothLineX, beaconY, strobeOn ? 7 : 5, 0, Math.PI * 2);
+        ctx.fill();
+        if (strobeOn) {
+          ctx.fillStyle = 'rgba(250, 204, 21, 0.28)';
+          ctx.beginPath();
+          ctx.arc(boothLineX, beaconY, 22, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Translucent Overhead Customs Canopy
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+      drawRoundedRect(ctx, boothLineX - 125, A2_Y_TOP - 20, 250, 360, 12);
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3;
+      drawRoundedRect(ctx, boothLineX - 125, A2_Y_TOP - 20, 250, 360, 12);
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '900 13px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('🛃 PRZEJŚCIE GRANICZNE WSCHÓD', boothLineX, A2_Y_TOP + 150);
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = '800 10.5px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('KONTROLA DOKUMENTÓW · SG / KAS', boothLineX, A2_Y_TOP + 168);
+
+      // Lane arrows (green / amber) painted in front of canopy
+      ctx.font = '900 12px "Plus Jakarta Sans", sans-serif';
+      ctx.fillStyle = '#22c55e';
+      ctx.fillText('ODPRAWA →', boothLineX - 190, A2_EB_LANES[0] + 4);
+      ctx.fillStyle = '#facc15';
+      ctx.fillText('KOLEJKA →', boothLineX - 190, A2_EB_LANES[1] + 4);
+      ctx.fillStyle = '#f97316';
+      ctx.fillText('TIR / CELNA →', boothLineX - 190, A2_EB_LANES[2] + 4);
+
+      // 4. Queued Cars & Animated Cars Pulling Into Random Inspection Bay
+      const queueVehicles = getBorderQueueVisualVehicles(nowSec);
+      for (const qv of queueVehicles) {
+        ctx.save();
+        ctx.translate(qv.x, qv.y);
+        ctx.rotate(qv.angle);
+        // Drop shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.42)';
+        drawRoundedRect(ctx, -qv.len / 2 + 2, -qv.w / 2 + 3, qv.len, qv.w, qv.kind === 'tir' ? 4 : 6);
+        ctx.fill();
+        // Body
+        ctx.fillStyle = qv.color;
+        drawRoundedRect(ctx, -qv.len / 2, -qv.w / 2, qv.len, qv.w, qv.kind === 'tir' ? 4 : 6);
+        ctx.fill();
+        // Windshield / cab
+        if (qv.kind === 'tir') {
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(qv.len / 2 - 20, -qv.w / 2 + 2, 18, qv.w - 4);
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillRect(-qv.len / 2 + 2, -qv.w / 2 + 2, qv.len - 26, qv.w - 4);
+        } else {
+          ctx.fillStyle = 'rgba(15,23,42,0.78)';
+          drawRoundedRect(ctx, -qv.len * 0.12, -qv.w * 0.36, qv.len * 0.42, qv.w * 0.72, 3);
+          ctx.fill();
+        }
+        // Police / customs roof lightbar
+        if (qv.kind === 'police') {
+          const pOn = Math.floor(nowSec * 8 + qv.x) % 2 === 0;
+          ctx.fillStyle = pOn ? '#3b82f6' : '#ef4444';
+          ctx.fillRect(-4, -qv.w * 0.36, 8, qv.w * 0.36);
+          ctx.fillStyle = pOn ? '#ef4444' : '#3b82f6';
+          ctx.fillRect(-4, 0, 8, qv.w * 0.36);
+        }
+        // Headlights
+        ctx.fillStyle = 'rgba(254, 249, 195, 0.9)';
+        ctx.fillRect(qv.len / 2 - 2, -qv.w / 2 + 2, 2.5, 4);
+        ctx.fillRect(qv.len / 2 - 2, qv.w / 2 - 6, 2.5, 4);
+        // Brake lights
+        if (qv.brakeLight) {
+          ctx.fillStyle = '#ef4444';
+          ctx.fillRect(-qv.len / 2 - 1, -qv.w / 2 + 2, 3, 5);
+          ctx.fillRect(-qv.len / 2 - 1, qv.w / 2 - 7, 3, 5);
+        }
+        ctx.restore();
+      }
+
+      // 5. Foreign Drop-off Warehouse Compound & Delivery Trigger Pad (54450..55370)
+      const dc = BORDER_DROPOFF_COMPOUND_RECT;
+      const dp = BORDER_DROPOFF_PAD_RECT;
+      ctx.fillStyle = '#334155';
+      drawRoundedRect(ctx, dc.x, dc.y, dc.w, dc.h, 12);
+      ctx.fill();
+      // Warehouse building
+      ctx.fillStyle = '#0f172a';
+      drawRoundedRect(ctx, dc.x + 120, dc.y + 20, 680, 210, 8);
+      ctx.fill();
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 3;
+      drawRoundedRect(ctx, dc.x + 120, dc.y + 20, 680, 210, 8);
+      ctx.stroke();
+      ctx.fillStyle = '#6ee7b7';
+      ctx.font = '900 18px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('📦 MAGAZYN ODBIORU · ZA GRANICĄ', dc.x + dc.w / 2, dc.y + 116);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '700 12px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('Skup hurtowych partii (.onion) — duża wypłata gotówką', dc.x + dc.w / 2, dc.y + 142);
+
+      // Pulsing drop-off pad
+      const padPulse = 0.28 + Math.sin(nowSec * 3.5) * 0.14;
+      ctx.fillStyle = `rgba(16, 185, 129, ${padPulse})`;
+      drawRoundedRect(ctx, dp.x, dp.y, dp.w, dp.h, 12);
+      ctx.fill();
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([14, 10]);
+      drawRoundedRect(ctx, dp.x, dp.y, dp.w, dp.h, 12);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#ecfdf5';
+      ctx.font = '900 14px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('💰 STREFA ODBIORU TOWARU (ZATRZYMAJ SIĘ)', dp.x + dp.w / 2, dp.y + 44);
+
+      ctx.restore();
+    }
+
     // Highway Viaducts / Overpasses (WORLD_VIADUCTS)
     for (const vd of WORLD_VIADUCTS) {
       ctx.save();
@@ -7910,6 +8459,30 @@ function drawVillageAndCountryside(
       ctx.fillText(sub, r.x + r.w / 2, r.y + r.h / 2 + 16);
     }
 
+    // Company TIR Fleet Asphalt Bays flanking Centrum Logistyczne „ŻERAŃ-CARGO”
+    {
+      const leftYard = { x: MC_DX + 1660, y: MC_DY + 2365, w: 420, h: 255 };
+      const rightYard = { x: MC_DX + 2795, y: MC_DY + 2365, w: 235, h: 255 };
+      for (const yard of [leftYard, rightYard]) {
+        ctx.fillStyle = '#252f3f';
+        drawRoundedRect(ctx, yard.x, yard.y, yard.w, yard.h, 8);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
+      ctx.lineWidth = 1.6;
+      for (const bay of COMPANY_TRUCK_YARD_BAYS) {
+        ctx.strokeRect(bay.x - 24, bay.y - 82, 48, 156);
+      }
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = '800 9px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('🚛 BAZA FLOTY TIR · STANOWISKA 1–6', leftYard.x + leftYard.w / 2, leftYard.y + 18);
+      ctx.fillText('🚛 FLOTA TIR · 7–10', rightYard.x + rightYard.w / 2, rightYard.y + 18);
+    }
+
     // =========================================================================
     // 11B. SALON STACJONARNY MOTO CENTER (Przeszklona elewacja + parking + ekspozycja)
     // =========================================================================
@@ -8717,6 +9290,8 @@ export interface RenderLiveWorldArgs {
     y: number;
     activityLabel: string;
   } | null;
+  /** Player's & company's trucks operating in the live world (parked at base or executing AI dispatches) */
+  companyLiveTrucks?: CompanyLiveTruckDrawable[];
 }
 
 export interface WorldParticle {
@@ -11170,6 +11745,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     carMeetPhase = 'daytime',
     streetRaceVisual = null,
     datingHomeGuest = null,
+    companyLiveTrucks = [],
   } = args;
 
   const railVisHalfW = (cw / Math.max(0.12, scale)) * 0.65 + 420;
@@ -11433,62 +12009,116 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
   ctx.fillStyle = '#27303f';
   ctx.fillRect(S5_RECT.x, FAR_SOUTH_Y_BOTTOM, S5_RECT.w, 66);
 
-  // POLSKIE SYGNALIZATORY ŚWIETLNE NA SKRZYŻOWANIACH (z zieloną strzałką warunkową S-2!)
+  // POLSKIE SYGNALIZATORY ŚWIETLNE NA SKRZYŻOWANIACH (S-1 / S-3 kierunkowe oraz warunkowe strzałki S-2!)
   {
-    const phase = nowSec % 14;
-    const isEwGreen = phase < 6;
-    const isEwAmber = phase >= 6 && phase < 7.2;
-    const cityIntersections: Array<{ x: number; yTop: number; yBot: number }> = [
-      { x: CROSS_STREET_1_RECT.x + CROSS_STREET_1_RECT.w / 2, yTop: STREET_Y_TOP, yBot: STREET_Y_BOTTOM },
-      { x: CROSS_STREET_2_RECT.x + CROSS_STREET_2_RECT.w / 2, yTop: STREET_Y_TOP, yBot: STREET_Y_BOTTOM },
-      { x: CROSS_STREET_3_RECT.x + CROSS_STREET_3_RECT.w / 2, yTop: STREET_Y_TOP, yBot: STREET_Y_BOTTOM },
-      { x: CROSS_STREET_1_RECT.x + CROSS_STREET_1_RECT.w / 2, yTop: SOUTH_BLVD_Y_TOP, yBot: SOUTH_BLVD_Y_BOTTOM },
-      { x: CROSS_STREET_2_RECT.x + CROSS_STREET_2_RECT.w / 2, yTop: SOUTH_BLVD_Y_TOP, yBot: SOUTH_BLVD_Y_BOTTOM },
-      { x: CROSS_STREET_3_RECT.x + CROSS_STREET_3_RECT.w / 2, yTop: SOUTH_BLVD_Y_TOP, yBot: SOUTH_BLVD_Y_BOTTOM },
-      { x: EAST_CITY_ARTERIAL_1_RECT.x + EAST_CITY_ARTERIAL_1_RECT.w / 2, yTop: STREET_Y_TOP, yBot: STREET_Y_BOTTOM },
-      { x: EAST_CITY_ARTERIAL_2_RECT.x + EAST_CITY_ARTERIAL_2_RECT.w / 2, yTop: STREET_Y_TOP, yBot: STREET_Y_BOTTOM },
-    ];
-    for (const jn of cityIntersections) {
-      // White stop lines (linia zatrzymania P-12)
-      ctx.fillStyle = 'rgba(248,250,252,0.8)';
-      ctx.fillRect(jn.x - 62, jn.yTop + 8, 4, (jn.yBot - jn.yTop) / 2 - 12);
-      ctx.fillRect(jn.x + 58, (jn.yTop + jn.yBot) / 2 + 4, 4, (jn.yBot - jn.yTop) / 2 - 12);
+    const drawSignalHead = (
+      px: number,
+      py: number,
+      signal: SignalColor,
+      s3Green: boolean,
+      s2ArrowActive: boolean,
+      axisLabel: 'EW' | 'NS'
+    ) => {
+      const isRed = signal === 'red' || signal === 'red_yellow';
+      const isYellow = signal === 'yellow' || signal === 'red_yellow';
+      const isGreen = signal === 'green';
 
-      // Signal poles at SE & NW corners
-      for (const [px, py] of [
-        [jn.x - 56, jn.yTop - 10],
-        [jn.x + 56, jn.yBot + 10],
-      ]) {
-        ctx.fillStyle = '#0f172a';
-        drawRoundedRect(ctx, px - 6, py - 14, 12, 26, 3);
-        ctx.fill();
-        ctx.strokeStyle = '#64748b';
-        ctx.lineWidth = 1;
-        ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      drawRoundedRect(ctx, px - 6, py - 14, 12, 26, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 1;
+      ctx.stroke();
 
-        // Red / Amber / Green lenses
-        ctx.fillStyle = !isEwGreen && !isEwAmber ? '#ef4444' : '#450a0a';
-        ctx.beginPath();
-        ctx.arc(px, py - 9, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = isEwAmber ? '#facc15' : '#422006';
-        ctx.beginPath();
-        ctx.arc(px, py - 1, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = isEwGreen ? '#22c55e' : '#052e16';
-        ctx.beginPath();
-        ctx.arc(px, py + 7, 2.5, 0, Math.PI * 2);
-        ctx.fill();
+      // Red / Yellow / Green lenses
+      ctx.fillStyle = isRed ? '#ef4444' : '#3b0707';
+      ctx.beginPath();
+      ctx.arc(px, py - 9, 2.5, 0, Math.PI * 2);
+      ctx.fill();
 
-        // Green conditional right-turn arrow (S-2) illuminated during red!
-        ctx.fillStyle = '#0f172a';
-        drawRoundedRect(ctx, px + 6, py + 2, 10, 10, 2);
-        ctx.fill();
-        ctx.fillStyle = !isEwGreen ? '#22c55e' : '#052e16';
-        ctx.font = '900 8px sans-serif';
+      ctx.fillStyle = isYellow ? '#facc15' : '#3f2e05';
+      ctx.beginPath();
+      ctx.arc(px, py - 1, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = isGreen ? '#22c55e' : '#052e16';
+      ctx.beginPath();
+      ctx.arc(px, py + 7, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Glowing S-3 directional arrow overlay on green lens (↑/←/→)
+      if (isGreen && s3Green) {
+        ctx.fillStyle = '#dcfce7';
+        ctx.font = '900 5.5px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('→', px + 11, py + 10);
+        ctx.fillText(axisLabel === 'EW' ? '⇄' : '⇅', px, py + 9);
       }
+
+      // S-2 conditional green right-turn arrow box (illuminated during red phase!)
+      ctx.fillStyle = '#0f172a';
+      drawRoundedRect(ctx, px + 7, py + 1, 11, 11, 2);
+      ctx.fill();
+      ctx.strokeStyle = s2ArrowActive ? '#22c55e' : '#334155';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      if (s2ArrowActive) {
+        // Subtle green glow aura around active S-2 conditional arrow
+        ctx.save();
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.28)';
+        ctx.beginPath();
+        ctx.arc(px + 12.5, py + 6.5, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = s2ArrowActive ? '#4ade80' : '#052e16';
+      ctx.font = '900 8px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('→', px + 12.5, py + 9.5);
+    };
+
+    for (const jn of CITY_TRAFFIC_INTERSECTIONS) {
+      const sig = getIntersectionSignalState(jn, nowSec);
+      const halfW = (jn.xRight - jn.xLeft) / 2;
+      const halfH = (jn.yBot - jn.yTop) / 2;
+
+      // White stop lines (P-12) for EW lanes
+      ctx.fillStyle = 'rgba(248,250,252,0.85)';
+      ctx.fillRect(jn.xLeft - 14, jn.yTop + 8, 4, halfH - 12);
+      ctx.fillRect(jn.xRight + 10, jn.yCenter + 4, 4, halfH - 12);
+      // White stop lines (P-12) for NS lanes
+      ctx.fillRect(jn.xLeft + 8, jn.yTop - 14, halfW - 12, 4);
+      ctx.fillRect(jn.xCenter + 4, jn.yBot + 10, halfW - 12, 4);
+
+      // Subtle glowing light pool on asphalt for active EW & NS stop lines
+      ctx.save();
+      const ewGlow =
+        sig.ew === 'green'
+          ? 'rgba(34,197,94,0.16)'
+          : sig.ew === 'yellow' || sig.ew === 'red_yellow'
+            ? 'rgba(250,204,21,0.16)'
+            : 'rgba(239,68,68,0.16)';
+      ctx.fillStyle = ewGlow;
+      ctx.fillRect(jn.xLeft - 18, jn.yTop + 6, 8, halfH - 8);
+      ctx.fillRect(jn.xRight + 10, jn.yCenter + 2, 8, halfH - 8);
+      const nsGlow =
+        sig.ns === 'green'
+          ? 'rgba(34,197,94,0.16)'
+          : sig.ns === 'yellow' || sig.ns === 'red_yellow'
+            ? 'rgba(250,204,21,0.16)'
+            : 'rgba(239,68,68,0.16)';
+      ctx.fillStyle = nsGlow;
+      ctx.fillRect(jn.xLeft + 6, jn.yTop - 18, halfW - 8, 8);
+      ctx.fillRect(jn.xCenter + 2, jn.yBot + 10, halfW - 8, 8);
+      ctx.restore();
+
+      // EW signal heads (NW & SE corners)
+      drawSignalHead(jn.xLeft - 10, jn.yTop - 14, sig.ew, sig.ewS3Green, sig.ewS2RightArrow, 'EW');
+      drawSignalHead(jn.xRight + 10, jn.yBot + 14, sig.ew, sig.ewS3Green, sig.ewS2RightArrow, 'EW');
+
+      // NS signal heads (NE & SW corners)
+      drawSignalHead(jn.xRight + 10, jn.yTop - 14, sig.ns, sig.nsS3Green, sig.nsS2RightArrow, 'NS');
+      drawSignalHead(jn.xLeft - 10, jn.yBot + 14, sig.ns, sig.nsS3Green, sig.nsS2RightArrow, 'NS');
     }
   }
 
@@ -12401,6 +13031,50 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
   // ========================
   // 5. VEHICLES: BREAK-IN PARKED CARS, PLAYER OWN CAR, UBER, TRAFFIC, POLICE
   // ========================
+  const VEHICLE_NAME_FULL_DIST = 220; // ~13 m full opacity
+  const VEHICLE_NAME_MAX_DIST = 360; // ~21 m fade-out threshold
+  const drawVehicleBrandModelTag = (
+    vx: number,
+    vyTop: number,
+    labelText: string,
+    distToPlayer: number,
+    accentHex: string,
+    isHighlightedTag = false
+  ) => {
+    const clean = labelText.trim();
+    if (!clean) return;
+    if (distToPlayer >= VEHICLE_NAME_MAX_DIST) return;
+    const alpha =
+      distToPlayer <= VEHICLE_NAME_FULL_DIST
+        ? 1
+        : Math.max(
+            0,
+            1 - (distToPlayer - VEHICLE_NAME_FULL_DIST) / (VEHICLE_NAME_MAX_DIST - VEHICLE_NAME_FULL_DIST)
+          );
+    if (alpha <= 0.04) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = isHighlightedTag
+      ? '800 10.5px "Plus Jakarta Sans", sans-serif'
+      : '700 10px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const textW = ctx.measureText(clean).width;
+    const pw = Math.min(220, Math.max(58, textW + 14));
+    const ph = 16;
+    const px = vx - pw / 2;
+    const py = vyTop - ph;
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.84)';
+    drawRoundedRect(ctx, px, py, pw, ph, 5);
+    ctx.fill();
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = isHighlightedTag ? 1.4 : 1.05;
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(clean, vx, py + ph / 2 + 0.5, pw - 10);
+    ctx.restore();
+  };
+
   for (const pCar of parkedCars) {
     const isHighlighted =
       !pCar.looted && pCar.alarmUntilMs <= nowMs && nearbyBreakInCarId === pCar.id;
@@ -12450,6 +13124,30 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       ctx.fillStyle = Math.floor(nowSec * 6) % 2 === 0 ? '#f87171' : '#60a5fa';
       ctx.fillText('ALARM!', pCar.x, pCar.y - pCar.h / 2 - 12);
       ctx.restore();
+    } else {
+      const distParked = Math.hypot(pCar.x - player.x, pCar.y - player.y);
+      const parkedTitle =
+        pCar.brand && pCar.modelName
+          ? `${pCar.brand} ${pCar.modelName}`
+          : pCar.carLabel || '';
+      const parkedHalfY =
+        Math.abs(Math.sin(pCar.facingAngle)) * (carLen / 2) +
+        Math.abs(Math.cos(pCar.facingAngle)) * (carWid / 2);
+      const parkedAccent = pCar.isCasinoVipCar
+        ? 'rgba(250, 204, 21, 0.88)'
+        : isHighlighted
+          ? 'rgba(251, 191, 36, 0.92)'
+          : pCar.carClass === 'sport'
+            ? 'rgba(244, 63, 94, 0.72)'
+            : 'rgba(148, 163, 184, 0.58)';
+      drawVehicleBrandModelTag(
+        pCar.x,
+        pCar.y - parkedHalfY - 6,
+        parkedTitle,
+        distParked,
+        parkedAccent,
+        Boolean(pCar.isCasinoVipCar || isHighlighted)
+      );
     }
   }
 
@@ -12480,6 +13178,20 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       customTopDownImg: parentsVehicleTopDownImg,
       customTopDownRotationDeg: parentsVehicleTopDownRotationDeg,
     });
+    const distParentsCar = Math.hypot(
+      PARENTS_CAR_PARKING_SPOT.x - player.x,
+      PARENTS_CAR_PARKING_SPOT.y - player.y
+    );
+    const parentsHalfY =
+      Math.abs(Math.sin(PARENTS_CAR_PARKING_SPOT.angle)) * 39 +
+      Math.abs(Math.cos(PARENTS_CAR_PARKING_SPOT.angle)) * 19;
+    drawVehicleBrandModelTag(
+      PARENTS_CAR_PARKING_SPOT.x,
+      PARENTS_CAR_PARKING_SPOT.y - parentsHalfY - 6,
+      `${parentsVehicle.brand} ${parentsVehicle.modelName}`,
+      distParentsCar,
+      'rgba(148, 163, 184, 0.72)'
+    );
   }
 
   // Player's Own Vehicle (car OR motorcycle / quad / e-scooter / cross / enduro)
@@ -12497,7 +13209,35 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         customTopImg.naturalWidth > 0
     );
 
-    if (hasCustomMotoImg && customTopImg) {
+    if (playerVehicle.isTruckCatC) {
+      // NEVER render a passenger car for a player/company truck — always draw dedicated heavy truck/TIR rig!
+      drawTopDownTruckRig(ctx, {
+        x: playerVehicle.x,
+        y: playerVehicle.y,
+        angle: playerVehicle.angle + (playerVehicle.driftSlipAngle ?? 0),
+        scale: 1.24,
+        paintHex: playerVehicle.paintHex || '#2563eb',
+        isSoloRigid: Boolean(playerVehicle.isSoloRigidTruck),
+        hasTrailer: Boolean(playerVehicle.hasTrailer),
+        trailerAngle: playerVehicle.trailerAngle ?? playerVehicle.angle,
+        trailerHex: playerVehicle.trailerHex || '#e2e8f0',
+        trailerType: playerVehicle.trailerType,
+        truckBodyType: playerVehicle.truckBodyType,
+        headlightsOn: pvHeadlightsMode === 'low',
+        drlOn: pvHeadlightsMode === 'drl',
+        braking: Boolean(playerVehicle.braking),
+        steerInput: playerVehicle.steerInput ?? 0,
+        highlight: playerVehicle.highlight || playerVehicle.occupied,
+        highlightColor: playerVehicle.occupied ? 'rgba(56, 189, 248, 0.9)' : 'rgba(250, 204, 21, 0.85)',
+        plateNumber: playerVehicle.plateNumber,
+        blinkerDir: playerVehicle.blinkerDir ?? null,
+        hazardBlink: Boolean(playerVehicle.hazardBlink),
+        blinkerOn: pvBlinkerOn,
+        bodyTypeLabel: playerVehicle.bodyTypeLabel,
+        companyLiveryLabel: playerVehicle.companyLiveryLabel,
+        truckBrand: playerVehicle.truckBrand,
+      });
+    } else if (hasCustomMotoImg && customTopImg) {
       const rotDeg = playerVehicle.customTopDownRotationDeg ?? 0;
       const isQuarterTurn = rotDeg % 180 !== 0;
       const natW = Math.max(1, customTopImg.naturalWidth);
@@ -12601,6 +13341,24 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         customTopDownRotationDeg: playerVehicle.customTopDownRotationDeg,
       });
     }
+
+    if (playerVehicle.label) {
+      const distOwnVeh = Math.hypot(playerVehicle.x - player.x, playerVehicle.y - player.y);
+      const pvHalfY = playerVehicle.isTruckCatC
+        ? 44
+        : playerVehicle.motoCategory
+          ? 24
+          : Math.abs(Math.sin(playerVehicle.angle)) * 39 +
+            Math.abs(Math.cos(playerVehicle.angle)) * 19;
+      drawVehicleBrandModelTag(
+        playerVehicle.x,
+        playerVehicle.y - pvHalfY - 8,
+        playerVehicle.label,
+        distOwnVeh,
+        playerVehicle.occupied ? 'rgba(56, 189, 248, 0.92)' : 'rgba(250, 204, 21, 0.85)',
+        playerVehicle.highlight || playerVehicle.occupied
+      );
+    }
   }
 
   // Uber Sedan
@@ -12643,35 +13401,21 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
             : 0;
 
     if (tCar.vehicleKind === 'semi_truck') {
-      // Draw articulated semi-truck with cargo trailer
-      ctx.save();
-      ctx.translate(tCar.x, tCar.y);
-      ctx.rotate(carAngle);
-      // Shadow
-      ctx.fillStyle = 'rgba(0,0,0,0.34)';
-      drawRoundedRect(ctx, -tCar.length / 2 + 3, -tCar.width / 2 + 4, tCar.length, tCar.width, 6);
-      ctx.fill();
-      // Long trailer box
-      ctx.fillStyle = tCar.trailerHex ?? '#e2e8f0';
-      drawRoundedRect(ctx, -tCar.length / 2, -tCar.width / 2, tCar.length * 0.72, tCar.width, 4);
-      ctx.fill();
-      ctx.strokeStyle = '#475569';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      // Tractor cab at front
-      ctx.fillStyle = tCar.paintHex;
-      drawRoundedRect(ctx, tCar.length * 0.2, -tCar.width / 2 + 1, tCar.length * 0.29, tCar.width - 2, 6);
-      ctx.fill();
-      // Windshield
-      ctx.fillStyle = '#0f172a';
-      drawRoundedRect(ctx, tCar.length * 0.34, -tCar.width / 2 + 4, 10, tCar.width - 8, 3);
-      ctx.fill();
-      if (tCar.braking) {
-        ctx.fillStyle = '#ef4444';
-        ctx.fillRect(-tCar.length / 2 - 1, -tCar.width / 2 + 2, 3, 7);
-        ctx.fillRect(-tCar.length / 2 - 1, tCar.width / 2 - 9, 3, 7);
-      }
-      ctx.restore();
+      drawTopDownTruckRig(ctx, {
+        x: tCar.x,
+        y: tCar.y,
+        angle: carAngle,
+        scale: 1.2,
+        paintHex: tCar.paintHex || '#2563eb',
+        isSoloRigid: false,
+        hasTrailer: true,
+        trailerAngle: carAngle,
+        trailerHex: tCar.trailerHex ?? '#e2e8f0',
+        trailerType: 'curtainsider',
+        headlightsOn: lighting.headlightsOn,
+        drlOn: !lighting.headlightsOn,
+        braking: Boolean(tCar.braking),
+      });
     } else if (tCar.vehicleKind === 'police') {
       drawPoliceCruiserBody(
         ctx,
@@ -12955,6 +13699,131 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         ctx.stroke();
         ctx.fillStyle = textHex;
         ctx.fillText(badgeText, tCar.x, by + 12.5);
+        ctx.restore();
+      }
+    }
+
+    // Show vehicle brand & model from several meters away (~360 px ≈ 21 m)
+    const distTrafficLabel = Math.hypot(tCar.x - player.x, tCar.y - player.y);
+    if (distTrafficLabel < VEHICLE_NAME_MAX_DIST) {
+      const isPassengerClass =
+        !tCar.vehicleKind ||
+        tCar.vehicleKind === 'car' ||
+        tCar.vehicleKind === 'suv' ||
+        tCar.vehicleKind === 'sport';
+      if (isPassengerClass && (!tCar.brand || !tCar.modelName)) {
+        ensureTrafficCarVehicleIdentity(tCar);
+      }
+      const trafficLabel =
+        tCar.brand && tCar.modelName
+          ? `${tCar.brand} ${tCar.modelName}`
+          : tCar.vehicleKind === 'police'
+            ? 'Radiowóz Policji'
+            : tCar.vehicleKind === 'semi_truck'
+              ? 'Ciągnik siodłowy TIR'
+              : tCar.vehicleKind === 'bus'
+                ? 'Autobus'
+                : tCar.vehicleKind === 'motorcycle'
+                  ? 'Motocykl'
+                  : tCar.vehicleKind === 'municipal'
+                    ? 'Służby miejskie'
+                    : tCar.vehicleKind === 'van'
+                      ? 'Furgon dostawczy'
+                      : '';
+      if (trafficLabel) {
+        const trafficHalfY =
+          tCar.vehicleKind === 'semi_truck'
+            ? 42
+            : Math.abs(Math.sin(carAngle)) * (tCar.length / 2) +
+              Math.abs(Math.cos(carAngle)) * (tCar.width / 2);
+        const hasStatusPillAbove =
+          Boolean(forcedRideCarId && forcedRideCarId === tCar.id) ||
+          Boolean(passengerTrafficCar && passengerTrafficCar.carId === tCar.id);
+        const trafficAccent =
+          tCar.vehicleKind === 'police'
+            ? 'rgba(96, 165, 250, 0.85)'
+            : tCar.carClass === 'sport' || tCar.vehicleKind === 'sport'
+              ? 'rgba(244, 63, 94, 0.78)'
+              : nearbyTrafficCarId === tCar.id
+                ? 'rgba(251, 191, 36, 0.9)'
+                : 'rgba(148, 163, 184, 0.62)';
+        drawVehicleBrandModelTag(
+          tCar.x,
+          tCar.y - trafficHalfY - (hasStatusPillAbove ? 26 : 6),
+          trafficLabel,
+          distTrafficLabel,
+          trafficAccent,
+          nearbyTrafficCarId === tCar.id
+        );
+      }
+    }
+  }
+
+  // ========================
+  // 4E. COMPANY & PLAYER OWNED TRUCKS IN LIVE WORLD (PARKED AT BASE OR DRIVING DISPATCHES)
+  // ========================
+  if (companyLiveTrucks.length > 0) {
+    const truckBlinkOn = Math.floor(nowSec * 3.8) % 2 === 0;
+    for (const cTruck of companyLiveTrucks) {
+      const isMoving = cTruck.speedKmh > 1;
+      const isBreakdown = cTruck.liveStatus === 'awaria';
+      drawTopDownTruckRig(ctx, {
+        x: cTruck.x,
+        y: cTruck.y,
+        angle: cTruck.angle,
+        scale: 1.24,
+        paintHex: cTruck.paintHex,
+        isSoloRigid: cTruck.isSoloRigid,
+        hasTrailer: cTruck.hasTrailer,
+        trailerAngle: cTruck.trailerAngle,
+        trailerHex: cTruck.trailerHex,
+        trailerType: cTruck.trailerType,
+        truckBodyType: cTruck.truckBodyType,
+        headlightsOn: isMoving && lighting.headlightsOn,
+        drlOn: isMoving,
+        braking: cTruck.braking,
+        highlight: isBreakdown,
+        highlightColor: isBreakdown ? 'rgba(239, 68, 68, 0.92)' : 'rgba(56, 189, 248, 0.72)',
+        plateNumber: cTruck.plateNumber,
+        blinkerDir: cTruck.blinkerDir ?? null,
+        hazardBlink: cTruck.hazardBlink,
+        blinkerOn: truckBlinkOn,
+        bodyTypeLabel: cTruck.bodyTypeLabel,
+        companyLiveryLabel: cTruck.companyLiveryLabel,
+        truckBrand: cTruck.brand,
+      });
+
+      // Live floating status pill over every company truck in view
+      const distPlayerTruck = Math.hypot(cTruck.x - player.x, cTruck.y - player.y);
+      if (distPlayerTruck < 2600) {
+        const badgeColor =
+          cTruck.liveStatus === 'awaria'
+            ? '#ef4444'
+            : cTruck.liveStatus === 'w_trasie'
+              ? '#38bdf8'
+              : cTruck.liveStatus === 'zaladunek' || cTruck.liveStatus === 'rozladunek'
+                ? '#f59e0b'
+                : cTruck.liveStatus === 'powrot_do_bazy'
+                  ? '#a855f7'
+                  : '#22c55e';
+        const truckBrandModel = [cTruck.brand, cTruck.model].filter(Boolean).join(' ');
+        const pillTitle = cTruck.driverName
+          ? `🚛 ${truckBrandModel} · ${cTruck.plateNumber} · ${cTruck.statusLabel} (${cTruck.driverName.split(' ')[0]})`
+          : `🚛 ${truckBrandModel} · ${cTruck.plateNumber} · ${cTruck.statusLabel}`;
+        ctx.save();
+        ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        const pw = Math.min(310, Math.max(125, ctx.measureText(pillTitle).width + 16));
+        const px = cTruck.x - pw / 2;
+        const py = cTruck.y - 44;
+        ctx.fillStyle = 'rgba(9, 13, 22, 0.9)';
+        drawRoundedRect(ctx, px, py, pw, 18, 6);
+        ctx.fill();
+        ctx.strokeStyle = badgeColor;
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillText(pillTitle, cTruck.x, py + 12.5);
         ctx.restore();
       }
     }

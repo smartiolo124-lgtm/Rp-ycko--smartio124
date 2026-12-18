@@ -15,6 +15,7 @@ import {
   RefreshCw,
   ShieldAlert,
   Siren,
+  TrendingUp,
   Wifi,
 } from 'lucide-react';
 import {
@@ -68,6 +69,13 @@ import {
   ZABKA_TRIAL_SHIFT_PAY_PLN,
   ZABKA_TRIAL_SHIFTS_REQUIRED,
 } from '../game/interactiveJobs';
+import {
+  evaluateJobShiftOutcome,
+  getJobRankInfo,
+  isJobBlockedByFiring,
+  MAX_JOB_WARNINGS,
+  requestJobPromotion,
+} from '../game/jobCareerSystem';
 import { Workplace2DResult } from '../game/workplace2dBlueprints';
 import { Car2DThumbnail } from './Car2DViewer';
 import { CareerHistoryPanel } from './CareerHistoryPanel';
@@ -117,6 +125,13 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
   const checkEligibility = (
     job: JobOffer
   ): { ok: boolean; blockedByRecord?: boolean; reason?: string } => {
+    const firedInfo = isJobBlockedByFiring(save, job.id);
+    if (firedInfo.blocked) {
+      return {
+        ok: false,
+        reason: `🚪 Zwolniono Cię dyscyplinarnie (${firedInfo.reason}) — powrót możliwy po ${firedInfo.untilDate}.`,
+      };
+    }
     if (job.category === 'etat' && hasConviction) {
       return {
         ok: false,
@@ -202,16 +217,26 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
         setActive2DWork(null);
         return;
       }
-      onUpdateSave(res.nextState);
+      const outcome = evaluateJobShiftOutcome(res.nextState, {
+        jobId: job.id,
+        jobTitle: job.title,
+        employer: job.employer,
+        category: job.category,
+        grade: result.grade,
+        bonusPct: result.bonusPct,
+        isMonth: true,
+      });
+      onUpdateSave(outcome.nextState);
       const fallbackPayroll = calculateJobPayroll(save, job);
       const paid = res.finalNetPay ?? fallbackPayroll.netPay;
       const bonusPart =
         res.bonusPln && res.bonusPln > 0 ? ` (w tym premia 2D +${formatPLN(res.bonusPln)})` : '';
+      const alertSuffix = outcome.alertText ? ` · ${outcome.alertText}` : '';
       setNotice({
-        type: 'ok',
+        type: outcome.fired || outcome.warningAdded ? 'err' : 'ok',
         text: `Przepracowano 1 miesiąc jako „${job.title}” (${formatDatePL(save.currentDate)} → ${formatDatePL(res.nextState.currentDate)}). Wypłata netto: +${formatPLN(paid)}${bonusPart} (${
           job.category === 'dorywcza' ? 'gotówką do portfela' : 'przelewem na konto bankowe'
-        }).`,
+        }).${alertSuffix}`,
       });
       setActive2DWork(null);
       return;
@@ -225,14 +250,24 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
         stressReliefPct: result.stressReliefPct,
         played2D: result.played2D,
       });
-      onUpdateSave(nextState);
+      const outcome = evaluateJobShiftOutcome(nextState, {
+        jobId: job.id,
+        jobTitle: job.title,
+        employer: job.employer,
+        category: job.category,
+        grade: result.grade,
+        bonusPct: result.bonusPct,
+        isMonth: false,
+      });
+      onUpdateSave(outcome.nextState);
+      const alertSuffix = outcome.alertText ? ` · ${outcome.alertText}` : '';
       setNotice({
-        type: 'ok',
+        type: outcome.fired || outcome.warningAdded ? 'err' : 'ok',
         text: `Zmiana 2D w „${job.title}” zakończona (ocena ${result.grade === 'SKIP' ? 'STD' : result.grade})! Naliczono +${formatPLN(shiftEvent.payNet)} do wypłaty miesięcznej${
           shiftEvent.monthEndPayoutSent > 0
             ? ` — koniec miesiąca, wysłano wypłatę +${formatPLN(shiftEvent.monthEndPayoutSent)}!`
             : '.'
-        }`,
+        }${alertSuffix}`,
       });
       setActive2DWork(null);
       return;
@@ -249,8 +284,19 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
         stressReliefPct: result.stressReliefPct,
         played2D: result.played2D,
       });
-      onUpdateSave(res.nextState);
-      setNotice({ type: 'ok', text: res.message });
+      const outcome = evaluateJobShiftOutcome(res.nextState, {
+        jobId: 'zabka_2d',
+        jobTitle: 'Żabka',
+        employer: zabkaStatus.storeName || 'Żabka Polska',
+        category: 'dorywcza',
+        grade: result.grade,
+        bonusPct: result.bonusPct,
+      });
+      onUpdateSave(outcome.nextState);
+      setNotice({
+        type: outcome.fired || outcome.warningAdded ? 'err' : 'ok',
+        text: `${res.message}${outcome.alertText ? ` · ${outcome.alertText}` : ''}`,
+      });
       setActive2DWork(null);
       return;
     }
@@ -262,8 +308,19 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
         knowledgeBonus: result.knowledgeBonus,
         played2D: result.played2D,
       });
-      onUpdateSave(res.nextState);
-      setNotice({ type: 'ok', text: res.message });
+      const outcome = evaluateJobShiftOutcome(res.nextState, {
+        jobId: 'inpost_2d',
+        jobTitle: 'Kurier InPost',
+        employer: 'InPost Paczkomaty',
+        category: 'dorywcza',
+        grade: result.grade,
+        bonusPct: result.bonusPct,
+      });
+      onUpdateSave(outcome.nextState);
+      setNotice({
+        type: outcome.fired || outcome.warningAdded ? 'err' : 'ok',
+        text: `${res.message}${outcome.alertText ? ` · ${outcome.alertText}` : ''}`,
+      });
       setActive2DWork(null);
     }
   };
@@ -347,6 +404,81 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
   const inpostActiveCount = inpostStatus.activeParcels.length;
   const inpostDeliveredCount = inpostStatus.activeParcels.filter((p) => p.delivered).length;
 
+  const handleRequestPromotion = (job: Pick<JobOffer, 'id' | 'title' | 'employer' | 'category'>) => {
+    const res = requestJobPromotion(save, job);
+    onUpdateSave(res.nextSave);
+    setNotice({ type: res.ok ? 'ok' : 'err', text: res.message });
+  };
+
+  const renderCareerProgressBar = (
+    jobMeta: Pick<JobOffer, 'id' | 'title' | 'employer' | 'category'>,
+    isEmployedHere: boolean,
+    darkModeOnly = false
+  ) => {
+    const info = getJobRankInfo(save, jobMeta.id, jobMeta.category);
+    const raisePct = Math.round((info.payMultiplier - 1) * 100);
+    const wrapClass = darkModeOnly
+      ? 'rounded-lg border border-slate-700/80 bg-slate-900/90 p-2.5 text-[11px] space-y-1.5'
+      : 'rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/55 p-2.5 text-[11px] space-y-1.5';
+    return (
+      <div className={wrapClass}>
+        <div className="flex items-center justify-between gap-2">
+          <span className={`font-bold truncate ${darkModeOnly ? 'text-slate-100' : 'text-slate-800 dark:text-slate-100'}`}>
+            🏅 {info.rankTitle}{' '}
+            {raisePct > 0 && (
+              <span className="text-emerald-500 font-mono">+{raisePct}%</span>
+            )}
+          </span>
+          {info.record.warnings > 0 && (
+            <span className="shrink-0 rounded bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-black text-rose-400">
+              Nagany: {info.record.warnings}/{MAX_JOB_WARNINGS}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="flex-1 h-1.5 rounded-full bg-slate-700/40 overflow-hidden">
+            <div
+              className={`h-full transition-all ${info.canRequestPromotion ? 'bg-emerald-500' : 'bg-sky-500'}`}
+              style={{ width: `${info.progressPct}%` }}
+            />
+          </div>
+          <span className="font-mono text-[10px] text-slate-400 shrink-0">
+            {info.nextXpTarget !== null ? `${info.record.xp}/${info.nextXpTarget} XP` : 'MAX'}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] text-slate-400 truncate">
+            {info.nextRankTitle ? `Następny awans: ${info.nextRankTitle}` : 'Najwyższe stanowisko'}
+          </span>
+          {isEmployedHere && info.nextRankTitle && (
+            <button
+              type="button"
+              onClick={() => handleRequestPromotion(jobMeta)}
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold shrink-0 cursor-pointer transition ${
+                info.canRequestPromotion
+                  ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                  : 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-300'
+              }`}
+            >
+              <TrendingUp className="w-3 h-3" />
+              Poproś o awans
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const featuredInteractiveJobs = useMemo(
+    () => [
+      { id: 'kiosk_clerk', emoji: '📰', accent: 'border-blue-400/45', titleColor: 'text-blue-300', shortDesc: 'Prasa, bilety, Lotto i wydawanie reszty w okienku.' },
+      { id: 'mcdonalds_crew', emoji: '🍔', accent: 'border-red-400/45', titleColor: 'text-amber-300', shortDesc: 'Grill, frytki, składanie burgerów, McDrive i czystość sali.' },
+      { id: 'cleaner_service', emoji: '🧹', accent: 'border-teal-400/45', titleColor: 'text-teal-300', shortDesc: 'Mycie szyb i podłóg, segregacja odpadów i chemia.' },
+      { id: 'security_guard', emoji: '🛡️', accent: 'border-sky-400/45', titleColor: 'text-sky-300', shortDesc: 'Monitoring CCTV, kontrola przepustek i obchód obiektu.' },
+    ],
+    []
+  );
+
   return (
     <div className="space-y-8">
       {/* Interactive Live-World Jobs Showcase (Żabka & InPost) */}
@@ -411,6 +543,11 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                   : `⭐ Pełny etat w ${zabkaStatus.storeName || 'Żabce'} · Stawka: ${formatPLN(zabkaPay.shiftPayPln)}/zmianę · Przepracowano: ${zabkaStatus.totalShiftsCompleted} zmian · Zarobiono: ${formatPLN(zabkaStatus.totalEarnedPln)}.`
                 : 'Większość kierowników przyjmuje od ręki (rzadko pytają o karalność). Możliwość wyboru zmiany dziennej lub nocnej oraz rozmów z szefem o podwyżkę, urlop i L4.'}
             </p>
+            {renderCareerProgressBar(
+              { id: 'zabka_2d', title: 'Żabka', employer: zabkaStatus.storeName || 'Żabka Polska', category: 'dorywcza' },
+              zabkaStatus.employed,
+              true
+            )}
             {zabkaStatus.employed && !inPrison && (
               <button
                 type="button"
@@ -468,6 +605,11 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                   : `✅ Jesteś kurierem InPost · Rozwieziono łącznie: ${inpostStatus.totalParcelsDelivered} paczek · Zarobiono: ${formatPLN(inpostStatus.totalEarnedPln)}. Jedź do siedziby InPost za miastem lub rozpocznij załadunek 2D.`
                 : 'Przeważnie zawsze przyjmują i nigdy nie pytają o karalność. Sam wybierasz paczki na taśmie, a żółte pinezki prowadzą Cię do każdego punktu dostawy.'}
             </p>
+            {renderCareerProgressBar(
+              { id: 'inpost_2d', title: 'Kurier InPost', employer: 'InPost Paczkomaty', category: 'dorywcza' },
+              inpostStatus.employed,
+              true
+            )}
             {inpostStatus.employed && inpostActiveCount === 0 && !inPrison && (
               <button
                 type="button"
@@ -478,6 +620,60 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                 Sortownia i załadunek 2D (5 paczek + premia)
               </button>
             )}
+          </div>
+        </div>
+
+        {/* New Interactive 2D Jobs: Kiosk, McDonald's, Cleaner, Security Guard */}
+        <div className="pt-2 border-t border-white/10 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-black text-white">
+              ✨ Nowe interaktywne prace 2D: Kiosk, McDonald&apos;s, Sprzątaczka, Ochroniarz
+            </h3>
+            <span className="text-[11px] font-semibold text-emerald-300">
+              Awanse (5 poziomów) · Nagany (3/3 = zwolnienie)
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            {featuredInteractiveJobs.map((meta) => {
+              const job = JOBS_CATALOG.find((j) => j.id === meta.id);
+              if (!job) return null;
+              const elig = checkEligibility(job);
+              const isHere = save.currentJobId === job.id;
+              return (
+                <div
+                  key={job.id}
+                  className={`rounded-xl border ${meta.accent} bg-slate-950/80 p-3.5 flex flex-col justify-between gap-2.5`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-2xl">{meta.emoji}</span>
+                      <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-200">
+                        {job.category === 'etat' ? 'Etat 18+' : 'Bez KRK'}
+                      </span>
+                    </div>
+                    <h4 className={`text-xs font-black leading-snug ${meta.titleColor}`}>
+                      {job.title}
+                    </h4>
+                    <p className="text-[11px] text-slate-400 leading-snug">{meta.shortDesc}</p>
+                    {renderCareerProgressBar(job, isHere, true)}
+                  </div>
+                  {elig.ok ? (
+                    <button
+                      type="button"
+                      onClick={() => handleWorkClick(job)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-white hover:bg-slate-200 text-slate-950 py-2 text-[11px] font-black cursor-pointer transition"
+                    >
+                      <Gamepad2 className="w-3.5 h-3.5" />
+                      Zmiana 2D (+{formatPLN(calculateJobPayroll(save, job).netPay)})
+                    </button>
+                  ) : (
+                    <div className="rounded-lg bg-slate-900/90 border border-slate-700 px-2.5 py-1.5 text-[10px] text-slate-400 leading-tight">
+                      {elig.reason}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -1272,6 +1468,8 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                           <span>Stres: +{job.stressGain}</span>
                           <span>Rozwój: +{job.knowledgeGain} Wiedzy</span>
                         </div>
+
+                        {renderCareerProgressBar(job, isCurrent)}
                       </div>
 
                       <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
@@ -1444,6 +1642,7 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                           <span>Stres: +{job.stressGain}</span>
                           <span>Rozwój: +{job.knowledgeGain} Wiedzy</span>
                         </div>
+                        {renderCareerProgressBar(job, isCurrent)}
                       </div>
 
                       <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">

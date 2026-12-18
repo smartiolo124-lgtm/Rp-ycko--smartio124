@@ -9,8 +9,10 @@ import {
   getExactAge,
 } from './catalog';
 import { calculateLeasingQuote } from './carService';
-import { ensureTruckKeyProfile } from './carKeys';
+import { ensureCarKeyProfile, ensureTruckKeyProfile } from './carKeys';
 import { awardSkillExperience } from './skillsExperience';
+import { pickJudgeForCase, updateCaseRegistryStatus } from './justiceSystem';
+import { isValidPesel } from './pesel';
 import {
   AI_DRIVER_POOL_TEMPLATES,
   CAT_C_BODY_VARIANTS,
@@ -37,10 +39,14 @@ import {
 import {
   ActiveFreightOrder,
   AiCompanyDriver,
+  CompanyActiveDispatch,
   CompanyBonusPolicyTier,
   CompanyLedgerEntry,
+  CompanyTripSettlementReport,
+  DriverRankId,
   ItdInspectionCheckItem,
   ItdInspectionRecord,
+  OwnedTrailer,
   OwnedTruck,
   TachographMode,
   TachographState,
@@ -52,7 +58,8 @@ import {
   TruckingState,
   UsedTruckOffer,
 } from './truckingTypes';
-import { BankTransaction, SaveGame } from './types';
+import { BankTransaction, CourtCaseRecord, SaveGame } from './types';
+import type { OwnedCar } from './cars';
 
 function uid(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -95,16 +102,229 @@ function createInitialCourses(): Record<TruckingCourseId, TruckCourseProgress> {
   return res;
 }
 
+export function computeDriverRank(level: number): DriverRankId {
+  if (level >= 6) return 'Mistrz Transportu';
+  if (level >= 4) return 'Starszy Kierowca';
+  if (level >= 3) return 'Kierowca Flotowy';
+  if (level >= 2) return 'Młodszy Kierowca';
+  return 'Stażysta';
+}
+
+export function normalizeAiDriverProfile(drv: AiCompanyDriver): AiCompanyDriver {
+  const parts = (drv.fullName || 'Kierowca Flotowy').trim().split(/\s+/);
+  const firstName = drv.firstName || parts[0] || 'Kierowca';
+  const lastName = drv.lastName || parts.slice(1).join(' ') || 'Transportowy';
+  const level = Math.max(1, drv.level ?? Math.max(1, Math.min(6, 1 + Math.floor((drv.experienceYears || 0) / 4))));
+  const xpToNextLevel = drv.xpToNextLevel ?? Math.round(200 * Math.pow(1.35, level - 1));
+  return {
+    ...drv,
+    firstName,
+    lastName,
+    pesel: drv.pesel || '90041505128',
+    level,
+    xp: drv.xp ?? 0,
+    xpToNextLevel,
+    rank: drv.rank || computeDriverRank(level),
+    safetyRating: drv.safetyRating ?? clamp(Math.round((drv.skillRating || 75) + 2), 45, 99),
+    cargoCareRating: drv.cargoCareRating ?? clamp(Math.round((drv.skillRating || 75) + 1), 45, 99),
+    accruedSalaryPln: drv.accruedSalaryPln ?? 0,
+    activeDispatchId: drv.activeDispatchId ?? null,
+    currentLocationLabel: drv.currentLocationLabel || (drv.assignedTruckUid ? 'Baza firmy (Żerań-Logistyk)' : 'Oczekuje na przydział'),
+    tripHistory: Array.isArray(drv.tripHistory) ? drv.tripHistory : [],
+  };
+}
+
+export function awardAiDriverXp(
+  drv: AiCompanyDriver,
+  xpDelta: number
+): { nextDriver: AiCompanyDriver; leveledUp: boolean; levelBefore: number; levelAfter: number } {
+  const norm = normalizeAiDriverProfile(drv);
+  const levelBefore = norm.level ?? 1;
+  let level = levelBefore;
+  let xp = (norm.xp ?? 0) + Math.max(0, Math.round(xpDelta));
+  let xpToNext = norm.xpToNextLevel ?? 200;
+  let skill = norm.skillRating;
+  let eco = norm.ecoDrivingRating;
+  let safety = norm.safetyRating ?? 78;
+  let cargo = norm.cargoCareRating ?? 78;
+
+  while (xp >= xpToNext && level < 12) {
+    xp -= xpToNext;
+    level += 1;
+    xpToNext = Math.round(xpToNext * 1.32);
+    skill = clamp(skill + 2, 1, 99);
+    eco = clamp(eco + 2, 1, 99);
+    safety = clamp(safety + 2, 1, 99);
+    cargo = clamp(cargo + 2, 1, 99);
+  }
+
+  return {
+    nextDriver: {
+      ...norm,
+      level,
+      xp,
+      xpToNextLevel: xpToNext,
+      rank: computeDriverRank(level),
+      skillRating: skill,
+      ecoDrivingRating: eco,
+      safetyRating: safety,
+      cargoCareRating: cargo,
+    },
+    leveledUp: level > levelBefore,
+    levelBefore,
+    levelAfter: level,
+  };
+}
+
 function createInitialDriverCandidates(currentDate: string): AiCompanyDriver[] {
-  return AI_DRIVER_POOL_TEMPLATES.map((tpl, idx) => ({
-    ...tpl,
-    id: `cand_${idx}_${tpl.fullName.toLowerCase().replace(/[^a-z]/g, '').slice(0, 6)}`,
-    hiredDate: currentDate,
-    assignedTruckUid: null,
-    totalOrdersCompleted: Math.floor(tpl.experienceYears * 45),
-    totalRevenueGenerated: 0,
-    status: 'idle_no_truck',
-  }));
+  return AI_DRIVER_POOL_TEMPLATES.map((tpl, idx) =>
+    normalizeAiDriverProfile({
+      ...tpl,
+      id: `cand_${idx}_${tpl.fullName.toLowerCase().replace(/[^a-z]/g, '').slice(0, 6)}`,
+      hiredDate: currentDate,
+      assignedTruckUid: null,
+      totalOrdersCompleted: Math.floor(tpl.experienceYears * 45),
+      totalRevenueGenerated: 0,
+      status: 'idle_no_truck',
+    })
+  );
+}
+
+export function buildSyncedOwnedCarForTruck(
+  truck: OwnedTruck,
+  saveDate: string,
+  attachedTrailer?: OwnedTrailer | null
+): OwnedCar {
+  const spec = getTruckSpecById(truck.specId);
+  const paintHex = truck.paintHex || spec.accentHex || '#2563eb';
+  const hasSemiTrailer = Boolean(!truck.isSoloRigidTruck && (attachedTrailer || truck.assignedTrailerUid || truck.hasTrailer));
+  const trailerLabel = attachedTrailer
+    ? `${attachedTrailer.name} (${attachedTrailer.type})`
+    : truck.bodyTypeLabel || (truck.isSoloRigidTruck ? 'Zabudowa na ramie' : 'Ciągnik siodłowy');
+
+  const car: OwnedCar = {
+    id: truck.linkedOwnedCarId || `car-trk-${truck.uid}`,
+    config: {
+      brand: truck.brand === 'Iveco' ? 'IVECO' : truck.brand,
+      modelId: truck.specId,
+      modelName: truck.model,
+      generation: String(truck.year),
+      photoUrl: truck.exteriorImage || spec.exteriorImage,
+      bodyType: 'boxy_suv',
+      trimLevel: 2,
+      trimName: truck.companyLiveryLabel || 'Flota Ciężarowa',
+      engineId: truck.engineLabel || 'diesel_heavy',
+      engineLabel: truck.engineLabel || `${truck.displacementL ?? 12.8} l Diesel (${truck.horsepower ?? spec.horsepower} KM)`,
+      drive: 'RWD',
+      hp: truck.horsepower ?? spec.horsepower,
+      paintId: 'fleet_paint',
+      paintName: 'Lakier flotowy',
+      paintHex,
+      paintMetalness: 0.45,
+      paintRoughness: 0.35,
+      wheelId: 'heavy_steel',
+      wheelName: 'Koła ciężarowe 22.5"',
+      wheelHex: '#94a3b8',
+      wheelStyle: 'multispoke',
+      blackPack: false,
+      caliperId: 'std',
+      caliperHex: '#475569',
+      interiorId: 'truck_cab',
+      interiorName: 'Kabina sypialna / dzienna',
+      interiorHex: '#1e293b',
+      interiorAccentHex: paintHex,
+      fuelType: 'Diesel',
+      displacementCc: Math.round((truck.displacementL ?? spec.displacementL) * 1000),
+      massKg: truck.isSoloRigidTruck ? 11800 : hasSemiTrailer ? 34500 : 8200,
+      gearbox: truck.gearbox || spec.gearbox,
+      topSpeedKmh: 90,
+      isTruckCatC: true,
+      requiredLicenseCategory: truck.isSoloRigidTruck ? 'C' : 'CE',
+      hasTrailer: hasSemiTrailer,
+      truckBodyTypeLabel: trailerLabel,
+      wheelbaseLabel: truck.wheelbaseLabel,
+      cargoLengthM: truck.cargoLengthM,
+      cargoWidthM: truck.cargoWidthM,
+      cargoHeightM: truck.cargoHeightM,
+      cargoVolumeM3: truck.cargoVolumeM3,
+      payloadKg: truck.payloadKg,
+      gvwKg: truck.isSoloRigidTruck ? 12000 : 40000,
+    },
+    year: truck.year,
+    mileageKm: truck.mileageKm,
+    purchasePrice: truck.purchasePrice,
+    currentValue: truck.purchasePrice,
+    monthlyUpkeep: truck.monthlyInsurance,
+    acquiredDate: truck.purchaseDate || saveDate,
+    source: truck.isUsedPurchase ? 'olx' : 'showroom',
+    scenery: 'garage',
+    plateNumber: truck.plate,
+    fuelType: 'Diesel',
+    gearbox: truck.gearbox || spec.gearbox,
+    fuelPct: clamp(Math.round((truck.fuelLiters / Math.max(1, truck.fuelTankLiters)) * 100), 5, 100),
+    techPct: clamp(Math.round(truck.conditionPct), 5, 100),
+    cleanlinessPct: 92,
+    doorsCount: 2,
+    seatsCount: 2,
+    ocPolicyActive: true,
+    ocPaidUntilDate: addDaysISO(saveDate, 30),
+    inspectionValidUntilDate: addDaysISO(saveDate, 365),
+    acPolicyActive: true,
+    acPaidUntilDate: addDaysISO(saveDate, 30),
+    financingType: truck.purchaseType === 'leased' ? 'leasing' : truck.purchaseType === 'credit' ? 'credit' : 'cash',
+    isRental: truck.purchaseType === 'rented',
+    rentalContractId: truck.rentalMeta?.contractId,
+    rentalEndDate: truck.rentalMeta?.endDate,
+    rentalPortalName: truck.rentalMeta?.portalName,
+    isTruckCatC: true,
+    isSoloRigidTruck: Boolean(truck.isSoloRigidTruck),
+    requiredLicenseCategory: truck.isSoloRigidTruck ? 'C' : 'CE',
+    hasTrailer: hasSemiTrailer,
+    truckBodyTypeLabel: trailerLabel,
+    wheelbaseLabel: truck.wheelbaseLabel,
+    cargoLengthM: truck.cargoLengthM,
+    cargoWidthM: truck.cargoWidthM,
+    cargoHeightM: truck.cargoHeightM,
+    cargoVolumeM3: truck.cargoVolumeM3,
+    payloadKg: truck.payloadKg,
+    gvwKg: truck.isSoloRigidTruck ? 12000 : 40000,
+    linkedTruckUid: truck.uid,
+  };
+
+  return ensureCarKeyProfile(car, {
+    provenanceOverride: truck.purchaseType === 'rented' ? 'rental' : truck.purchaseType === 'leased' ? 'company' : 'owner',
+    randomRoll: false,
+  });
+}
+
+function syncTruckIntoOwnedCars(save: SaveGame, truck: OwnedTruck, attachedTrailer?: OwnedTrailer | null): { nextSave: SaveGame; linkedCarId: string } {
+  const existingCars = Array.isArray(save.ownedCars) ? save.ownedCars : [];
+  const existingIdx = existingCars.findIndex(
+    (c) => c.linkedTruckUid === truck.uid || (truck.linkedOwnedCarId && c.id === truck.linkedOwnedCarId)
+  );
+  const synced = buildSyncedOwnedCarForTruck(truck, save.currentDate, attachedTrailer);
+  if (existingIdx >= 0) {
+    const prev = existingCars[existingIdx];
+    const updatedCar: OwnedCar = {
+      ...prev,
+      ...synced,
+      id: prev.id,
+      keyProfile: prev.keyProfile ?? synced.keyProfile,
+    };
+    const nextCars = existingCars.map((c, idx) => (idx === existingIdx ? updatedCar : c));
+    return {
+      nextSave: { ...save, ownedCars: nextCars },
+      linkedCarId: updatedCar.id,
+    };
+  }
+  return {
+    nextSave: {
+      ...save,
+      ownedCars: [synced, ...existingCars],
+      selectedCarId: save.selectedCarId || synced.id,
+    },
+    linkedCarId: synced.id,
+  };
 }
 
 export function createInitialTruckingState(save: SaveGame): TruckingState {
@@ -206,8 +426,16 @@ export function createInitialTruckingState(save: SaveGame): TruckingState {
       onTimeDeliveriesCount: 0,
       lateDeliveriesCount: 0,
       totalPunctualityBonusesPln: 0,
+      companyFreightBoard: generateFreightBoard(save.currentDate, 12),
+      companyFreightBoardLastRefreshDate: save.currentDate,
+      activeDispatches: [],
+      settlementReports: [],
+      unreadSettlementIds: [],
+      companyColorHex: '#1d4ed8',
     },
     lastMonthlyBillingMonth: null,
+    liveTruckPositions: {},
+    livePlayerScenery: null,
   };
 }
 
@@ -220,7 +448,7 @@ export function getTruckingState(save: SaveGame): TruckingState {
       freightBoard:
         Array.isArray(t.freightBoard) && t.freightBoard.length > 0
           ? t.freightBoard
-          : generateFreightBoard(save.currentDate, 10),
+          : generateFreightBoard(save.currentDate, 12),
       usedTruckMarket:
         Array.isArray(t.usedTruckMarket) && t.usedTruckMarket.length > 0
           ? t.usedTruckMarket
@@ -233,21 +461,43 @@ export function getTruckingState(save: SaveGame): TruckingState {
         ...t.company,
         driverCandidates:
           Array.isArray(t.company?.driverCandidates) && t.company.driverCandidates.length > 0
-            ? t.company.driverCandidates
+            ? t.company.driverCandidates.map(normalizeAiDriverProfile)
             : createInitialDriverCandidates(save.currentDate),
-        drivers: Array.isArray(t.company?.drivers) ? t.company.drivers : [],
+        drivers: Array.isArray(t.company?.drivers)
+          ? t.company.drivers.map(normalizeAiDriverProfile)
+          : [],
         trailers: Array.isArray(t.company?.trailers) ? t.company.trailers : [],
         bonusPolicyTier: t.company?.bonusPolicyTier ?? 'standard',
         punctualityScorePct: t.company?.punctualityScorePct ?? 85,
         onTimeDeliveriesCount: t.company?.onTimeDeliveriesCount ?? 0,
         lateDeliveriesCount: t.company?.lateDeliveriesCount ?? 0,
         totalPunctualityBonusesPln: t.company?.totalPunctualityBonusesPln ?? 0,
+        companyFreightBoard:
+          Array.isArray(t.company?.companyFreightBoard) && t.company.companyFreightBoard.length > 0
+            ? t.company.companyFreightBoard
+            : generateFreightBoard(save.currentDate, 12),
+        companyFreightBoardLastRefreshDate:
+          t.company?.companyFreightBoardLastRefreshDate || save.currentDate,
+        activeDispatches: Array.isArray(t.company?.activeDispatches)
+          ? t.company.activeDispatches
+          : [],
+        settlementReports: Array.isArray(t.company?.settlementReports)
+          ? t.company.settlementReports
+          : [],
+        unreadSettlementIds: Array.isArray(t.company?.unreadSettlementIds)
+          ? t.company.unreadSettlementIds
+          : [],
+        companyColorHex: t.company?.companyColorHex || '#1d4ed8',
       },
       ledger: Array.isArray(t.ledger) ? t.ledger : [],
       completedOrders: Array.isArray(t.completedOrders) ? t.completedOrders : [],
       inspectionHistory: Array.isArray(t.inspectionHistory) ? t.inspectionHistory : [],
       finesHistory: Array.isArray(t.finesHistory) ? t.finesHistory : [],
       employmentHistory: Array.isArray(t.employmentHistory) ? t.employmentHistory : [],
+      liveTruckPositions:
+        t.liveTruckPositions && typeof t.liveTruckPositions === 'object' ? t.liveTruckPositions : {},
+      livePlayerScenery:
+        t.livePlayerScenery && typeof t.livePlayerScenery === 'object' ? t.livePlayerScenery : null,
       ownedTrucks: Array.isArray(t.ownedTrucks)
         ? t.ownedTrucks.map((tr) => {
             const spec = getTruckSpecById(tr.specId);
@@ -273,6 +523,10 @@ export function getTruckingState(save: SaveGame): TruckingState {
               cargoHeightM: tr.cargoHeightM ?? fallbackVariant?.cargoHeightM,
               cargoVolumeM3: tr.cargoVolumeM3 ?? fallbackVariant?.cargoVolumeM3,
               payloadKg: tr.payloadKg ?? fallbackVariant?.payloadKg,
+              assignedTrailerUid: tr.assignedTrailerUid ?? null,
+              paintHex: tr.paintHex ?? spec.accentHex,
+              liveStatus: tr.liveStatus ?? 'postoj',
+              currentLocationLabel: tr.currentLocationLabel ?? 'Baza firmy (Żerań-Logistyk)',
             };
             return ensureTruckKeyProfile(baseTruck);
           })
@@ -1183,7 +1437,12 @@ export function applyTachographMinutes(
 export function tickTruckingMinutes(
   save: SaveGame,
   minutesAdded: number,
-  liveOptions?: { speedOverrideKmh?: number; extraCargoDamagePct?: number }
+  liveOptions?: {
+    speedOverrideKmh?: number;
+    extraCargoDamagePct?: number;
+    isDrivingTruckInScenery?: boolean;
+    liveTruckLocationLabel?: string;
+  }
 ): SaveGame {
   if (!save.trucking || minutesAdded <= 0) return save;
   let t = getTruckingState(save);
@@ -1366,11 +1625,18 @@ export function tickTruckingMinutes(
       reeferCurrentTempC: reeferTemp,
     };
 
-    const tachoModeForTick: TachographMode = isDriving
-      ? 'driving'
-      : t.tachograph.mode === 'driving'
-        ? 'other_work'
-        : t.tachograph.mode;
+    const sceneryDrivingActive =
+      Boolean(liveOptions?.isDrivingTruckInScenery) &&
+      (liveOptions?.speedOverrideKmh ?? 0) > 2;
+    const tachoModeForTick: TachographMode =
+      isDriving || sceneryDrivingActive
+        ? 'driving'
+        : t.tachograph.mode === 'driving'
+          ? 'other_work'
+          : t.tachograph.mode;
+    const effectiveSpeedForTacho = sceneryDrivingActive
+      ? Math.round(liveOptions?.speedOverrideKmh ?? speedKmh)
+      : speedKmh;
 
     t = {
       ...t,
@@ -1383,14 +1649,25 @@ export function tickTruckingMinutes(
         save.currentDate,
         startTime,
         endTime,
-        speedKmh,
-        isDriving ? `Trasa: ${activeOrder.originCity} → ${activeOrder.destinationCity}` : undefined
+        effectiveSpeedForTacho,
+        isDriving || sceneryDrivingActive
+          ? `Trasa: ${activeOrder.originCity} → ${activeOrder.destinationCity}`
+          : undefined
       ),
     };
   } else {
-    // No active freight order — still track real simulation time in tachograph (usually rest/other_work)
-    const effectiveMode: TachographMode =
-      t.tachograph.mode === 'driving' ? 'rest' : t.tachograph.mode;
+    // No active freight order — sync live scenery truck driving or track rest/other_work
+    const sceneryDrivingNow =
+      Boolean(liveOptions?.isDrivingTruckInScenery) &&
+      (liveOptions?.speedOverrideKmh ?? 0) > 2;
+    const effectiveMode: TachographMode = sceneryDrivingNow
+      ? 'driving'
+      : liveOptions?.isDrivingTruckInScenery
+        ? 'other_work'
+        : t.tachograph.mode === 'driving'
+          ? 'rest'
+          : t.tachograph.mode;
+    const liveSpd = sceneryDrivingNow ? Math.round(liveOptions?.speedOverrideKmh ?? 0) : 0;
     t = {
       ...t,
       tachograph: applyTachographMinutes(
@@ -1399,14 +1676,572 @@ export function tickTruckingMinutes(
         save.currentDate,
         startTime,
         endTime,
-        0
+        liveSpd,
+        sceneryDrivingNow
+          ? `Jazda w scenerii (${liveOptions?.liveTruckLocationLabel || 'miasto'})`
+          : undefined
       ),
     };
+  }
+
+  // Real-time simulation for active company AI dispatches
+  if (t.company.founded && Array.isArray(t.company.activeDispatches) && t.company.activeDispatches.length > 0) {
+    const compStep = simulateCompanyDispatchesMinutes(
+      { ...nextSave, trucking: t },
+      minutesAdded
+    );
+    nextSave = compStep.nextState;
+    t = getTruckingState(nextSave);
   }
 
   return {
     ...nextSave,
     trucking: t,
+  };
+}
+
+export function triggerUndeclaredRentalCriminalCase(
+  save: SaveGame,
+  truck: OwnedTruck,
+  driverName: string,
+  incidentSummary: string,
+  penaltyPln: number
+): SaveGame {
+  if (truck.rentalMeta?.criminalCaseFiled) return save;
+  const seedNum = Date.now() + truck.uid.length * 97;
+  const caseNumber = `II K ${Math.floor(120 + (seedNum % 860))}/${save.currentDate.slice(0, 4)}`;
+  const judge = pickJudgeForCase(seedNum);
+  const fineAmt = Math.max(4800, Math.round(penaltyPln * 1.45));
+  const caseId = uid('court_rent');
+  const newCase: CourtCaseRecord = {
+    id: caseId,
+    caseNumber,
+    charges: [
+      'Art. 286 § 1 KK w zw. z umową najmu ciężarówki — zatajenie powierzenia pojazdu osobie trzeciej (pracownikowi)',
+      'Art. 177 § 1 KK / Art. 86 KW — doprowadzenie do kolizji drogowej pojazdem wypożyczalni bez autoryzacji kierowcy',
+    ],
+    summary: `Wynajęty pojazd ${truck.brand} ${truck.model} (${truck.plate}) prowadzony przez pracownika (${driverName}) brał udział w kolizji (${incidentSummary}). W umowie najmu nie zaznaczono opcji „Ktoś inny będzie korzystał z ciągnika/pojazdu” i nie podano numeru PESEL kierowcy. Wypożyczalnia złożyła zawiadomienie o przestępstwie i regres odszkodowawczy.`,
+    evidenceItems: [
+      `Umowa najmu ${truck.rentalMeta?.contractId || truck.uid} bez deklaracji innego kierowcy (+0% dopłaty)`,
+      `Protokół Policji z kolizji kierowcy: ${driverName}`,
+      `Zapis tachografu cyfrowego oraz dane GPS pojazdu ${truck.plate}`,
+    ],
+    evidenceStrength: 'strong',
+    severity: 'financial_crime',
+    filedDate: save.currentDate,
+    basePrisonDays: 0,
+    baseFineAmount: fineAmt,
+    victimDamagesPln: Math.round(penaltyPln),
+    status: 'awaiting_plea',
+    proceedingStatus: 'OSKARZONY',
+    judgeProfile: judge,
+    prosecutorName: 'Prok. Tomasz Król (Prokuratura Rejonowa)',
+  };
+
+  let nextSave: SaveGame = {
+    ...save,
+    legal: {
+      ...save.legal,
+      pendingCourtCases: [newCase, ...(save.legal?.pendingCourtCases || [])],
+      caseRegistry: updateCaseRegistryStatus(
+        save.legal?.caseRegistry || [],
+        caseNumber,
+        'OSKARZONY',
+        save.currentDate,
+        'Wniesiono akt oskarżenia',
+        newCase.summary,
+        {
+          title: 'Nieuprawnione udostępnienie wynajętej ciężarówki + kolizja pracownika',
+          crimeCategory: 'Przestępstwo finansowe / drogowe',
+          evidenceSummary: newCase.evidenceItems,
+          judgeName: judge.name,
+          judgeStyle: judge.style,
+          prosecutorName: 'Prok. Tomasz Król (Prokuratura Rejonowa)',
+        }
+      ),
+    },
+    events: [
+      {
+        id: uid('ev_rent_case'),
+        date: save.currentDate,
+        title: `Sprawa karna ${caseNumber}: kolizja niezgłoszonym wynajętym TIR-em!`,
+        description: `Pracownik ${driverName} spowodował szkodę w wynajętym pojeździe ${truck.brand} ${truck.model} (${truck.plate}) bez zaznaczenia opcji innego kierowcy. Sprawa trafiła do mSĄD (grzywna bazowa ${formatPLN(fineAmt)}).`,
+        tone: 'negative' as const,
+        amount: 0,
+      },
+      ...(save.events || []),
+    ].slice(0, 120),
+  };
+
+  if (nextSave.trucking) {
+    nextSave = {
+      ...nextSave,
+      trucking: {
+        ...nextSave.trucking,
+        ownedTrucks: nextSave.trucking.ownedTrucks.map((tr) =>
+          tr.uid === truck.uid && tr.rentalMeta
+            ? {
+                ...tr,
+                rentalMeta: {
+                  ...tr.rentalMeta,
+                  criminalCaseFiled: true,
+                  criminalCaseNumber: caseNumber,
+                },
+              }
+            : tr
+        ),
+      },
+    };
+  }
+  return nextSave;
+}
+
+function simulateCompanyDispatchesMinutes(
+  save: SaveGame,
+  minutesAdded: number
+): { nextState: SaveGame; completedReports: CompanyTripSettlementReport[]; highlights: string[] } {
+  let t = getTruckingState(save);
+  const dispatches = [...(t.company.activeDispatches || [])];
+  if (dispatches.length === 0) {
+    return { nextState: save, completedReports: [], highlights: [] };
+  }
+
+  let workingSave = save;
+  const baseSpec =
+    COMPANY_BASE_TIERS.find((b) => b.level === t.company.baseLevel) || COMPANY_BASE_TIERS[0];
+  const policyTier: CompanyBonusPolicyTier = t.company.bonusPolicyTier ?? 'standard';
+  const policySpec = COMPANY_BONUS_POLICIES[policyTier];
+
+  let trucks = [...t.ownedTrucks];
+  let trailers = [...t.company.trailers];
+  let drivers = [...t.company.drivers.map(normalizeAiDriverProfile)];
+  let companyPunctuality = t.company.punctualityScorePct ?? 85;
+  let totalRev = t.company.totalRevenue;
+  let totalExp = t.company.totalExpenses;
+  let onTimeCnt = t.company.onTimeDeliveriesCount ?? 0;
+  let lateCnt = t.company.lateDeliveriesCount ?? 0;
+  let bonusSum = t.company.totalPunctualityBonusesPln ?? 0;
+
+  const remainingDispatches: CompanyActiveDispatch[] = [];
+  const completedReports: CompanyTripSettlementReport[] = [];
+  const highlights: string[] = [];
+
+  for (const rawD of dispatches) {
+    if (rawD.isPlayerSelfOrder) {
+      remainingDispatches.push(rawD);
+      continue;
+    }
+
+    let d = { ...rawD, elapsedMinutes: rawD.elapsedMinutes + minutesAdded };
+    const tIdx = trucks.findIndex((tr) => tr.uid === d.truckUid);
+    const dIdx = drivers.findIndex((dr) => dr.id === d.driverId);
+    const trk = tIdx >= 0 ? trucks[tIdx] : null;
+    const drv = dIdx >= 0 ? drivers[dIdx] : null;
+    const trlIdx = d.trailerUid ? trailers.findIndex((tl) => tl.uid === d.trailerUid) : -1;
+    const trl = trlIdx >= 0 ? trailers[trlIdx] : null;
+
+    if (!trk || !drv) continue;
+
+    const hourlyWage = drv.monthlySalaryPln / 176;
+    let remMin = minutesAdded;
+
+    // 1. Loading phase
+    if (d.phase === 'loading' && remMin > 0) {
+      const used = Math.min(remMin, d.loadingMinutesLeft);
+      d.loadingMinutesLeft = Math.max(0, d.loadingMinutesLeft - used);
+      d.accruedDriverWagePln = round2(d.accruedDriverWagePln + hourlyWage * (used / 60));
+      d.currentLocationLabel = `Załadunek: ${d.order.originCity}`;
+      d.currentSpeedKmh = 0;
+      remMin -= used;
+      if (d.loadingMinutesLeft <= 0) {
+        d.phase = 'en_route';
+      }
+    }
+
+    // 2. Breakdown repair phase
+    if (d.phase === 'breakdown' && remMin > 0) {
+      const used = Math.min(remMin, d.breakdownMinutesLeft);
+      d.breakdownMinutesLeft = Math.max(0, d.breakdownMinutesLeft - used);
+      d.accruedDriverWagePln = round2(d.accruedDriverWagePln + hourlyWage * (used / 60));
+      d.currentSpeedKmh = 0;
+      d.currentLocationLabel = `Postój awaryjny (ok. ${Math.round(d.progressKm)} km)`;
+      remMin -= used;
+      if (d.breakdownMinutesLeft <= 0) {
+        d.phase = 'en_route';
+      }
+    }
+
+    // 3. En-route driving phase
+    if (d.phase === 'en_route' && remMin > 0) {
+      const skillBonusSpeed = ((drv.skillRating || 75) - 65) * 0.25 + ((drv.level || 1) - 1) * 1.4;
+      const condPenaltySpeed = trk.conditionPct < 45 ? -14 : trk.conditionPct < 70 ? -5 : 0;
+      const driveSpeed = clamp(Math.round(74 + skillBonusSpeed + condPenaltySpeed), 52, 88);
+      d.currentSpeedKmh = driveSpeed;
+      const maxKmStep = (driveSpeed / 60) * remMin;
+      const kmLeft = Math.max(0, d.totalDistanceKm - d.progressKm);
+      const kmMoved = Math.min(kmLeft, maxKmStep);
+      const drivingMinutesUsed = driveSpeed > 0 ? (kmMoved / driveSpeed) * 60 : remMin;
+
+      d.progressKm = round2(d.progressKm + kmMoved);
+      d.accruedDriverWagePln = round2(
+        d.accruedDriverWagePln + hourlyWage * (drivingMinutesUsed / 60)
+      );
+
+      const spec = getTruckSpecById(trk.specId);
+      const ecoSave = 1 - ((drv.ecoDrivingRating || 75) / 100) * 0.16;
+      const liters = round2((kmMoved / 100) * spec.fuelConsumptionLPer100Km * ecoSave);
+      d.fuelUsedLiters = round2(d.fuelUsedLiters + liters);
+      d.fuelCostPln = round2(d.fuelCostPln + liters * DIESEL_PRICE_PER_LITER);
+      d.tollsPaidPln = round2(
+        d.order.estimatedTollPln * (d.progressKm / Math.max(1, d.totalDistanceKm))
+      );
+
+      let condLoss = kmMoved * 0.011;
+      let trlCondLoss = kmMoved * 0.008;
+
+      // Random roadside incidents weighted by XP/safety, condition, and employee rental risk
+      const isRentedByEmp = trk.purchaseType === 'rented';
+      const longRentRisk =
+        isRentedByEmp && (trk.rentalMeta?.daysRented ?? 0) >= 7 ? 1.85 : isRentedByEmp ? 1.35 : 1.0;
+      const safetyProtect = clamp(1.3 - ((drv.safetyRating || 75) / 100) * 0.85 - ((drv.level || 1) - 1) * 0.05, 0.28, 1.35);
+      const condRisk = trk.conditionPct < 55 ? 2.1 : trk.conditionPct < 75 ? 1.35 : 0.85;
+      const incidentProb = Math.min(0.28, (kmMoved / 620) * safetyProtect * condRisk * longRentRisk);
+
+      if (kmMoved > 8 && Math.random() < incidentProb && d.incidents.length < 2) {
+        const roll = Math.random();
+        if (roll < 0.45 && isRentedByEmp) {
+          // Scuff / scratch on rented truck
+          const scuffFee = Math.round(650 + Math.random() * 1450);
+          d.repairCostPln = round2(d.repairCostPln + scuffFee);
+          condLoss += 4.5;
+          d.incidents.push(`Otarcie / zarysowanie wynajętego ciągnika (-${formatPLN(scuffFee)})`);
+          if (trk.rentalMeta) {
+            trucks[tIdx] = {
+              ...trucks[tIdx],
+              rentalMeta: {
+                ...trk.rentalMeta,
+                accumulatedWearPenaltyPln: round2(trk.rentalMeta.accumulatedWearPenaltyPln + scuffFee),
+                scuffIncidents: trk.rentalMeta.scuffIncidents + 1,
+              },
+            };
+          }
+        } else if (roll < 0.78) {
+          // Mechanical breakdown
+          const repCost = Math.round(
+            (1100 + Math.random() * 2400) * (1 - baseSpec.repairDiscountPct / 100)
+          );
+          d.repairCostPln = round2(d.repairCostPln + repCost);
+          d.phase = 'breakdown';
+          d.breakdownMinutesLeft = Math.round(40 + Math.random() * 65);
+          d.currentSpeedKmh = 0;
+          condLoss += 8;
+          d.incidents.push(`Awaria techniczna w trasie — serwis mobilny (-${formatPLN(repCost)})`);
+          if (trk.rentalMeta) {
+            trucks[tIdx] = {
+              ...trucks[tIdx],
+              rentalMeta: {
+                ...trk.rentalMeta,
+                accumulatedWearPenaltyPln: round2(trk.rentalMeta.accumulatedWearPenaltyPln + repCost * 0.4),
+                breakdownCount: trk.rentalMeta.breakdownCount + 1,
+              },
+            };
+          }
+        } else {
+          // Collision / accident
+          const crashRepair = Math.round(
+            (3200 + Math.random() * 5200) * (1 - baseSpec.repairDiscountPct / 100)
+          );
+          const dmgPct = round2(4 + Math.random() * 12);
+          d.repairCostPln = round2(d.repairCostPln + crashRepair);
+          d.cargoDamagePct = clamp(round2(d.cargoDamagePct + dmgPct), 0, 100);
+          condLoss += 14;
+          trlCondLoss += 9;
+          const incText = `Kolizja drogowa w trasie (${d.order.originCity}–${d.order.destinationCity}, szkody -${formatPLN(crashRepair)})`;
+          d.incidents.push(incText);
+          if (isRentedByEmp && trk.rentalMeta && !trk.rentalMeta.otherDriverDeclared) {
+            workingSave = triggerUndeclaredRentalCriminalCase(
+              workingSave,
+              trucks[tIdx],
+              drv.fullName,
+              incText,
+              crashRepair
+            );
+            highlights.push(
+              `PILNE: Kolizja niezgłoszonym wynajętym TIR-em (${trucks[tIdx].plate}) — sprawa karna w mSĄD!`
+            );
+          }
+        }
+      }
+
+      trucks[tIdx] = {
+        ...trucks[tIdx],
+        mileageKm: round2(trucks[tIdx].mileageKm + kmMoved),
+        fuelLiters: round2(Math.max(15, trucks[tIdx].fuelLiters - liters)),
+        conditionPct: clamp(round2(trucks[tIdx].conditionPct - condLoss), 10, 100),
+      };
+      if (trlIdx >= 0 && trl) {
+        trailers[trlIdx] = {
+          ...trl,
+          mileageKm: round2((trl.mileageKm ?? 0) + kmMoved),
+          conditionPct: clamp(round2(trl.conditionPct - trlCondLoss), 12, 100),
+        };
+      }
+
+      const pctDone = Math.min(100, Math.round((d.progressKm / Math.max(1, d.totalDistanceKm)) * 100));
+      d.currentLocationLabel = `W trasie: ${d.order.originCity} → ${d.order.destinationCity} (${pctDone}%)`;
+      remMin = Math.max(0, remMin - drivingMinutesUsed);
+
+      if (d.progressKm >= d.totalDistanceKm && d.phase === 'en_route') {
+        d.phase = 'unloading';
+        d.currentSpeedKmh = 0;
+        d.currentLocationLabel = `Rozładunek: ${d.order.destinationCity}`;
+      }
+    }
+
+    // 4. Unloading phase
+    if (d.phase === 'unloading' && remMin > 0) {
+      const used = Math.min(remMin, d.unloadingMinutesLeft);
+      d.unloadingMinutesLeft = Math.max(0, d.unloadingMinutesLeft - used);
+      d.accruedDriverWagePln = round2(d.accruedDriverWagePln + hourlyWage * (used / 60));
+      d.currentSpeedKmh = 0;
+      d.currentLocationLabel = `Rozładunek: ${d.order.destinationCity}`;
+      remMin -= used;
+      if (d.unloadingMinutesLeft <= 0) {
+        d.phase = 'returning';
+        d.currentLocationLabel = `Powrót do bazy z ${d.order.destinationCity}`;
+      }
+    }
+
+    // 5. Returning to base phase
+    if (d.phase === 'returning' && remMin > 0) {
+      const returnRatePctPerMin = 100 / Math.max(25, Math.min(110, d.totalDistanceKm * 0.18));
+      const pctStep = returnRatePctPerMin * remMin;
+      d.returningProgressPct = Math.min(100, round2(d.returningProgressPct + pctStep));
+      d.accruedDriverWagePln = round2(d.accruedDriverWagePln + hourlyWage * (remMin / 60) * 0.6);
+      d.currentSpeedKmh = 76;
+      d.currentLocationLabel = `Powrót do bazy (${Math.round(d.returningProgressPct)}%)`;
+    }
+
+    if (d.phase === 'returning' && d.returningProgressPct >= 100) {
+      // Finalize order & produce detailed settlement report!
+      const elapsedHours = d.elapsedMinutes / 60;
+      const onTime = elapsedHours <= d.order.deadlineHours * 1.05;
+      const contractMult = 1 + baseSpec.contractBonusPct / 100;
+      const grossRevenuePln = round2(d.order.payoutPln * contractMult);
+      const jitBoostPct = companyPunctuality >= 90 ? 6 : 0;
+      const punctualityBonusPln = onTime
+        ? round2(grossRevenuePln * ((policySpec.clientBonusPct + jitBoostPct) / 100) + d.order.onTimeBonusPln * 0.35)
+        : 0;
+      const driverBonus = onTime ? policySpec.driverBonusPerOnTimePln : 0;
+      const driverWagePln = round2(Math.max(180, d.accruedDriverWagePln) + driverBonus);
+
+      const delayPenaltyPln = onTime ? 0 : round2(grossRevenuePln * 0.12);
+      const cargoDamagePenaltyPln = round2(grossRevenuePln * (d.cargoDamagePct / 100) * 0.7);
+      const delayAndCargoPenaltyPln = round2(delayPenaltyPln + cargoDamagePenaltyPln);
+
+      const fuelCostPln = round2(d.fuelCostPln);
+      const tollCostPln = round2(d.order.estimatedTollPln);
+      const repairAndDamageCostPln = round2(d.repairCostPln);
+      const taxableBase = Math.max(0, grossRevenuePln + punctualityBonusPln - fuelCostPln - tollCostPln - repairAndDamageCostPln);
+      const taxAndCompanyFeesPln = round2(Math.max(120, taxableBase * 0.12));
+
+      const netProfitPln = round2(
+        grossRevenuePln +
+          punctualityBonusPln -
+          fuelCostPln -
+          tollCostPln -
+          driverWagePln -
+          taxAndCompanyFeesPln -
+          repairAndDamageCostPln -
+          delayAndCargoPenaltyPln
+      );
+
+      // XP gain for driver
+      const baseXp = Math.round(d.totalDistanceKm * 0.22 + 35);
+      const bonusXp = (onTime ? 25 : 5) + (d.cargoDamagePct <= 1 ? 15 : 0) + (d.incidents.length === 0 ? 15 : 0);
+      const xpEarned = Math.max(25, baseXp + bonusXp);
+      const xpRes = awardAiDriverXp(drv, xpEarned);
+
+      const histEntry = {
+        id: uid('drvh'),
+        date: workingSave.currentDate,
+        orderId: d.order.id,
+        route: `${d.order.originCity} → ${d.order.destinationCity}`,
+        cargoLabel: d.order.cargoLabel,
+        distanceKm: d.totalDistanceKm,
+        grossRevenuePln: round2(grossRevenuePln + punctualityBonusPln),
+        netProfitPln,
+        xpEarned,
+        onTime,
+        incidentSummary: d.incidents.length > 0 ? d.incidents.join('; ') : null,
+      };
+
+      drivers[dIdx] = {
+        ...xpRes.nextDriver,
+        activeDispatchId: null,
+        status: 'resting',
+        currentLocationLabel: 'Baza firmy (Żerań-Logistyk)',
+        accruedSalaryPln: round2((drv.accruedSalaryPln ?? 0) + driverWagePln),
+        totalOrdersCompleted: drv.totalOrdersCompleted + 1,
+        onTimeOrders: (drv.onTimeOrders ?? 0) + (onTime ? 1 : 0),
+        lateOrders: (drv.lateOrders ?? 0) + (onTime ? 0 : 1),
+        lastDeliveryOnTime: onTime,
+        totalRevenueGenerated: round2(drv.totalRevenueGenerated + netProfitPln),
+        tripHistory: [histEntry, ...(xpRes.nextDriver.tripHistory || [])].slice(0, 40),
+      };
+
+      trucks[tIdx] = {
+        ...trucks[tIdx],
+        liveStatus: 'postoj',
+        currentLocationLabel: 'Baza firmy (Żerań-Logistyk)',
+      };
+
+      companyPunctuality = clamp(round2(companyPunctuality + (onTime ? 1.1 : -2.6)), 40, 100);
+      if (onTime) onTimeCnt += 1;
+      else lateCnt += 1;
+      bonusSum = round2(bonusSum + punctualityBonusPln);
+      totalRev = round2(totalRev + grossRevenuePln + punctualityBonusPln);
+      totalExp = round2(
+        totalExp + fuelCostPln + tollCostPln + driverWagePln + taxAndCompanyFeesPln + repairAndDamageCostPln + delayAndCargoPenaltyPln
+      );
+
+      const report: CompanyTripSettlementReport = {
+        id: uid('rep'),
+        date: workingSave.currentDate,
+        timeLabel: `${String(Math.floor(workingSave.currentTimeMinutes / 60)).padStart(2, '0')}:${String(workingSave.currentTimeMinutes % 60).padStart(2, '0')}`,
+        orderId: d.order.id,
+        dispatchId: d.id,
+        route: `${d.order.originCity} → ${d.order.destinationCity}`,
+        scope: d.order.scope || 'krajowe',
+        cargoLabel: d.order.cargoLabel,
+        distanceKm: d.totalDistanceKm,
+        driverId: drv.id,
+        driverName: drv.fullName,
+        isPlayerDriven: false,
+        truckUid: trk.uid,
+        truckName: d.truckName,
+        trailerName: d.trailerName,
+        grossRevenuePln,
+        punctualityBonusPln,
+        fuelCostPln,
+        tollCostPln,
+        driverWagePln,
+        taxAndCompanyFeesPln,
+        repairAndDamageCostPln,
+        delayAndCargoPenaltyPln,
+        netProfitPln,
+        driverXpEarned: xpEarned,
+        driverLevelBefore: xpRes.levelBefore,
+        driverLevelAfter: xpRes.levelAfter,
+        onTime,
+        cargoDamagePct: d.cargoDamagePct,
+        incidents: d.incidents,
+        summaryNote: xpRes.leveledUp
+          ? `Kierowca ${drv.fullName} awansował na poziom ${xpRes.levelAfter} (${xpRes.nextDriver.rank})!`
+          : onTime
+            ? `Kurs dostarczony terminowo przez ${drv.fullName}.`
+            : `Kurs ukończony z opóźnieniem (${Math.round(elapsedHours)}h / limit ${d.order.deadlineHours}h).`,
+      };
+      completedReports.push(report);
+
+      // Settle net cash flow on bank account directly
+      const cashDelta = round2(
+        grossRevenuePln +
+          punctualityBonusPln -
+          fuelCostPln -
+          tollCostPln -
+          driverWagePln -
+          taxAndCompanyFeesPln -
+          repairAndDamageCostPln -
+          delayAndCargoPenaltyPln
+      );
+      const curBank = typeof workingSave.bankBalance === 'number' ? workingSave.bankBalance : workingSave.balance;
+      const nextBank = round2(curBank + cashDelta);
+      workingSave = {
+        ...workingSave,
+        balance: nextBank,
+        bankBalance: nextBank,
+        transactions: [
+          {
+            id: uid('tx_disp'),
+            date: workingSave.currentDate,
+            title: `Rozliczenie kursu (${d.order.originCity} → ${d.order.destinationCity} · ${drv.fullName})`,
+            counterparty: d.order.clientCompany,
+            category: 'salary' as const,
+            amount: cashDelta,
+            balanceAfter: nextBank,
+          },
+          ...(workingSave.transactions || []),
+        ].slice(0, 400),
+      };
+
+      t = appendLedger(t, workingSave.currentDate, 'income', 'order', `Zlecenie firmy: ${report.route} (${drv.fullName})`, grossRevenuePln + punctualityBonusPln);
+      t = appendLedger(t, workingSave.currentDate, 'expense', 'fuel', `Paliwo (${d.fuelUsedLiters.toFixed(0)} L · ${trk.plate})`, fuelCostPln);
+      t = appendLedger(t, workingSave.currentDate, 'expense', 'tolls', `Opłaty drogowe (${report.route})`, tollCostPln);
+      t = appendLedger(t, workingSave.currentDate, 'expense', 'salary', `Wynagrodzenie trasy: ${drv.fullName}`, driverWagePln);
+      t = appendLedger(t, workingSave.currentDate, 'expense', 'taxes', `Podatek i opłaty firmowe (${report.route})`, taxAndCompanyFeesPln);
+      if (repairAndDamageCostPln > 0) {
+        t = appendLedger(t, workingSave.currentDate, 'expense', 'repairs', `Naprawy i szkody w trasie (${trk.plate})`, repairAndDamageCostPln);
+      }
+      if (delayAndCargoPenaltyPln > 0) {
+        t = appendLedger(t, workingSave.currentDate, 'expense', 'fines', `Kary umowne / uszkodzenie ładunku`, delayAndCargoPenaltyPln);
+      }
+
+      highlights.push(
+        `Rozliczono kurs ${report.route} (${drv.fullName}): czysty zysk ${formatPLN(netProfitPln)}, +${xpEarned} XP.`
+      );
+    } else {
+      // Still active
+      trucks[tIdx] = {
+        ...trucks[tIdx],
+        liveStatus:
+          d.phase === 'loading'
+            ? 'zaladunek'
+            : d.phase === 'unloading'
+              ? 'rozladunek'
+              : d.phase === 'breakdown'
+                ? 'awaria'
+                : d.phase === 'returning'
+                  ? 'powrot_do_bazy'
+                  : 'w_trasie',
+        currentLocationLabel: d.currentLocationLabel,
+      };
+      drivers[dIdx] = {
+        ...drivers[dIdx],
+        status: 'active_route',
+        activeDispatchId: d.id,
+        currentLocationLabel: d.currentLocationLabel,
+      };
+      remainingDispatches.push(d);
+    }
+  }
+
+  t = {
+    ...t,
+    ownedTrucks: trucks,
+    company: {
+      ...t.company,
+      drivers,
+      trailers,
+      activeDispatches: remainingDispatches,
+      settlementReports: [...completedReports, ...(t.company.settlementReports || [])].slice(0, 80),
+      unreadSettlementIds: [
+        ...completedReports.map((r) => r.id),
+        ...(t.company.unreadSettlementIds || []),
+      ].slice(0, 40),
+      punctualityScorePct: companyPunctuality,
+      onTimeDeliveriesCount: onTimeCnt,
+      lateDeliveriesCount: lateCnt,
+      totalPunctualityBonusesPln: bonusSum,
+      totalRevenue: totalRev,
+      totalExpenses: totalExp,
+    },
+  };
+
+  return {
+    nextState: { ...workingSave, trucking: t },
+    completedReports,
+    highlights,
   };
 }
 
@@ -1419,16 +2254,87 @@ export function tickTruckingDaily(
   let workingSave = save;
   const highlights: string[] = [];
 
-  // 1. Refresh freight board every 2 days
+  // 1. Refresh freight boards every 2 days
   if (diffDaysISO(t.freightBoardLastRefreshDate, nextDate) >= 2) {
     t = {
       ...t,
-      freightBoard: generateFreightBoard(nextDate, 10),
+      freightBoard: generateFreightBoard(nextDate, 12),
       freightBoardLastRefreshDate: nextDate,
     };
   }
+  if (diffDaysISO(t.company.companyFreightBoardLastRefreshDate || nextDate, nextDate) >= 2) {
+    t = {
+      ...t,
+      company: {
+        ...t.company,
+        companyFreightBoard: generateFreightBoard(nextDate, 12),
+        companyFreightBoardLastRefreshDate: nextDate,
+      },
+    };
+  }
 
-  // 2. Company AI Drivers daily revenue & punctuality bonus simulation
+  // 2A. Advance active real-time company dispatches across 24h when sleeping/skipping days
+  if (t.company.founded && (t.company.activeDispatches?.length ?? 0) > 0) {
+    const stepRes = simulateCompanyDispatchesMinutes({ ...workingSave, trucking: t }, 1440);
+    workingSave = stepRes.nextState;
+    t = getTruckingState(workingSave);
+    for (const h of stepRes.highlights) highlights.push(h);
+  }
+
+  // 2B. Process expired rented trucks
+  const expiredRentals = t.ownedTrucks.filter(
+    (tr) => tr.purchaseType === 'rented' && tr.rentalMeta?.endDate && diffDaysISO(tr.rentalMeta.endDate, nextDate) >= 0
+  );
+  if (expiredRentals.length > 0) {
+    const expiredUids = new Set(expiredRentals.map((r) => r.uid));
+    let totalRefund = 0;
+    for (const r of expiredRentals) {
+      const wearPenalty = Math.round(r.rentalMeta?.accumulatedWearPenaltyPln ?? 0);
+      if (wearPenalty > 0) {
+        totalRefund -= wearPenalty;
+        highlights.push(
+          `Zwrot wynajętego ciągnika ${r.brand} ${r.model} (${r.plate}): potrącono ${formatPLN(wearPenalty)} za szkody/otarcia z okresu najmu.`
+        );
+      } else {
+        highlights.push(`Zakończono wynajem pojazdu ${r.brand} ${r.model} (${r.plate}).`);
+      }
+    }
+    t = {
+      ...t,
+      ownedTrucks: t.ownedTrucks.filter((tr) => !expiredUids.has(tr.uid)),
+      activeTruckUid: t.activeTruckUid && expiredUids.has(t.activeTruckUid) ? null : t.activeTruckUid,
+      company: {
+        ...t.company,
+        drivers: t.company.drivers.map((d) =>
+          d.assignedTruckUid && expiredUids.has(d.assignedTruckUid)
+            ? { ...d, assignedTruckUid: null, status: 'idle_no_truck' as const, currentLocationLabel: 'Brak pojazdu — przypisz nową ciężarówkę' }
+            : d
+        ),
+        activeDispatches: (t.company.activeDispatches || []).filter((ad) => !expiredUids.has(ad.truckUid)),
+      },
+    };
+    const expiredCarIds = new Set(expiredRentals.map((r) => r.linkedOwnedCarId).filter(Boolean) as string[]);
+    if (expiredCarIds.size > 0 && Array.isArray(workingSave.ownedCars)) {
+      workingSave = {
+        ...workingSave,
+        ownedCars: workingSave.ownedCars.filter((c) => !expiredCarIds.has(c.id)),
+        selectedCarId: workingSave.selectedCarId && expiredCarIds.has(workingSave.selectedCarId) ? null : workingSave.selectedCarId,
+      };
+    }
+    if (totalRefund !== 0) {
+      const fin = applyFinancialFlow(
+        workingSave,
+        totalRefund,
+        `Rozliczenie końcowe wynajmu ciężarówek (szkody/zużycie)`,
+        'Wynajem Floty Ciężarowej PL',
+        'car',
+        'bank'
+      );
+      workingSave = fin.nextState;
+    }
+  }
+
+  // 2C. Company AI Drivers daily contract bonus & passive fallback for idle assigned drivers without explicit dispatches
   if (t.company.founded && t.company.drivers.length > 0) {
     const baseSpec =
       COMPANY_BASE_TIERS.find((b) => b.level === t.company.baseLevel) || COMPANY_BASE_TIERS[0];
@@ -1441,8 +2347,15 @@ export function tickTruckingDaily(
     let dailyPunctualityBonusGross = 0;
     let dailyDriverBonusPayout = 0;
     let dailyFuelAndToll = 0;
+    const activeDispatchDriverIds = new Set(
+      (t.company.activeDispatches || []).map((ad) => ad.driverId).filter(Boolean) as string[]
+    );
 
-    const updatedDrivers = t.company.drivers.map((drv) => {
+    const updatedDrivers = t.company.drivers.map((rawDrv) => {
+      const drv = normalizeAiDriverProfile(rawDrv);
+      if (activeDispatchDriverIds.has(drv.id)) {
+        return drv;
+      }
       if (!drv.assignedTruckUid) {
         return { ...drv, status: 'idle_no_truck' as const };
       }
@@ -1454,16 +2367,15 @@ export function tickTruckingDaily(
       if (truck.conditionPct < 15) {
         return { ...drv, status: 'resting' as const };
       }
-      // 65% chance per day driver completes a route
-      if (Math.random() < 0.65) {
-        const km = Math.round(320 + (drv.skillRating / 100) * 340);
+      // Small chance an unassigned-to-dispatch resting driver takes a spontaneous short regional shuttling run
+      if (Math.random() < 0.25) {
+        const km = Math.round(180 + (drv.skillRating / 100) * 180);
         const rate = drv.hasAdr ? 6.9 : 5.4;
         const contractMult = 1 + baseSpec.contractBonusPct / 100;
         const gross = round2(km * rate * contractMult);
         const ecoSave = 1 - (drv.ecoDrivingRating / 100) * 0.14;
         const costs = round2(km * 2.15 * ecoSave);
 
-        // Evaluate punctuality of AI driver delivery
         const onTimeChance = clamp(
           0.54 +
             (drv.skillRating / 100) * 0.24 +
@@ -1484,11 +2396,11 @@ export function tickTruckingDaily(
             gross * ((policySpec.clientBonusPct + jitBoostPct) / 100)
           );
           driverBonus = policySpec.driverBonusPerOnTimePln;
-          companyPunctuality = clamp(round2(companyPunctuality + 0.8), 40, 100);
+          companyPunctuality = clamp(round2(companyPunctuality + 0.6), 40, 100);
         } else {
           lateAdds += 1;
           routeLatePenalty = round2(gross * 0.08);
-          companyPunctuality = clamp(round2(companyPunctuality - 2.4), 40, 100);
+          companyPunctuality = clamp(round2(companyPunctuality - 2.0), 40, 100);
         }
 
         dailyCompanyGross = round2(dailyCompanyGross + gross - routeLatePenalty);
@@ -1498,12 +2410,13 @@ export function tickTruckingDaily(
         t.ownedTrucks[truckIdx] = {
           ...truck,
           mileageKm: round2(truck.mileageKm + km),
-          conditionPct: clamp(round2(truck.conditionPct - 1.4), 5, 100),
+          conditionPct: clamp(round2(truck.conditionPct - 1.1), 5, 100),
         };
         const routeNetContribution = round2(gross + routePunctualityBonus - routeLatePenalty - driverBonus - costs);
+        const xpGain = awardAiDriverXp(drv, 35);
         return {
-          ...drv,
-          status: 'active_route' as const,
+          ...xpGain.nextDriver,
+          status: 'resting' as const,
           totalOrdersCompleted: drv.totalOrdersCompleted + 1,
           onTimeOrders: (drv.onTimeOrders ?? 0) + (isOnTime ? 1 : 0),
           lateOrders: (drv.lateOrders ?? 0) + (isOnTime ? 0 : 1),
@@ -1550,31 +2463,12 @@ export function tickTruckingDaily(
       const fin = applyFinancialFlow(
         workingSave,
         dailyNet,
-        `Zysk dzienny floty AI — ${t.company.name}`,
+        `Kontrakty & wahadła dzienne floty — ${t.company.name}`,
         `${t.company.name} · Rozliczenie floty`,
         'salary',
         'bank'
       );
       workingSave = fin.nextState;
-      const baseAiNet = round2(dailyCompanyGross + contractBonus - totalAiCosts);
-      t = appendLedger(
-        t,
-        nextDate,
-        baseAiNet >= 0 ? 'income' : 'expense',
-        'ai_driver',
-        `Trasy kierowców AI (frachty ${formatPLN(dailyCompanyGross + contractBonus)}, koszty/premie załogi -${formatPLN(totalAiCosts)})`,
-        Math.abs(baseAiNet)
-      );
-      if (dailyPunctualityBonusGross > 0) {
-        t = appendLedger(
-          t,
-          nextDate,
-          'income',
-          'bonus',
-          `Premie terminowe floty AI (${onTimeAdds} dostaw na czas)`,
-          dailyPunctualityBonusGross
-        );
-      }
     }
   }
 
@@ -2291,6 +3185,47 @@ export function completeActiveOrderDelivery(
       ? clamp(round2(curCompanyScore + (onTime ? (isExpress ? 2.2 : 1.4) : -4.0)), 40, 100)
       : curCompanyScore;
 
+  let playerReport: CompanyTripSettlementReport | null = null;
+  if (isOwnTruck && t.company.founded) {
+    const fuelCostEst = round2(ord.fuelUsedLiters * DIESEL_PRICE_PER_LITER);
+    const playerNetProfit = round2(baseShare + totalBonus - fuelCostEst - tollDeduction - taxDeduction - latePenalty - damagePenalty);
+    playerReport = {
+      id: uid('rep_pl'),
+      date: save.currentDate,
+      timeLabel: `${String(Math.floor(save.currentTimeMinutes / 60)).padStart(2, '0')}:${String(save.currentTimeMinutes % 60).padStart(2, '0')}`,
+      orderId: ord.id,
+      dispatchId: ord.id,
+      route: `${ord.originCity} → ${ord.destinationCity}`,
+      scope: ord.scope || 'krajowe',
+      cargoLabel: ord.cargoLabel,
+      distanceKm: ord.distanceKm,
+      driverId: null,
+      driverName: `${save.playerName || 'Właściciel Firmy'} (Gracz)`,
+      isPlayerDriven: true,
+      truckUid: ord.truckUid || '',
+      truckName: ord.truckName,
+      trailerName: ord.trailerLabel,
+      grossRevenuePln: baseShare,
+      punctualityBonusPln: totalBonus,
+      fuelCostPln: fuelCostEst,
+      tollCostPln: tollDeduction,
+      driverWagePln: 0,
+      taxAndCompanyFeesPln: taxDeduction,
+      repairAndDamageCostPln: 0,
+      delayAndCargoPenaltyPln: round2(latePenalty + damagePenalty),
+      netProfitPln: playerNetProfit,
+      driverXpEarned:
+        Math.round(ord.distanceKm * 0.25) +
+        (onTime ? 40 + (isExpress ? 25 : 0) + (isPerfectQuality ? 15 : 0) : 10),
+      driverLevelBefore: 1,
+      driverLevelAfter: 1,
+      onTime,
+      cargoDamagePct: ord.cargoDamagePct,
+      incidents: [],
+      summaryNote: onTime ? 'Zlecenie własne wykonane terminowo!' : 'Zlecenie własne dostarczone z opóźnieniem.',
+    };
+  }
+
   let nextT: TruckingState = {
     ...t,
     activeOrder: null,
@@ -2333,6 +3268,12 @@ export function completeActiveOrderDelivery(
                 companyJitBonus
             ),
             totalRevenue: round2(t.company.totalRevenue + baseShare + totalBonus),
+            settlementReports: playerReport
+              ? [playerReport, ...(t.company.settlementReports || [])].slice(0, 80)
+              : t.company.settlementReports,
+            unreadSettlementIds: playerReport
+              ? [playerReport.id, ...(t.company.unreadSettlementIds || [])].slice(0, 40)
+              : t.company.unreadSettlementIds,
           }
         : t.company,
     completedOrders: [
@@ -2876,6 +3817,11 @@ export function buyOrLeaseTruck(
     dmcLabel: spec.dmcLabel,
     monthlyInsurance: spec.monthlyInsurance,
     assignedDriverId: null,
+    assignedTrailerUid: null,
+    paintHex: t.company.companyColorHex || spec.accentHex || '#2563eb',
+    companyLiveryLabel: t.company.founded ? t.company.name : undefined,
+    liveStatus: 'postoj',
+    currentLocationLabel: 'Baza firmy (Żerań-Logistyk)',
     requiredLicenseCategory: spec.requiredLicenseCategory ?? 'CE',
     isSoloRigidTruck: Boolean(spec.isSoloRigidTruck),
     hasTrailer: spec.hasTrailer !== false,
@@ -2891,10 +3837,15 @@ export function buyOrLeaseTruck(
     exteriorImage: spec.exteriorImage,
   };
 
-  const newTruckWithKey = ensureTruckKeyProfile(newTruck, {
+  const newTruckWithKeyBase = ensureTruckKeyProfile(newTruck, {
     provenanceOverride: mode === 'lease' ? 'company' : 'owner',
     randomRoll: true,
   });
+  const syncedCarRes = syncTruckIntoOwnedCars(fin.nextState, newTruckWithKeyBase, null);
+  const newTruckWithKey: OwnedTruck = {
+    ...newTruckWithKeyBase,
+    linkedOwnedCarId: syncedCarRes.linkedCarId,
+  };
 
   let nextT: TruckingState = {
     ...t,
@@ -2912,21 +3863,21 @@ export function buyOrLeaseTruck(
 
   const nextCreditScore =
     mode === 'credit'
-      ? clamp((fin.nextState.creditScore ?? 650) - 8, 300, 850)
-      : fin.nextState.creditScore;
+      ? clamp((syncedCarRes.nextSave.creditScore ?? 650) - 8, 300, 850)
+      : syncedCarRes.nextSave.creditScore;
 
   const brandLabel = spec.brand === 'Iveco' ? 'IVECO' : spec.brand;
   const successMessage =
     mode === 'buy'
-      ? `Kupiono ${brandLabel} ${spec.model}${variantTag} (${newTruck.plate}) za ${formatPLN(effectivePrice)}! Pojazd trafił do Twojego garażu.`
+      ? `Kupiono ${brandLabel} ${spec.model}${variantTag} (${newTruck.plate}) za ${formatPLN(effectivePrice)}! Pojazd trafił do Twojego garażu i na plac firmy.`
       : mode === 'credit'
-        ? `Kupiono na kredyt ${brandLabel} ${spec.model}${variantTag} (${newTruck.plate}) — wpłata ${formatPLN(upfrontCost)}, rata ${formatPLN(creditQuote.monthlyInstallment)}/mies. × ${creditQuote.termMonths} mies. Pojazd trafił do garażu!`
-        : `Wyleasingowano ${brandLabel} ${spec.model}${variantTag} (${newTruck.plate}) — wpłata ${formatPLN(upfrontCost)}, rata ${formatPLN(leaseQuote.monthlyLeasePln)}/mies. × ${leaseQuote.termMonths} mies. Pojazd trafił do garażu!`;
+        ? `Kupiono na kredyt ${brandLabel} ${spec.model}${variantTag} (${newTruck.plate}) — wpłata ${formatPLN(upfrontCost)}, rata ${formatPLN(creditQuote.monthlyInstallment)}/mies. × ${creditQuote.termMonths} mies. Pojazd trafił do garażu i floty!`
+        : `Wyleasingowano ${brandLabel} ${spec.model}${variantTag} (${newTruck.plate}) — wpłata ${formatPLN(upfrontCost)}, rata ${formatPLN(leaseQuote.monthlyLeasePln)}/mies. × ${leaseQuote.termMonths} mies. Pojazd trafił do garażu i floty!`;
 
   return {
     ok: true,
     nextState: {
-      ...fin.nextState,
+      ...syncedCarRes.nextSave,
       creditScore: nextCreditScore,
       trucking: nextT,
     },
@@ -3106,10 +4057,15 @@ export function buyUsedCatCTruck(
     exteriorImage: offer.exteriorImage,
   };
 
-  const newTruckWithKey = ensureTruckKeyProfile(newTruck, {
+  const newTruckWithKeyBase = ensureTruckKeyProfile(newTruck, {
     provenanceOverride: mode === 'lease' ? 'company' : 'used_owner',
     randomRoll: true,
   });
+  const syncedCarRes = syncTruckIntoOwnedCars(fin.nextState, newTruckWithKeyBase, null);
+  const newTruckWithKey: OwnedTruck = {
+    ...newTruckWithKeyBase,
+    linkedOwnedCarId: syncedCarRes.linkedCarId,
+  };
 
   let nextT: TruckingState = {
     ...t,
@@ -3130,11 +4086,11 @@ export function buyUsedCatCTruck(
   return {
     ok: true,
     nextState: {
-      ...fin.nextState,
+      ...syncedCarRes.nextSave,
       creditScore:
         mode === 'credit'
-          ? clamp((fin.nextState.creditScore ?? 650) - 8, 300, 850)
-          : fin.nextState.creditScore,
+          ? clamp((syncedCarRes.nextSave.creditScore ?? 650) - 8, 300, 850)
+          : syncedCarRes.nextSave.creditScore,
       trucking: nextT,
     },
     message: `Zakupiono używaną ciężarówkę kat. C: ${brandLabel} ${offer.model} ${offer.year} (${newTruck.plate}, ${offer.bodyVariant.bodyTypeLabel}, stan ${offer.trueConditionPct}%).`,
@@ -3244,6 +4200,9 @@ export function sellOwnedTruck(
   if (t.activeOrder?.truckUid === truckUid) {
     return { ok: false, nextState: save, message: 'Nie możesz sprzedać ciężarówki podczas trwającego zlecenia.' };
   }
+  if ((t.company.activeDispatches || []).some((ad) => ad.truckUid === truckUid)) {
+    return { ok: false, nextState: save, message: 'Nie możesz sprzedać ciężarówki w trakcie aktywnego kursu pracownika.' };
+  }
 
   const { netResale: resaleValue } = calculateOwnedTruckResaleValue(tr);
 
@@ -3260,12 +4219,18 @@ export function sellOwnedTruck(
   const updatedDrivers = t.company.drivers.map((d) =>
     d.assignedTruckUid === truckUid ? { ...d, assignedTruckUid: null, status: 'idle_no_truck' as const } : d
   );
+  const updatedTrailers = (t.company.trailers || []).map((tl) =>
+    tl.assignedTruckUid === truckUid ? { ...tl, assignedTruckUid: null } : tl
+  );
+  const nextLivePositions = { ...(t.liveTruckPositions || {}) };
+  delete nextLivePositions[truckUid];
 
   const nextT: TruckingState = {
     ...t,
     ownedTrucks: remainingTrucks,
     activeTruckUid: t.activeTruckUid === truckUid ? remainingTrucks[0]?.uid ?? null : t.activeTruckUid,
-    company: { ...t.company, drivers: updatedDrivers },
+    liveTruckPositions: nextLivePositions,
+    company: { ...t.company, drivers: updatedDrivers, trailers: updatedTrailers },
   };
 
   let nextOwnedCars = fin.nextState.ownedCars;
@@ -3291,8 +4256,34 @@ export function sellOwnedTruck(
 
 export function setActivePlayerTruck(save: SaveGame, truckUid: string): SaveGame {
   const t = getTruckingState(save);
-  if (!t.ownedTrucks.some((tr) => tr.uid === truckUid)) return save;
-  return { ...save, trucking: { ...t, activeTruckUid: truckUid } };
+  const tr = t.ownedTrucks.find((x) => x.uid === truckUid);
+  if (!tr) return save;
+  const trailer = tr.assignedTrailerUid
+    ? t.company.trailers.find((tl) => tl.uid === tr.assignedTrailerUid) ?? null
+    : null;
+  const synced = syncTruckIntoOwnedCars(
+    {
+      ...save,
+      trucking: { ...t, activeTruckUid: truckUid },
+    },
+    tr,
+    trailer
+  );
+  const linkedCar = (synced.nextSave.ownedCars || []).find(
+    (c) => c.id === synced.linkedCarId && !c.confiscatedByPolice
+  );
+  const finalTrucks = getTruckingState(synced.nextSave).ownedTrucks.map((x) =>
+    x.uid === truckUid ? { ...x, linkedOwnedCarId: synced.linkedCarId } : x
+  );
+  return {
+    ...synced.nextSave,
+    selectedCarId: linkedCar ? linkedCar.id : synced.nextSave.selectedCarId,
+    trucking: {
+      ...getTruckingState(synced.nextSave),
+      activeTruckUid: truckUid,
+      ownedTrucks: finalTrucks,
+    },
+  };
 }
 
 export function refuelOwnedTruck(
@@ -3325,9 +4316,17 @@ export function refuelOwnedTruck(
   };
   nextT = appendLedger(nextT, save.currentDate, 'expense', 'fuel', `Tankowanie ON ${Math.round(missingLiters)} L (${tr.plate})`, cost);
 
+  const nextOwnedCars = Array.isArray(fin.nextState.ownedCars)
+    ? fin.nextState.ownedCars.map((c) =>
+        c.id === tr.linkedOwnedCarId || c.linkedTruckUid === truckUid
+          ? { ...c, fuelPct: 100 }
+          : c
+      )
+    : fin.nextState.ownedCars;
+
   return {
     ok: true,
-    nextState: { ...fin.nextState, trucking: nextT },
+    nextState: { ...fin.nextState, ownedCars: nextOwnedCars, trucking: nextT },
     message: `Zatankowano ${Math.round(missingLiters)} L oleju napędowego za ${formatPLN(cost)}.`,
   };
 }
@@ -3516,6 +4515,11 @@ export function buyCompanyTrailer(
           uid: uid('trl'),
           type: trailerType,
           name: spec.name,
+          plate: generateTruckPlate(),
+          assignedTruckUid: null,
+          mileageKm: 0,
+          colorHex: trailerType === 'reefer' ? '#f8fafc' : trailerType === 'tanker' ? '#cbd5e1' : trailerType === 'tipper' ? '#d97706' : '#e2e8f0',
+          lastServicedDate: save.currentDate,
           purchaseDate: save.currentDate,
           purchasePrice: spec.buyPrice,
           conditionPct: 100,
@@ -3529,16 +4533,724 @@ export function buyCompanyTrailer(
   return {
     ok: true,
     nextState: { ...fin.nextState, trucking: nextT },
-    message: `Kupiono naczepę: ${spec.name} za ${formatPLN(spec.buyPrice)}.`,
+    message: `Kupiono naczepę: ${spec.name} za ${formatPLN(spec.buyPrice)}. Przypisz ją do wybranego ciągnika siodłowego!`,
+  };
+}
+
+export function assignTrailerToTruck(
+  save: SaveGame,
+  trailerUid: string,
+  truckUid: string | null
+): { ok: boolean; nextState: SaveGame; message: string } {
+  const t = getTruckingState(save);
+  const trl = t.company.trailers.find((x) => x.uid === trailerUid);
+  if (!trl) return { ok: false, nextState: save, message: 'Nie znaleziono naczepy.' };
+  if (truckUid) {
+    const trk = t.ownedTrucks.find((x) => x.uid === truckUid);
+    if (!trk) return { ok: false, nextState: save, message: 'Nie znaleziono ciężarówki.' };
+    if (trk.isSoloRigidTruck) {
+      return {
+        ok: false,
+        nextState: save,
+        message: 'Ciężarówka sztywna (solówka kat. C) nie posiada siodła — wybierz ciągnik siodłowy kat. C+E.',
+      };
+    }
+    if ((t.company.activeDispatches || []).some((ad) => ad.truckUid === truckUid)) {
+      return { ok: false, nextState: save, message: 'Nie można przepiąć naczepy, gdy pojazd jest w trasie.' };
+    }
+  }
+
+  const nextTrailers = t.company.trailers.map((item) => {
+    if (item.uid === trailerUid) return { ...item, assignedTruckUid: truckUid };
+    if (truckUid && item.assignedTruckUid === truckUid) return { ...item, assignedTruckUid: null };
+    return item;
+  });
+  const nextTrucks = t.ownedTrucks.map((trk) => {
+    if (trk.assignedTrailerUid === trailerUid && trk.uid !== truckUid) {
+      return { ...trk, assignedTrailerUid: null };
+    }
+    if (truckUid && trk.uid === truckUid) {
+      return { ...trk, assignedTrailerUid: trailerUid, hasTrailer: true };
+    }
+    return trk;
+  });
+
+  let nextSave: SaveGame = {
+    ...save,
+    trucking: {
+      ...t,
+      ownedTrucks: nextTrucks,
+      company: { ...t.company, trailers: nextTrailers },
+    },
+  };
+  if (truckUid) {
+    const updatedTrk = nextTrucks.find((x) => x.uid === truckUid);
+    const updatedTrl = nextTrailers.find((x) => x.uid === trailerUid);
+    if (updatedTrk) {
+      nextSave = syncTruckIntoOwnedCars(nextSave, updatedTrk, updatedTrl ?? null).nextSave;
+    }
+  }
+
+  return {
+    ok: true,
+    nextState: nextSave,
+    message: truckUid
+      ? `Przypisano naczepę ${trl.name} do ciągnika.`
+      : `Odpięto naczepę ${trl.name} na plac bazy.`,
+  };
+}
+
+export function calculateTrailerRepairCost(save: SaveGame, trailer: OwnedTrailer): number {
+  const t = getTruckingState(save);
+  const wear = Math.max(0, 100 - trailer.conditionPct);
+  if (wear < 2) return 0;
+  const discountPct = t.company.founded
+    ? (COMPANY_BASE_TIERS.find((b) => b.level === t.company.baseLevel)?.repairDiscountPct ?? 0)
+    : 0;
+  return Math.round((wear * 115 + 320) * (1 - discountPct / 100));
+}
+
+export function serviceCompanyTrailer(
+  save: SaveGame,
+  trailerUid: string,
+  method: 'bank' | 'cash' = 'bank'
+): { ok: boolean; nextState: SaveGame; message: string } {
+  const t = getTruckingState(save);
+  const trl = t.company.trailers.find((x) => x.uid === trailerUid);
+  if (!trl) return { ok: false, nextState: save, message: 'Nie znaleziono naczepy.' };
+  const cost = calculateTrailerRepairCost(save, trl);
+  if (cost <= 0) return { ok: false, nextState: save, message: 'Naczepa jest w idealnym stanie technicznym (100%).' };
+  const fin = applyFinancialFlow(
+    save,
+    -cost,
+    `Serwis i przegląd naczepy: ${trl.name} (${trl.plate || ''})`,
+    'Serwis Naczep TIR PL',
+    'car',
+    method
+  );
+  if (!fin.ok) return { ok: false, nextState: save, message: fin.error || 'Brak środków.' };
+
+  let nextT: TruckingState = {
+    ...t,
+    company: {
+      ...t.company,
+      trailers: t.company.trailers.map((x) =>
+        x.uid === trailerUid ? { ...x, conditionPct: 100, lastServicedDate: save.currentDate } : x
+      ),
+      totalExpenses: round2(t.company.totalExpenses + cost),
+    },
+  };
+  nextT = appendLedger(nextT, save.currentDate, 'expense', 'repairs', `Serwis naczepy: ${trl.name}`, cost);
+  return {
+    ok: true,
+    nextState: { ...fin.nextState, trucking: nextT },
+    message: `Wykonano pełny przegląd naczepy ${trl.name} (100%) za ${formatPLN(cost)}.`,
+  };
+}
+
+export function sellCompanyTrailer(
+  save: SaveGame,
+  trailerUid: string
+): { ok: boolean; nextState: SaveGame; message: string } {
+  const t = getTruckingState(save);
+  const trl = t.company.trailers.find((x) => x.uid === trailerUid);
+  if (!trl) return { ok: false, nextState: save, message: 'Nie znaleziono naczepy.' };
+  if ((t.company.activeDispatches || []).some((ad) => ad.trailerUid === trailerUid)) {
+    return { ok: false, nextState: save, message: 'Nie można sprzedać naczepy, która realizuje aktywne zlecenie.' };
+  }
+  const resale = Math.round(trl.purchasePrice * clamp(0.45 + (trl.conditionPct / 100) * 0.36, 0.4, 0.81));
+  const fin = applyFinancialFlow(
+    save,
+    resale,
+    `Sprzedaż naczepy: ${trl.name} (${trl.plate || ''})`,
+    'Rynek Naczep Ciężarowych PL',
+    'car',
+    'bank'
+  );
+  const nextTrucks = t.ownedTrucks.map((trk) =>
+    trk.assignedTrailerUid === trailerUid ? { ...trk, assignedTrailerUid: null } : trk
+  );
+  let nextT: TruckingState = {
+    ...t,
+    ownedTrucks: nextTrucks,
+    company: {
+      ...t.company,
+      trailers: t.company.trailers.filter((x) => x.uid !== trailerUid),
+    },
+  };
+  nextT = appendLedger(nextT, save.currentDate, 'income', 'order', `Sprzedaż naczepy ${trl.name}`, resale);
+  return {
+    ok: true,
+    nextState: { ...fin.nextState, trucking: nextT },
+    message: `Sprzedano naczepę ${trl.name} za ${formatPLN(resale)}.`,
+  };
+}
+
+export function calculateCompanyTruckRentalQuote(
+  spec: ReturnType<typeof getTruckSpecById>,
+  days: number,
+  otherDriverDeclared: boolean
+) {
+  const safeDays = clamp(Math.round(days), 1, 90);
+  const dailyRatePln = Math.max(380, Math.round(spec.leaseMonthlyRate / 18));
+  const baseRentalPln = dailyRatePln * safeDays;
+  const surchargePln = otherDriverDeclared ? Math.round(baseRentalPln * 0.5) : 0;
+  const depositPln = Math.min(18000, Math.round(spec.price * 0.025));
+  const totalUpfrontPln = baseRentalPln + surchargePln + depositPln;
+  return {
+    days: safeDays,
+    dailyRatePln,
+    baseRentalPln,
+    surchargePln,
+    surchargePct: otherDriverDeclared ? 50 : 0,
+    depositPln,
+    totalUpfrontPln,
+  };
+}
+
+export function rentCompanyTruck(
+  save: SaveGame,
+  specId: string,
+  days: number,
+  method: 'bank' | 'cash' = 'bank',
+  options?: {
+    forEmployee?: boolean;
+    otherDriverDeclared?: boolean;
+    employeePesel?: string;
+    driverId?: string | null;
+    bodyVariantId?: string;
+  }
+): { ok: boolean; nextState: SaveGame; message: string } {
+  const t = getTruckingState(save);
+  const spec = getTruckSpecById(specId);
+  const age = getExactAge(save.birthDate, save.currentDate).years;
+  if (age < 18) {
+    return { ok: false, nextState: save, message: 'Wynajem ciężarówki wymaga ukończenia 18 lat.' };
+  }
+  const maxSlots = t.company.founded
+    ? (COMPANY_BASE_TIERS.find((b) => b.level === t.company.baseLevel)?.maxTrucks ?? 3)
+    : 3;
+  if (t.ownedTrucks.length >= maxSlots) {
+    return {
+      ok: false,
+      nextState: save,
+      message: `Osiągnięto limit floty (${maxSlots} pojazdów). Rozbuduj bazę lub zwolnij miejsce.`,
+    };
+  }
+
+  const otherDriverDeclared = Boolean(options?.otherDriverDeclared);
+  const cleanPesel = (options?.employeePesel || '').trim();
+  if (otherDriverDeclared && !isValidPesel(cleanPesel)) {
+    return {
+      ok: false,
+      nextState: save,
+      message: 'Zaznaczono opcję „Ktoś inny będzie korzystał z ciągnika/pojazdu” — musisz wpisać poprawny 11-cyfrowy numer PESEL pracownika!',
+    };
+  }
+
+  const quote = calculateCompanyTruckRentalQuote(spec, days, otherDriverDeclared);
+  const fin = applyFinancialFlow(
+    save,
+    -quote.totalUpfrontPln,
+    `Wynajem ciężarówki (${quote.days} dni${otherDriverDeclared ? ' · +50% inny kierowca' : ''}): ${spec.brand} ${spec.model}`,
+    'TruckRent Fleet Polska',
+    'car',
+    method
+  );
+  if (!fin.ok) return { ok: false, nextState: save, message: fin.error || 'Brak środków.' };
+
+  const selectedVariant = spec.bodyVariants?.length
+    ? spec.bodyVariants.find((v) => v.id === options?.bodyVariantId) || spec.bodyVariants[0]
+    : undefined;
+  const endDate = addDaysISO(save.currentDate, quote.days);
+  const assignedDrv = options?.driverId
+    ? t.company.drivers.find((d) => d.id === options.driverId)
+    : null;
+
+  const baseTruck: OwnedTruck = {
+    uid: uid('trk_rent'),
+    specId: spec.id,
+    brand: spec.brand,
+    model: spec.model,
+    plate: generateTruckPlate(),
+    year: spec.year,
+    purchaseType: 'rented',
+    purchaseDate: save.currentDate,
+    purchasePrice: spec.price,
+    mileageKm: spec.initialMileageKm + 25000,
+    conditionPct: 96,
+    fuelLiters: spec.fuelTankLiters,
+    fuelTankLiters: spec.fuelTankLiters,
+    leaseMonthlyPayment: 0,
+    leaseMonthsRemaining: 0,
+    rentalMeta: {
+      contractId: uid('rcnt'),
+      startDate: save.currentDate,
+      endDate,
+      daysRented: quote.days,
+      dailyRatePln: quote.dailyRatePln,
+      baseRentalCostPln: quote.baseRentalPln,
+      otherDriverSurchargePct: quote.surchargePct,
+      totalPaidPln: quote.totalUpfrontPln,
+      otherDriverDeclared,
+      employeePesel: otherDriverDeclared ? cleanPesel : null,
+      assignedEmployeeName: assignedDrv?.fullName ?? null,
+      portalName: 'TruckRent Fleet Polska',
+      accumulatedWearPenaltyPln: 0,
+      scuffIncidents: 0,
+      breakdownCount: 0,
+    },
+    horsepower: spec.horsepower,
+    displacementL: spec.displacementL,
+    engineLabel: spec.engineLabel,
+    gearbox: spec.gearbox,
+    axleConfig: spec.axleConfig,
+    drivetrainLabel: spec.drivetrainLabel,
+    dmcLabel: spec.dmcLabel,
+    monthlyInsurance: 0,
+    assignedDriverId: assignedDrv ? assignedDrv.id : null,
+    assignedTrailerUid: null,
+    paintHex: t.company.companyColorHex || spec.accentHex || '#2563eb',
+    companyLiveryLabel: t.company.founded ? t.company.name : undefined,
+    liveStatus: 'postoj',
+    currentLocationLabel: 'Baza firmy (Żerań-Logistyk)',
+    requiredLicenseCategory: spec.requiredLicenseCategory ?? 'CE',
+    isSoloRigidTruck: Boolean(spec.isSoloRigidTruck),
+    hasTrailer: spec.hasTrailer !== false,
+    bodyType: selectedVariant?.bodyType,
+    bodyTypeLabel: selectedVariant?.bodyTypeLabel,
+    wheelbaseLabel: selectedVariant?.wheelbaseLabel,
+    cargoLengthM: selectedVariant?.cargoLengthM,
+    cargoWidthM: selectedVariant?.cargoWidthM,
+    cargoHeightM: selectedVariant?.cargoHeightM,
+    cargoVolumeM3: selectedVariant?.cargoVolumeM3,
+    payloadKg: selectedVariant?.payloadKg,
+    exteriorImage: spec.exteriorImage,
+  };
+
+  const truckWithKey = ensureTruckKeyProfile(baseTruck, { provenanceOverride: 'rental', randomRoll: true });
+  const syncedCarRes = syncTruckIntoOwnedCars(fin.nextState, truckWithKey, null);
+  const finalTruck: OwnedTruck = { ...truckWithKey, linkedOwnedCarId: syncedCarRes.linkedCarId };
+
+  const updatedDrivers = assignedDrv
+    ? t.company.drivers.map((d) =>
+        d.id === assignedDrv.id
+          ? { ...d, assignedTruckUid: finalTruck.uid, status: 'resting' as const }
+          : d
+      )
+    : t.company.drivers;
+  const updatedOldTrucks = assignedDrv
+    ? t.ownedTrucks.map((ot) =>
+        ot.assignedDriverId === assignedDrv.id ? { ...ot, assignedDriverId: null } : ot
+      )
+    : t.ownedTrucks;
+
+  let nextT: TruckingState = {
+    ...t,
+    ownedTrucks: [...updatedOldTrucks, finalTruck],
+    activeTruckUid: t.activeTruckUid || finalTruck.uid,
+    company: {
+      ...t.company,
+      drivers: updatedDrivers,
+      totalExpenses: round2(t.company.totalExpenses + quote.baseRentalPln + quote.surchargePln),
+    },
+  };
+  nextT = appendLedger(
+    nextT,
+    save.currentDate,
+    'expense',
+    'leasing',
+    `Wynajem ${spec.brand} ${spec.model} na ${quote.days} dni${otherDriverDeclared ? ' (+50% kierowca)' : ''}`,
+    quote.totalUpfrontPln
+  );
+
+  return {
+    ok: true,
+    nextState: { ...syncedCarRes.nextSave, trucking: nextT },
+    message: `Wynajęto ${spec.brand} ${spec.model} (${finalTruck.plate}) do ${endDate} za ${formatPLN(quote.totalUpfrontPln)}${otherDriverDeclared ? ` (zgłoszono PESEL pracownika: ${cleanPesel}, doliczono +50%)` : ' (UWAGA: brak zgłoszenia innego kierowcy — kolizja pracownika grozi sprawą karną!)'}.`,
+  };
+}
+
+export function updateCompanyTruckStyle(
+  save: SaveGame,
+  truckUid: string,
+  paintHex: string,
+  companyLiveryLabel?: string
+): SaveGame {
+  const t = getTruckingState(save);
+  const nextTrucks = t.ownedTrucks.map((tr) =>
+    tr.uid === truckUid
+      ? {
+          ...tr,
+          paintHex,
+          companyLiveryLabel: companyLiveryLabel !== undefined ? companyLiveryLabel : tr.companyLiveryLabel,
+        }
+      : tr
+  );
+  let nextSave: SaveGame = {
+    ...save,
+    trucking: { ...t, ownedTrucks: nextTrucks },
+  };
+  const updated = nextTrucks.find((x) => x.uid === truckUid);
+  if (updated) {
+    const trl = t.company.trailers.find((tl) => tl.uid === updated.assignedTrailerUid) ?? null;
+    nextSave = syncTruckIntoOwnedCars(nextSave, updated, trl).nextSave;
+  }
+  return nextSave;
+}
+
+export function refreshCompanyFreightBoard(save: SaveGame): SaveGame {
+  const t = getTruckingState(save);
+  return {
+    ...save,
+    trucking: {
+      ...t,
+      company: {
+        ...t.company,
+        companyFreightBoard: generateFreightBoard(save.currentDate, 12),
+        companyFreightBoardLastRefreshDate: save.currentDate,
+      },
+    },
+  };
+}
+
+export function dispatchCompanyOrderToDriver(
+  save: SaveGame,
+  orderId: string,
+  driverId: string
+): { ok: boolean; nextState: SaveGame; message: string } {
+  const t = getTruckingState(save);
+  if (!t.company.founded) {
+    return { ok: false, nextState: save, message: 'Najpierw załóż własną firmę transportową.' };
+  }
+  if (t.ownedTrucks.length === 0) {
+    return {
+      ok: false,
+      nextState: save,
+      message: 'Firma nie posiada żadnej ciężarówki! Kup, wyleasinguj lub wynajmij minimum 1 ciężarówkę.',
+    };
+  }
+  const board = t.company.companyFreightBoard || [];
+  const order = board.find((o) => o.id === orderId);
+  if (!order) return { ok: false, nextState: save, message: 'To zlecenie nie jest już dostępne.' };
+
+  const drv = t.company.drivers.find((d) => d.id === driverId);
+  if (!drv) return { ok: false, nextState: save, message: 'Nie znaleziono kierowcy.' };
+  if ((t.company.activeDispatches || []).some((ad) => ad.driverId === driverId)) {
+    return { ok: false, nextState: save, message: `${drv.fullName} realizuje już inne aktywne zlecenie.` };
+  }
+  if (!drv.assignedTruckUid) {
+    return {
+      ok: false,
+      nextState: save,
+      message: `${drv.fullName} nie ma przypisanej żadnej ciężarówki! Przypisz mu pojazd w sekcji Załoga.`,
+    };
+  }
+
+  const trk = t.ownedTrucks.find((tr) => tr.uid === drv.assignedTruckUid);
+  if (!trk) {
+    return { ok: false, nextState: save, message: 'Przypisana ciężarówka nie istnieje we flocie.' };
+  }
+  if (trk.conditionPct < 15) {
+    return {
+      ok: false,
+      nextState: save,
+      message: `Pojazd ${trk.brand} ${trk.plate} ma uszkodzenia (stan ${Math.round(trk.conditionPct)}%). Najpierw wykonaj serwis!`,
+    };
+  }
+  if (trk.fuelLiters < 20) {
+    return {
+      ok: false,
+      nextState: save,
+      message: `Pojazd ${trk.brand} ${trk.plate} ma pusty bak (${Math.round(trk.fuelLiters)} L). Zatankuj przed trasą!`,
+    };
+  }
+  if (order.requiresCatCE && !drv.hasCatCE) {
+    return { ok: false, nextState: save, message: `${drv.fullName} nie ma uprawnień kat. C+E.` };
+  }
+  if (order.requiresAdr && !drv.hasAdr) {
+    return { ok: false, nextState: save, message: `${drv.fullName} nie posiada uprawnień ADR do tego ładunku.` };
+  }
+  if (order.requiresCatCE && trk.isSoloRigidTruck) {
+    return {
+      ok: false,
+      nextState: save,
+      message: `Pojazd ${trk.brand} ${trk.model} to solówka kat. C — to zlecenie wymaga ciągnika C+E z naczepą (${order.trailerLabel}).`,
+    };
+  }
+
+  let trailer: OwnedTrailer | null = null;
+  if (!trk.isSoloRigidTruck && order.requiresCatCE) {
+    trailer = t.company.trailers.find((tl) => tl.uid === trk.assignedTrailerUid) ?? null;
+    if (!trailer) {
+      return {
+        ok: false,
+        nextState: save,
+        message: `Ciągnik ${trk.brand} ${trk.plate} nie ma przypisanej naczepy! Kup i przypnij naczepę (${TRAILER_SPECS[order.trailerType].name}).`,
+      };
+    }
+    if (trailer.type !== order.trailerType) {
+      return {
+        ok: false,
+        nextState: save,
+        message: `Niezgodna naczepa: przypięto „${trailer.name}”, a zlecenie wymaga „${TRAILER_SPECS[order.trailerType].name}”.`,
+      };
+    }
+    if (trailer.conditionPct < 15) {
+      return {
+        ok: false,
+        nextState: save,
+        message: `Naczepa ${trailer.name} wymaga serwisu (stan ${Math.round(trailer.conditionPct)}%) przed wyruszeniem w trasę.`,
+      };
+    }
+  }
+
+  const dispatch: CompanyActiveDispatch = {
+    id: uid('disp'),
+    order,
+    driverId: drv.id,
+    driverName: drv.fullName,
+    truckUid: trk.uid,
+    truckName: `${trk.brand} ${trk.model} (${trk.plate})`,
+    trailerUid: trailer ? trailer.uid : null,
+    trailerName: trailer ? trailer.name : null,
+    isPlayerSelfOrder: false,
+    phase: 'loading',
+    progressKm: 0,
+    totalDistanceKm: order.distanceKm,
+    loadingMinutesLeft: 25,
+    unloadingMinutesLeft: 20,
+    breakdownMinutesLeft: 0,
+    returningProgressPct: 0,
+    elapsedMinutes: 0,
+    currentSpeedKmh: 0,
+    currentLocationLabel: `Załadunek: ${order.originCity}`,
+    worldX: 2440,
+    worldY: 2652,
+    angle: 0,
+    incidents: [],
+    fuelUsedLiters: 0,
+    fuelCostPln: 0,
+    tollsPaidPln: 0,
+    repairCostPln: 0,
+    delayPenaltyPln: 0,
+    cargoDamagePct: 0,
+    cargoDamagePenaltyPln: 0,
+    accruedDriverWagePln: 0,
+    startedDate: save.currentDate,
+    startedTimeMinutes: save.currentTimeMinutes,
+  };
+
+  return {
+    ok: true,
+    nextState: {
+      ...save,
+      trucking: {
+        ...t,
+        ownedTrucks: t.ownedTrucks.map((x) =>
+          x.uid === trk.uid
+            ? { ...x, liveStatus: 'zaladunek', currentLocationLabel: dispatch.currentLocationLabel }
+            : x
+        ),
+        company: {
+          ...t.company,
+          companyFreightBoard: board.filter((o) => o.id !== orderId),
+          activeDispatches: [dispatch, ...(t.company.activeDispatches || [])],
+          drivers: t.company.drivers.map((d) =>
+            d.id === drv.id
+              ? {
+                  ...d,
+                  status: 'active_route',
+                  activeDispatchId: dispatch.id,
+                  currentLocationLabel: dispatch.currentLocationLabel,
+                }
+              : d
+          ),
+        },
+      },
+    },
+    message: `Przydzielono kurs ${order.originCity} → ${order.destinationCity} kierowcy ${drv.fullName} (${trk.brand} ${trk.plate}). Ciężarówka rozpoczęła załadunek i wyjeżdża na trasę!`,
+  };
+}
+
+export function acceptCompanyOrderForPlayer(
+  save: SaveGame,
+  orderId: string
+): { ok: boolean; nextState: SaveGame; message: string } {
+  const t = getTruckingState(save);
+  if (!t.company.founded) {
+    return { ok: false, nextState: save, message: 'Najpierw załóż własną firmę transportową.' };
+  }
+  if (t.activeOrder) {
+    return { ok: false, nextState: save, message: 'Masz już aktywne zlecenie za kierownicą!' };
+  }
+  const board = t.company.companyFreightBoard || [];
+  const order = board.find((o) => o.id === orderId);
+  if (!order) return { ok: false, nextState: save, message: 'To zlecenie nie jest już dostępne.' };
+
+  const hasCatC = hasPlayerCatCLicense(save);
+  const hasCatCE = hasPlayerCatCELicense(save);
+  if (!hasCatC) return { ok: false, nextState: save, message: 'Wymagane prawo jazdy kat. C.' };
+  if (order.requiresCatCE && !hasCatCE) {
+    return { ok: false, nextState: save, message: 'Wymagane prawo jazdy kat. C+E.' };
+  }
+  if (order.requiresAdr && !t.credentials.hasAdr) {
+    return { ok: false, nextState: save, message: 'Wymagane uprawnienia ADR.' };
+  }
+
+  const ownTruck =
+    t.ownedTrucks.find((tr) => tr.uid === t.activeTruckUid && !tr.assignedDriverId) ||
+    t.ownedTrucks.find((tr) => !tr.assignedDriverId) ||
+    t.ownedTrucks.find((tr) => tr.uid === t.activeTruckUid) ||
+    null;
+
+  if (!ownTruck) {
+    return { ok: false, nextState: save, message: 'Musisz mieć wolną ciężarówkę we flocie firmy, aby wykonać zlecenie osobiście.' };
+  }
+  if (ownTruck.isSoloRigidTruck && order.requiresCatCE) {
+    return {
+      ok: false,
+      nextState: save,
+      message: 'Wybrana solówka kat. C nie może obsłużyć naczepy C+E. Przesiądź się do ciągnika siodłowego.',
+    };
+  }
+  if (!ownTruck.isSoloRigidTruck && order.requiresCatCE) {
+    const trl = t.company.trailers.find((tl) => tl.uid === ownTruck.assignedTrailerUid);
+    if (!trl || trl.type !== order.trailerType) {
+      return {
+        ok: false,
+        nextState: save,
+        message: `Przypnij do ciągnika ${ownTruck.plate} pasującą naczepę: ${TRAILER_SPECS[order.trailerType].name}.`,
+      };
+    }
+  }
+
+  const activeOrder: ActiveFreightOrder = {
+    ...order,
+    isCompanyJobOrder: true,
+    acceptedDate: save.currentDate,
+    acceptedTimeMinutes: save.currentTimeMinutes,
+    elapsedMinutes: 0,
+    distanceCompletedKm: 0,
+    isDrivingNow: false,
+    cargoSecured: false,
+    cmrVerified: false,
+    reeferUnitOn: order.reeferTargetTempC !== null,
+    reeferCurrentTempC: order.reeferTargetTempC,
+    cargoDamagePct: 0,
+    fuelUsedLiters: 0,
+    tollsPaidPln: 0,
+    truckUid: ownTruck.uid,
+    truckName: `${ownTruck.brand} ${ownTruck.model} (${ownTruck.plate})`,
+    inspectionsThisTrip: 0,
+  };
+
+  return {
+    ok: true,
+    nextState: {
+      ...save,
+      trucking: {
+        ...t,
+        activeOrder,
+        ownedTrucks: t.ownedTrucks.map((x) =>
+          x.uid === ownTruck.uid
+            ? { ...x, liveStatus: 'w_trasie', currentLocationLabel: `${order.originCity} → ${order.destinationCity}` }
+            : x
+        ),
+        company: {
+          ...t.company,
+          companyFreightBoard: board.filter((o) => o.id !== orderId),
+        },
+      },
+    },
+    message: `Przyjąłeś zlecenie firmowe do osobistej realizacji: ${order.originCity} → ${order.destinationCity} (${ownTruck.brand} ${ownTruck.plate}).`,
+  };
+}
+
+export function promoteAiDriver(
+  save: SaveGame,
+  driverId: string
+): { ok: boolean; nextState: SaveGame; message: string } {
+  const t = getTruckingState(save);
+  const drv = t.company.drivers.find((d) => d.id === driverId);
+  if (!drv) return { ok: false, nextState: save, message: 'Nie znaleziono kierowcy.' };
+  const norm = normalizeAiDriverProfile(drv);
+  const curLvl = norm.level ?? 1;
+  if (curLvl >= 10) {
+    return { ok: false, nextState: save, message: `${norm.fullName} osiągnął już najwyższy poziom awansu!` };
+  }
+  const promotionCost = 1200 + curLvl * 450;
+  const fin = applyFinancialFlow(
+    save,
+    -promotionCost,
+    `Szkolenie i awans kierowcy: ${norm.fullName}`,
+    `${t.company.name} · Kadry`,
+    'living',
+    'bank'
+  );
+  if (!fin.ok) return { ok: false, nextState: save, message: fin.error || 'Brak środków.' };
+
+  const nextLvl = curLvl + 1;
+  const nextRank = computeDriverRank(nextLvl);
+  const newSalary = Math.round(norm.monthlySalaryPln * 1.08);
+  const promoted: AiCompanyDriver = {
+    ...norm,
+    level: nextLvl,
+    xp: 0,
+    xpToNextLevel: Math.round((norm.xpToNextLevel ?? 200) * 1.32),
+    rank: nextRank,
+    skillRating: clamp(norm.skillRating + 4, 1, 99),
+    ecoDrivingRating: clamp(norm.ecoDrivingRating + 3, 1, 99),
+    safetyRating: clamp((norm.safetyRating ?? 78) + 4, 1, 99),
+    cargoCareRating: clamp((norm.cargoCareRating ?? 78) + 4, 1, 99),
+    monthlySalaryPln: newSalary,
+  };
+
+  let nextT: TruckingState = {
+    ...t,
+    company: {
+      ...t.company,
+      drivers: t.company.drivers.map((d) => (d.id === driverId ? promoted : d)),
+      totalExpenses: round2(t.company.totalExpenses + promotionCost),
+    },
+  };
+  nextT = appendLedger(nextT, save.currentDate, 'expense', 'salary', `Awans i szkolenie: ${norm.fullName} → ${nextRank}`, promotionCost);
+
+  return {
+    ok: true,
+    nextState: { ...fin.nextState, trucking: nextT },
+    message: `Awansowano kierowcę ${norm.fullName} na poziom ${nextLvl} (${nextRank})! Nowa pensja: ${formatPLN(newSalary)}/mies.`,
+  };
+}
+
+export function markAllSettlementReportsRead(save: SaveGame): SaveGame {
+  const t = getTruckingState(save);
+  return {
+    ...save,
+    trucking: {
+      ...t,
+      company: {
+        ...t.company,
+        unreadSettlementIds: [],
+      },
+    },
   };
 }
 
 export function hireAiDriver(
   save: SaveGame,
-  candidateId: string
+  candidateId: string,
+  preferredTruckUid?: string
 ): { ok: boolean; nextState: SaveGame; message: string } {
   const t = getTruckingState(save);
   if (!t.company.founded) return { ok: false, nextState: save, message: 'Najpierw załóż firmę transportową.' };
+  if (t.ownedTrucks.length === 0) {
+    return {
+      ok: false,
+      nextState: save,
+      message: 'Aby zatrudnić kierowcę, firma musi posiadać minimum 1 ciężarówkę (kupioną, w leasingu lub wynajętą)!',
+    };
+  }
   const baseSpec = COMPANY_BASE_TIERS.find((b) => b.level === t.company.baseLevel)!;
   if (t.company.drivers.length >= baseSpec.maxDrivers) {
     return {
@@ -3550,19 +5262,38 @@ export function hireAiDriver(
   const cand = t.company.driverCandidates.find((c) => c.id === candidateId);
   if (!cand) return { ok: false, nextState: save, message: 'Kandydat nie jest już dostępny.' };
 
-  // Auto-assign to a free truck if one exists
-  const freeTruck = t.ownedTrucks.find((tr) => !tr.assignedDriverId && tr.uid !== t.activeTruckUid);
-  const hired: AiCompanyDriver = {
+  // Every hired driver MUST have an available unassigned vehicle
+  const freeTruck = preferredTruckUid
+    ? t.ownedTrucks.find((tr) => tr.uid === preferredTruckUid && !tr.assignedDriverId)
+    : t.ownedTrucks.find((tr) => !tr.assignedDriverId);
+  if (!freeTruck) {
+    return {
+      ok: false,
+      nextState: save,
+      message: 'Każdy zatrudniony kierowca musi mieć przypisaną wolną ciężarówkę! Kup, wyleasinguj lub wynajmij kolejny pojazd dla nowego pracownika.',
+    };
+  }
+
+  const hired: AiCompanyDriver = normalizeAiDriverProfile({
     ...cand,
     id: uid('aidrv'),
     hiredDate: save.currentDate,
-    assignedTruckUid: freeTruck ? freeTruck.uid : null,
-    status: freeTruck ? 'active_route' : 'idle_no_truck',
-  };
+    assignedTruckUid: freeTruck.uid,
+    currentLocationLabel: 'Baza firmy (Żerań-Logistyk)',
+    status: 'resting',
+  });
 
-  const nextTrucks = freeTruck
-    ? t.ownedTrucks.map((tr) => (tr.uid === freeTruck.uid ? { ...tr, assignedDriverId: hired.id } : tr))
-    : t.ownedTrucks;
+  const nextTrucks = t.ownedTrucks.map((tr) =>
+    tr.uid === freeTruck.uid
+      ? {
+          ...tr,
+          assignedDriverId: hired.id,
+          rentalMeta: tr.rentalMeta
+            ? { ...tr.rentalMeta, assignedEmployeeName: hired.fullName }
+            : tr.rentalMeta,
+        }
+      : tr
+  );
 
   return {
     ok: true,
@@ -3578,9 +5309,7 @@ export function hireAiDriver(
         },
       },
     },
-    message: freeTruck
-      ? `Zatrudniono kierowcę AI: ${hired.fullName} i przydzielono mu ${freeTruck.brand} ${freeTruck.plate}!`
-      : `Zatrudniono kierowcę AI: ${hired.fullName}. Przydziel mu wolną ciężarówkę, aby zaczął zarabiać.`,
+    message: `Zatrudniono kierowcę: ${hired.fullName} (PESEL: ${hired.pesel}) i przypisano pojazd ${freeTruck.brand} ${freeTruck.plate}!`,
   };
 }
 
@@ -3591,10 +5320,11 @@ export function fireAiDriver(save: SaveGame, driverId: string): SaveGame {
     trucking: {
       ...t,
       ownedTrucks: t.ownedTrucks.map((tr) =>
-        tr.assignedDriverId === driverId ? { ...tr, assignedDriverId: null } : tr
+        tr.assignedDriverId === driverId ? { ...tr, assignedDriverId: null, liveStatus: 'postoj' } : tr
       ),
       company: {
         ...t.company,
+        activeDispatches: (t.company.activeDispatches || []).filter((ad) => ad.driverId !== driverId),
         drivers: t.company.drivers.filter((d) => d.id !== driverId),
       },
     },
@@ -3603,7 +5333,7 @@ export function fireAiDriver(save: SaveGame, driverId: string): SaveGame {
 
 export function updateAiDriverSalary(save: SaveGame, driverId: string, newSalaryPln: number): SaveGame {
   const t = getTruckingState(save);
-  const safeSal = clamp(Math.round(newSalaryPln), 5500, 22000);
+  const safeSal = clamp(Math.round(newSalaryPln), 5500, 25000);
   return {
     ...save,
     trucking: {
@@ -3624,6 +5354,9 @@ export function assignAiDriverToTruck(
   truckUid: string | null
 ): { ok: boolean; nextState: SaveGame; message: string } {
   const t = getTruckingState(save);
+  if ((t.company.activeDispatches || []).some((ad) => ad.driverId === driverId)) {
+    return { ok: false, nextState: save, message: 'Kierowca jest obecnie w trakcie aktywnego kursu.' };
+  }
   if (truckUid) {
     const truck = t.ownedTrucks.find((tr) => tr.uid === truckUid);
     if (!truck) return { ok: false, nextState: save, message: 'Nie znaleziono pojazdu.' };
@@ -3631,12 +5364,19 @@ export function assignAiDriverToTruck(
       return { ok: false, nextState: save, message: 'Ta ciężarówka jest już przypisana do innego kierowcy.' };
     }
   }
+  const drv = t.company.drivers.find((d) => d.id === driverId);
   const nextTrucks = t.ownedTrucks.map((tr) => {
     if (tr.assignedDriverId === driverId && tr.uid !== truckUid) {
       return { ...tr, assignedDriverId: null };
     }
     if (truckUid && tr.uid === truckUid) {
-      return { ...tr, assignedDriverId: driverId };
+      return {
+        ...tr,
+        assignedDriverId: driverId,
+        rentalMeta: tr.rentalMeta
+          ? { ...tr.rentalMeta, assignedEmployeeName: drv?.fullName ?? null }
+          : tr.rentalMeta,
+      };
     }
     return tr;
   });
@@ -3645,7 +5385,8 @@ export function assignAiDriverToTruck(
       ? {
           ...d,
           assignedTruckUid: truckUid,
-          status: truckUid ? ('active_route' as const) : ('idle_no_truck' as const),
+          status: truckUid ? ('resting' as const) : ('idle_no_truck' as const),
+          currentLocationLabel: truckUid ? 'Baza firmy (Żerań-Logistyk)' : 'Brak przypisanego pojazdu',
         }
       : d
   );
@@ -3660,7 +5401,7 @@ export function assignAiDriverToTruck(
         company: { ...t.company, drivers: nextDrivers },
       },
     },
-    message: truckUid ? 'Przypisano kierowcę AI do ciężarówki — rozpoczął realizację tras!' : 'Odpięto kierowcę od ciężarówki.',
+    message: truckUid ? 'Przypisano kierowcę do ciężarówki — gotowy do zleceń!' : 'Odpięto kierowcę od ciężarówki.',
   };
 }
 

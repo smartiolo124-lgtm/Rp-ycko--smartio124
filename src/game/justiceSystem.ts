@@ -1081,7 +1081,7 @@ export function requestPrisonPass(
 
   if (goodBehavior < 60 || escapeRisk === 'wysokie') {
     const rejectedPass: PrisonPassRecord = {
-      id: `pass_rej_${Date.now()}`,
+      id: `pass_rej_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       requestedDate: state.currentDate,
       durationDays,
       justification: justification.trim() || 'Wniosek o przepustkę okresową',
@@ -1099,7 +1099,10 @@ export function requestPrisonPass(
         prison: state.prison
           ? {
               ...state.prison,
-              passHistory: [rejectedPass, ...(state.prison.passHistory ?? [])].slice(0, 30),
+              passHistory: [
+                rejectedPass,
+                ...(state.prison.passHistory ?? []).filter((p) => p.id !== rejectedPass.id),
+              ].slice(0, 30),
             }
           : undefined,
       },
@@ -1111,7 +1114,7 @@ export function requestPrisonPass(
   const returnDeadlineTotalMinutes = durationDays * 1440;
 
   const activePass: PrisonPassRecord = {
-    id: `pass_${Date.now()}`,
+    id: `pass_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     requestedDate: state.currentDate,
     durationDays,
     justification: justification.trim() || 'Podtrzymanie więzi rodzinnych i przygotowanie do readaptacji',
@@ -1150,7 +1153,10 @@ export function requestPrisonPass(
             lastPassGrantedDate: state.currentDate,
             passDaysUsedThisYear: daysUsedYear + durationDays,
             passYearTracker: currentYear,
-            passHistory: [activePass, ...(state.prison.passHistory ?? [])].slice(0, 30),
+            passHistory: [
+              activePass,
+              ...(state.prison.passHistory ?? []).filter((p) => p.id !== activePass.id),
+            ].slice(0, 30),
           }
         : undefined,
     },

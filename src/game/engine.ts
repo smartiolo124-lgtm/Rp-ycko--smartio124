@@ -259,6 +259,8 @@ import {
   maybeRollNewBusinessCrisis,
   tickActiveBusinessCrisis,
 } from './businessCrises';
+import { getJobRankInfo, isJobBlockedByFiring } from './jobCareerSystem';
+import { tickManufacturingDay } from './manufacturingEngine';
 import {
   awardSkillExperience,
   evaluateBusinessIndustryReadiness,
@@ -1131,12 +1133,14 @@ export function calculateJobPayroll(
       : 1;
   const moodInfo = getHappinessStageInfo(getHappinessValue(state), state.substances);
   const moodMult = 1 + moodInfo.workMotivationPct / 100;
+  const rankPayMult = getJobRankInfo(state, job.id, job.category).payMultiplier;
   const gross = round2(
     (job.grossMonthly + seniorityBonus + knowledgeBonus) *
       burnPenalty *
       outfitEtatMult *
       eduSalaryMult *
-      moodMult
+      moodMult *
+      rankPayMult
   );
 
   // Realistic Polish PIT-0 for under 26: lower deduction on part-time/student jobs, realistic ZUS + PIT for adult full-time
@@ -2015,6 +2019,15 @@ export function advanceDays(
       }
     }
 
+    // 2b-bis. Manufacturing / Production company daily simulation
+    if (state.manufacturing && state.manufacturing.status === 'active') {
+      const mfgTick = tickManufacturingDay(state, nextDate, dayNum === 1);
+      state = mfgTick.nextState;
+      if (mfgTick.highlight) {
+        highlights.push(mfgTick.highlight);
+      }
+    }
+
     // 2c. Return expired borrowed family cars automatically and sync stats back to parentsVehicles & parentsVehicle
     if (
       (state.ownedCars || []).some(
@@ -2841,6 +2854,8 @@ export function advanceGameMinutes(
     phoneMinimized?: boolean;
     truckingSpeedOverrideKmh?: number;
     truckingExtraCargoDamagePct?: number;
+    isDrivingTruckInScenery?: boolean;
+    liveTruckLocationLabel?: string;
   }
 ): SaveGame {
   const safeAdd = Math.max(0, Math.floor(minutesToAdd));
@@ -2970,6 +2985,8 @@ export function advanceGameMinutes(
     const afterTrucking = tickTruckingMinutes(afterLegal, safeAdd, {
       speedOverrideKmh: options?.truckingSpeedOverrideKmh,
       extraCargoDamagePct: options?.truckingExtraCargoDamagePct,
+      isDrivingTruckInScenery: options?.isDrivingTruckInScenery,
+      liveTruckLocationLabel: options?.liveTruckLocationLabel,
     });
     const afterMoto = tickMotoOrdersAndServices(afterTrucking, safeAdd).nextState;
     const afterPrisonCheck = applyPrisonFatigueBehaviorCheck(afterMoto);
@@ -3012,6 +3029,8 @@ export function advanceGameMinutes(
   const afterTrucking = tickTruckingMinutes(afterLegal, safeAdd, {
     speedOverrideKmh: options?.truckingSpeedOverrideKmh,
     extraCargoDamagePct: options?.truckingExtraCargoDamagePct,
+    isDrivingTruckInScenery: options?.isDrivingTruckInScenery,
+    liveTruckLocationLabel: options?.liveTruckLocationLabel,
   });
   const afterPrison = applyPrisonFatigueBehaviorCheck(afterTrucking);
   const afterDating = tickDatingSimulation(afterPrison, safeAdd);
@@ -3269,6 +3288,14 @@ export function hireForJob(
   }
   const job = JOBS_CATALOG.find((j) => j.id === jobId);
   if (!job) return { nextState: state, error: 'Nie znaleziono wybranego stanowiska.' };
+
+  const firedCheck = isJobBlockedByFiring(state, job.id);
+  if (firedCheck.blocked) {
+    return {
+      nextState: state,
+      error: `🚪 Zostałeś(aś) wcześniej zwolniony(a) dyscyplinarnie z „${job.title}” (${firedCheck.reason}). Ponowne zatrudnienie możliwe po ${firedCheck.untilDate}.`,
+    };
+  }
 
   if (job.category === 'etat' && hasCriminalConviction(state)) {
     return {
@@ -6408,15 +6435,19 @@ export function repairOwnedCar(
           }
         : c
     ),
-    trucking:
-      car.linkedTruckUid && next.trucking
-        ? {
-            ...next.trucking,
-            ownedTrucks: next.trucking.ownedTrucks.map((tr) =>
-              tr.uid === car.linkedTruckUid ? { ...tr, conditionPct: 100 } : tr
-            ),
-          }
-        : next.trucking,
+    trucking: (() => {
+      const repairTruckUid =
+        car.linkedTruckUid || (carId.startsWith('truck_key_') ? carId.slice('truck_key_'.length) : null);
+      if (!repairTruckUid || !next.trucking) return next.trucking;
+      return {
+        ...next.trucking,
+        ownedTrucks: next.trucking.ownedTrucks.map((tr) =>
+          tr.uid === repairTruckUid
+            ? { ...tr, conditionPct: 100, lastServicedDate: next.currentDate }
+            : tr
+        ),
+      };
+    })(),
     stress: clamp(next.stress - 5, 0, 100),
   };
 
@@ -6553,6 +6584,12 @@ export function sellOwnedCarOnOlx(
       error: '🚔 Pojazd zarekwirowany przez Policję (Przepadek / Dowód) jest trwale zablokowany przed sprzedażą.',
     };
   }
+  if (car.isStolenUnregistered) {
+    return {
+      nextState: state,
+      error: '🚫 Skradzionego pojazdu nie można sprzedać przez OLX! Aby go sprzedać, musisz posiadać własną Dziuple poza miastem (wypłata 30%–60% wartości).',
+    };
+  }
   if (car.isFamilyLoaner) {
     return {
       nextState: state,
@@ -6633,7 +6670,16 @@ export function saveGalleryPhoto(
   state: SaveGame,
   title: string,
   scenery: string,
-  dataUrl: string
+  dataUrl: string,
+  meta?: {
+    isSportsCar?: boolean;
+    usedFlash?: boolean;
+    cameraModel?: string;
+    photoRating?: number;
+    spotterRewardPln?: number;
+    carLabel?: string;
+    carHp?: number;
+  }
 ): SaveGame {
   const photo = {
     id: uid('img'),
@@ -6641,10 +6687,140 @@ export function saveGalleryPhoto(
     date: state.currentDate,
     scenery,
     dataUrl,
+    ...(meta || {}),
   };
   return {
     ...state,
-    galleryPhotos: [photo, ...(state.galleryPhotos || [])].slice(0, 18),
+    galleryPhotos: [photo, ...(state.galleryPhotos || [])].slice(0, 24),
+  };
+}
+
+export function deleteGalleryPhoto(state: SaveGame, photoId: string): SaveGame {
+  return {
+    ...state,
+    galleryPhotos: (state.galleryPhotos || []).filter((p) => p.id !== photoId),
+  };
+}
+
+export interface RecordSpottedPhotoParams {
+  carKey: string;
+  carLabel: string;
+  carHp: number;
+  marketValue: number;
+  isSportsCar: boolean;
+  isSupercar: boolean;
+  isMoving: boolean;
+  isNight: boolean;
+  usedFlash: boolean;
+  cameraModel: string;
+  rewardMult: number;
+  sceneryLabel: string;
+  dataUrl: string;
+}
+
+export function recordSpottedCarPhoto(
+  state: SaveGame,
+  params: RecordSpottedPhotoParams
+): {
+  nextState: SaveGame;
+  rewardPln: number;
+  rating: number;
+  duplicateToday: boolean;
+  happinessGain: number;
+  flashBonusApplied: boolean;
+  summaryText: string;
+} {
+  const el = state.electronics ?? { ownedIds: [], powerBankChargePct: 0 };
+  const prevLog = el.spottedCarLog ?? {};
+  const duplicateToday = prevLog[params.carKey] === state.currentDate;
+
+  // Calculate star rating (1..5)
+  let score = params.isSupercar ? 4.2 : params.isSportsCar ? 3.2 : 1.6;
+  if (params.isMoving) score += 0.4;
+  const flashBonusApplied = params.usedFlash && params.isNight;
+  if (flashBonusApplied) score += 0.7;
+  else if (params.usedFlash && !params.isNight) score -= 0.15;
+  if (params.rewardMult >= 1.8) score += 0.45;
+  else if (params.rewardMult >= 1.35) score += 0.25;
+  const rating = Math.max(1, Math.min(5, Math.round(score)));
+
+  // Payout from spotter portals / editorial sales (sports cars & supercars pay best, no spam on same car same day)
+  let rewardPln = 0;
+  if (!duplicateToday && (params.isSportsCar || params.isSupercar)) {
+    const baseReward = params.isSupercar
+      ? Math.min(650, Math.max(220, Math.round(params.marketValue * 0.00024)))
+      : Math.min(280, Math.max(70, Math.round(params.marketValue * 0.00022)));
+    const flashFactor = flashBonusApplied ? 1.25 : 1;
+    const movingFactor = params.isMoving ? 1.15 : 1;
+    rewardPln = Math.round(baseReward * params.rewardMult * flashFactor * movingFactor);
+  }
+
+  const happinessGain = duplicateToday
+    ? 1
+    : params.isSupercar
+      ? 6
+      : params.isSportsCar
+        ? 4
+        : 2;
+
+  const title = params.carLabel
+    ? `${params.isSupercar ? 'SUPERCAR' : params.isSportsCar ? 'SPORT' : 'AUTO'}: ${params.carLabel}`
+    : 'Zdjęcie z ulicy';
+
+  let nextState = saveGalleryPhoto(state, title, params.sceneryLabel, params.dataUrl, {
+    isSportsCar: params.isSportsCar || params.isSupercar,
+    usedFlash: params.usedFlash,
+    cameraModel: params.cameraModel,
+    photoRating: rating,
+    spotterRewardPln: rewardPln,
+    carLabel: params.carLabel,
+    carHp: params.carHp,
+  });
+
+  const nextLog = { ...prevLog, [params.carKey]: state.currentDate };
+  // Keep log bounded
+  const logEntries = Object.entries(nextLog);
+  const trimmedLog =
+    logEntries.length > 60 ? Object.fromEntries(logEntries.slice(-60)) : nextLog;
+
+  nextState = {
+    ...nextState,
+    cashBalance: round2((nextState.cashBalance ?? 0) + rewardPln),
+    balance: round2((nextState.balance ?? 0) + rewardPln),
+    happiness: clamp(Math.round((nextState.happiness ?? 60) + happinessGain), 0, 100),
+    electronics: {
+      ...el,
+      ownedIds: el.ownedIds ?? [],
+      powerBankChargePct: el.powerBankChargePct ?? 0,
+      spottedPhotosCount: (el.spottedPhotosCount ?? 0) + 1,
+      spottedCarLog: trimmedLog,
+    },
+  };
+
+  if (rewardPln > 0) {
+    nextState = addEvent(nextState, {
+      date: state.currentDate,
+      title: `📸 Spotter foto: ${params.carLabel} (+${rewardPln} zł)`,
+      description: `Sprzedano zdjęcie wykonane aparatem ${params.cameraModel}${params.usedFlash ? ' z flashem' : ''} (${rating}/5★).`,
+      tone: 'positive',
+    });
+  }
+
+  const starsStr = '★'.repeat(rating) + '☆'.repeat(5 - rating);
+  const summaryText = rewardPln > 0
+    ? `${starsStr} Zapisano ${params.carLabel}${params.usedFlash ? ' (Flash)' : ''} · +${rewardPln} zł za ujęcie!`
+    : duplicateToday
+      ? `${starsStr} Zapisano kolejne ujęcie ${params.carLabel}${params.usedFlash ? ' (Flash)' : ''} w Galerii (już opłacone dzisiaj).`
+      : `${starsStr} Zapisano zdjęcie ${params.carLabel}${params.usedFlash ? ' (Flash)' : ''} w Galerii telefonu.`;
+
+  return {
+    nextState,
+    rewardPln,
+    rating,
+    duplicateToday,
+    happinessGain,
+    flashBonusApplied,
+    summaryText,
   };
 }
 
@@ -6714,6 +6890,12 @@ export function sellOwnedCarInstant(
     return {
       nextState: state,
       error: '🚔 Pojazd zarekwirowany przez Policję (Przepadek / Dowód) jest trwale zablokowany przed sprzedażą.',
+    };
+  }
+  if (car.isStolenUnregistered) {
+    return {
+      nextState: state,
+      error: '🚫 Skradzionego pojazdu nie można sprzedać legalnie od ręki! Zawieź go do własnej Dziupli poza miastem (30%–60% wartości).',
     };
   }
   if (car.isFamilyLoaner) {
@@ -6811,6 +6993,12 @@ export function listOwnedCarOnOlx(
     return {
       nextState: state,
       error: '🚔 Nie możesz wystawić na OLX pojazdu zarekwirowanego przez Policję (Przepadek / Dowód).',
+    };
+  }
+  if (car.isStolenUnregistered) {
+    return {
+      nextState: state,
+      error: '🚫 Skradzionego pojazdu nie można wystawić na OLX! Aby go sprzedać, musisz posiadać własną Dziuple poza miastem (30%–60% wartości).',
     };
   }
   if (car.isFamilyLoaner) {
@@ -13316,7 +13504,10 @@ export function advanceLegalTimers(
           goodBehavior: Math.max(0, (prisonForPass.goodBehavior ?? 50) - 25),
           disciplinaryInfractions: (prisonForPass.disciplinaryInfractions ?? 0) + 1,
           activePass: null,
-          passHistory: [violatedPass, ...(prisonForPass.passHistory || [])].slice(0, 30),
+          passHistory: [
+            violatedPass,
+            ...(prisonForPass.passHistory || []).filter((p) => p.id !== pass.id),
+          ].slice(0, 30),
           dailyLogs: [
             {
               id: uid('plog'),
@@ -16396,6 +16587,18 @@ export function payUberRide(
 export function selectActiveVehicle(state: SaveGame, carId: string): SaveGame {
   const target = (state.ownedCars || []).find((c) => c.id === carId && !c.confiscatedByPolice);
   if (target) {
+    const linkedUid =
+      target.linkedTruckUid || (carId.startsWith('truck_key_') ? carId.slice('truck_key_'.length) : null);
+    if (linkedUid && state.trucking?.ownedTrucks?.some((tr) => tr.uid === linkedUid)) {
+      return {
+        ...state,
+        selectedCarId: carId,
+        trucking: {
+          ...state.trucking,
+          activeTruckUid: linkedUid,
+        },
+      };
+    }
     return { ...state, selectedCarId: carId };
   }
   if (carId.startsWith('truck_key_') && state.trucking?.ownedTrucks) {
@@ -16589,17 +16792,36 @@ export function consumeVehicleTripResources(
       : state.parentsVehicle;
 
   let nextTrucking = state.trucking;
-  if (carId.startsWith('truck_key_') && state.trucking?.ownedTrucks) {
-    const uid = carId.slice('truck_key_'.length);
+  const resolvedTruckUid =
+    touchedCar?.linkedTruckUid ||
+    (carId.startsWith('truck_key_') ? carId.slice('truck_key_'.length) : null);
+  if (resolvedTruckUid && state.trucking?.ownedTrucks) {
+    const litersBurn = Math.max(0.2, round2((distancePx / 1000) * 4.2 * styleCfg.fuelMult));
+    const wearPct = Math.max(0.03, round2(baseTechWear * 0.75));
+    let nextActiveOrder = state.trucking.activeOrder;
+    if (
+      nextActiveOrder &&
+      (!nextActiveOrder.truckUid || nextActiveOrder.truckUid === resolvedTruckUid) &&
+      nextActiveOrder.distanceCompletedKm < nextActiveOrder.distanceKm
+    ) {
+      const actualKm = Math.min(nextActiveOrder.distanceKm - nextActiveOrder.distanceCompletedKm, kmAdded);
+      const extraDamage = !nextActiveOrder.cargoSecured ? actualKm * 0.09 : 0;
+      nextActiveOrder = {
+        ...nextActiveOrder,
+        distanceCompletedKm: round2(nextActiveOrder.distanceCompletedKm + actualKm),
+        fuelUsedLiters: round2(nextActiveOrder.fuelUsedLiters + litersBurn),
+        cargoDamagePct: clamp(round2(nextActiveOrder.cargoDamagePct + extraDamage), 0, 100),
+      };
+    }
     nextTrucking = {
       ...state.trucking,
+      totalDrivenKm: round2((state.trucking.totalDrivenKm || 0) + kmAdded),
+      activeOrder: nextActiveOrder,
       ownedTrucks: state.trucking.ownedTrucks.map((tr) => {
-        if (tr.uid !== uid) return tr;
-        const litersBurn = Math.max(0.2, round2((distancePx / 1000) * 4.2 * styleCfg.fuelMult));
-        const wearPct = Math.max(0.03, round2(baseTechWear * 0.75));
+        if (tr.uid !== resolvedTruckUid) return tr;
         return {
           ...tr,
-          mileageKm: tr.mileageKm + kmAdded,
+          mileageKm: round2(tr.mileageKm + kmAdded),
           fuelLiters: clamp(round2(tr.fuelLiters - litersBurn), 0, tr.fuelTankLiters),
           conditionPct: clamp(round2(tr.conditionPct - wearPct), 10, 100),
         };
@@ -16626,12 +16848,15 @@ export function refuelOwnedCar(
   method: 'bank' | 'cash',
   fuelQuality: FuelQualityType = 'standard'
 ): { nextState: SaveGame; error?: string; message?: string } {
-  const backingTruckUid = carId.startsWith('truck_key_') ? carId.slice('truck_key_'.length) : null;
+  const existingCar = (state.ownedCars || []).find((c) => c.id === carId);
+  const backingTruckUid =
+    existingCar?.linkedTruckUid ||
+    (carId.startsWith('truck_key_') ? carId.slice('truck_key_'.length) : null);
   const backingTruck = backingTruckUid
     ? (state.trucking?.ownedTrucks || []).find((tr) => tr.uid === backingTruckUid)
     : undefined;
   const car =
-    (state.ownedCars || []).find((c) => c.id === carId) ??
+    existingCar ??
     (backingTruck ? buildOwnedCarWrapperFromTruck(backingTruck) : undefined);
   if (!car) return { nextState: state, error: 'Nie wybrano pojazdu do zatankowania.' };
   if (car.confiscatedByPolice) {
@@ -21030,7 +21255,16 @@ export function getPrisonState(state: SaveGame): PrisonState {
       typeof raw.lastParoleDeniedDate === 'string' ? raw.lastParoleDeniedDate : undefined,
     regime: raw.regime,
     activePass: raw.activePass ?? null,
-    passHistory: Array.isArray(raw.passHistory) ? raw.passHistory : undefined,
+    passHistory: Array.isArray(raw.passHistory)
+      ? (() => {
+          const seen = new Set<string>();
+          return raw.passHistory.filter((entry) => {
+            if (!entry || typeof entry.id !== 'string' || seen.has(entry.id)) return false;
+            seen.add(entry.id);
+            return true;
+          });
+        })()
+      : undefined,
     lastPassGrantedDate: raw.lastPassGrantedDate ?? null,
     passDaysUsedThisYear:
       typeof raw.passDaysUsedThisYear === 'number' ? raw.passDaysUsedThisYear : undefined,
@@ -24636,13 +24870,24 @@ export function sellCarFromHideoutToFence(
   payoutDestination: 'wallet' | 'hideout' = 'hideout'
 ): { nextState: SaveGame; error?: string; message?: string } {
   const hideout = getHideoutState(state);
+  if (!hideout.ownedHideoutIds || hideout.ownedHideoutIds.length === 0) {
+    return {
+      nextState: state,
+      error: 'Aby sprzedać pojazd w Dziupli, musisz najpierw kupić własny garaż (Dziuplę poza miastem).',
+    };
+  }
   const car = hideout.storedCars.find((c) => c.id === carId);
   if (!car) {
     return { nextState: state, error: 'Nie znaleziono pojazdu w dziupli.' };
   }
   const kosaBonus = getPrisonState(state).kosaContactUnlocked;
-  const basePayout = Math.max(800, Math.round((car.currentValue || 12000) * 0.65));
-  const payout = kosaBonus ? Math.round((basePayout * 1.15) / 10) * 10 : basePayout;
+  let seedHash = 0;
+  for (let i = 0; i < car.id.length; i++) {
+    seedHash = (seedHash * 31 + car.id.charCodeAt(i)) >>> 0;
+  }
+  const pctNorm = (seedHash % 1000) / 1000;
+  const payoutPct = Math.min(0.6, 0.3 + pctNorm * 0.28 + (kosaBonus ? 0.05 : 0));
+  const payout = Math.max(800, Math.round(((car.currentValue || 12000) * payoutPct) / 10) * 10);
 
   const cap = getHideoutTotalCapacity(state);
   const freeCashSpace = round2(Math.max(0, cap.cashLimit - hideout.storedCash));

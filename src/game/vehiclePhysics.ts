@@ -437,6 +437,7 @@ function inferMassKg(params: {
   isDeliveryVan: boolean;
   isPassengerVariant: boolean;
   isTruckCatC: boolean;
+  hasTrailer?: boolean;
   gvwKg?: number;
   extraIds: string[];
   installedModIds: string[];
@@ -449,7 +450,7 @@ function inferMassKg(params: {
   let massKg = 1420;
 
   if (params.isTruckCatC) {
-    massKg = 6400;
+    massKg = params.hasTrailer ? 34500 : 11800;
   } else if (params.isDeliveryVan) {
     massKg = params.gvwKg && params.gvwKg > 3200 ? 2350 : 2080;
   } else if (params.isPassengerVariant) {
@@ -690,13 +691,14 @@ function inferCdA(params: {
   modelName: string;
   isDeliveryVan: boolean;
   isTruckCatC: boolean;
+  hasTrailer?: boolean;
   year: number;
   hp: number;
   aeroKit: boolean;
 }): number {
   const mLow = params.modelName.toLowerCase();
   let cda = 0.68;
-  if (params.isTruckCatC) cda = 4.6;
+  if (params.isTruckCatC) cda = params.hasTrailer ? 6.4 : 4.2;
   else if (params.isDeliveryVan) cda = 2.05;
   else if (params.bodyType === 'boxy_suv') cda = 1.18;
   else if (params.bodyType === 'suv') cda = 0.88;
@@ -1526,6 +1528,7 @@ export function resolveVehiclePhysicsSpec(input: VehiclePhysicsInput): VehiclePh
   const isTruckCatC = Boolean(
     cfg?.isTruckCatC ?? input.car?.isTruckCatC ?? usedModel?.isTruckCatC
   );
+  const hasTrailer = Boolean(cfg?.hasTrailer ?? input.car?.hasTrailer);
 
   const gearboxText =
     input.gearbox ??
@@ -1562,6 +1565,7 @@ export function resolveVehiclePhysicsSpec(input: VehiclePhysicsInput): VehiclePh
     Math.round(tireHealthPct),
     isDeliveryVan ? 1 : 0,
     isTruckCatC ? 1 : 0,
+    hasTrailer ? 1 : 0,
     extraIds.join(','),
     installedModIds.join(','),
     gvwKg ?? '',
@@ -1633,6 +1637,7 @@ export function resolveVehiclePhysicsSpec(input: VehiclePhysicsInput): VehiclePh
     isDeliveryVan,
     isPassengerVariant,
     isTruckCatC,
+    hasTrailer,
     gvwKg,
     extraIds,
     installedModIds,
@@ -1665,6 +1670,7 @@ export function resolveVehiclePhysicsSpec(input: VehiclePhysicsInput): VehiclePh
     modelName,
     isDeliveryVan,
     isTruckCatC,
+    hasTrailer,
     year,
     hp,
     aeroKit,

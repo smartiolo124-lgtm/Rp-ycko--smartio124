@@ -13,6 +13,7 @@ import {
   Clock,
   Dices,
   Download,
+  Factory,
   FolderArchive,
   FolderKanban,
   LayoutDashboard,
@@ -70,6 +71,7 @@ import {
 } from './components/PolicePrisonTransportOverlay';
 import { WorkShiftBlackoutOverlay } from './components/WorkShiftBlackoutOverlay';
 import { Workplace2DShiftModal } from './components/Workplace2DShiftModal';
+import { ManufacturingCompanyView } from './components/ManufacturingCompanyView';
 import { TruckingCareerView } from './components/TruckingCareerView';
 import { WorkView } from './components/WorkView';
 import {
@@ -104,6 +106,7 @@ import {
   setPhoneChargingState,
   shouldTriggerScheduledWorkShift,
 } from './game/engine';
+import { getAddictionBadgeInfo } from './game/addiction';
 import { getHappinessStageInfo, HAPPINESS_STAGES } from './game/happiness';
 import { loadSlotsStore, persistSlotsStore } from './game/storage';
 import { applyThemeToDocument, loadSavedTheme, THEME_OPTIONS, ThemeId } from './game/theme';
@@ -130,6 +133,7 @@ const TAB_TITLES: Record<ActiveTab, string> = {
   parents: 'Rodzice (AI)',
   work: 'Praca i Kariera',
   trucking: 'Praca – Transport ciężarowy',
+  manufacturing: 'Własna firma (Produkcja)',
   trading: 'Trading i Giełda',
   loans: 'Pożyczki bankowe (18+)',
   casino: 'Kasyno Royal (18+)',
@@ -211,6 +215,7 @@ export default function App() {
   const [requestedPhoneApp, setRequestedPhoneApp] = useState<PhoneAppId | null>(null);
   const [walletBalanceHidden, setWalletBalanceHidden] = useState(false);
   const [moodPopoverOpen, setMoodPopoverOpen] = useState(false);
+  const [addictionPopoverOpen, setAddictionPopoverOpen] = useState(false);
   const [dateSpeedPopoverOpen, setDateSpeedPopoverOpen] = useState(false);
   const [visibleHappinessNotice, setVisibleHappinessNotice] = useState<HappinessNotice | null>(null);
   const [slotImportEpoch, setSlotImportEpoch] = useState(0);
@@ -223,6 +228,7 @@ export default function App() {
   const [exportProjectModalOpen, setExportProjectModalOpen] = useState(false);
 
   const moodPopoverRef = useRef<HTMLDivElement | null>(null);
+  const addictionPopoverRef = useRef<HTMLDivElement | null>(null);
   const dateSpeedPopoverRef = useRef<HTMLDivElement | null>(null);
   const lastToastSlotIdRef = useRef<SlotId | null>(null);
   const lastShownHappinessIdRef = useRef<string | null>(null);
@@ -249,6 +255,17 @@ export default function App() {
     'none' | 'manual' | 'autopilot_or_passenger'
   >('none');
   const [isShowroomDriving, setIsShowroomDriving] = useState(false);
+  const liveTruckTelemetryRef = useRef<{
+    isDrivingTruckInScenery: boolean;
+    speedKmh: number;
+    truckUid: string | null;
+    locationLabel: string;
+  }>({
+    isDrivingTruckInScenery: false,
+    speedKmh: 0,
+    truckUid: null,
+    locationLabel: '',
+  });
   const isTimeSpeedLocked = Boolean(
     activeSave &&
       (isPlayerInPrison(activeSave) ||
@@ -539,6 +556,11 @@ export default function App() {
         let ticked = advanceGameMinutes(current, minutesPerTick, {
           phoneOpen: phoneUiStateRef.current.isOpen,
           phoneMinimized: phoneUiStateRef.current.isMinimized,
+          truckingSpeedOverrideKmh: liveTruckTelemetryRef.current.isDrivingTruckInScenery
+            ? liveTruckTelemetryRef.current.speedKmh
+            : undefined,
+          isDrivingTruckInScenery: liveTruckTelemetryRef.current.isDrivingTruckInScenery,
+          liveTruckLocationLabel: liveTruckTelemetryRef.current.locationLabel,
         });
         // Automatically return clock to 1x when released from prison at high speed (500x / 1000x)
         if (wasInPrison && !isPlayerInPrison(ticked) && current.timeSpeed > 10) {
@@ -689,6 +711,27 @@ export default function App() {
     };
   }, [moodPopoverOpen]);
 
+  // Close addiction popover on click outside or Escape
+  useEffect(() => {
+    if (!addictionPopoverOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (addictionPopoverRef.current && !addictionPopoverRef.current.contains(e.target as Node)) {
+        setAddictionPopoverOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAddictionPopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [addictionPopoverOpen]);
+
   // Close date time-speed popover on click outside or Escape
   useEffect(() => {
     if (!dateSpeedPopoverOpen) return;
@@ -838,7 +881,8 @@ export default function App() {
   };
 
   const handleSelectSlot = (slotId: SlotId) => {
-    if (!store.slots[slotId]) return;
+    const target = store.slots[slotId];
+    if (!target || target.careerEnded) return;
     setStore((prev) => ({ ...prev, activeSlotId: slotId }));
     setActiveTab('overview');
     setMobileMenuOpen(false);
@@ -956,12 +1000,187 @@ export default function App() {
     );
   }
 
+  // Permanent Game Over screen when character died in a high-speed crash without seatbelts
+  if (activeSave.careerEnded) {
+    const ended = activeSave.careerEnded;
+    return (
+      <div className="min-h-screen w-full flex items-center justify-center bg-[#090406] text-slate-100 p-4 select-none">
+        <div className="max-w-lg w-full rounded-2xl border border-rose-500/45 bg-slate-950/95 p-6 sm:p-8 shadow-2xl space-y-5 text-center">
+          <div className="mx-auto w-16 h-16 rounded-full bg-rose-500/15 border border-rose-500/40 flex items-center justify-center text-3xl">
+            ☠️
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-xs font-black uppercase tracking-[0.22em] text-rose-400">
+              Koniec Kariery
+            </p>
+            <h1 className="font-display text-2xl sm:text-3xl font-black text-white">
+              {ended.reason === 'murdered_in_robbery'
+                ? `${activeSave.playerName} zginął(ęła) podczas napadu`
+                : `${activeSave.playerName} zginął(ęła) w wypadku`}
+            </h1>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              {ended.summary}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 text-left text-xs space-y-2">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400">Data zdarzenia</span>
+              <span className="font-mono font-bold text-slate-100">{ended.date}</span>
+            </div>
+            {ended.reason === 'murdered_in_robbery' ? (
+              <>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Przyczyna śmierci</span>
+                  <span className="font-bold text-rose-400">Nocny napad rabunkowy</span>
+                </div>
+                {ended.killerDesc && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-400">Sprawca / sprawcy</span>
+                    <span className="font-bold text-slate-100 text-right">{ended.killerDesc}</span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Miejsce</span>
+                  <span className="font-medium text-slate-200 text-right">{ended.locationLabel}</span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Pojazd</span>
+                  <span className="font-bold text-slate-100 truncate">{ended.carLabel}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Prędkość zderzenia</span>
+                  <span className="font-mono font-bold text-rose-400">{ended.speedKmh} km/h</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Miejsce</span>
+                  <span className="font-medium text-slate-200 truncate">{ended.locationLabel}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Pasy bezpieczeństwa</span>
+                  <span className="font-bold text-rose-400">
+                    {ended.hadSeatbelt ? 'Zapięte' : 'NIEZAPIĘTE'}
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+          <p className="text-xs text-slate-400">
+            Ta kariera została zakończona na stałe i nie można jej kontynuować.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setStore((prev) => ({ ...prev, activeSlotId: null }));
+              }}
+              className="flex-1 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-100 px-4 py-2.5 text-sm font-bold cursor-pointer transition"
+            >
+              Wybór slotów
+            </button>
+            <button
+              type="button"
+              onClick={() => handleResetSlot(activeSave.slotId)}
+              className="flex-1 rounded-xl bg-rose-600 hover:bg-rose-500 text-white px-4 py-2.5 text-sm font-black cursor-pointer transition"
+            >
+              Usuń zapis i nowa gra
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const age = getExactAge(activeSave.birthDate, activeSave.currentDate);
   const isAdult = age.years >= 18;
   const activeLegalNotice = activeSave.legal?.lastLegalNotice ?? null;
   const backpackCount = getBackpackCount(activeSave);
   const headerMoodInfo = getHappinessStageInfo(activeSave.happiness, activeSave.substances);
   const hasStimulantTolerance = (activeSave.substances?.monthsSinceFirstPowderUse || 0) >= 4;
+  const headerAddictionInfo = getAddictionBadgeInfo(activeSave);
+  const addictionPct = Math.max(0, Math.min(100, headerAddictionInfo.exactLevel));
+  const addictionScaleMeta =
+    addictionPct < 1
+      ? {
+          word: 'Brak',
+          swatchClass: 'bg-white border-slate-400',
+          pointerClass: 'bg-white border-slate-700',
+          textClass: 'text-slate-600 dark:text-slate-200',
+        }
+      : addictionPct < 25
+        ? {
+            word: 'Nawyki',
+            swatchClass: 'bg-yellow-400 border-yellow-600/80',
+            pointerClass: 'bg-yellow-400 border-slate-900',
+            textClass: 'text-yellow-700 dark:text-yellow-300',
+          }
+        : addictionPct < 55
+          ? {
+              word: 'Umiark.',
+              swatchClass: 'bg-red-500 border-red-700',
+              pointerClass: 'bg-red-500 border-white dark:border-slate-950',
+              textClass: 'text-red-600 dark:text-red-400',
+            }
+          : addictionPct < 80
+            ? {
+                word: 'Silne',
+                swatchClass: 'bg-purple-600 border-purple-800',
+                pointerClass: 'bg-purple-600 border-white dark:border-slate-950',
+                textClass: 'text-purple-700 dark:text-purple-300',
+              }
+            : {
+                word: 'Krytyczne',
+                swatchClass: 'bg-zinc-950 border-slate-400',
+                pointerClass: 'bg-zinc-950 border-white',
+                textClass: 'text-zinc-950 dark:text-zinc-100',
+              };
+  const activeAddictionIcons: Array<{ id: string; icon: string; label: string; points: number }> = [];
+  for (const src of headerAddictionInfo.topSources) {
+    if (src.key === 'substances') {
+      const sub = activeSave.substances;
+      const usedPowder =
+        Boolean(sub?.firstPowderUseDate) ||
+        (sub?.powderTotalGramsUsed || 0) > 0 ||
+        (sub?.powderPhaseMinutesLeft || 0) > 0;
+      const usedCannabis =
+        Boolean(sub?.cannabisEuphoriaActive) ||
+        (sub?.cannabisPhaseMinutesLeft || 0) > 0 ||
+        (sub?.cannabisSessionGrams || 0) > 0;
+      if (usedPowder) {
+        activeAddictionIcons.push({
+          id: 'substances-powder',
+          icon: '❄️',
+          label: 'Stymulanty / proszek',
+          points: src.points,
+        });
+      }
+      if (usedCannabis) {
+        activeAddictionIcons.push({
+          id: 'substances-cannabis',
+          icon: '🌿',
+          label: 'Marihuana / zioło',
+          points: src.points,
+        });
+      }
+      if (!usedPowder && !usedCannabis) {
+        activeAddictionIcons.push({
+          id: src.key,
+          icon: src.icon,
+          label: src.label,
+          points: src.points,
+        });
+      }
+    } else {
+      activeAddictionIcons.push({
+        id: src.key,
+        icon: src.icon,
+        label: src.label,
+        points: src.points,
+      });
+    }
+  }
 
   const navItems: Array<{
     id: ActiveTab;
@@ -978,6 +1197,7 @@ export default function App() {
     { id: 'parents', label: 'Rodzice (AI)', icon: MessageSquareHeart },
     { id: 'work', label: 'Praca', icon: Briefcase },
     { id: 'trucking', label: 'Praca – Transport ciężarowy', icon: Truck },
+    { id: 'manufacturing', label: 'Własna firma (Produkcja)', icon: Factory },
     { id: 'slots', label: 'Zapisy / 3 Sloty', icon: FolderKanban },
   ];
 
@@ -1289,14 +1509,20 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setMoodPopoverOpen((o) => !o);
+                        setAddictionPopoverOpen(false);
+                        setDateSpeedPopoverOpen(false);
                         gameAudio.playClick();
                       }}
                       title={`${headerMoodInfo.emoji} ${headerMoodInfo.displayLabel} (${headerMoodInfo.value}%) — ${headerMoodInfo.gameplayEffect}`}
                       aria-label={`Nastrój: ${headerMoodInfo.displayLabel} (${headerMoodInfo.value}%)`}
-                      className="inline-flex items-center justify-center rounded-full p-0.5 text-base sm:text-[17px] leading-none transition-transform hover:scale-110 cursor-pointer"
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] sm:text-xs font-semibold leading-none whitespace-nowrap transition-all hover:brightness-95 dark:hover:brightness-110 cursor-pointer ${headerMoodInfo.badgeBorderClass} ${headerMoodInfo.badgeBgClass} ${headerMoodInfo.badgeTextClass}`}
                     >
-                      <span role="img" aria-hidden="true">
+                      <span role="img" aria-hidden="true" className="text-[12px] sm:text-[13px] leading-none">
                         {headerMoodInfo.emoji}
+                      </span>
+                      <span>{headerMoodInfo.displayLabel}</span>
+                      <span className="hidden sm:inline font-mono tabular-nums opacity-80">
+                        {headerMoodInfo.value}%
                       </span>
                     </button>
 
@@ -1408,10 +1634,134 @@ export default function App() {
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-2 text-[11px] mt-0.5 min-w-0">
+                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] mt-0.5 min-w-0">
                   <span className="text-[#475569] dark:text-slate-400 font-medium whitespace-nowrap shrink-0">
                     {formatAgeYearsPL(age.years)}
                   </span>
+
+                  <div ref={addictionPopoverRef} className="relative inline-flex items-center shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddictionPopoverOpen((o) => !o);
+                        setMoodPopoverOpen(false);
+                        setDateSpeedPopoverOpen(false);
+                        gameAudio.playClick();
+                      }}
+                      title={`Uzależnienie: ${headerAddictionInfo.label} (${headerAddictionInfo.level}%)${
+                        activeAddictionIcons.length > 0
+                          ? ` — ${activeAddictionIcons.map((i) => `${i.icon} ${i.label}`).join(', ')}`
+                          : ''
+                      }`}
+                      aria-label={`Uzależnienie: ${headerAddictionInfo.label} (${headerAddictionInfo.level}%)`}
+                      className="group flex flex-col items-start justify-center leading-none rounded-md px-1 py-0.5 hover:bg-slate-200/70 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                    >
+                      <div className="flex items-center gap-1 text-[9px] font-bold leading-none whitespace-nowrap">
+                        <span
+                          className={`inline-block h-1.5 w-1.5 rounded-full border shrink-0 ${addictionScaleMeta.swatchClass}`}
+                        />
+                        <span className={addictionScaleMeta.textClass}>
+                          {addictionScaleMeta.word} {headerAddictionInfo.level}%
+                        </span>
+                      </div>
+                      <div className="relative mt-[3px] h-[5px] w-[72px] sm:w-[92px] rounded-full border border-slate-400/70 dark:border-slate-500/80 bg-[linear-gradient(to_right,#ffffff_0%,#facc15_26%,#ef4444_54%,#9333ea_79%,#09090b_100%)] overflow-visible">
+                        <span
+                          className={`absolute -top-[3px] h-[9px] w-[5px] -translate-x-1/2 rounded-[2px] border shadow-sm transition-all duration-300 ${addictionScaleMeta.pointerClass}`}
+                          style={{ left: `${addictionPct}%` }}
+                        />
+                      </div>
+                      {activeAddictionIcons.length > 0 && (
+                        <div className="mt-[2px] flex items-center gap-0.5 text-[9px] leading-none">
+                          {activeAddictionIcons.slice(0, 5).map((item) => (
+                            <span
+                              key={item.id}
+                              role="img"
+                              aria-label={item.label}
+                              title={`${item.label} (${item.points} pkt)`}
+                              className="inline-flex items-center justify-center rounded-[3px] bg-white/80 dark:bg-slate-900/80 px-[1px] leading-none shadow-[0_0_0_0.5px_rgba(100,116,139,0.35)]"
+                            >
+                              {item.icon}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </button>
+
+                    {addictionPopoverOpen && (
+                      <div className="absolute left-0 top-full mt-2 z-50 w-72 rounded-2xl border border-[#E2E8F0] dark:border-[#2e3e50] bg-white dark:bg-[#18232e]/98 backdrop-blur p-3.5 shadow-2xl space-y-2.5 text-left">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                              Stan uzależnienia
+                            </p>
+                            <p className={`text-sm font-extrabold flex items-center gap-1.5 mt-0.5 ${addictionScaleMeta.textClass}`}>
+                              <span
+                                className={`inline-block h-2.5 w-2.5 rounded-full border shrink-0 ${addictionScaleMeta.swatchClass}`}
+                              />
+                              <span className="truncate">{headerAddictionInfo.label}</span>
+                            </p>
+                          </div>
+                          <span className="font-mono text-base font-black tabular-nums text-slate-950 dark:text-white shrink-0">
+                            {headerAddictionInfo.level}%
+                          </span>
+                        </div>
+
+                        <div>
+                          <div className="relative h-2.5 w-full rounded-full border border-slate-400/70 dark:border-slate-500/80 bg-[linear-gradient(to_right,#ffffff_0%,#facc15_26%,#ef4444_54%,#9333ea_79%,#09090b_100%)] overflow-visible">
+                            <span
+                              className={`absolute -top-1 h-4 w-1.5 -translate-x-1/2 rounded-[2px] border shadow-md transition-all duration-300 ${addictionScaleMeta.pointerClass}`}
+                              style={{ left: `${addictionPct}%` }}
+                            />
+                          </div>
+                          <div className="mt-1 flex items-center justify-between text-[9px] font-semibold text-slate-500 dark:text-slate-400">
+                            <span>Czysty</span>
+                            <span>Nawyki</span>
+                            <span>Średnie</span>
+                            <span>Silne</span>
+                            <span>Krytyczne</span>
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg bg-slate-100/90 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/70 px-2.5 py-2 text-[11px] leading-snug">
+                          <p className="font-bold text-slate-800 dark:text-slate-100">
+                            {headerAddictionInfo.hintTitle}
+                          </p>
+                          <p className="text-slate-600 dark:text-slate-300 mt-0.5">
+                            {headerAddictionInfo.hintText}
+                          </p>
+                        </div>
+
+                        <div className="border-t border-slate-200 dark:border-[#2a3948] pt-2 space-y-1.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Aktywne źródła nałogu
+                          </p>
+                          {activeAddictionIcons.length > 0 ? (
+                            <div className="space-y-1">
+                              {activeAddictionIcons.map((item) => (
+                                <div
+                                  key={item.id}
+                                  className="flex items-center justify-between gap-2 text-[11px]"
+                                >
+                                  <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium truncate">
+                                    <span className="text-sm leading-none">{item.icon}</span>
+                                    <span className="truncate">{item.label}</span>
+                                  </span>
+                                  <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-white shrink-0">
+                                    {item.points} pkt
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Brak aktywnych uzależnień — postać jest czysta.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   <LegalStatusBadge
                     save={activeSave}
                     onUpdateSave={handleUpdateActiveSave}
@@ -1447,6 +1797,7 @@ export default function App() {
                   onClick={() => {
                     setDateSpeedPopoverOpen((o) => !o);
                     setMoodPopoverOpen(false);
+                    setAddictionPopoverOpen(false);
                     gameAudio.playClick();
                   }}
                   title={`Aktualna data: ${formatDatePL(activeSave.currentDate)} · Kliknij, aby zmienić przyspieszenie czasu (${formatTimeSpeedLabel(activeTimeSpeed)})`}
@@ -1682,6 +2033,9 @@ export default function App() {
             onAutoWorkRunningChange={setAutoWorkRunning}
             onDrivingModeChange={setIsLiveSceneDriving}
             onVehicleTimeModeChange={setLiveSceneVehicleTimeMode}
+            onLiveTruckTelemetryChange={(telemetry) => {
+              liveTruckTelemetryRef.current = telemetry;
+            }}
             onOpenPhone={() => {
               setRequestedPhoneApp(null);
               setPhoneMinimized(false);
@@ -1738,6 +2092,13 @@ export default function App() {
           )}
           {activeTab === 'trucking' && (
             <TruckingCareerView save={activeSave} onUpdateSave={handleUpdateActiveSave} />
+          )}
+          {activeTab === 'manufacturing' && (
+            <ManufacturingCompanyView
+              save={activeSave}
+              onUpdateSave={handleUpdateActiveSave}
+              onAdvanceTime={handleAdvanceTime}
+            />
           )}
           {activeTab === 'trading' && (
             <TradingView

@@ -1,7 +1,10 @@
 import { addDaysISO, formatPLN, getExactAge } from './catalog';
 import { CarBodyType, CarConfiguration, OwnedCar } from './cars';
-import { ensureCarKeyProfile } from './carKeys';
+import { ensureCarKeyProfile, ensureTruckKeyProfile } from './carKeys';
+import { isValidPesel } from './pesel';
 import { TRUCK_MEDIA } from './truckingCatalog';
+import { getTruckingState } from './truckingEngine';
+import { OwnedTruck, TruckBodyTypeId, TruckBrand } from './truckingTypes';
 import { BankTransaction, SaveGame } from './types';
 
 export type AutomotivePortalKey =
@@ -123,6 +126,10 @@ export interface VehicleRentalContract {
   agencyThreadId?: string;
   agencyName?: string;
   agencyPhone?: string;
+  otherDriverDeclared?: boolean;
+  employeePesel?: string | null;
+  otherDriverSurchargePln?: number;
+  linkedTruckUid?: string;
 }
 
 export interface PortalPurchaseRecord {
@@ -3049,10 +3056,51 @@ export function isOwnedCarRental(
   );
 }
 
+function mapPortalTruckBrand(rawBrand: string): TruckBrand {
+  const b = rawBrand.toLowerCase();
+  if (b.includes('scania')) return 'Scania';
+  if (b.includes('volvo')) return 'Volvo';
+  if (b.includes('mercedes')) return 'Mercedes-Benz';
+  if (b.includes('daf')) return 'DAF';
+  if (b.includes('man')) return 'MAN';
+  if (b.includes('renault')) return 'Renault Trucks';
+  if (b.includes('iveco')) return 'Iveco';
+  return 'MAN';
+}
+
+function mapPortalOfferToSpecId(offer: AutomotivePortalOffer): string {
+  const full = `${offer.brand} ${offer.model}`.toLowerCase();
+  if (offer.isTractorCatCE) {
+    if (full.includes('scania')) return 'scania_r500';
+    if (full.includes('volvo')) return 'volvo_fh500';
+    if (full.includes('daf')) return 'daf_xg_plus';
+    if (full.includes('renault')) return 'renault_t_high';
+    return 'mercedes_actros_1848';
+  }
+  if (full.includes('atego')) return 'catc_atego_new';
+  if (full.includes('man')) return 'catc_man_tgl';
+  return 'catc_iveco_eurocargo';
+}
+
+function inferPortalTruckBodyType(offer: AutomotivePortalOffer): TruckBodyTypeId | undefined {
+  if (offer.isTractorCatCE) return undefined;
+  const lbl = `${offer.truckBodyTypeLabel || ''} ${offer.model} ${offer.category}`.toLowerCase();
+  if (lbl.includes('wywrotk')) return 'wywrotka';
+  if (lbl.includes('chłod') || lbl.includes('chlod')) return 'chlodnia';
+  if (lbl.includes('plandek') || lbl.includes('firank')) return 'plandeka';
+  if (lbl.includes('skrzyn')) return 'skrzynia';
+  return 'kontener';
+}
+
 export function rentPortalVehicle(
   save: SaveGame,
   offer: AutomotivePortalOffer,
-  days: number
+  days: number,
+  options?: {
+    otherDriverDeclared?: boolean;
+    employeePesel?: string;
+    assignToDriverId?: string | null;
+  }
 ): { nextSave: SaveGame; error?: string; message?: string } {
   if (!offer.canRent || !offer.rentalTerms) {
     return { nextSave: save, error: 'Ten pojazd nie jest dostępny w ofercie wynajmu.' };
@@ -3072,7 +3120,17 @@ export function rentPortalVehicle(
     };
   }
 
-  if (!hasRequiredDrivingLicense(save, terms.requiredLicense)) {
+  const isCompanyTruckOffer = Boolean(offer.isTruckCatC || offer.isTractorCatCE);
+  const otherDriverDeclared = Boolean(isCompanyTruckOffer && options?.otherDriverDeclared);
+  const cleanPesel = (options?.employeePesel || '').trim();
+  if (otherDriverDeclared && !isValidPesel(cleanPesel)) {
+    return {
+      nextSave: save,
+      error: 'Zaznaczono opcję „Ktoś inny będzie korzystał z ciągnika/pojazdu” — wpisz poprawny 11-cyfrowy PESEL pracownika!',
+    };
+  }
+
+  if (!otherDriverDeclared && !hasRequiredDrivingLicense(save, terms.requiredLicense)) {
     return {
       nextSave: save,
       error: `Brak wymaganych uprawnień! Aby wynająć ten pojazd, musisz posiadać prawo jazdy kategorii ${
@@ -3082,7 +3140,9 @@ export function rentPortalVehicle(
   }
 
   const d = Math.max(1, Math.min(90, Math.round(days)));
-  const { rentalFeePln } = calculateRentalCostForDays(terms, d);
+  const { rentalFeePln: baseRentalFeePln } = calculateRentalCostForDays(terms, d);
+  const otherDriverSurchargePln = otherDriverDeclared ? Math.round(baseRentalFeePln * 0.5) : 0;
+  const rentalFeePln = baseRentalFeePln + otherDriverSurchargePln;
   const totalUpfrontPln = rentalFeePln + terms.depositPln;
 
   const currentBank = save.bankBalance ?? save.balance;
@@ -3095,22 +3155,114 @@ export function rentPortalVehicle(
 
   const endDate = addDaysISO(save.currentDate, d);
   const contractId = `rent-${offer.id}-${Date.now()}`;
-  const rentedCar = buildOwnedCarFromPortalOffer(offer, save, {
+  const rentedCarBase = buildOwnedCarFromPortalOffer(offer, save, {
     isRental: true,
     rentalContractId: contractId,
     rentalEndDate: endDate,
   });
 
   const portalMeta = PORTAL_META[offer.portalKey];
+
+  let nextTrucking = save.trucking;
+  let linkedTruckUid: string | undefined;
+  let finalRentedCar = rentedCarBase;
+
+  if (isCompanyTruckOffer) {
+    const t = getTruckingState(save);
+    const trkUid = `trk_prent_${Date.now().toString(36)}`;
+    linkedTruckUid = trkUid;
+    finalRentedCar = { ...rentedCarBase, linkedTruckUid: trkUid };
+    const assignedDrv = options?.assignToDriverId
+      ? t.company.drivers.find((drv) => drv.id === options.assignToDriverId)
+      : null;
+
+    const syncedTruckBase: OwnedTruck = {
+      uid: trkUid,
+      specId: mapPortalOfferToSpecId(offer),
+      brand: mapPortalTruckBrand(offer.brand),
+      model: offer.model,
+      plate: finalRentedCar.plateNumber,
+      year: offer.year,
+      purchaseType: 'rented',
+      purchaseDate: save.currentDate,
+      purchasePrice: offer.purchasePricePln || terms.dailyRatePln * 380,
+      mileageKm: offer.mileageKm,
+      conditionPct: offer.techConditionPct,
+      fuelLiters: offer.isTractorCatCE ? 1100 : 280,
+      fuelTankLiters: offer.isTractorCatCE ? 1100 : 280,
+      leaseMonthlyPayment: 0,
+      leaseMonthsRemaining: 0,
+      rentalMeta: {
+        contractId,
+        startDate: save.currentDate,
+        endDate,
+        daysRented: d,
+        dailyRatePln: terms.dailyRatePln,
+        baseRentalCostPln: baseRentalFeePln,
+        otherDriverSurchargePct: otherDriverDeclared ? 50 : 0,
+        totalPaidPln: totalUpfrontPln,
+        otherDriverDeclared,
+        employeePesel: otherDriverDeclared ? cleanPesel : null,
+        assignedEmployeeName: assignedDrv?.fullName ?? null,
+        portalName: portalMeta.name,
+        accumulatedWearPenaltyPln: 0,
+        scuffIncidents: 0,
+        breakdownCount: 0,
+      },
+      horsepower: offer.powerHp,
+      displacementL: offer.isTractorCatCE ? 12.8 : 6.7,
+      engineLabel: offer.engineLabel,
+      gearbox: offer.gearbox,
+      axleConfig: '4x2',
+      drivetrainLabel: '4x2',
+      dmcLabel: offer.isTractorCatCE ? '40 000 kg (C+E)' : '12 000 kg (C)',
+      monthlyInsurance: 0,
+      assignedDriverId: assignedDrv ? assignedDrv.id : null,
+      assignedTrailerUid: null,
+      paintHex: t.company.companyColorHex || offer.paintHex || '#2563eb',
+      companyLiveryLabel: t.company.founded ? t.company.name : undefined,
+      liveStatus: 'postoj',
+      currentLocationLabel: 'Baza firmy (Żerań-Logistyk)',
+      requiredLicenseCategory: offer.isTractorCatCE ? 'CE' : 'C',
+      isSoloRigidTruck: !offer.isTractorCatCE,
+      hasTrailer: Boolean(offer.isTractorCatCE),
+      bodyType: inferPortalTruckBodyType(offer),
+      bodyTypeLabel: offer.truckBodyTypeLabel,
+      cargoVolumeM3: offer.cargoVolumeM3,
+      payloadKg: offer.payloadKg,
+      exteriorImage: offer.photoUrl,
+      linkedOwnedCarId: finalRentedCar.id,
+    };
+
+    const syncedTruck = ensureTruckKeyProfile(syncedTruckBase, { provenanceOverride: 'rental', randomRoll: true });
+    const updatedDrivers = assignedDrv
+      ? t.company.drivers.map((drv) =>
+          drv.id === assignedDrv.id
+            ? { ...drv, assignedTruckUid: trkUid, status: 'resting' as const }
+            : drv
+        )
+      : t.company.drivers;
+
+    nextTrucking = {
+      ...t,
+      ownedTrucks: [...t.ownedTrucks, syncedTruck],
+      activeTruckUid: t.activeTruckUid || trkUid,
+      company: {
+        ...t.company,
+        drivers: updatedDrivers,
+      },
+    };
+  }
+
   const contract: VehicleRentalContract = {
     id: contractId,
     offerId: offer.id,
     portalKey: offer.portalKey,
     portalName: portalMeta.name,
-    carId: rentedCar.id,
+    carId: finalRentedCar.id,
     brand: offer.brand,
     model: offer.model,
-    plateNumber: rentedCar.plateNumber,
+    plateNumber: finalRentedCar.plateNumber,
     startDate: save.currentDate,
     endDate,
     daysRented: d,
@@ -3118,10 +3270,14 @@ export function rentPortalVehicle(
     blockedDepositPln: terms.depositPln,
     totalKmLimit: terms.dailyKmLimit * d,
     extraKmFeePln: terms.extraKmFeePln,
-    startMileageKm: rentedCar.mileageKm,
-    startTechPct: rentedCar.techPct ?? 100,
+    startMileageKm: finalRentedCar.mileageKm,
+    startTechPct: finalRentedCar.techPct ?? 100,
     requiredLicense: terms.requiredLicense,
     status: 'active',
+    otherDriverDeclared,
+    employeePesel: otherDriverDeclared ? cleanPesel : null,
+    otherDriverSurchargePln,
+    linkedTruckUid,
   };
 
   const nextBankBalance = currentBank - totalUpfrontPln;
@@ -3130,22 +3286,23 @@ export function rentPortalVehicle(
   const tx: BankTransaction = {
     id: `tx-rent-${Date.now()}`,
     date: save.currentDate,
-    title: `Wynajem pojazdu (${portalMeta.name}): ${offer.brand} ${offer.model} na ${d} dni + blokada kaucji ${formatPLN(terms.depositPln)}`,
+    title: `Wynajem pojazdu (${portalMeta.name}): ${offer.brand} ${offer.model} na ${d} dni${otherDriverDeclared ? ' (+50% inny kierowca)' : ''} + blokada kaucji ${formatPLN(terms.depositPln)}`,
     counterparty: portalMeta.name,
     category: 'car',
     amount: -totalUpfrontPln,
     balanceAfter: nextBankBalance,
   };
 
-  const message = `Wynajęto ${offer.brand} ${offer.model} na ${d} dni (zwrot do ${endDate})! Pobrano ${formatPLN(rentalFeePln)} oraz zablokowano kaucję zwrotną ${formatPLN(terms.depositPln)}. Pojazd został dodany do Twojego garażu.`;
+  const message = `Wynajęto ${offer.brand} ${offer.model} na ${d} dni (zwrot do ${endDate})! Pobrano ${formatPLN(rentalFeePln)}${otherDriverDeclared ? ` (w tym +50% za innego kierowcę, PESEL ${cleanPesel})` : ''} oraz zablokowano kaucję zwrotną ${formatPLN(terms.depositPln)}. Pojazd dodano do garażu${isCompanyTruckOffer ? ' i floty transportowej' : ''}.`;
 
   return {
     nextSave: {
       ...save,
       balance: nextBalance,
       bankBalance: nextBankBalance,
-      ownedCars: [rentedCar, ...save.ownedCars],
-      selectedCarId: rentedCar.id,
+      ownedCars: [finalRentedCar, ...save.ownedCars],
+      selectedCarId: finalRentedCar.id,
+      trucking: nextTrucking,
       automotivePortals: {
         ...state,
         activeRentals: [contract, ...state.activeRentals],
@@ -3370,6 +3527,37 @@ export function returnRentedVehicle(
       ? `Zwrócono ${contract.brand} ${contract.model}${autoLabel}. Z uwagi na duży spadek stanu (${Math.round(currentTech)}%) kaucja ${formatPLN(deposit)} nie została zwrócona. Wysłano SMS / powiadomienie z możliwością dyskusji.`
       : `Zwrócono ${contract.brand} ${contract.model}${autoLabel} w tragicznym stanie (${Math.round(currentTech)}%)! Kaucja przepadła (0 zł) i wystawiono rachunek do zapłaty: ${formatPLN(damageBillPln)}. Sprawdź telefon!`;
 
+  const nextTruckingAfterReturn = (() => {
+    if (!save.trucking) return save.trucking;
+    const removedIds = new Set(
+      save.trucking.ownedTrucks
+        .filter((tr) => tr.linkedOwnedCarId === contract.carId || (contract.linkedTruckUid && tr.uid === contract.linkedTruckUid))
+        .map((tr) => tr.uid)
+    );
+    if (removedIds.size === 0) return save.trucking;
+    const remTrucks = save.trucking.ownedTrucks.filter((tr) => !removedIds.has(tr.uid));
+    return {
+      ...save.trucking,
+      ownedTrucks: remTrucks,
+      activeTruckUid: save.trucking.activeTruckUid && removedIds.has(save.trucking.activeTruckUid)
+        ? remTrucks[0]?.uid ?? null
+        : save.trucking.activeTruckUid,
+      company: {
+        ...save.trucking.company,
+        drivers: (save.trucking.company.drivers || []).map((drv) =>
+          drv.assignedTruckUid && removedIds.has(drv.assignedTruckUid)
+            ? { ...drv, assignedTruckUid: null, status: 'idle_no_truck' as const }
+            : drv
+        ),
+        trailers: (save.trucking.company.trailers || []).map((tl) =>
+          tl.assignedTruckUid && removedIds.has(tl.assignedTruckUid)
+            ? { ...tl, assignedTruckUid: null }
+            : tl
+        ),
+      },
+    };
+  })();
+
   return {
     nextSave: {
       ...save,
@@ -3377,6 +3565,7 @@ export function returnRentedVehicle(
       bankBalance: nextBankBalance,
       ownedCars: remainingCars,
       selectedCarId: nextSelectedCarId,
+      trucking: nextTruckingAfterReturn,
       aiThreads: nextThreads,
       callHistory: [callRec, ...(save.callHistory || [])].slice(0, 30),
       automotivePortals: {
