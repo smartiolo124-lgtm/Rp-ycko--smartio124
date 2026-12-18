@@ -1,4 +1,9 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  RobberyTensionBar,
+  type ExecutingTensionState,
+  type TensionParticleBurstKind,
+} from './RobberyTensionBar';
 import {
   AlertTriangle,
   Banknote,
@@ -26,6 +31,9 @@ export const ShopRobberyModal: React.FC<ShopRobberyModalProps> = ({
   onCompleteAndExit,
 }) => {
   const isGun = session.weapon.kind === 'firearm';
+  const isUnarmed = session.weapon.kind === 'unarmed';
+  const hasRealGun = Boolean(session.capabilities.lethalFirearmName);
+  const hasKnife = Boolean(session.capabilities.knifeName);
 
   const fearColor =
     session.fearLevel >= 80
@@ -34,8 +42,92 @@ export const ShopRobberyModal: React.FC<ShopRobberyModalProps> = ({
         ? 'bg-amber-400'
         : 'bg-rose-500';
 
-  const fearLabel =
-    session.fearLevel >= 80
+  const [executing, setExecuting] = useState<ExecutingTensionState | null>(null);
+  const [burstSignal, setBurstSignal] = useState<{ id: number; kind: TensionParticleBurstKind } | null>(null);
+  const execTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (execTimerRef.current !== null) window.clearInterval(execTimerRef.current);
+    };
+  }, []);
+
+  const triggerBurst = (kind: TensionParticleBurstKind) => {
+    setBurstSignal({ id: Date.now() + Math.random(), kind });
+  };
+
+  const handleActionWithFx = (action: ShopRobberyAction) => {
+    if (executing) return;
+    const isViolentExec =
+      action === 'kill_firearm' ||
+      action === 'kill_knife' ||
+      action === 'kill_beating' ||
+      action === 'threaten_kill';
+    if (!isViolentExec) {
+      if (action === 'show_weapon' || action === 'threaten_verbal') {
+        triggerBurst(isGun ? 'gunshot' : isUnarmed ? 'punch' : 'knife');
+      } else if (action === 'demand_all_cash') {
+        triggerBurst('cash');
+      }
+      onAction(action);
+      return;
+    }
+
+    const kind: TensionParticleBurstKind =
+      action === 'kill_firearm'
+        ? 'gunshot'
+        : action === 'kill_knife'
+          ? 'knife'
+          : action === 'kill_beating'
+            ? 'punch'
+            : isGun
+              ? 'gunshot'
+              : 'knife';
+    const label =
+      action === 'kill_firearm'
+        ? '🔫 Wykonywanie strzału...'
+        : action === 'kill_knife'
+          ? '🔪 Wykonywanie ataku nożem...'
+          : action === 'kill_beating'
+            ? '🥊 Brutalne obezwładnienie...'
+            : '⚡ Eskalacja groźby z bronią...';
+
+    const startMs = performance.now();
+    const durationMs = 580;
+    setExecuting({ label, progress: 8, kind });
+    triggerBurst(kind);
+    execTimerRef.current = window.setInterval(() => {
+      const pct = Math.min(100, Math.round(((performance.now() - startMs) / durationMs) * 100));
+      if (pct >= 100) {
+        if (execTimerRef.current !== null) {
+          window.clearInterval(execTimerRef.current);
+          execTimerRef.current = null;
+        }
+        setExecuting(null);
+        triggerBurst(kind);
+        onAction(action);
+      } else {
+        setExecuting({ label, progress: pct, kind });
+      }
+    }, 35);
+  };
+
+  const liveTensionPct = Math.min(
+    100,
+    Math.round(
+      18 +
+        (session.weaponShown ? 22 : 0) +
+        (session.deathThreatened ? 24 : 0) +
+        (session.silentAlarmTriggered ? 28 : 0) +
+        Math.min(18, session.witnessesCount * 6) +
+        (session.clerkKilled ? 15 : 0) +
+        (executing ? 20 : 0)
+    )
+  );
+
+  const fearLabel = session.clerkKilled
+    ? '💀 OFIARA NIE ŻYJE'
+    : session.fearLevel >= 80
       ? 'SPARALIŻOWANY STRACHEM (odda całą kasę!)'
       : session.fearLevel >= 55
         ? 'Wystraszony'
@@ -52,7 +144,7 @@ export const ShopRobberyModal: React.FC<ShopRobberyModalProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-0.5 text-[11px] font-black uppercase tracking-wider text-white">
                 <ShieldAlert className="h-3.5 w-3.5" />
-                NAPAD Z BRONIĄ NA SKLEP
+                {session.clerkKilled ? 'ZABÓJSTWO I RABUNEK W SKLEPIE' : 'NAPAD NA SKLEP'}
               </span>
               {session.silentAlarmTriggered && (
                 <span className="inline-flex items-center gap-1 rounded border border-red-400/60 bg-red-600/30 px-2 py-0.5 text-[11px] font-black text-red-200 animate-pulse">
@@ -67,7 +159,7 @@ export const ShopRobberyModal: React.FC<ShopRobberyModalProps> = ({
             <p className="text-xs text-rose-200/80">
               {session.clerk.roleLabel}:{' '}
               <strong className="text-white">{session.clerk.name}</strong> ·{' '}
-              {session.clerk.personalityLabel}
+              {session.clerkKilled ? '💀 Brak pulsu' : session.clerk.personalityLabel}
             </p>
           </div>
 
@@ -86,7 +178,7 @@ export const ShopRobberyModal: React.FC<ShopRobberyModalProps> = ({
         {/* Status Bar: Weapon, Balaclava, Witnesses */}
         <div className="grid grid-cols-3 gap-2 border-b border-slate-800 bg-slate-900/90 px-5 py-2.5 text-[11px]">
           <div className="rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1.5">
-            <div className="text-slate-400">Twoja broń</div>
+            <div className="text-slate-400">Twoje wyposażenie</div>
             <div className="truncate font-extrabold text-amber-300">
               {session.weapon.icon} {session.weapon.name}
             </div>
@@ -153,18 +245,27 @@ export const ShopRobberyModal: React.FC<ShopRobberyModalProps> = ({
             </div>
           </div>
 
+          {/* Live Tension Meter + Particle Burst FX */}
+          <RobberyTensionBar
+            tensionPct={liveTensionPct}
+            title="Napięcie napadu i eskalacja"
+            executing={executing}
+            burstSignal={burstSignal}
+          />
+
           {/* Loot Collected Celebration Box */}
           {session.stage === 'loot_collected' && session.cashTaken > 0 && (
             <div className="rounded-xl border-2 border-emerald-400/70 bg-emerald-950/50 p-4 text-center">
               <div className="text-xs font-black uppercase tracking-wider text-emerald-300">
-                Kasa fiskalna opróżniona do zera!
+                {session.clerkKilled
+                  ? '💀 Kasjer zlikwidowany · Kasa opróżniona do zera!'
+                  : 'Kasa fiskalna opróżniona do zera!'}
               </div>
               <div className="mt-1 font-mono text-3xl font-black text-emerald-400">
                 +{session.cashTaken.toLocaleString('pl-PL')} zł
               </div>
               <p className="mt-1 text-xs text-emerald-100/90">
-                Gotówka trafiła prosto do Twojego portfela. Uciekaj zanim pod
-                sklep podjedzie patrol policji!
+                Gotówka trafiła prosto do Twojego portfela. Uciekaj ze sklepu!
               </p>
             </div>
           )}
@@ -200,77 +301,151 @@ export const ShopRobberyModal: React.FC<ShopRobberyModalProps> = ({
 
           {/* Interactive Robbery Commands */}
           {!session.finished ? (
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {/* Step 1: Show Weapon */}
-              {!session.weaponShown && (
+            <div className="space-y-3">
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {/* Step 1: Show Weapon / Fists */}
+                {!session.weaponShown && (
+                  <button
+                    type="button"
+                    disabled={Boolean(executing)}
+                    onClick={() => handleActionWithFx('show_weapon')}
+                    className="sm:col-span-2 flex items-center justify-center gap-2 rounded-xl border-2 border-amber-400 bg-amber-600 px-4 py-3.5 text-sm font-black text-white shadow-lg transition hover:bg-amber-500 disabled:opacity-50 cursor-pointer"
+                  >
+                    <span>{session.weapon.icon}</span>
+                    <span>
+                      {isGun
+                        ? '1. Wyciągnij i pokaż pistolet („TO JEST NAPAD!”)'
+                        : isUnarmed
+                          ? '1. Zaciśnij pięści i zażądaj kasy („TO JEST NAPAD!”)'
+                          : '1. Wyciągnij i pokaż nóż („TO JEST NAPAD!”)'}
+                    </span>
+                  </button>
+                )}
+
+                {/* Step 2: Threaten to Kill */}
+                {session.weaponShown && (
+                  <button
+                    type="button"
+                    onClick={() => handleActionWithFx('threaten_kill')}
+                    disabled={session.deathThreatened || Boolean(executing)}
+                    className={`flex items-center justify-center gap-2 rounded-xl border-2 px-4 py-3 text-sm font-black shadow-lg transition cursor-pointer ${
+                      session.deathThreatened || executing
+                        ? 'border-slate-700 bg-slate-900 text-slate-500 cursor-not-allowed'
+                        : 'border-rose-400 bg-rose-700 text-white hover:bg-rose-600 animate-pulse'
+                    }`}
+                  >
+                    <Skull className="h-4 w-4 shrink-0" />
+                    <span>
+                      {session.deathThreatened
+                        ? 'Zagrożono zabiciem ✓'
+                        : isGun
+                          ? 'Groź zabiciem („Otwieraj albo strzelam!”)'
+                          : isUnarmed
+                            ? 'Groź pobiciem („Otwieraj albo Cię zatłukę!”)'
+                            : 'Groź zabiciem („Dawaj kasę albo Cię zarżnę!”)'}
+                    </span>
+                  </button>
+                )}
+
+                {/* Step 3: Demand ALL cash from the register */}
+                {session.weaponShown && (
+                  <button
+                    type="button"
+                    disabled={Boolean(executing)}
+                    onClick={() => handleActionWithFx('demand_all_cash')}
+                    className="flex items-center justify-center gap-2 rounded-xl border-2 border-emerald-400 bg-emerald-600 px-4 py-3 text-sm font-black text-white shadow-lg transition hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Banknote className="h-4 w-4 shrink-0" />
+                    <span>Każ oddać WSZYSTKIE pieniądze z kasy!</span>
+                  </button>
+                )}
+
+                {/* Secondary: Verbal Shout */}
                 <button
                   type="button"
-                  onClick={() => onAction('show_weapon')}
-                  className="sm:col-span-2 flex items-center justify-center gap-2 rounded-xl border-2 border-amber-400 bg-amber-600 px-4 py-3.5 text-sm font-black text-white shadow-lg transition hover:bg-amber-500 cursor-pointer"
+                  disabled={Boolean(executing)}
+                  onClick={() => handleActionWithFx('threaten_verbal')}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2.5 text-xs font-bold text-slate-200 transition hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
                 >
-                  <span>{session.weapon.icon}</span>
-                  <span>
-                    {isGun
-                      ? '1. Wyciągnij i pokaż pistolet („TO JEST NAPAD!”)'
-                      : '1. Wyciągnij i pokaż nóż („TO JEST NAPAD!”)'}
+                  <Volume2 className="h-4 w-4 shrink-0 text-amber-400" />
+                  <span>Krzycz i uderz w ladę</span>
+                </button>
+
+                {/* Abort / Flee */}
+                <button
+                  type="button"
+                  disabled={Boolean(executing)}
+                  onClick={() => onAction('flee')}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs font-bold text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:opacity-50 cursor-pointer"
+                >
+                  <Footprints className="h-4 w-4 shrink-0" />
+                  <span>Przerwij i ucieknij</span>
+                </button>
+              </div>
+
+              {/* Lethal Murder Options */}
+              <div className="rounded-xl border border-red-500/45 bg-red-950/35 p-3 space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-black uppercase tracking-wider text-red-300">
+                  <span>💀 Zabójstwo kasjera (natychmiastowe przejęcie kasy)</span>
+                  <span className="text-[10px] font-semibold text-red-200/75 normal-case">
+                    Art. 148 / 156 § 3 KK
                   </span>
-                </button>
-              )}
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <button
+                    type="button"
+                    disabled={!hasRealGun || Boolean(executing)}
+                    onClick={() => handleActionWithFx('kill_firearm')}
+                    title={
+                      hasRealGun
+                        ? `Użyj ${session.capabilities.lethalFirearmName}`
+                        : 'Wymaga ostrej broni palnej ze strony .onion'
+                    }
+                    className={`rounded-xl border px-2.5 py-2 text-xs font-black transition cursor-pointer ${
+                      hasRealGun
+                        ? 'border-red-400/80 bg-red-700 hover:bg-red-600 text-white shadow'
+                        : 'border-slate-800 bg-slate-900/70 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <div>🔫 Zastrzel (broń palna)</div>
+                    <div className="text-[10px] font-normal opacity-80 truncate">
+                      {hasRealGun
+                        ? session.capabilities.lethalFirearmName
+                        : session.capabilities.hasGasPistolOnly
+                          ? 'Gazowy nie zabija (.onion)'
+                          : 'Kup broń na .onion'}
+                    </div>
+                  </button>
 
-              {/* Step 2: Threaten to Kill (Unlocked right after showing weapon!) */}
-              {session.weaponShown && (
-                <button
-                  type="button"
-                  onClick={() => onAction('threaten_kill')}
-                  disabled={session.deathThreatened}
-                  className={`flex items-center justify-center gap-2 rounded-xl border-2 px-4 py-3 text-sm font-black shadow-lg transition cursor-pointer ${
-                    session.deathThreatened
-                      ? 'border-slate-700 bg-slate-900 text-slate-500 cursor-not-allowed'
-                      : 'border-rose-400 bg-rose-700 text-white hover:bg-rose-600 animate-pulse'
-                  }`}
-                >
-                  <Skull className="h-4 w-4 shrink-0" />
-                  <span>
-                    {session.deathThreatened
-                      ? 'Zagrożono zabiciem ✓'
-                      : isGun
-                        ? 'Groź zabiciem („Otwieraj albo strzelam!”)'
-                        : 'Groź zabiciem („Dawaj kasę albo Cię zarżnę!”)'}
-                  </span>
-                </button>
-              )}
+                  <button
+                    type="button"
+                    disabled={!hasKnife || Boolean(executing)}
+                    onClick={() => handleActionWithFx('kill_knife')}
+                    className={`rounded-xl border px-2.5 py-2 text-xs font-black transition cursor-pointer ${
+                      hasKnife
+                        ? 'border-rose-400/80 bg-rose-700 hover:bg-rose-600 text-white shadow'
+                        : 'border-slate-800 bg-slate-900/70 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <div>🔪 Zadźgaj nożem</div>
+                    <div className="text-[10px] font-normal opacity-80 truncate">
+                      {hasKnife ? session.capabilities.knifeName : 'Brak noża w plecaku'}
+                    </div>
+                  </button>
 
-              {/* Step 3: Demand ALL cash from the register */}
-              {session.weaponShown && (
-                <button
-                  type="button"
-                  onClick={() => onAction('demand_all_cash')}
-                  className="flex items-center justify-center gap-2 rounded-xl border-2 border-emerald-400 bg-emerald-600 px-4 py-3 text-sm font-black text-white shadow-lg transition hover:bg-emerald-500 cursor-pointer"
-                >
-                  <Banknote className="h-4 w-4 shrink-0" />
-                  <span>Każ oddać WSZYSTKIE pieniądze z kasy!</span>
-                </button>
-              )}
-
-              {/* Secondary: Verbal Shout */}
-              <button
-                type="button"
-                onClick={() => onAction('threaten_verbal')}
-                className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2.5 text-xs font-bold text-slate-200 transition hover:bg-slate-700 cursor-pointer"
-              >
-                <Volume2 className="h-4 w-4 shrink-0 text-amber-400" />
-                <span>Krzycz i uderz w ladę</span>
-              </button>
-
-              {/* Abort / Flee */}
-              <button
-                type="button"
-                onClick={() => onAction('flee')}
-                className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs font-bold text-slate-300 transition hover:bg-slate-800 hover:text-white cursor-pointer"
-              >
-                <Footprints className="h-4 w-4 shrink-0" />
-                <span>Przerwij i ucieknij</span>
-              </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(executing)}
+                    onClick={() => handleActionWithFx('kill_beating')}
+                    className="rounded-xl border border-orange-400/80 bg-orange-700 hover:bg-orange-600 disabled:opacity-50 px-2.5 py-2 text-xs font-black text-white shadow transition cursor-pointer"
+                  >
+                    <div>🥊 Pobij na śmierć</div>
+                    <div className="text-[10px] font-normal opacity-80 truncate">
+                      Gołe pięści (-14% Energii)
+                    </div>
+                  </button>
+                </div>
+              </div>
             </div>
           ) : (
             <button

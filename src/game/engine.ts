@@ -10,9 +10,11 @@ import {
   DEFAULT_GAME_TIME_MINUTES,
   DEFAULT_START_PREFERENCES,
   diffDaysISO,
+  DRIVING_LICENSE_CATEGORIES,
   formatExactAgePL,
   formatGameTime,
   formatJobScheduleHours,
+  formatLicenseCategoryCode,
   formatPLN,
   formatShortDatePL,
   generatePolishIBAN,
@@ -35,7 +37,11 @@ import {
 } from './catalog';
 import { getSecondarySchoolProgramById } from './school';
 import { normalizePlayerAppearance } from './characterAppearance';
-import { isOwnedCarRental, processExpiredVehicleRentals } from './automotiveWebPortals';
+import {
+  isOwnedCarRental,
+  processExpiredVehicleRentals,
+  settleImpoundedRentalContract,
+} from './automotiveWebPortals';
 import { processP2PRentalsDayTick } from './p2pCarRentalEngine';
 import { generateUniquePesel } from './pesel';
 import {
@@ -106,6 +112,7 @@ import { CAT_C_BODY_VARIANTS, getTruckSpecById } from './truckingCatalog';
 import { OwnedTruck, TruckBodyTypeId, TruckBrand } from './truckingTypes';
 import { getDefaultStockMap } from './motoCatalog';
 import { generateMotoUsedListings, tickMotoOrdersAndServices } from './motoEngine';
+import { autoGrantDrivingLicenseIfEligible } from './mordSystem';
 import {
   consumeMedicationEffect,
   createInitialHealthAndWelfareState,
@@ -161,6 +168,7 @@ import {
   MAX_FRIDGE_CAPACITY,
   MAX_UNDER_BED_GEAR_CAPACITY,
   MILITARIA_ITEMS,
+  DARKNET_FIREARM_ITEMS,
   NIGHTCLUBS_CATALOG,
   PROPERTIES_CATALOG,
   UberFoodRestaurantId,
@@ -481,6 +489,10 @@ export function createNewSaveGame(
     friendsRelation: startPreferences?.friendsRelation ?? DEFAULT_START_PREFERENCES.friendsRelation,
     appearance: normalizedAppearance,
     parentsVehicle: resolvedParentsVehicle,
+    autoDrivingLicenseEnabled: Boolean(startPreferences?.autoDrivingLicenseEnabled),
+    autoDrivingLicenseCategory:
+      startPreferences?.autoDrivingLicenseCategory ??
+      DEFAULT_START_PREFERENCES.autoDrivingLicenseCategory,
   };
   const preview = computeStartingPreview(startingAge, prefs);
   const eduOpt = getEducationOption(prefs.education);
@@ -574,7 +586,7 @@ export function createNewSaveGame(
     ? `Start w wieku 14 lat po 8. klasie SP · Dom rodzinny (${zoneMeta.label}): ${familyProfile.residence.address} · Sytuacja rodziny: ${tierMeta.label} · Auta rodziców: ${carsSummary}${businessSummary} · Znajomi: ${friendsOpt.shortLabel}.`
     : `Start w wieku ${safeAge} lat · Dom rodzinny: ${familyProfile.residence.address} · Rodzina: ${famOpt.shortLabel} (${tierMeta.label}) · Znajomi: ${friendsOpt.shortLabel}. Kapitał startowy: ${formatPLN(startingCash)}.`;
 
-  return {
+  const initialSaveWithAutoCheck: SaveGame = {
     slotId,
     version: 1,
     lastSavedAt: nowIso,
@@ -851,6 +863,22 @@ export function createNewSaveGame(
     ],
     lastSummary: null,
   };
+
+  const initialAutoLicense = autoGrantDrivingLicenseIfEligible(initialSaveWithAutoCheck);
+  if (initialAutoLicense.changed && initialAutoLicense.targetCategory) {
+    const targetCat = initialAutoLicense.targetCategory;
+    const targetLabel = formatLicenseCategoryCode(targetCat);
+    const grantedList = initialAutoLicense.grantedCategories
+      .map((c) => formatLicenseCategoryCode(c))
+      .join(', ');
+    return addEvent(initialAutoLicense.nextState, {
+      date: startDate,
+      title: `Automatyczne prawo jazdy kat. ${targetLabel} zdane!`,
+      description: `Twój profil spełnia wymagany wiek (${DRIVING_LICENSE_CATEGORIES[targetCat].minAgeYears} lat) — automatycznie zaliczono egzamin i wydano prawo jazdy: kat. ${grantedList}.`,
+      tone: 'positive',
+    });
+  }
+  return initialSaveWithAutoCheck;
 }
 
 export function isBankAccountBlocked(state: SaveGame): {
@@ -1386,6 +1414,25 @@ export function advanceDays(
           amount: bdayGift,
         });
       }
+    }
+
+    const autoLicenseStep = autoGrantDrivingLicenseIfEligible(state);
+    if (autoLicenseStep.changed && autoLicenseStep.targetCategory) {
+      const targetCat = autoLicenseStep.targetCategory;
+      const targetLabel = formatLicenseCategoryCode(targetCat);
+      const minAgeReq = DRIVING_LICENSE_CATEGORIES[targetCat].minAgeYears;
+      const grantedList = autoLicenseStep.grantedCategories
+        .map((c) => formatLicenseCategoryCode(c))
+        .join(', ');
+      state = addEvent(autoLicenseStep.nextState, {
+        date: nextDate,
+        title: `Automatyczne prawo jazdy kat. ${targetLabel} zdane!`,
+        description: `Osiągnąłeś wymagany wiek (${minAgeReq} lat) — zgodnie z ustawieniem profilu automatycznie zdano i wydano prawo jazdy: kat. ${grantedList}.`,
+        tone: 'positive',
+      });
+      highlights.push(
+        `🪪 Automatycznie zdano prawo jazdy kat. ${targetLabel} po osiągnięciu ${minAgeReq} lat!`
+      );
     }
 
     const [, monthStr, dayStr] = nextDate.split('-');
@@ -13901,14 +13948,15 @@ export function executeHomeSearchWarrant(
     });
   }
 
-  // 2. Check Militaria / burglary gear in backpack & equipped gear
-  const militariaIdSet = new Set(MILITARIA_ITEMS.map((m) => m.id));
+  // 2. Check Militaria / burglary gear & darknet firearms in backpack & equipped gear
+  const allTacticalWeapons = [...MILITARIA_ITEMS, ...DARKNET_FIREARM_ITEMS];
+  const militariaIdSet = new Set(allTacticalWeapons.map((m) => m.id));
   const isWeaponMilitariaSlot = (slot?: string) =>
-    slot === 'knife' || slot === 'gas_pistol' || slot === 'ammo';
+    slot === 'knife' || slot === 'gas_pistol' || slot === 'lethal_firearm' || slot === 'ammo';
   const foundMilitariaStacks = nextBackpack.filter((s) => militariaIdSet.has(s.itemId) && s.quantity > 0);
   if (foundMilitariaStacks.length > 0) {
     for (const stack of foundMilitariaStacks) {
-      const spec = MILITARIA_ITEMS.find((m) => m.id === stack.itemId);
+      const spec = allTacticalWeapons.find((m) => m.id === stack.itemId);
       const isWeaponOrTool = isWeaponMilitariaSlot(spec?.militariaSlot);
       seizedItems.push({
         id: uid('sz'),
@@ -13932,7 +13980,7 @@ export function executeHomeSearchWarrant(
       nextEquippedGear.weaponId,
     ].filter((id): id is string => Boolean(id));
     for (const eqId of equippedIds) {
-      const spec = MILITARIA_ITEMS.find((m) => m.id === eqId);
+      const spec = allTacticalWeapons.find((m) => m.id === eqId);
       seizedItems.push({
         id: uid('sz'),
         category: 'militaria_gear',
@@ -13945,11 +13993,11 @@ export function executeHomeSearchWarrant(
     nextEquippedGear = { glovesId: null, balaclavaId: null, weaponId: null };
   }
 
-  // 2b. Check balaclavas, gloves and knives stashed under bedroom bed
+  // 2b. Check balaclavas, gloves, knives and firearms stashed under bedroom bed
   if (nextUnderBedGear.length > 0) {
     for (const stack of nextUnderBedGear) {
       if (stack.quantity <= 0) continue;
-      const spec = MILITARIA_ITEMS.find((m) => m.id === stack.itemId);
+      const spec = allTacticalWeapons.find((m) => m.id === stack.itemId);
       const isWeaponOrTool = isWeaponMilitariaSlot(spec?.militariaSlot);
       seizedItems.push({
         id: uid('sz'),
@@ -14751,7 +14799,20 @@ export function resolvePoliceArrest(
   if (legal.wantedByPolice) {
     const rawReason = legal.wantedReason || 'Kradzież / włamanie do pojazdu';
     charges = [rawReason];
-    if (legal.wantedSeverity === 'car_theft') {
+    if (legal.wantedSeverity === 'homicide') {
+      severity = 'homicide';
+      baseDays = Math.max(2920, legal.wantedEstimatedPrisonDays || 4380);
+      baseFine = Math.max(15000, Math.round((legal.wantedEstimatedFine || 32000) * 0.8));
+      summary = `Prokuratura Okręgowa oskarża Cię o ciężką zbrodnię: ${rawReason} (Art. 148 § 1 / Art. 156 § 3 KK).`;
+      evidenceItems = [
+        'Protokół oględzin miejsca zdarzenia i sekcji zwłok',
+        'Zabezpieczone nagrania monitoringu i zeznania świadków',
+        trigger === 'surrender'
+          ? surrenderMitigatingLine
+          : 'Ślady balistyczne / biologiczne na miejscu przestępstwa',
+      ];
+      evidenceStrength = trigger === 'surrender' && Math.random() < 0.25 ? 'weak' : 'strong';
+    } else if (legal.wantedSeverity === 'car_theft') {
       severity = rawReason.toLowerCase().includes('rozbój') ? 'bike_robbery' : 'car_theft';
       baseDays = Math.max(730, legal.wantedEstimatedPrisonDays || 910);
       baseFine = Math.max(3200, Math.round((legal.wantedEstimatedFine || 4500) * 0.65));
@@ -22279,14 +22340,18 @@ export function getPlayerStealthAndLockpickBonuses(state: SaveGame): {
   const hasGasAmmo = getPlayerBackpack(state).some(
     (s) => s.itemId === 'ammo_gas_cartridge' && s.quantity > 0
   );
+  const hasLiveAmmo = getPlayerBackpack(state).some(
+    (s) => s.itemId === 'ammo_live_9mm' && s.quantity > 0
+  );
   const weaponBaseIntimidation = weaponSpec?.intimidationBonus || 0;
   const intimidationSuccessRate = weaponSpec
     ? clamp(
         weaponBaseIntimidation +
           (balaclavaSpec?.intimidationBonus || 0) +
-          (weaponSpec.militariaSlot === 'gas_pistol' && hasGasAmmo ? 0.03 : 0),
+          (weaponSpec.militariaSlot === 'gas_pistol' && hasGasAmmo ? 0.03 : 0) +
+          (weaponSpec.militariaSlot === 'lethal_firearm' && hasLiveAmmo ? 0.02 : 0),
         0.85,
-        0.96
+        0.99
       )
     : 0;
 
@@ -22371,7 +22436,11 @@ export function toggleEquipMilitariaItem(
     };
   }
 
-  if (spec.militariaSlot === 'knife' || spec.militariaSlot === 'gas_pistol') {
+  if (
+    spec.militariaSlot === 'knife' ||
+    spec.militariaSlot === 'gas_pistol' ||
+    spec.militariaSlot === 'lethal_firearm'
+  ) {
     const unequip = currentGear.weaponId === spec.id;
     const nextGear: EquippedMilitariaGear = {
       ...currentGear,
@@ -22381,13 +22450,15 @@ export function toggleEquipMilitariaItem(
       nextState: { ...state, equippedGear: nextGear },
       message: unequip
         ? `Schowano do plecaka: ${spec.name}.`
-        : `${spec.icon} Wyposażono: ${spec.name} (odblokowano kradzież roweru z rozbojem na mapie!).`,
+        : spec.militariaSlot === 'lethal_firearm'
+          ? `🔫 Wyposażono ostrą broń palną: ${spec.name}! (Uważaj na patrole — nielegalne posiadanie to poważne przestępstwo).`
+          : `${spec.icon} Wyposażono: ${spec.name} (odblokowano kradzież roweru z rozbojem na mapie!).`,
     };
   }
 
   return {
     nextState: state,
-    message: `${spec.icon} ${spec.name} znajduje się w Ekwipunku i automatycznie wspiera pistolet gazowy.`,
+    message: `${spec.icon} ${spec.name} znajduje się w Ekwipunku i automatycznie zasila Twoją broń.`,
   };
 }
 
@@ -22535,6 +22606,115 @@ export function checkoutMilitariaCart(
   };
 }
 
+/**
+ * Purchases real illegal firearms or live ammo exclusively through the anonymous .onion market.
+ * Payment is restricted strictly to anonymous Crypto Card BTC or physical cash (NEVER mBank!).
+ */
+export function buyDarknetFirearmItem(
+  state: SaveGame,
+  itemId: string,
+  quantity: number,
+  method: 'crypto_card' | 'cash'
+): { nextState: SaveGame; error?: string; message?: string } {
+  const spec = DARKNET_FIREARM_ITEMS.find((i) => i.id === itemId);
+  if (!spec) {
+    return { nextState: state, error: 'Nie znaleziono tej pozycji na anonimowym rynku .onion.' };
+  }
+  const qty = Math.max(1, Math.floor(quantity));
+  const currentCap = getBackpackCount(state);
+  if (currentCap + qty > MAX_BACKPACK_CAPACITY) {
+    const free = Math.max(0, MAX_BACKPACK_CAPACITY - currentCap);
+    return {
+      nextState: state,
+      error: `Brak miejsca w Ekwipunku (${currentCap}/${MAX_BACKPACK_CAPACITY}). Pozostało miejsca: ${free} szt.`,
+    };
+  }
+
+  const totalCost = round2(spec.price * qty);
+  let next = state;
+
+  if (method === 'crypto_card') {
+    const cryptoState = getCryptoCardState(state);
+    if (cryptoState.cryptoBalancePln < totalCost) {
+      return {
+        nextState: state,
+        error: `Za mało środków na Karcie Krypto BTC (wymagane ${formatPLN(totalCost)}, masz ${formatPLN(cryptoState.cryptoBalancePln)}).`,
+      };
+    }
+    next = {
+      ...next,
+      cryptoCard: {
+        ...cryptoState,
+        cryptoBalancePln: round2(Math.max(0, cryptoState.cryptoBalancePln - totalCost)),
+      },
+    };
+  } else {
+    const curCash = round2(state.cashBalance || 0);
+    if (curCash < totalCost) {
+      return {
+        nextState: state,
+        error: `Brak gotówki w portfelu na anonimowy odbiór zrzutu (${formatPLN(totalCost)}).`,
+      };
+    }
+    next = {
+      ...next,
+      cashBalance: round2(curCash - totalCost),
+    };
+  }
+
+  const nextBackpack = getPlayerBackpack(next).map((s) => ({ ...s }));
+  const existing = nextBackpack.find((s) => s.itemId === spec.id);
+  if (existing) {
+    existing.quantity += qty;
+    existing.purchasedPaymentMethod = 'cash';
+    if (spec.isPack && typeof existing.packUnitsLeft !== 'number') {
+      existing.packUnitsLeft = spec.packSize || 20;
+    }
+  } else {
+    nextBackpack.push({
+      itemId: spec.id,
+      quantity: qty,
+      ...(spec.isPack ? { packUnitsLeft: spec.packSize || 20 } : {}),
+      purchasedPaymentMethod: 'cash',
+    });
+  }
+
+  const nextHistory: MilitariaPurchaseRecord[] = [
+    {
+      id: uid('dn_buy'),
+      itemId: spec.id,
+      itemName: spec.name,
+      slot: spec.militariaSlot || 'lethal_firearm',
+      paymentMethod: method,
+      date: next.currentDate,
+      price: totalCost,
+    },
+    ...(next.militariaPurchaseHistory || []),
+  ];
+
+  const currentGear = getEquippedGear({ ...next, backpack: nextBackpack });
+  let nextGear = { ...currentGear };
+  if (spec.militariaSlot === 'lethal_firearm') {
+    const currentWeaponSpec = nextGear.weaponId ? getZabkaItemById(nextGear.weaponId) : null;
+    if (!nextGear.weaponId || !currentWeaponSpec?.isLethalFirearm) {
+      nextGear = { ...nextGear, weaponId: spec.id };
+    }
+  }
+
+  next = {
+    ...next,
+    backpack: nextBackpack,
+    inventory: syncLegacyInventoryFromBackpack(nextBackpack),
+    militariaPurchaseHistory: nextHistory.slice(0, 80),
+    equippedGear: nextGear,
+  };
+
+  return {
+    nextState: next,
+    message: `🧅 Odebrano anonimowy zrzut (.onion): ${spec.name} (×${qty}) za ${formatPLN(totalCost)}. Zero śladów w banku!`,
+  };
+}
+
 export function buyGasStationAlcoholItem(
   state: SaveGame,
   offerId: string,
@@ -22637,6 +22817,7 @@ export function confiscateMilitariaGearOnPoliceStop(state: SaveGame): {
       (spec.militariaSlot === 'balaclava' ||
         spec.militariaSlot === 'knife' ||
         spec.militariaSlot === 'gas_pistol' ||
+        spec.militariaSlot === 'lethal_firearm' ||
         spec.militariaSlot === 'gloves')
     ) {
       confiscatedNames.push(spec.name);
@@ -24258,10 +24439,10 @@ export function generateSmugglingOffer(
 
   const tierRequirementText =
     requiredTier === 'van'
-      ? 'dostawczaka (do 500 kg)'
+      ? 'busa / dostawczaka (od 900 kg ładowności — własnego lub z wypożyczalni)'
       : requiredTier === 'medium'
-        ? 'większego auta (sedan/SUV do 250 kg) lub dostawczaka'
-        : 'małego spłaconego auta (do 100 kg) lub większego';
+        ? 'większego auta (sedan/SUV do 450 kg) lub busa/dostawczaka (własnego albo wynajętego)'
+        : 'małego spłaconego auta lub wynajętego pojazdu (od 200 kg+)';
 
   const offer: SmugglingOffer = {
     id: uid('smug'),
@@ -24289,7 +24470,7 @@ export function generateSmugglingOffer(
       {
         id: uid('smsg'),
         sender: 'baron',
-        text: `Trasa: ${baron.routeLabel} (${baron.distanceKm} km). Towar: ${cargoKg} kg (${baron.cargoLabel}). Wymagam Twojego własnego, w 100% spłaconego pojazdu — minimum ${tierRequirementText}. Proponuję ${formatPLN(initialOfferPln)} w czystej gotówce do ręki po dowiezieniu. Wchodzisz, czy podajesz swoją stawkę?`,
+        text: `Trasa: ${baron.routeLabel} (${baron.distanceKm} km). Towar: ${cargoKg} kg (${baron.cargoLabel}). Wymagam spłaconego własnego auta albo wynajętego pojazdu z wypożyczalni — minimum ${tierRequirementText}. Proponuję ${formatPLN(initialOfferPln)} w czystej gotówce do ręki po dowiezieniu. Wchodzisz, czy podajesz swoją stawkę?`,
         date: curDate,
       },
     ],
@@ -24596,7 +24777,8 @@ export function startSmugglingRun(
   const alcoholRisk = intox >= 45 ? 12 : intox >= 20 ? 3 : 0;
   const baseDetectionRiskPct = clamp(12 + weightRisk + stressRisk + alcoholRisk, 10, 48);
 
-  const carLabel = `${car.config.brand} ${car.config.modelName} (${car.plateNumber})`;
+  const isRentedCar = isOwnedCarRental(state, car);
+  const carLabel = `${car.config.brand} ${car.config.modelName} (${car.plateNumber}${isRentedCar ? ' · Wynajęty' : ''})`;
   const activeRun: SmugglingActiveRun = {
     offerId: offer.id,
     baronId: offer.baronId,
@@ -24823,22 +25005,24 @@ export function advanceSmugglingRunStage(
     const caught = roll < finalBustChance;
 
     if (caught) {
-      // BUSTED! Car goes to Police Impound Lot, player immediately enters Pretrial Detention awaiting sentence!
+      // BUSTED! Owned car goes to Police Impound Lot; rented vehicle contract is immediately terminated with deposit forfeited!
       const caughtCar = (state.ownedCars || []).find((c) => c.id === run.carId);
+      const isRentedVehicle = Boolean(caughtCar && isOwnedCarRental(state, caughtCar));
       const remainingCars = (state.ownedCars || []).filter((c) => c.id !== run.carId);
       const releaseFee = caughtCar
-        ? clamp(Math.round(caughtCar.currentValue * 0.14 + 2500), 3000, 35000)
+        ? clamp(Math.round((caughtCar.currentValue || 65000) * 0.14 + 2500), 3000, 35000)
         : 4500;
 
-      const impoundRecord: ImpoundedCarRecord | null = caughtCar
-        ? {
-            id: uid('impound'),
-            car: caughtCar,
-            impoundedDate: state.currentDate,
-            reason: `Przemyt narkotyków (${run.cargoKg} kg · ${run.routeLabel})`,
-            releaseFee,
-          }
-        : null;
+      const impoundRecord: ImpoundedCarRecord | null =
+        caughtCar && !isRentedVehicle
+          ? {
+              id: uid('impound'),
+              car: caughtCar,
+              impoundedDate: state.currentDate,
+              reason: `Przemyt narkotyków (${run.cargoKg} kg · ${run.routeLabel})`,
+              releaseFee,
+            }
+          : null;
 
       // Severe sentence scaled by cargo kg (2.5 to 8 years in days)
       const baseVerdictDays = clamp(Math.round(900 + run.cargoKg * 3.8), 900, 2920);
@@ -24850,12 +25034,26 @@ export function advanceSmugglingRunStage(
       ];
       const smugglingEvidence = [
         `Zabezpieczone ${run.cargoKg} kg kontrabandy (${run.cargoLabel})`,
-        `Protokół przeszukania pojazdu ${run.carLabel} (odholowany na Parking Policyjny — wykup ${formatPLN(releaseFee)})`,
+        isRentedVehicle
+          ? `Protokół zatrzymania wynajętego pojazdu ${run.carLabel} (zwrot na rzecz policji i wypożyczalni — kaucja przepadła)`
+          : `Protokół przeszukania pojazdu ${run.carLabel} (odholowany na Parking Policyjny — wykup ${formatPLN(releaseFee)})`,
         'Analiza laboratoryjna i raport patrolu granicznego',
       ];
 
       const conf = confiscateWalletCashOnPoliceStop(state);
-      const curLegal = getLegalState(conf.nextState);
+      const rentalSettlement =
+        isRentedVehicle && caughtCar
+          ? settleImpoundedRentalContract(
+              conf.nextState,
+              caughtCar.id,
+              `Zatrzymanie przez patrol na granicy z ${run.cargoKg} kg nielegalnych paczek (${run.routeLabel}).`
+            )
+          : { nextSave: conf.nextState, forfeitedDepositPln: 0 };
+      const afterRentalSettle = rentalSettlement.nextSave;
+      const curLegal = getLegalState(afterRentalSettle);
+      const vehicleLostSummary = isRentedVehicle
+        ? `Wynajęty pojazd (${run.carLabel}) został zatrzymany na granicy — umowa wynajmu rozwiązana, a kaucja (${formatPLN(rentalSettlement.forfeitedDepositPln)}) przepadła.`
+        : `Twój samochód (${run.carLabel}) trafił na Parking Policyjny (wykup: ${formatPLN(releaseFee)}).`;
       const nextSm: SmugglingState = {
         ...sm,
         caughtRunsCount: sm.caughtRunsCount + 1,
@@ -24866,13 +25064,13 @@ export function advanceSmugglingRunStage(
           ...run,
           detectionRiskPct: finalBustChance,
           resolvedOutcome: 'busted',
-          resolvedSummary: `WPADKA NA KONTROLI! Patrol otworzył skrytki i znalazł ${run.cargoKg} kg towaru. Rozpoczęto 7-etapową procedurę zatrzymania (Komisariat → Przesłuchanie → Prokuratura → Posiedzenie Sądu Aresztowego), a Twój samochód (${run.carLabel}) trafił na Parking Policyjny (wykup: ${formatPLN(releaseFee)}).`,
+          resolvedSummary: `WPADKA NA KONTROLI! Patrol otworzył skrytki i znalazł ${run.cargoKg} kg towaru. Rozpoczęto 7-etapową procedurę zatrzymania (Komisariat → Przesłuchanie → Prokuratura → Posiedzenie Sądu Aresztowego). ${vehicleLostSummary}`,
           log: [
             ...run.log,
             {
               stage: 3,
               title: '🚨 PRZESZUKANIE PATROLU — ZATRZYMANIE NA GORĄCYM UCZYNKU!',
-              detail: `${actionLabel} Funkcjonariusze wykryli ${run.cargoKg} kg narkotyków! Auto odholowano na Parking Policyjny, a Ty zostajesz przewieziony na KMP i postawiony przed prokuratorem oraz sądem aresztowym.`,
+              detail: `${actionLabel} Funkcjonariusze wykryli ${run.cargoKg} kg narkotyków! ${vehicleLostSummary}`,
               tone: 'danger',
             },
           ],
@@ -24880,19 +25078,19 @@ export function advanceSmugglingRunStage(
       };
 
       let baseAfterBust: SaveGame = {
-        ...conf.nextState,
+        ...afterRentalSettle,
         ownedCars: remainingCars,
         selectedCarId: remainingCars[0]?.id ?? null,
         impoundedCars: impoundRecord
-          ? [impoundRecord, ...(state.impoundedCars || [])]
-          : state.impoundedCars || [],
+          ? [impoundRecord, ...(afterRentalSettle.impoundedCars || [])]
+          : afterRentalSettle.impoundedCars || [],
         parkedVehiclePos: null,
         activeDrive: null,
         timeSpeed: 1,
         phoneCharging: false,
         phoneChargeSource: 'brak',
         playerLocation: { zone: 'dom', x: 186, y: 120 },
-        stress: clamp(conf.nextState.stress + 32, 0, 100),
+        stress: clamp(afterRentalSettle.stress + 32, 0, 100),
         criminalStressExperience: (state.criminalStressExperience || 0) + 1,
         smuggling: nextSm,
         legal: {
@@ -24902,7 +25100,9 @@ export function advanceSmugglingRunStage(
           activeInvestigation: null,
           lastLegalNotice: {
             id: uid('ln'),
-            text: `🚨 ZATRZYMANIE ZA PRZEMYT (${run.cargoKg} kg)! Samochód ${run.carLabel} trafił na Parking Policyjny. Trwa procedura zatrzymania (KMP → Prokuratura → Sąd Aresztowy).`,
+            text: isRentedVehicle
+              ? `🚨 ZATRZYMANIE ZA PRZEMYT (${run.cargoKg} kg)! Wynajęty pojazd ${run.carLabel} zabezpieczony, kaucja przepadła. Trwa procedura zatrzymania.`
+              : `🚨 ZATRZYMANIE ZA PRZEMYT (${run.cargoKg} kg)! Samochód ${run.carLabel} trafił na Parking Policyjny. Trwa procedura zatrzymania (KMP → Prokuratura → Sąd Aresztowy).`,
             tone: 'danger',
             date: state.currentDate,
           },

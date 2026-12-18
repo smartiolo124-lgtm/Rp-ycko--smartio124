@@ -1491,6 +1491,7 @@ interface SavedDealershipSuggestion {
     | 'domy_rent'
     | 'kupgaraz'
     | 'dziupla'
+    | 'onion'
     | 'shop'
     | 'portal';
 }
@@ -1699,6 +1700,31 @@ const DEALERSHIP_SUGGESTIONS: SavedDealershipSuggestion[] = [
     slug: 'dziupla',
     keywords: ['dziupla', 'dziuple', 'kryjowka', 'szopa', 'stodola', 'hala', 'hangar', 'paser', 'poza miastem'],
     kind: 'dziupla',
+  },
+  {
+    label: 'arsenal.onion — Anonimowy Rynek Broni Palnej (.onion)',
+    brand: '__darkguns__',
+    slug: 'arsenal',
+    keywords: [
+      'arsenal',
+      'arsenal.onion',
+      'onion',
+      'darknet',
+      'czarny rynek',
+      'bron',
+      'broń',
+      'bron palna',
+      'broń palna',
+      'pistolet',
+      'glock',
+      'rewolwer',
+      'makarow',
+      'obrzyn',
+      'amunicja',
+      'anonimowo',
+      'anonimowa',
+    ],
+    kind: 'onion',
   },
   {
     label: 'kupdom — Domy.pl (Kupno)',
@@ -2127,7 +2153,7 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                                       ? 'SKLEP'
                                       : item.kind === 'portal'
                                         ? 'PORTAL'
-                                        : item.kind === 'dziupla'
+                                        : item.kind === 'dziupla' || item.kind === 'onion'
                                           ? 'ONION'
                                           : 'DOMY'}
                                 </span>

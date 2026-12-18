@@ -1,15 +1,5 @@
 export type SlotId = 1 | 2 | 3;
 
-export type SkillDomainId =
-  | 'automotive'
-  | 'gastronomy'
-  | 'retail'
-  | 'logistics'
-  | 'agriculture'
-  | 'it_digital'
-  | 'management'
-  | 'construction';
-
 export type ActiveTab =
   | 'me'
   | 'live'
@@ -329,7 +319,7 @@ export interface PoliceInvestigation {
   identificationChance: number; // 0.05..0.95
   wasDaylight: boolean;
   alarmTriggered: boolean;
-  severity: 'break_in' | 'car_theft';
+  severity: 'break_in' | 'car_theft' | 'homicide';
   estimatedFine: number;
   estimatedPrisonDays: number;
   proceedingStatus?: CaseProceedingStatus;
@@ -449,7 +439,8 @@ export type CourtCaseSeverity =
   | 'bike_robbery'
   | 'financial_crime'
   | 'drug_possession_small'
-  | 'drug_possession_large';
+  | 'drug_possession_large'
+  | 'homicide';
 
 export interface CourtCaseRecord {
   id: string;
@@ -557,7 +548,7 @@ export interface HomeSearchWarrantRecord {
   courtName: string;
   issuedDate: string;
   crimeLabel: string;
-  severity: 'break_in' | 'car_theft';
+  severity: 'break_in' | 'car_theft' | 'homicide';
   estimatedFine: number;
   estimatedPrisonDays: number;
   triggerBasis: HomeSearchWarrantTriggerBasis;
@@ -611,7 +602,6 @@ export interface DriverRobberyCrimeRecord {
   witnessesCount?: number;
   wantedLevelAfter?: number;
   locationLabel?: string;
-  reportDelayMinutes?: number;
 }
 
 export interface StolenVehicleCrimeRecord {
@@ -628,42 +618,41 @@ export interface StolenVehicleCrimeRecord {
   method?: string;
 }
 
-export type VictimRelativeStatus = 'idle' | 'accepted' | 'rejected';
+export type RestraintMode = 'hands' | 'legs' | 'hands_and_legs';
+export type RestrainedCaptiveLocation = 'escorting' | 'backseat' | 'trunk' | 'home';
 
-export interface VictimRelativeContact {
+export interface RestrainedCaptiveRecord {
   id: string;
   name: string;
-  relation: string;
-  phoneHint: string;
-  maxAmount: number;
-  trustBias: number; // 0.35..0.95 likelihood of helping
-  contacted: boolean;
-  status: VictimRelativeStatus;
-  requestedAmount?: number;
-  receivedAmount?: number;
-  pretextId?: string;
-  sentText?: string;
-  replyText?: string;
-}
-
-export interface StolenVictimPhoneRecord {
-  id: string;
-  victimName: string;
-  phoneModel: string;
-  phoneValuePln: number;
-  stolenDate: string;
-  vehicleLabel: string;
-  plateNumber: string;
-  relatives: VictimRelativeContact[];
-  policeTraceTriggered: boolean;
-  disposedStatus: 'active' | 'sold' | 'discarded';
+  age: number;
+  shirtHex: string;
+  hairHex: string;
+  skinHex: string;
+  restraint: RestraintMode;
+  location: RestrainedCaptiveLocation;
+  vehicleCarId?: string;
+  homePropertyId?: string;
+  homeLabel?: string;
+  cashOnHand: number;
+  cashTaken: boolean;
+  bankBalancePln: number;
+  onlineLoanMaxPln: number;
+  onlineLoanTaken: boolean;
+  phoneStolen: boolean;
+  phoneModel?: string;
+  phoneValuePln?: number;
+  sourceBrand?: string;
+  sourceModelName?: string;
+  sourcePlateNumber?: string;
+  capturedDate: string;
+  capturedTimeMinutes: number;
 }
 
 export interface LegalState {
   status: LegalStatus;
   wantedByPolice: boolean;
   wantedReason: string | null;
-  wantedSeverity: 'break_in' | 'car_theft' | null;
+  wantedSeverity: 'break_in' | 'car_theft' | 'homicide' | null;
   wantedEstimatedFine: number;
   wantedEstimatedPrisonDays: number;
   wantedLevel?: number;
@@ -684,34 +673,11 @@ export interface LegalState {
   licenseSuspensionUntilDate?: string | null; // Administracyjne zatrzymanie prawa jazdy na 3 mies. (>50 km/h w zabudowanym)
   licenseSuspensionReason?: string | null;
   lastLegalNotice: LegalNotification | null;
-  pendingPoliceRobberyReports?: PendingPoliceRobberyReport[];
   // Expanded RP Police, Prosecutor, Court & Penitentiary State
   activeHeavyArrestProcedure?: HeavyArrestProcedureState | null;
   preventiveMeasures?: PreventiveMeasureRecord[];
   caseRegistry?: CriminalCaseRegistryEntry[];
   electronicMonitoringSde?: ElectronicMonitoringSdeState | null;
-}
-
-export interface PendingPoliceRobberyReport {
-  id: string;
-  createdDate: string;
-  totalDelayMinutes: number;
-  remainingMinutes: number;
-  crimeTitle: string;
-  crimeDesc: string;
-  estimatedFine: number;
-  estimatedPrisonDays: number;
-  wantedDelta: number;
-  stolenPlate?: string;
-  carId?: string;
-  robberyRecordId?: string;
-  wasDaylight: boolean;
-  witnessesCount: number;
-  locationLabel: string;
-  terrainLabel: string;
-  victimName: string;
-  vehicleLabel: string;
-  phoneStolen: boolean;
 }
 
 export type PrisonBehaviorId = 'normal' | 'friendly' | 'serious' | 'angry';
@@ -843,7 +809,7 @@ export type ConsumableItemId = 'energol' | 'coffee' | 'espresso';
 
 export type InventoryCategory = 'alcohol' | 'drinks' | 'food' | 'stimulants' | 'militaria' | 'medicine';
 
-export type MilitariaSlot = 'gloves' | 'balaclava' | 'knife' | 'gas_pistol' | 'ammo';
+export type MilitariaSlot = 'gloves' | 'balaclava' | 'knife' | 'gas_pistol' | 'lethal_firearm' | 'ammo';
 
 export interface EquippedMilitariaGear {
   glovesId: string | null;
@@ -856,7 +822,7 @@ export interface MilitariaPurchaseRecord {
   itemId: string;
   itemName: string;
   slot: MilitariaSlot;
-  paymentMethod: 'cash' | 'bank';
+  paymentMethod: 'cash' | 'bank' | 'crypto_card';
   date: string;
   price: number;
 }
@@ -2021,6 +1987,8 @@ export interface CharacterStartPreferences {
   parentsVehicle?: ParentsVehicleSpec;
   familyProfile?: FamilyProfileState;
   parentsVehicles?: ParentsVehicleSpec[];
+  autoDrivingLicenseEnabled?: boolean;
+  autoDrivingLicenseCategory?: import('./catalog').DrivingLicenseCategoryCode;
 }
 
 export interface EducationBackgroundOption {
@@ -2305,7 +2273,7 @@ export interface SaveGame {
   cash?: number;
   driverRobberyHistory?: DriverRobberyCrimeRecord[];
   stolenVehicleRecords?: StolenVehicleCrimeRecord[];
-  stolenVictimPhones?: StolenVictimPhoneRecord[];
+  restrainedCaptives?: RestrainedCaptiveRecord[];
   casinoBalance?: number; // Dedicated Total Casino account balance
   underBedCash?: number; // Physical cash stashed under the bedroom bed at home (max 40 000 PLN)
   tableCash?: number; // Physical cash placed openly on the living room table at home (unlimited)
@@ -2463,7 +2431,6 @@ export interface SaveGame {
   selectedCarId: string | null;
   parkedVehiclePos: LiveVehiclePosition | null;
   intoxicationLevel: number; // 0-100 (20-54: Wstawiony, 55+: Pijany)
-  industryExperience?: Partial<Record<SkillDomainId, number>>;
 
   // Rest / Fatigue, Inventory Backpack & Active Driving Session
   restLevel: number; // 0-100 (⚡ Wypoczęcie; <40 triggers fatigue penalties & microsleep)
@@ -2480,6 +2447,7 @@ export interface SaveGame {
   fridgeItems?: BackpackItemStack[];
   underBedGear?: BackpackItemStack[];
   equippedGear?: EquippedMilitariaGear;
+  murderCount?: number;
   ownedOutfitIds?: OutfitId[];
   equippedOutfitId?: OutfitId;
   ownedWatchIds?: WatchId[];
@@ -2558,9 +2526,21 @@ export interface SaveGame {
   // Smartphone & Browser Dating Portal (Blisko.pl)
   datingPortal?: import('./datingPortal').DatingPortalState;
 
+  // Permanent per-vehicle custom photo scenery settings (Moje Pojazdy app)
+  customVehicleScenery?: Record<string, CustomVehicleSceneryConfig>;
+
   // Events & Last Skip Summary
   events: LifeEventItem[];
   lastSummary: TimeSummary | null;
+}
+
+export interface CustomVehicleSceneryConfig {
+  cockpitApplied: boolean;
+  topDownApplied: boolean;
+  topDownRotationDeg?: 0 | 90 | 180 | 270;
+  cockpitPhotoSaved?: boolean;
+  topDownPhotoSaved?: boolean;
+  savedPermanentlyAt?: number;
 }
 
 export interface ActiveFreightRental {
@@ -2866,10 +2846,6 @@ export interface OwnedBusinessPlot {
   closedByAuthorityReason?: string | null; // Sealed by Sanepid / PSP / WIOŚ until remediated
   closedByAuthorityId?: BusinessAuthorityId | null;
   lastInspectionDate?: string;
-  unpreparedOutcome?: 'prepared' | 'stumbling' | 'lucky_success';
-  competenceScoreAtStart?: number;
-  stumbleCount?: number;
-  lastStumbleDate?: string | null;
 }
 
 export interface MBiznesLedgerItem {
@@ -2913,8 +2889,6 @@ export interface MBiznesState {
   activeCrisis?: BusinessCrisisState | null;
   crisisHistory?: BusinessCrisisHistoryItem[];
   lastCrisisEndedDate?: string;
-  primaryReadinessOutcome?: 'prepared' | 'stumbling' | 'lucky_success';
-  primaryCompetenceAtStart?: number;
 }
 
 export type MechanicFacilityType = 'independent_mechanic' | 'aso_centrum';

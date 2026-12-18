@@ -463,6 +463,12 @@ export interface IdlingShopTheftOrigin {
   reportedOnEntry: boolean;
   entryCaseNumber?: string;
   entryWantedDelta?: number;
+  ownerNoticeDelayMinutes?: number;
+  ownerNoticeDueTotalMinutes?: number;
+  ownerNoticeDueClock?: string;
+  ownerNoticeTriggered?: boolean;
+  wasDaylightOnTheft?: boolean;
+  witnessesOnTheft?: number;
 }
 
 export interface OwnedCar {

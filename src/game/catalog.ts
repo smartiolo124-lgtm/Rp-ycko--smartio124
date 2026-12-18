@@ -61,6 +61,8 @@ export const DEFAULT_START_PREFERENCES: CharacterStartPreferences = {
   familyRelation: 'normalne',
   parentsWealth: 'sredni',
   friendsRelation: 'wspierajacy',
+  autoDrivingLicenseEnabled: false,
+  autoDrivingLicenseCategory: 'B',
 };
 
 export const EDUCATION_BACKGROUND_OPTIONS: EducationBackgroundOption[] = [

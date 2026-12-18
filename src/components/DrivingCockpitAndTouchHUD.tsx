@@ -1754,6 +1754,7 @@ export interface DrivingBottomCockpitDockProps {
   displayGearLabel?: string;
   gearNum?: number;
   engineRunning: boolean;
+  ignitionCranking?: boolean;
   onToggleEngine: () => void;
   exhaustFlapsOpen: boolean;
   onToggleExhaustFlaps: () => void;
@@ -1837,6 +1838,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   displayGearLabel,
   gearNum,
   engineRunning,
+  ignitionCranking = false,
   onToggleEngine,
   exhaustFlapsOpen,
   onToggleExhaustFlaps,
@@ -2643,44 +2645,74 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           </button>
         </div>
 
-        {/* BOTTOM-CENTER: Ultra-Compact 5-Icon Functional Pill Dock */}
-        <div
-          className="pointer-events-auto inline-flex items-center gap-[1px] sm:gap-0.5 rounded-2xl border border-white/[0.16] px-1 py-0.5 sm:py-1 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.55)] shrink-0"
-          style={{ backgroundColor: `rgba(11, 15, 22, ${Math.max(0.55, btnOpacity)})` }}
-          role="toolbar"
-          aria-label="Szybkie funkcje pojazdu"
-        >
-          {onCycleHeadlights && (
-            <button
-              type="button"
-              onClick={() => onCycleHeadlights()}
-              title={lightsLabel}
-              aria-pressed={lightsOn}
-              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
-                lightsMissingViolation
-                  ? 'bg-rose-600/85 text-white animate-pulse'
-                  : lightsOn
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
-                    : 'text-slate-300 hover:bg-white/10'
-              }`}
-            >
-              <Lightbulb className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-          )}
-
+        {/* BOTTOM-CENTER: Quick One-Tap Ignition Push-Button + Compact Functional Pill Dock */}
+        <div className="pointer-events-auto flex flex-col items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={onToggleEngine}
-            title={engineRunning ? 'Wyłącz silnik (Stacyjka)' : 'Uruchom silnik (Stacyjka)'}
-            aria-pressed={engineRunning}
-            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+            title={
               engineRunning
-                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/35'
-                : 'bg-rose-500/25 text-rose-300 border border-rose-400/45'
+                ? 'Wyłącz silnik jednym kliknięciem (Stacyjka)'
+                : 'Odpal silnik jednym kliknięciem (Rozruch)'
+            }
+            aria-label={
+              engineRunning
+                ? 'Wyłącz silnik (Stacyjka)'
+                : 'Odpal silnik (Stacyjka)'
+            }
+            aria-pressed={engineRunning}
+            style={{ backgroundColor: `rgba(10, 14, 21, ${Math.max(0.74, btnOpacity)})` }}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 h-8 sm:h-9 backdrop-blur-md shadow-[0_6px_18px_rgba(0,0,0,0.55)] transition-all duration-150 active:scale-95 cursor-pointer select-none ${
+              ignitionCranking
+                ? 'border-amber-300 text-amber-100 ring-2 ring-amber-400/60 shadow-[0_0_20px_rgba(251,191,36,0.55)]'
+                : engineRunning
+                  ? 'border-emerald-400/60 text-emerald-200 hover:border-emerald-300 shadow-[0_0_14px_rgba(16,185,129,0.22)]'
+                  : 'border-rose-400/80 text-rose-100 hover:border-amber-300 ring-1 ring-rose-500/45 animate-pulse'
             }`}
           >
-            <Power className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <span
+              className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center border transition-colors ${
+                ignitionCranking
+                  ? 'border-amber-300 bg-amber-500/35 text-amber-200'
+                  : engineRunning
+                    ? 'border-emerald-400/70 bg-emerald-500/25 text-emerald-300'
+                    : 'border-rose-400/75 bg-rose-500/30 text-rose-200'
+              }`}
+            >
+              <Power className={`w-3 h-3 sm:w-3.5 sm:h-3.5 ${ignitionCranking ? 'animate-spin' : ''}`} />
+            </span>
+            <span className="text-[10px] sm:text-[11px] font-black tracking-wider uppercase whitespace-nowrap">
+              {ignitionCranking
+                ? 'ROZRUCH...'
+                : engineRunning
+                  ? 'SILNIK ON'
+                  : 'ODPAL SILNIK'}
+            </span>
           </button>
+
+          <div
+            className="inline-flex items-center gap-[1px] sm:gap-0.5 rounded-2xl border border-white/[0.16] px-1 py-0.5 sm:py-1 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.55)] shrink-0"
+            style={{ backgroundColor: `rgba(11, 15, 22, ${Math.max(0.55, btnOpacity)})` }}
+            role="toolbar"
+            aria-label="Szybkie funkcje pojazdu"
+          >
+            {onCycleHeadlights && (
+              <button
+                type="button"
+                onClick={() => onCycleHeadlights()}
+                title={lightsLabel}
+                aria-pressed={lightsOn}
+                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+                  lightsMissingViolation
+                    ? 'bg-rose-600/85 text-white animate-pulse'
+                    : lightsOn
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                      : 'text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                <Lightbulb className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+            )}
 
           <button
             type="button"
@@ -2716,16 +2748,17 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             <Menu className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
 
-          {onExitCar && (
-            <button
-              type="button"
-              onClick={() => onExitCar()}
-              title="Wysiądź z pojazdu [E]"
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center text-orange-300 hover:bg-orange-500/25 hover:text-orange-200 transition-all active:scale-90 cursor-pointer"
-            >
-              <DoorOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-          )}
+            {onExitCar && (
+              <button
+                type="button"
+                onClick={() => onExitCar()}
+                title="Wysiądź z pojazdu [E]"
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center text-orange-300 hover:bg-orange-500/25 hover:text-orange-200 transition-all active:scale-90 cursor-pointer"
+              >
+                <DoorOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* BOTTOM-RIGHT: Compact Gearbox Capsule + Translucent Vertical Pedals (Hamulec & Gaz) */}

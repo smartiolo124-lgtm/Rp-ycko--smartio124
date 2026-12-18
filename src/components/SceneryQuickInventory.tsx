@@ -412,7 +412,10 @@ export const SceneryQuickInventory: React.FC<SceneryQuickInventoryProps> = ({
                 if (!spec) return null;
 
                 const isMilitaria = spec.category === 'militaria';
-                const isWeaponSlot = spec.militariaSlot === 'knife' || spec.militariaSlot === 'gas_pistol';
+                const isWeaponSlot =
+                  spec.militariaSlot === 'knife' ||
+                  spec.militariaSlot === 'gas_pistol' ||
+                  spec.militariaSlot === 'lethal_firearm';
                 const isEquipped =
                   (isWeaponSlot && equippedGear.weaponId === spec.id) ||
                   (spec.militariaSlot === 'balaclava' && equippedGear.balaclavaId === spec.id) ||

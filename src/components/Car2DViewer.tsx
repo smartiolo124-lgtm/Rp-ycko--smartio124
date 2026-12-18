@@ -79,7 +79,7 @@ export function loadCarSheetImage(sheetUrl: string): Promise<HTMLImageElement | 
 
   const promise = new Promise<HTMLImageElement | null>((resolve) => {
     const img = new Image();
-    img.crossOrigin = 'Anonymous';
+    img.crossOrigin = 'anonymous';
     img.onload = () => {
       sheetImageCache.set(sheetUrl, img);
       resolve(img);

@@ -33,7 +33,7 @@ export const SMUGGLING_BARONS: SmugglingBaronSpec[] = [
     routeLabel: 'Polska → Berlin / Hamburg (Niemcy)',
     distanceKm: 610,
     cargoLabel: 'Kontrabanda pakowana próżniowo',
-    greetingTagline: 'Potrzebuję pewnego kierowcy z własnym, spłaconym autem. Płacę grubą gotówkę od ręki za przejazd.',
+    greetingTagline: 'Potrzebuję pewnego kierowcy ze spłaconym autem lub wynajętym busem/furgonem. Płacę grubą gotówkę od ręki za przejazd.',
     greedTolerance: 1.28,
   },
   {
@@ -44,7 +44,7 @@ export const SMUGGLING_BARONS: SmugglingBaronSpec[] = [
     routeLabel: 'Polska → Rotterdam / Amsterdam (Holandia)',
     distanceKm: 1080,
     cargoLabel: 'Wysokiej jakości towar portowy',
-    greetingTagline: 'Łatwe kilkadziesiąt lub kilkaset tysięcy w gotówce w jedną noc. Przywieź czyste auto bez rat i jedziemy.',
+    greetingTagline: 'Łatwe kilkadziesiąt lub kilkaset tysięcy w gotówce w jedną noc. Podstaw spłacone auto albo wynajętego busa i jedziemy.',
     greedTolerance: 1.32,
   },
   {
@@ -55,7 +55,7 @@ export const SMUGGLING_BARONS: SmugglingBaronSpec[] = [
     routeLabel: 'Polska → Antwerpia (Belgia)',
     distanceKm: 1240,
     cargoLabel: 'Ekskluzywny ładunek specjalny',
-    greetingTagline: 'Najwyższe stawki w Europie. Jeśli masz dostawczaka albo duże spłacone auto, zgarniasz fortunę w gotówce.',
+    greetingTagline: 'Najwyższe stawki w Europie. Jeśli masz dostawczaka, dużego busa (nawet z wypożyczalni) albo spłacone auto, zgarniasz fortunę w gotówce.',
     greedTolerance: 1.35,
   },
 ];
@@ -89,28 +89,54 @@ const VAN_KEYWORDS = [
   'boxer',
   'jumper',
   'transit',
+  'proace',
+  'verso',
+  'vivaro',
+  'daily',
+  'tge',
+  'etge',
+  'h350',
+  'pv5',
+  'deliver',
+  'dokker',
+  'bus',
+  'shuttle',
+  'multivan',
+  'caravelle',
+  'tourneo',
 ];
 
 export function getCarSmugglingProfile(car: OwnedCar): CarSmugglingProfile {
   const modelText = `${car.config.brand} ${car.config.modelName}`.toLowerCase();
   const showroomSpec = SHOWROOM_MODELS.find((m) => m.id === car.config.modelId);
+  const isPassengerBus = Boolean(
+    car.isPassengerVariant ||
+      car.config?.isPassengerVariant ||
+      (car.seatsCount ?? 0) >= 7 ||
+      modelText.includes('verso') ||
+      modelText.includes('9-os') ||
+      modelText.includes('shuttle')
+  );
   const isVan =
     showroomSpec?.series === 'utility' ||
     Boolean(car.isDeliveryVan || car.config?.isDeliveryVan) ||
+    isPassengerBus ||
     VAN_KEYWORDS.some((kw) => modelText.includes(kw));
 
   const actualPayload =
     car.payloadKg ??
     car.config?.payloadKg ??
     showroomSpec?.payloadKg ??
-    (isVan ? 1200 : car.config?.bodyType === 'suv' ? 600 : 400);
+    (isPassengerBus ? 920 : isVan ? 1200 : car.config?.bodyType === 'suv' ? 600 : 400);
 
   if (isVan || car.isTruckCatC || car.config?.isTruckCatC) {
+    const capKg = Math.max(900, actualPayload);
+    const labelPrefix = isPassengerBus ? 'Bus / Van' : 'Bus / Dostawczak';
     return {
       tier: 'van',
-      maxKg: Math.max(900, actualPayload),
-      tierLabel: `Dostawczak / Ciężarówka (do ${Math.max(900, actualPayload)} kg)`,
-      shortTierLabel: `Dostawczak · ${Math.max(900, actualPayload)} kg`,
+      maxKg: capKg,
+      tierLabel: `${labelPrefix} (do ${capKg} kg)`,
+      shortTierLabel: `${labelPrefix} · ${capKg} kg`,
     };
   }
 
@@ -148,8 +174,26 @@ export function isCarFullyPaidOffOwned(
   if (car.isStolenUnregistered) {
     return {
       eligible: false,
-      reason: 'Auto kradzione/niezarejestrowane — baron wymaga legalnego, Twojego w 100% spłaconego pojazdu.',
+      reason: 'Auto kradzione/niezarejestrowane — baron wymaga legalnego własnego auta albo pojazdu z wypożyczalni.',
     };
+  }
+  if (car.activeP2PRental?.status === 'active') {
+    return {
+      eligible: false,
+      reason: 'Ten pojazd jest obecnie wynajęty innemu klientowi (AutoShare).',
+    };
+  }
+
+  // Rented vehicles from automotive portals (e.g. AutoLokale / VanMarket Bus or Van) are explicitly allowed!
+  const isRentedFromAgency =
+    Boolean(car.isRental) ||
+    Boolean(
+      save.automotivePortals?.activeRentals?.some(
+        (r) => r.carId === car.id && r.status === 'active'
+      )
+    );
+  if (isRentedFromAgency) {
+    return { eligible: true };
   }
 
   const activeLoans = (save.bankLoans || []).filter((l) => l.status !== 'paid');
@@ -158,7 +202,7 @@ export function isCarFullyPaidOffOwned(
     if (linked) {
       return {
         eligible: false,
-        reason: `Auto w trakcie spłaty rat w mBanku (pozostało ${Math.round(linked.remainingBalance)} zł). Wymagana 100% własność bez kredytu.`,
+        reason: `Auto w trakcie spłaty rat w mBanku (pozostało ${Math.round(linked.remainingBalance)} zł). Wymagana 100% własność bez kredytu lub auto z wypożyczalni.`,
       };
     }
   }
@@ -174,7 +218,7 @@ export function isCarFullyPaidOffOwned(
   if (matchingAutoLoan) {
     return {
       eligible: false,
-      reason: `Na ten model ciąży aktywny kredyt (${matchingAutoLoan.name}). Spłać go w 100%, aby użyć auta do przewozu.`,
+      reason: `Na ten model ciąży aktywny kredyt (${matchingAutoLoan.name}). Spłać go w 100% lub użyj pojazdu wynajętego.`,
     };
   }
 

@@ -1,9 +1,13 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  RobberyTensionBar,
+  type ExecutingTensionState,
+  type TensionParticleBurstKind,
+} from './RobberyTensionBar';
 import {
   AlertTriangle,
   Banknote,
   Car,
-  Clock,
   DoorOpen,
   Eye,
   Flame,
@@ -12,7 +16,7 @@ import {
   Megaphone,
   PhoneCall,
   ShieldAlert,
-  Smartphone,
+  Skull,
   Swords,
   UserMinus,
   X,
@@ -23,28 +27,24 @@ import {
   DriverMoodExpression,
 } from '../game/carjackingSystem';
 import { formatPLN } from '../game/catalog';
+import { RestraintMode } from '../game/types';
 
 interface CarjackingPanelProps {
   scene: ActiveCarjackingScene;
   hasBalaclava: boolean;
-  robberyDelayPreview?: {
-    isDelayed: boolean;
-    delayMinutes: number;
-    terrainShort: string;
-    nearestBuildingMeters: number;
-  } | null;
   onAction: (action: CarjackingAction) => void;
+  onRestrainAndPlace: (restraint: RestraintMode, placement: 'backseat' | 'trunk') => void;
   onEnterHijackedCar: () => void;
-  onOpenVictimPhone?: (phoneId?: string) => void;
   onClose: () => void;
 }
 
 const DriverMimicAvatar: React.FC<{
   expression: DriverMoodExpression;
+  gender?: 'male' | 'female';
   skinHex: string;
   hairHex: string;
   shirtHex: string;
-}> = ({ expression, skinHex, hairHex, shirtHex }) => {
+}> = ({ expression, gender = 'male', skinHex, hairHex, shirtHex }) => {
   const isTerrified = expression === 'terrified' || expression === 'shocked' || expression === 'fleeing';
   const isAngry = expression === 'angry' || expression === 'defiant';
   const isNegotiating = expression === 'negotiating';
@@ -52,6 +52,9 @@ const DriverMimicAvatar: React.FC<{
   return (
     <div className="relative w-11 h-11 rounded-xl bg-slate-900/90 border border-slate-700/80 flex items-center justify-center shrink-0 overflow-hidden shadow-inner">
       <svg viewBox="0 0 48 48" className="w-10 h-10">
+        {gender === 'female' && (
+          <path d="M11 20 C10 10, 38 10, 37 20 L38 35 C34 32, 14 32, 10 35 Z" fill={hairHex} />
+        )}
         {/* Shoulders */}
         <path d="M8 48 C10 36, 38 36, 40 48 Z" fill={shirtHex} />
         {/* Neck */}
@@ -127,15 +130,85 @@ const DriverMimicAvatar: React.FC<{
 export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
   scene,
   hasBalaclava,
-  robberyDelayPreview,
   onAction,
+  onRestrainAndPlace,
   onEnterHijackedCar,
-  onOpenVictimPhone,
   onClose,
 }) => {
+  const [chosenRestraint, setChosenRestraint] = useState<RestraintMode>('hands_and_legs');
+  const [executing, setExecuting] = useState<ExecutingTensionState | null>(null);
+  const [burstSignal, setBurstSignal] = useState<{ id: number; kind: TensionParticleBurstKind } | null>(null);
+  const execTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (execTimerRef.current !== null) window.clearInterval(execTimerRef.current);
+    };
+  }, []);
+
+  const triggerBurst = (kind: TensionParticleBurstKind) => {
+    setBurstSignal({ id: Date.now() + Math.random(), kind });
+  };
+
+  const runWithTension = (
+    label: string,
+    kind: TensionParticleBurstKind,
+    fn: () => void
+  ) => {
+    if (execTimerRef.current !== null) window.clearInterval(execTimerRef.current);
+    const startMs = performance.now();
+    const durationMs = 560;
+    setExecuting({ label, progress: 8, kind });
+    triggerBurst(kind);
+    execTimerRef.current = window.setInterval(() => {
+      const pct = Math.min(100, Math.round(((performance.now() - startMs) / durationMs) * 100));
+      if (pct >= 100) {
+        if (execTimerRef.current !== null) {
+          window.clearInterval(execTimerRef.current);
+          execTimerRef.current = null;
+        }
+        setExecuting(null);
+        triggerBurst(kind);
+        fn();
+      } else {
+        setExecuting({ label, progress: pct, kind });
+      }
+    }, 35);
+  };
+
+  const triggerActionWithFx = (action: CarjackingAction) => {
+    if (action === 'kill_firearm') {
+      runWithTension('🔫 Oddanie strzału...', 'gunshot', () => onAction(action));
+      return;
+    }
+    if (action === 'kill_knife') {
+      runWithTension('🔪 Atak nożem...', 'knife', () => onAction(action));
+      return;
+    }
+    if (action === 'kill_beating' || action === 'pull_out_car') {
+      runWithTension(
+        action === 'pull_out_car' ? '💥 Wyciąganie kierowcy siłą...' : '🥊 Brutalny atak...',
+        'punch',
+        () => onAction(action)
+      );
+      return;
+    }
+    if (action === 'press_weapon' || action === 'show_weapon' || action === 'threaten_verbally') {
+      triggerBurst(isGun ? 'gunshot' : isUnarmed ? 'punch' : 'knife');
+    } else if (action === 'demand_money' || action === 'accept_negotiation') {
+      triggerBurst('cash');
+    }
+    onAction(action);
+  };
+
   const { driver, weapon, phase } = scene;
   const isGun = weapon.kind === 'firearm';
+  const isUnarmed = weapon.kind === 'unarmed';
+  const hasRealGun = Boolean(scene.capabilities ? scene.capabilities.lethalFirearmName : weapon.isLethalFirearm);
+  const hasKnife = Boolean(scene.capabilities ? scene.capabilities.knifeName : weapon.kind === 'knife');
+  const hasGasPistolOnly = Boolean(scene.capabilities?.hasGasPistolOnly);
   const isBusyAnim =
+    Boolean(executing) ||
     phase === 'approaching' ||
     phase === 'handing_money' ||
     phase === 'driver_exiting' ||
@@ -150,6 +223,17 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
     scene.weaponShown || scene.weaponPressed || scene.threatenedVerbally || scene.intimidationStepCount > 0;
 
   const fearPct = Math.max(0, Math.min(100, Math.round(scene.fearLevel)));
+  const liveTensionPct = Math.min(
+    100,
+    Math.round(
+      20 +
+        scene.intimidationStepCount * 16 +
+        (scene.weaponPressed ? 18 : 0) +
+        Math.min(20, scene.witnessCount * 6) +
+        (scene.driverCallingPolice || scene.witnessCallingPolice ? 22 : 0) +
+        (executing ? 20 : 0)
+    )
+  );
 
   return (
     <div className="pointer-events-auto w-full max-w-[390px] rounded-2xl border border-rose-500/50 bg-slate-950/92 backdrop-blur-md text-slate-100 shadow-2xl overflow-hidden">
@@ -187,6 +271,7 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
         <div className="flex items-start gap-2.5 rounded-xl border border-slate-800/85 bg-slate-900/75 p-2">
           <DriverMimicAvatar
             expression={driver.expression}
+            gender={driver.gender}
             skinHex={driver.skinHex}
             hairHex={driver.hairHex}
             shirtHex={driver.shirtHex}
@@ -194,7 +279,7 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center justify-between gap-1">
               <span className="text-[11px] font-bold text-white truncate">
-                {driver.name} ({driver.age} l.)
+                {driver.gender === 'female' ? '👩' : '👨'} {driver.name} ({driver.age} l.)
               </span>
               <span
                 className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
@@ -250,22 +335,12 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
               {hasBalaclava ? '🥷 Kominiarka' : '⚠️ Bez maski'}
             </span>
           </div>
-          {(scene.delayedReportMinutes ?? 0) > 0 ? (
-            <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
-              <Clock className="w-3 h-3" />
-              Policja 112 za ~{scene.delayedReportMinutes} min
-            </span>
-          ) : (scene.driverCallingPolice || scene.witnessCallingPolice) ? (
+          {(scene.driverCallingPolice || scene.witnessCallingPolice) && (
             <span className="inline-flex items-center gap-1 text-rose-400 font-bold animate-pulse">
               <PhoneCall className="w-3 h-3" />
               Zgłoszenie 112!
             </span>
-          ) : robberyDelayPreview?.isDelayed ? (
-            <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
-              <Clock className="w-3 h-3" />
-              112 za ~{robberyDelayPreview.delayMinutes} min ({robberyDelayPreview.terrainShort})
-            </span>
-          ) : null}
+          )}
         </div>
 
         {scene.statusNote && (
@@ -274,6 +349,15 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
             <span>{scene.statusNote}</span>
           </div>
         )}
+
+        {/* Live Tension Progress Bar + Particle Burst FX */}
+        <RobberyTensionBar
+          compact
+          tensionPct={liveTensionPct}
+          title="Napięcie sytuacji i ryzyko"
+          executing={executing}
+          burstSignal={burstSignal}
+        />
 
         {/* Primary Action: Board Hijacked Car */}
         {canEnterCar ? (
@@ -286,16 +370,6 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
               <KeyRound className="w-4 h-4 shrink-0" />
               <span>Zajmij miejsce kierowcy (Wsiądź i jedź)</span>
             </button>
-            {scene.phoneTaken && onOpenVictimPhone && (
-              <button
-                type="button"
-                onClick={() => onOpenVictimPhone(scene.stolenPhoneRecordId || undefined)}
-                className="w-full min-h-[32px] rounded-xl border border-amber-400/65 bg-amber-950/85 hover:bg-amber-900 text-amber-100 px-2.5 py-1.5 text-[11px] font-bold cursor-pointer inline-flex items-center justify-center gap-1.5"
-              >
-                <Smartphone className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span>📲 Napisz z telefonu ofiary do bliskich (BLIK)</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={onClose}
@@ -320,36 +394,40 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
               </button>
             )}
 
-            {/* STAGE 1: Intimidation Options (Pokaż broń | Przyłóż broń | Zacznij grozić | Odpuść) */}
+            {/* STAGE 1: Intimidation Options */}
             <div className="space-y-1">
               <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400 px-0.5">
-                1. Zastraszenie ({isGun ? 'Pistolet' : 'Nóż'})
+                1. Zastraszenie ({isGun ? 'Pistolet' : isUnarmed ? 'Pięści' : 'Nóż'})
               </div>
               <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  disabled={isBusyAnim || scene.weaponShown || scene.resolvedEnded}
-                  onClick={() => onAction('show_weapon')}
-                  className="min-h-[32px] rounded-xl border border-amber-500/50 bg-amber-950/75 hover:bg-amber-900/90 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1.5 text-[11px] font-bold text-amber-100 cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <Swords className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>{isGun ? 'Pokaż pistolet' : 'Pokaż nóż'}</span>
-                </button>
+                {!isUnarmed && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isBusyAnim || scene.weaponShown || scene.resolvedEnded}
+                      onClick={() => triggerActionWithFx('show_weapon')}
+                      className="min-h-[32px] rounded-xl border border-amber-500/50 bg-amber-950/75 hover:bg-amber-900/90 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1.5 text-[11px] font-bold text-amber-100 cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Swords className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>{isGun ? 'Pokaż pistolet' : 'Pokaż nóż'}</span>
+                    </button>
 
-                <button
-                  type="button"
-                  disabled={isBusyAnim || scene.weaponPressed || scene.resolvedEnded}
-                  onClick={() => onAction('press_weapon')}
-                  className="min-h-[32px] rounded-xl border border-rose-500/60 bg-rose-950/85 hover:bg-rose-900/95 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1.5 text-[11px] font-bold text-rose-100 cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <Flame className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                  <span>{isGun ? 'Wyceluj pistolet' : 'Przyłóż nóż'}</span>
-                </button>
+                    <button
+                      type="button"
+                      disabled={isBusyAnim || scene.weaponPressed || scene.resolvedEnded}
+                      onClick={() => triggerActionWithFx('press_weapon')}
+                      className="min-h-[32px] rounded-xl border border-rose-500/60 bg-rose-950/85 hover:bg-rose-900/95 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1.5 text-[11px] font-bold text-rose-100 cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Flame className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                      <span>{isGun ? 'Wyceluj pistolet' : 'Przyłóż nóż'}</span>
+                    </button>
+                  </>
+                )}
 
                 <button
                   type="button"
                   disabled={isBusyAnim || scene.threatenedVerbally || scene.resolvedEnded}
-                  onClick={() => onAction('threaten_verbally')}
+                  onClick={() => triggerActionWithFx('threaten_verbally')}
                   className="min-h-[32px] rounded-xl border border-orange-500/50 bg-orange-950/70 hover:bg-orange-900/85 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1.5 text-[11px] font-bold text-orange-100 cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <Megaphone className="w-3.5 h-3.5 text-orange-400 shrink-0" />
@@ -359,11 +437,60 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
                 <button
                   type="button"
                   disabled={phase === 'driver_fleeing_car' || phase === 'driver_resisting'}
-                  onClick={() => onAction('cancel')}
+                  onClick={() => triggerActionWithFx('cancel')}
                   className="min-h-[32px] rounded-xl border border-slate-700 bg-slate-900/85 hover:bg-slate-800 disabled:opacity-40 px-2 py-1.5 text-[11px] font-semibold text-slate-200 cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <ShieldAlert className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   <span>Odpuść</span>
+                </button>
+              </div>
+            </div>
+
+            {/* LETHAL MURDER OPTIONS */}
+            <div className="space-y-1 pt-0.5 border-t border-red-900/60">
+              <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wider text-red-300 px-0.5">
+                <span className="inline-flex items-center gap-1">
+                  <Skull className="w-3 h-3 text-red-400" />
+                  Zabójstwo kierowcy (Przejęcie bez świadka 112)
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  type="button"
+                  disabled={isBusyAnim || scene.resolvedEnded || !hasRealGun}
+                  onClick={() => triggerActionWithFx('kill_firearm')}
+                  title={
+                    hasRealGun
+                      ? 'Zastrzel z ostrej broni palnej'
+                      : hasGasPistolOnly
+                        ? 'Gazowy nie zabija — kup ostrą broń na .onion'
+                        : 'Kup ostrą broń na .onion'
+                  }
+                  className="min-h-[32px] rounded-xl border border-red-500/70 bg-red-800/90 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed px-1.5 py-1 text-[10px] font-black text-white cursor-pointer text-center leading-tight"
+                >
+                  🔫 Zastrzel
+                  {!hasRealGun && (
+                    <span className="block text-[8px] font-normal text-red-200/80">
+                      (.onion)
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusyAnim || scene.resolvedEnded || !hasKnife}
+                  onClick={() => triggerActionWithFx('kill_knife')}
+                  title={hasKnife ? 'Zadźgaj nożem' : 'Brak noża'}
+                  className="min-h-[32px] rounded-xl border border-rose-500/70 bg-rose-800/90 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed px-1.5 py-1 text-[10px] font-black text-white cursor-pointer text-center leading-tight"
+                >
+                  🔪 Zadźgaj
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusyAnim || scene.resolvedEnded}
+                  onClick={() => triggerActionWithFx('kill_beating')}
+                  className="min-h-[32px] rounded-xl border border-orange-500/70 bg-orange-800/90 hover:bg-orange-700 disabled:opacity-40 px-1.5 py-1 text-[10px] font-black text-white cursor-pointer text-center leading-tight"
+                >
+                  🥊 Pobij na śmierć
                 </button>
               </div>
             </div>
@@ -378,7 +505,7 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
                   <button
                     type="button"
                     disabled={isBusyAnim || scene.driverExited || scene.resolvedEnded}
-                    onClick={() => onAction('order_exit')}
+                    onClick={() => triggerActionWithFx('order_exit')}
                     className="min-h-[34px] rounded-xl border border-amber-400/60 bg-amber-950/80 hover:bg-amber-900/90 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1.5 text-[11px] font-bold text-amber-100 cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <DoorOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
@@ -388,7 +515,7 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
                   <button
                     type="button"
                     disabled={isBusyAnim || scene.driverExited || scene.resolvedEnded}
-                    onClick={() => onAction('pull_out_car')}
+                    onClick={() => triggerActionWithFx('pull_out_car')}
                     className="min-h-[34px] rounded-xl border border-rose-500/70 bg-rose-900/85 hover:bg-rose-800/95 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1.5 text-[11px] font-extrabold text-white cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <UserMinus className="w-3.5 h-3.5 text-rose-200 shrink-0" />
@@ -398,7 +525,7 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
                   <button
                     type="button"
                     disabled={isBusyAnim || scene.moneyTaken || scene.resolvedEnded}
-                    onClick={() => onAction('demand_money')}
+                    onClick={() => triggerActionWithFx('demand_money')}
                     className="min-h-[32px] rounded-xl border border-emerald-500/45 bg-emerald-950/75 hover:bg-emerald-900/90 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1.5 text-[11px] font-bold text-emerald-100 cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <Banknote className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -408,7 +535,7 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
                   <button
                     type="button"
                     disabled={isBusyAnim || scene.carSurrendered || scene.resolvedEnded}
-                    onClick={() => onAction('demand_car')}
+                    onClick={() => triggerActionWithFx('demand_car')}
                     className="min-h-[32px] rounded-xl border border-sky-500/45 bg-sky-950/75 hover:bg-sky-900/90 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1.5 text-[11px] font-bold text-sky-100 cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <Car className="w-3.5 h-3.5 text-sky-300 shrink-0" />
@@ -416,32 +543,66 @@ export const CarjackingPanel: React.FC<CarjackingPanelProps> = ({
                   </button>
                 </div>
 
-                {!scene.phoneTaken ? (
-                  <button
-                    type="button"
-                    disabled={isBusyAnim || scene.driverExited || scene.resolvedEnded}
-                    onClick={() => onAction('demand_phone')}
-                    className="w-full min-h-[32px] rounded-xl border border-amber-500/55 bg-amber-950/80 hover:bg-amber-900/90 disabled:opacity-45 disabled:cursor-not-allowed px-2.5 py-1.5 text-[11px] font-bold text-amber-100 cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
-                  >
-                    <Smartphone className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                    <span>📱 Zabierz telefon ({driver.phoneModel || 'Smartfon'})</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={isBusyAnim || !onOpenVictimPhone}
-                    onClick={() => onOpenVictimPhone?.(scene.stolenPhoneRecordId || undefined)}
-                    className="w-full min-h-[32px] rounded-xl border border-amber-400/75 bg-amber-900/85 hover:bg-amber-800 disabled:opacity-45 px-2.5 py-1.5 text-[11px] font-bold text-amber-50 cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors shadow"
-                  >
-                    <Smartphone className="w-3.5 h-3.5 text-amber-200 shrink-0" />
-                    <span>📲 Napisz z telefonu ofiary do bliskich (pilny BLIK)</span>
-                  </button>
-                )}
+                {/* Restrain & place in backseat or trunk */}
+                <div className="rounded-xl border border-amber-500/45 bg-amber-950/25 p-2 space-y-1.5">
+                  <div className="text-[9px] font-black uppercase tracking-wider text-amber-300">
+                    🔗 Skrępuj kierowcę i umieść w aucie
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'hands' as const, label: '🤲 Ręce' },
+                        { id: 'legs' as const, label: '🦵 Nogi' },
+                        { id: 'hands_and_legs' as const, label: '🔒 Oba' },
+                      ]
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={isBusyAnim || scene.driverExited || scene.resolvedEnded}
+                        onClick={() => setChosenRestraint(opt.id)}
+                        className={`min-h-[26px] rounded-lg border px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
+                          chosenRestraint === opt.id
+                            ? 'border-amber-400 bg-amber-600 text-white'
+                            : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isBusyAnim || scene.driverExited || scene.resolvedEnded}
+                      onClick={() =>
+                        runWithTension('🔗 Ciche skrępowanie i wsadzenie z tyłu...', 'stealth', () =>
+                          onRestrainAndPlace(chosenRestraint, 'backseat')
+                        )
+                      }
+                      className="min-h-[30px] rounded-lg border border-sky-500/65 bg-sky-900/85 hover:bg-sky-800 disabled:opacity-45 px-2 py-1 text-[10px] font-black text-white cursor-pointer"
+                    >
+                      💺 Z tyłu (Jedź autem)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusyAnim || scene.driverExited || scene.resolvedEnded}
+                      onClick={() =>
+                        runWithTension('🔗 Ciche skrępowanie i wrzucenie do bagażnika...', 'stealth', () =>
+                          onRestrainAndPlace(chosenRestraint, 'trunk')
+                        )
+                      }
+                      className="min-h-[30px] rounded-lg border border-amber-500/65 bg-amber-800/85 hover:bg-amber-700 disabled:opacity-45 px-2 py-1 text-[10px] font-black text-white cursor-pointer"
+                    >
+                      🧳 Do bagażnika (Jedź)
+                    </button>
+                  </div>
+                </div>
 
                 <button
                   type="button"
                   disabled={isBusyAnim || scene.resolvedEnded}
-                  onClick={() => onAction('let_drive_away')}
+                  onClick={() => triggerActionWithFx('let_drive_away')}
                   className="w-full min-h-[28px] rounded-lg border border-slate-800 bg-slate-900/75 hover:bg-slate-800 disabled:opacity-45 text-slate-300 px-2 py-1 text-[10px] font-semibold cursor-pointer inline-flex items-center justify-center gap-1"
                 >
                   <Hand className="w-3 h-3 text-sky-400" />

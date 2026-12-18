@@ -1,15 +1,22 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  RobberyTensionBar,
+  type ExecutingTensionState,
+  type TensionParticleBurstKind,
+} from './RobberyTensionBar';
 import {
   ActiveForcedRideState,
   computeForcedRideStealthMetrics,
-  computeRobberyPoliceReportDelay,
   FORCED_RIDE_DRIVING_STYLES,
   ForcedRideDestinationOption,
   ForcedRideDrivingStyle,
   getForcedRideStyleMeta,
+  MurderMethod,
 } from '../game/carjackingSystem';
-import { SecludedLocationInfo } from '../game/liveWorld';
+import { getRestraintLabel } from '../game/captiveSystem';
+import { LiveAtmKiosk, SecludedLocationInfo, Vec2 } from '../game/liveWorld';
+import { RestraintMode } from '../game/types';
 
 interface ForcedRidePanelProps {
   ride: ActiveForcedRideState;
@@ -17,17 +24,23 @@ interface ForcedRidePanelProps {
   secludedInfo: SecludedLocationInfo;
   hasBalaclava: boolean;
   distanceToTargetPx: number | null;
-  nearbyBankSpot?: ForcedRideDestinationOption | null;
+  carPos?: Vec2 | null;
+  nearbyAtm?: LiveAtmKiosk | null;
+  initialDestTab?: 'secluded' | 'atm' | 'addresses';
+  isNearPlayerHome?: boolean;
   onSelectDestination: (dest: ForcedRideDestinationOption) => void;
   onChangeDrivingStyle: (style: ForcedRideDrivingStyle) => void;
   onStealPhone: () => void;
-  onDemandCash: (amount: number) => void;
-  onDemandBlik: (amount: number) => void;
-  onDriveToNearestBank?: () => void;
-  onForceBankCash?: () => void;
-  onForceBankLoan?: () => void;
-  onOpenVictimPhone: () => void;
+  onDemandCash: () => void;
+  onDemandBlik: () => void;
+  onTextFamilyBlik: () => void;
+  onAskBankBalance: () => void;
+  onWithdrawAtAtm: () => void;
+  onTakeOnlineLoan: (payoutMode: 'driver_bank' | 'direct_blik') => void;
+  onRestrainDriver: (mode: RestraintMode) => void;
+  onPlaceRestrainedDriver: (location: 'backseat' | 'trunk' | 'home') => void;
   onOrderDriverExit: (stealPhoneToo: boolean) => void;
+  onMurderDriver: (method: MurderMethod) => void;
   onTakeDriverWheel: () => void;
   onAbortExit: () => void;
 }
@@ -38,26 +51,94 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
   secludedInfo,
   hasBalaclava,
   distanceToTargetPx,
-  nearbyBankSpot,
+  carPos = null,
+  nearbyAtm = null,
+  initialDestTab = 'secluded',
+  isNearPlayerHome = false,
   onSelectDestination,
   onChangeDrivingStyle,
   onStealPhone,
   onDemandCash,
   onDemandBlik,
-  onDriveToNearestBank,
-  onForceBankCash,
-  onForceBankLoan,
-  onOpenVictimPhone,
+  onTextFamilyBlik,
+  onAskBankBalance,
+  onWithdrawAtAtm,
+  onTakeOnlineLoan,
+  onRestrainDriver,
+  onPlaceRestrainedDriver,
   onOrderDriverExit,
+  onMurderDriver,
   onTakeDriverWheel,
   onAbortExit,
 }) => {
+  const hasRealGun = Boolean(
+    ride.capabilities ? ride.capabilities.lethalFirearmName : ride.weapon.isLethalFirearm
+  );
+  const hasKnife = Boolean(
+    ride.capabilities ? ride.capabilities.knifeName : ride.weapon.kind === 'knife'
+  );
+  const hasGasPistolOnly = Boolean(ride.capabilities?.hasGasPistolOnly);
   const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
-  const [destTab, setDestTab] = useState<'secluded' | 'bank_atm' | 'addresses'>('secluded');
+  const [destTab, setDestTab] = useState<'secluded' | 'atm' | 'addresses'>(initialDestTab);
   const [addressQuery, setAddressQuery] = useState('');
-  const [demandAmount, setDemandAmount] = useState<number>(250);
   const [showDestPicker, setShowDestPicker] = useState<boolean>(
     ride.phase === 'choosing_address'
+  );
+  const [executing, setExecuting] = useState<ExecutingTensionState | null>(null);
+  const [burstSignal, setBurstSignal] = useState<{ id: number; kind: TensionParticleBurstKind } | null>(null);
+  const execTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (execTimerRef.current !== null) window.clearInterval(execTimerRef.current);
+    };
+  }, []);
+
+  const triggerBurst = (kind: TensionParticleBurstKind) => {
+    setBurstSignal({ id: Date.now() + Math.random(), kind });
+  };
+
+  const runWithTension = (
+    label: string,
+    kind: TensionParticleBurstKind,
+    fn: () => void
+  ) => {
+    if (execTimerRef.current !== null) window.clearInterval(execTimerRef.current);
+    const startMs = performance.now();
+    const durationMs = 540;
+    setExecuting({ label, progress: 10, kind });
+    triggerBurst(kind);
+    execTimerRef.current = window.setInterval(() => {
+      const pct = Math.min(100, Math.round(((performance.now() - startMs) / durationMs) * 100));
+      if (pct >= 100) {
+        if (execTimerRef.current !== null) {
+          window.clearInterval(execTimerRef.current);
+          execTimerRef.current = null;
+        }
+        setExecuting(null);
+        triggerBurst(kind);
+        fn();
+      } else {
+        setExecuting({ label, progress: pct, kind });
+      }
+    }, 35);
+  };
+
+  const liveTensionPct = Math.min(
+    100,
+    Math.round(
+      26 +
+        ride.fearLevel * 0.45 +
+        (ride.driverRestraint ? 14 : 0) +
+        (ride.drivingStyle === 'reckless'
+          ? 16
+          : ride.drivingStyle === 'dynamic'
+            ? 9
+            : ride.drivingStyle === 'calm'
+              ? -6
+              : 3) +
+        (executing ? 18 : 0)
+    )
   );
 
   const styleMeta = getForcedRideStyleMeta(ride.drivingStyle);
@@ -72,16 +153,6 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
     [secludedInfo, ride.phoneStolen, hasBalaclava, ride.drivingStyle]
   );
 
-  const reportDelay = useMemo(
-    () =>
-      computeRobberyPoliceReportDelay({
-        secluded: secludedInfo,
-        phoneStolen: ride.phoneStolen,
-        witnessCount: secludedInfo.nearbyPedCount + Math.min(2, secludedInfo.nearbyTrafficCount),
-      }),
-    [secludedInfo, ride.phoneStolen]
-  );
-
   const secludedList = useMemo(
     () =>
       destinations.filter(
@@ -90,10 +161,24 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
     [destinations]
   );
 
-  const bankAtmList = useMemo(
-    () => destinations.filter((d) => d.category === 'bank_atm'),
-    [destinations]
-  );
+  const atmList = useMemo(() => {
+    const q = addressQuery.trim().toLowerCase();
+    const list = destinations.filter((d) => d.category === 'atm');
+    const filtered = q
+      ? list.filter(
+          (d) =>
+            d.label.toLowerCase().includes(q) ||
+            d.shortLabel.toLowerCase().includes(q) ||
+            d.subtitle.toLowerCase().includes(q)
+        )
+      : list;
+    if (!carPos) return filtered;
+    return [...filtered].sort(
+      (a, b) =>
+        Math.hypot(a.pos.x - carPos.x, a.pos.y - carPos.y) -
+        Math.hypot(b.pos.x - carPos.x, b.pos.y - carPos.y)
+    );
+  }, [destinations, addressQuery, carPos]);
 
   const addressList = useMemo(() => {
     const q = addressQuery.trim().toLowerCase();
@@ -117,6 +202,15 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
       : null;
 
   const phoneName = ride.driver.phoneModel || 'Smartfon kierowcy';
+  const activeAtmDailyLimit =
+    nearbyAtm?.dailyLimit ?? ride.destination?.atmMeta?.dailyLimit ?? 8000;
+  const activeAtmName =
+    nearbyAtm?.name ?? ride.destination?.atmMeta?.name ?? 'Bankomat';
+  const activeAtmLoc =
+    nearbyAtm?.locationLabel ?? ride.destination?.atmMeta?.locationLabel ?? 'przy drodze';
+  const isAtAtmNow =
+    Boolean(nearbyAtm) || (ride.destination?.category === 'atm' && ride.phase === 'arrived');
+  const maxAtmWithdrawNow = Math.min(ride.driverBankBalancePln, activeAtmDailyLimit);
 
   const seatHeaderTitle =
     ride.seatId === 'rear_left'
@@ -165,13 +259,15 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
         </button>
         <div className="shrink-0 flex items-center gap-1.5">
           <div className="rounded-md border border-amber-400/50 bg-amber-950/70 px-1.5 py-0.5 text-[10px] font-black text-amber-200 whitespace-nowrap">
-            {ride.phase === 'driving'
-              ? `${styleMeta.icon} ${styleMeta.displayKmh} km/h`
-              : ride.phase === 'driver_ejected'
-                ? '🚪 Kierowca wysiadł'
-                : ride.phase === 'arrived'
-                  ? '✅ Na miejscu'
-                  : '🛑 Stoi'}
+            {ride.driverKilled
+              ? '💀 Kierowca nie żyje'
+              : ride.phase === 'driving'
+                ? `${styleMeta.icon} ${styleMeta.displayKmh} km/h`
+                : ride.phase === 'driver_ejected'
+                  ? '🚪 Kierowca wysiadł'
+                  : ride.phase === 'arrived'
+                    ? '✅ Na miejscu'
+                    : '🛑 Stoi'}
           </div>
           <button
             type="button"
@@ -199,9 +295,19 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
       <div className="p-2.5 space-y-2 max-h-[68vh] overflow-y-auto">
         {/* Driver reaction */}
         <div className="rounded-xl border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-[11px] text-amber-100 leading-snug">
-          <span className="font-bold text-rose-300 mr-1">Kierowca:</span>
+          <span className="font-bold text-rose-300 mr-1">
+            {ride.driver.gender === 'female' ? '👩' : '👨'} {ride.driver.name}:
+          </span>
           {ride.driverDialogue}
         </div>
+
+        <RobberyTensionBar
+          compact
+          tensionPct={liveTensionPct}
+          title="Napięcie w kabinie"
+          executing={executing}
+          burstSignal={burstSignal}
+        />
 
         {/* If driver already exited -> show summary & take wheel CTA */}
         {ride.phase === 'driver_ejected' && ride.ejectionSummary ? (
@@ -210,27 +316,11 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
               className={`rounded-xl border p-2.5 text-[11px] leading-relaxed ${
                 ride.ejectionSummary.reportedToPolice
                   ? 'border-rose-500/70 bg-rose-950/60 text-rose-100'
-                  : (ride.ejectionSummary.delayedReportMinutes ?? 0) > 0
-                    ? 'border-amber-500/70 bg-amber-950/60 text-amber-100'
-                    : 'border-emerald-500/70 bg-emerald-950/60 text-emerald-100'
+                  : 'border-emerald-500/70 bg-emerald-950/60 text-emerald-100'
               }`}
             >
-              <div>{ride.ejectionSummary.message}</div>
-              {(ride.ejectionSummary.delayedReportMinutes ?? 0) > 0 && (
-                <div className="mt-1.5 font-black text-amber-300">
-                  ⏱️ Odliczanie zgłoszenia na 112: ~{ride.ejectionSummary.delayedReportMinutes} min
-                </div>
-              )}
+              {ride.ejectionSummary.message}
             </div>
-            {ride.phoneStolen && (
-              <button
-                type="button"
-                onClick={onOpenVictimPhone}
-                className="w-full min-h-[36px] rounded-xl border border-amber-400/70 bg-amber-950/85 hover:bg-amber-900 text-amber-100 font-black text-[11px] px-3 py-2 cursor-pointer shadow"
-              >
-                📱 Telefon ofiary ({phoneName}) — napisz do bliskich o pilny BLIK
-              </button>
-            )}
             <button
               type="button"
               onClick={onTakeDriverWheel}
@@ -276,7 +366,7 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
                     <button
                       type="button"
                       onClick={() => setDestTab('secluded')}
-                      className={`rounded-lg px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate ${
+                      className={`rounded-lg px-1.5 py-1 text-[10px] font-bold cursor-pointer ${
                         destTab === 'secluded'
                           ? 'bg-emerald-600 text-white'
                           : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -286,19 +376,19 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setDestTab('bank_atm')}
-                      className={`rounded-lg px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate ${
-                        destTab === 'bank_atm'
-                          ? 'bg-amber-600 text-white'
+                      onClick={() => setDestTab('atm')}
+                      className={`rounded-lg px-1.5 py-1 text-[10px] font-bold cursor-pointer ${
+                        destTab === 'atm'
+                          ? 'bg-teal-600 text-white'
                           : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                       }`}
                     >
-                      🏦 Bank / ATM
+                      🏧 Bankomaty
                     </button>
                     <button
                       type="button"
                       onClick={() => setDestTab('addresses')}
-                      className={`rounded-lg px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate ${
+                      className={`rounded-lg px-1.5 py-1 text-[10px] font-bold cursor-pointer ${
                         destTab === 'addresses'
                           ? 'bg-sky-600 text-white'
                           : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -308,12 +398,16 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
                     </button>
                   </div>
 
-                  {destTab === 'addresses' && (
+                  {(destTab === 'addresses' || destTab === 'atm') && (
                     <input
                       type="text"
                       value={addressQuery}
                       onChange={(e) => setAddressQuery(e.target.value)}
-                      placeholder="Szukaj adresu, sklepu, miasta..."
+                      placeholder={
+                        destTab === 'atm'
+                          ? 'Szukaj bankomatu lub dzielnicy...'
+                          : 'Szukaj adresu, sklepu, miasta...'
+                      }
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
                     />
                   )}
@@ -321,11 +415,21 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
                   <div className="max-h-[145px] overflow-y-auto space-y-1 pr-0.5">
                     {(destTab === 'secluded'
                       ? secludedList
-                      : destTab === 'bank_atm'
-                        ? bankAtmList
+                      : destTab === 'atm'
+                        ? atmList
                         : addressList
                     ).map((dest) => {
                       const active = ride.destination?.id === dest.id;
+                      const pxDist =
+                        dest.category === 'atm' && carPos
+                          ? Math.hypot(dest.pos.x - carPos.x, dest.pos.y - carPos.y)
+                          : null;
+                      const atmDistStr =
+                        pxDist !== null
+                          ? pxDist >= 1000
+                            ? `${(pxDist / 420).toFixed(1)} km`
+                            : `${Math.max(10, Math.round(pxDist / 4.2))} m`
+                          : null;
                       return (
                         <button
                           key={dest.id}
@@ -337,18 +441,27 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
                           className={`w-full text-left rounded-lg border px-2 py-1.5 transition cursor-pointer ${
                             active
                               ? 'border-emerald-400 bg-emerald-950/70'
-                              : 'border-slate-800 bg-slate-950/80 hover:border-slate-600'
+                              : dest.category === 'atm'
+                                ? 'border-teal-800/70 bg-slate-950/85 hover:border-teal-500/80'
+                                : 'border-slate-800 bg-slate-950/80 hover:border-slate-600'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1.5 text-[11px] font-bold text-white">
                             <span className="truncate">
                               {dest.icon} {dest.label}
                             </span>
-                            {active && (
-                              <span className="text-[9px] font-black text-emerald-300 shrink-0">
-                                CEL
-                              </span>
-                            )}
+                            <div className="shrink-0 flex items-center gap-1">
+                              {atmDistStr && (
+                                <span className="text-[9px] font-bold text-teal-300">
+                                  ~{atmDistStr}
+                                </span>
+                              )}
+                              {active && (
+                                <span className="text-[9px] font-black text-emerald-300">
+                                  CEL
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <div className="text-[9px] text-slate-400 truncate">{dest.subtitle}</div>
                         </button>
@@ -457,145 +570,158 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
                   style={{ width: `${stealth.cleanEscapePct}%` }}
                 />
               </div>
-              <div className="flex items-center justify-between gap-2 text-[10px] pt-1 border-t border-slate-800/80">
-                <span className="text-slate-300">Czas powiadomienia 112:</span>
-                <span
-                  className={`font-black text-right ${
-                    reportDelay.isDelayed ? 'text-amber-300' : 'text-rose-400'
-                  }`}
-                >
-                  {reportDelay.isDelayed
-                    ? `⏱️ za ~${reportDelay.delayMinutes} min (~${reportDelay.nearestBuildingMeters} m do domów)`
-                    : '🚨 Natychmiast (blisko zabudowań)'}
-                </span>
-              </div>
-            </div>
-
-            {/* Money Coercion: Cash or BLIK */}
-            <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-2 space-y-1.5">
-              <div className="flex items-center justify-between text-[9px] uppercase tracking-wider font-bold text-slate-400">
-                <span>Pieniądze od kierowcy</span>
-                <span className="text-emerald-300 normal-case font-semibold">
-                  {[
-                    ride.cashGained ? `Gotówka +${ride.cashGained} zł` : null,
-                    ride.blikGained ? `BLIK +${ride.blikGained} zł` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ') || 'Wybierz kwotę i formę'}
-                </span>
-              </div>
-              <div className="grid grid-cols-4 gap-1">
-                {[100, 250, 500, 1000].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => setDemandAmount(amt)}
-                    className={`rounded-lg border py-1 text-[10px] font-bold cursor-pointer ${
-                      demandAmount === amt
-                        ? 'border-emerald-400 bg-emerald-600 text-white'
-                        : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-600'
-                    }`}
-                  >
-                    {amt} zł
-                  </button>
-                ))}
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  disabled={Boolean(ride.cashDemanded)}
-                  onClick={() => onDemandCash(demandAmount)}
-                  className="min-h-[32px] rounded-xl border border-emerald-500/55 bg-emerald-950/80 hover:bg-emerald-900 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1 text-[10px] font-bold text-emerald-100 cursor-pointer"
-                >
-                  {ride.cashDemanded
-                    ? `💵 Gotówka (+${ride.cashGained || 0} zł)`
-                    : `💵 Zażądaj gotówki (${demandAmount} zł)`}
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(ride.blikDemanded || ride.phoneStolen)}
-                  onClick={() => onDemandBlik(demandAmount)}
-                  title={
-                    ride.phoneStolen
-                      ? 'Zabrałeś już kierowcy telefon — nie ma z czego wysłać BLIKa'
-                      : 'Wymuś przelew BLIK na konto mBank (zostawia ślad bankowy)'
-                  }
-                  className="min-h-[32px] rounded-xl border border-sky-500/55 bg-sky-950/80 hover:bg-sky-900 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1 text-[10px] font-bold text-sky-100 cursor-pointer"
-                >
-                  {ride.phoneStolen
-                    ? '📲 Brak tel. (BLIK zabl.)'
-                    : ride.blikDemanded
-                      ? `📲 BLIK (+${ride.blikGained || 0} zł)`
-                      : `📲 Wymuś BLIK (${demandAmount} zł)`}
-                </button>
-              </div>
-            </div>
-
-            {/* Bank / ATM Coercion Section (Drive to Bank -> Force Withdrawal or Loan) */}
-            <div className="rounded-xl border border-amber-500/45 bg-amber-950/25 p-2 space-y-1.5">
-              <div className="flex items-center justify-between gap-1.5 text-[9px] uppercase tracking-wider font-bold text-amber-300">
-                <span>🏦 Wymuszenie pod Bankiem / Bankomatem</span>
-                {nearbyBankSpot && (
-                  <span className="normal-case text-emerald-300 font-bold truncate">
-                    {nearbyBankSpot.icon} {nearbyBankSpot.shortLabel}
-                  </span>
-                )}
-              </div>
-
-              {nearbyBankSpot ? (
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    disabled={Boolean(ride.bankCashWithdrawn)}
-                    onClick={() => onForceBankCash?.()}
-                    className="min-h-[34px] rounded-xl border border-emerald-500/60 bg-emerald-950/85 hover:bg-emerald-900 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1 text-[10px] font-bold text-emerald-100 cursor-pointer"
-                  >
-                    {ride.bankCashWithdrawn
-                      ? `🏧 Wypłacono (+${ride.bankCashGained || 0} zł)`
-                      : '🏧 Zmuś do wypłaty gotówki'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(
-                      ride.bankLoanTaken || (!nearbyBankSpot.isBankBranch && ride.phoneStolen)
-                    )}
-                    onClick={() => onForceBankLoan?.()}
-                    title={
-                      !nearbyBankSpot.isBankBranch && ride.phoneStolen
-                        ? 'Zabrałeś telefon — pożyczka wymaga podjazdu pod Oddział mBank lub NBP'
-                        : 'Zmuś kierowcę do wzięcia pożyczki i oddania gotówki'
-                    }
-                    className="min-h-[34px] rounded-xl border border-amber-400/65 bg-amber-950/90 hover:bg-amber-900 disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1 text-[10px] font-black text-amber-100 cursor-pointer"
-                  >
-                    {ride.bankLoanTaken
-                      ? `🏦 Pożyczka (+${ride.bankLoanGained || 0} zł)`
-                      : !nearbyBankSpot.isBankBranch && ride.phoneStolen
-                        ? '🏦 Jedź do oddziału banku'
-                        : '🏦 Zmuś do wzięcia pożyczki'}
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onDriveToNearestBank) {
-                      onDriveToNearestBank();
-                      setShowDestPicker(false);
-                    } else {
-                      setDestTab('bank_atm');
-                      setShowDestPicker(true);
-                    }
-                  }}
-                  className="w-full min-h-[34px] rounded-xl border border-amber-400/60 bg-amber-950/80 hover:bg-amber-900/90 px-2.5 py-1.5 text-[10.5px] font-bold text-amber-100 cursor-pointer"
-                >
-                  🏦 Groź kierowcy i każ jechać pod Bank / Bankomat (wypłata lub pożyczka)
-                </button>
-              )}
             </div>
 
             {/* Action Controls */}
             <div className="space-y-1.5">
-              {!ride.phoneStolen ? (
+              {/* Bank Balance Inquiry & Live Account Telemetry */}
+              {!ride.bankBalanceAsked ? (
+                <button
+                  type="button"
+                  onClick={onAskBankBalance}
+                  className="w-full min-h-[34px] rounded-xl border border-teal-500/70 bg-teal-950/85 hover:bg-teal-900 px-2.5 py-1.5 text-[10px] font-black text-teal-100 cursor-pointer"
+                >
+                  💬 Zapytaj ile ma pieniędzy w banku (i zdolność na pożyczkę)
+                </button>
+              ) : (
+                <div className="rounded-xl border border-teal-500/45 bg-teal-950/35 px-2.5 py-1.5 space-y-1 text-[10px]">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="font-bold text-teal-200">
+                      🏦 Konto kierowcy:{' '}
+                      <strong className="text-white">
+                        {ride.driverBankBalancePln.toLocaleString('pl-PL')} zł
+                      </strong>
+                    </span>
+                    <span className="text-sky-200 font-semibold">
+                      {ride.onlineLoanTaken
+                        ? `✅ Pożyczka wzięta (+${ride.onlineLoanTakenPln.toLocaleString('pl-PL')} zł)`
+                        : `📱 Zdolność pożyczki: +${ride.driver.onlineLoanMaxPln.toLocaleString('pl-PL')} zł`}
+                    </span>
+                  </div>
+                  {ride.atmWithdrawnTotalPln > 0 && (
+                    <div className="text-[9px] text-emerald-300 font-bold">
+                      🏧 Wypłacono łącznie w bankomatach: +{ride.atmWithdrawnTotalPln.toLocaleString('pl-PL')} zł
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Cash & BLIK */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={ride.cashTaken}
+                  onClick={onDemandCash}
+                  className={`min-h-[34px] rounded-xl border px-2 py-1.5 text-[10px] font-bold cursor-pointer ${
+                    ride.cashTaken
+                      ? 'border-slate-800 bg-slate-900 text-slate-500 cursor-not-allowed'
+                      : 'border-amber-500/60 bg-amber-950/85 hover:bg-amber-900 text-amber-100'
+                  }`}
+                >
+                  💵 Zażądaj gotówki {ride.cashTaken ? '(Pusta)' : ''}
+                </button>
+                <button
+                  type="button"
+                  disabled={ride.blikDemanded}
+                  onClick={onDemandBlik}
+                  className={`min-h-[34px] rounded-xl border px-2 py-1.5 text-[10px] font-bold cursor-pointer ${
+                    ride.blikDemanded
+                      ? 'border-slate-800 bg-slate-900 text-slate-500 cursor-not-allowed'
+                      : 'border-sky-500/60 bg-sky-950/85 hover:bg-sky-900 text-sky-100'
+                  }`}
+                >
+                  💳 Zażądaj BLIK {ride.blikDemanded ? '(Wysłany)' : ''}
+                </button>
+              </div>
+
+              {/* ATM Withdrawal & Online Loan Coercion */}
+              <div className="rounded-xl border border-teal-500/40 bg-slate-900/80 p-2 space-y-1.5">
+                <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-wider text-teal-300">
+                  <span>🏧 Bankomat & Pożyczka internetowa</span>
+                  {isAtAtmNow && (
+                    <span className="text-emerald-300 normal-case font-bold truncate max-w-[170px]">
+                      📍 {activeAtmName} ({activeAtmLoc})
+                    </span>
+                  )}
+                </div>
+
+                {isAtAtmNow ? (
+                  <button
+                    type="button"
+                    disabled={ride.driverBankBalancePln < 50}
+                    onClick={onWithdrawAtAtm}
+                    className={`w-full min-h-[34px] rounded-xl border px-2 py-1.5 text-[10px] font-black cursor-pointer ${
+                      ride.driverBankBalancePln < 50
+                        ? 'border-slate-800 bg-slate-900 text-slate-500 cursor-not-allowed'
+                        : 'border-emerald-400/80 bg-emerald-700 hover:bg-emerald-600 text-white shadow'
+                    }`}
+                  >
+                    {ride.driverBankBalancePln < 50
+                      ? '🏧 Konto kierowcy przy bankomacie puste (weź pożyczkę online!)'
+                      : `🏧 Wypłać z bankomatu do ${maxAtmWithdrawNow.toLocaleString('pl-PL')} zł (gotówka)`}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDestTab('atm');
+                      setShowDestPicker(true);
+                    }}
+                    className="w-full min-h-[32px] rounded-xl border border-teal-500/60 bg-teal-950/75 hover:bg-teal-900 px-2 py-1 text-[10px] font-bold text-teal-100 cursor-pointer"
+                  >
+                    🏧 Jedź do bankomatu (wskaż bankomat na trasie)
+                  </button>
+                )}
+
+                {!ride.onlineLoanTaken ? (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onTakeOnlineLoan('driver_bank')}
+                      className="min-h-[34px] rounded-xl border border-cyan-500/65 bg-cyan-950/85 hover:bg-cyan-900 px-2 py-1 text-[10px] font-bold text-cyan-100 cursor-pointer leading-tight"
+                      title="Kierowca bierze pożyczkę online na swoje konto — wypłacisz ją czysto w bankomacie"
+                    >
+                      📱🏦 Pożyczka online → konto kierowcy
+                      <span className="block text-[8px] text-cyan-300 font-semibold">
+                        (+{ride.driver.onlineLoanMaxPln.toLocaleString('pl-PL')} zł pod bankomat)
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onTakeOnlineLoan('direct_blik')}
+                      className="min-h-[34px] rounded-xl border border-indigo-500/65 bg-indigo-950/85 hover:bg-indigo-900 px-2 py-1 text-[10px] font-bold text-indigo-100 cursor-pointer leading-tight"
+                      title="Kierowca bierze pożyczkę online i od razu przelewa na Twoje konto (wyższe ryzyko śladu)"
+                    >
+                      📱💳 Pożyczka online → przelew do Ciebie
+                      <span className="block text-[8px] text-indigo-300 font-semibold">
+                        (+{ride.driver.onlineLoanMaxPln.toLocaleString('pl-PL')} zł od razu)
+                      </span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-1 text-[9px] font-semibold text-slate-400 text-center">
+                    ✅ Pożyczka internetowa została już zaciągnięta (+
+                    {ride.onlineLoanTakenPln.toLocaleString('pl-PL')} zł)
+                  </div>
+                )}
+              </div>
+
+              {ride.phoneStolen && (
+                <button
+                  type="button"
+                  disabled={ride.familyBlikTexted}
+                  onClick={onTextFamilyBlik}
+                  className={`w-full min-h-[34px] rounded-xl border px-2 py-1.5 text-[10px] font-black cursor-pointer ${
+                    ride.familyBlikTexted
+                      ? 'border-slate-800 bg-slate-900 text-slate-500 cursor-not-allowed'
+                      : 'border-purple-500/70 bg-purple-950/90 hover:bg-purple-900 text-purple-100 shadow'
+                  }`}
+                >
+                  📱💬 Napisz do bliskich SMS z prośbą o pilny przelew BLIK {ride.familyBlikTexted ? '(Wysłano)' : ''}
+                </button>
+              )}
+
+              {!ride.phoneStolen && (
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
@@ -612,14 +738,6 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
                     🚪📱 Wyrzuć kierowcę i ukradnij telefon
                   </button>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onOpenVictimPhone}
-                  className="w-full min-h-[36px] rounded-xl border border-amber-400/70 bg-gradient-to-r from-amber-950/90 to-orange-950/90 hover:from-amber-900 hover:to-orange-900 px-2.5 py-1.5 text-[11px] font-black text-amber-100 cursor-pointer shadow"
-                >
-                  📲 Napisz z telefonu ofiary ({phoneName}) do bliskich o pilny przelew!
-                </button>
               )}
 
               <div className="grid grid-cols-2 gap-1.5">
@@ -641,6 +759,151 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
                 >
                   ✋ Wysiądź i odpuść
                 </button>
+              </div>
+
+              {/* Restraint & Placement Block */}
+              <div className="rounded-xl border border-amber-500/45 bg-amber-950/25 p-2 space-y-1.5">
+                <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-wider text-amber-300">
+                  <span>🔗 Skrępowanie i umieszczenie osoby</span>
+                  {ride.driverRestraint && (
+                    <span className="text-emerald-300 normal-case font-bold">
+                      ✓ {getRestraintLabel(ride.driverRestraint)}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onRestrainDriver('hands')}
+                    className={`min-h-[30px] rounded-lg border px-1.5 py-1 text-[10px] font-bold cursor-pointer ${
+                      ride.driverRestraint === 'hands'
+                        ? 'border-amber-400 bg-amber-600 text-white'
+                        : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                    }`}
+                  >
+                    🤲 Zwiąż ręce
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRestrainDriver('legs')}
+                    className={`min-h-[30px] rounded-lg border px-1.5 py-1 text-[10px] font-bold cursor-pointer ${
+                      ride.driverRestraint === 'legs'
+                        ? 'border-amber-400 bg-amber-600 text-white'
+                        : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                    }`}
+                  >
+                    🦵 Zwiąż nogi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRestrainDriver('hands_and_legs')}
+                    className={`min-h-[30px] rounded-lg border px-1.5 py-1 text-[10px] font-bold cursor-pointer ${
+                      ride.driverRestraint === 'hands_and_legs'
+                        ? 'border-amber-400 bg-amber-600 text-white'
+                        : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                    }`}
+                  >
+                    🔒 Ręce i nogi
+                  </button>
+                </div>
+
+                <div className={`grid gap-1.5 ${isNearPlayerHome ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                  <button
+                    type="button"
+                    disabled={Boolean(executing)}
+                    onClick={() =>
+                      runWithTension('🔗 Skrępowanie i przeniesienie na tył...', 'stealth', () =>
+                        onPlaceRestrainedDriver('backseat')
+                      )
+                    }
+                    className="min-h-[32px] rounded-xl border border-sky-500/65 bg-sky-900/80 hover:bg-sky-800 disabled:opacity-45 px-2 py-1 text-[10px] font-black text-white cursor-pointer leading-tight"
+                  >
+                    💺 Z tyłu i prowadź
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(executing)}
+                    onClick={() =>
+                      runWithTension('🔗 Skrępowanie i wrzucenie do bagażnika...', 'stealth', () =>
+                        onPlaceRestrainedDriver('trunk')
+                      )
+                    }
+                    className="min-h-[32px] rounded-xl border border-amber-500/65 bg-amber-800/85 hover:bg-amber-700 disabled:opacity-45 px-2 py-1 text-[10px] font-black text-white cursor-pointer leading-tight"
+                  >
+                    🧳 Do bagażnika i jedź
+                  </button>
+                  {isNearPlayerHome && (
+                    <button
+                      type="button"
+                      disabled={Boolean(executing)}
+                      onClick={() =>
+                        runWithTension('🔗 Ciche wprowadzenie do domu...', 'stealth', () =>
+                          onPlaceRestrainedDriver('home')
+                        )
+                      }
+                      className="min-h-[32px] rounded-xl border border-emerald-500/65 bg-emerald-800/85 hover:bg-emerald-700 disabled:opacity-45 px-2 py-1 text-[10px] font-black text-white cursor-pointer leading-tight"
+                    >
+                      🏠 Do domu
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Lethal Murder Options inside Vehicle */}
+              <div className="rounded-xl border border-red-500/45 bg-red-950/35 p-2 space-y-1.5">
+                <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-wider text-red-300">
+                  <span>💀 Zabójstwo kierowcy (zabierasz łup i auto)</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    disabled={!hasRealGun || Boolean(executing)}
+                    onClick={() =>
+                      runWithTension('🔫 Oddanie strzału w kabinie...', 'gunshot', () =>
+                        onMurderDriver('firearm')
+                      )
+                    }
+                    title={
+                      hasRealGun
+                        ? 'Zastrzel kierowcę'
+                        : hasGasPistolOnly
+                          ? 'Gazowy nie zabija — kup ostrą broń na .onion'
+                          : 'Kup ostrą broń na .onion'
+                    }
+                    className="min-h-[32px] rounded-xl border border-red-500/75 bg-red-800/90 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed px-1.5 py-1 text-[10px] font-black text-white cursor-pointer text-center leading-tight"
+                  >
+                    🔫 Zastrzel
+                    {!hasRealGun && (
+                      <span className="block text-[8px] font-normal text-red-200/80">
+                        (.onion)
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!hasKnife || Boolean(executing)}
+                    onClick={() =>
+                      runWithTension('🔪 Atak nożem w kabinie...', 'knife', () =>
+                        onMurderDriver('knife')
+                      )
+                    }
+                    className="min-h-[32px] rounded-xl border border-rose-500/75 bg-rose-800/90 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed px-1.5 py-1 text-[10px] font-black text-white cursor-pointer text-center leading-tight"
+                  >
+                    🔪 Zadźgaj
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(executing)}
+                    onClick={() =>
+                      runWithTension('🥊 Brutalne pobicie kierowcy...', 'punch', () =>
+                        onMurderDriver('beating')
+                      )
+                    }
+                    className="min-h-[32px] rounded-xl border border-orange-500/75 bg-orange-800/90 hover:bg-orange-700 disabled:opacity-45 px-1.5 py-1 text-[10px] font-black text-white cursor-pointer text-center leading-tight"
+                  >
+                    🥊 Pobij na śmierć
+                  </button>
+                </div>
               </div>
             </div>
           </>

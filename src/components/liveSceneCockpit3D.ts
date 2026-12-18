@@ -77,8 +77,8 @@ export interface Cockpit3DCameraState {
   cameraPitchDeg?: number;
   playerCarPaintHex?: string;
   playerCarIsTruck?: boolean;
-  playerCarHasTrailer?: boolean;
-  playerCarTrailerAngle?: number;
+  customTopDownImg?: HTMLImageElement | null;
+  customTopDownRotationDeg?: 0 | 90 | 180 | 270;
 }
 
 interface Building3DSpec {
@@ -1413,35 +1413,6 @@ export function renderLiveWorldCockpit3D(
           ctx.lineWidth = 1;
           ctx.stroke();
 
-          if (opts.isPolice) {
-            // New Polish Police fluorescent yellow-lime + blue band on 3D sides/front/rear
-            const pM0 = proj(a.lat, bodyH * 0.46, a.fwd);
-            const pM1 = proj(b.lat, bodyH * 0.46, b.fwd);
-            const pM2 = proj(b.lat, bodyH * 0.72, b.fwd);
-            const pM3 = proj(a.lat, bodyH * 0.72, a.fwd);
-            ctx.beginPath();
-            ctx.moveTo(pM0.x, pM0.y);
-            ctx.lineTo(pM1.x, pM1.y);
-            ctx.lineTo(pM2.x, pM2.y);
-            ctx.lineTo(pM3.x, pM3.y);
-            ctx.closePath();
-            ctx.fillStyle = f.kind === 'side' ? '#1d4ed8' : '#e5ff00';
-            ctx.fill();
-
-            const pY0 = proj(a.lat, bodyH * 0.72, a.fwd);
-            const pY1 = proj(b.lat, bodyH * 0.72, b.fwd);
-            const pY2 = proj(b.lat, bodyH * 0.92, b.fwd);
-            const pY3 = proj(a.lat, bodyH * 0.92, a.fwd);
-            ctx.beginPath();
-            ctx.moveTo(pY0.x, pY0.y);
-            ctx.lineTo(pY1.x, pY1.y);
-            ctx.lineTo(pY2.x, pY2.y);
-            ctx.lineTo(pY3.x, pY3.y);
-            ctx.closePath();
-            ctx.fillStyle = '#e5ff00';
-            ctx.fill();
-          }
-
           // Upper cabin / glass for non-trucks
           if (!opts.isBus && !opts.isTruck) {
             const cT1 = proj(b.lat * 0.99 + c.lat * 0.01, opts.height, b.fwd * 0.99 + c.fwd * 0.01);
@@ -1979,7 +1950,61 @@ export function renderLiveWorldCockpit3D(
 
   // Player's own 3D vehicle when in Exterior (ZEWNĘTRZNY) chase camera mode
   if (viewMode === 'exterior') {
-    if (camState.isMoto) {
+    const customExtImg = camState.customTopDownImg;
+    if (customExtImg && customExtImg.complete && customExtImg.naturalWidth > 0) {
+      const c = toCam(camState.x, camState.y);
+      if (c.fwd >= NEAR_Z) {
+        queue.push({
+          depth: c.fwd,
+          draw: () => {
+            const pBase = proj(c.lat, 0.2, c.fwd);
+            const halfWorldW = camState.isMoto ? 14 : 26;
+            const pSide = proj(c.lat + halfWorldW, 0.2, c.fwd);
+            const rotDeg = camState.customTopDownRotationDeg ?? 0;
+            const isQuarterTurn = rotDeg % 180 !== 0;
+            const natW = Math.max(1, customExtImg.naturalWidth);
+            const natH = Math.max(1, customExtImg.naturalHeight);
+            const effW = isQuarterTurn ? natH : natW;
+            const effH = isQuarterTurn ? natW : natH;
+            const screenW = Math.max(54, Math.abs(pSide.x - pBase.x) * 2);
+            const screenH = Math.max(36, Math.min(chH * 0.44, screenW * (effH / effW)));
+            const drawW = isQuarterTurn ? screenH : screenW;
+            const drawH = isQuarterTurn ? screenW : screenH;
+            const centerX = pBase.x;
+            const centerY = pBase.y - screenH * 0.44;
+
+            // Soft ground contact shadow beneath the photo vehicle
+            ctx.save();
+            ctx.translate(centerX, pBase.y + 4);
+            ctx.scale(1, 0.34);
+            const shGrad = ctx.createRadialGradient(0, 0, screenW * 0.1, 0, 0, screenW * 0.62);
+            shGrad.addColorStop(0, 'rgba(0, 0, 0, 0.42)');
+            shGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = shGrad;
+            ctx.beginPath();
+            ctx.arc(0, 0, screenW * 0.62, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            ctx.save();
+            ctx.translate(centerX, centerY);
+            if (rotDeg !== 0) {
+              ctx.rotate((rotDeg * Math.PI) / 180);
+            }
+            ctx.drawImage(customExtImg, -drawW / 2, -drawH / 2, drawW, drawH);
+            ctx.restore();
+
+            if (camState.braking) {
+              ctx.fillStyle = 'rgba(239, 68, 68, 0.42)';
+              ctx.beginPath();
+              ctx.arc(centerX - screenW * 0.32, centerY + screenH * 0.24, 9, 0, Math.PI * 2);
+              ctx.arc(centerX + screenW * 0.32, centerY + screenH * 0.24, 9, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          },
+        });
+      }
+    } else if (camState.isMoto) {
       pushMotoOrQuad3D({
         x: camState.x,
         y: camState.y,
@@ -1993,29 +2018,11 @@ export function renderLiveWorldCockpit3D(
       });
     } else {
       const isTruck = Boolean(camState.playerCarIsTruck);
-      if (isTruck && camState.playerCarHasTrailer) {
-        const tAngle = camState.playerCarTrailerAngle ?? camState.angle;
-        const hitchX = camState.x - Math.cos(camState.angle) * 14;
-        const hitchY = camState.y - Math.sin(camState.angle) * 14;
-        const trailerX = hitchX - Math.cos(tAngle) * 54;
-        const trailerY = hitchY - Math.sin(tAngle) * 54;
-        pushVehicle3D({
-          x: trailerX,
-          y: trailerY,
-          vehAngle: tAngle,
-          length: 98,
-          width: 26,
-          height: 31,
-          paintHex: '#e2e8f0',
-          braking: camState.braking,
-          isTruck: true,
-        });
-      }
       pushVehicle3D({
         x: camState.x,
         y: camState.y,
         vehAngle: camState.angle + camState.steerInput * 0.04,
-        length: isTruck ? (camState.playerCarHasTrailer ? 56 : 74) : 52,
+        length: isTruck ? 74 : 52,
         width: isTruck ? 26 : 24,
         height: isTruck ? 29 : 16,
         paintHex: camState.playerCarPaintHex || '#ef4444',

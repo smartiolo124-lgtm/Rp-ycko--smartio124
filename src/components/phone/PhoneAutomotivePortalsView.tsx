@@ -510,7 +510,7 @@ export const PhoneAutomotivePortalsView: React.FC<PhoneAutomotivePortalsViewProp
               Aktywne umowy wynajmu ({portalsState.activeRentals.length})
             </h2>
             <p className="text-xs opacity-75 mt-0.5">
-              Wynajęte pojazdy znajdują się w Twoim garażu i możesz nimi jeździć po mieście. Możesz zwrócić pojazd w dowolnym momencie (także przed końcem wynajmu) – kaucja zostanie automatycznie rozliczona i zwrócona na konto.
+              Wynajęte pojazdy znajdują się w Twoim garażu — możesz nimi jeździć po mieście oraz przewozić paczki w kraju i za granicę (np. wynajętym busem lub furgonem). Możesz zwrócić pojazd w dowolnym momencie – kaucja zostanie automatycznie rozliczona i zwrócona na konto.
             </p>
 
             {portalsState.activeRentals.length === 0 ? (

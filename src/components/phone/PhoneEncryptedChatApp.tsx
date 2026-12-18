@@ -13,6 +13,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { formatPLN, getExactAge } from '../../game/catalog';
+import { isOwnedCarRental } from '../../game/automotiveWebPortals';
 import {
   acceptSmugglingOfferRate,
   ensureInitialSmugglingOffer,
@@ -159,7 +160,7 @@ export const PhoneEncryptedChatApp: React.FC<PhoneEncryptedChatAppProps> = ({
 
   const handleStartRun = () => {
     if (!selectedOffer || !selectedCarId) {
-      setFeedback({ text: 'Wybierz swój w 100% spłacony samochód o odpowiedniej ładowności.', tone: 'err' });
+      setFeedback({ text: 'Wybierz własne spłacone auto albo wynajęty pojazd (np. busa) o odpowiedniej ładowności.', tone: 'err' });
       return;
     }
     const res = startSmugglingRun(save, selectedOffer.id, selectedCarId);
@@ -254,7 +255,8 @@ export const PhoneEncryptedChatApp: React.FC<PhoneEncryptedChatAppProps> = ({
               Szybka gotówka za granicą: 15 000 – 250 000 zł
             </div>
             <p className="text-[10px] text-slate-300 leading-snug">
-              Wymagany własny, w <strong className="text-white">100% spłacony</strong> samochód: małe auto do <strong className="text-emerald-300">100 kg</strong>, większe (sedan/SUV) do <strong className="text-emerald-300">250 kg</strong>, dostawczak do <strong className="text-emerald-300">500 kg</strong>.
+              Dostępne dla <strong className="text-white">własnych spłaconych aut</strong> oraz{' '}
+              <strong className="text-sky-300">pojazdów wynajętych</strong> (np. busa / furgonu z AutoLokale lub VanMarket): małe auto od <strong className="text-emerald-300">200 kg</strong>, sedan/SUV od <strong className="text-emerald-300">450 kg</strong>, bus / dostawczak od <strong className="text-emerald-300">900 kg+</strong>.
             </p>
             <p className="text-[9px] text-amber-300/90">
               ⚠️ Wpadka podczas kontroli patrolu = natychmiastowy areszt i auto na Parkingu Policyjnym!
@@ -346,10 +348,10 @@ export const PhoneEncryptedChatApp: React.FC<PhoneEncryptedChatAppProps> = ({
                       </span>
                       <span className="text-slate-500">
                         {offer.requiredTier === 'van'
-                          ? 'Dostawczak ≤500 kg'
+                          ? 'Bus / Dostawczak'
                           : offer.requiredTier === 'medium'
-                            ? 'Większe ≤250 kg'
-                            : 'Małe ≤100 kg'}
+                            ? 'Większe / Bus'
+                            : 'Małe lub większe'}
                       </span>
                     </div>
                   </button>
@@ -488,7 +490,7 @@ export const PhoneEncryptedChatApp: React.FC<PhoneEncryptedChatAppProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[11px] font-bold text-emerald-300 flex items-center gap-1.5">
                   <Car className="w-3.5 h-3.5" />
-                  Wybierz spłacone auto (min. {selectedOffer.cargoKg} kg)
+                  Wybierz własne auto lub wynajęty pojazd (min. {selectedOffer.cargoKg} kg)
                 </p>
               </div>
 
@@ -496,50 +498,59 @@ export const PhoneEncryptedChatApp: React.FC<PhoneEncryptedChatAppProps> = ({
                 <div className="rounded-lg border border-amber-500/35 bg-amber-950/40 p-2.5 text-[10px] text-amber-200 space-y-1">
                   <p className="font-bold flex items-center gap-1">
                     <AlertTriangle className="w-3.5 h-3.5" />
-                    Brak własnego samochodu w Garażu!
+                    Brak pojazdu w Garażu!
                   </p>
                   <p>
-                    Kup własny, w 100% spłacony samochód na OLX lub w Salonie (dla ciężkich ładunków 250–500 kg kup SUV-a, sedana lub dostawczaka: VW Transporter / Renault Master / Fiat Ducato / Kangoo / Trafic).
+                    Kup własny samochód na OLX / w Salonie albo wynajmij busa lub dostawczaka w wypożyczalni (AutoLokale / VanMarket — np. Fiat Ducato, Toyota Proace 9-os., MB Sprinter), aby przewozić paczki za granicę.
                   </p>
                 </div>
               ) : (
                 <div className="space-y-1.5">
-                  {carsAnalysis.map(({ car, profile, canUse, blockReason }) => (
-                    <button
-                      key={car.id}
-                      type="button"
-                      disabled={!canUse}
-                      onClick={() => setSelectedCarId(car.id)}
-                      className={`w-full text-left rounded-lg border p-2 transition-all ${
-                        !canUse
-                          ? 'border-slate-800 bg-slate-900/50 opacity-65 cursor-not-allowed'
-                          : selectedCarId === car.id
-                            ? 'border-emerald-400 bg-emerald-900/35 cursor-pointer'
-                            : 'border-slate-700 bg-slate-900/80 hover:border-emerald-500/50 cursor-pointer'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-[11px] font-bold text-white truncate">
-                          {car.config.brand} {car.config.modelName}
-                        </span>
-                        <span
-                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                            canUse
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : 'bg-rose-500/20 text-rose-300'
-                          }`}
-                        >
-                          {profile.shortTierLabel}
-                        </span>
-                      </div>
-                      <p className="text-[9px] text-slate-400 mt-0.5">
-                        Tablice: {car.plateNumber} · Paliwo: {Math.round(car.fuelPct ?? 100)}%
-                      </p>
-                      {!canUse && blockReason && (
-                        <p className="text-[9px] text-rose-300 mt-1 leading-tight">{blockReason}</p>
-                      )}
-                    </button>
-                  ))}
+                  {carsAnalysis.map(({ car, profile, canUse, blockReason }) => {
+                    const isRental = isOwnedCarRental(save, car);
+                    return (
+                      <button
+                        key={car.id}
+                        type="button"
+                        disabled={!canUse}
+                        onClick={() => setSelectedCarId(car.id)}
+                        className={`w-full text-left rounded-lg border p-2 transition-all ${
+                          !canUse
+                            ? 'border-slate-800 bg-slate-900/50 opacity-65 cursor-not-allowed'
+                            : selectedCarId === car.id
+                              ? 'border-emerald-400 bg-emerald-900/35 cursor-pointer'
+                              : 'border-slate-700 bg-slate-900/80 hover:border-emerald-500/50 cursor-pointer'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-[11px] font-bold text-white truncate flex items-center gap-1.5">
+                            <span className="truncate">{car.config.brand} {car.config.modelName}</span>
+                            {isRental && (
+                              <span className="rounded bg-sky-500/25 border border-sky-400/40 px-1 py-0.5 text-[8.5px] font-extrabold text-sky-300 shrink-0">
+                                WYNAJĘTY
+                              </span>
+                            )}
+                          </span>
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                              canUse
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-rose-500/20 text-rose-300'
+                            }`}
+                          >
+                            {profile.shortTierLabel}
+                          </span>
+                        </div>
+                        <p className="text-[9px] text-slate-400 mt-0.5">
+                          Tablice: {car.plateNumber} · Paliwo: {Math.round(car.fuelPct ?? 100)}%
+                          {isRental && car.rentalEndDate ? ` · Wynajem do ${car.rentalEndDate}` : ''}
+                        </p>
+                        {!canUse && blockReason && (
+                          <p className="text-[9px] text-rose-300 mt-1 leading-tight">{blockReason}</p>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 

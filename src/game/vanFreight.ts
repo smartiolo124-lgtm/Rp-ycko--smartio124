@@ -21,6 +21,9 @@ export interface VanFreightOrder {
   weightKg: number;
   basePayoutPln: number;
   isUrbanZeroEmissionZone?: boolean;
+  isInternational?: boolean;
+  destinationCountry?: string;
+  acceptsBusOrPassengerVan?: boolean;
   requiresClosedCargoVan: true;
   description: string;
 }
@@ -172,6 +175,72 @@ export const VAN_FREIGHT_ORDERS: VanFreightOrder[] = [
     description:
       'Największe zlecenie klasy 3,5 t dla furgonów Maxi L4H3 (min. 4,00 × 1,80 × 1,95 m i 14,1 m³), takich jak MAN TGE L4H3 lub Toyota Proace Max L4H3.',
   },
+  {
+    id: 'van_fr_intl_cz_bus_parcels',
+    title: 'Paczki kurierskie i bagaże za granicę (PL → Czechy)',
+    clientCompany: 'EuroBus Parcel Express',
+    routeFrom: 'Baza Centralna S8',
+    routeTo: 'Ostrawa / Praga (Czechy)',
+    distanceKm: 420,
+    cargoCategory: 'Paczki międzynarodowe (Bus / Furgon)',
+    requiredLengthM: 1.8,
+    requiredWidthM: 1.2,
+    requiredHeightM: 1.05,
+    requiredVolumeM3: 2.8,
+    weightKg: 540,
+    basePayoutPln: 1480,
+    isUrbanZeroEmissionZone: false,
+    isInternational: true,
+    destinationCountry: 'Czechy',
+    acceptsBusOrPassengerVan: true,
+    requiresClosedCargoVan: true,
+    description:
+      'Szybki przewóz paczek kurierskich i przesyłek ekspresowych za granicę do Czech. Akceptuje zarówno furgony dostawcze, jak i busy 9-osobowe ze złożoną tylną kanapą (w tym pojazdy wynajęte).',
+  },
+  {
+    id: 'van_fr_intl_de_ecommerce',
+    title: 'Przesyłki e-commerce i paczki za granicę (PL → Niemcy)',
+    clientCompany: 'Berlin-Odra Courier GmbH',
+    routeFrom: 'Centrum Logistyczne S8',
+    routeTo: 'Berlin / Poczdam (Niemcy)',
+    distanceKm: 560,
+    cargoCategory: 'Paczki ekspresowe międzynarodowe',
+    requiredLengthM: 2.1,
+    requiredWidthM: 1.3,
+    requiredHeightM: 1.15,
+    requiredVolumeM3: 3.6,
+    weightKg: 740,
+    basePayoutPln: 2050,
+    isUrbanZeroEmissionZone: true,
+    isInternational: true,
+    destinationCountry: 'Niemcy',
+    acceptsBusOrPassengerVan: true,
+    requiresClosedCargoVan: true,
+    description:
+      'Kurs za zachodnią granicę z paczkami drobnicowymi (Umweltzone Berlin +15% premii EV). Możliwy do realizacji własnym lub wynajętym busem / furgonem.',
+  },
+  {
+    id: 'van_fr_intl_at_van_maxi',
+    title: 'Międzynarodowe paczki paletowe za granicę (PL → Austria)',
+    clientCompany: 'AlpenPaket Logistik AG',
+    routeFrom: 'Metropolia Centralna',
+    routeTo: 'Wiedeń (Austria)',
+    distanceKm: 680,
+    cargoCategory: 'Międzynarodowe paczki paletowe (3,5 t)',
+    requiredLengthM: 3.1,
+    requiredWidthM: 1.65,
+    requiredHeightM: 1.7,
+    requiredVolumeM3: 9.5,
+    weightKg: 1080,
+    basePayoutPln: 2740,
+    isUrbanZeroEmissionZone: false,
+    isInternational: true,
+    destinationCountry: 'Austria',
+    acceptsBusOrPassengerVan: false,
+    requiresClosedCargoVan: true,
+    description:
+      'Międzynarodowy przewóz paczek zbiorczych i palet na trasie do Austrii dla większych furgonów dostawczych (np. Fiat Ducato, MB Sprinter, Renault Master — własnych lub wynajętych).',
+  },
 ];
 
 function fmtDim(val: number): string {
@@ -250,18 +319,45 @@ export function validateVanForFreight(car: OwnedCar, order: VanFreightOrder): Va
     reasons.push('Stan techniczny poniżej 20% — wymagana wizyta u mechanika przed wyjazdem z ładunkiem.');
   }
 
-  // Rule #7: Strictly block Kia PV5 Passenger & non-van passenger cars
+  const isBusPassenger =
+    profile.isPassengerVariant &&
+    ((car.seatsCount ?? 0) >= 7 ||
+      (car.config?.modelName || '').toLowerCase().includes('verso') ||
+      (car.config?.modelName || '').toLowerCase().includes('bus') ||
+      (car.config?.modelName || '').toLowerCase().includes('shuttle') ||
+      car.config?.bodyType === 'boxy_suv');
+
+  // Rule #7: Strictly block Kia PV5 Passenger & non-van passenger cars for industrial cargo,
+  // while allowing 9-seater buses (with folded rear rows) on dedicated cross-border parcel routes.
   if (profile.isPassengerVariant) {
+    if (order.acceptsBusOrPassengerVan && isBusPassenger) {
+      const busVolume = Math.max(4.4, profile.cargoVolumeM3 || 4.4);
+      const busPayload = Math.max(820, profile.payloadKg || 820);
+      if (busPayload < order.weightKg) {
+        reasons.push(
+          `Za mała ładowność busa: paczki ważą ${order.weightKg} kg, a bus zabiera ${busPayload} kg.`
+        );
+      }
+      if (busVolume < order.requiredVolumeM3) {
+        reasons.push(
+          `Za mało miejsca po złożeniu foteli (${busVolume.toFixed(1).replace('.', ',')} m³ < ${order.requiredVolumeM3.toFixed(1).replace('.', ',')} m³).`
+        );
+      }
+      notes.push(
+        `Bus osobowy (${car.config.brand} ${car.config.modelName}) ze złożoną tylną częścią dopuszczony do przewozu paczek za granicę (${car.isRental ? 'pojazd wynajęty' : 'pojazd własny'}).`
+      );
+      return { eligible: reasons.length === 0, reasons, notes, profile };
+    }
     const label = `${car.config.brand} ${car.config.modelName}`;
     reasons.push(
-      `${label} to wersja osobowa — nie służy jako furgon dostawczy i nie może przewozić ładunków cargo.`
+      `${label} to wersja osobowa — nie służy jako furgon dostawczy i nie może przewozić ciężkich ładunków cargo.`
     );
     return { eligible: false, reasons, notes, profile };
   }
 
   if (!profile.isDeliveryVan) {
     reasons.push(
-      `${car.config.brand} ${car.config.modelName} to samochód osobowy — zlecenie wymaga zamkniętego furgonu dostawczego.`
+      `${car.config.brand} ${car.config.modelName} to samochód osobowy — zlecenie wymaga zamkniętego furgonu dostawczego${order.acceptsBusOrPassengerVan ? ' lub busa 9-os.' : ''}.`
     );
     return { eligible: false, reasons, notes, profile };
   }

@@ -3402,6 +3402,77 @@ export function returnRentedVehicle(
   };
 }
 
+export function settleImpoundedRentalContract(
+  save: SaveGame,
+  carId: string,
+  reasonText: string
+): { nextSave: SaveGame; forfeitedDepositPln: number } {
+  const state = ensureAutomotivePortalsState(save);
+  const contract = state.activeRentals.find((r) => r.carId === carId && r.status === 'active');
+  if (!contract) {
+    return { nextSave: save, forfeitedDepositPln: 0 };
+  }
+
+  const { agencyName, agencyPhone } = getAgencyContactForPortal(contract.portalKey);
+  const threadId = `rental_${contract.id}`;
+  const forfeitedDepositPln = contract.blockedDepositPln;
+
+  const completedContract: VehicleRentalContract = {
+    ...contract,
+    status: 'returned',
+    returnedDate: save.currentDate,
+    depositRefundedPln: 0,
+    depositOutcome: 'forfeited',
+    damageBillPln: 0,
+    damageBillPaid: true,
+    damageBillPaidPln: 0,
+    conditionSummary: reasonText,
+    autoReturned: false,
+    disputeStatus: 'none',
+    disputeAttempts: 0,
+    agencyThreadId: threadId,
+    agencyName,
+    agencyPhone,
+  };
+
+  const smsText = `PILNE — ZATRZYMANIE WYNAJĘTEGO POJAZDU: Otrzymaliśmy zawiadomienie od Policji / Straży Granicznej w sprawie ${contract.brand} ${contract.model} (${contract.plateNumber}). ${reasonText} Umowa wynajmu zostaje rozwiązana w trybie natychmiastowym, a zablokowana kaucja (${formatPLN(forfeitedDepositPln)}) przepada w całości.`;
+
+  const existingThreads = save.aiThreads || {};
+  const nextThreads = {
+    ...existingThreads,
+    [threadId]: {
+      id: threadId,
+      contactName: agencyName,
+      phoneNumber: agencyPhone,
+      role: 'rental_agency' as const,
+      rentalContractId: contract.id,
+      unread: true,
+      messages: [
+        {
+          id: `msg-rent-seized-${Date.now()}`,
+          sender: 'ai' as const,
+          senderName: agencyName,
+          text: smsText,
+          date: save.currentDate,
+        },
+      ],
+    },
+  };
+
+  return {
+    nextSave: {
+      ...save,
+      aiThreads: nextThreads,
+      automotivePortals: {
+        ...state,
+        activeRentals: state.activeRentals.filter((r) => r.id !== contract.id),
+        rentalHistory: [completedContract, ...state.rentalHistory].slice(0, 60),
+      },
+    },
+    forfeitedDepositPln,
+  };
+}
+
 export function processExpiredVehicleRentals(
   save: SaveGame
 ): { nextSave: SaveGame; returnedContracts: VehicleRentalContract[] } {

@@ -14,11 +14,19 @@ import {
   Send,
   Shirt,
   ShoppingBag,
+  ShieldAlert,
   Star,
   ThumbsUp,
   Truck,
 } from 'lucide-react';
 import { formatPLN, formatWeekdayPL } from '../../game/catalog';
+import {
+  buyDarknetFirearmItem,
+  getCryptoCardState,
+  getPlayerBackpack,
+  toggleEquipMilitariaItem,
+} from '../../game/engine';
+import { DARKNET_FIREARM_ITEMS, MAX_BACKPACK_CAPACITY } from '../../game/realEstate';
 import {
   ELECTRONICS_CATALOG,
   getGameAbsoluteMinutes,
@@ -51,7 +59,8 @@ export type NewBrowserSiteKey =
   | '__fitforma__'
   | '__finanseplus__'
   | '__miastoforum__'
-  | '__testlab__';
+  | '__testlab__'
+  | '__darkguns__';
 
 export const NEW_BROWSER_SITE_URLS: Record<NewBrowserSiteKey, string> = {
   __electronet__: 'https://electronet.pl/sklep',
@@ -63,6 +72,7 @@ export const NEW_BROWSER_SITE_URLS: Record<NewBrowserSiteKey, string> = {
   __finanseplus__: 'https://finanseplus.pl/kalkulatory',
   __miastoforum__: 'https://miastoforum.pl/watki',
   __testlab__: 'https://testlab.pl/recenzje',
+  __darkguns__: 'http://arsenal7x.onion/czarny-rynek-broni',
 };
 
 export function isNewBrowserSiteKey(val: string | null): val is NewBrowserSiteKey {
@@ -285,6 +295,9 @@ export const PhoneBrowserWebsites: React.FC<PhoneBrowserWebsitesProps> = ({
   const [forumDraftBody, setForumDraftBody] = useState('');
   const [forumTopic, setForumTopic] = useState('Porady');
 
+  // Darknet anonymous gun shop payment preference
+  const [darkPayMethod, setDarkPayMethod] = useState<'crypto_card' | 'cash'>('crypto_card');
+
   const electronics = useMemo(() => getPlayerElectronics(save), [save]);
   const homeGym = useMemo(() => getPlayerHomeGym(save), [save]);
   const orderSummary = useMemo(() => getOnlineOrderStatusSummary(save), [save]);
@@ -307,6 +320,202 @@ export const PhoneBrowserWebsites: React.FC<PhoneBrowserWebsitesProps> = ({
       setFeedback({ type: 'ok', text: res.message || 'Zamówiono z dostawą do domu!' });
     }
   };
+
+  // =========================================================================
+  // 0. ARSENAL.ONION — ANONYMOUS DARKNET FIREARMS MARKET
+  // =========================================================================
+  if (siteKey === '__darkguns__') {
+    const cryptoState = getCryptoCardState(save);
+    const backpack = getPlayerBackpack(save);
+    const backpackTotal = backpack.reduce((sum, s) => sum + s.quantity, 0);
+    const equippedWeaponId = save.equippedGear?.weaponId ?? null;
+
+    return (
+      <div className="flex-1 overflow-y-auto bg-slate-950 p-3 space-y-3 text-slate-100">
+        <div className="rounded-xl border border-purple-500/50 bg-gradient-to-br from-slate-900 via-purple-950/50 to-slate-950 p-3 space-y-2 shadow-lg">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="h-7 w-7 rounded-lg bg-purple-600/25 border border-purple-400/50 flex items-center justify-center text-sm shrink-0">
+                🧅
+              </span>
+              <div className="min-w-0">
+                <h3 className="font-display text-sm font-black text-purple-200 truncate">
+                  ARSENAL.ONION · Czarny Rynek Broni Palnej
+                </h3>
+                <p className="text-[10px] font-mono text-purple-300/80 truncate">
+                  Szyfrowanie Tor · Zero logów · Bez rejestracji i mBanku
+                </p>
+              </div>
+            </div>
+            <span className="rounded bg-rose-600/25 border border-rose-500/50 px-1.5 py-0.5 text-[9px] font-black text-rose-200 shrink-0">
+              NIELEGALNE
+            </span>
+          </div>
+
+          <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/35 bg-amber-950/35 px-2.5 py-1.5 text-[10px] text-amber-200/90 leading-snug">
+            <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <span>
+              Prawdziwa broń palna dostępna <strong>wyłącznie na stronie anonimowej (.onion)</strong>.
+              Płatność tylko anonimową Kartą Krypto BTC lub gotówką przy zrzucie w lesie/skrytce.
+            </span>
+          </div>
+
+          {/* Anonymous Payment Selector */}
+          <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+            <button
+              type="button"
+              onClick={() => setDarkPayMethod('crypto_card')}
+              className={`rounded-lg border px-2 py-1.5 text-left transition cursor-pointer ${
+                darkPayMethod === 'crypto_card'
+                  ? 'border-purple-400 bg-purple-600/30 text-white'
+                  : 'border-slate-800 bg-slate-900/90 text-slate-400 hover:border-slate-700'
+              }`}
+            >
+              <div className="text-[9px] font-bold uppercase tracking-wider text-purple-300">
+                ₿ Karta Krypto BTC
+              </div>
+              <div className="font-mono text-xs font-black text-white">
+                {formatPLN(cryptoState.cryptoBalancePln)}
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDarkPayMethod('cash')}
+              className={`rounded-lg border px-2 py-1.5 text-left transition cursor-pointer ${
+                darkPayMethod === 'cash'
+                  ? 'border-emerald-400 bg-emerald-600/25 text-white'
+                  : 'border-slate-800 bg-slate-900/90 text-slate-400 hover:border-slate-700'
+              }`}
+            >
+              <div className="text-[9px] font-bold uppercase tracking-wider text-emerald-300">
+                💵 Gotówka (Zrzut)
+              </div>
+              <div className="font-mono text-xs font-black text-white">
+                {formatPLN(save.cashBalance || 0)}
+              </div>
+            </button>
+          </div>
+
+          <div className="text-[10px] font-mono text-slate-400 flex items-center justify-between">
+            <span>Miejsce w plecaku: {backpackTotal}/{MAX_BACKPACK_CAPACITY} szt.</span>
+            <span>Brak śladu w historii mBanku ✓</span>
+          </div>
+        </div>
+
+        {feedback && (
+          <div
+            className={`rounded-xl border px-3 py-2 text-[11px] font-semibold ${
+              feedback.type === 'ok'
+                ? 'border-emerald-500/50 bg-emerald-950/60 text-emerald-200'
+                : 'border-rose-500/50 bg-rose-950/60 text-rose-200'
+            }`}
+          >
+            {feedback.text}
+          </div>
+        )}
+
+        <div className="space-y-2">
+          {DARKNET_FIREARM_ITEMS.map((item) => {
+            const ownedStack = backpack.find((b) => b.itemId === item.id && b.quantity > 0);
+            const ownedQty = ownedStack?.quantity ?? 0;
+            const isEquipped = equippedWeaponId === item.id;
+            const canAfford =
+              darkPayMethod === 'crypto_card'
+                ? cryptoState.cryptoBalancePln >= item.price
+                : (save.cashBalance || 0) >= item.price;
+
+            return (
+              <div
+                key={item.id}
+                className="rounded-xl border border-slate-800 bg-slate-900/95 p-3 space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm">{item.icon}</span>
+                      <span className="text-xs font-bold text-white">{item.name}</span>
+                      {ownedQty > 0 && (
+                        <span className="rounded bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                          Posiadasz: {ownedQty}
+                        </span>
+                      )}
+                      {isEquipped && (
+                        <span className="rounded bg-amber-500/20 border border-amber-400/50 px-1.5 py-0.5 text-[9px] font-black text-amber-200">
+                          ⚡ W RĘKU
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10px] font-mono text-purple-300 mt-0.5">
+                      {item.caliberLabel}
+                    </p>
+                  </div>
+                  <span className="font-mono text-xs font-black text-emerald-400 shrink-0">
+                    {formatPLN(item.price)}
+                  </span>
+                </div>
+
+                <p className="text-[10px] font-semibold text-rose-300 leading-snug">
+                  {item.effectSummary}
+                </p>
+                <p className="text-[10px] text-slate-400 leading-snug">{item.description}</p>
+
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  {ownedQty > 0 && item.militariaSlot === 'lethal_firearm' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!onUpdateSave) return;
+                        const eq = toggleEquipMilitariaItem(save, item.id);
+                        if (eq.error) {
+                          setFeedback({ type: 'err', text: eq.error });
+                        } else {
+                          onUpdateSave(eq.nextState);
+                          setFeedback({ type: 'ok', text: eq.message || '' });
+                        }
+                      }}
+                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                        isEquipped
+                          ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                          : 'border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
+                      }`}
+                    >
+                      {isEquipped ? 'Schowaj' : 'Wyposaż'}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={!canAfford || !onUpdateSave}
+                    onClick={() => {
+                      if (!onUpdateSave) return;
+                      const res = buyDarknetFirearmItem(save, item.id, 1, darkPayMethod);
+                      if (res.error) {
+                        setFeedback({ type: 'err', text: res.error });
+                      } else {
+                        onUpdateSave(res.nextState);
+                        setFeedback({ type: 'ok', text: res.message || 'Zamówiono anonimowo!' });
+                      }
+                    }}
+                    className={`flex-1 rounded-lg py-1.5 px-2.5 text-[11px] font-black cursor-pointer transition ${
+                      canAfford
+                        ? 'bg-purple-600 hover:bg-purple-500 text-white shadow'
+                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    {canAfford
+                      ? darkPayMethod === 'crypto_card'
+                        ? `₿ Kup anonimowo (${formatPLN(item.price)})`
+                        : `💵 Kup gotówką (${formatPLN(item.price)})`
+                      : `Za mało środków (${formatPLN(item.price)})`}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
 
   // =========================================================================
   // 1. ELECTRONET.PL — ONLINE ELECTRONICS STORE

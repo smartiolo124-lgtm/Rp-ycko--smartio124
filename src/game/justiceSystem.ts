@@ -288,9 +288,14 @@ export function evaluateJudicialDecisionFactors(params: {
     params.severity === 'drug_possession_large' ||
     params.severity === 'car_theft' ||
     params.severity === 'bike_robbery' ||
-    params.severity === 'financial_crime';
+    params.severity === 'financial_crime' ||
+    params.severity === 'homicide';
 
-  if (isHeavyCrime) {
+  if (params.severity === 'homicide') {
+    convictionRisk += 14;
+    sentenceMult += 0.35;
+    aggravating.push('Zbrodnia zabójstwa lub śmiertelnego pobicia (Art. 148 / Art. 156 § 3 KK)');
+  } else if (isHeavyCrime) {
     convictionRisk += 8;
     sentenceMult += 0.18;
     aggravating.push('Wysoki stopień społecznej szkodliwości zarzucanego czynu');

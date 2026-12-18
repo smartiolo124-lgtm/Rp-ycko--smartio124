@@ -59,6 +59,7 @@ export interface DriverCockpitOverlayProps {
   onSelectGearbox?: (g: 'P' | 'R' | 'N' | 'D' | 'S') => void;
   headlightsMode?: 'off' | 'drl' | 'low';
   onCycleHeadlights?: () => void;
+  customCockpitPhotoUrl?: string | null;
 }
 
 interface BrandCockpitProfile {
@@ -541,6 +542,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   onSelectGearbox,
   headlightsMode = 'off',
   onCycleHeadlights,
+  customCockpitPhotoUrl = null,
 }) => {
   const resolvedHasDriveModes = hasDriveModes ?? carHasFactoryDriveModes(car);
   const baseProfile = resolveCockpitProfile(car, driveMode, resolvedHasDriveModes);
@@ -708,6 +710,172 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   const hoodSurfaceGradient = isNight
     ? `linear-gradient(180deg, ${car.config.paintHex}d9 0%, ${car.config.paintHex}a8 52%, #090d16 100%)`
     : `linear-gradient(180deg, ${car.config.paintHex} 0%, ${car.config.paintHex}e0 68%, #111827 100%)`;
+
+  // Custom Uploaded Cockpit Scenery Photo Mode (real uploaded photo integrated over live 3D road windshield)
+  if (customCockpitPhotoUrl && cameraViewMode === 'cockpit') {
+    const cockpitHeightPct = Math.round(
+      Math.max(46, Math.min(68, 56 + hOff * 1.8 - pDeg * 1.1 + (zoomClamped - 1) * 14))
+    );
+    return (
+      <div className="pointer-events-none absolute inset-0 z-20 select-none overflow-hidden">
+        {/* Top Windshield Alert Badges (ISA / Speed / Radar / FCW) */}
+        {(adas.hasIsaTsr || fcwWarning || evasiveActive || popsBangsActive) && (
+          <div className="absolute left-1/2 -translate-x-1/2 top-14 z-25 flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full border border-white/15 bg-slate-950/80 backdrop-blur-xs shadow-md">
+            {adas.hasIsaTsr &&
+              (isOverSpeedLimit || (fotoradarAheadM !== null && fotoradarAheadM <= 350)) && (
+                <span
+                  className={`text-[9px] font-mono font-bold ${
+                    isOverSpeedLimit ? 'text-red-400' : 'text-emerald-300'
+                  }`}
+                >
+                  {isOverSpeedLimit
+                    ? `+${Math.round(Math.abs(speedKmh) - activeLimit)} km/h`
+                    : fotoradarAheadM !== null
+                      ? `Radar ${Math.round(fotoradarAheadM)}m`
+                      : ''}
+                </span>
+              )}
+            {popsBangsActive && (
+              <span className="text-[9px] font-mono font-bold text-amber-300">💥 Pops</span>
+            )}
+            {(fcwWarning || evasiveActive) && (
+              <span className="text-[9px] font-mono font-black text-white bg-red-600 rounded px-1.5 py-0.5 animate-pulse">
+                {evasiveActive ? '⚠️ Omijanie' : '⚠️ Hamowanie'}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Uploaded Cockpit Photo Anchored at Bottom with Feathered Top Blend to Live 3D Road */}
+        <div
+          className="absolute inset-x-0 bottom-0 overflow-hidden transition-transform duration-100"
+          style={{
+            height: `${cockpitHeightPct}%`,
+            transform: `translateY(${Math.round(dashShiftY * 0.5)}px) scale(${Math.max(1, dashScale)}) rotate(${(clampedSteer * 0.035).toFixed(2)}deg)`,
+            transformOrigin: 'bottom center',
+            WebkitMaskImage:
+              'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.45) 7%, rgba(0,0,0,0.92) 15%, #000 22%, #000 100%)',
+            maskImage:
+              'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.45) 7%, rgba(0,0,0,0.92) 15%, #000 22%, #000 100%)',
+          }}
+        >
+          <img
+            src={customCockpitPhotoUrl}
+            alt={`Kokpit ${car.config.brand} ${car.config.modelName}`}
+            className="w-full h-full object-cover object-bottom"
+            style={{
+              filter: isNight ? 'brightness(0.76) contrast(1.06)' : 'brightness(0.95)',
+            }}
+          />
+          <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/95 via-slate-950/55 to-transparent" />
+        </div>
+
+        {/* Compact Live Driving Telemetry & Controls Strip over Custom Cockpit */}
+        <div className="absolute inset-x-0 bottom-1.5 px-2 flex justify-center">
+          <div className="pointer-events-auto flex items-center gap-2 sm:gap-3 rounded-xl border border-white/15 bg-slate-950/88 backdrop-blur-md px-2.5 sm:px-3.5 py-1.5 text-white shadow-xl max-w-full overflow-x-auto">
+            <div className="flex items-baseline gap-1 shrink-0">
+              <span
+                className={`font-mono text-lg sm:text-xl font-black leading-none tabular-nums ${
+                  isOverSpeedLimit ? 'text-rose-400' : 'text-white'
+                }`}
+              >
+                {Math.round(Math.abs(speedKmh))}
+              </span>
+              <span className="text-[9px] font-mono text-slate-400">km/h</span>
+            </div>
+
+            <div className="h-5 w-px bg-white/15 shrink-0" />
+
+            <div className="hidden sm:flex flex-col leading-tight shrink-0 font-mono tabular-nums">
+              <span className="text-[8px] text-slate-400">OBROTY</span>
+              <span className="text-[10px] font-bold text-slate-200">
+                {Math.round(engineRunning ? rpm : 0)}
+              </span>
+            </div>
+
+            {gearbox && onSelectGearbox ? (
+              <div className="flex items-center gap-0.5 shrink-0">
+                {(['P', 'R', 'N', 'D', 'S'] as const).map((g) => {
+                  const active = gearbox === g;
+                  return (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => onSelectGearbox(g)}
+                      className={`text-[9px] font-mono font-black px-1.5 py-0.5 rounded cursor-pointer transition ${
+                        active
+                          ? g === 'R'
+                            ? 'bg-rose-600 text-white'
+                            : g === 'S'
+                              ? 'bg-orange-500 text-white'
+                              : g === 'D'
+                                ? 'bg-sky-500 text-white'
+                                : 'bg-slate-200 text-slate-950'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {g}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <span className="font-mono text-xs font-black text-sky-400 shrink-0">{gear}</span>
+            )}
+
+            <div className="flex items-center gap-2 text-[9px] font-mono tabular-nums shrink-0">
+              <span className={fuelPct <= 15 ? 'text-rose-400 font-bold' : 'text-emerald-400'}>
+                ⛽ {Math.round(fuelPct)}%
+              </span>
+              <span className={engineTempC > 106 ? 'text-rose-400 font-bold' : 'text-slate-300'}>
+                {Math.round(engineTempC)}°C
+              </span>
+            </div>
+
+            {onCycleHeadlights && (
+              <button
+                type="button"
+                onClick={onCycleHeadlights}
+                title="Przełącz światła"
+                className={`px-2 py-0.5 rounded border text-[9px] font-mono font-bold cursor-pointer shrink-0 ${
+                  headlightsMode !== 'off'
+                    ? 'border-emerald-400/75 bg-emerald-950 text-emerald-300'
+                    : 'border-slate-700 bg-slate-900 text-slate-400'
+                }`}
+              >
+                {headlightsMode === 'low' ? '💡' : headlightsMode === 'drl' ? 'DRL' : 'ŚW: 0'}
+              </button>
+            )}
+
+            {onToggleEngine && (
+              <button
+                type="button"
+                onClick={onToggleEngine}
+                title="Stacyjka / Zapłon"
+                className={`px-2 py-0.5 rounded border text-[9px] font-mono font-black cursor-pointer shrink-0 ${
+                  engineRunning
+                    ? 'border-emerald-400/80 bg-emerald-950 text-emerald-300'
+                    : 'border-rose-500 bg-rose-950 text-rose-200'
+                }`}
+              >
+                {engineRunning ? 'ON' : 'OFF'}
+              </button>
+            )}
+
+            {onOpenInfotainment && (
+              <button
+                type="button"
+                onClick={onOpenInfotainment}
+                className="px-2 py-0.5 rounded border border-sky-500/40 bg-sky-950/70 text-sky-300 text-[9px] font-semibold cursor-pointer shrink-0 truncate max-w-[110px]"
+              >
+                {destinationLabel || roadLabel}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const motoSpec = car.motoSpec;
   const isMotoOrQuad = Boolean(motoSpec);

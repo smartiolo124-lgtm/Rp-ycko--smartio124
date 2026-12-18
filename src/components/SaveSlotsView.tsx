@@ -2,6 +2,9 @@ import React, { useRef, useState } from 'react';
 import { Briefcase, Building2, Car, Check, Dices, Download, GraduationCap, MapPin, Palette, Play, Plus, RefreshCw, RotateCcw, Save, Sparkles, Upload, Users } from 'lucide-react';
 import {
   computeStartingPreview,
+  DRIVING_LICENSE_CATEGORIES,
+  DRIVING_LICENSE_CATEGORY_ORDER,
+  DrivingLicenseCategoryCode,
   formatDatePL,
   formatPLN,
   generateRandomPolishName,
@@ -114,6 +117,9 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
   const [birthDay, setBirthDay] = useState(1);
   const [startingMood, setStartingMood] = useState<Exclude<StartingHappinessMood, 'random'>>('moderate');
   const [appearance, setAppearance] = useState<PlayerAppearance>(() => appearanceFromPreset('kuba_street'));
+  const [autoDrivingLicenseEnabled, setAutoDrivingLicenseEnabled] = useState(false);
+  const [autoDrivingLicenseCategory, setAutoDrivingLicenseCategory] =
+    useState<DrivingLicenseCategoryCode>('B');
   const [confirmResetSlot, setConfirmResetSlot] = useState<SlotId | null>(null);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -161,6 +167,8 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     setCreatingSlot(slotId);
     setBirthMonth(9);
     setBirthDay(1);
+    setAutoDrivingLicenseEnabled(false);
+    setAutoDrivingLicenseCategory('B');
     rollStartFate(true);
   };
 
@@ -189,6 +197,8 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     parentsVehicle,
     familyProfile,
     parentsVehicles,
+    autoDrivingLicenseEnabled,
+    autoDrivingLicenseCategory,
   };
 
   const livePreview = computeStartingPreview(FIXED_STARTING_AGE, currentPreferences);
@@ -881,6 +891,80 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none"
                   />
                 </div>
+              </div>
+
+              {/* Opcjonalne automatyczne prawo jazdy */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-3">
+                <label className="flex items-start gap-3 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoDrivingLicenseEnabled}
+                    onChange={(e) => setAutoDrivingLicenseEnabled(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                  />
+                  <div className="space-y-0.5">
+                    <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Opcjonalnie: Automatyczne prawo jazdy po osiągnięciu wieku
+                    </span>
+                    <span className="block text-xs text-slate-500 dark:text-slate-400">
+                      Gdy Twoja postać ukończy wymagany wiek dla wybranej kategorii, egzamin w MORD zaliczy się automatycznie i dokument pojawi się od razu w mObywatelu.
+                    </span>
+                  </div>
+                </label>
+
+                {autoDrivingLicenseEnabled && (
+                  <div className="space-y-2.5 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Wybierz kategorię prawa jazdy
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {DRIVING_LICENSE_CATEGORY_ORDER.map((catCode) => {
+                        const spec = DRIVING_LICENSE_CATEGORIES[catCode];
+                        const isSelected = autoDrivingLicenseCategory === catCode;
+                        return (
+                          <button
+                            key={catCode}
+                            type="button"
+                            onClick={() => setAutoDrivingLicenseCategory(catCode)}
+                            className={`text-left rounded-lg border px-3 py-2 transition-all cursor-pointer ${
+                              isSelected
+                                ? 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 ring-1 ring-emerald-500'
+                                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-400 dark:hover:border-slate-600'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                                {spec.shortLabel}
+                              </span>
+                              <span className="font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                od {spec.minAgeYears} lat
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                              {spec.vehicleLabel}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {(() => {
+                      const chosenSpec = DRIVING_LICENSE_CATEGORIES[autoDrivingLicenseCategory];
+                      const prereqNote =
+                        autoDrivingLicenseCategory === 'CE'
+                          ? ' (wraz z wymaganymi kategoriami B oraz C)'
+                          : chosenSpec.prerequisiteCategory
+                            ? ` (wraz z wymaganą kategorią ${chosenSpec.prerequisiteCategory})`
+                            : '';
+                      return (
+                        <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                          {chosenSpec.minAgeYears <= FIXED_STARTING_AGE
+                            ? `Wybrano ${chosenSpec.shortLabel}${prereqNote} — odblokuje się natychmiast po starcie gry (masz ${FIXED_STARTING_AGE} lat).`
+                            : `Wybrano ${chosenSpec.shortLabel}${prereqNote} — zda się i aktywuje automatycznie w dniu ${chosenSpec.minAgeYears}. urodzin.`}
+                        </p>
+                      );
+                    })()}
+                  </div>
+                )}
               </div>
             </section>
 

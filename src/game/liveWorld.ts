@@ -380,7 +380,6 @@ export interface CityResidentialBuilding {
   walkPoint: Vec2;
   curbPoint: Vec2;
   carParkSpot: Vec2 & { angle: number };
-  carParkSpots: Array<Vec2 & { angle: number }>;
   propertyIds: PropertyId[];
   roofHex: string;
   facadeHex: string;
@@ -428,7 +427,6 @@ export interface HomeWorldLayout {
   walkPoint: Vec2;
   curbPoint: Vec2;
   drivewaySpot: Vec2 & { angle: number };
-  carParkSpots: Array<Vec2 & { angle: number }>;
   roofHex: string;
   facadeHex: string;
   accentHex: string;
@@ -647,6 +645,7 @@ export interface LiveTrafficCar {
   ownerInsideShopName?: string;
   engineRunning?: boolean;
   hasDriverInside?: boolean;
+  driverGender?: 'male' | 'female';
   forcedRideActive?: boolean;
 }
 
@@ -1156,28 +1155,21 @@ export interface MordLukCone {
 export const MORD_LUK_GEOMETRY = {
   laneHalfWidth: 38,
   straightStartX: MC_DX + 24690,
-  straightStartYMin: MC_DY + 1930,
+  straightStartYMin: MC_DY + 2010,
   straightStartYMax: MC_DY + 2310,
   arcCenterX: MC_DX + 24970,
   arcCenterY: MC_DY + 2310,
   arcRadius: 280,
   straightEndY: MC_DY + 2590,
   straightEndXMin: MC_DX + 24970,
-  straightEndXMax: MC_DX + 25290,
+  straightEndXMax: MC_DX + 25190,
   startSpawn: { x: MC_DX + 24690, y: MC_DY + 2075, angle: Math.PI / 2 },
-  truckStartSpawn: { x: MC_DX + 24690, y: MC_DY + 2035, angle: Math.PI / 2 },
-  ceCoupledStartSpawn: { x: MC_DX + 24690, y: MC_DY + 2052, angle: Math.PI / 2 },
-  startBox: sRect(24648, 1936, 84, 178),
-  endBox: sRect(25055, 2548, 224, 84),
+  startBox: sRect(24652, 2015, 76, 122),
+  endBox: sRect(25055, 2552, 126, 76),
   /** Additional maneuvering-yard stations for Category C and C+E practical exams */
-  skewParkBox: sRect(24815, 1935, 175, 92),
-  hillStartBox: sRect(25050, 1935, 170, 92),
-  rampDockBox: sRect(24510, 2675, 220, 110),
-  rampWallX: MC_DX + 24508,
-  /** C+E coupling bay in south-east yard (parked semi-trailer + offset tractor spawn) */
-  couplingBayRect: sRect(24975, 2675, 345, 130),
-  couplingTrailerPose: { x: MC_DX + 25055, y: MC_DY + 2745, angle: 0 },
-  couplingTractorSpawn: { x: MC_DX + 25225, y: MC_DY + 2718, angle: -0.1 },
+  skewParkBox: sRect(24855, 1985, 118, 86),
+  hillStartBox: sRect(25035, 1985, 132, 86),
+  rampDockBox: sRect(24525, 2655, 146, 88),
   waitingAreaRect: sRect(24510, 1910, 130, 90),
   examCarParkingPoint: { x: MC_DX + 24690, y: MC_DY + 2075, angle: Math.PI / 2 },
 };
@@ -1213,8 +1205,6 @@ export const MORD_LUK_CONES: MordLukCone[] = (() => {
   cones.push(
     { id: 'c_end_t1', x: MC_DX + 25085, y: g.straightEndY - off, kind: 'edge' },
     { id: 'c_end_b1', x: MC_DX + 25085, y: g.straightEndY + off, kind: 'edge' },
-    { id: 'c_end_t2', x: MC_DX + 25210, y: g.straightEndY - off, kind: 'edge' },
-    { id: 'c_end_b2', x: MC_DX + 25210, y: g.straightEndY + off, kind: 'edge' },
     { id: 'c_end_back_t', x: g.straightEndXMax + 4, y: g.straightEndY - 24, kind: 'stop_limit' },
     { id: 'c_end_back_b', x: g.straightEndXMax + 4, y: g.straightEndY + 24, kind: 'stop_limit' }
   );
@@ -1241,15 +1231,6 @@ function distanceToMordLukCenterline(px: number, py: number): number {
   return Math.min(d1, d2, d3);
 }
 
-export type MordExamVehicleMode = 'moto' | 'car_b' | 'truck_c_solo' | 'tractor_ce';
-
-export interface MordVehicleEvalOptions {
-  vehicleMode?: MordExamVehicleMode;
-  trailerCoupled?: boolean;
-  trailerAngle?: number;
-  parkedTrailer?: { x: number; y: number; angle: number } | null;
-}
-
 export interface MordLukEvaluation {
   inCorridor: boolean;
   touchedLine: boolean;
@@ -1266,56 +1247,18 @@ export interface MordLukEvaluation {
   rearLeftClearancePx: number;
   /** Clearance (in px) from the rear-right corner to the nearest lane line */
   rearRightClearancePx: number;
-  /** Articulated semi-trailer diagnostics */
-  jackknifeDeg: number;
-  trailerRearX: number;
-  trailerRearY: number;
-  rampRearClearancePx: number;
-  hitRampWall: boolean;
-  couplingKingpinDistPx: number;
-  couplingAngleDiffDeg: number;
-  /** True when all corners of vehicle (and coupled trailer) fit cleanly inside skewParkBox */
-  skewParkAlignedOk: boolean;
-}
-
-export function normalizeAngleDiffRad(a: number, b: number): number {
-  let d = a - b;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return d;
-}
-
-export function computeTrailerWorldPose(
-  tractorX: number,
-  tractorY: number,
-  tractorAngle: number,
-  trailerAngle: number,
-  hitchOffsetPx = 10,
-  trailerCenterFromHitchPx = 42
-): { hitchX: number; hitchY: number; trailerX: number; trailerY: number } {
-  const hitchX = tractorX - Math.cos(tractorAngle) * hitchOffsetPx;
-  const hitchY = tractorY - Math.sin(tractorAngle) * hitchOffsetPx;
-  const trailerX = hitchX - Math.cos(trailerAngle) * trailerCenterFromHitchPx;
-  const trailerY = hitchY - Math.sin(trailerAngle) * trailerCenterFromHitchPx;
-  return { hitchX, hitchY, trailerX, trailerY };
 }
 
 export function evaluateMordLukCarPosition(
   carX: number,
   carY: number,
-  carAngle: number,
-  options?: MordVehicleEvalOptions
+  carAngle: number
 ): MordLukEvaluation {
   const g = MORD_LUK_GEOMETRY;
-  const mode: MordExamVehicleMode = options?.vehicleMode ?? 'car_b';
-  const trailerCoupled = Boolean(options?.trailerCoupled && mode === 'tractor_ce');
-  const trailerAngle = options?.trailerAngle ?? carAngle;
-
-  const halfL = mode === 'truck_c_solo' ? 30 : mode === 'tractor_ce' ? 22 : mode === 'moto' ? 14 : 19;
-  const halfW = mode === 'truck_c_solo' ? 13 : mode === 'tractor_ce' ? 12.5 : mode === 'moto' ? 6.5 : 10.5;
-
   const cosA = Math.cos(carAngle);
   const sinA = Math.sin(carAngle);
+  const halfL = 19;
+  const halfW = 10.5;
   const localCorners = [
     { lx: halfL, ly: halfW },   // 0: front-right
     { lx: halfL, ly: -halfW },  // 1: front-left
@@ -1323,7 +1266,6 @@ export function evaluateMordLukCarPosition(
     { lx: -halfL, ly: -halfW }, // 3: rear-left
   ];
 
-  const allCornerWorldPts: Array<{ wx: number; wy: number }> = [];
   let maxCornerDist = 0;
   let hitConeId: string | null = null;
   let rearRightDist = 0;
@@ -1332,7 +1274,6 @@ export function evaluateMordLukCarPosition(
   localCorners.forEach((c, idx) => {
     const wx = carX + c.lx * cosA - c.ly * sinA;
     const wy = carY + c.lx * sinA + c.ly * cosA;
-    allCornerWorldPts.push({ wx, wy });
     const d = distanceToMordLukCenterline(wx, wy);
     if (d > maxCornerDist) maxCornerDist = d;
     if (idx === 2) rearRightDist = d;
@@ -1348,50 +1289,9 @@ export function evaluateMordLukCarPosition(
     }
   });
 
-  // Evaluate coupled semi-trailer corners (for C+E)
-  const hitchPose = computeTrailerWorldPose(carX, carY, carAngle, trailerAngle);
-  let trailerRearX = carX - halfL * cosA;
-  let trailerRearY = carY - halfL * sinA;
-
-  if (trailerCoupled) {
-    const tHalfL = 40;
-    const tHalfW = 13;
-    const cosT = Math.cos(trailerAngle);
-    const sinT = Math.sin(trailerAngle);
-    trailerRearX = hitchPose.trailerX - tHalfL * cosT;
-    trailerRearY = hitchPose.trailerY - tHalfL * sinT;
-    const tCorners = [
-      { lx: tHalfL, ly: tHalfW },
-      { lx: tHalfL, ly: -tHalfW },
-      { lx: -tHalfL, ly: tHalfW },
-      { lx: -tHalfL, ly: -tHalfW },
-    ];
-    tCorners.forEach((c, idx) => {
-      const wx = hitchPose.trailerX + c.lx * cosT - c.ly * sinT;
-      const wy = hitchPose.trailerY + c.lx * sinT + c.ly * cosT;
-      allCornerWorldPts.push({ wx, wy });
-      const d = distanceToMordLukCenterline(wx, wy);
-      if (d > maxCornerDist) maxCornerDist = d;
-      if (idx === 2) rearRightDist = d;
-      if (idx === 3) rearLeftDist = d;
-      if (!hitConeId) {
-        for (const cone of MORD_LUK_CONES) {
-          if (Math.hypot(wx - cone.x, wy - cone.y) < 11.5) {
-            hitConeId = cone.id;
-            break;
-          }
-        }
-      }
-    });
-  }
-
   if (!hitConeId) {
     for (const cone of MORD_LUK_CONES) {
       if (Math.hypot(carX - cone.x, carY - cone.y) < 16) {
-        hitConeId = cone.id;
-        break;
-      }
-      if (trailerCoupled && Math.hypot(hitchPose.trailerX - cone.x, hitchPose.trailerY - cone.y) < 16) {
         hitConeId = cone.id;
         break;
       }
@@ -1401,65 +1301,34 @@ export function evaluateMordLukCarPosition(
   const touchedLine = maxCornerDist > g.laneHalfWidth - 1;
   const leftLaneCompletely = maxCornerDist > g.laneHalfWidth + 16;
 
-  const isInsideRect = (x: number, y: number, r: Rect, pad = 4) =>
-    x >= r.x + pad && x <= r.x + r.w - pad && y >= r.y + pad && y <= r.y + r.h - pad;
-
   const inStartBox =
-    isInsideRect(carX, carY, g.startBox, 6) &&
-    (!trailerCoupled || isInsideRect(hitchPose.trailerX, hitchPose.trailerY, g.startBox, 4));
-
+    carX >= g.startBox.x + 8 &&
+    carX <= g.startBox.x + g.startBox.w - 8 &&
+    carY >= g.startBox.y + 16 &&
+    carY <= g.startBox.y + g.startBox.h - 14;
   const inEndBox =
-    isInsideRect(carX, carY, g.endBox, 6) &&
-    (!trailerCoupled || isInsideRect(hitchPose.trailerX, hitchPose.trailerY, g.endBox, 4));
-
-  const skewBoxPad = 4;
-  const skewCornersInside = allCornerWorldPts.every(
-    (p) =>
-      p.wx >= g.skewParkBox.x + skewBoxPad &&
-      p.wx <= g.skewParkBox.x + g.skewParkBox.w - skewBoxPad &&
-      p.wy >= g.skewParkBox.y + skewBoxPad &&
-      p.wy <= g.skewParkBox.y + g.skewParkBox.h - skewBoxPad
-  );
-  const skewHeadingOk =
-    Math.abs(normalizeAngleDiffRad(carAngle, 0)) < 0.22 ||
-    Math.abs(normalizeAngleDiffRad(carAngle, Math.PI)) < 0.22;
-  const skewTrailerAligned =
-    !trailerCoupled || Math.abs(normalizeAngleDiffRad(carAngle, trailerAngle)) < 0.16;
+    carX >= g.endBox.x + 14 &&
+    carX <= g.endBox.x + g.endBox.w - 14 &&
+    carY >= g.endBox.y + 8 &&
+    carY <= g.endBox.y + g.endBox.h - 8;
 
   const inSkewParkBox =
-    isInsideRect(carX, carY, g.skewParkBox, 8) &&
-    (!trailerCoupled || isInsideRect(hitchPose.trailerX, hitchPose.trailerY, g.skewParkBox, 4));
+    carX >= g.skewParkBox.x + 10 &&
+    carX <= g.skewParkBox.x + g.skewParkBox.w - 10 &&
+    carY >= g.skewParkBox.y + 10 &&
+    carY <= g.skewParkBox.y + g.skewParkBox.h - 10;
 
-  const skewParkAlignedOk = skewCornersInside && skewHeadingOk && skewTrailerAligned;
-
-  const inHillStartBox = isInsideRect(carX, carY, g.hillStartBox, 10);
-
-  const rampRearClearancePx = Math.round(trailerRearX - g.rampWallX);
-  const hitRampWall =
-    trailerRearX < g.rampWallX - 2 &&
-    trailerRearY >= g.rampDockBox.y - 10 &&
-    trailerRearY <= g.rampDockBox.y + g.rampDockBox.h + 10;
+  const inHillStartBox =
+    carX >= g.hillStartBox.x + 10 &&
+    carX <= g.hillStartBox.x + g.hillStartBox.w - 10 &&
+    carY >= g.hillStartBox.y + 10 &&
+    carY <= g.hillStartBox.y + g.hillStartBox.h - 10;
 
   const inRampDockBox =
-    trailerRearX >= g.rampWallX + 2 &&
-    trailerRearX <= g.rampWallX + 56 &&
-    trailerRearY >= g.rampDockBox.y + 12 &&
-    trailerRearY <= g.rampDockBox.y + g.rampDockBox.h - 12 &&
-    Math.abs(normalizeAngleDiffRad(trailerCoupled ? trailerAngle : carAngle, 0)) < 0.22 &&
-    (!trailerCoupled || Math.abs(normalizeAngleDiffRad(carAngle, trailerAngle)) < 0.18);
-
-  const parkedT = options?.parkedTrailer ?? g.couplingTrailerPose;
-  const parkedKingpinX = parkedT.x + Math.cos(parkedT.angle) * 42;
-  const parkedKingpinY = parkedT.y + Math.sin(parkedT.angle) * 42;
-  const couplingKingpinDistPx = Math.round(
-    Math.hypot(hitchPose.hitchX - parkedKingpinX, hitchPose.hitchY - parkedKingpinY)
-  );
-  const couplingAngleDiffDeg = Math.round(
-    (Math.abs(normalizeAngleDiffRad(carAngle, parkedT.angle)) * 180) / Math.PI
-  );
-  const jackknifeDeg = trailerCoupled
-    ? Math.round((Math.abs(normalizeAngleDiffRad(carAngle, trailerAngle)) * 180) / Math.PI)
-    : 0;
+    carX >= g.rampDockBox.x + 10 &&
+    carX <= g.rampDockBox.x + g.rampDockBox.w - 10 &&
+    carY >= g.rampDockBox.y + 10 &&
+    carY <= g.rampDockBox.y + g.rampDockBox.h - 10;
 
   return {
     inCorridor: !touchedLine && !hitConeId,
@@ -1474,14 +1343,6 @@ export function evaluateMordLukCarPosition(
     maxCornerDist,
     rearLeftClearancePx: Math.round(g.laneHalfWidth - rearLeftDist),
     rearRightClearancePx: Math.round(g.laneHalfWidth - rearRightDist),
-    jackknifeDeg,
-    trailerRearX,
-    trailerRearY,
-    rampRearClearancePx,
-    hitRampWall,
-    couplingKingpinDistPx,
-    couplingAngleDiffDeg,
-    skewParkAlignedOk,
   };
 }
 
@@ -3119,21 +2980,6 @@ function makeResidentialBuilding(params: {
   const doorWidth = 56;
   const doorX = Math.round(params.rect.x + params.rect.w / 2);
   const doorY = doorSide === 'south' ? params.rect.y + params.rect.h : params.rect.y;
-  const spot1 = {
-    x: Math.max(params.rect.x + 34, doorX - 100),
-    y: params.parkY,
-    angle: 0,
-  };
-  const spot2 = {
-    x: Math.min(params.rect.x + params.rect.w - 102, doorX + 68),
-    y: params.parkY,
-    angle: 0,
-  };
-  const spot3 = {
-    x: Math.min(params.rect.x + params.rect.w - 34, doorX + 136),
-    y: params.parkY,
-    angle: 0,
-  };
   return {
     id: params.id,
     name: params.name,
@@ -3150,8 +2996,7 @@ function makeResidentialBuilding(params: {
     outsidePoint: { x: doorX, y: doorSide === 'south' ? doorY + 26 : doorY - 26 },
     walkPoint: { x: doorX, y: params.walkY },
     curbPoint: { x: doorX, y: params.walkY },
-    carParkSpot: spot1,
-    carParkSpots: [spot1, spot2, spot3],
+    carParkSpot: { x: Math.max(params.rect.x + 48, doorX - 64), y: params.parkY, angle: 0 },
     propertyIds: [params.propertyId],
     roofHex: params.roofHex,
     facadeHex: params.facadeHex,
@@ -3657,11 +3502,6 @@ export const PARENTS_HOME_WORLD_LAYOUT: HomeWorldLayout = {
   walkPoint: { x: DOOR_X, y: NORTH_SIDEWALK_Y },
   curbPoint: { x: DOOR_X, y: NORTH_SIDEWALK_Y },
   drivewaySpot: { x: MC_DX + 562, y: MC_DY + 266, angle: Math.PI / 2 },
-  carParkSpots: [
-    { x: MC_DX + 562, y: MC_DY + 266, angle: Math.PI / 2 },
-    { x: MC_DX + 148, y: MC_DY + 334, angle: 0 },
-    { x: MC_DX + 398, y: MC_DY + 334, angle: 0 },
-  ],
   roofHex: '#475569',
   facadeHex: '#f1f5f9',
   accentHex: '#3b82f6',
@@ -3848,7 +3688,6 @@ function buildResidentialHomeLayout(b: CityResidentialBuilding): HomeWorldLayout
     walkPoint: b.walkPoint,
     curbPoint: b.curbPoint,
     drivewaySpot: b.carParkSpot,
-    carParkSpots: b.carParkSpots,
     roofHex: b.roofHex,
     facadeHex: b.facadeHex,
     accentHex: b.accentHex,
@@ -8332,11 +8171,6 @@ export function getLiveTrafficCarAngle(car: Pick<LiveTrafficCar, 'customAngle' |
   return car.lane === 0 ? Math.PI : 0;
 }
 
-export interface ShopIdlingControlState {
-  cooldownUntilMs: number;
-  spotSkipUntilMs?: Record<string, number>;
-}
-
 export function syncShopStandingCars(params: {
   existingTraffic: LiveTrafficCar[];
   parkedCars: LiveParkedCar[];
@@ -8345,7 +8179,6 @@ export function syncShopStandingCars(params: {
   playerY: number;
   currentTimeMinutes: number;
   stolenSpotCooldowns?: Record<string, number>;
-  idlingControl?: ShopIdlingControlState;
   nowMs: number;
 }): LiveTrafficCar[] {
   const {
@@ -8356,32 +8189,54 @@ export function syncShopStandingCars(params: {
     playerY,
     currentTimeMinutes,
     stolenSpotCooldowns,
-    idlingControl,
     nowMs,
   } = params;
 
   const existingBySpot = new Set<string>();
-  let existingIdlingCount = 0;
   for (const tc of existingTraffic) {
     if (tc.isShopStanding && tc.standingSpotId) {
       existingBySpot.add(tc.standingSpotId);
     }
-    if (tc.isShopStanding && tc.standingKind === 'idling_unattended') {
-      existingIdlingCount += 1;
-    }
   }
 
   const lighting = getDayNightLighting(currentTimeMinutes);
-  const spawnRadius = 3800;
-  const added: LiveTrafficCar[] = [];
+  const spawnRadius = 2600;
+  const maxStandingNearPlayer = lighting.isNight ? 1 : 2;
 
-  for (let i = 0; i < SHOP_STANDING_CAR_SPOTS.length; i++) {
+  // Despawn stale distant standing cars so spots re-roll naturally as the player moves around
+  const keptTraffic: LiveTrafficCar[] = [];
+  for (const tc of existingTraffic) {
+    if (
+      tc.isShopStanding &&
+      !tc.abandonedForPlayer &&
+      !tc.forcedRideActive &&
+      Math.hypot(tc.x - playerX, tc.y - playerY) > 3200
+    ) {
+      if (tc.standingSpotId) existingBySpot.delete(tc.standingSpotId);
+      continue;
+    }
+    keptTraffic.push(tc);
+  }
+
+  let activeStandingCount = keptTraffic.filter(
+    (tc) =>
+      tc.isShopStanding &&
+      !tc.abandonedForPlayer &&
+      Math.hypot(tc.x - playerX, tc.y - playerY) <= spawnRadius
+  ).length;
+
+  const added: LiveTrafficCar[] = [];
+  const shuffledSpotIndices = SHOP_STANDING_CAR_SPOTS.map((_, idx) => idx).sort(
+    () => Math.random() - 0.5
+  );
+
+  for (const i of shuffledSpotIndices) {
+    if (activeStandingCount >= maxStandingNearPlayer) break;
+
     const spot = SHOP_STANDING_CAR_SPOTS[i];
     if (existingBySpot.has(spot.id)) continue;
     const cooldownUntil = stolenSpotCooldowns?.[spot.id] ?? 0;
     if (cooldownUntil > nowMs) continue;
-    const skipUntil = idlingControl?.spotSkipUntilMs?.[spot.id] ?? 0;
-    if (skipUntil > nowMs) continue;
     if (Math.hypot(spot.x - playerX, spot.y - playerY) > spawnRadius) continue;
 
     // Prevent overlapping with LiveParkedCar break-in vehicles, player's own car, or nearby traffic
@@ -8398,7 +8253,7 @@ export function syncShopStandingCars(params: {
       }
     }
     if (!blocked) {
-      for (const tc of existingTraffic) {
+      for (const tc of keptTraffic) {
         if (Math.hypot(tc.x - spot.x, tc.y - spot.y) < 58) {
           blocked = true;
           break;
@@ -8415,37 +8270,31 @@ export function syncShopStandingCars(params: {
     }
     if (blocked) continue;
 
-    // Deterministic mix + night/day variety: at night fewer shops busy, but keep ~65% active for night gameplay
-    const isEven = i % 2 === 0;
-    if (lighting.isNight && i % 3 === 2) continue;
-
-    const canSpawnIdling =
-      existingIdlingCount < 1 &&
-      (!idlingControl || nowMs >= idlingControl.cooldownUntilMs);
-
-    let standingKind: 'idling_unattended' | 'occupied_waiting';
-    if (canSpawnIdling && Math.random() < (spot.defaultKind === 'idling_unattended' ? 0.2 : 0.1)) {
-      standingKind = 'idling_unattended';
-      existingIdlingCount += 1;
-      if (idlingControl) {
-        idlingControl.cooldownUntilMs = nowMs + 75_000 + Math.random() * 55_000;
-      }
-    } else if (spot.defaultKind === 'occupied_waiting' || Math.random() < 0.55) {
-      standingKind = 'occupied_waiting';
-    } else {
-      // Skip this spot temporarily so unattended idling spots can rotate later without flooding the map
-      if (idlingControl) {
-        if (!idlingControl.spotSkipUntilMs) idlingControl.spotSkipUntilMs = {};
-        idlingControl.spotSkipUntilMs[spot.id] = nowMs + 35_000 + Math.random() * 25_000;
+    // Much rarer spawn roll; failed spots enter a cooldown so shops aren't always occupied
+    const spawnChance = lighting.isNight ? 0.16 : 0.24;
+    if (Math.random() > spawnChance) {
+      if (stolenSpotCooldowns) {
+        stolenSpotCooldowns[spot.id] = nowMs + 75000 + Math.random() * 80000;
       }
       continue;
     }
+
+    const isEven = i % 2 === 0;
+    const standingKind: 'idling_unattended' | 'occupied_waiting' =
+      spot.defaultKind === 'idling_unattended'
+        ? Math.random() < 0.45
+          ? 'idling_unattended'
+          : 'occupied_waiting'
+        : Math.random() < 0.68
+          ? 'occupied_waiting'
+          : 'idling_unattended';
 
     const carClass: LiveCarClass = isEven
       ? pickRandom(['compact', 'sedan', 'suv'])
       : pickRandom(['sedan', 'suv', 'sport']);
     const meta = CLASS_META[carClass];
     const paintHex = pickRandom(CAR_PALETTE[carClass]);
+    const hasDriver = standingKind === 'occupied_waiting';
 
     added.push({
       id: `shop_stand_${spot.id}_${Math.floor(nowMs).toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
@@ -8469,11 +8318,17 @@ export function syncShopStandingCars(params: {
       standingBuildingName: spot.buildingName,
       ownerInsideShopName: standingKind === 'idling_unattended' ? spot.buildingName : undefined,
       engineRunning: true,
-      hasDriverInside: standingKind === 'occupied_waiting',
+      hasDriverInside: hasDriver,
+      driverGender: hasDriver ? (Math.random() < 0.45 ? 'female' : 'male') : undefined,
     });
+    activeStandingCount += 1;
   }
 
-  return added.length > 0 ? [...existingTraffic, ...added] : existingTraffic;
+  return added.length > 0
+    ? [...keptTraffic, ...added]
+    : keptTraffic.length !== existingTraffic.length
+      ? keptTraffic
+      : existingTraffic;
 }
 
 export interface SecludedLocationInfo {
@@ -8481,7 +8336,6 @@ export interface SecludedLocationInfo {
   terrainLabel: string;
   inForest: boolean;
   farOutsideVillageHouses: boolean;
-  isForestOrFieldFarFromBuildings: boolean;
   isSecluded: boolean;
   isNight: boolean;
   isDuskOrNight: boolean;
@@ -8594,20 +8448,13 @@ export function evaluateSecludedLocation(params: {
         ? 'urban'
         : 'open_rural';
 
-  const isForestOrFieldFarFromBuildings =
-    inForest ||
-    farOutsideVillageHouses ||
-    (terrainKind === 'open_rural' && nearestHouseDist >= 320);
-
   const terrainLabel =
     terrainKind === 'forest'
-      ? '🌲 Głęboki las (z dala od budynków)'
+      ? '🌲 Głęboki las (z dala od ludzi)'
       : terrainKind === 'far_village'
-        ? '🌾 Pole / wieś daleko poza domami'
+        ? '🌾 Wieś daleko poza domami'
         : terrainKind === 'open_rural'
-          ? nearestHouseDist >= 320
-            ? '🌾 Otwarte pole poza zabudową'
-            : '🛤️ Droga poza zabudową'
+          ? '🛤️ Droga poza zabudową'
           : '🏙️ Teren zabudowany (domy i sklepy)';
 
   return {
@@ -8615,7 +8462,6 @@ export function evaluateSecludedLocation(params: {
     terrainLabel,
     inForest,
     farOutsideVillageHouses,
-    isForestOrFieldFarFromBuildings,
     isSecluded,
     isNight,
     isDuskOrNight,
@@ -9099,6 +8945,8 @@ export function spawnTrafficCar(
     vehicleKind,
     trailerHex,
     braking: false,
+    hasDriverInside: true,
+    driverGender: Math.random() < 0.45 ? 'female' : 'male',
   };
 }
 
@@ -10164,7 +10012,10 @@ export type LiveSfxKind =
   | 'engine'
   | 'horn'
   | 'turn_tick'
-  | 'brake_soft';
+  | 'brake_soft'
+  | 'gunshot'
+  | 'knife_slash'
+  | 'punch';
 
 export type FootstepSurfaceKind = 'indoor' | 'pavement' | 'gravel' | 'sand' | 'grass';
 
@@ -10659,6 +10510,88 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.58);
+    } else if (kind === 'gunshot') {
+      // Sharp muzzle crack + low-end punch + short echo tail
+      const crackNoise = ctx.createBufferSource();
+      crackNoise.buffer = getPinkNoiseBuffer(ctx);
+      const crackFilter = ctx.createBiquadFilter();
+      crackFilter.type = 'bandpass';
+      crackFilter.frequency.setValueAtTime(1450, now);
+      crackFilter.frequency.exponentialRampToValueAtTime(260, now + 0.28);
+      crackFilter.Q.setValueAtTime(0.9, now);
+      const crackGain = ctx.createGain();
+      crackGain.gain.setValueAtTime(0.14, now);
+      crackGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+      crackNoise.connect(crackFilter);
+      crackFilter.connect(crackGain);
+      crackGain.connect(ctx.destination);
+      crackNoise.start(now, 0.1, 0.36);
+
+      const punchOsc = ctx.createOscillator();
+      const punchGain = ctx.createGain();
+      punchOsc.type = 'triangle';
+      punchOsc.frequency.setValueAtTime(170, now);
+      punchOsc.frequency.exponentialRampToValueAtTime(38, now + 0.14);
+      punchGain.gain.setValueAtTime(0.11, now);
+      punchGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+      punchOsc.connect(punchGain);
+      punchGain.connect(ctx.destination);
+      punchOsc.start(now);
+      punchOsc.stop(now + 0.17);
+    } else if (kind === 'knife_slash') {
+      // Quick metallic blade swish + sharp impact
+      const swishNoise = ctx.createBufferSource();
+      swishNoise.buffer = getPinkNoiseBuffer(ctx);
+      const swishFilter = ctx.createBiquadFilter();
+      swishFilter.type = 'highpass';
+      swishFilter.frequency.setValueAtTime(2100, now);
+      swishFilter.frequency.exponentialRampToValueAtTime(720, now + 0.12);
+      const swishGain = ctx.createGain();
+      swishGain.gain.setValueAtTime(0.001, now);
+      swishGain.gain.linearRampToValueAtTime(0.075, now + 0.025);
+      swishGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+      swishNoise.connect(swishFilter);
+      swishFilter.connect(swishGain);
+      swishGain.connect(ctx.destination);
+      swishNoise.start(now, 0.4, 0.16);
+
+      const hitOsc = ctx.createOscillator();
+      const hitGain = ctx.createGain();
+      hitOsc.type = 'sine';
+      hitOsc.frequency.setValueAtTime(210, now + 0.03);
+      hitOsc.frequency.exponentialRampToValueAtTime(68, now + 0.11);
+      hitGain.gain.setValueAtTime(0.055, now + 0.03);
+      hitGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+      hitOsc.connect(hitGain);
+      hitGain.connect(ctx.destination);
+      hitOsc.start(now + 0.03);
+      hitOsc.stop(now + 0.13);
+    } else if (kind === 'punch') {
+      // Heavy blunt strike thud
+      const thudOsc = ctx.createOscillator();
+      const thudGain = ctx.createGain();
+      thudOsc.type = 'sine';
+      thudOsc.frequency.setValueAtTime(145, now);
+      thudOsc.frequency.exponentialRampToValueAtTime(42, now + 0.13);
+      thudGain.gain.setValueAtTime(0.095, now);
+      thudGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+      thudOsc.connect(thudGain);
+      thudGain.connect(ctx.destination);
+      thudOsc.start(now);
+      thudOsc.stop(now + 0.16);
+
+      const slapNoise = ctx.createBufferSource();
+      slapNoise.buffer = getPinkNoiseBuffer(ctx);
+      const slapFilter = ctx.createBiquadFilter();
+      slapFilter.type = 'lowpass';
+      slapFilter.frequency.setValueAtTime(580, now);
+      const slapGain = ctx.createGain();
+      slapGain.gain.setValueAtTime(0.06, now);
+      slapGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+      slapNoise.connect(slapFilter);
+      slapFilter.connect(slapGain);
+      slapGain.connect(ctx.destination);
+      slapNoise.start(now, 0.7, 0.1);
     }
   } catch {
     // Ignore audio failures silently

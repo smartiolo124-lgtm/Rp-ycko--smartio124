@@ -748,6 +748,9 @@ export interface ZabkaItemSpec {
   stealthBonus?: number;
   lockpickBonus?: number;
   intimidationBonus?: number;
+  isLethalFirearm?: boolean;
+  isDarknetOnly?: boolean;
+  caliberLabel?: string;
 }
 
 export const ZABKA_ITEMS: ZabkaItemSpec[] = [
@@ -1462,6 +1465,140 @@ export const MILITARIA_ITEMS: ZabkaItemSpec[] = [
 ];
 
 // ============================================================================
+// 🧅 ANONIMOWY CZARNY RYNEK (.ONION) — PRAWDZIWA BROŃ PALNA (WYŁĄCZNIE DARKNET)
+// ============================================================================
+
+export const DARKNET_FIREARM_ITEMS: ZabkaItemSpec[] = [
+  {
+    id: 'gun_makarov_pm',
+    name: 'Pistolet Makarow PM 9×18 (Zatarty nr)',
+    price: 4800,
+    category: 'militaria',
+    militariaSlot: 'lethal_firearm',
+    icon: '🔫',
+    requiresAdult: false,
+    isAlcohol: false,
+    isLethalFirearm: true,
+    isDarknetOnly: true,
+    caliberLabel: '9×18mm Makarow · 8 nb.',
+    actionVerb: 'Wyposaż',
+    effectSummary: 'Ostra broń palna (96% zastraszenia + możliwość zastrzelenia podczas napadu lub kradzieży auta)',
+    intoxDelta: 0,
+    energyDelta: 0,
+    restDelta: 0,
+    stressDelta: 0,
+    intimidationBonus: 0.96,
+    description: 'Stalowy pistolet bojowy ze zeszlifowanym numerem seryjnym. Dostępny wyłącznie anonimowo w sieci .onion.',
+  },
+  {
+    id: 'gun_revolver_357',
+    name: 'Rewolwer .357 Magnum (Krótka lufa)',
+    price: 6500,
+    category: 'militaria',
+    militariaSlot: 'lethal_firearm',
+    icon: '🔫',
+    requiresAdult: false,
+    isAlcohol: false,
+    isLethalFirearm: true,
+    isDarknetOnly: true,
+    caliberLabel: '.357 Magnum · 6 nb.',
+    actionVerb: 'Wyposaż',
+    effectSummary: 'Ciężka ostra broń palna bez łusek na miejscu zdarzenia (97% zastraszenia + możliwość zabójstwa)',
+    intoxDelta: 0,
+    energyDelta: 0,
+    restDelta: 0,
+    stressDelta: 0,
+    intimidationBonus: 0.97,
+    description: 'Niezawodny bębenkowy .357 Magnum. Po strzale nie zostawia łusek na asfalcie ani w sklepie.',
+  },
+  {
+    id: 'gun_glock19_illegal',
+    name: 'Pistolet Glock 19 Gen5 (9×19mm Parabellum)',
+    price: 7900,
+    category: 'militaria',
+    militariaSlot: 'lethal_firearm',
+    icon: '🔫',
+    requiresAdult: false,
+    isAlcohol: false,
+    isLethalFirearm: true,
+    isDarknetOnly: true,
+    caliberLabel: '9×19mm Parabellum · 15 nb.',
+    actionVerb: 'Wyposaż',
+    effectSummary: 'Nowoczesna ostra broń palna z magazynkiem 15 szt. (98% zastraszenia + możliwość zabójstwa)',
+    intoxDelta: 0,
+    energyDelta: 0,
+    restDelta: 0,
+    stressDelta: 0,
+    intimidationBonus: 0.98,
+    description: 'Nielegalny Glock 19 z podziemia — błyskawiczna reakcja, maksymalna siła zastraszenia i pełna skuteczność śmiertelna.',
+  },
+  {
+    id: 'gun_sawed_off_12g',
+    name: 'Obrzyn Dubeltówka 12/70 (Skrócona)',
+    price: 9400,
+    category: 'militaria',
+    militariaSlot: 'lethal_firearm',
+    icon: '🔫',
+    requiresAdult: false,
+    isAlcohol: false,
+    isLethalFirearm: true,
+    isDarknetOnly: true,
+    caliberLabel: '12/70 Śrut · 2 lufy',
+    actionVerb: 'Wyposaż',
+    effectSummary: 'Brutalna siła rażenia z bliskiego dystansu (99% zastraszenia + natychmiastowe zabójstwo)',
+    intoxDelta: 0,
+    energyDelta: 0,
+    restDelta: 0,
+    stressDelta: 0,
+    intimidationBonus: 0.99,
+    description: 'Skrócona strzelba gładkolufowa — jeden widok lufy paraliżuje każdą ofiarę przy kasie lub za kierownicą.',
+  },
+  {
+    id: 'gun_skorpion_vz61',
+    name: 'Pistolet maszynowy Škorpion vz. 61',
+    price: 13500,
+    category: 'militaria',
+    militariaSlot: 'lethal_firearm',
+    icon: '🔫',
+    requiresAdult: false,
+    isAlcohol: false,
+    isLethalFirearm: true,
+    isDarknetOnly: true,
+    caliberLabel: '7.65×17mm Auto · 20 nb.',
+    actionVerb: 'Wyposaż',
+    effectSummary: 'Broń samoczynna z czarnego rynku (99% zastraszenia + najwyższy priorytet pościgu)',
+    intoxDelta: 0,
+    energyDelta: 0,
+    restDelta: 0,
+    stressDelta: 0,
+    intimidationBonus: 0.99,
+    description: 'Kompaktowy pistolet maszynowy ze składaną kolbą. Ekstremalnie niebezpieczna broń z anonimowego zrzutu .onion.',
+  },
+  {
+    id: 'ammo_live_9mm',
+    name: 'Amunicja ostra 9mm / .357 (Paczka 20 szt.)',
+    price: 480,
+    category: 'militaria',
+    militariaSlot: 'ammo',
+    icon: '🧨',
+    requiresAdult: false,
+    isAlcohol: false,
+    isPack: true,
+    packSize: 20,
+    isDarknetOnly: true,
+    caliberLabel: 'Ostra amunicja · 20 szt.',
+    actionVerb: 'Użyj',
+    effectSummary: '20 sztuk ostrej amunicji do broni palnej z czarnego rynku (.onion)',
+    intoxDelta: 0,
+    energyDelta: 0,
+    restDelta: 0,
+    stressDelta: 0,
+    intimidationBonus: 0.02,
+    description: 'Zapasowy komplet ostrej amunicji bez dokumentów i rejestracji.',
+  },
+];
+
+// ============================================================================
 // 🚲 SKLEP ROWEROWY — KATALOG ROWERÓW (OD NAJTAŃSZEGO DO NAJDROŻSZEGO)
 // ============================================================================
 
@@ -1977,6 +2114,7 @@ export function getZabkaItemById(id: string): ZabkaItemSpec | undefined {
     ZABKA_ITEMS.find((item) => item.id === mappedId) ??
     UBER_FOOD_ITEMS.find((item) => item.id === mappedId) ??
     MILITARIA_ITEMS.find((item) => item.id === mappedId) ??
+    DARKNET_FIREARM_ITEMS.find((item) => item.id === mappedId) ??
     getMedicationAsInventorySpec(mappedId)
   );
 }
@@ -1990,7 +2128,8 @@ export function isUnderBedStorableGear(spec: ZabkaItemSpec): boolean {
     spec.category === 'militaria' &&
     (spec.militariaSlot === 'balaclava' ||
       spec.militariaSlot === 'gloves' ||
-      spec.militariaSlot === 'knife')
+      spec.militariaSlot === 'knife' ||
+      spec.militariaSlot === 'lethal_firearm')
   );
 }
 
@@ -2109,7 +2248,11 @@ export const BIKE_CATALOG = BIKE_SHOP_CATALOG;
 export const getBikeCatalogById = getBikeSpecById;
 
 export function getMilitariaItemById(id: string): ZabkaItemSpec | undefined {
-  return MILITARIA_ITEMS.find((i) => i.id === id) ?? getZabkaItemById(id);
+  return (
+    MILITARIA_ITEMS.find((i) => i.id === id) ??
+    DARKNET_FIREARM_ITEMS.find((i) => i.id === id) ??
+    getZabkaItemById(id)
+  );
 }
 
 // ============================================================================

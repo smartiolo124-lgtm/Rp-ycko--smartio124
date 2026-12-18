@@ -54,6 +54,7 @@ import { PhoneAppId, SmartphoneOverlay } from './components/SmartphoneOverlay';
 import { evaluateParentsAutoEviction } from './game/adulthoodHousing';
 import { syncMordDocumentIssuanceTimer } from './game/mordSystem';
 import { advanceBankAmlCasesOnClock } from './game/bankAmlSystem';
+import { syncIdlingTheftOwnerDiscoveryTimer } from './game/carjackingSystem';
 import { SmugglingRouteModal } from './components/SmugglingRouteModal';
 import { TradingView } from './components/TradingView';
 import {
@@ -594,6 +595,11 @@ export default function App() {
     const amlSync = advanceBankAmlCasesOnClock(working);
     if (amlSync.changed) {
       working = amlSync.nextState;
+      didChange = true;
+    }
+    const idlingNoticeSync = syncIdlingTheftOwnerDiscoveryTimer(working);
+    if (idlingNoticeSync.changed) {
+      working = idlingNoticeSync.nextState;
       didChange = true;
     }
     const rentalSync = processExpiredVehicleRentals(working);

@@ -1,5 +1,10 @@
 import { EnterableBuildingSpec } from './liveWorld';
-import { getPlayerRobberyWeapon, PlayerRobberyWeaponInfo } from './carjackingSystem';
+import {
+  getPlayerWeaponCapabilities,
+  MurderMethod,
+  PlayerRobberyWeaponInfo,
+  UNARMED_FISTS_WEAPON,
+} from './carjackingSystem';
 import { pickJudgeForCase, updateCaseRegistryStatus } from './justiceSystem';
 import {
   CourtCaseRecord,
@@ -23,6 +28,9 @@ export type ShopRobberyAction =
   | 'threaten_kill'
   | 'threaten_verbal'
   | 'demand_all_cash'
+  | 'kill_firearm'
+  | 'kill_knife'
+  | 'kill_beating'
   | 'flee';
 
 export interface ShopClerkProfile {
@@ -38,13 +46,21 @@ export interface ShopRobberySession {
   shopName: string;
   serviceKey: string;
   weapon: PlayerRobberyWeaponInfo;
+  capabilities: {
+    lethalFirearmName: string | null;
+    knifeName: string | null;
+    hasGasPistolOnly: boolean;
+  };
   hasBalaclava: boolean;
   hasGloves: boolean;
+  wasDaylight: boolean;
   clerk: ShopClerkProfile;
   stage: ShopRobberyStage;
   fearLevel: number; // 0..100
   weaponShown: boolean;
   deathThreatened: boolean;
+  clerkKilled: boolean;
+  killMethod: MurderMethod | null;
   silentAlarmTriggered: boolean;
   witnessesCount: number;
   registerCashTotal: number; // Rolled strictly in 400..15000 PLN
@@ -53,6 +69,7 @@ export interface ShopRobberySession {
   statusNote: string;
   actionLog: Array<{ id: string; actor: 'player' | 'clerk' | 'system'; text: string }>;
   stressAccumulated: number;
+  energyCostAccumulated: number;
   finished: boolean;
 }
 
@@ -159,14 +176,13 @@ export function createShopRobberySession(
     serviceKey: string;
   }
 ): { session: ShopRobberySession | null; error?: string } {
-  const weapon = getPlayerRobberyWeapon(state);
-  if (!weapon) {
-    return {
-      session: null,
-      error:
-        'Potrzebujesz broni (nóż albo pistolet gazowy ze sklepu Militaria), żeby napaść na sklep!',
-    };
-  }
+  const caps = getPlayerWeaponCapabilities(state);
+  const weapon = caps.primary ?? UNARMED_FISTS_WEAPON;
+  const capabilities = {
+    lethalFirearmName: caps.lethalFirearm?.name ?? null,
+    knifeName: caps.knife?.name ?? null,
+    hasGasPistolOnly: Boolean(!caps.lethalFirearm && caps.gasPistol),
+  };
 
   const hasBalaclava = Boolean(state.equippedGear?.balaclavaId);
   const hasGloves = Boolean(state.equippedGear?.glovesId);
@@ -208,8 +224,10 @@ export function createShopRobberySession(
     shopName: params.shopName,
     serviceKey: params.serviceKey,
     weapon,
+    capabilities,
     hasBalaclava,
     hasGloves,
+    wasDaylight: isDay,
     clerk: {
       name: clerkName,
       roleLabel,
@@ -220,17 +238,22 @@ export function createShopRobberySession(
     fearLevel: hasBalaclava ? 22 : 10,
     weaponShown: false,
     deathThreatened: false,
+    clerkKilled: false,
+    killMethod: null,
     silentAlarmTriggered: false,
     witnessesCount,
     registerCashTotal,
     cashTaken: 0,
     clerkDialogue: initialDialogue,
-    statusNote: `Stoisz przy kasie (${params.shopName}). Najpierw wyciągnij i pokaż broń, potem groź zabiciem i każ oddać całą gotówkę z kasy!`,
+    statusNote:
+      weapon.kind === 'unarmed'
+        ? `Stoisz przy kasie (${params.shopName}) bez broni. Możesz zastraszyć obsługę pięściami albo pobić kasjera ze skutkiem śmiertelnym.`
+        : `Stoisz przy kasie (${params.shopName}). Możesz zastraszyć obsługę bronią lub użyć brutalnej eliminacji.`,
     actionLog: [
       {
         id: makeUid('log'),
         actor: 'system',
-        text: `Podchodzisz do lady w ${params.shopName}. Broń gotowa: ${weapon.icon} ${weapon.name}.`,
+        text: `Podchodzisz do lady w ${params.shopName}. Wyposażenie: ${weapon.icon} ${weapon.name}.`,
       },
       {
         id: makeUid('log'),
@@ -239,6 +262,7 @@ export function createShopRobberySession(
       },
     ],
     stressAccumulated: 5,
+    energyCostAccumulated: 0,
     finished: false,
   };
 
@@ -252,11 +276,83 @@ export function applyShopRobberyAction(
   if (session.finished) return session;
 
   const isGun = session.weapon.kind === 'firearm';
+  const isUnarmed = session.weapon.kind === 'unarmed';
   const nextLog = [...session.actionLog];
 
-  // 1. SHOW WEAPON
+  // 0. MURDER CLERK ACTIONS (Firearm / Knife / Beating)
+  if (action === 'kill_firearm' || action === 'kill_knife' || action === 'kill_beating') {
+    if (action === 'kill_firearm' && !session.capabilities.lethalFirearmName) {
+      return {
+        ...session,
+        statusNote: session.capabilities.hasGasPistolOnly
+          ? 'Pistolet gazowy z Militaria nie zabija! Potrzebujesz ostrej broni palnej ze strony .onion.'
+          : 'Nie masz ostrej broni palnej (kup ją na stronie .onion w przeglądarce).',
+      };
+    }
+    if (action === 'kill_knife' && !session.capabilities.knifeName) {
+      return {
+        ...session,
+        statusNote: 'Nie masz noża w plecaku ani w wyposażeniu.',
+      };
+    }
+
+    const killMethod: MurderMethod =
+      action === 'kill_firearm' ? 'firearm' : action === 'kill_knife' ? 'knife' : 'beating';
+    const payout = session.registerCashTotal;
+    const gunName = session.capabilities.lethalFirearmName || session.weapon.name;
+    const knifeName = session.capabilities.knifeName || session.weapon.name;
+
+    const playerLine =
+      killMethod === 'firearm'
+        ? `Podnosisz ${gunName} i oddajesz śmiertelny strzał w stronę kasjera, po czym sam otwierasz szufladę kasy!`
+        : killMethod === 'knife'
+          ? `Rzucasz się zza lady z nożem (${knifeName}) i zadajesz śmiertelne ciosy kasjerowi!`
+          : 'Przeskakujesz przez ladę i bijesz kasjera pięściami aż osuwa się nieprzytomny i bez pulsu na podłogę!';
+
+    const clerkLine =
+      killMethod === 'firearm'
+        ? '„NIE!!” *huk wystrzału rozrywa ciszę w sklepie — kasjer pada za ladą*'
+        : killMethod === 'knife'
+          ? '„AAA! Ratun—” *cisza za ladą*'
+          : '„Przestań, błagam!!” *kasjer przestaje się ruszać*';
+
+    const gunshotHearAlert = killMethod === 'firearm' && (session.wasDaylight || session.witnessesCount > 0);
+    const alarmNow = session.silentAlarmTriggered || gunshotHearAlert;
+
+    nextLog.push(
+      { id: makeUid('log'), actor: 'player', text: playerLine },
+      { id: makeUid('log'), actor: 'clerk', text: `${session.clerk.name}: ${clerkLine}` },
+      {
+        id: makeUid('log'),
+        actor: 'system',
+        text: `💀 Kasjer nie żyje. Wyciągasz cały utarg z kasy (+${payout.toLocaleString('pl-PL')} zł).`,
+      }
+    );
+
+    return {
+      ...session,
+      stage: 'loot_collected',
+      weaponShown: true,
+      deathThreatened: true,
+      clerkKilled: true,
+      killMethod,
+      silentAlarmTriggered: alarmNow,
+      fearLevel: 100,
+      cashTaken: payout,
+      clerkDialogue: clerkLine,
+      statusNote: `💀 Zabiłeś kasjera i zgarnąłeś całą kasę (+${payout.toLocaleString('pl-PL')} zł)! Uciekaj ze sklepu!`,
+      actionLog: nextLog,
+      stressAccumulated:
+        session.stressAccumulated + (killMethod === 'firearm' ? 22 : killMethod === 'knife' ? 26 : 24),
+      energyCostAccumulated:
+        session.energyCostAccumulated + (killMethod === 'beating' ? 14 : 2),
+      finished: true,
+    };
+  }
+
+  // 1. SHOW WEAPON / FISTS
   if (action === 'show_weapon') {
-    const baseGain = isGun ? 46 : 36;
+    const baseGain = isGun ? 46 : isUnarmed ? 20 : 36;
     const maskBonus = session.hasBalaclava ? 10 : 0;
     const persMod =
       session.clerk.personality === 'terrified'
@@ -268,10 +364,12 @@ export function applyShopRobberyAction(
 
     const playerLine = isGun
       ? `Wyciągasz ${session.weapon.name} i kładziesz palec na spuście: „TO JEST NAPAD! RĘCE NA LADĘ!”`
-      : `Wyciągasz ${session.weapon.name} zza kurtki i machasz przed twarzą kasjera: „TO NAPAD! ANI RUCHU!”`;
+      : isUnarmed
+        ? 'Wskakujesz przed ladę z zaciśniętymi pięściami: „TO JEST NAPAD! OTWIERAJ KASĘ!”'
+        : `Wyciągasz ${session.weapon.name} zza kurtki i machasz przed twarzą kasjera: „TO NAPAD! ANI RUCHU!”`;
 
     const clerkLine =
-      session.clerk.personality === 'stubborn'
+      session.clerk.personality === 'stubborn' || isUnarmed
         ? '„Spokojnie, człowieku! Tu wszędzie są kamery... Nie rób głupstw!”'
         : '„O Boże! Tylko nie rób mi krzywdy! Ręce mam w górze!”';
 
@@ -287,7 +385,9 @@ export function applyShopRobberyAction(
       fearLevel: nextFear,
       clerkDialogue: clerkLine,
       statusNote:
-        'Pokazałeś broń! Teraz zagroź zabiciem, żeby całkowicie złamać opór kasjera i kazać mu oddać WSZYSTKIE pieniądze z kasy.',
+        isUnarmed
+          ? 'Zastraszasz obsługę gołymi rękami! Możesz zagrozić pobiciem albo pobić kasjera, by przejąć utarg.'
+          : 'Pokazałeś broń! Teraz zagroź zabiciem, żeby całkowicie złamać opór kasjera i kazać mu oddać WSZYSTKIE pieniądze z kasy.',
       actionLog: nextLog,
       stressAccumulated: session.stressAccumulated + 7,
     };
@@ -504,7 +604,7 @@ export function commitShopRobberyToSave(
   const curLegal = state.legal;
 
   // If player aborted before showing weapon & took 0 cash -> no crime committed
-  if (cash === 0 && !session.weaponShown && !session.silentAlarmTriggered) {
+  if (cash === 0 && !session.weaponShown && !session.silentAlarmTriggered && !session.clerkKilled) {
     return {
       nextState: state,
       message: `Wyszedłeś ze sklepu (${session.shopName}) bez napadu.`,
@@ -515,70 +615,102 @@ export function commitShopRobberyToSave(
 
   const hasBalaclava = session.hasBalaclava;
   const hasGloves = session.hasGloves;
+  const isHomicide = Boolean(session.clerkKilled);
+  const isGunshot = session.killMethod === 'firearm';
+
   const reportedImmediately =
     !hasBalaclava ||
     session.silentAlarmTriggered ||
-    session.witnessesCount >= 2 ||
-    cash >= 7500;
+    session.witnessesCount >= (isHomicide ? 1 : 2) ||
+    (isGunshot && wasDaylight) ||
+    (!isHomicide && cash >= 7500);
 
-  const wantedDelta =
-    cash >= 10000
+  const wantedDelta = isHomicide
+    ? isGunshot
+      ? 4
+      : 3
+    : cash >= 10000
       ? 3
       : session.deathThreatened || !hasBalaclava || session.silentAlarmTriggered
         ? 2
         : 1;
 
-  const estimatedFine = clamp(Math.round(4000 + cash * 1.25), 4000, 28000);
-  const estimatedPrisonDays = clamp(
-    Math.round(540 + cash * 0.14 + (session.deathThreatened ? 180 : 0)),
-    540,
-    2555
-  );
+  const estimatedFine = isHomicide
+    ? clamp(Math.round(25000 + cash * 2), 25000, 85000)
+    : clamp(Math.round(4000 + cash * 1.25), 4000, 28000);
+  const estimatedPrisonDays = isHomicide
+    ? session.killMethod === 'beating'
+      ? 4380
+      : 9125
+    : clamp(Math.round(540 + cash * 0.14 + (session.deathThreatened ? 180 : 0)), 540, 2555);
 
-  const crimeTitle =
-    cash > 0
+  const killVerb =
+    session.killMethod === 'firearm'
+      ? 'Zabójstwo z broni palnej i napad na sklep'
+      : session.killMethod === 'knife'
+        ? 'Zabójstwo nożem i napad na sklep'
+        : 'Śmiertelne pobicie kasjera i napad na sklep';
+
+  const crimeTitle = isHomicide
+    ? `💀 ${killVerb}: ${session.shopName} (+${cash.toLocaleString('pl-PL')} zł)`
+    : cash > 0
       ? `Napad z bronią na sklep: ${session.shopName} (+${cash.toLocaleString('pl-PL')} zł)`
       : `Usiłowanie napadu z bronią: ${session.shopName}`;
 
-  const crimeDesc =
-    cash > 0
-      ? `Zastraszenie obsługi (${session.clerk.name}) przy użyciu ${session.weapon.name}${
+  const usedToolName =
+    session.killMethod === 'firearm'
+      ? session.capabilities.lethalFirearmName || session.weapon.name
+      : session.killMethod === 'knife'
+        ? session.capabilities.knifeName || session.weapon.name
+        : session.killMethod === 'beating'
+          ? 'Gołe pięści (Pobicie)'
+          : session.weapon.name;
+
+  const crimeDesc = isHomicide
+    ? `${killVerb} (${session.clerk.name}) przy użyciu: ${usedToolName} oraz zabór ${cash.toLocaleString('pl-PL')} zł z kasy (${session.shopName}).`
+    : cash > 0
+      ? `Zastraszenie obsługi (${session.clerk.name}) przy użyciu ${usedToolName}${
           session.deathThreatened ? ' z groźbą pozbawienia życia' : ''
         } i zabór ${cash.toLocaleString('pl-PL')} zł z kasy fiskalnej (${session.shopName}).`
-      : `Groźba użycia broni (${session.weapon.name}) wobec obsługi sklepu ${session.shopName}.`;
+      : `Groźba użycia broni (${usedToolName}) wobec obsługi sklepu ${session.shopName}.`;
 
   const caseNumber = `II K ${120 + Math.floor(Math.random() * 860)}/26`;
   const assignedJudge = pickJudgeForCase(cash + state.currentTimeMinutes + session.witnessesCount * 17);
   const evidenceItems = [
-    `Zeznanie kasjera (${session.clerk.name}) — ${session.shopName}`,
+    isHomicide
+      ? `Oględziny miejsca zbrodni w ${session.shopName} (ofiara: ${session.clerk.name})`
+      : `Zeznanie kasjera (${session.clerk.name}) — ${session.shopName}`,
     ...(hasBalaclava
       ? ['Nagranie CCTV ze sklepu (sprawca w kominiarce — brak rysopisu twarzy)']
       : ['⚠️ Wyraźne nagranie twarzy z kamer CCTV nad kasą (bezpośrednia identyfikacja)']),
     ...(hasGloves
       ? ['Brak odcisków palców na ladzie (sprawca miał rękawiczki)']
       : ['Zabezpieczone odciski palców przy kasie fiskalnej']),
-    ...(session.silentAlarmTriggered
-      ? ['Zapis z cichego przycisku alarmowego 112']
-      : []),
+    ...(session.silentAlarmTriggered ? ['Zapis z cichego przycisku alarmowego 112 / zgłoszenie huku'] : []),
   ];
 
+  const severity = isHomicide ? 'homicide' : 'car_theft';
   const courtCase: CourtCaseRecord = {
     id: makeUid('case_shop'),
     caseNumber,
     filedDate: state.currentDate,
     charges: [
       crimeTitle,
-      session.deathThreatened
-        ? 'Art. 280 § 2 KK — Rozbój z bronią i groźbą zabójstwa'
-        : 'Art. 280 § 1 KK — Rozbój w placówce handlowej',
+      isHomicide
+        ? session.killMethod === 'beating'
+          ? 'Art. 156 § 3 KK — Śmiertelne pobicie przy rozboju'
+          : 'Art. 148 § 1 KK — Zabójstwo w związku z rozbojem'
+        : session.deathThreatened
+          ? 'Art. 280 § 2 KK — Rozbój z bronią i groźbą zabójstwa'
+          : 'Art. 280 § 1 KK — Rozbój w placówce handlowej',
     ],
     summary: crimeDesc,
-    severity: 'car_theft',
+    severity,
     status: 'awaiting_plea',
     proceedingStatus: 'PODEJRZANY',
     basePrisonDays: estimatedPrisonDays,
     baseFineAmount: estimatedFine,
-    victimDamagesPln: cash,
+    victimDamagesPln: isHomicide ? cash + 50000 : cash,
     judgeProfile: assignedJudge,
     evidenceStrength: !hasBalaclava ? 'strong' : 'weak',
     evidenceItems,
@@ -586,24 +718,24 @@ export function commitShopRobberyToSave(
 
   const nextWantedLevel = clamp(
     Math.max(curLegal.wantedLevel || 0, 0) + wantedDelta,
-    1,
+    isHomicide ? 3 : 1,
     5
   );
 
   let nextLegal: LegalState;
-  if (!hasBalaclava || session.silentAlarmTriggered) {
+  if (!hasBalaclava || session.silentAlarmTriggered || (isHomicide && session.witnessesCount > 0)) {
     const nextRegistry = updateCaseRegistryStatus(
       curLegal.caseRegistry,
       caseNumber,
       'PODEJRZANY',
       state.currentDate,
-      'Rozbój z ustalonym rysopisem / alarmem',
+      isHomicide ? 'Zabójstwo i rozbój w sklepie' : 'Rozbój z ustalonym rysopisem / alarmem',
       !hasBalaclava
-        ? `Kamery CCTV w ${session.shopName} zarejestrowały twarz sprawcy — wszczęto poszukiwania.`
-        : `Uruchomiono cichy alarm napadowy w ${session.shopName} — patrole szukają podejrzanego.`,
+        ? `Kamery CCTV w ${session.shopName} zarejestrowały twarz sprawcy — wszczęto obławę.`
+        : `Zgłoszono alarm w ${session.shopName} — patrole jadą na miejsce.`,
       {
         title: crimeTitle,
-        crimeCategory: 'Rozbój w sklepie (Art. 280 KK)',
+        crimeCategory: isHomicide ? 'Zabójstwo podczas napadu (Art. 148 KK)' : 'Rozbój w sklepie (Art. 280 KK)',
         perpetratorKnown: true,
         evidenceSummary: evidenceItems,
         judgeName: assignedJudge.name,
@@ -615,41 +747,41 @@ export function commitShopRobberyToSave(
       wantedByPolice: true,
       wantedLevel: nextWantedLevel,
       wantedReason: crimeTitle,
-      wantedSeverity: 'car_theft',
+      wantedSeverity: severity,
       wantedEstimatedFine: Math.max(curLegal.wantedEstimatedFine || 0, estimatedFine),
-      wantedEstimatedPrisonDays: Math.min(
-        3650,
-        Math.max(curLegal.wantedEstimatedPrisonDays || 0, estimatedPrisonDays)
+      wantedEstimatedPrisonDays: Math.max(
+        curLegal.wantedEstimatedPrisonDays || 0,
+        estimatedPrisonDays
       ),
       pendingCourtCases: [courtCase, ...(curLegal.pendingCourtCases || [])],
       caseRegistry: nextRegistry,
       lastLegalNotice: {
         id: makeUid('ln_shop'),
         text: !hasBalaclava
-          ? `🚨 112: Kamery CCTV w ${session.shopName} nagrały Twoją twarz! Status sprawy: PODEJRZANY / POSZUKIWANY (${'★'.repeat(nextWantedLevel)}).`
-          : `🚨 112: Alarm napadowy w ${session.shopName}! Radiowozy jadą na miejsce (${'★'.repeat(nextWantedLevel)}).`,
+          ? `🚨 112: Kamery CCTV w ${session.shopName} nagrały Twoją twarz! Poziom obławy: ${'★'.repeat(nextWantedLevel)}.`
+          : `🚨 112: Alarm w ${session.shopName}! Radiowozy jadą na miejsce (${'★'.repeat(nextWantedLevel)}).`,
         tone: 'danger',
         date: state.currentDate,
       },
     };
     nextLegal = { ...updated, status: deriveLegalStatusSimple(updated) };
   } else {
-    // Masked perpetrator without silent alarm -> unknown perpetrator investigation (NOT wanted yet!)
-    const invHours = 12 + Math.floor(Math.random() * 14);
-    const idChance = hasGloves ? 0.14 : 0.36;
+    // Masked perpetrator without silent alarm / witnesses -> unknown perpetrator investigation (NOT wanted yet!)
+    const invHours = isHomicide ? 20 + Math.floor(Math.random() * 14) : 12 + Math.floor(Math.random() * 14);
+    const idChance = hasGloves ? 0.14 : 0.38;
     const invStatus = hasGloves && session.witnessesCount === 0 ? 'NIEWYKRYTA' : 'W_TRAKCIE_DOCHODZENIA';
     const nextRegistry = updateCaseRegistryStatus(
       curLegal.caseRegistry,
       caseNumber,
       invStatus,
       state.currentDate,
-      'Zgłoszenie rozboju — sprawca nieustalony',
+      isHomicide ? 'Zabójstwo w sklepie — sprawca nieznany' : 'Zgłoszenie rozboju — sprawca nieustalony',
       hasGloves
-        ? `Sprawca w kominiarce i rękawiczkach (${session.shopName}). Policja nie ustaliła tożsamości sprawcy — brak podstaw do zatrzymania.`
-        : `Sprawca w kominiarce (${session.shopName}). Policja zabezpiecza ślady i prowadzi dochodzenie w sprawie.`,
+        ? `Sprawca w kominiarce i rękawiczkach (${session.shopName}). Policja nie ustaliła tożsamości sprawcy.`
+        : `Sprawca w kominiarce (${session.shopName}). Policja zabezpiecza ślady biologiczne i prowadzi śledztwo.`,
       {
         title: crimeTitle,
-        crimeCategory: 'Rozbój w sklepie — sprawca nieznany',
+        crimeCategory: isHomicide ? 'Zabójstwo w sklepie — sprawca nieznany' : 'Rozbój w sklepie — sprawca nieznany',
         perpetratorKnown: false,
         evidenceSummary: evidenceItems,
       }
@@ -657,6 +789,7 @@ export function commitShopRobberyToSave(
     const updated: LegalState = {
       ...curLegal,
       wantedLevel: Math.max(curLegal.wantedLevel || 0, reportedImmediately ? 1 : 0),
+      wantedSeverity: isHomicide ? 'homicide' : curLegal.wantedSeverity,
       caseRegistry: nextRegistry,
       activeInvestigation: curLegal.activeInvestigation ?? {
         id: makeUid('inv_shop'),
@@ -667,7 +800,7 @@ export function commitShopRobberyToSave(
         identificationChance: idChance,
         wasDaylight,
         alarmTriggered: false,
-        severity: 'car_theft',
+        severity,
         estimatedFine,
         estimatedPrisonDays,
         proceedingStatus: invStatus,
@@ -679,7 +812,9 @@ export function commitShopRobberyToSave(
       },
       lastLegalNotice: {
         id: makeUid('ln_shop'),
-        text: `🚔 Zgłoszono napad na ${session.shopName} (sprawca nieznany — ${invStatus === 'NIEWYKRYTA' ? 'NIEWYKRYTA' : 'W TRAKCIE DOCHODZENIA'}). Bez dowodów tożsamości policja nie może Cię zatrzymać.`,
+        text: isHomicide
+          ? `💀 Zabiłeś kasjera w ${session.shopName} bez świadków (kominiarka ukryła twarz). Śledztwo w toku — uciekaj z miejsca zbrodni!`
+          : `🚔 Zgłoszono napad na ${session.shopName} (sprawca nieznany — ${invStatus === 'NIEWYKRYTA' ? 'NIEWYKRYTA' : 'W TRAKCIE DOCHODZENIA'}).`,
         tone: 'warning',
         date: state.currentDate,
       },
@@ -690,29 +825,39 @@ export function commitShopRobberyToSave(
   const eventItem: LifeEventItem = {
     id: makeUid('ev_shop_rob'),
     date: state.currentDate,
-    title:
-      cash > 0
+    title: isHomicide
+      ? `💀 Zabójstwo i napad na ${session.shopName}: +${cash.toLocaleString('pl-PL')} zł`
+      : cash > 0
         ? `Napad na ${session.shopName}: +${cash.toLocaleString('pl-PL')} zł`
         : `Nieudany napad na ${session.shopName}`,
     description: crimeDesc,
-    tone: cash > 0 ? 'warning' : 'negative',
+    tone: isHomicide || cash === 0 ? 'negative' : 'warning',
     amount: cash > 0 ? cash : undefined,
   };
 
   const nextState: SaveGame = {
     ...state,
     cashBalance: (state.cashBalance || 0) + cash,
+    energy: clamp((state.energy || 100) - (session.energyCostAccumulated || 0), 5, 100),
     stress: clamp((state.stress || 0) + session.stressAccumulated, 0, 100),
     illegalEarningsTotal: (state.illegalEarningsTotal || 0) + cash,
-    recentCrimeInStolenOrLoot: cash > 0 ? true : state.recentCrimeInStolenOrLoot,
+    criminalRecordCount: (state.criminalRecordCount || 0) + (isHomicide ? 1 : 0),
+    murderCount: (state.murderCount || 0) + (isHomicide ? 1 : 0),
+    recentCrimeInStolenOrLoot: cash > 0 || isHomicide ? true : state.recentCrimeInStolenOrLoot,
     legal: nextLegal,
     events: [eventItem, ...(state.events || [])].slice(0, 120),
   };
 
-  const dispatchPoliceNow = !hasBalaclava || session.silentAlarmTriggered || nextWantedLevel >= 2;
+  const dispatchPoliceNow =
+    !hasBalaclava || session.silentAlarmTriggered || (isHomicide && session.witnessesCount > 0) || nextWantedLevel >= 2;
 
-  const message =
-    cash > 0
+  const message = isHomicide
+    ? `💀 ${killVerb} (${session.shopName})! Zgarnięto +${cash.toLocaleString('pl-PL')} zł.${
+        dispatchPoliceNow
+          ? ' 🚨 Trwa obława policji — uciekaj natychmiast!'
+          : ' 🎭 Kominiarka ukryła twarz i nie włączono alarmu — zniknij zanim policja odkryje ciało!'
+      }`
+    : cash > 0
       ? `💵 Napad na ${session.shopName} udany! Zgarnięto +${cash.toLocaleString('pl-PL')} zł z kasy.${
           !hasBalaclava
             ? ' 🚨 Kamery CCTV nagrały Twoją twarz — uciekaj przed policją!'

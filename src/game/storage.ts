@@ -91,6 +91,9 @@ import {
   PrisonState,
   PropertyId,
   RealEstateState,
+  RestrainedCaptiveLocation,
+  RestrainedCaptiveRecord,
+  RestraintMode,
   SmugglingBaronId,
   SmugglingOffer,
   SmugglingState,
@@ -282,7 +285,12 @@ export function normalizeSaveGame(
           identificationChance: Math.max(0.05, Math.min(0.95, Number(rawInv.identificationChance) || 0.4)),
           wasDaylight: Boolean(rawInv.wasDaylight),
           alarmTriggered: Boolean(rawInv.alarmTriggered),
-          severity: rawInv.severity === 'car_theft' ? 'car_theft' : 'break_in',
+          severity:
+            rawInv.severity === 'homicide'
+              ? 'homicide'
+              : rawInv.severity === 'car_theft'
+                ? 'car_theft'
+                : 'break_in',
           estimatedFine: Math.max(500, Math.round(Number(rawInv.estimatedFine) || 1500)),
           estimatedPrisonDays: Math.max(5, Math.round(Number(rawInv.estimatedPrisonDays) || 14)),
           isFailedVehicleTheft: Boolean(rawInv.isFailedVehicleTheft),
@@ -310,6 +318,7 @@ export function normalizeSaveGame(
     'financial_crime',
     'drug_possession_small',
     'drug_possession_large',
+    'homicide',
   ]);
   const rawPrison = rawLegal?.prisonSentence;
   const rawAppeal = rawPrison?.appeal;
@@ -605,7 +614,12 @@ export function normalizeSaveGame(
             typeof rawWarrant.crimeLabel === 'string'
               ? rawWarrant.crimeLabel
               : 'Podejrzenie kradzieży mienia',
-          severity: rawWarrant.severity === 'car_theft' ? 'car_theft' : 'break_in',
+          severity:
+            rawWarrant.severity === 'homicide'
+              ? 'homicide'
+              : rawWarrant.severity === 'car_theft'
+                ? 'car_theft'
+                : 'break_in',
           estimatedFine: Math.max(500, Math.round(Number(rawWarrant.estimatedFine) || 2000)),
           estimatedPrisonDays: Math.max(5, Math.round(Number(rawWarrant.estimatedPrisonDays) || 14)),
           triggerBasis:
@@ -679,7 +693,9 @@ export function normalizeSaveGame(
     wantedByPolice,
     wantedReason: typeof rawLegal?.wantedReason === 'string' ? rawLegal.wantedReason : null,
     wantedSeverity:
-      rawLegal?.wantedSeverity === 'car_theft' || rawLegal?.wantedSeverity === 'break_in'
+      rawLegal?.wantedSeverity === 'car_theft' ||
+      rawLegal?.wantedSeverity === 'break_in' ||
+      rawLegal?.wantedSeverity === 'homicide'
         ? rawLegal.wantedSeverity
         : null,
     wantedEstimatedFine: Math.max(0, Math.round(Number(rawLegal?.wantedEstimatedFine) || 0)),
@@ -1718,6 +1734,18 @@ export function normalizeSaveGame(
         ? rawPrefs.friendsRelation
         : 'wspierajacy',
     appearance: rawPrefs?.appearance ? normalizePlayerAppearance(rawPrefs.appearance) : undefined,
+    autoDrivingLicenseEnabled: Boolean(rawPrefs?.autoDrivingLicenseEnabled),
+    autoDrivingLicenseCategory:
+      rawPrefs?.autoDrivingLicenseCategory === 'AM' ||
+      rawPrefs?.autoDrivingLicenseCategory === 'A1' ||
+      rawPrefs?.autoDrivingLicenseCategory === 'A2' ||
+      rawPrefs?.autoDrivingLicenseCategory === 'A' ||
+      rawPrefs?.autoDrivingLicenseCategory === 'B' ||
+      rawPrefs?.autoDrivingLicenseCategory === 'C' ||
+      rawPrefs?.autoDrivingLicenseCategory === 'CE' ||
+      rawPrefs?.autoDrivingLicenseCategory === 'D'
+        ? rawPrefs.autoDrivingLicenseCategory
+        : 'B',
   };
 
   const normalizedPlayerName =
@@ -2562,6 +2590,57 @@ export function normalizeSaveGame(
           },
         ],
     galleryPhotos: Array.isArray(raw.galleryPhotos) ? raw.galleryPhotos : [],
+    restrainedCaptives: Array.isArray(raw.restrainedCaptives)
+      ? (raw.restrainedCaptives as Partial<RestrainedCaptiveRecord>[])
+          .filter(
+            (c): c is RestrainedCaptiveRecord =>
+              Boolean(c && typeof c.id === 'string' && typeof c.name === 'string')
+          )
+          .map((c) => {
+            const restraint: RestraintMode =
+              c.restraint === 'hands' || c.restraint === 'legs' || c.restraint === 'hands_and_legs'
+                ? c.restraint
+                : 'hands_and_legs';
+            const location: RestrainedCaptiveLocation =
+              c.location === 'escorting' ||
+              c.location === 'backseat' ||
+              c.location === 'trunk' ||
+              c.location === 'home'
+                ? c.location
+                : 'backseat';
+            return {
+              ...c,
+              age: typeof c.age === 'number' && Number.isFinite(c.age) ? c.age : 32,
+              shirtHex: typeof c.shirtHex === 'string' ? c.shirtHex : '#334155',
+              hairHex: typeof c.hairHex === 'string' ? c.hairHex : '#1e293b',
+              skinHex: typeof c.skinHex === 'string' ? c.skinHex : '#f1c27d',
+              restraint,
+              location,
+              cashOnHand: typeof c.cashOnHand === 'number' && Number.isFinite(c.cashOnHand) ? Math.max(0, c.cashOnHand) : 0,
+              cashTaken: Boolean(c.cashTaken),
+              bankBalancePln:
+                typeof c.bankBalancePln === 'number' && Number.isFinite(c.bankBalancePln)
+                  ? Math.max(0, c.bankBalancePln)
+                  : 0,
+              onlineLoanMaxPln:
+                typeof c.onlineLoanMaxPln === 'number' && Number.isFinite(c.onlineLoanMaxPln)
+                  ? Math.max(0, c.onlineLoanMaxPln)
+                  : 4000,
+              onlineLoanTaken: Boolean(c.onlineLoanTaken),
+              phoneStolen: Boolean(c.phoneStolen),
+              capturedDate: typeof c.capturedDate === 'string' ? c.capturedDate : safeDate,
+              capturedTimeMinutes:
+                typeof c.capturedTimeMinutes === 'number' && Number.isFinite(c.capturedTimeMinutes)
+                  ? normalizeTimeMinutes(c.capturedTimeMinutes)
+                  : 720,
+            };
+          })
+          .slice(0, 12)
+      : [],
+    murderCount:
+      typeof raw.murderCount === 'number' && Number.isFinite(raw.murderCount)
+        ? Math.max(0, Math.floor(raw.murderCount))
+        : 0,
     newsArticles: Array.isArray(raw.newsArticles)
       ? (raw.newsArticles as Partial<PlayerNewsArticle>[])
           .filter(

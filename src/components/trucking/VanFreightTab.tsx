@@ -39,8 +39,11 @@ export const VanFreightTab: React.FC<VanFreightTabProps> = ({
   const ownedCars = save.ownedCars || [];
 
   const defaultCarId = useMemo(() => {
-    const firstVan = ownedCars.find((c) => getOwnedCarCargoProfile(c).isDeliveryVan);
-    return firstVan?.id ?? ownedCars[0]?.id ?? '';
+    const firstVanOrBus = ownedCars.find((c) => {
+      const p = getOwnedCarCargoProfile(c);
+      return p.isDeliveryVan || (p.isPassengerVariant && (c.seatsCount ?? 0) >= 7);
+    });
+    return firstVanOrBus?.id ?? ownedCars[0]?.id ?? '';
   }, [ownedCars]);
 
   const [selectedCarId, setSelectedCarId] = useState<string>(defaultCarId);
@@ -57,7 +60,7 @@ export const VanFreightTab: React.FC<VanFreightTabProps> = ({
 
   const handleDispatch = (order: VanFreightOrder) => {
     if (!activeCar) {
-      onNotify('err', 'Najpierw kup furgon dostawczy w salonie lub na OLX.');
+      onNotify('err', 'Najpierw kup lub wynajmij busa / furgon dostawczy (np. w AutoLokale lub VanMarket).');
       return;
     }
     const res = executeVanFreightOrder(save, activeCar.id, order);
@@ -85,7 +88,7 @@ export const VanFreightTab: React.FC<VanFreightTabProps> = ({
               Zlecenia transportowe dla samochodów dostawczych
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              System automatycznie weryfikuje wymiary przestrzeni ładunkowej (D × S × W), pojemność m³, ładowność oraz typ nadwozia. Wersje osobowe (np. Kia PV5 Passenger) i zbyt małe furgony są blokowane. Elektryczne furgony mają niższy koszt energii i premię +15% w Strefach Czystego Transportu (SCT).
+              System obsługuje zarówno pojazdy kupione, jak i <strong className="text-slate-900 dark:text-slate-100">wynajęte (np. busy 9-os. oraz furgony z AutoLokale / VanMarket)</strong>. Automatycznie weryfikujemy wymiary paki, ładowność oraz dopuszczenie na trasy krajowe i <strong className="text-sky-600 dark:text-sky-400">paczki za granicę</strong>.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-2 shrink-0 text-xs">
@@ -115,7 +118,7 @@ export const VanFreightTab: React.FC<VanFreightTabProps> = ({
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-            1. Wybierz pojazd z garażu do załadunku
+            1. Wybierz pojazd z garażu do załadunku (własny lub wynajęty)
           </h3>
           <span className="text-xs text-slate-500 dark:text-slate-400">
             Pojazdy w garażu: {ownedCars.length}
@@ -128,7 +131,7 @@ export const VanFreightTab: React.FC<VanFreightTabProps> = ({
               Nie posiadasz jeszcze żadnego pojazdu w garażu
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Kup nowy furgon MAN, Toyota, Kia lub Maxus w zakładce „Garaż i Salony” albo używany samochód dostawczy na OLX.
+              Kup furgon w salonie / na OLX albo wynajmij busa lub dostawczaka w aplikacji telefon → AutoLokale / VanMarket, aby wozić paczki w kraju i za granicę.
             </p>
           </div>
         ) : (
@@ -157,14 +160,19 @@ export const VanFreightTab: React.FC<VanFreightTabProps> = ({
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-1 justify-end">
+                      {car.isRental && (
+                        <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                          Wynajęty
+                        </span>
+                      )}
                       {p.isElectric && (
                         <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                           ⚡ Elektryczny
                         </span>
                       )}
                       {p.isPassengerVariant ? (
-                        <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
-                          Wersja osobowa
+                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                          {(car.seatsCount ?? 0) >= 7 ? 'Bus 9-os.' : 'Wersja osobowa'}
                         </span>
                       ) : p.isDeliveryVan ? (
                         <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
@@ -207,13 +215,15 @@ export const VanFreightTab: React.FC<VanFreightTabProps> = ({
         {activeCar && activeProfile && (
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5">
             {activeProfile.isPassengerVariant ? (
-              <div className="flex items-start gap-2.5 text-xs text-rose-700 dark:text-rose-300">
-                <ShieldBan className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-200">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <div>
                   <strong>
-                    {activeCar.config.brand} {activeCar.config.modelName} — Wersja osobowa (zablokowana dla ładunków furgonowych).
+                    {activeCar.config.brand} {activeCar.config.modelName} — {(activeCar.seatsCount ?? 0) >= 7 ? 'Bus osobowy' : 'Wersja osobowa'}.
                   </strong>{' '}
-                  Ten model służy do przewozu pasażerów, nie jest standardowym furgonem dostawczym i nie może realizować zleceń cargo.
+                  {(activeCar.seatsCount ?? 0) >= 7
+                    ? 'Po złożeniu tylnych siedzeń może realizować zagraniczne kursy z paczkami (Czechy / Niemcy). Ciężkie zlecenia paletowe wymagają zamkniętego furgonu cargo.'
+                    : 'Ten model służy do przewozu pasażerów, nie jest standardowym furgonem dostawczym i nie może realizować zleceń cargo.'}
                 </div>
               </div>
             ) : !activeProfile.isDeliveryVan ? (
@@ -305,6 +315,11 @@ export const VanFreightTab: React.FC<VanFreightTabProps> = ({
                         <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
                           {order.clientCompany}
                         </span>
+                        {order.isInternational && (
+                          <span className="inline-flex items-center gap-1 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                            🌍 Za granicę · {order.destinationCountry || 'UE'}
+                          </span>
+                        )}
                         {order.isUrbanZeroEmissionZone && (
                           <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                             <BatteryCharging className="w-3 h-3" />

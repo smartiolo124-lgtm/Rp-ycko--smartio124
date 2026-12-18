@@ -222,6 +222,8 @@ export interface MordState {
   documents?: Partial<Record<MordLicenseCategory, MordDocumentRecord>>;
   /** Optional driving-school / road-safety prep flag (informational & C/C+E readiness) */
   drivingSchoolCompleted: boolean;
+  /** Categories already auto-granted via new-profile auto-license preference */
+  autoGrantedCategories?: MordLicenseCategory[];
 }
 
 export interface MordTheoryQuestion {
@@ -1396,6 +1398,7 @@ export function createInitialMordState(): MordState {
     documentB: createEmptyMordDocument('B'),
     documents: {},
     drivingSchoolCompleted: false,
+    autoGrantedCategories: [],
   };
 }
 
@@ -1536,6 +1539,9 @@ export function getMordState(save: SaveGame): MordState {
     notifications: Array.isArray(raw.notifications) ? raw.notifications : [],
     documents: normalizedDocs,
     documentB: resolveSyncedSummaryDocument(normalizedDocs, fallbackDocB),
+    autoGrantedCategories: Array.isArray(raw.autoGrantedCategories)
+      ? raw.autoGrantedCategories
+      : [],
   };
 }
 
@@ -2502,3 +2508,181 @@ export function buyMordCafeItem(
     message: `Zakupiono w Mini Restauracji MORD: ${item.name} (${formatPLN(item.pricePln)}, ${paidBy}). Energia +${item.energyGain}, stres -${item.stressRelief}.`,
   };
 }
+
+export function autoGrantDrivingLicenseIfEligible(save: SaveGame): {
+  changed: boolean;
+  nextState: SaveGame;
+  grantedCategories: MordLicenseCategory[];
+  targetCategory?: MordLicenseCategory;
+} {
+  const prefs = save.startPreferences;
+  if (!prefs?.autoDrivingLicenseEnabled) {
+    return { changed: false, nextState: save, grantedCategories: [] };
+  }
+  const targetCategory = prefs.autoDrivingLicenseCategory ?? 'B';
+  const targetSpec = DRIVING_LICENSE_CATEGORIES[targetCategory];
+  if (!targetSpec) {
+    return { changed: false, nextState: save, grantedCategories: [] };
+  }
+
+  const mord = getMordState(save);
+  const alreadyAutoGranted = mord.autoGrantedCategories || [];
+  if (
+    alreadyAutoGranted.includes(targetCategory) ||
+    mord.earnedCategories.includes(targetCategory)
+  ) {
+    return { changed: false, nextState: save, grantedCategories: [] };
+  }
+
+  // Never auto-grant while player has an active court driving ban or police suspension
+  const ban = save.legal?.drivingBan;
+  const hasDrivingBan = Boolean(
+    ban && ban.active && (ban.lifetime || !ban.untilDate || save.currentDate < ban.untilDate)
+  );
+  const hasSuspension = Boolean(
+    save.legal?.licenseSuspensionUntilDate &&
+      save.currentDate < save.legal.licenseSuspensionUntilDate
+  );
+  if (hasDrivingBan || hasSuspension) {
+    return { changed: false, nextState: save, grantedCategories: [] };
+  }
+
+  const ageCheck = evaluateLicenseAgeEligibility(
+    save.birthDate,
+    save.currentDate,
+    targetSpec.minAgeYears,
+    targetSpec.earlyExamMonths
+  );
+  if (!ageCheck.canPickupDocument) {
+    return { changed: false, nextState: save, grantedCategories: [] };
+  }
+
+  // Build prerequisite chain (e.g., CE -> B, C, CE; C -> B, C; D -> B, D)
+  const chain: MordLicenseCategory[] = [];
+  const visited = new Set<MordLicenseCategory>();
+  const pushChain = (cat: MordLicenseCategory) => {
+    if (visited.has(cat)) return;
+    visited.add(cat);
+    const prereq = DRIVING_LICENSE_CATEGORIES[cat]?.prerequisiteCategory;
+    if (prereq) pushChain(prereq);
+    chain.push(cat);
+  };
+  pushChain(targetCategory);
+
+  const toGrant = chain.filter(
+    (cat) => !mord.earnedCategories.includes(cat) && !alreadyAutoGranted.includes(cat)
+  );
+  if (toGrant.length === 0) {
+    return { changed: false, nextState: save, grantedCategories: [] };
+  }
+
+  const nowTotalMinutes = getSaveTotalMinutes(save.currentDate, save.currentTimeMinutes);
+  const nextTheory = [...mord.theoryPassedCategories];
+  const nextPractical = [...mord.practicalPassedCategories];
+  const nextEarned = [...mord.earnedCategories];
+  const nextAutoGranted = [...alreadyAutoGranted];
+  const nextDocs: Partial<Record<MordLicenseCategory, MordDocumentRecord>> = {
+    ...(mord.documents || {}),
+  };
+  const newHistoryEntries: MordExamHistoryRecord[] = [];
+
+  let nextHasDrivingLicense = Boolean(save.hasDrivingLicense);
+  let nextDrivingLicenseDate = save.drivingLicenseDate;
+  let nextTrucking = save.trucking;
+
+  for (const cat of toGrant) {
+    if (!nextTheory.includes(cat)) nextTheory.push(cat);
+    if (!nextPractical.includes(cat)) nextPractical.push(cat);
+    if (!nextEarned.includes(cat)) nextEarned.push(cat);
+    if (!nextAutoGranted.includes(cat)) nextAutoGranted.push(cat);
+
+    nextDocs[cat] = {
+      status: 'issued',
+      category: cat,
+      passedDate: save.currentDate,
+      passedTimeMinutes: save.currentTimeMinutes,
+      examinerName: 'Automatyczne zaliczenie (profil)',
+      startedTotalMinutes: nowTotalMinutes,
+      readyTotalMinutes: nowTotalMinutes,
+      issuedDate: save.currentDate,
+      pickedUpInOffice: true,
+    };
+
+    newHistoryEntries.push({
+      id: `mord-hist-auto-${cat}-${Date.now()}`,
+      category: cat,
+      examType: 'practical',
+      date: save.currentDate,
+      timeMinutes: save.currentTimeMinutes,
+      passed: true,
+      examinerName: 'System MORD (profil)',
+      summaryNote: `Automatycznie zdano prawo jazdy kat. ${formatLicenseCategoryCode(cat)} po osiągnięciu wymaganego wieku (${DRIVING_LICENSE_CATEGORIES[cat].minAgeYears} lat).`,
+    });
+
+    if (cat === 'B') {
+      nextHasDrivingLicense = true;
+      nextDrivingLicenseDate = nextDrivingLicenseDate || save.currentDate;
+    }
+
+    if (nextTrucking && (cat === 'C' || cat === 'CE')) {
+      nextTrucking = {
+        ...nextTrucking,
+        credentials: {
+          ...nextTrucking.credentials,
+          hasCatC: cat === 'C' || cat === 'CE' ? true : nextTrucking.credentials.hasCatC,
+          catCIssuedDate:
+            cat === 'C' || cat === 'CE'
+              ? nextTrucking.credentials.catCIssuedDate || save.currentDate
+              : nextTrucking.credentials.catCIssuedDate,
+          hasCatCE: cat === 'CE' ? true : nextTrucking.credentials.hasCatCE,
+          catCEIssuedDate:
+            cat === 'CE'
+              ? nextTrucking.credentials.catCEIssuedDate || save.currentDate
+              : nextTrucking.credentials.catCEIssuedDate,
+        },
+      };
+    }
+  }
+
+  const targetDisplay = formatLicenseCategoryCode(targetCategory);
+  const grantedLabels = toGrant.map((c) => formatLicenseCategoryCode(c)).join(', ');
+  const notif: MordNotification = {
+    id: `mord-notif-auto-${targetCategory}-${Date.now()}`,
+    date: save.currentDate,
+    timeMinutes: save.currentTimeMinutes,
+    title: `AUTOMATYCZNE PRAWO JAZDY: Kat. ${targetDisplay} ZDANE!`,
+    body: `Osiągnięto wymagany wiek (${targetSpec.minAgeYears} lat). Zgodnie z opcją wybraną przy tworzeniu profilu automatycznie zdano i wydano prawo jazdy: kat. ${grantedLabels}. Dokument jest już aktywny w mObywatelu.`,
+    read: false,
+    kind: 'document',
+  };
+
+  const nextBookings = mord.activeBookings.filter((b) => !toGrant.includes(b.category));
+  const nextSummaryDoc = resolveSyncedSummaryDocument(nextDocs, mord.documentB);
+
+  const nextState: SaveGame = {
+    ...save,
+    hasDrivingLicense: nextHasDrivingLicense,
+    drivingLicenseDate: nextDrivingLicenseDate,
+    trucking: nextTrucking,
+    mord: {
+      ...mord,
+      activeBookings: nextBookings,
+      theoryPassedCategories: nextTheory,
+      practicalPassedCategories: nextPractical,
+      earnedCategories: nextEarned,
+      autoGrantedCategories: nextAutoGranted,
+      history: [...newHistoryEntries, ...mord.history].slice(0, 50),
+      notifications: [notif, ...mord.notifications].slice(0, 40),
+      documents: nextDocs,
+      documentB: nextSummaryDoc,
+    },
+  };
+
+  return {
+    changed: true,
+    nextState,
+    grantedCategories: toGrant,
+    targetCategory,
+  };
+}
+

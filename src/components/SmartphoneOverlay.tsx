@@ -84,6 +84,7 @@ import { getHealthAndWelfareState } from '../game/healthWelfare';
 import { MORD_APP_ICON_SRC, PhoneMordApp } from './phone/PhoneMordApp';
 import { PhoneMSadApp } from './phone/PhoneMSadApp';
 import { getUnreadMordNotificationsCount } from '../game/mordSystem';
+import { PhoneMyVehiclesApp } from './phone/PhoneMyVehiclesApp';
 import { PhoneSettingsApp } from './phone/PhoneSettingsApp';
 import { PhoneUberFoodApp } from './phone/PhoneUberFoodApp';
 import { resolvePhoneWallpaper } from './phone/phoneWallpapers';
@@ -119,6 +120,7 @@ export type PhoneAppId =
   | 'encrypted_chat'
   | 'browser'
   | 'olx'
+  | 'my_vehicles'
   | 'autoshare'
   | 'store'
   | 'weather'
@@ -187,6 +189,12 @@ const APP_GRID: Array<{
     tileBg: 'bg-gradient-to-br from-[#064e3b] to-[#022c22] text-emerald-300 border border-emerald-400/50',
   },
   { id: 'olx', label: 'OLX', icon: ShoppingBag, tileBg: 'bg-teal-700 text-white' },
+  {
+    id: 'my_vehicles',
+    label: 'Moje Pojazdy',
+    icon: Car,
+    tileBg: 'bg-gradient-to-br from-sky-600 to-blue-800 text-white border border-sky-400/40',
+  },
   {
     id: 'autoshare',
     label: 'AutoShare',
@@ -1304,6 +1312,10 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
               handleClosePhone();
             }}
           />
+        )}
+
+        {activeApp === 'my_vehicles' && (
+          <PhoneMyVehiclesApp save={save} onUpdateSave={onUpdateSave} />
         )}
 
         {activeApp === 'autoshare' && (
