@@ -3,6 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {
+  getAudioChannelGain,
+  getAudioVolumeSettings,
+  setAudioChannelVolume,
+  subscribeAudioVolumeSettings,
+  toggleAudioChannelMute,
+} from './audioSettings';
+
 // Web Audio API Sound Effects & Ambient Background Music Engine
 
 class GameSoundEngine {
@@ -11,12 +19,25 @@ class GameSoundEngine {
   private sfxGain: GainNode | null = null;
   private currentTrack: 'none' | 'calm' | 'aggressive' = 'none';
   private musicIntervalId: number | null = null;
-  private ambientNoiseNode: AudioNode | null = null;
-  private isMuted: boolean = false;
-  private volume: number = 0.5;
 
   constructor() {
     // AudioContext will be initialized on first user gesture
+    subscribeAudioVolumeSettings(() => {
+      this.applyMixerGains();
+    });
+  }
+
+  private applyMixerGains() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const musicLevel = getAudioChannelGain('music') * 0.35;
+    const sfxLevel = getAudioChannelGain('sfx');
+    if (this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(musicLevel, now, 0.025);
+    }
+    if (this.sfxGain) {
+      this.sfxGain.gain.setTargetAtTime(sfxLevel, now, 0.025);
+    }
   }
 
   private initContext() {
@@ -31,34 +52,34 @@ class GameSoundEngine {
     }
     if (this.ctx && !this.musicGain) {
       this.musicGain = this.ctx.createGain();
-      this.musicGain.gain.value = this.isMuted ? 0 : this.volume * 0.35;
+      this.musicGain.gain.value = getAudioChannelGain('music') * 0.35;
       this.musicGain.connect(this.ctx.destination);
     }
     if (this.ctx && !this.sfxGain) {
       this.sfxGain = this.ctx.createGain();
-      this.sfxGain.gain.value = this.isMuted ? 0 : this.volume;
+      this.sfxGain.gain.value = getAudioChannelGain('sfx');
       this.sfxGain.connect(this.ctx.destination);
     }
   }
 
   public setVolume(val: number) {
-    this.volume = Math.max(0, Math.min(1, val));
-    if (this.musicGain && this.ctx) {
-      this.musicGain.gain.setValueAtTime(this.isMuted ? 0 : this.volume * 0.35, this.ctx.currentTime);
-    }
-    if (this.sfxGain && this.ctx) {
-      this.sfxGain.gain.setValueAtTime(this.isMuted ? 0 : this.volume, this.ctx.currentTime);
-    }
+    const clampedPct = Math.round(Math.max(0, Math.min(1, val)) * 100);
+    setAudioChannelVolume('master', clampedPct);
+    this.applyMixerGains();
   }
 
   public toggleMute(): boolean {
-    this.isMuted = !this.isMuted;
-    this.setVolume(this.volume);
-    return this.isMuted;
+    const next = toggleAudioChannelMute('master');
+    this.applyMixerGains();
+    return next.masterMuted;
   }
 
   public getIsMuted(): boolean {
-    return this.isMuted;
+    return getAudioVolumeSettings().masterMuted;
+  }
+
+  private isSfxBlocked(): boolean {
+    return getAudioChannelGain('sfx') <= 0;
   }
 
   public getCurrentTrack(): 'none' | 'calm' | 'aggressive' {
@@ -71,7 +92,7 @@ class GameSoundEngine {
 
   public playClick() {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
@@ -89,7 +110,7 @@ class GameSoundEngine {
 
   public playCash() {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const notes = [987.77, 1318.51]; // B5, E6 cash register chime
     notes.forEach((freq, idx) => {
       if (!this.ctx || !this.sfxGain) return;
@@ -110,7 +131,7 @@ class GameSoundEngine {
 
   public playPoliceSiren() {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sawtooth';
@@ -131,7 +152,8 @@ class GameSoundEngine {
 
   public playCarEngine() {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    const engineGain = getAudioChannelGain('engine');
+    if (!this.ctx || engineGain <= 0) return;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sawtooth';
@@ -139,18 +161,18 @@ class GameSoundEngine {
     osc.frequency.setValueAtTime(90, now);
     osc.frequency.exponentialRampToValueAtTime(210, now + 0.4);
 
-    gain.gain.setValueAtTime(0.2, now);
+    gain.gain.setValueAtTime(0.2 * engineGain, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
 
     osc.connect(gain);
-    gain.connect(this.sfxGain);
+    gain.connect(this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.48);
   }
 
   public playPhoneNotification() {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     [1046.5, 1318.5, 1567.98].forEach((f, i) => {
       if (!this.ctx || !this.sfxGain) return;
@@ -169,7 +191,7 @@ class GameSoundEngine {
 
   public playSuccess() {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
       if (!this.ctx || !this.sfxGain) return;
@@ -188,7 +210,7 @@ class GameSoundEngine {
 
   public playError() {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     [220, 185].forEach((f, i) => {
       if (!this.ctx || !this.sfxGain) return;
@@ -207,7 +229,7 @@ class GameSoundEngine {
 
   public playFootstep(surface: 'wood' | 'tile' | 'concrete' | 'carpet' = 'tile') {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -234,7 +256,7 @@ class GameSoundEngine {
 
   public playRadarBeep() {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     [1920, 2450].forEach((freq, idx) => {
       if (!this.ctx || !this.sfxGain) return;
@@ -253,7 +275,7 @@ class GameSoundEngine {
 
   public playCameraShutter() {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     const bufSize = Math.floor(this.ctx.sampleRate * 0.09);
     const buffer = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
@@ -278,7 +300,7 @@ class GameSoundEngine {
 
   public playBreathBlow(durationMs = 1500) {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     const sec = Math.max(0.4, Math.min(3.0, durationMs / 1000));
     const bufSize = Math.floor(this.ctx.sampleRate * sec);
@@ -318,7 +340,7 @@ class GameSoundEngine {
 
   public playAlcoAnalyzeBeep(positive: boolean) {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     const pattern = positive ? [880, 440, 880, 440] : [1480, 1760];
     pattern.forEach((f, idx) => {
@@ -338,7 +360,7 @@ class GameSoundEngine {
 
   public playWipeAlyserBeep(detected = false) {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     const notes = detected ? [620, 490, 620] : [1180, 1520];
     notes.forEach((f, idx) => {
@@ -358,7 +380,7 @@ class GameSoundEngine {
 
   public playHandcuffs() {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     [0, 0.09, 0.18].forEach((offset) => {
       if (!this.ctx || !this.sfxGain) return;
@@ -378,7 +400,7 @@ class GameSoundEngine {
 
   public playCarDoor(open: boolean) {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -395,7 +417,7 @@ class GameSoundEngine {
 
   public playStampPaper() {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -412,7 +434,7 @@ class GameSoundEngine {
 
   public playScanBeep() {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -428,7 +450,7 @@ class GameSoundEngine {
 
   public playTaskComplete() {
     this.initContext();
-    if (!this.ctx || !this.sfxGain || this.isMuted) return;
+    if (!this.ctx || !this.sfxGain || this.isSfxBlocked()) return;
     const now = this.ctx.currentTime;
     [587.33, 880].forEach((freq, idx) => {
       if (!this.ctx || !this.sfxGain) return;
@@ -465,7 +487,7 @@ class GameSoundEngine {
     const intervalMs = track === 'calm' ? 3200 : 1600;
 
     this.musicIntervalId = window.setInterval(() => {
-      if (!this.ctx || !this.musicGain || this.isMuted || this.currentTrack === 'none') return;
+      if (!this.ctx || !this.musicGain || getAudioChannelGain('music') <= 0 || this.currentTrack === 'none') return;
       const now = this.ctx.currentTime;
       const notes = track === 'calm' ? chordCalm : chordAggressive;
       const baseFreq = notes[step % notes.length];

@@ -39,6 +39,7 @@ import {
 } from '../../game/phones';
 import { ThemeId } from '../../game/theme';
 import { SaveGame } from '../../game/types';
+import { AudioMixerPanel } from '../AudioMixerPanel';
 import { PhoneBackPreview } from './PhoneBackPreview';
 import {
   compressWallpaperImageFile,
@@ -243,6 +244,14 @@ export const PhoneSettingsApp: React.FC<PhoneSettingsAppProps> = ({
               </div>
             </button>
           </div>
+        </section>
+
+        {/* SECTION 1B: GAME AUDIO & VOLUME MIXER */}
+        <section className="rounded-2xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-[#111827] p-3.5 shadow-xs">
+          <AudioMixerPanel
+            variant="theme"
+            title="Głośność dźwięków w grze"
+          />
         </section>
 
         {/* SECTION 1A: PERMANENT SMARTPHONE SIZE SETTING */}

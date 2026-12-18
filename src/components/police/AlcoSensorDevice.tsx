@@ -46,6 +46,8 @@ export const AlcoSensorDevice: React.FC<AlcoSensorDeviceProps> = ({
   const [countdownSecondsLeft, setCountdownSecondsLeft] = useState(15 * 60);
 
   const timersRef = useRef<number[]>([]);
+  const onAdvanceGameMinutesRef = useRef(onAdvanceGameMinutes);
+  onAdvanceGameMinutesRef.current = onAdvanceGameMinutes;
 
   useEffect(() => {
     return () => {
@@ -53,6 +55,19 @@ export const AlcoSensorDevice: React.FC<AlcoSensorDeviceProps> = ({
       timersRef.current.forEach((id) => window.clearInterval(id));
     };
   }, []);
+
+  useEffect(() => {
+    if (phase !== 'countdown_15m') return;
+    if (countdownSecondsLeft <= 0) {
+      onAdvanceGameMinutesRef.current?.(15);
+      setPhase('ready_2');
+      return;
+    }
+    const tickTimer = window.setTimeout(() => {
+      setCountdownSecondsLeft((prev) => Math.max(0, prev - 180));
+    }, 450);
+    return () => window.clearTimeout(tickTimer);
+  }, [phase, countdownSecondsLeft]);
 
   const runBlowAnimation = (
     targetPromile: number,
@@ -108,21 +123,8 @@ export const AlcoSensorDevice: React.FC<AlcoSensorDeviceProps> = ({
 
   const handleStart15MinWait = () => {
     if (phase !== 'result_1') return;
-    setPhase('countdown_15m');
     setCountdownSecondsLeft(15 * 60);
-
-    const waitTick = window.setInterval(() => {
-      setCountdownSecondsLeft((prev) => {
-        if (prev <= 180) {
-          window.clearInterval(waitTick);
-          onAdvanceGameMinutes?.(15);
-          setPhase('ready_2');
-          return 0;
-        }
-        return prev - 180;
-      });
-    }, 450);
-    timersRef.current.push(waitTick);
+    setPhase('countdown_15m');
   };
 
   const handleBlowSecond = () => {

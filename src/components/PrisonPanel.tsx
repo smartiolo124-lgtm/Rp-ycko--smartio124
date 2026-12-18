@@ -11,6 +11,7 @@ import {
   Cigarette,
   Clock,
   Dumbbell,
+  FastForward,
   FileText,
   Lock,
   MessageSquare,
@@ -263,7 +264,7 @@ export const PrisonPanel: React.FC<PrisonPanelProps> = ({
 
   if (collapsed) {
     return (
-      <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 w-[min(94vw,540px)] rounded-2xl border border-red-500/50 bg-slate-950/92 backdrop-blur px-3.5 py-2.5 text-white shadow-2xl space-y-1.5">
+      <div className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-30 w-[min(94vw,540px)] rounded-2xl border border-red-500/50 bg-slate-950/92 backdrop-blur px-3.5 py-2.5 text-white shadow-2xl space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Lock className="w-4 h-4 text-red-400 shrink-0" />
@@ -296,7 +297,7 @@ export const PrisonPanel: React.FC<PrisonPanelProps> = ({
   }
 
   return (
-    <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 w-[min(94vw,540px)] max-h-[calc(100vh-11.5rem)] overflow-y-auto rounded-2xl border border-red-500/50 bg-slate-950/94 backdrop-blur-md p-3.5 text-white shadow-2xl space-y-3">
+    <div className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-30 w-[min(94vw,540px)] max-h-[calc(100vh-11.5rem)] overflow-y-auto rounded-2xl border border-red-500/50 bg-slate-950/94 backdrop-blur-md p-3.5 text-white shadow-2xl space-y-3">
       {/* Header Row */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -723,7 +724,7 @@ export const PrisonPanel: React.FC<PrisonPanelProps> = ({
             )}
           </div>
 
-          {/* Czas rzeczywisty 1x + Sen w celi */}
+          {/* Skip czasu wyroku (1 dzień / 1 miesiąc / 1 rok) + Sen w celi */}
           <div className="rounded-xl border border-slate-700/80 bg-slate-900/90 p-2.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1">
@@ -731,12 +732,44 @@ export const PrisonPanel: React.FC<PrisonPanelProps> = ({
                 Czas odbywania kary:
               </span>
               <span className="text-[10px] font-mono font-bold text-amber-300">
-                1x (przyspieszanie wyłączone)
+                1x + pomijanie kary
               </span>
             </div>
             <p className="text-[10.5px] text-slate-400 leading-snug">
-              Podczas pobytu w Zakładzie Karnym nie można przyspieszać czasu ani pomijać wyroku. Odsiaduj karę w tempie rzeczywistym, korzystaj ze snu na pryczy, pracy więziennej, apelacji lub wniosku o zwolnienie warunkowe.
+              Możesz odsiadywać wyrok w tempie rzeczywistym, korzystać ze snu na pryczy albo pominąć czas wyroku o dzień, miesiąc lub rok.
             </p>
+
+            {onAdvanceTime && (
+              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                {(
+                  [
+                    { days: 1, label: '+1 dzień', reason: 'Pobyt w ZK (+1 dzień)' },
+                    { days: 30, label: '+1 miesiąc', reason: 'Pobyt w ZK (+1 miesiąc)' },
+                    { days: 365, label: '+1 rok', reason: 'Pobyt w ZK (+1 rok)' },
+                  ] as const
+                ).map((preset) => {
+                  const remainingDays = Math.max(
+                    1,
+                    Math.ceil((prisonSentence.remainingMinutes ?? 0) / 1440)
+                  );
+                  const daysToSkip = Math.min(preset.days, remainingDays);
+                  return (
+                    <button
+                      key={preset.days}
+                      type="button"
+                      onClick={() => {
+                        playLiveSfx('turn_tick');
+                        onAdvanceTime(daysToSkip, preset.reason);
+                      }}
+                      className="min-h-[34px] inline-flex items-center justify-center gap-1 rounded-xl border border-amber-500/45 bg-amber-950/60 hover:bg-amber-900/70 px-2 py-1.5 text-[11px] font-extrabold text-amber-200 cursor-pointer transition-colors"
+                    >
+                      <FastForward className="w-3 h-3 shrink-0" />
+                      <span>{preset.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2 pt-0.5">
               <button

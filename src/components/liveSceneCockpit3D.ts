@@ -27,6 +27,11 @@ import {
   MC_DX,
   MC_DY,
   MORD_BUILDING_RECT,
+  MORD_LUK_CONES,
+  MORD_LUK_GEOMETRY,
+  MORD_PARKING_RECT,
+  MORD_YARD_ENTRY_RECT,
+  MORD_YARD_RECT,
   MTN_TUNNEL_EAST_RECT,
   MTN_TUNNEL_WEST_RECT,
   NIGHTCLUB_BUILDING_RECT,
@@ -77,8 +82,15 @@ export interface Cockpit3DCameraState {
   cameraPitchDeg?: number;
   playerCarPaintHex?: string;
   playerCarIsTruck?: boolean;
+  playerCarIsBus?: boolean;
   customTopDownImg?: HTMLImageElement | null;
   customTopDownRotationDeg?: 0 | 90 | 180 | 270;
+  mordExamCheckpoint?: {
+    x: number;
+    y: number;
+    label: string;
+    isStopZone?: boolean;
+  } | null;
 }
 
 interface Building3DSpec {
@@ -803,6 +815,108 @@ export function renderLiveWorldCockpit3D(
     if (Math.hypot(br.rect.x - camX, br.rect.y - camY) < MAX_VIEW_DIST + 300) {
       drawGroundRect(br.rect, '#374151', '#cbd5e1', 2);
     }
+  }
+
+  // MORD Parking, Entry Gate & Maneuvering Yard (Łuk + Koperta A/B + C/CE Stations)
+  const nearMordYard =
+    Math.hypot(camX - (MORD_YARD_RECT.x + 440), camY - (MORD_YARD_RECT.y + 440)) <
+    MAX_VIEW_DIST + 900;
+  if (nearMordYard) {
+    const yardAsphalt = lighting.phase === 'night' ? '#242d3d' : '#3a4454';
+    drawGroundRect(MORD_PARKING_RECT, yardAsphalt, '#94a3b8', 1.6);
+    drawGroundRect(MORD_YARD_ENTRY_RECT, yardAsphalt, '#facc15', 1.5);
+    drawGroundRect(MORD_YARD_RECT, yardAsphalt, '#facc15', 2.4);
+
+    const g = MORD_LUK_GEOMETRY;
+    drawGroundRect(g.waitingAreaRect, '#1e3a8a', '#facc15', 1.8);
+
+    // Draw Łuk lane dark strip + continuous white outer/inner borders & yellow center dashes
+    const hw = g.laneHalfWidth;
+    const drawLukCurveLine = (offset: number, color: string, widthPx: number, dashed = false) => {
+      if (!dashed) {
+        drawGroundLine(
+          g.straightStartX - offset,
+          g.straightStartYMin,
+          g.straightStartX - offset,
+          g.straightStartYMax,
+          color,
+          widthPx
+        );
+        const segs = 16;
+        for (let i = 0; i < segs; i++) {
+          const t0 = Math.PI - (i / segs) * (Math.PI / 2);
+          const t1 = Math.PI - ((i + 1) / segs) * (Math.PI / 2);
+          const r = g.arcRadius + offset;
+          drawGroundLine(
+            g.arcCenterX + Math.cos(t0) * r,
+            g.arcCenterY + Math.sin(t0) * r,
+            g.arcCenterX + Math.cos(t1) * r,
+            g.arcCenterY + Math.sin(t1) * r,
+            color,
+            widthPx
+          );
+        }
+        drawGroundLine(
+          g.straightEndXMin,
+          g.straightEndY + offset,
+          g.straightEndXMax,
+          g.straightEndY + offset,
+          color,
+          widthPx
+        );
+      } else {
+        for (let y = g.straightStartYMin; y < g.straightStartYMax; y += 26) {
+          drawGroundLine(g.straightStartX, y, g.straightStartX, Math.min(g.straightStartYMax, y + 13), color, widthPx);
+        }
+        const segs = 16;
+        for (let i = 0; i < segs; i += 2) {
+          const t0 = Math.PI - (i / segs) * (Math.PI / 2);
+          const t1 = Math.PI - ((i + 1) / segs) * (Math.PI / 2);
+          drawGroundLine(
+            g.arcCenterX + Math.cos(t0) * g.arcRadius,
+            g.arcCenterY + Math.sin(t0) * g.arcRadius,
+            g.arcCenterX + Math.cos(t1) * g.arcRadius,
+            g.arcCenterY + Math.sin(t1) * g.arcRadius,
+            color,
+            widthPx
+          );
+        }
+        for (let x = g.straightEndXMin; x < g.straightEndXMax; x += 26) {
+          drawGroundLine(x, g.straightEndY, Math.min(g.straightEndXMax, x + 13), g.straightEndY, color, widthPx);
+        }
+      }
+    };
+
+    // Shaded track floor along straight & arc segments
+    drawGroundRect(
+      {
+        x: g.straightStartX - hw,
+        y: g.straightStartYMin,
+        w: hw * 2,
+        h: g.straightStartYMax - g.straightStartYMin,
+      },
+      'rgba(15, 23, 42, 0.36)'
+    );
+    drawGroundRect(
+      {
+        x: g.straightEndXMin,
+        y: g.straightEndY - hw,
+        w: g.straightEndXMax - g.straightEndXMin,
+        h: hw * 2,
+      },
+      'rgba(15, 23, 42, 0.36)'
+    );
+
+    drawLukCurveLine(0, 'rgba(250, 204, 21, 0.45)', 1.6, true);
+    drawLukCurveLine(hw, '#f8fafc', 3.4, false);
+    drawLukCurveLine(-hw, '#f8fafc', 3.4, false);
+
+    // Koperta Startowa A, Koperta Stop B, and Category C/CE/D Stations
+    drawGroundRect(g.startBox, 'rgba(16, 185, 129, 0.22)', '#34d399', 2.4);
+    drawGroundRect(g.endBox, 'rgba(250, 204, 21, 0.22)', '#facc15', 2.4);
+    drawGroundRect(g.skewParkBox, 'rgba(56, 189, 248, 0.18)', '#38bdf8', 2.0);
+    drawGroundRect(g.hillStartBox, 'rgba(245, 158, 11, 0.18)', '#f59e0b', 2.0);
+    drawGroundRect(g.rampDockBox, 'rgba(168, 85, 247, 0.18)', '#c084fc', 2.0);
   }
 
   // Roundabouts
@@ -2232,6 +2346,83 @@ export function renderLiveWorldCockpit3D(
         ctx.stroke();
       },
     });
+  }
+
+  // MORD 3D Traffic Cones & Limit Poles (Sorted in painter queue)
+  if (nearMordYard) {
+    for (const cone of MORD_LUK_CONES) {
+      const c = toCam(cone.x, cone.y);
+      if (c.fwd < NEAR_Z || c.fwd > 760) continue;
+      if (Math.abs(c.lat) > c.fwd * 1.35) continue;
+      queue.push({
+        depth: c.fwd,
+        draw: () => {
+          const pBase = proj(c.lat, 0, c.fwd);
+          const coneH = cone.kind === 'stop_limit' ? 15.5 : 10.5;
+          const pTop = proj(c.lat, coneH, c.fwd);
+          const hPx = Math.max(4, pBase.y - pTop.y);
+          const wPx = Math.max(3.5, hPx * (cone.kind === 'stop_limit' ? 0.34 : 0.78));
+          // Ground shadow
+          ctx.fillStyle = 'rgba(0,0,0,0.35)';
+          ctx.beginPath();
+          ctx.ellipse(pBase.x, pBase.y + 1, wPx * 0.68, Math.max(1.5, wPx * 0.24), 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Cone body
+          ctx.fillStyle = cone.kind === 'stop_limit' ? '#ef4444' : '#f97316';
+          ctx.beginPath();
+          ctx.moveTo(pBase.x - wPx / 2, pBase.y);
+          ctx.lineTo(pTop.x - wPx * 0.14, pTop.y);
+          ctx.lineTo(pTop.x + wPx * 0.14, pTop.y);
+          ctx.lineTo(pBase.x + wPx / 2, pBase.y);
+          ctx.closePath();
+          ctx.fill();
+          // Reflective white stripe
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillRect(
+            pBase.x - wPx * 0.28,
+            pTop.y + hPx * 0.36,
+            wPx * 0.56,
+            Math.max(1.5, hPx * 0.22)
+          );
+        },
+      });
+    }
+  }
+
+  // Active MORD Exam Route / Yard Target Beacon
+  if (camState.mordExamCheckpoint) {
+    const cp = camState.mordExamCheckpoint;
+    const c = toCam(cp.x, cp.y);
+    if (c.fwd >= 14 && c.fwd <= MAX_VIEW_DIST + 450 && Math.abs(c.lat) < c.fwd * 1.45) {
+      queue.push({
+        depth: c.fwd,
+        draw: () => {
+          const pB = proj(c.lat, 0, c.fwd);
+          const pT = proj(c.lat, 145, c.fwd);
+          const colRgb = cp.isStopZone ? '250, 204, 21' : '56, 189, 248';
+          const grad = ctx.createLinearGradient(0, pB.y, 0, pT.y);
+          grad.addColorStop(0, `rgba(${colRgb}, 0.82)`);
+          grad.addColorStop(1, `rgba(${colRgb}, 0)`);
+          ctx.fillStyle = grad;
+          const bw = Math.max(5, (18 / c.fwd) * focal);
+          ctx.fillRect(pB.x - bw / 2, pT.y, bw, pB.y - pT.y);
+          // Ground ring
+          const ringRx = Math.max(10, (34 / c.fwd) * focal);
+          const ringRy = Math.max(4, ringRx * 0.35);
+          ctx.strokeStyle = cp.isStopZone ? '#facc15' : '#38bdf8';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.ellipse(pB.x, pB.y, ringRx, ringRy, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          if (c.fwd < 620) {
+            ctx.font = 'bold 11px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = cp.isStopZone ? '#fef08a' : '#e0f2fe';
+            ctx.fillText(cp.label, pB.x, Math.max(24, pB.y - Math.max(24, (36 / c.fwd) * focal)));
+          }
+        },
+      });
+    }
   }
 
   // Destination Beacon Pillar

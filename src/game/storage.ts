@@ -779,6 +779,34 @@ export function normalizeSaveGame(
           )
           .slice(0, 12)
       : [],
+    pendingSpeedCameraTickets: Array.isArray(rawLegal?.pendingSpeedCameraTickets)
+      ? rawLegal.pendingSpeedCameraTickets
+          .filter(
+            (t) =>
+              t &&
+              typeof t.id === 'string' &&
+              typeof t.deliverOnDate === 'string' &&
+              typeof t.speedKmh === 'number' &&
+              typeof t.limitKmh === 'number'
+          )
+          .map((t) => ({
+            id: t.id,
+            cameraId: typeof t.cameraId === 'string' ? t.cameraId : 'cam_unknown',
+            locationLabel: typeof t.locationLabel === 'string' ? t.locationLabel : 'Fotoradar CANARD',
+            capturedDate: typeof t.capturedDate === 'string' ? t.capturedDate : safeDate,
+            capturedTimeLabel: typeof t.capturedTimeLabel === 'string' ? t.capturedTimeLabel : '12:00',
+            deliverOnDate: t.deliverOnDate,
+            willArrive: typeof t.willArrive === 'boolean' ? t.willArrive : true,
+            speedKmh: Math.max(20, Math.round(t.speedKmh)),
+            limitKmh: Math.max(20, Math.round(t.limitKmh)),
+            inBuiltUpArea: typeof t.inBuiltUpArea === 'boolean' ? t.inBuiltUpArea : t.limitKmh <= 60,
+            carLabel: typeof t.carLabel === 'string' ? t.carLabel : 'Pojazd osobowy',
+            plateNumber: typeof t.plateNumber === 'string' ? t.plateNumber : '',
+            finePLN: Math.max(50, Math.round(Number(t.finePLN) || 100)),
+            penaltyPoints: Math.max(1, Math.round(Number(t.penaltyPoints) || 1)),
+          }))
+          .slice(0, 40)
+      : [],
   };
 
   const validPropertyIds = new Set<string>(PROPERTIES_CATALOG.map((p) => p.id));

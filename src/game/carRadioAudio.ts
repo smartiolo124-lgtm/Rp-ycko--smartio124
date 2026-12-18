@@ -60,15 +60,34 @@ export const RADIO_STATIONS: RadioStationSpec[] = [
   },
 ];
 
+import {
+  getAudioChannelGain,
+  getAudioVolumeSettings,
+  subscribeAudioVolumeSettings,
+} from './audioSettings';
+
 class CarRadioAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private timerId: number | null = null;
   private station: RadioStationId = 'off';
   private trackIdx = 0;
-  private volume = 0.45; // 0..1
+  private volume = 0.55; // 0..1
   private playing = false;
   private step = 0;
+
+  constructor() {
+    subscribeAudioVolumeSettings(() => {
+      if (this.masterGain && this.ctx) {
+        const effective = this.playing ? getAudioChannelGain('radio') : 0;
+        try {
+          this.masterGain.gain.setTargetAtTime(effective * 0.28, this.ctx.currentTime, 0.03);
+        } catch {
+          // ignore
+        }
+      }
+    });
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -80,7 +99,7 @@ class CarRadioAudioEngine {
       if (!this.ctx) {
         this.ctx = new Ctx();
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.value = this.volume * 0.28;
+        this.masterGain.gain.value = this.volume * getAudioChannelGain('master') * 0.28;
         this.masterGain.connect(this.ctx.destination);
       }
       if (this.ctx.state === 'suspended') {
@@ -101,14 +120,21 @@ class CarRadioAudioEngine {
     const prevStation = this.station;
     const prevPlaying = this.playing;
     const prevTrack = this.trackIdx;
+    const settings = getAudioVolumeSettings();
 
     this.station = params.station;
     this.trackIdx = params.trackIdx;
     this.volume = Math.max(0, Math.min(1, params.volumePct / 100));
-    this.playing = params.playing && params.station !== 'off' && params.volumePct > 0;
+    this.playing =
+      params.playing &&
+      params.station !== 'off' &&
+      params.volumePct > 0 &&
+      !settings.masterMuted &&
+      !settings.radioMuted;
 
+    const effectiveGain = this.playing ? this.volume * getAudioChannelGain('master') : 0;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.volume * 0.28, this.ctx.currentTime, 0.03);
+      this.masterGain.gain.setTargetAtTime(effectiveGain * 0.28, this.ctx.currentTime, 0.03);
     }
 
     if (!this.playing) {

@@ -354,8 +354,8 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
               );
             })}
 
-            {/* Category Selector Tabs: AM / A1 / B / C / C+E */}
-            <div className="grid grid-cols-5 gap-1 bg-white border border-slate-200 rounded-xl p-1">
+            {/* Category Selector Tabs: AM / A1 / A2 / A / B / C / C+E / D */}
+            <div className="grid grid-cols-4 gap-1 bg-white border border-slate-200 rounded-xl p-1">
               {DRIVING_LICENSE_CATEGORY_ORDER.map((catId) => {
                 const spec = DRIVING_LICENSE_CATEGORIES[catId];
                 const active = selectedCategory === catId;
@@ -427,7 +427,7 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
               <div className="rounded-xl bg-blue-50 border border-blue-200 px-3 py-2">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-black text-[#0d3b8e]">
-                    Egzamin praktyczny kat. {selectedSpec.displayCode} — wyłącznie plac manewrowy WORD
+                    Egzamin praktyczny kat. {selectedSpec.displayCode} — plac manewrowy + krótka trasa po mieście
                   </p>
                   <span className="font-mono text-[11px] font-black text-[#0d3b8e] shrink-0">
                     {formatPLN(activeFee)}
@@ -494,7 +494,7 @@ export const PhoneMordApp: React.FC<PhoneMordAppProps> = ({
               <div className="flex items-center gap-2">
                 <Truck className="w-4 h-4 text-[#0d3b8e] shrink-0" />
                 <p className="text-xs font-extrabold text-slate-900">
-                  Twoje uprawnienia w MORD (Kat. AM, A1, B, C, C+E)
+                  Twoje uprawnienia w MORD (Kat. AM, A1, A2, A, B, C, C+E, D)
                 </p>
               </div>
               <div className="divide-y divide-slate-100 text-[11px]">

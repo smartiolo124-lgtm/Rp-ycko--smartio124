@@ -19,6 +19,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { getAudioChannelGain } from '../../game/audioSettings';
 import { formatGameTime, formatPLN } from '../../game/catalog';
 import { advanceGameMinutes } from '../../game/engine';
 import { getTruckSpecById } from '../../game/truckingCatalog';
@@ -88,6 +89,8 @@ function getCargoTrailerVisual(cargoType: CargoTypeId): { trailerHex: string; ca
 }
 
 function playTruckHornAudio() {
+  const sfx = getAudioChannelGain('sfx');
+  if (sfx <= 0) return;
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
@@ -95,7 +98,7 @@ function playTruckHornAudio() {
     const now = ctx.currentTime;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.002, 0.16 * sfx), now + 0.04);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
     gain.connect(ctx.destination);
 

@@ -1,3 +1,4 @@
+import { OwnedCar } from './cars';
 import {
   addDaysISO,
   DRIVING_LICENSE_CATEGORIES,
@@ -11,6 +12,7 @@ import {
   formatPLN,
 } from './catalog';
 import { BankTransaction, SaveGame } from './types';
+import { MC_DX, MC_DY } from './worldRegionData';
 
 // ============================================================================
 // MORD — WOJEWÓDZKI OŚRODEK RUCHU DROGOWEGO (NOWE MIASTO BURSZTYNOWE)
@@ -94,20 +96,20 @@ export interface MordYardTaskDefinition {
 export const MORD_YARD_TASK_DEFINITIONS: Record<MordYardTaskId, MordYardTaskDefinition> = {
   luk_curve: {
     id: 'luk_curve',
-    category: ['AM', 'A1', 'B', 'C', 'CE'],
+    category: ['AM', 'A1', 'A2', 'A', 'B', 'C', 'CE', 'D'],
     title: 'Jazda pasem ruchu do przodu i do tyłu (łuk WORD)',
     shortLabel: 'Jazda po łuku (przód i tył)',
     description:
-      'Przejazd pasem ruchu po łuku do przodu do Koperty B (zatrzymanie), a następnie cofanie po łuku z obserwacją lusterek i otoczenia do Koperty A — bez potrącenia pachołków i najeżdżania na linie.',
+      'Przejazd pasem ruchu po łuku do przodu do Koperty B (zatrzymanie), a następnie cofanie po łuku wyłącznie z wnętrza pojazdu z obserwacją lusterek do Koperty A — bez potrącenia pachołków i najeżdżania na linie.',
     targetZoneLabel: 'Pas ruchu po łuku (Koperta A ↔ Koperta B)',
   },
   yard_park_skew: {
     id: 'yard_park_skew',
-    category: ['C', 'CE'],
+    category: ['C', 'CE', 'D'],
     title: 'Parkowanie skośne w zatoce placu manewrowego',
     shortLabel: 'Parkowanie skośne na placu',
     description:
-      'Precyzyjny wjazd ciężarówką lub zestawem członowym na stanowisko parkowania skośnego na placu WORD i pełne zatrzymanie równolegle w obrysie linii bez naruszenia obrysu.',
+      'Precyzyjny wjazd ciężarówką, autobusem lub zestawem członowym na stanowisko parkowania skośnego na placu WORD i pełne zatrzymanie równolegle w obrysie linii bez naruszenia obrysu.',
     targetZoneLabel: 'Stanowisko Parkowania Skośnego (Plac WORD)',
   },
   yard_hill_start: {
@@ -140,16 +142,241 @@ export const MORD_YARD_TASK_DEFINITIONS: Record<MordYardTaskId, MordYardTaskDefi
 };
 
 export function drawMordYardTasksForCategory(category: MordLicenseCategory): MordYardTaskId[] {
-  if (category === 'AM' || category === 'A1' || category === 'B') {
-    // Kategorie AM, A1 oraz B: wyłącznie jazda po łuku na placu manewrowym WORD
+  if (
+    category === 'AM' ||
+    category === 'A1' ||
+    category === 'A2' ||
+    category === 'A' ||
+    category === 'B'
+  ) {
+    // Kategorie jednośladowe oraz B: łuk na placu manewrowym + krótka trasa egzaminacyjna po mieście
     return ['luk_curve'];
   }
+  if (category === 'D') {
+    // Kat. D (autobus): łuk + parkowanie skośne w zatoce na placu WORD + krótka trasa egzaminacyjna
+    return ['luk_curve', 'yard_park_skew'];
+  }
   if (category === 'C') {
-    // Kat. C (ciężarówka solówka — rozłączona): pełny wymagający 4-etapowy plan manewrowy
+    // Kat. C (ciężarówka solówka — rozłączona): plac manewrowy + krótka trasa egzaminacyjna
     return ['luk_curve', 'yard_hill_start', 'yard_park_skew', 'yard_ramp_reverse'];
   }
-  // Kat. C+E: najpierw sprzęganie ciągnika z naczepą, a następnie wymagające manewry całym zestawem złączonym z naczepą
+  // Kat. C+E: sprzęganie ciągnika z naczepą + manewry zestawem + krótka trasa egzaminacyjna
   return ['yard_trailer_coupling', 'luk_curve', 'yard_park_skew', 'yard_ramp_reverse'];
+}
+
+export interface MordExamRouteWaypoint {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  speedLimitKmh: number;
+  label: string;
+  examinerInstruction: string;
+  requiresFullStop?: boolean;
+  isFinalFinish?: boolean;
+}
+
+export function buildMordExamRouteForCategory(
+  category: MordLicenseCategory
+): MordExamRouteWaypoint[] {
+  const streetLimit = category === 'AM' ? 45 : 50;
+  const catCode = formatLicenseCategoryCode(category);
+  const vehWord =
+    category === 'AM'
+      ? 'motorowerem'
+      : category === 'A1' || category === 'A2' || category === 'A'
+        ? 'motocyklem'
+        : category === 'C'
+          ? 'ciężarówką'
+          : category === 'CE'
+            ? 'zestawem C+E'
+            : category === 'D'
+              ? 'autobusem'
+              : 'samochodem';
+
+  return [
+    {
+      id: 'wp_exit_yard',
+      x: MC_DX + 24640,
+      y: MC_DY + 1845,
+      radius: 54,
+      speedLimitKmh: 30,
+      label: 'Wyjazd z placu MORD',
+      examinerInstruction: `Wyjedź ${vehWord} przez bramę placu MORD na Aleję Nadmorską i skręć w prawo (zachowaj ostrożność i obserwuj lusterka).`,
+    },
+    {
+      id: 'wp_east_turn',
+      x: MC_DX + 25540,
+      y: MC_DY + 1780,
+      radius: 64,
+      speedLimitKmh: streetLimit,
+      label: 'Skręt w lewo · Obwodnica Wsch.',
+      examinerInstruction: `Jedź Aleją Nadmorską (kat. ${catCode}, limit ${streetLimit} km/h). Na skrzyżowaniu skręć w lewo w Obwodnicę Wschodnią.`,
+    },
+    {
+      id: 'wp_north_turn',
+      x: MC_DX + 25560,
+      y: MC_DY + 1110,
+      radius: 64,
+      speedLimitKmh: streetLimit,
+      label: 'Skręt w lewo · Bulwar Centralny',
+      examinerInstruction:
+        'Jedź prosto Obwodnicą Wschodnią do Bulwaru Centralnego i skręć w lewo na zachód.',
+    },
+    {
+      id: 'wp_mid_check',
+      x: MC_DX + 24400,
+      y: MC_DY + 1070,
+      radius: 58,
+      speedLimitKmh: streetLimit,
+      requiresFullStop: category === 'D',
+      label: category === 'D' ? 'Przystanek · Zatrzymaj autobus' : 'Punkt kontrolny · Bulwar',
+      examinerInstruction:
+        category === 'D'
+          ? 'Zbliżasz się do przystanku na Bulwarze Centralnym — zatrzymaj autobus płynnie w punkcie kontrolnym.'
+          : `Utrzymuj płynny tor jazdy Bulwarem Centralnym (limit ${streetLimit} km/h) i kontroluj sytuację w lusterkach.`,
+    },
+    {
+      id: 'wp_west_turn',
+      x: MC_DX + 23260,
+      y: MC_DY + 1106,
+      radius: 64,
+      speedLimitKmh: streetLimit,
+      label: 'Skręt w lewo · Aleja Wschodnia',
+      examinerInstruction:
+        'Na skrzyżowaniu z Aleją Wschodnią skręć w lewo na południe w stronę ośrodka MORD.',
+    },
+    {
+      id: 'wp_south_turn',
+      x: MC_DX + 23245,
+      y: MC_DY + 1775,
+      radius: 64,
+      speedLimitKmh: streetLimit,
+      label: 'Skręt w lewo · Powrót do MORD',
+      examinerInstruction:
+        'Skręć w lewo w Aleję Nadmorską i kieruj się prosto do bramy wjazdowej MORD.',
+    },
+    {
+      id: 'wp_return_mord',
+      x: MC_DX + 24640,
+      y: MC_DY + 1905,
+      radius: 58,
+      speedLimitKmh: 30,
+      requiresFullStop: true,
+      isFinalFinish: true,
+      label: 'META · Plac MORD (Zatrzymaj)',
+      examinerInstruction:
+        'Wjedź na teren ośrodka MORD i zatrzymaj pojazd całkowicie w strefie końcowej, aby zakończyć trasę egzaminacyjną.',
+    },
+  ];
+}
+
+export function buildMordExamVehicle(category: MordLicenseCategory): OwnedCar {
+  const isMoto = category === 'AM' || category === 'A1' || category === 'A2' || category === 'A';
+  const isTruck = category === 'C' || category === 'CE';
+  const isBus = category === 'D';
+  const motoMaxKmh = category === 'AM' ? 45 : category === 'A1' ? 115 : category === 'A2' ? 165 : 210;
+  const motoHp = category === 'AM' ? 4 : category === 'A1' ? 15 : category === 'A2' ? 47 : 75;
+  const motoCc = category === 'AM' ? 49 : category === 'A1' ? 125 : category === 'A2' ? 471 : 689;
+
+  return {
+    id: `mord-exam-veh-${category}`,
+    year: 2025,
+    mileageKm: 18420,
+    purchasePrice: 0,
+    currentValue: 0,
+    monthlyUpkeep: 0,
+    acquiredDate: '2025-01-01',
+    source: 'showroom',
+    scenery: 'street',
+    plateNumber: `WORD-${category}`,
+    fuelType: isMoto ? 'Benzyna' : isTruck || isBus ? 'Diesel' : 'Hybryda',
+    fuelPct: 100,
+    techPct: 100,
+    cleanlinessPct: 100,
+    doorsCount: isMoto ? 0 : isBus ? 3 : isTruck ? 2 : 5,
+    seatsCount: isMoto ? 2 : isBus ? 42 : isTruck ? 2 : 5,
+    ...(isMoto
+      ? {
+          motoSpec: {
+            modelId: `mord_${category.toLowerCase()}`,
+            storeSource: 'motocenter' as const,
+            motoCategory: (category === 'AM' ? 'motorcycle_budget' : 'motorcycle_brand') as
+              | 'motorcycle_budget'
+              | 'motorcycle_brand',
+            isElectric: false,
+            displacementCc: motoCc,
+            strokeType: '4T' as const,
+            hp: motoHp,
+            kw: Math.round(motoHp * 0.735),
+            torqueNm: category === 'AM' ? 4 : category === 'A1' ? 12 : category === 'A2' ? 39 : 68,
+            topSpeedKmh: motoMaxKmh,
+            fuelConsumptionLabel: category === 'AM' ? '2.2 l/100km' : '3.8 l/100km',
+            weightKg: category === 'AM' ? 92 : category === 'A1' ? 140 : 182,
+            hasHomologation: true,
+            homologationCategory: category === 'AM' ? 'L1e' : 'L3e',
+            canRegisterInPoland: true,
+            requiredLicense: category as 'AM' | 'A1' | 'A2' | 'A',
+            documentsIssued: ['Dowód rejestracyjny L', 'OC WORD'],
+            colorName: 'WORD Niebieski L',
+            colorHex: '#1d4ed8',
+            equipmentPackIds: [],
+            equipmentPackNames: [],
+          },
+        }
+      : {}),
+    isTruckCatC: isTruck || isBus,
+    config: {
+      brand: isMoto ? 'Yamaha' : isTruck ? 'MAN' : isBus ? 'Solaris' : 'Toyota',
+      modelId: `mord_${category.toLowerCase()}`,
+      modelName:
+        category === 'AM'
+          ? 'Neos 50 „L”'
+          : category === 'A1'
+            ? 'MT-125 „L”'
+            : category === 'A2'
+              ? 'MT-03 „L”'
+              : category === 'A'
+                ? 'MT-07 „L”'
+                : category === 'C'
+                  ? 'TGL 12.250 „L”'
+                  : category === 'CE'
+                    ? 'TGX 18.480 + Naczepa „L”'
+                    : category === 'D'
+                      ? 'Urbino 12 „L”'
+                      : 'Yaris Hybrid „L”',
+      bodyType: 'hatchback',
+      trimLevel: 1,
+      trimName: `WORD Egzamin Kat. ${formatLicenseCategoryCode(category)}`,
+      engineId: 'mord_engine',
+      engineLabel: isMoto
+        ? `${motoCc} cm³ (${motoHp} KM)`
+        : isTruck
+          ? 'D08/D26 Diesel'
+          : isBus
+            ? 'DAF/Cummins Euro 6'
+            : '1.5 Hybrid e-CVT',
+      drive: isTruck || isBus || isMoto ? 'RWD' : 'FWD',
+      hp: isMoto ? motoHp : isTruck ? (category === 'CE' ? 480 : 250) : isBus ? 310 : 116,
+      paintId: 'word_blue',
+      paintName: 'WORD Niebieski L',
+      paintHex: '#1d4ed8',
+      paintMetalness: 0.35,
+      paintRoughness: 0.35,
+      wheelId: 'std',
+      wheelHex: '#94a3b8',
+      wheelStyle: 'classic',
+      blackPack: false,
+      caliperId: 'std',
+      caliperHex: '#64748b',
+      interiorId: 'cloth',
+      interiorHex: '#1e293b',
+      interiorAccentHex: '#38bdf8',
+      isTruckCatC: isTruck || isBus,
+      requiredLicenseCategory: category === 'CE' ? 'CE' : category === 'C' ? 'C' : undefined,
+      hasTrailer: category === 'CE',
+    },
+  };
 }
 
 export interface MordExamBooking {
@@ -309,9 +536,9 @@ export const MORD_EXAMINERS_POOL: MordExaminerProfile[] = [
     personality: 'rzeczowy',
     personalityLabel: 'Rzeczowy i profesjonalny',
     greetingLine:
-      'Dzień dobry, nazywam się Marek Kowalski, jestem egzaminatorem państwowym MORD. Poproszę dokument tożsamości. Sprawdzimy obsługę pojazdu, a następnie wykonamy egzamin wyłącznie na placu manewrowym WORD.',
+      'Dzień dobry, nazywam się Marek Kowalski, jestem egzaminatorem państwowym MORD. Poproszę dokument tożsamości. Sprawdzimy obsługę pojazdu, wykonamy zadania na placu manewrowym z wnętrza pojazdu, a następnie krótką trasę egzaminacyjną po mieście.',
     mistakeWarningLine:
-      'Uwaga — popełniono błąd na pierwszej próbie (najechanie na linię lub brak właściwej obserwacji). Zgodnie z zasadami egzaminu przysługuje druga próba. Proszę ponownie ustawić pojazd na starcie i wykonać cały łuk od początku.',
+      'Uwaga — popełniono błąd na pierwszej próbie (najechanie na linię lub brak właściwej obserwacji w lusterkach). Przysługuje druga próba — proszę ponownie ustawić pojazd na starcie i wykonać cały łuk od początku.',
     passLine:
       'Zadanie wykonane prawidłowo. Zapraszam do dalszej części egzaminu.',
     failLine:
@@ -326,9 +553,9 @@ export const MORD_EXAMINERS_POOL: MordExaminerProfile[] = [
     personality: 'zyczliwy',
     personalityLabel: 'Spokojna i życzliwa',
     greetingLine:
-      'Dzień dobry! Agnieszka Nowakowska, egzaminator MORD. Proszę się nie stresować — zweryfikujemy tożsamość, sprawdzimy jeden element pojazdu i spokojnie przejedziemy zadania na placu manewrowym.',
+      'Dzień dobry! Agnieszka Nowakowska, egzaminator MORD. Proszę się nie stresować — zweryfikujemy tożsamość, sprawdzimy element pojazdu, przejedziemy plac manewrowy z widokiem z kabiny i lusterek oraz krótką pętlę po mieście.',
     mistakeWarningLine:
-      'Spokojnie, ten błąd w pierwszej próbie pozwala na powtórzenie zadania. Wracamy do koperty startowej i wykonujemy cały łuk od początku — proszę pilnować linii i lusterek podczas cofania.',
+      'Spokojnie, ten błąd w pierwszej próbie pozwala na powtórzenie zadania. Wracamy do koperty startowej i wykonujemy cały łuk od początku — proszę pilnować linii w lusterkach podczas cofania.',
     passLine:
       'Zadanie wykonane prawidłowo. Zapraszam do dalszej części egzaminu.',
     failLine:
@@ -343,7 +570,7 @@ export const MORD_EXAMINERS_POOL: MordExaminerProfile[] = [
     personality: 'surowy',
     personalityLabel: 'Surowy formalista',
     greetingLine:
-      'Dzień dobry. Tomasz Zieliński, egzaminator nadzorujący. Okazujemy dowód tożsamości. Egzamin praktyczny odbywa się wyłącznie na placu manewrowym — oceniam precyzję toru jazdy oraz brak naruszeń linii i pachołków.',
+      'Dzień dobry. Tomasz Zieliński, egzaminator nadzorujący. Okazujemy dowód tożsamości. Egzamin praktyczny odbywa się z wnętrza pojazdu: najpierw plac manewrowy, a potem krótka trasa miejska pod moim nadzorem.',
     mistakeWarningLine:
       'Błąd w pierwszej próbie kwalifikujący do powtórki. Umożliwiam drugą próbę — proszę ustawić pojazd w polu startowym i wykonać zadanie od początku bez najmniejszego naruszenia.',
     passLine:
@@ -360,7 +587,7 @@ export const MORD_EXAMINERS_POOL: MordExaminerProfile[] = [
     personality: 'rzeczowy',
     personalityLabel: 'Doświadczony i opanowany',
     greetingLine:
-      'Witam, Krzysztof Mazur, egzaminator państwowy. Sprawdzę dane w systemie MORD, przy pojeździe wylosujemy element kontrolny i przejdziemy do zadań na placu manewrowym WORD.',
+      'Witam, Krzysztof Mazur, egzaminator państwowy. Sprawdzę dane w systemie MORD, przy pojeździe wylosujemy element kontrolny, a następnie wykonamy manewry na placu i krótką trasę egzaminacyjną po mieście.',
     mistakeWarningLine:
       'Pierwsza próba z błędem pozwalającym na powtórzenie. Proszę ponownie ustawić pojazd w kopercie startowej i przejechać cały łuk od początku.',
     passLine:
@@ -1686,11 +1913,10 @@ export function checkMordBookingEligibility(
   const hasCatC =
     mord.earnedCategories.includes('C') || Boolean(save.trucking?.credentials?.hasCatC);
 
-  if (category === 'C' && !hasCatB) {
+  if ((category === 'C' || category === 'D') && !hasCatB) {
     return {
       ok: false,
-      reason:
-        'Kategoria C wymaga wcześniejszego uzyskania i odbioru dokumentu prawa jazdy kat. B.',
+      reason: `Kategoria ${catDisplay} wymaga wcześniejszego uzyskania i odbioru dokumentu prawa jazdy kat. B.`,
     };
   }
   if (category === 'CE' && !hasCatC) {

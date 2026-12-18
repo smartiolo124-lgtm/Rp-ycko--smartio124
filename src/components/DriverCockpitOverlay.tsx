@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { getAudioChannelGain } from '../game/audioSettings';
 import { carHasFactoryDriveModes, getCarAdasCapabilities, OwnedCar } from '../game/cars';
 
 export type PolishRoadType = 'city' | 'national' | 'village' | 'highway';
@@ -60,6 +61,10 @@ export interface DriverCockpitOverlayProps {
   headlightsMode?: 'off' | 'drl' | 'low';
   onCycleHeadlights?: () => void;
   customCockpitPhotoUrl?: string | null;
+  leftMirrorCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
+  centerMirrorCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
+  rightMirrorCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
+  isMordExam?: boolean;
 }
 
 interface BrandCockpitProfile {
@@ -543,6 +548,10 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   headlightsMode = 'off',
   onCycleHeadlights,
   customCockpitPhotoUrl = null,
+  leftMirrorCanvasRef,
+  centerMirrorCanvasRef,
+  rightMirrorCanvasRef,
+  isMordExam = false,
 }) => {
   const resolvedHasDriveModes = hasDriveModes ?? carHasFactoryDriveModes(car);
   const baseProfile = resolveCockpitProfile(car, driveMode, resolvedHasDriveModes);
@@ -576,6 +585,8 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
     const now = performance.now();
     if (now - lastIsaBeepRef.current < 3400) return;
     lastIsaBeepRef.current = now;
+    const sfxGain = getAudioChannelGain('sfx');
+    if (sfxGain <= 0) return;
     try {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
@@ -585,7 +596,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
       osc.type = 'sine';
       osc.frequency.setValueAtTime(880, ctx.currentTime);
       osc.frequency.setValueAtTime(1120, ctx.currentTime + 0.09);
-      gain.gain.setValueAtTime(0.045, ctx.currentTime);
+      gain.gain.setValueAtTime(Math.max(0.0005, 0.045 * sfxGain), ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -1014,7 +1025,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
     /* KOKPIT (First-Person Rider View: Motorcycle / Quad ATV / E-Scooter) */
     const motoFuelLabel = motoSpec?.isElectric ? '⚡' : '⛽';
     const motoBrandShort = (car.config.brand || '').toUpperCase();
-    const showRoadMirrors = isRoadMoto || (isQuad && Boolean(motoSpec?.hasHomologation));
+    const showRoadMirrors = isMordExam || isRoadMoto || (isQuad && Boolean(motoSpec?.hasHomologation));
     const showHandguards = isOffroadMoto || isQuad;
 
     return (
@@ -1042,7 +1053,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
         {/* Top HUD Speed / Radar / FCW Pill */}
         {(fcwWarning || evasiveActive || popsBangsActive || (adas.hasIsaTsr && isOverSpeedLimit)) && (
-          <div className="absolute left-1/2 -translate-x-1/2 top-12 z-25 flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/78 backdrop-blur-xs shadow-md">
+          <div className="absolute left-1/2 -translate-x-1/2 top-14 z-25 flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/78 backdrop-blur-xs shadow-md">
             {adas.hasIsaTsr && isOverSpeedLimit && (
               <div className="flex items-center gap-1">
                 <span className="w-4 h-4 rounded-full bg-white border border-red-600 flex items-center justify-center shrink-0 ring-1 ring-red-500">
@@ -1256,45 +1267,53 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
             className="relative z-20 w-[300px] sm:w-[376px] h-14 flex items-center justify-center transition-transform duration-75"
             style={{ transform: `rotate(${motoHandlebarSteerDeg}deg)` }}
           >
-            {/* Left Mirror (Road Bikes / Homologated Quads) */}
+            {/* Left Mirror (Road Bikes / Homologated Quads / MORD Exam Moto) */}
             {showRoadMirrors && (
-              <div className="absolute left-3 sm:left-4 -top-7 flex flex-col items-start">
+              <div className="absolute -left-2 sm:-left-3 -top-12 sm:-top-13 flex flex-col items-start">
                 <div
-                  className={`w-9 sm:w-11 h-5 rounded-t-xl rounded-b-md border-2 bg-slate-950/92 shadow-lg flex items-center justify-between px-1 ${
-                    adas.hasBsm && bsmLeft ? 'border-amber-400' : 'border-slate-600'
+                  className={`relative w-16 sm:w-20 h-9 sm:h-10 rounded-t-2xl rounded-b-lg border-2 bg-slate-950 shadow-xl overflow-hidden ${
+                    adas.hasBsm && bsmLeft ? 'border-amber-400' : 'border-slate-500/90'
                   }`}
                 >
-                  <div
-                    className="w-full h-3 rounded-sm"
+                  <canvas
+                    ref={leftMirrorCanvasRef}
+                    className="w-full h-full block"
                     style={{
                       background: isNight
                         ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)'
                         : 'linear-gradient(180deg, #60a5fa 0%, #334155 100%)',
                     }}
                   />
+                  <span className="absolute top-0.5 left-1 text-[5.5px] font-mono font-bold text-white/75 drop-shadow">
+                    L
+                  </span>
                 </div>
-                <div className="w-1 h-4 bg-slate-400 ml-5 -rotate-12" />
+                <div className="w-1.5 h-5 bg-slate-400 ml-7 -rotate-12 border-x border-slate-700" />
               </div>
             )}
 
-            {/* Right Mirror (Road Bikes / Homologated Quads) */}
+            {/* Right Mirror (Road Bikes / Homologated Quads / MORD Exam Moto) */}
             {showRoadMirrors && (
-              <div className="absolute right-3 sm:right-4 -top-7 flex flex-col items-end">
+              <div className="absolute -right-2 sm:-right-3 -top-12 sm:-top-13 flex flex-col items-end">
                 <div
-                  className={`w-9 sm:w-11 h-5 rounded-t-xl rounded-b-md border-2 bg-slate-950/92 shadow-lg flex items-center justify-between px-1 ${
-                    adas.hasBsm && bsmRight ? 'border-amber-400' : 'border-slate-600'
+                  className={`relative w-16 sm:w-20 h-9 sm:h-10 rounded-t-2xl rounded-b-lg border-2 bg-slate-950 shadow-xl overflow-hidden ${
+                    adas.hasBsm && bsmRight ? 'border-amber-400' : 'border-slate-500/90'
                   }`}
                 >
-                  <div
-                    className="w-full h-3 rounded-sm"
+                  <canvas
+                    ref={rightMirrorCanvasRef}
+                    className="w-full h-full block"
                     style={{
                       background: isNight
                         ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)'
                         : 'linear-gradient(180deg, #60a5fa 0%, #334155 100%)',
                     }}
                   />
+                  <span className="absolute top-0.5 right-1 text-[5.5px] font-mono font-bold text-white/75 drop-shadow">
+                    P
+                  </span>
                 </div>
-                <div className="w-1 h-4 bg-slate-400 mr-5 rotate-12" />
+                <div className="w-1.5 h-5 bg-slate-400 mr-7 rotate-12 border-x border-slate-700" />
               </div>
             )}
 
@@ -1652,7 +1671,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
       {/* Minimal Windshield Top HUD Alerts (ISA / Radar / FCW) */}
       {(fcwWarning || evasiveActive || popsBangsActive || (adas.hasIsaTsr && isOverSpeedLimit)) && (
-        <div className="absolute left-1/2 -translate-x-1/2 top-12 z-25 flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/78 backdrop-blur-xs shadow-md">
+        <div className="absolute left-1/2 -translate-x-1/2 top-14 z-25 flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/78 backdrop-blur-xs shadow-md">
           {adas.hasIsaTsr && isOverSpeedLimit && (
             <div className="flex items-center gap-1">
               <span className="w-4 h-4 rounded-full bg-white border border-red-600 flex items-center justify-center shrink-0 ring-1 ring-red-500">
@@ -1704,15 +1723,16 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
         }}
       />
 
-      {/* Compact Interior Rear-View Mirror + eCall SOS anchored subtly inside top headliner */}
+      {/* Live Interior Rear-View Mirror + eCall SOS anchored inside top headliner */}
       <div
-        className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center opacity-88 transition-all duration-100"
-        style={{ top: `${Math.max(0, Math.round(headlinerHeightPx - 14))}px` }}
+        className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center transition-all duration-100 z-25"
+        style={{ top: `${Math.max(1, Math.round(headlinerHeightPx - 14))}px` }}
       >
-        <div className="w-2 h-2 bg-slate-900/90 border-x border-slate-700/60" />
-        <div className="relative w-22 sm:w-30 h-4.5 sm:h-5.5 rounded-xl border border-slate-700/80 bg-slate-950/92 shadow-lg overflow-hidden flex items-center justify-center px-1">
-          <div
-            className="w-full h-3 sm:h-3.5 rounded-md opacity-90"
+        <div className="w-3 h-1.5 bg-slate-900/95 border-x border-slate-700/70" />
+        <div className="relative w-36 sm:w-48 h-9 sm:h-11 rounded-2xl border-2 border-slate-600/90 bg-slate-950 shadow-2xl overflow-hidden flex items-center justify-center p-[2px]">
+          <canvas
+            ref={centerMirrorCanvasRef}
+            className="w-full h-full rounded-[11px] block"
             style={{
               background: isNight
                 ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 48%, #020617 50%, #0b1120 100%)'
@@ -1720,63 +1740,88 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
             }}
           />
           {policeBehind && (
-            <div className="absolute inset-0 flex items-center justify-center gap-2 pointer-events-none">
+            <div className="absolute inset-0 flex items-center justify-between px-3 pointer-events-none">
               <span className="w-2 h-1.5 rounded-full bg-blue-500/95 animate-ping" />
               <span className="w-2 h-1.5 rounded-full bg-red-500/95 animate-pulse" />
             </div>
           )}
           {adas.hasEcall112 && (
-            <span className="absolute right-1 top-0.5 rounded bg-red-600/90 px-1 text-[5px] font-mono font-black text-white">
+            <span className="absolute right-1.5 top-1 rounded bg-red-600/90 px-1 text-[5px] font-mono font-black text-white">
               SOS
             </span>
           )}
         </div>
       </div>
 
-      {/* Compact Side Wing Mirrors with BSM Warning Indicators (desktop/tablet) */}
+      {/* Live Left Side Wing Mirror (Always visible on mobile & desktop) */}
       <div
-        className="hidden sm:flex absolute left-1.5 w-11 h-7 rounded-l-2xl rounded-r-md border-2 border-slate-700/80 bg-slate-950/88 shadow-xl items-center justify-between px-1"
-        style={{ bottom: `${cowlAnchorBottomPx + 8}px` }}
+        className="flex absolute left-1 sm:left-2.5 z-25 items-center"
+        style={{ bottom: `${cowlAnchorBottomPx + 6}px` }}
       >
-        <div className="flex flex-col items-center">
-          <span
-            className={`text-[9px] leading-none ${
-              adas.hasBsm && bsmLeft ? 'text-amber-400 animate-pulse' : 'text-slate-700'
-            }`}
-          >
-            ▲
-          </span>
-          <span className="text-[6px] font-mono text-slate-400">BSM</span>
-        </div>
-        <span
-          className={`text-[7px] font-mono font-bold ${
-            adas.hasBsm && bsmLeft ? 'text-amber-300' : 'text-slate-500'
+        <div
+          className={`relative w-[82px] sm:w-[112px] h-[50px] sm:h-[62px] rounded-l-2xl rounded-r-lg border-2 bg-slate-950 shadow-2xl overflow-hidden p-[2px] ${
+            adas.hasBsm && bsmLeft ? 'border-amber-400' : 'border-slate-600/90'
           }`}
         >
-          {adas.hasBsm ? (bsmLeft ? 'AUTO!' : 'OK') : '—'}
-        </span>
+          <canvas
+            ref={leftMirrorCanvasRef}
+            className="w-full h-full rounded-l-xl rounded-r-md block"
+            style={{
+              background: isNight
+                ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)'
+                : 'linear-gradient(180deg, #60a5fa 0%, #334155 100%)',
+            }}
+          />
+          <span className="absolute top-0.5 left-1.5 text-[6px] font-mono font-black text-white/80 drop-shadow">
+            L
+          </span>
+          {adas.hasBsm && (
+            <span
+              className={`absolute bottom-0.5 left-1.5 text-[8px] leading-none ${
+                bsmLeft ? 'text-amber-400 animate-pulse' : 'text-slate-500/60'
+              }`}
+              title="Monitorowanie martwego pola (BSM)"
+            >
+              ▲
+            </span>
+          )}
+        </div>
+        <div className="w-1.5 sm:w-2 h-3 bg-slate-800 border-y border-slate-600/80 -ml-[1px]" />
       </div>
 
+      {/* Live Right Side Wing Mirror (Always visible on mobile & desktop) */}
       <div
-        className="hidden sm:flex absolute right-1.5 w-11 h-7 rounded-r-2xl rounded-l-md border-2 border-slate-700/80 bg-slate-950/88 shadow-xl items-center justify-between px-1"
-        style={{ bottom: `${cowlAnchorBottomPx + 8}px` }}
+        className="flex absolute right-1 sm:right-2.5 z-25 items-center"
+        style={{ bottom: `${cowlAnchorBottomPx + 6}px` }}
       >
-        <span
-          className={`text-[7px] font-mono font-bold ${
-            adas.hasBsm && bsmRight ? 'text-amber-300' : 'text-slate-500'
+        <div className="w-1.5 sm:w-2 h-3 bg-slate-800 border-y border-slate-600/80 -mr-[1px]" />
+        <div
+          className={`relative w-[82px] sm:w-[112px] h-[50px] sm:h-[62px] rounded-r-2xl rounded-l-lg border-2 bg-slate-950 shadow-2xl overflow-hidden p-[2px] ${
+            adas.hasBsm && bsmRight ? 'border-amber-400' : 'border-slate-600/90'
           }`}
         >
-          {adas.hasBsm ? (bsmRight ? 'AUTO!' : 'OK') : '—'}
-        </span>
-        <div className="flex flex-col items-center">
-          <span
-            className={`text-[9px] leading-none ${
-              adas.hasBsm && bsmRight ? 'text-amber-400 animate-pulse' : 'text-slate-700'
-            }`}
-          >
-            ▲
+          <canvas
+            ref={rightMirrorCanvasRef}
+            className="w-full h-full rounded-r-xl rounded-l-md block"
+            style={{
+              background: isNight
+                ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)'
+                : 'linear-gradient(180deg, #60a5fa 0%, #334155 100%)',
+            }}
+          />
+          <span className="absolute top-0.5 right-1.5 text-[6px] font-mono font-black text-white/80 drop-shadow">
+            P
           </span>
-          <span className="text-[6px] font-mono text-slate-400">BSM</span>
+          {adas.hasBsm && (
+            <span
+              className={`absolute bottom-0.5 right-1.5 text-[8px] leading-none ${
+                bsmRight ? 'text-amber-400 animate-pulse' : 'text-slate-500/60'
+              }`}
+              title="Monitorowanie martwego pola (BSM)"
+            >
+              ▲
+            </span>
+          )}
         </div>
       </div>
 

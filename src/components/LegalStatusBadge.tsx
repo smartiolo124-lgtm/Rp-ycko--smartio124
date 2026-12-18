@@ -199,6 +199,10 @@ export const LegalStatusBadge: React.FC<LegalStatusBadgeProps> = ({
             ? 'DOZÓR POLICYJNY / OCZEKUJE NA SĄD'
             : legal.status;
 
+  if (pillLabel === 'NIEPOSZUKIWANY') {
+    return null;
+  }
+
   return (
     <div ref={rootRef} className="relative inline-flex items-center">
       <button

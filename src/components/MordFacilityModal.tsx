@@ -251,16 +251,16 @@ export const MordFacilityModal: React.FC<MordFacilityModalProps> = ({
                 {receptionInfoOpen && (
                   <div className="rounded-xl bg-blue-50/80 border border-blue-200 p-3 text-xs text-slate-800 space-y-1.5">
                     <p className="font-extrabold text-[#0d3b8e]">
-                      Zasady zdawania prawa jazdy w MORD Nowe Miasto Bursztynowe (Kat. AM, A1, B, C, C+E):
+                      Zasady zdawania prawa jazdy w MORD Nowe Miasto Bursztynowe (Kat. AM, A1, A2, A, B, C, C+E, D):
                     </p>
                     <p>
-                      1. Zapisu dokonujesz bezpośrednio w aplikacji <strong>MORD</strong> na telefonie (opłata z mBanku). Kat. <strong>AM</strong> od 13 lat i 9 mies. (odbiór od <strong>14 lat</strong>), kat. <strong>A1</strong> od 15 lat i 9 mies. (odbiór od <strong>16 lat</strong>), kat. <strong>B</strong> od 17 lat i 9 mies. (odbiór od <strong>18 lat</strong>). Po uzyskaniu kat. <strong>B</strong> można od <strong>18 lat</strong> przystąpić do egzaminu na kat. <strong>C</strong> (a po uzyskaniu kat. C — do <strong>C+E</strong>).
+                      1. Zapisu dokonujesz w aplikacji <strong>MORD</strong> na telefonie. Kategorie: <strong>AM</strong> (14 lat), <strong>A1</strong> (16 lat), <strong>A2 / B</strong> (18 lat), <strong>A / D</strong> (24 lat), oraz zawodowe <strong>C</strong> (po B) i <strong>C+E</strong> (po C).
                     </p>
                     <p>
-                      2. <strong>Wyłącznie plac manewrowy WORD (B: 222 zł · C: 1 450 zł · C+E: 1 980 zł):</strong> kat. AM, A1 oraz B obejmują rzeczywistą jazdę po łuku (przodem i tyłem). Kat. <strong>C</strong> odbywa się ciężarówką rozłączoną (4 wymagające manewry: łuk, górka, parkowanie skośne, rampa), a kat. <strong>C+E</strong> obejmuje <strong>sprzęganie ciągnika z naczepą</strong> oraz trudne manewry całym zestawem złączonym z naczepą.
+                      2. <strong>Egzamin wyłącznie z wnętrza pojazdu z lusterkami (plac manewrowy + krótka trasa po mieście):</strong> każda kategoria obejmuje jazdę po łuku na placu WORD (dla C/CE/D dodatkowe manewry na placu), a następnie krótką trasę egzaminacyjną ulicami Nowego Miasta Bursztynowego.
                     </p>
                     <p>
-                      3. Po zdaniu egzaminu na placu manewrowym dokument prawa jazdy drukuje się w <strong>30 minut czasu w grze</strong>, a odbiór gotowego dokumentu wymaga ukończenia pełnego wieku minimalnego dla danej kategorii.
+                      3. Po zdaniu egzaminu dokument prawa jazdy drukuje się w <strong>30 minut czasu w grze</strong>, a odbiór gotowego dokumentu wymaga ukończenia pełnego wieku minimalnego dla danej kategorii.
                     </p>
                   </div>
                 )}
@@ -621,7 +621,7 @@ export const MordFacilityModal: React.FC<MordFacilityModalProps> = ({
 
                 {processingDocs.length === 0 && readyDocs.length === 0 && issuedDocs.length === 0 && (
                   <p className="text-xs text-slate-600">
-                    Brak gotowych dokumentów do odbioru. Po zdaniu egzaminu na placu manewrowym (kat. AM, A1, B, C lub C+E) tutaj odbierzesz swój dokument po osiągnięciu wymaganego wieku minimalnego.
+                    Brak gotowych dokumentów do odbioru. Po zdaniu egzaminu (kat. AM, A1, A2, A, B, C, C+E lub D) tutaj odbierzesz swój dokument po osiągnięciu wymaganego wieku minimalnego.
                   </p>
                 )}
               </div>
@@ -631,11 +631,11 @@ export const MordFacilityModal: React.FC<MordFacilityModalProps> = ({
                 <div className="flex items-center gap-2">
                   <Truck className="w-5 h-5 text-[#0d3b8e]" />
                   <h4 className="text-sm font-black text-slate-900">
-                    Kategorie prawa jazdy w MORD (AM, A1, B, C, C+E)
+                    Kategorie prawa jazdy w MORD (AM, A1, A2, A, B, C, C+E, D)
                   </h4>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  <strong>Kategoria AM</strong> (od 14 lat) i <strong>Kategoria A1</strong> (od 16 lat) otwierają drogę do jednośladów, <strong>kategoria B</strong> (od 18 lat) do aut osobowych, a po jej uzyskaniu od <strong>18 lat</strong> możesz ubiegać się o wymagające egzaminy zawodowe <strong>C</strong> (ciężarówka rozłączona, 1 450 zł) oraz <strong>C+E</strong> (ciągnik + sprzęganie z naczepą, 1 980 zł).
+                  Jednoślady: <strong>AM</strong> (14 lat), <strong>A1</strong> (16 lat), <strong>A2</strong> (18 lat), <strong>A</strong> (24 lat). Samochody: <strong>B</strong> (18 lat). Po uzyskaniu kat. B dostępne są egzaminy na <strong>C</strong> (ciężarówka, 1 450 zł), <strong>C+E</strong> (po kat. C, 1 980 zł) oraz <strong>D</strong> (autobus, od 24 lat, 1 200 zł). Każdy egzamin trwa: plac manewrowy + krótka trasa po mieście z wnętrza pojazdu.
                 </p>
               </div>
             </div>

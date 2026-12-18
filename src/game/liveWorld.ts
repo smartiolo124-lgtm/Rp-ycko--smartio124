@@ -1,3 +1,9 @@
+import {
+  getAudioChannelGain,
+  getAudioVolumeSettings,
+  subscribeAudioVolumeSettings,
+  updateAudioVolumeSettings,
+} from './audioSettings';
 import { CarBodyType, SHOWROOM_MODELS, ShowroomBrandName } from './cars';
 import { ATM_CATALOG } from './catalog';
 import { BIKE_SHOP_CATALOG, getPropertyById } from './realEstate';
@@ -545,6 +551,12 @@ export interface EnterableBuildingSpec {
   doorWidth: number;
   insidePoint: Vec2;
   outsidePoint: Vec2;
+  platformDoorSide?: 'north' | 'south';
+  platformDoorX?: number;
+  platformDoorY?: number;
+  platformDoorWidth?: number;
+  platformInsidePoint?: Vec2;
+  platformPoint?: Vec2;
   clerkPos: Vec2;
   clerkLabel: string;
   actionLabel: string;
@@ -6075,9 +6087,40 @@ function makeEnterableSpec(params: {
       ? { x: doorX, y: rect.y + rect.h + 26 }
       : { x: doorX, y: rect.y - 26 };
   const clerkPos =
-    doorSide === 'south'
-      ? { x: doorX, y: rect.y + 38 }
-      : { x: doorX, y: rect.y + rect.h - 38 };
+    params.theme === 'railway_station'
+      ? {
+          x: rect.x + Math.round(rect.w * 0.24),
+          y: doorSide === 'south' ? rect.y + 42 : rect.y + rect.h - 42,
+        }
+      : doorSide === 'south'
+        ? { x: doorX, y: rect.y + 38 }
+        : { x: doorX, y: rect.y + rect.h - 38 };
+
+  const isRailwayStation = params.theme === 'railway_station';
+  const platformDoorSide: 'north' | 'south' | undefined = isRailwayStation
+    ? doorSide === 'south'
+      ? 'north'
+      : 'south'
+    : undefined;
+  const platformDoorX = isRailwayStation ? doorX : undefined;
+  const platformDoorY = isRailwayStation
+    ? platformDoorSide === 'north'
+      ? rect.y
+      : rect.y + rect.h
+    : undefined;
+  const platformDoorWidth = isRailwayStation ? 68 : undefined;
+  const platformInsidePoint = isRailwayStation
+    ? {
+        x: doorX,
+        y: platformDoorSide === 'north' ? rect.y + 34 : rect.y + rect.h - 34,
+      }
+    : undefined;
+  const platformPoint = isRailwayStation
+    ? {
+        x: doorX,
+        y: platformDoorSide === 'north' ? rect.y - 22 : rect.y + rect.h + 22,
+      }
+    : undefined;
 
   const hasWc = !isShopOrZabkaBuilding(params.id, params.theme, params.serviceKey);
   let wcRect: Rect | undefined;
@@ -6113,6 +6156,12 @@ function makeEnterableSpec(params: {
     doorWidth,
     insidePoint,
     outsidePoint,
+    platformDoorSide,
+    platformDoorX,
+    platformDoorY,
+    platformDoorWidth,
+    platformInsidePoint,
+    platformPoint,
     clerkPos,
     hasWc,
     wcRect,
@@ -6761,42 +6810,65 @@ export const ENTERABLE_BUILDINGS: EnterableBuildingSpec[] = [
 function buildEnterableBuildingWallColliders(b: EnterableBuildingSpec): Rect[] {
   const { rect, doorSide, doorX, doorWidth } = b;
   const t = 10;
-  const halfDoor = doorWidth / 2;
-  const leftGapEnd = Math.max(rect.x + t, doorX - halfDoor);
-  const rightGapStart = Math.min(rect.x + rect.w - t, doorX + halfDoor);
+  const pushHorizontalWallWithGap = (
+    y: number,
+    gapX: number | undefined,
+    gapW: number | undefined
+  ) => {
+    if (gapX === undefined || gapW === undefined) {
+      walls.push({ x: rect.x, y, w: rect.w, h: t });
+      return;
+    }
+    const half = gapW / 2;
+    const leftEnd = Math.max(rect.x + t, gapX - half);
+    const rightStart = Math.min(rect.x + rect.w - t, gapX + half);
+    if (leftEnd > rect.x) {
+      walls.push({ x: rect.x, y, w: leftEnd - rect.x, h: t });
+    }
+    if (rect.x + rect.w > rightStart) {
+      walls.push({
+        x: rightStart,
+        y,
+        w: rect.x + rect.w - rightStart,
+        h: t,
+      });
+    }
+  };
 
   const walls: Rect[] = [
     { x: rect.x, y: rect.y, w: t, h: rect.h },
     { x: rect.x + rect.w - t, y: rect.y, w: t, h: rect.h },
   ];
 
-  if (doorSide === 'south') {
-    walls.push({ x: rect.x, y: rect.y, w: rect.w, h: t });
-    if (leftGapEnd > rect.x) {
-      walls.push({ x: rect.x, y: rect.y + rect.h - t, w: leftGapEnd - rect.x, h: t });
-    }
-    if (rect.x + rect.w > rightGapStart) {
-      walls.push({
-        x: rightGapStart,
-        y: rect.y + rect.h - t,
-        w: rect.x + rect.w - rightGapStart,
-        h: t,
-      });
-    }
-  } else {
-    walls.push({ x: rect.x, y: rect.y + rect.h - t, w: rect.w, h: t });
-    if (leftGapEnd > rect.x) {
-      walls.push({ x: rect.x, y: rect.y, w: leftGapEnd - rect.x, h: t });
-    }
-    if (rect.x + rect.w > rightGapStart) {
-      walls.push({
-        x: rightGapStart,
-        y: rect.y,
-        w: rect.x + rect.w - rightGapStart,
-        h: t,
-      });
-    }
-  }
+  // North wall (rect.y)
+  pushHorizontalWallWithGap(
+    rect.y,
+    doorSide === 'north'
+      ? doorX
+      : b.platformDoorSide === 'north'
+        ? b.platformDoorX
+        : undefined,
+    doorSide === 'north'
+      ? doorWidth
+      : b.platformDoorSide === 'north'
+        ? b.platformDoorWidth ?? 68
+        : undefined
+  );
+
+  // South wall (rect.y + rect.h - t)
+  pushHorizontalWallWithGap(
+    rect.y + rect.h - t,
+    doorSide === 'south'
+      ? doorX
+      : b.platformDoorSide === 'south'
+        ? b.platformDoorX
+        : undefined,
+    doorSide === 'south'
+      ? doorWidth
+      : b.platformDoorSide === 'south'
+        ? b.platformDoorWidth ?? 68
+        : undefined
+  );
 
   return walls;
 }
@@ -6835,6 +6907,20 @@ export function getNearbyEnterableDoorway(x: number, y: number, maxDist = 56): E
   let bestD = maxDist;
   for (const b of ENTERABLE_BUILDINGS) {
     const d = Math.hypot(x - b.doorX, y - b.doorY);
+    if (d < bestD) {
+      bestD = d;
+      best = b;
+    }
+  }
+  return best;
+}
+
+export function getNearbyPlatformDoorway(x: number, y: number, maxDist = 66): EnterableBuildingSpec | null {
+  let best: EnterableBuildingSpec | null = null;
+  let bestD = maxDist;
+  for (const b of ENTERABLE_BUILDINGS) {
+    if (b.platformDoorX === undefined || b.platformDoorY === undefined) continue;
+    const d = Math.hypot(x - b.platformDoorX, y - b.platformDoorY);
     if (d < bestD) {
       bestD = d;
       best = b;
@@ -10022,7 +10108,6 @@ export type FootstepSurfaceKind = 'indoor' | 'pavement' | 'gravel' | 'sand' | 'g
 
 let sharedAudioCtx: AudioContext | null = null;
 let sharedNoiseBuffer: AudioBuffer | null = null;
-let liveAudioMuted = false;
 let footstepLeftRightToggle = false;
 let lastBirdsongAtSec = 0;
 
@@ -10044,8 +10129,25 @@ interface AmbientLoopNodes {
 
 let ambientNodes: AmbientLoopNodes | null = null;
 
+subscribeAudioVolumeSettings(() => {
+  if (!ambientNodes || !sharedAudioCtx) return;
+  const now = sharedAudioCtx.currentTime;
+  const ambientGain = getAudioChannelGain('ambient');
+  const engineGain = getAudioChannelGain('engine');
+  if (ambientGain <= 0) {
+    ambientNodes.trafficGain.gain.setTargetAtTime(0, now, 0.04);
+    ambientNodes.tireGain.gain.setTargetAtTime(0, now, 0.04);
+    ambientNodes.natureGain.gain.setTargetAtTime(0, now, 0.04);
+  }
+  if (engineGain <= 0) {
+    ambientNodes.engineGain.gain.setTargetAtTime(0, now, 0.04);
+  }
+});
+
 function getAudioCtx(): AudioContext | null {
-  if (typeof window === 'undefined' || liveAudioMuted) return null;
+  if (typeof window === 'undefined') return null;
+  const settings = getAudioVolumeSettings();
+  if (settings.masterMuted || settings.masterPct <= 0) return null;
   try {
     const Ctx =
       window.AudioContext ||
@@ -10093,23 +10195,28 @@ function getPinkNoiseBuffer(ctx: AudioContext): AudioBuffer {
 }
 
 export function getLiveAudioMuted(): boolean {
-  return liveAudioMuted;
+  const s = getAudioVolumeSettings();
+  return s.masterMuted || s.ambientMuted;
 }
 
 export function setLiveAudioMuted(muted: boolean): void {
-  liveAudioMuted = muted;
+  updateAudioVolumeSettings({ ambientMuted: muted });
   if (muted && ambientNodes && sharedAudioCtx) {
     const now = sharedAudioCtx.currentTime;
     ambientNodes.trafficGain.gain.setTargetAtTime(0, now, 0.05);
-    ambientNodes.engineGain.gain.setTargetAtTime(0, now, 0.05);
     ambientNodes.tireGain.gain.setTargetAtTime(0, now, 0.05);
     ambientNodes.natureGain.gain.setTargetAtTime(0, now, 0.05);
   }
 }
 
 export function toggleLiveAudioMuted(): boolean {
-  setLiveAudioMuted(!liveAudioMuted);
-  return liveAudioMuted;
+  const next = !getLiveAudioMuted();
+  if (!next && getAudioVolumeSettings().masterMuted) {
+    updateAudioVolumeSettings({ masterMuted: false, ambientMuted: false });
+  } else {
+    setLiveAudioMuted(next);
+  }
+  return getLiveAudioMuted();
 }
 
 export function detectFootstepSurfaceAtPoint(
@@ -10138,6 +10245,8 @@ export function detectFootstepSurfaceAtPoint(
  * Plays a soft, organic, surface-aware footstep sound with subtle left/right foot alternation.
  */
 export function playFootstepSfx(x: number, y: number, isInsideBuilding: boolean): void {
+  const sfxVol = getAudioChannelGain('sfx');
+  if (sfxVol <= 0) return;
   const ctx = getAudioCtx();
   if (!ctx) return;
 
@@ -10170,15 +10279,15 @@ export function playFootstepSfx(x: number, y: number, isInsideBuilding: boolean)
     thudOsc.frequency.exponentialRampToValueAtTime(baseFreq * 0.48, now + 0.065);
 
     const thudPeak =
-      surface === 'indoor'
+      (surface === 'indoor'
         ? 0.038
         : surface === 'pavement'
           ? 0.032
           : surface === 'gravel'
             ? 0.024
-            : 0.018;
+            : 0.018) * sfxVol;
     thudGain.gain.setValueAtTime(0.0001, now);
-    thudGain.gain.linearRampToValueAtTime(thudPeak, now + 0.008);
+    thudGain.gain.linearRampToValueAtTime(Math.max(0.0002, thudPeak), now + 0.008);
     thudGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.072);
 
     thudOsc.connect(thudFilter);
@@ -10214,16 +10323,16 @@ export function playFootstepSfx(x: number, y: number, isInsideBuilding: boolean)
 
     const noiseDur = surface === 'sand' || surface === 'gravel' ? 0.095 : 0.058;
     const noisePeak =
-      surface === 'gravel'
+      (surface === 'gravel'
         ? 0.036
         : surface === 'sand'
           ? 0.028
           : surface === 'pavement'
             ? 0.024
-            : 0.019;
+            : 0.019) * sfxVol;
 
     noiseGain.gain.setValueAtTime(0.0001, now);
-    noiseGain.gain.linearRampToValueAtTime(noisePeak, now + 0.01);
+    noiseGain.gain.linearRampToValueAtTime(Math.max(0.0002, noisePeak), now + 0.01);
     noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + noiseDur);
 
     noiseSrc.connect(bandFilter);
@@ -10244,6 +10353,8 @@ export function playPassingTrafficWhooshSfx(
   speedNorm = 0.6,
   isHeavyVehicle = false
 ): void {
+  const ambientVol = getAudioChannelGain('ambient');
+  if (ambientVol <= 0) return;
   const ctx = getAudioCtx();
   if (!ctx) return;
 
@@ -10260,9 +10371,10 @@ export function playPassingTrafficWhooshSfx(
     filter.Q.setValueAtTime(isHeavyVehicle ? 1.1 : 1.45, now);
 
     const gain = ctx.createGain();
-    const peak = Math.min(0.042, (isHeavyVehicle ? 0.032 : 0.022) * (0.65 + speedNorm * 0.5));
+    const peak =
+      Math.min(0.042, (isHeavyVehicle ? 0.032 : 0.022) * (0.65 + speedNorm * 0.5)) * ambientVol;
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(peak, now + 0.14);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0002, peak), now + 0.14);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
 
     noiseSrc.connect(filter);
@@ -10282,11 +10394,17 @@ export function playPassingTrafficWhooshSfx(
 }
 
 export function playLiveSfx(kind: LiveSfxKind): void {
+  const channelVol = kind === 'engine' ? getAudioChannelGain('engine') : getAudioChannelGain('sfx');
+  if (channelVol <= 0) return;
   const ctx = getAudioCtx();
   if (!ctx) return;
 
   try {
     const now = ctx.currentTime;
+    const outBus = ctx.createGain();
+    outBus.gain.setValueAtTime(channelVol, now);
+    outBus.connect(ctx.destination);
+    const dest = outBus;
 
     if (kind === 'door' || kind === 'door_open' || kind === 'door_close') {
       const isClosing = kind === 'door_close';
@@ -10299,7 +10417,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       latchGain.gain.setValueAtTime(0.032, now);
       latchGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
       latchOsc.connect(latchGain);
-      latchGain.connect(ctx.destination);
+      latchGain.connect(dest);
       latchOsc.start(now);
       latchOsc.stop(now + 0.045);
 
@@ -10317,7 +10435,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       woodGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
       woodOsc.connect(woodFilter);
       woodFilter.connect(woodGain);
-      woodGain.connect(ctx.destination);
+      woodGain.connect(dest);
       woodOsc.start(now + 0.015);
       woodOsc.stop(now + 0.16);
     } else if (kind === 'shop_bell') {
@@ -10334,7 +10452,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
         gain.gain.linearRampToValueAtTime(0.045, t0 + 0.012);
         gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.38);
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(dest);
         osc.start(t0);
         osc.stop(t0 + 0.4);
       });
@@ -10348,7 +10466,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       thumpGain.gain.setValueAtTime(0.075, now);
       thumpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.125);
       thumpOsc.connect(thumpGain);
-      thumpGain.connect(ctx.destination);
+      thumpGain.connect(dest);
       thumpOsc.start(now);
       thumpOsc.stop(now + 0.13);
     } else if (kind === 'engine') {
@@ -10379,7 +10497,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       osc1.connect(filter);
       osc2.connect(filter);
       filter.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(dest);
       osc1.start(now);
       osc2.start(now);
       osc1.stop(now + 0.45);
@@ -10396,7 +10514,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       gain.gain.setValueAtTime(0.042, now + 0.14);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.21);
       filter.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(dest);
 
       freqs.forEach((f) => {
         const osc = ctx.createOscillator();
@@ -10415,7 +10533,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       gain.gain.setValueAtTime(0.025, now);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.02);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(dest);
       osc.start(now);
       osc.stop(now + 0.022);
     } else if (kind === 'brake_soft') {
@@ -10431,7 +10549,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
       noiseSrc.connect(filter);
       filter.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(dest);
       noiseSrc.start(now, Math.random(), 0.18);
     } else if (kind === 'lock_hit') {
       const osc = ctx.createOscillator();
@@ -10442,7 +10560,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       gain.gain.setValueAtTime(0.055, now);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(dest);
       osc.start(now);
       osc.stop(now + 0.1);
     } else if (kind === 'lock_miss') {
@@ -10458,7 +10576,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
       osc.connect(filter);
       filter.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(dest);
       osc.start(now);
       osc.stop(now + 0.17);
     } else if (kind === 'success') {
@@ -10473,7 +10591,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
         gain.gain.linearRampToValueAtTime(0.05, t0 + 0.01);
         gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.24);
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(dest);
         osc.start(t0);
         osc.stop(t0 + 0.26);
       });
@@ -10489,7 +10607,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
         gain.gain.linearRampToValueAtTime(0.052, t0 + 0.008);
         gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22);
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(dest);
         osc.start(t0);
         osc.stop(t0 + 0.24);
       });
@@ -10508,7 +10626,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.56);
       osc.connect(filter);
       filter.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(dest);
       osc.start(now);
       osc.stop(now + 0.58);
     } else if (kind === 'gunshot') {
@@ -10525,7 +10643,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       crackGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
       crackNoise.connect(crackFilter);
       crackFilter.connect(crackGain);
-      crackGain.connect(ctx.destination);
+      crackGain.connect(dest);
       crackNoise.start(now, 0.1, 0.36);
 
       const punchOsc = ctx.createOscillator();
@@ -10536,7 +10654,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       punchGain.gain.setValueAtTime(0.11, now);
       punchGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
       punchOsc.connect(punchGain);
-      punchGain.connect(ctx.destination);
+      punchGain.connect(dest);
       punchOsc.start(now);
       punchOsc.stop(now + 0.17);
     } else if (kind === 'knife_slash') {
@@ -10553,7 +10671,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       swishGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
       swishNoise.connect(swishFilter);
       swishFilter.connect(swishGain);
-      swishGain.connect(ctx.destination);
+      swishGain.connect(dest);
       swishNoise.start(now, 0.4, 0.16);
 
       const hitOsc = ctx.createOscillator();
@@ -10564,7 +10682,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       hitGain.gain.setValueAtTime(0.055, now + 0.03);
       hitGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
       hitOsc.connect(hitGain);
-      hitGain.connect(ctx.destination);
+      hitGain.connect(dest);
       hitOsc.start(now + 0.03);
       hitOsc.stop(now + 0.13);
     } else if (kind === 'punch') {
@@ -10577,7 +10695,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       thudGain.gain.setValueAtTime(0.095, now);
       thudGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
       thudOsc.connect(thudGain);
-      thudGain.connect(ctx.destination);
+      thudGain.connect(dest);
       thudOsc.start(now);
       thudOsc.stop(now + 0.16);
 
@@ -10591,7 +10709,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       slapGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
       slapNoise.connect(slapFilter);
       slapFilter.connect(slapGain);
-      slapGain.connect(ctx.destination);
+      slapGain.connect(dest);
       slapNoise.start(now, 0.7, 0.1);
     }
   } catch {
@@ -10684,7 +10802,8 @@ function ensureAmbientNodes(ctx: AudioContext): AmbientLoopNodes {
   return ambientNodes;
 }
 
-function playPleasantBirdChirp(ctx: AudioContext): void {
+function playPleasantBirdChirp(ctx: AudioContext, ambientVol: number): void {
+  if (ambientVol <= 0) return;
   try {
     const now = ctx.currentTime;
     const base = 1850 + Math.random() * 650;
@@ -10697,7 +10816,7 @@ function playPleasantBirdChirp(ctx: AudioContext): void {
       osc.frequency.setValueAtTime(f, t0);
       osc.frequency.exponentialRampToValueAtTime(f * 1.12, t0 + 0.055);
       gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.linearRampToValueAtTime(0.009, t0 + 0.012);
+      gain.gain.linearRampToValueAtTime(Math.max(0.0002, 0.009 * ambientVol), t0 + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.075);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -10723,12 +10842,20 @@ export function updateLiveAmbientAudio(params: {
   closestTrafficDist: number;
   isDaytime: boolean;
 }): void {
-  if (liveAudioMuted || !sharedAudioCtx || sharedAudioCtx.state !== 'running') {
+  const ambientVol = getAudioChannelGain('ambient');
+  const engineVol = getAudioChannelGain('engine');
+  const settings = getAudioVolumeSettings();
+  if (settings.masterMuted || settings.masterPct <= 0 || (ambientVol <= 0 && engineVol <= 0)) {
+    stopLiveAmbientAudio();
+    return;
+  }
+
+  const ctx = getAudioCtx();
+  if (!ctx || ctx.state !== 'running') {
     return;
   }
 
   try {
-    const ctx = sharedAudioCtx;
     const nodes = ensureAmbientNodes(ctx);
     const now = ctx.currentTime;
     const indoorMuffle = params.isInsideBuilding ? 0.25 : 1.0;
@@ -10739,7 +10866,7 @@ export function updateLiveAmbientAudio(params: {
         ? clamp(1 - params.closestTrafficDist / 1400, 0.1, 1) *
           Math.min(1, 0.35 + params.nearbyTrafficCount * 0.14)
         : 0.06;
-    const targetTrafficGain = trafficProximity * 0.022 * indoorMuffle;
+    const targetTrafficGain = trafficProximity * 0.022 * indoorMuffle * ambientVol;
     const targetTrafficFreq = params.isInsideBuilding ? 155 : 210 + trafficProximity * 140;
     nodes.trafficFilter.frequency.setTargetAtTime(targetTrafficFreq, now, 0.18);
     nodes.trafficGain.gain.setTargetAtTime(targetTrafficGain, now, 0.18);
@@ -10751,9 +10878,13 @@ export function updateLiveAmbientAudio(params: {
       nodes.engineOsc1.frequency.setTargetAtTime(basePitch, now, 0.1);
       nodes.engineOsc2.frequency.setTargetAtTime(basePitch * 1.5, now, 0.1);
       nodes.engineFilter.frequency.setTargetAtTime(175 + speedNorm * 230, now, 0.12);
-      nodes.engineGain.gain.setTargetAtTime(0.018 + Math.min(0.02, speedNorm * 0.016), now, 0.12);
+      nodes.engineGain.gain.setTargetAtTime(
+        (0.018 + Math.min(0.02, speedNorm * 0.016)) * engineVol,
+        now,
+        0.12
+      );
 
-      const tireLevel = clamp(params.driveSpeedKmh / 95, 0, 1) * 0.024;
+      const tireLevel = clamp(params.driveSpeedKmh / 95, 0, 1) * 0.024 * ambientVol;
       nodes.tireFilter.frequency.setTargetAtTime(320 + speedNorm * 360, now, 0.12);
       nodes.tireGain.gain.setTargetAtTime(tireLevel, now, 0.12);
     } else {
@@ -10773,26 +10904,27 @@ export function updateLiveAmbientAudio(params: {
       const waveLfo = 0.55 + 0.45 * Math.sin(now * 1.15);
       nodes.natureFilter.frequency.setTargetAtTime(240 + waveLfo * 290, now, 0.2);
       nodes.natureGain.gain.setTargetAtTime(
-        seaProximity * (0.012 + waveLfo * 0.022) * indoorMuffle,
+        seaProximity * (0.012 + waveLfo * 0.022) * indoorMuffle * ambientVol,
         now,
         0.2
       );
     } else if (inMountainsOrRural) {
       const breezeLfo = 0.6 + 0.4 * Math.sin(now * 0.7);
       nodes.natureFilter.frequency.setTargetAtTime(310 + breezeLfo * 140, now, 0.25);
-      nodes.natureGain.gain.setTargetAtTime(0.008 * breezeLfo * indoorMuffle, now, 0.25);
+      nodes.natureGain.gain.setTargetAtTime(0.008 * breezeLfo * indoorMuffle * ambientVol, now, 0.25);
 
       if (
+        ambientVol > 0 &&
         params.isDaytime &&
         !params.isInsideBuilding &&
         !params.isDriving &&
         now - lastBirdsongAtSec > 6.5 + Math.random() * 5.0
       ) {
         lastBirdsongAtSec = now;
-        playPleasantBirdChirp(ctx);
+        playPleasantBirdChirp(ctx, ambientVol);
       }
     } else {
-      nodes.natureGain.gain.setTargetAtTime(0.003 * indoorMuffle, now, 0.25);
+      nodes.natureGain.gain.setTargetAtTime(0.003 * indoorMuffle * ambientVol, now, 0.25);
     }
   } catch {
     // Ignore audio errors silently

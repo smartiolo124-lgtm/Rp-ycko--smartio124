@@ -1,6 +1,10 @@
 import { getAdulthoodHousingState } from './adulthoodHousing';
 import { addDaysISO, formatPLN } from './catalog';
-import { createInitialSubstanceState } from './substances';
+import {
+  computeAmphetamineDynamicIntensity,
+  computeCannabisDynamicIntensity,
+  createInitialSubstanceState,
+} from './substances';
 import { formatTimeMinutesClock } from './vehicleTheftSystem';
 import { ensureActiveCareerEntry, recordCareerEarnings } from './careerHistory';
 import type {
@@ -671,6 +675,84 @@ export function evaluateWipeAlyserDrugTest(save: SaveGame): PoliceDrugTestRecord
     results,
     overallOutcome,
     notes,
+  };
+}
+
+export interface DrugTestGroundsResult {
+  required: boolean;
+  reasons: string[];
+  headline: string;
+}
+
+/**
+ * WipeAlyser drug tester is ONLY justified during a police stop when there is a real,
+ * observable behavioral or physical reason (high stress/nervousness, extreme speed,
+ * erratic driving/weird behavior, deceptive bluff, failed escape, or overt impairment symptoms).
+ * Merely carrying substances or mild unseen usage must NEVER trigger a drug test on its own.
+ */
+export function evaluateDrugTestGrounds(
+  save: SaveGame,
+  params: {
+    stopReason: string;
+    speedKmh: number;
+    speedLimitKmh: number;
+    inBuiltUpArea: boolean;
+    attitude: 'calm' | 'explain' | 'hostile' | 'escape';
+    documentAction: string;
+    erraticDriving?: boolean;
+    initialEscapeFailed?: boolean;
+  }
+): DrugTestGroundsResult {
+  const reasons: string[] = [];
+  const sub = save.substances ?? createInitialSubstanceState();
+  const stressPct = Math.round(save.stress || 0);
+  const overSpeed = Math.max(0, params.speedKmh - params.speedLimitKmh);
+
+  if (stressPct >= 60) {
+    reasons.push('Kierowca jest silnie zestresowany i wyraźnie zdenerwowany (drżące dłonie / napięcie)');
+  }
+  if (params.attitude === 'hostile') {
+    reasons.push('Nerwowe, agresywne lub pobudzone zachowanie kierowcy podczas rozmowy z patrolem');
+  }
+  if (
+    params.speedKmh >= 135 ||
+    overSpeed >= 50 ||
+    (params.inBuiltUpArea && params.speedKmh >= 105)
+  ) {
+    reasons.push(
+      `Ekstremalnie szybka i ryzykowna jazda (${params.speedKmh} km/h przy limicie ${params.speedLimitKmh} km/h)`
+    );
+  }
+  if (params.erraticDriving) {
+    reasons.push('Dziwny, niestabilny tor jazdy (zygzakowanie, zjazd na pobocze lub kolizja)');
+  }
+  if (params.initialEscapeFailed) {
+    reasons.push('Próba ucieczki przed patrolem i skrajnie nerwowe zachowanie');
+  }
+  if (params.documentAction === 'bluff') {
+    reasons.push('Niespójne tłumaczenia i próba wprowadzenia patrolu w błąd');
+  }
+  if (params.stopReason === 'drug_dui') {
+    reasons.push('Bezpośrednia obserwacja nienaturalnego zachowania na drodze');
+  }
+  if (save.equippedGear?.balaclavaId) {
+    reasons.push('Prowadzenie pojazdu w kominiarce — wysoce podejrzane zachowanie');
+  }
+
+  const amphDyn = computeAmphetamineDynamicIntensity(sub);
+  const cannDyn = computeCannabisDynamicIntensity(sub);
+  if (sub.powderOverdoseActive || amphDyn.intensity >= 0.55) {
+    reasons.push('Widoczne silne pobudzenie ruchowe, rozszerzone źrenice i słowotok');
+  } else if (amphDyn.intensity <= -0.35) {
+    reasons.push('Nienaturalne rozbicie, zjazd psychofizyczny i dziwne reakcje');
+  } else if (cannDyn.intensity >= 0.58) {
+    reasons.push('Wyraźnie przekrwione spojówki oraz nienaturalnie spowolnione reakcje');
+  }
+
+  return {
+    required: reasons.length > 0,
+    reasons,
+    headline: reasons[0] ?? 'Brak przesłanek do wykonania testu narkotykowego',
   };
 }
 

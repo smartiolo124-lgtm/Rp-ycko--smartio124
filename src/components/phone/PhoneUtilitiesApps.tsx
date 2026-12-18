@@ -10,6 +10,7 @@ import {
   VolumeX,
   Wind,
 } from 'lucide-react';
+import { getAudioChannelGain, subscribeAudioVolumeSettings } from '../../game/audioSettings';
 import { formatDatePL, formatPLN, getExactAge } from '../../game/catalog';
 import { SaveGame } from '../../game/types';
 import { GsmShopPanel } from './GsmShopPanel';
@@ -209,6 +210,7 @@ const RADIO_STATIONS = [
 export const PhoneRadioApp: React.FC = () => {
   const [activeStation, setActiveStation] = useState<string | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const masterGainRef = useRef<GainNode | null>(null);
   const oscsRef = useRef<OscillatorNode[]>([]);
 
   const stopAudio = () => {
@@ -221,6 +223,7 @@ export const PhoneRadioApp: React.FC = () => {
       }
     });
     oscsRef.current = [];
+    masterGainRef.current = null;
     if (audioCtxRef.current) {
       audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
@@ -228,7 +231,25 @@ export const PhoneRadioApp: React.FC = () => {
     setActiveStation(null);
   };
 
-  useEffect(() => () => stopAudio(), []);
+  useEffect(() => {
+    const unsub = subscribeAudioVolumeSettings(() => {
+      if (masterGainRef.current && audioCtxRef.current) {
+        try {
+          masterGainRef.current.gain.setTargetAtTime(
+            0.04 * getAudioChannelGain('music'),
+            audioCtxRef.current.currentTime,
+            0.03
+          );
+        } catch {
+          // ignore
+        }
+      }
+    });
+    return () => {
+      unsub();
+      stopAudio();
+    };
+  }, []);
 
   const playStation = (id: string, freqs: number[]) => {
     if (activeStation === id) {
@@ -239,8 +260,9 @@ export const PhoneRadioApp: React.FC = () => {
     try {
       const ctx = new AudioContext();
       const master = ctx.createGain();
-      master.gain.value = 0.04;
+      master.gain.value = 0.04 * getAudioChannelGain('music');
       master.connect(ctx.destination);
+      masterGainRef.current = master;
 
       const oscs = freqs.map((f, idx) => {
         const osc = ctx.createOscillator();

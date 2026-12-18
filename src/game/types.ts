@@ -679,6 +679,24 @@ export interface LegalState {
   caseRegistry?: CriminalCaseRegistryEntry[];
   electronicMonitoringSde?: ElectronicMonitoringSdeState | null;
   pendingPoliceRobberyReports?: PendingPoliceRobberyReport[];
+  pendingSpeedCameraTickets?: PendingSpeedCameraTicket[];
+}
+
+export interface PendingSpeedCameraTicket {
+  id: string;
+  cameraId: string;
+  locationLabel: string;
+  capturedDate: string;
+  capturedTimeLabel: string;
+  deliverOnDate: string; // 1–3 months in-game after capturedDate
+  willArrive: boolean; // false very rarely (~6% chance): photo unreadable / dropped
+  speedKmh: number;
+  limitKmh: number;
+  inBuiltUpArea: boolean;
+  carLabel: string;
+  plateNumber: string;
+  finePLN: number;
+  penaltyPoints: number;
 }
 
 export interface PendingPoliceRobberyReport {

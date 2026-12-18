@@ -21,6 +21,7 @@ import {
   resolveInteractiveTrafficStop,
 } from '../game/engine';
 import {
+  evaluateDrugTestGrounds,
   generateRadarEvidence,
   getPoliceSystemState,
   issueGraphicalMandat,
@@ -56,6 +57,7 @@ export interface ActivePoliceStopContext {
   carY: number;
   carAngle: number;
   initialEscapeFailed?: boolean;
+  erraticDriving?: boolean;
 }
 
 interface PoliceStopModalProps {
@@ -228,6 +230,21 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
   const hasDrugs =
     substances.cannabisPhaseMinutesLeft > 0 || substances.powderPhaseMinutesLeft > 0;
 
+  const drugGrounds = useMemo(
+    () =>
+      evaluateDrugTestGrounds(save, {
+        stopReason: stopCtx.reason,
+        speedKmh: stopCtx.speedKmh,
+        speedLimitKmh: stopCtx.speedLimitKmh,
+        inBuiltUpArea: stopCtx.inBuiltUpArea,
+        attitude,
+        documentAction: docAction,
+        erraticDriving: stopCtx.erraticDriving,
+        initialEscapeFailed: stopCtx.initialEscapeFailed,
+      }),
+    [save, stopCtx, attitude, docAction]
+  );
+
   const overSpeed = Math.max(0, stopCtx.speedKmh - stopCtx.speedLimitKmh);
   const speedTicketPreview = useMemo(
     () =>
@@ -297,11 +314,9 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
           opts.chosenDoc === 'bluff' ||
           opts.refusedTest)
           ? 'dui'
-          : hasDrugs &&
-              (stopCtx.reason === 'drug_dui' ||
-                opts.chosenAttitude === 'hostile' ||
-                opts.chosenDoc === 'bluff' ||
-                opts.refusedTest)
+          : drugRecord?.overallOutcome === 'POS' ||
+              (stopCtx.reason === 'drug_dui' && drugRecord?.overallOutcome !== 'NEG') ||
+              (hasDrugs && Boolean(opts.refusedTest))
             ? 'drug_dui'
             : !hasValidLicense &&
                 (stopCtx.reason === 'no_license' ||
@@ -488,22 +503,39 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
     setStage('cepik_scan');
 
     window.setTimeout(() => {
-      const needsSobrietyCheck =
+      const latestGrounds = evaluateDrugTestGrounds(save, {
+        stopReason: stopCtx.reason,
+        speedKmh: stopCtx.speedKmh,
+        speedLimitKmh: stopCtx.speedLimitKmh,
+        inBuiltUpArea: stopCtx.inBuiltUpArea,
+        attitude,
+        documentAction: choice,
+        erraticDriving: stopCtx.erraticDriving,
+        initialEscapeFailed: stopCtx.initialEscapeFailed,
+      });
+
+      const needsAlcoholCheck =
         stopCtx.reason === 'dui' ||
-        stopCtx.reason === 'drug_dui' ||
         hasAlcohol ||
-        hasDrugs ||
         attitude === 'hostile' ||
         choice === 'bluff' ||
         nextSuspicion >= 55;
 
-      if (needsSobrietyCheck) {
+      if (needsAlcoholCheck) {
         setOfficerLine(
           choice === 'bluff'
             ? 'System CEPIK wykazał niezgodność z Pana słowami! Przystępujemy do badania AlcoSensorem iBlow.'
             : 'Dane w CEPIK zweryfikowane. Proszę dmuchnąć w alkomat AlcoSensor.'
         );
         setStage('sobriety');
+        return;
+      }
+
+      if (latestGrounds.required) {
+        setOfficerLine(
+          `Dokumenty sprawdzone. ${latestGrounds.headline} — w związku z uzasadnionym podejrzeniem proszę wykonać test śliny na urządzeniu WipeAlyser.`
+        );
+        setStage('drug_scan');
         return;
       }
 
@@ -870,7 +902,7 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
             </span>
             <span aria-hidden="true">·</span>
             <span className={activeStepNum === 3 ? 'text-sky-300 font-semibold' : activeStepNum > 3 ? 'text-emerald-400' : ''}>
-              03. AlcoSensor / WipeAlyser
+              {drugGrounds.required ? '03. AlcoSensor / WipeAlyser' : '03. Badanie trzeźwości'}
             </span>
             <span aria-hidden="true">·</span>
             <span className={activeStepNum === 4 ? 'text-sky-300 font-semibold' : ''}>
@@ -991,7 +1023,7 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                       <AlertTriangle className="w-4 h-4 shrink-0" />
                       Podważaj kontrolę / odpowiadaj nerwowo
                     </span>
-                    <span className="text-[11px] text-amber-300/90">Pełne badanie AlcoSensor & WipeAlyser</span>
+                    <span className="text-[11px] text-amber-300/90">Nerwowa reakcja → AlcoSensor & WipeAlyser</span>
                   </div>
                   <p className="text-xs text-slate-300 mt-0.5">
                     „Z jakiej racji mnie zatrzymujecie?! Nie popełniłem żadnego wykroczenia!”
@@ -1200,46 +1232,57 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
               />
 
               {breathRecords.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {(stopCtx.reason === 'drug_dui' || hasDrugs || attitude === 'hostile' || docAction === 'bluff' || suspicion >= 50) ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOfficerLine('Proszę teraz wykonać test narkotykowy śliny na urządzeniu WipeAlyser.');
-                        setStage('drug_scan');
-                      }}
-                      className="w-full rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-sky-500"
-                    >
-                      Przejdź do narkotestera WipeAlyser
-                    </button>
-                  ) : (
+                <div className="space-y-2.5">
+                  {drugGrounds.required ? (
                     <>
+                      <div className="rounded-xl border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-xs text-amber-100">
+                        <strong className="text-amber-300">Przesłanka do testu WipeAlyser:</strong>{' '}
+                        {drugGrounds.reasons.join(' · ')}
+                      </div>
                       <button
                         type="button"
-                        onClick={() => setStage('drug_scan')}
-                        className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                        onClick={() => {
+                          setOfficerLine(
+                            `Wobec wyraźnych przesłanek (${drugGrounds.headline}) proszę teraz wykonać test narkotykowy śliny na urządzeniu WipeAlyser.`
+                          );
+                          setStage('drug_scan');
+                        }}
+                        className="w-full rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-sky-500 cursor-pointer"
                       >
-                        Wykonaj dodatkowo test WipeAlyser
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          prepareMandatOrOutcome(docAction, false, breathRecords, highestPromile, drugRecord)
-                        }
-                        className="flex-1 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-emerald-500"
-                      >
-                        Zakończ pomiary i przejdź do decyzji
+                        Przejdź do narkotestera WipeAlyser
                       </button>
                     </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        prepareMandatOrOutcome(docAction, false, breathRecords, highestPromile, drugRecord)
+                      }
+                      className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-emerald-500 cursor-pointer"
+                    >
+                      Zakończ pomiary i przejdź do decyzji
+                    </button>
                   )}
                 </div>
               )}
             </div>
           )}
 
-          {/* STAGE 3B: WIPEALYSER DRUG TEST */}
+          {/* STAGE 3B: WIPEALYSER DRUG TEST (ONLY WHEN FACTUAL GROUNDS EXIST) */}
           {stage === 'drug_scan' && (
             <div className="space-y-3">
+              {drugGrounds.reasons.length > 0 && (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-100 space-y-1">
+                  <div className="font-bold text-amber-300">
+                    Uzasadnienie użycia narkotestera przez patrol:
+                  </div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-amber-100/90">
+                    {drugGrounds.reasons.map((r, i) => (
+                      <li key={i}>{r}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <WipeAlyserDevice
                 save={save}
                 onComplete={(rec) => {
@@ -1252,7 +1295,7 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                   onClick={() =>
                     prepareMandatOrOutcome(docAction, false, breathRecords, highestPromile, drugRecord)
                   }
-                  className="w-full rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-sky-500"
+                  className="w-full rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-sky-500 cursor-pointer"
                 >
                   Przejdź do decyzji funkcjonariusza
                 </button>

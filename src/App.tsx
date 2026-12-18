@@ -10,6 +10,7 @@ import {
   Calendar,
   CandlestickChart,
   Car,
+  Clock,
   Dices,
   Download,
   FolderArchive,
@@ -21,6 +22,7 @@ import {
   Music,
   Palette,
   ReceiptText,
+  SlidersHorizontal,
   Smartphone,
   Truck,
   User,
@@ -31,8 +33,13 @@ import {
   Warehouse,
   X,
 } from 'lucide-react';
+import { AudioMixerPanel } from './components/AudioMixerPanel';
 import { ExportGameProjectModal } from './components/ExportGameProjectModal';
 import { gameAudio } from './game/audio';
+import {
+  getAudioVolumeSettings,
+  subscribeAudioVolumeSettings,
+} from './game/audioSettings';
 import { AtmView } from './components/AtmView';
 import { CasinoView } from './components/CasinoView';
 import { GarageShowroomView } from './components/GarageShowroomView';
@@ -72,7 +79,9 @@ import {
   formatJobScheduleHours,
   formatPLN,
   formatShortDatePL,
+  formatTimeSpeedLabel,
   getExactAge,
+  TIME_SPEED_PRESETS,
 } from './game/catalog';
 import { processExpiredVehicleRentals, VehicleRentalContract } from './game/automotiveWebPortals';
 import { OlxCarListing } from './game/cars';
@@ -186,7 +195,14 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [currentTrack, setCurrentTrack] = useState<'none' | 'calm' | 'aggressive'>('none');
-  const [isMuted, setIsMuted] = useState(false);
+  const [isMuted, setIsMuted] = useState(() => getAudioVolumeSettings().masterMuted);
+  const [audioMixerOpen, setAudioMixerOpen] = useState(false);
+
+  useEffect(() => {
+    return subscribeAudioVolumeSettings((s) => {
+      setIsMuted(s.masterMuted);
+    });
+  }, []);
 
   // Floating Smartphone OS state
   const [phoneOpen, setPhoneOpen] = useState(false);
@@ -194,6 +210,7 @@ export default function App() {
   const [requestedPhoneApp, setRequestedPhoneApp] = useState<PhoneAppId | null>(null);
   const [walletBalanceHidden, setWalletBalanceHidden] = useState(false);
   const [moodPopoverOpen, setMoodPopoverOpen] = useState(false);
+  const [dateSpeedPopoverOpen, setDateSpeedPopoverOpen] = useState(false);
   const [visibleHappinessNotice, setVisibleHappinessNotice] = useState<HappinessNotice | null>(null);
   const [slotImportEpoch, setSlotImportEpoch] = useState(0);
 
@@ -205,6 +222,7 @@ export default function App() {
   const [exportProjectModalOpen, setExportProjectModalOpen] = useState(false);
 
   const moodPopoverRef = useRef<HTMLDivElement | null>(null);
+  const dateSpeedPopoverRef = useRef<HTMLDivElement | null>(null);
   const lastToastSlotIdRef = useRef<SlotId | null>(null);
   const lastShownHappinessIdRef = useRef<string | null>(null);
   const happinessToastTimerRef = useRef<number | null>(null);
@@ -639,6 +657,27 @@ export default function App() {
     };
   }, [moodPopoverOpen]);
 
+  // Close date time-speed popover on click outside or Escape
+  useEffect(() => {
+    if (!dateSpeedPopoverOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (dateSpeedPopoverRef.current && !dateSpeedPopoverRef.current.contains(e.target as Node)) {
+        setDateSpeedPopoverOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDateSpeedPopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [dateSpeedPopoverOpen]);
+
   // Show subtle floating toast whenever a new happiness event occurs in active save
   const activeNoticeId = activeSave?.lastHappinessNotice?.id ?? null;
   useEffect(() => {
@@ -1014,53 +1053,83 @@ export default function App() {
       {/* Bottom Audio, Theme Switcher & Auto-save Info */}
       <div className="p-4 border-t border-slate-100 dark:border-[#243241] space-y-3">
         {/* Background Music & Sound Effects Controls */}
-        <div className="flex items-center justify-between gap-1.5 rounded-lg bg-slate-100 dark:bg-[#18232e] border border-slate-200 dark:border-[#2a3948] p-1">
-          <button
-            type="button"
-            onClick={() => {
-              const nextMute = gameAudio.toggleMute();
-              setIsMuted(nextMute);
-              gameAudio.playClick();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-[#233242] transition-colors cursor-pointer"
-          >
-            {isMuted ? (
-              <VolumeX className="w-3.5 h-3.5 text-rose-400" />
-            ) : (
-              <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
-            )}
-            <span>{isMuted ? 'Wyciszono' : 'Dźwięk'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const nextTrack =
-                currentTrack === 'none'
-                  ? 'calm'
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-1 rounded-lg bg-slate-100 dark:bg-[#18232e] border border-slate-200 dark:border-[#2a3948] p-1">
+            <button
+              type="button"
+              onClick={() => {
+                const nextMute = gameAudio.toggleMute();
+                setIsMuted(nextMute);
+                gameAudio.playClick();
+              }}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-[#233242] transition-colors cursor-pointer"
+            >
+              {isMuted ? (
+                <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+              )}
+              <span>{isMuted ? 'Wycisz' : 'Dźwięk'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAudioMixerOpen((prev) => !prev);
+                gameAudio.playClick();
+              }}
+              title="Ustawienia głośności (otoczenie, silnik, efekty, muzyka)"
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                audioMixerOpen
+                  ? 'bg-sky-600 text-white'
+                  : 'bg-slate-200 dark:bg-[#233242] text-slate-700 dark:text-slate-200 hover:bg-slate-300 dark:hover:bg-[#2c3f52]'
+              }`}
+            >
+              <SlidersHorizontal className="w-3 h-3 shrink-0" />
+              <span>Głośność</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const nextTrack =
+                  currentTrack === 'none'
+                    ? 'calm'
+                    : currentTrack === 'calm'
+                      ? 'aggressive'
+                      : 'none';
+                setCurrentTrack(nextTrack);
+                gameAudio.setTrack(nextTrack);
+                gameAudio.playClick();
+              }}
+              title="Przełącz muzykę w tle"
+              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                currentTrack === 'calm'
+                  ? 'bg-sky-600 text-white'
+                  : currentTrack === 'aggressive'
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-slate-200 dark:bg-[#233242] text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              <Music className="w-3 h-3 shrink-0" />
+              <span>
+                {currentTrack === 'none'
+                  ? 'Wył'
                   : currentTrack === 'calm'
-                    ? 'aggressive'
-                    : 'none';
-              setCurrentTrack(nextTrack);
-              gameAudio.setTrack(nextTrack);
-              gameAudio.playClick();
-            }}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
-              currentTrack === 'calm'
-                ? 'bg-sky-600 text-white'
-                : currentTrack === 'aggressive'
-                  ? 'bg-rose-600 text-white'
-                  : 'bg-slate-200 dark:bg-[#233242] text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            <Music className="w-3 h-3 shrink-0" />
-            <span>
-              {currentTrack === 'none'
-                ? 'Muzyka: Wył'
-                : currentTrack === 'calm'
-                  ? 'Spokojna'
-                  : 'Agresywna'}
-            </span>
-          </button>
+                    ? 'Spok.'
+                    : 'Agres.'}
+              </span>
+            </button>
+          </div>
+
+          {audioMixerOpen && (
+            <div className="rounded-xl border border-slate-200 dark:border-[#2a3948] bg-white dark:bg-[#141e28] p-2.5 shadow-sm">
+              <AudioMixerPanel
+                variant="theme"
+                compact
+                title="Głośność gry"
+                onClose={() => setAudioMixerOpen(false)}
+              />
+            </div>
+          )}
         </div>
 
         <div className="space-y-1.5">
@@ -1102,11 +1171,12 @@ export default function App() {
   );
 
   const compactMobileDriveChrome = activeTab === 'live' && isLiveSceneDriving;
+  const isLiveTab = activeTab === 'live';
 
   return (
     <div
       className={`${
-        compactMobileDriveChrome ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
+        compactMobileDriveChrome || isLiveTab ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
       } bg-[#F1F5F9] dark:bg-[#101821] text-[#0F172A] dark:text-slate-100 flex`}
     >
       {/* Desktop Sidebar */}
@@ -1123,10 +1193,14 @@ export default function App() {
       )}
 
       {/* Main Viewport */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Navigation Header — Sleek 2-Line Dark Slate HUD Bar */}
+      <div className="flex-1 flex flex-col min-w-0 relative">
+        {/* Top Navigation Header — 30% more transparent over live scenery */}
         <header
-          className={`sticky top-0 z-30 bg-white dark:bg-[#141d26] text-[#0F172A] dark:text-white border-b border-[#E2E8F0] dark:border-[#243241] flex items-center justify-between gap-2 transition-colors ${
+          className={`${
+            isLiveTab
+              ? 'absolute top-0 inset-x-0 z-30 bg-white/70 dark:bg-[#141d26]/70 backdrop-blur-sm border-b border-[#E2E8F0]/70 dark:border-[#243241]/70'
+              : 'sticky top-0 z-30 bg-white dark:bg-[#141d26] border-b border-[#E2E8F0] dark:border-[#243241]'
+          } text-[#0F172A] dark:text-white flex items-center justify-between gap-2 transition-colors ${
             compactMobileDriveChrome
               ? 'px-2.5 sm:px-5 lg:px-7 h-11 sm:h-12'
               : 'px-3 sm:px-5 lg:px-7 h-14'
@@ -1144,11 +1218,34 @@ export default function App() {
             </button>
 
             {activeSave ? (
-              <div className="flex flex-col justify-center leading-tight min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="text-[14px] sm:text-[15px] font-bold tracking-tight text-[#0F172A] dark:text-white truncate">
-                    {activeSave.playerName}
-                  </span>
+              <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('me');
+                    gameAudio.playClick();
+                  }}
+                  title="Otwórz zakładkę Ja (Twoja postać i szafa)"
+                  aria-label={`Postać ${activeSave.playerName} — otwórz zakładkę Ja`}
+                  className={`${
+                    isLiveTab ? 'inline-flex' : 'inline-flex lg:hidden'
+                  } shrink-0 rounded-lg overflow-hidden border border-slate-300/80 dark:border-slate-600/80 shadow-sm hover:ring-2 hover:ring-sky-400/70 transition-all cursor-pointer`}
+                >
+                  <SaveCharacterAvatar
+                    save={activeSave}
+                    variant="portrait"
+                    className={
+                      compactMobileDriveChrome
+                        ? 'h-8 w-8 sm:h-9 sm:w-9'
+                        : 'h-9 w-9 sm:h-10 sm:w-10'
+                    }
+                  />
+                </button>
+                <div className="flex flex-col justify-center leading-tight min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[14px] sm:text-[15px] font-bold tracking-tight text-[#0F172A] dark:text-white truncate">
+                      {activeSave.playerName}
+                    </span>
                   <div ref={moodPopoverRef} className="relative inline-flex items-center shrink-0">
                     <button
                       type="button"
@@ -1285,6 +1382,7 @@ export default function App() {
                   />
                 </div>
               </div>
+              </div>
             ) : (
               <h1 className="font-display text-base font-semibold text-[#0F172A] dark:text-white truncate whitespace-nowrap">
                 {TAB_TITLES[activeTab]}
@@ -1305,12 +1403,100 @@ export default function App() {
                 <span>Pobierz ZIP</span>
               </a>
               <div className="flex flex-col items-end justify-center leading-tight gap-0.5">
-              <div
-                title={`Aktualna data w grze: ${formatDatePL(activeSave.currentDate)}`}
-                className="inline-flex items-center gap-1.5 text-[12px] sm:text-[13px] font-semibold text-[#0F172A] dark:text-slate-100 tabular-nums whitespace-nowrap"
-              >
-                <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
-                <span>{formatShortDatePL(activeSave.currentDate)}</span>
+              <div ref={dateSpeedPopoverRef} className="relative inline-flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDateSpeedPopoverOpen((o) => !o);
+                    setMoodPopoverOpen(false);
+                    gameAudio.playClick();
+                  }}
+                  title={`Aktualna data: ${formatDatePL(activeSave.currentDate)} · Kliknij, aby zmienić przyspieszenie czasu (${formatTimeSpeedLabel(activeTimeSpeed)})`}
+                  aria-label={`Aktualna data ${formatDatePL(activeSave.currentDate)}, prędkość czasu ${formatTimeSpeedLabel(activeTimeSpeed)}`}
+                  aria-expanded={dateSpeedPopoverOpen}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 -mr-1.5 text-[12px] sm:text-[13px] font-semibold text-[#0F172A] dark:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-white/10 transition-colors cursor-pointer tabular-nums whitespace-nowrap"
+                >
+                  <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                  <span>{formatShortDatePL(activeSave.currentDate)}</span>
+                  {activeTimeSpeed !== 1 && (
+                    <span className="rounded-md bg-sky-500/15 dark:bg-sky-400/20 border border-sky-500/35 px-1 py-px font-mono text-[10px] font-bold text-sky-700 dark:text-sky-300 leading-none">
+                      {formatTimeSpeedLabel(activeTimeSpeed)}
+                    </span>
+                  )}
+                </button>
+
+                {dateSpeedPopoverOpen && (
+                  <div className="absolute right-0 top-full mt-2 z-50 w-72 sm:w-80 rounded-2xl border border-[#E2E8F0] dark:border-[#2e3e50] bg-white dark:bg-[#18232e]/98 backdrop-blur p-3.5 shadow-2xl space-y-3 text-left">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Aktualna data i tempo czasu
+                        </p>
+                        <p className="text-sm font-extrabold text-slate-950 dark:text-white mt-0.5 flex items-center gap-1.5">
+                          <Calendar className="w-4 h-4 text-sky-500 shrink-0" />
+                          <span className="truncate">{formatDatePL(activeSave.currentDate)}</span>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDateSpeedPopoverOpen(false)}
+                        className="rounded-md p-1 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white cursor-pointer shrink-0"
+                        aria-label="Zamknij wybór przyspieszenia czasu"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] rounded-xl border border-slate-200 dark:border-[#2a3948] bg-slate-50 dark:bg-[#101821]/75 px-2.5 py-1.5">
+                      <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-medium">
+                        <Clock className="w-3.5 h-3.5 text-sky-500" />
+                        Aktualne tempo:
+                      </span>
+                      <span className="font-mono font-bold text-slate-950 dark:text-white">
+                        {formatTimeSpeedLabel(activeTimeSpeed)}
+                      </span>
+                    </div>
+
+                    {isTimeSpeedLocked ? (
+                      <div className="rounded-xl border border-amber-400/50 bg-amber-50 dark:bg-amber-950/50 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 leading-snug">
+                        <span className="font-bold">⏱️ Tempo zablokowane (1x): </span>
+                        {isPlayerInPrison(activeSave)
+                          ? 'przyspieszanie czasu jest wyłączone podczas odbywania kary w więzieniu.'
+                          : activeSave.legal?.activeHeavyArrestProcedure
+                            ? 'przyspieszanie czasu jest wyłączone podczas procedury zatrzymania.'
+                            : 'przyspieszanie czasu jest wyłączone podczas jazdy pojazdem.'}
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Wybierz przyspieszenie czasu
+                        </p>
+                        <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Prędkość czasu w grze">
+                          {TIME_SPEED_PRESETS.map((spd) => {
+                            const isActive = activeTimeSpeed === spd;
+                            return (
+                              <button
+                                key={spd}
+                                type="button"
+                                onClick={() => {
+                                  handleSetTimeSpeed(spd);
+                                  gameAudio.playClick();
+                                }}
+                                className={`rounded-xl py-2 font-mono text-xs font-bold tabular-nums text-center transition-all cursor-pointer border ${
+                                  isActive
+                                    ? 'bg-sky-600 border-sky-400 text-white shadow-sm'
+                                    : 'border-slate-200 dark:border-[#2a3948] bg-slate-100/80 dark:bg-[#101821] text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-[#1f2c3a]'
+                                }`}
+                              >
+                                {formatTimeSpeedLabel(spd)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
               <button
                 type="button"
@@ -1340,17 +1526,26 @@ export default function App() {
           )}
         </header>
 
+        <div
+          className={
+            isLiveTab
+              ? `pointer-events-none absolute inset-x-0 z-25 ${
+                  compactMobileDriveChrome ? 'top-11 sm:top-12' : 'top-14'
+                }`
+              : ''
+          }
+        >
         {/* Discreet Legal Status Notification Bar */}
         {activeLegalNotice && (
           <div
-            className={`px-3 sm:px-6 lg:px-8 py-2 border-b text-xs flex items-center justify-between gap-3 ${
+            className={`pointer-events-auto px-3 sm:px-6 lg:px-8 py-2 border-b text-xs flex items-center justify-between gap-3 ${
               activeLegalNotice.tone === 'success'
-                ? 'bg-emerald-50 dark:bg-emerald-950/90 border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-100'
+                ? 'bg-emerald-50/95 dark:bg-emerald-950/90 border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-100'
                 : activeLegalNotice.tone === 'warning'
-                  ? 'bg-amber-50 dark:bg-amber-950/90 border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-100'
+                  ? 'bg-amber-50/95 dark:bg-amber-950/90 border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-100'
                   : activeLegalNotice.tone === 'danger'
-                    ? 'bg-red-50 dark:bg-red-950/90 border-red-200 dark:border-red-800/70 text-red-900 dark:text-red-100'
-                    : 'bg-white dark:bg-slate-900 border-[#E2E8F0] dark:border-slate-800 text-[#0F172A] dark:text-slate-200'
+                    ? 'bg-red-50/95 dark:bg-red-950/90 border-red-200 dark:border-red-800/70 text-red-900 dark:text-red-100'
+                    : 'bg-white/95 dark:bg-slate-900/90 border-[#E2E8F0] dark:border-slate-800 text-[#0F172A] dark:text-slate-200'
             }`}
           >
             <span className="leading-snug flex-1">{activeLegalNotice.text}</span>
@@ -1379,7 +1574,7 @@ export default function App() {
           activeSave &&
           !activeSave.smuggling?.activeRun &&
           getUnreadSmugglingOffersCount(activeSave) > 0 && (
-            <div className="px-3 sm:px-6 lg:px-8 py-1.5 border-b border-emerald-500/35 bg-emerald-950/90 text-emerald-100 text-xs flex items-center justify-between gap-3">
+            <div className="pointer-events-auto px-3 sm:px-6 lg:px-8 py-1.5 border-b border-emerald-500/35 bg-emerald-950/90 text-emerald-100 text-xs flex items-center justify-between gap-3">
               <span className="flex items-center gap-2 truncate">
                 <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 <span className="truncate">
@@ -1395,12 +1590,13 @@ export default function App() {
               </button>
             </div>
           )}
+        </div>
 
         {/* Main Scrollable Content (full-bleed for 2D Live Scene; persistent PiP across all other tabs) */}
         <main
           className={
-            activeTab === 'live'
-              ? 'flex-1 w-full overflow-hidden'
+            isLiveTab
+              ? 'h-[100dvh] w-full overflow-hidden'
               : 'flex-1 p-4 sm:p-6 lg:p-8 pb-28 max-w-7xl w-full mx-auto'
           }
         >

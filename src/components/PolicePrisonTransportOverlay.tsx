@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Lock, ShieldAlert, Siren, Volume2, VolumeX, X } from 'lucide-react';
+import { getAudioChannelGain } from '../game/audioSettings';
 import { ASSETS_IMAGES } from '../game/catalog';
 
 export interface PoliceTransportEventInfo {
@@ -54,13 +55,14 @@ export const PolicePrisonTransportOverlay: React.FC<PolicePrisonTransportOverlay
 
         // Handcuff metallic double-click at start
         const playClick = (delaySec: number, freq: number) => {
-          if (!audioCtx || mutedRef.current) return;
+          const sfx = getAudioChannelGain('sfx');
+          if (!audioCtx || mutedRef.current || sfx <= 0) return;
           const osc = audioCtx.createOscillator();
           const g = audioCtx.createGain();
           osc.type = 'triangle';
           osc.frequency.setValueAtTime(freq, audioCtx.currentTime + delaySec);
           osc.frequency.exponentialRampToValueAtTime(420, audioCtx.currentTime + delaySec + 0.06);
-          g.gain.setValueAtTime(0.08, audioCtx.currentTime + delaySec);
+          g.gain.setValueAtTime(Math.max(0.0005, 0.08 * sfx), audioCtx.currentTime + delaySec);
           g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + delaySec + 0.065);
           osc.connect(g);
           g.connect(audioCtx.destination);
@@ -76,7 +78,8 @@ export const PolicePrisonTransportOverlay: React.FC<PolicePrisonTransportOverlay
         sirenGain = audioCtx.createGain();
         sirenOsc.type = 'sawtooth';
         sirenOsc.frequency.setValueAtTime(620, audioCtx.currentTime);
-        sirenGain.gain.setValueAtTime(mutedRef.current ? 0 : 0.035, audioCtx.currentTime);
+        const initialSirenVol = mutedRef.current ? 0 : 0.035 * getAudioChannelGain('sfx');
+        sirenGain.gain.setValueAtTime(initialSirenVol, audioCtx.currentTime);
 
         // Low-pass filter to keep siren warm and non-harsh
         const filter = audioCtx.createBiquadFilter();
@@ -93,11 +96,12 @@ export const PolicePrisonTransportOverlay: React.FC<PolicePrisonTransportOverlay
         lfoTimer = window.setInterval(() => {
           if (!audioCtx || !sirenOsc || !sirenGain || closed) return;
           const elapsed = (performance.now() - startMs) / 1000;
-          if (mutedRef.current || elapsed > 4.6) {
+          const sfx = getAudioChannelGain('sfx');
+          if (mutedRef.current || elapsed > 4.6 || sfx <= 0) {
             sirenGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.08);
             return;
           }
-          sirenGain.gain.setTargetAtTime(0.035, audioCtx.currentTime, 0.05);
+          sirenGain.gain.setTargetAtTime(0.035 * sfx, audioCtx.currentTime, 0.05);
           high = !high;
           const targetFreq = high ? 910 : 630;
           sirenOsc.frequency.setTargetAtTime(targetFreq, audioCtx.currentTime, 0.14);
@@ -105,13 +109,14 @@ export const PolicePrisonTransportOverlay: React.FC<PolicePrisonTransportOverlay
 
         // Heavy prison steel bars slam at 4.6s
         slamTimer = window.setTimeout(() => {
-          if (!audioCtx || closed || mutedRef.current) return;
+          const sfx = getAudioChannelGain('sfx');
+          if (!audioCtx || closed || mutedRef.current || sfx <= 0) return;
           const osc = audioCtx.createOscillator();
           const g = audioCtx.createGain();
           osc.type = 'sawtooth';
           osc.frequency.setValueAtTime(160, audioCtx.currentTime);
           osc.frequency.exponentialRampToValueAtTime(38, audioCtx.currentTime + 0.38);
-          g.gain.setValueAtTime(0.14, audioCtx.currentTime);
+          g.gain.setValueAtTime(Math.max(0.0005, 0.14 * sfx), audioCtx.currentTime);
           g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.42);
           osc.connect(g);
           g.connect(audioCtx.destination);

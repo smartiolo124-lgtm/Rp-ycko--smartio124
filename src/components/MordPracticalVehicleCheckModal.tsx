@@ -69,10 +69,17 @@ export const MordPracticalVehicleCheckModal: React.FC<
     if (clickedId === task.id) {
       const nextAreaLabel =
         booking.category === 'C'
-          ? 'ciężarówki egzaminacyjnej „L” (bez naczepy — pojazd rozłączony) i przechodzimy na pełny plan manewrowy placu WORD'
+          ? 'kabiny ciężarówki egzaminacyjnej „L” (bez naczepy — widok z wnętrza i lusterek)'
           : booking.category === 'CE'
-            ? 'ciągnika siodłowego „L” i przechodzimy na plac WORD (rozpoczynamy od sprzęgania z naczepą)'
-            : 'pojazdu egzaminacyjnego — przechodzimy na pas do jazdy po łuku na placu manewrowym WORD';
+            ? 'kabiny ciągnika siodłowego „L” (widok z wnętrza i lusterek)'
+            : booking.category === 'D'
+              ? 'kabiny autobusu egzaminacyjnego „L” (widok z wnętrza i lusterek)'
+              : booking.category === 'AM' ||
+                  booking.category === 'A1' ||
+                  booking.category === 'A2' ||
+                  booking.category === 'A'
+                ? 'pojazdu jednośladowego „L” (widok zza kierownicy z lusterkami)'
+                : 'wnętrza samochodu egzaminacyjnego „L” (widok z kabiny i lusterek)';
       setExaminerComment(
         `„Bardzo dobrze! Prawidłowo wskazano i sprawdzono: ${task.title.toLowerCase()}. ${task.verificationHint} Proszę wsiąść do ${nextAreaLabel}.”`
       );
@@ -148,20 +155,24 @@ export const MordPracticalVehicleCheckModal: React.FC<
 
               <div className="rounded-xl bg-blue-50/70 border border-blue-200 p-3.5 text-xs text-slate-700 space-y-1.5">
                 <p className="font-extrabold text-[#0d3b8e]">
-                  Przebieg egzaminu praktycznego kat. {booking.category} (wyłącznie plac manewrowy WORD — bez jazdy po mieście):
+                  Przebieg egzaminu praktycznego kat. {booking.category} (tylko z wnętrza pojazdu + lusterka):
                 </p>
                 <p>
                   1. <strong>Obsługa pojazdu</strong> — losowe pytanie przy pojeździe (wskazanie właściwego elementu bez podpowiedzi).
                 </p>
-                {booking.category === 'AM' || booking.category === 'A1' || booking.category === 'B' ? (
+                {booking.category === 'AM' ||
+                booking.category === 'A1' ||
+                booking.category === 'A2' ||
+                booking.category === 'A' ||
+                booking.category === 'B' ? (
                   <p>
-                    2. <strong>Wyłącznie jazda po łuku na placu manewrowym WORD</strong> — rzeczywista jazda{' '}
+                    2. <strong>Plac manewrowy (łuk WORD)</strong> — jazda{' '}
                     {booking.category === 'AM'
-                      ? 'motorowerem egzaminacyjnym'
-                      : booking.category === 'A1'
-                        ? 'motocyklem 125 cm³'
+                      ? 'motorowerem'
+                      : booking.category === 'A1' || booking.category === 'A2' || booking.category === 'A'
+                        ? 'motocyklem'
                         : 'samochodem'}{' '}
-                    pasem ruchu przodem do Koperty B, zatrzymanie, a następnie manewr powrotny po łuku do Koperty A z obowiązkową obserwacją lusterek i otoczenia. Przy pierwszym powtarzalnym błędzie przysługuje druga próba od początku łuku.
+                    wyłącznie z widoku wnętrza i lusterek przodem do Koperty B, zatrzymanie oraz cofanie po łuku do Koperty A.
                   </p>
                 ) : (
                   <div className="space-y-1.5">
@@ -169,8 +180,10 @@ export const MordPracticalVehicleCheckModal: React.FC<
                       2.{' '}
                       <strong>
                         {booking.category === 'C'
-                          ? 'Pełny plan manewrowy kat. C (ciężarówka solówka — rozłączona):'
-                          : 'Pełny plan manewrowy kat. C+E (sprzęganie ciągnika z naczepą + manewry zestawem):'}
+                          ? 'Plac manewrowy kat. C (ciężarówka solówka — widok z kabiny i lusterek):'
+                          : booking.category === 'D'
+                            ? 'Plac manewrowy kat. D (autobus miejski — widok z kabiny i lusterek):'
+                            : 'Plac manewrowy kat. C+E (sprzęganie ciągnika z naczepą + manewry zestawem):'}
                       </strong>
                     </p>
                     <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
@@ -182,6 +195,9 @@ export const MordPracticalVehicleCheckModal: React.FC<
                     </ul>
                   </div>
                 )}
+                <p>
+                  3. <strong>Krótka trasa egzaminacyjna po mieście</strong> — wyjazd z placu MORD, pętla ulicami Nowego Miasta Bursztynowego z zachowaniem limitów prędkości, kontrolą lusterek i powrót do bramy MORD.
+                </p>
               </div>
 
               <div className="flex items-center justify-between gap-2 pt-1">
@@ -199,13 +215,15 @@ export const MordPracticalVehicleCheckModal: React.FC<
                 >
                   {booking.category === 'AM'
                     ? 'Podejdź do motoroweru egzaminacyjnego „L” →'
-                    : booking.category === 'A1'
-                      ? 'Podejdź do motocykla 125 cm³ „L” →'
+                    : booking.category === 'A1' || booking.category === 'A2' || booking.category === 'A'
+                      ? `Podejdź do motocykla kat. ${booking.category} „L” →`
                       : booking.category === 'B'
                         ? 'Podejdź do samochodu egzaminacyjnego „L” →'
                         : booking.category === 'C'
                           ? 'Podejdź do ciężarówki „L” (rozłączonej) →'
-                          : 'Podejdź do ciągnika siodłowego „L” (C+E) →'}
+                          : booking.category === 'D'
+                            ? 'Podejdź do autobusu egzaminacyjnego „L” →'
+                            : 'Podejdź do ciągnika siodłowego „L” (C+E) →'}
                 </button>
               </div>
             </div>
@@ -488,14 +506,16 @@ export const MordPracticalVehicleCheckModal: React.FC<
                 >
                   <ShieldCheck className="w-4 h-4" />
                   {booking.category === 'AM'
-                    ? 'Wsiądź na motorower „L” i rozpocznij jazdę po łuku →'
-                    : booking.category === 'A1'
-                      ? 'Wsiądź na motocykl „L” i rozpocznij jazdę po łuku →'
+                    ? 'Wsiądź na motorower „L” i rozpocznij jazdę (widok zza kierownicy z lusterkami) →'
+                    : booking.category === 'A1' || booking.category === 'A2' || booking.category === 'A'
+                      ? `Wsiądź na motocykl kat. ${booking.category} „L” i rozpocznij jazdę z lusterkami →`
                       : booking.category === 'C'
-                        ? 'Wsiądź do ciężarówki „L” (kat. C) i rozpocznij plan manewrowy →'
-                        : booking.category === 'CE'
-                          ? 'Wsiądź do ciągnika „L” (kat. C+E) i rozpocznij od sprzęgania naczepy →'
-                          : 'Wsiądź do pojazdu „L” i rozpocznij jazdę po łuku →'}
+                        ? 'Wsiądź do kabiny ciężarówki „L” (kat. C) i rozpocznij egzamin →'
+                        : booking.category === 'D'
+                          ? 'Wsiądź do kabiny autobusu „L” (kat. D) i rozpocznij egzamin →'
+                          : booking.category === 'CE'
+                            ? 'Wsiądź do kabiny ciągnika „L” (kat. C+E) i rozpocznij egzamin →'
+                            : 'Wsiądź do wnętrza pojazdu „L” i rozpocznij egzamin z lusterkami →'}
                 </button>
               )}
 

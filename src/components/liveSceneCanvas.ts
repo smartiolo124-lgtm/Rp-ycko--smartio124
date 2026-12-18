@@ -1432,86 +1432,299 @@ export function drawTopDownMotoVehicle(
   ctx.restore();
 }
 
+const POLICE_CRUISER_2D_SRC =
+  '/assets/aistudio/file_0000000072a0820a8760216e70ac6ada_40bf06c6.png';
+
+let policeCruiserSpriteCanvas: HTMLCanvasElement | null = null;
+let policeCruiserImgLoading = false;
+
+function buildPoliceCruiserCutoutSprite(img: HTMLImageElement): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || !img.naturalWidth || !img.naturalHeight) return null;
+
+  const scaleDiv = img.naturalWidth > 1200 ? 4 : img.naturalWidth > 600 ? 2 : 1;
+  const sw = Math.max(64, Math.round(img.naturalWidth / scaleDiv));
+  const sh = Math.max(48, Math.round(img.naturalHeight / scaleDiv));
+
+  const work = document.createElement('canvas');
+  work.width = sw;
+  work.height = sh;
+  const wCtx = work.getContext('2d', { willReadFrequently: true });
+  if (!wCtx) return null;
+
+  wCtx.drawImage(img, 0, 0, sw, sh);
+  const imgData = wCtx.getImageData(0, 0, sw, sh);
+  const data = imgData.data;
+
+  // 1. Border flood-fill to strip dark asphalt and far-right parking lane dashes
+  const bgMask = new Uint8Array(sw * sh);
+  const queue = new Int32Array(sw * sh);
+  let head = 0;
+  let tail = 0;
+
+  const isBgPixel = (x: number, y: number): boolean => {
+    const idx4 = (y * sw + x) * 4;
+    const r = data[idx4];
+    const g = data[idx4 + 1];
+    const b = data[idx4 + 2];
+    const mx = Math.max(r, g, b);
+    const mn = Math.min(r, g, b);
+    const avg = (r + g + b) / 3;
+    if (x >= sw * 0.94 && mx - mn <= 32) return true;
+    return mx - mn <= 24 && avg >= 18 && avg <= 125;
+  };
+
+  const pushBg = (x: number, y: number) => {
+    const idx = y * sw + x;
+    if (!bgMask[idx] && isBgPixel(x, y)) {
+      bgMask[idx] = 1;
+      queue[tail++] = idx;
+    }
+  };
+
+  for (let x = 0; x < sw; x++) {
+    pushBg(x, 0);
+    pushBg(x, sh - 1);
+  }
+  for (let y = 0; y < sh; y++) {
+    pushBg(0, y);
+    pushBg(sw - 1, y);
+  }
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const x = idx % sw;
+    const y = (idx / sw) | 0;
+    if (x > 0) pushBg(x - 1, y);
+    if (x < sw - 1) pushBg(x + 1, y);
+    if (y > 0) pushBg(x, y - 1);
+    if (y < sh - 1) pushBg(x, y + 1);
+  }
+
+  // 2. Keep only the main connected car component around center (discards stray pebbles)
+  const carMask = new Uint8Array(sw * sh);
+  const cQueue = new Int32Array(sw * sh);
+  let cHead = 0;
+  let cTail = 0;
+  const centerIdx = Math.floor(sh / 2) * sw + Math.floor(sw / 2);
+  if (!bgMask[centerIdx]) {
+    carMask[centerIdx] = 1;
+    cQueue[cTail++] = centerIdx;
+  }
+  while (cHead < cTail) {
+    const idx = cQueue[cHead++];
+    const x = idx % sw;
+    const y = (idx / sw) | 0;
+    if (x > 0) {
+      const n = idx - 1;
+      if (!bgMask[n] && !carMask[n]) { carMask[n] = 1; cQueue[cTail++] = n; }
+    }
+    if (x < sw - 1) {
+      const n = idx + 1;
+      if (!bgMask[n] && !carMask[n]) { carMask[n] = 1; cQueue[cTail++] = n; }
+    }
+    if (y > 0) {
+      const n = idx - sw;
+      if (!bgMask[n] && !carMask[n]) { carMask[n] = 1; cQueue[cTail++] = n; }
+    }
+    if (y < sh - 1) {
+      const n = idx + sw;
+      if (!bgMask[n] && !carMask[n]) { carMask[n] = 1; cQueue[cTail++] = n; }
+    }
+  }
+
+  // Fallback if center flood somehow failed
+  if (cTail < 500) {
+    const fallback = document.createElement('canvas');
+    fallback.width = sw;
+    fallback.height = sh;
+    const fCtx = fallback.getContext('2d');
+    if (!fCtx) return null;
+    fCtx.translate(sw / 2, sh / 2);
+    fCtx.rotate(Math.PI);
+    fCtx.drawImage(img, -sw / 2, -sh / 2, sw, sh);
+    return fallback;
+  }
+
+  // 3. Apply alpha transparency + gentle 1px edge feathering and compute tight bounding box
+  let minX = sw;
+  let maxX = 0;
+  let minY = sh;
+  let maxY = 0;
+
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      const idx = y * sw + x;
+      const idx4 = idx * 4;
+      if (!carMask[idx]) {
+        data[idx4 + 3] = 0;
+      } else {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        const touchesBg =
+          (x > 0 && !carMask[idx - 1]) ||
+          (x < sw - 1 && !carMask[idx + 1]) ||
+          (y > 0 && !carMask[idx - sw]) ||
+          (y < sh - 1 && !carMask[idx + sw]);
+        if (touchesBg) {
+          data[idx4 + 3] = 205;
+        }
+      }
+    }
+  }
+
+  wCtx.putImageData(imgData, 0, 0);
+
+  const bw = Math.max(16, maxX - minX + 1);
+  const bh = Math.max(16, maxY - minY + 1);
+
+  // Rotate 180° so front of the cruiser faces +X (angle = 0)
+  const out = document.createElement('canvas');
+  out.width = bw;
+  out.height = bh;
+  const oCtx = out.getContext('2d');
+  if (!oCtx) return null;
+
+  oCtx.save();
+  oCtx.translate(bw / 2, bh / 2);
+  oCtx.rotate(Math.PI);
+  oCtx.drawImage(work, minX, minY, bw, bh, -bw / 2, -bh / 2, bw, bh);
+  oCtx.restore();
+
+  return out;
+}
+
+function getPoliceCruiserSpriteCanvas(): HTMLCanvasElement | null {
+  if (policeCruiserSpriteCanvas) return policeCruiserSpriteCanvas;
+  if (!policeCruiserImgLoading && typeof Image !== 'undefined') {
+    policeCruiserImgLoading = true;
+    const img = new Image();
+    img.onload = () => {
+      policeCruiserSpriteCanvas = buildPoliceCruiserCutoutSprite(img);
+    };
+    img.src = POLICE_CRUISER_2D_SRC;
+  }
+  return policeCruiserSpriteCanvas;
+}
+
+// Kick off preload immediately in browser environments
+if (typeof Image !== 'undefined') {
+  getPoliceCruiserSpriteCanvas();
+}
+
+function drawPoliceCruiserBody(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  targetLength: number,
+  nowSec: number,
+  headlightsOn: boolean,
+  sirenActive: boolean,
+  braking: boolean
+) {
+  const sprite = getPoliceCruiserSpriteCanvas();
+  const aspect = sprite ? sprite.height / Math.max(1, sprite.width) : 0.435;
+  const length = targetLength;
+  const width = Math.max(30, Math.round(length * aspect));
+  const hl = length / 2;
+  const hw = width / 2;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+
+  // Soft radial drop shadow beneath the vehicle
+  ctx.save();
+  ctx.scale(1, Math.max(0.42, width / length));
+  const shadowGrad = ctx.createRadialGradient(2, 4, hl * 0.14, 2, 4, hl * 1.04);
+  shadowGrad.addColorStop(0, 'rgba(0, 0, 0, 0.36)');
+  shadowGrad.addColorStop(0.65, 'rgba(0, 0, 0, 0.16)');
+  shadowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = shadowGrad;
+  ctx.beginPath();
+  ctx.arc(2, 4, hl * 1.04, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  if (sprite) {
+    ctx.drawImage(sprite, -hl, -hw, length, width);
+  }
+
+  // Headlights & brake/tail lights
+  if (headlightsOn || sirenActive) {
+    ctx.fillStyle = 'rgba(254, 249, 195, 0.38)';
+    ctx.beginPath();
+    ctx.arc(hl - 1, -hw * 0.56, 6.5, 0, Math.PI * 2);
+    ctx.arc(hl - 1, hw * 0.56, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (braking || headlightsOn || sirenActive) {
+    ctx.fillStyle = braking ? 'rgba(239, 68, 68, 0.65)' : 'rgba(239, 68, 68, 0.35)';
+    ctx.beginPath();
+    ctx.arc(-hl + 1, -hw * 0.56, braking ? 6 : 4, 0, Math.PI * 2);
+    ctx.arc(-hl + 1, hw * 0.56, braking ? 6 : 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Flashing blue/red roof beacon glow synchronized with the photo lightbar
+  const flashSpeed = sirenActive ? 16 : 8;
+  const flashPhase = Math.floor(nowSec * flashSpeed) % 2 === 0;
+  const beaconLeftColor = flashPhase ? 'rgba(37, 99, 235, 0.72)' : 'rgba(239, 68, 68, 0.72)';
+  const beaconRightColor = flashPhase ? 'rgba(239, 68, 68, 0.72)' : 'rgba(37, 99, 235, 0.72)';
+
+  const bGradL = ctx.createRadialGradient(1, -hw * 0.34, 1, 1, -hw * 0.34, sirenActive ? 18 : 11);
+  bGradL.addColorStop(0, beaconLeftColor);
+  bGradL.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = bGradL;
+  ctx.beginPath();
+  ctx.arc(1, -hw * 0.34, sirenActive ? 18 : 11, 0, Math.PI * 2);
+  ctx.fill();
+
+  const bGradR = ctx.createRadialGradient(1, hw * 0.34, 1, 1, hw * 0.34, sirenActive ? 18 : 11);
+  bGradR.addColorStop(0, beaconRightColor);
+  bGradR.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = bGradR;
+  ctx.beginPath();
+  ctx.arc(1, hw * 0.34, sirenActive ? 18 : 11, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (sirenActive) {
+    const glowRadius = 92;
+    const glowColor = flashPhase ? 'rgba(37, 99, 235, 0.65)' : 'rgba(239, 68, 68, 0.65)';
+    const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, glowRadius);
+    grad.addColorStop(0, glowColor);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, glowRadius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
 function drawPoliceCruiser(
   ctx: CanvasRenderingContext2D,
   patrol: DrawablePolicePatrol,
   nowSec: number,
   headlightsOn: boolean
 ) {
-  const length = 76;
-  const width = 34;
-  const hl = length / 2;
-  const hw = width / 2;
   const angle = patrol.angle ?? (patrol.lane === 0 ? Math.PI : 0);
+  drawPoliceCruiserBody(
+    ctx,
+    patrol.x,
+    patrol.y,
+    angle,
+    84,
+    nowSec,
+    headlightsOn,
+    Boolean(patrol.sirenActive),
+    false
+  );
 
-  ctx.save();
-  ctx.translate(patrol.x, patrol.y);
-  ctx.rotate(angle);
-
-  ctx.fillStyle = 'rgba(0,0,0,0.38)';
-  drawRoundedRect(ctx, -hl + 3, -hw + 4, length, width, 7);
-  ctx.fill();
-
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(hl - 18, -hw - 1.5, 12, 4);
-  ctx.fillRect(hl - 18, hw - 2.5, 12, 4);
-  ctx.fillRect(-hl + 7, -hw - 1.5, 12, 4);
-  ctx.fillRect(-hl + 7, hw - 2.5, 12, 4);
-
-  ctx.fillStyle = '#e2e8f0';
-  drawRoundedRect(ctx, -hl, -hw, length, width, 7);
-  ctx.fill();
-  ctx.strokeStyle = '#1e3a8a';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  ctx.fillStyle = '#1d4ed8';
-  ctx.fillRect(-hl + 5, -hw + 2, length - 10, 4);
-  ctx.fillRect(-hl + 5, hw - 6, length - 10, 4);
-  ctx.fillStyle = '#facc15';
-  ctx.fillRect(-hl + 8, -hw + 5.5, length - 16, 1.5);
-  ctx.fillRect(-hl + 8, hw - 7, length - 16, 1.5);
-
-  ctx.fillStyle = '#0f172a';
-  drawRoundedRect(ctx, -hl * 0.62, -hw + 5, length * 0.48, width - 10, 4);
-  ctx.fill();
-
-  ctx.fillStyle = '#f8fafc';
-  drawRoundedRect(ctx, -hl * 0.36, -hw + 7, length * 0.28, width - 14, 3);
-  ctx.fill();
-
-  const flashSpeed = patrol.sirenActive ? 16 : 10;
-  const flashPhase = Math.floor(nowSec * flashSpeed) % 2 === 0;
-  ctx.fillStyle = flashPhase ? '#2563eb' : '#ef4444';
-  ctx.fillRect(-4, -hw + 7, 7, (width - 14) / 2);
-  ctx.fillStyle = flashPhase ? '#ef4444' : '#2563eb';
-  ctx.fillRect(-4, 0, 7, (width - 14) / 2);
-
-  ctx.fillStyle = headlightsOn || patrol.sirenActive ? '#fef9c3' : '#f8fafc';
-  ctx.fillRect(hl - 3, -hw + 4, 3, 6);
-  ctx.fillRect(hl - 3, hw - 10, 3, 6);
-  ctx.fillStyle = '#ef4444';
-  ctx.fillRect(-hl, -hw + 4, 2.5, 6);
-  ctx.fillRect(-hl, hw - 10, 2.5, 6);
-
-  const glowRadius = patrol.sirenActive ? 92 : 58;
-  const glowColor = flashPhase
-    ? patrol.sirenActive
-      ? 'rgba(37, 99, 235, 0.78)'
-      : 'rgba(37, 99, 235, 0.55)'
-    : patrol.sirenActive
-      ? 'rgba(239, 68, 68, 0.78)'
-      : 'rgba(239, 68, 68, 0.55)';
-  const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, glowRadius);
-  grad.addColorStop(0, glowColor);
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(0, 0, glowRadius, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.restore();
-
+  const flashPhase = Math.floor(nowSec * (patrol.sirenActive ? 16 : 10)) % 2 === 0;
   const badgeLabel = patrol.interceptStatusText || (patrol.sirenActive ? '🚨 POLICJA · STOP!' : 'POLICJA');
   const badgeW = patrol.sirenActive ? Math.max(88, badgeLabel.length * 6.4 + 14) : 64;
   ctx.save();
@@ -8283,10 +8496,6 @@ function drawCityResidentialBuildings(
     ctx.strokeStyle = isAccessible ? '#34d399' : isNear ? '#f87171' : 'rgba(250, 204, 21, 0.65)';
     ctx.lineWidth = 1.4;
     ctx.stroke();
-    ctx.fillStyle = isAccessible ? '#fde047' : '#94a3b8';
-    ctx.font = '800 8px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(isAccessible ? 'WEJŚCIE ▼' : isNear ? '🔒 KUP / WYNAJMIJ' : 'WEJŚCIE', b.doorX, b.doorY - 15);
 
     // Building Title Banner
     ctx.fillStyle = 'rgba(9, 13, 22, 0.88)';
@@ -8786,20 +8995,13 @@ function drawEnterableDoorways(
     ctx.fillRect(0, -2.5, dw * 0.48, 5);
     ctx.restore();
 
-    if (!isInside) {
+    if (!isInside && isNear) {
       ctx.save();
-      ctx.fillStyle = isNear ? '#fde047' : 'rgba(226, 232, 240, 0.85)';
-      ctx.font = '800 8px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      const labelY = b.doorSide === 'south' ? b.doorY + 10 : b.doorY - 4;
-      ctx.fillText(isNear ? 'WEJDŹ ▲' : 'WEJŚCIE', b.doorX, labelY);
-      if (isNear) {
-        ctx.strokeStyle = `rgba(52, 211, 153, ${0.5 + Math.sin(nowSec * 6) * 0.3})`;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(b.doorX, b.doorY, 22, 0, Math.PI * 2);
-        ctx.stroke();
-      }
+      ctx.strokeStyle = `rgba(52, 211, 153, ${0.5 + Math.sin(nowSec * 6) * 0.3})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(b.doorX, b.doorY, 22, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -9653,32 +9855,58 @@ function drawEnterableBuildingInterior(
     ctx.lineWidth = 2;
     ctx.stroke();
   } else if (b.theme === 'railway_station') {
-    // PKP Railway Station Ticket Hall: glowing blue electronic timetable board on back wall, waiting benches, and PKP ticket booth
-    const boardY = b.doorSide === 'south' ? r.y + 14 : r.y + r.h - 46;
+    // Central walkable passage corridor connecting street entrance <-> PKP hall <-> platform
+    const corridorW = b.platformDoorWidth ?? 68;
+    const corridorX = (b.platformDoorX ?? b.doorX) - corridorW / 2;
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.fillRect(corridorX, r.y + 8, corridorW, r.h - 16);
+    ctx.strokeStyle = 'rgba(14, 165, 233, 0.45)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([6, 5]);
+    ctx.strokeRect(corridorX, r.y + 10, corridorW, r.h - 20);
+    ctx.setLineDash([]);
+
+    // Floor directional guide to the platform
+    const pSignY = b.platformDoorSide === 'north' ? r.y + 24 : r.y + r.h - 18;
+    ctx.fillStyle = '#0369a1';
+    ctx.font = '900 8.5px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      b.platformDoorSide === 'north' ? '▲ PRZEJŚCIE NA PERON ▲' : '▼ PRZEJŚCIE NA PERON ▼',
+      b.platformDoorX ?? b.doorX,
+      pSignY
+    );
+
+    // Waiting benches on the right wing
+    ctx.fillStyle = '#1e3a8a';
+    drawRoundedRect(ctx, r.x + r.w - 42, r.y + r.h / 2 - 26, 22, 52, 4);
+    ctx.fill();
+    drawRoundedRect(ctx, r.x + r.w - 86, r.y + r.h / 2 + 18, 36, 16, 4);
+    ctx.fill();
+
+    // Glowing blue electronic timetable board on left side wall (away from platform passage)
+    const leftBoardW = Math.max(118, Math.round(r.w * 0.36));
+    const boardY = b.doorSide === 'south' ? r.y + 14 : r.y + r.h - 42;
     ctx.fillStyle = '#0c1f3f';
-    drawRoundedRect(ctx, r.x + 24, boardY, r.w - 48, 30, 5);
+    drawRoundedRect(ctx, r.x + 14, boardY, leftBoardW, 26, 5);
     ctx.fill();
     ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.fillStyle = '#facc15';
-    ctx.font = '800 8.5px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '800 7.5px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('PKP · TABLICA PRZYJAZDÓW I ODJAZDÓW · KASY BILETOWE', r.x + r.w / 2, boardY + 13);
+    ctx.fillText('KASY PKP · ROZKŁAD', r.x + 14 + leftBoardW / 2, boardY + 11);
     ctx.fillStyle = '#93c5fd';
-    ctx.font = '700 7.5px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('EIP PENDOLINO  ·  PKP INTERCITY  ·  POLREGIO', r.x + r.w / 2, boardY + 24);
+    ctx.font = '700 7px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('EIP · IC · POLREGIO', r.x + 14 + leftBoardW / 2, boardY + 21);
 
-    // Waiting benches on left & right sides
-    ctx.fillStyle = '#1e3a8a';
-    drawRoundedRect(ctx, r.x + 18, r.y + r.h / 2 - 22, 22, 48, 4);
-    ctx.fill();
-    drawRoundedRect(ctx, r.x + r.w - 40, r.y + r.h / 2 - 22, 22, 48, 4);
-    ctx.fill();
-
-    // PKP Ticket Counter with glass partition
+    // PKP Ticket Counter aligned to left clerkPos (leaving central corridor clear)
+    const pkCounterW = 92;
+    const pkCounterX = b.clerkPos.x - pkCounterW / 2;
+    const pkCounterY = b.doorSide === 'south' ? b.clerkPos.y + 12 : b.clerkPos.y - 32;
     ctx.fillStyle = '#1e40af';
-    drawRoundedRect(ctx, counterX - 18, counterY, counterW + 36, 22, 5);
+    drawRoundedRect(ctx, pkCounterX, pkCounterY, pkCounterW, 20, 5);
     ctx.fill();
     ctx.strokeStyle = '#60a5fa';
     ctx.lineWidth = 1.8;
@@ -9787,7 +10015,14 @@ function drawEnterableBuildingInterior(
   ctx.fill();
 
   // Pulsing interaction ring in front of counter
-  const interactY = b.doorSide === 'south' ? counterY + 30 : counterY - 12;
+  const interactY =
+    b.theme === 'railway_station'
+      ? b.doorSide === 'south'
+        ? b.clerkPos.y + 42
+        : b.clerkPos.y - 42
+      : b.doorSide === 'south'
+        ? counterY + 30
+        : counterY - 12;
   ctx.strokeStyle = `rgba(250, 204, 21, ${0.5 + Math.sin(nowSec * 5) * 0.25})`;
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -9799,38 +10034,74 @@ function drawEnterableBuildingInterior(
     drawTopDownWcRoom(ctx, b.wcRect, b.doorSide, nearBuildingWc, nowSec);
   }
 
-  // Perimeter interior walls (leaving open doorway!)
+  // Perimeter interior walls (leaving open doorway, plus platform doorway if railway station!)
   const wallColor = b.theme === 'zabka' ? '#064e3b' : '#1e293b';
   const t = 10;
-  const halfDoor = b.doorWidth / 2;
-  const leftEnd = Math.max(r.x + t, b.doorX - halfDoor);
-  const rightStart = Math.min(r.x + r.w - t, b.doorX + halfDoor);
+  const drawWallWithOptionalGap = (
+    y: number,
+    gapX: number | undefined,
+    gapW: number | undefined
+  ) => {
+    if (gapX === undefined || gapW === undefined) {
+      ctx.fillRect(r.x, y, r.w, t);
+      return;
+    }
+    const half = gapW / 2;
+    const leftEnd = Math.max(r.x + t, gapX - half);
+    const rightStart = Math.min(r.x + r.w - t, gapX + half);
+    ctx.fillRect(r.x, y, leftEnd - r.x, t);
+    ctx.fillRect(rightStart, y, r.x + r.w - rightStart, t);
+    // Crisp blue doorway threshold inside gap
+    ctx.fillStyle = b.theme === 'railway_station' ? '#38bdf8' : 'rgba(148, 163, 184, 0.55)';
+    ctx.fillRect(leftEnd, y + 2, rightStart - leftEnd, t - 4);
+    ctx.fillStyle = wallColor;
+  };
+
   ctx.fillStyle = wallColor;
   ctx.fillRect(r.x, r.y, t, r.h);
   ctx.fillRect(r.x + r.w - t, r.y, t, r.h);
-  if (b.doorSide === 'south') {
-    ctx.fillRect(r.x, r.y, r.w, t);
-    ctx.fillRect(r.x, r.y + r.h - t, leftEnd - r.x, t);
-    ctx.fillRect(rightStart, r.y + r.h - t, r.x + r.w - rightStart, t);
-  } else {
-    ctx.fillRect(r.x, r.y + r.h - t, r.w, t);
-    ctx.fillRect(r.x, r.y, leftEnd - r.x, t);
-    ctx.fillRect(rightStart, r.y, r.x + r.w - rightStart, t);
-  }
-
-  // Interior header label & clerk tag
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-  drawRoundedRect(ctx, r.x + 12, r.y + (b.doorSide === 'south' ? 12 : r.h - 32), r.w - 24, 20, 5);
-  ctx.fill();
-  ctx.fillStyle = '#fde68a';
-  ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(
-    `${b.name} · ${b.clerkLabel}`,
-    r.x + r.w / 2,
-    r.y + (b.doorSide === 'south' ? 25.5 : r.h - 18.5),
-    r.w - 32
+  drawWallWithOptionalGap(
+    r.y,
+    b.doorSide === 'north'
+      ? b.doorX
+      : b.platformDoorSide === 'north'
+        ? b.platformDoorX
+        : undefined,
+    b.doorSide === 'north'
+      ? b.doorWidth
+      : b.platformDoorSide === 'north'
+        ? b.platformDoorWidth ?? 68
+        : undefined
   );
+  drawWallWithOptionalGap(
+    r.y + r.h - t,
+    b.doorSide === 'south'
+      ? b.doorX
+      : b.platformDoorSide === 'south'
+        ? b.platformDoorX
+        : undefined,
+    b.doorSide === 'south'
+      ? b.doorWidth
+      : b.platformDoorSide === 'south'
+        ? b.platformDoorWidth ?? 68
+        : undefined
+  );
+
+  // Interior header label & clerk tag (skip overlapping central platform passage on railway stations)
+  if (b.theme !== 'railway_station') {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    drawRoundedRect(ctx, r.x + 12, r.y + (b.doorSide === 'south' ? 12 : r.h - 32), r.w - 24, 20, 5);
+    ctx.fill();
+    ctx.fillStyle = '#fde68a';
+    ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `${b.name} · ${b.clerkLabel}`,
+      r.x + r.w / 2,
+      r.y + (b.doorSide === 'south' ? 25.5 : r.h - 18.5),
+      r.w - 32
+    );
+  }
 
   ctx.restore();
 }
@@ -10492,21 +10763,24 @@ function drawRailwayNetworkLayer(
       ctx.textAlign = 'center';
       ctx.fillText(`🚆 PKP · ${st.city.toUpperCase()}`, br.x + br.w / 2, br.y + br.h - 19);
 
-      // Doorway threshold marker on doorSide
+      // Doorway threshold markers on BOTH street side and platform side
       const doorX = br.x + br.w / 2;
-      const doorY = st.doorSide === 'south' ? br.y + br.h : br.y;
+      const streetDoorY = st.doorSide === 'south' ? br.y + br.h : br.y;
+      const platDoorY = st.doorSide === 'south' ? br.y : br.y + br.h;
       ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(doorX - 24, doorY - 4, 48, 8);
+      ctx.fillRect(doorX - 24, streetDoorY - 4, 48, 8);
+      ctx.fillStyle = '#34d399';
+      ctx.fillRect(doorX - 30, platDoorY - 4, 60, 8);
     }
 
-    // 4d. Live Electronic Arrival Display on the Platform (Tablica Przyjazdów PKP)
+    // 4d. Live Electronic Arrival Display on the Platform (shifted to right wing so platform doorway stays clear)
     const upcoming = getStationTimetable(st.id, currentTimeMinutes, 4).find(
       (row) => row.isPassenger
     );
-    const boardCx = pr.x + pr.w / 2;
+    const boardCx = pr.x + pr.w * 0.77;
     const boardCy = pr.y + pr.h / 2;
     ctx.fillStyle = 'rgba(12, 31, 63, 0.94)';
-    drawRoundedRect(ctx, boardCx - 128, boardCy - 20, 256, 40, 6);
+    drawRoundedRect(ctx, boardCx - 110, boardCy - 18, 220, 36, 6);
     ctx.fill();
     ctx.strokeStyle = upcoming?.status === 'NA PERONIE' ? '#34d399' : '#38bdf8';
     ctx.lineWidth = 1.8;
@@ -10514,17 +10788,17 @@ function drawRailwayNetworkLayer(
 
     ctx.textAlign = 'center';
     ctx.fillStyle = '#93c5fd';
-    ctx.font = '800 8.5px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(`PERON ${st.platformNumber} · PKP ${st.city.toUpperCase()}`, boardCx, boardCy - 6);
+    ctx.font = '800 8px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(`PERON ${st.platformNumber} · PKP ${st.city.toUpperCase()}`, boardCx, boardCy - 5);
 
     if (upcoming) {
       ctx.fillStyle = upcoming.status === 'NA PERONIE' ? '#4ade80' : '#facc15';
-      ctx.font = '900 10.5px "Plus Jakarta Sans", sans-serif';
+      ctx.font = '900 9.5px "Plus Jakarta Sans", sans-serif';
       const statusText =
         upcoming.status === 'NA PERONIE'
           ? `NA PERONIE · ${upcoming.trainNumber} (ODJ. ${upcoming.departureTimeStr})`
-          : `${upcoming.trainNumber} · PRZYJ. ${upcoming.arrivalTimeStr} (ZA ${upcoming.etaMinutes} MIN)`;
-      ctx.fillText(statusText, boardCx, boardCy + 11);
+          : `${upcoming.trainNumber} · ${upcoming.arrivalTimeStr} (ZA ${upcoming.etaMinutes} MIN)`;
+      ctx.fillText(statusText, boardCx, boardCy + 10);
     }
   }
 
@@ -11986,31 +12260,6 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       ctx.fillStyle = Math.floor(nowSec * 6) % 2 === 0 ? '#f87171' : '#60a5fa';
       ctx.fillText('ALARM!', pCar.x, pCar.y - pCar.h / 2 - 12);
       ctx.restore();
-    } else if (isHighlighted) {
-      ctx.save();
-      ctx.font = '700 10.5px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = pCar.isCasinoVipCar ? 'rgba(69, 10, 10, 0.94)' : 'rgba(15,23,42,0.88)';
-      const tagW = pCar.isCasinoVipCar ? 136 : 108;
-      drawRoundedRect(ctx, pCar.x - tagW / 2, pCar.y - pCar.h / 2 - 26, tagW, 20, 6);
-      ctx.fill();
-      ctx.fillStyle = pCar.isCasinoVipCar ? '#fde047' : '#34d399';
-      ctx.fillText(
-        pCar.isCasinoVipCar ? '💎 VIP · 📹 12 CCTV' : `🔓 ${pCar.difficulty}`,
-        pCar.x,
-        pCar.y - pCar.h / 2 - 12
-      );
-      ctx.restore();
-    } else if (pCar.isCasinoVipCar && !pCar.looted) {
-      ctx.save();
-      ctx.font = '800 8.5px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-      drawRoundedRect(ctx, pCar.x - 38, pCar.y - pCar.h / 2 - 18, 76, 14, 4);
-      ctx.fill();
-      ctx.fillStyle = '#fde047';
-      ctx.fillText(`💎 ${pCar.brand}`, pCar.x, pCar.y - pCar.h / 2 - 8);
-      ctx.restore();
     }
   }
 
@@ -12041,30 +12290,6 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       customTopDownImg: parentsVehicleTopDownImg,
       customTopDownRotationDeg: parentsVehicleTopDownRotationDeg,
     });
-    const distToParentsCar = Math.hypot(
-      player.x - PARENTS_CAR_PARKING_SPOT.x,
-      player.y - PARENTS_CAR_PARKING_SPOT.y
-    );
-    if (distToParentsCar < 320) {
-      ctx.save();
-      const label = `Auto Rodziców · ${parentsVehicle.brand} ${parentsVehicle.modelName}`;
-      ctx.font = '700 9.5px "Plus Jakarta Sans", sans-serif';
-      const tw = Math.min(220, Math.max(120, ctx.measureText(label).width + 16));
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-      drawRoundedRect(
-        ctx,
-        PARENTS_CAR_PARKING_SPOT.x - tw / 2,
-        PARENTS_CAR_PARKING_SPOT.y - 54,
-        tw,
-        18,
-        5
-      );
-      ctx.fill();
-      ctx.fillStyle = '#e2e8f0';
-      ctx.textAlign = 'center';
-      ctx.fillText(label, PARENTS_CAR_PARKING_SPOT.x, PARENTS_CAR_PARKING_SPOT.y - 42);
-      ctx.restore();
-    }
   }
 
   // Player's Own Vehicle (car OR motorcycle / quad / e-scooter / cross / enduro)
@@ -12254,26 +12479,17 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       }
       ctx.restore();
     } else if (tCar.vehicleKind === 'police') {
-      drawTopDownCar(ctx, {
-        x: tCar.x,
-        y: tCar.y,
-        length: tCar.length,
-        width: tCar.width,
-        angle: carAngle,
-        paintHex: '#1e3a8a',
-        carClass: 'sedan',
-        headlightsOn: lighting.headlightsOn,
-        braking: tCar.braking,
-      });
-      // Police roof bar & white door stripe
-      ctx.save();
-      ctx.translate(tCar.x, tCar.y);
-      ctx.rotate(carAngle);
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(-10, -tCar.width / 2 + 1, 20, tCar.width - 2);
-      ctx.fillStyle = Math.floor(nowSec * 6) % 2 === 0 ? '#3b82f6' : '#ef4444';
-      ctx.fillRect(-3, -10, 6, 20);
-      ctx.restore();
+      drawPoliceCruiserBody(
+        ctx,
+        tCar.x,
+        tCar.y,
+        carAngle,
+        Math.max(tCar.length, 84),
+        nowSec,
+        lighting.headlightsOn,
+        false,
+        Boolean(tCar.braking)
+      );
     } else if (tCar.vehicleKind === 'municipal') {
       drawTopDownCar(ctx, {
         x: tCar.x,
@@ -12504,28 +12720,19 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         ctx.restore();
       }
 
-      // Overhead vehicle status notifications above standing & nearby occupied cars
-      const showOverheadBadge =
-        isAbandonedCar ||
-        isActiveRobberyCar ||
-        isForcedRideCar ||
-        isCalmPassengerCar ||
-        isNearTrafficTarget ||
-        ((isIdlingShopCar || isOccupiedShopCar) && distToPlayer < 580) ||
-        (!tCar.isShopStanding && tCar.speed <= 26 && distToPlayer < 320);
-
-      if (showOverheadBadge) {
+      // Keep only active in-car ride status tags (forced ride / passenger); proximity prompts are rendered cleanly on-object via React chips
+      if (isForcedRideCar || isCalmPassengerCar) {
         let badgeText = '';
         let bgFill = 'rgba(15, 23, 42, 0.88)';
         let borderHex = 'rgba(148, 163, 184, 0.5)';
         let textHex = '#fde68a';
 
         if (isForcedRideCar) {
-          badgeText = `🔫 PRZYMUSOWY KURS · ${forcedRideStyleLabel || 'W drodze'}`;
+          badgeText = `🔫 ${forcedRideStyleLabel || 'Przymusowy kurs'}`;
           bgFill = 'rgba(127, 29, 29, 0.94)';
           borderHex = 'rgba(248, 113, 113, 0.85)';
           textHex = '#fecaca';
-        } else if (isCalmPassengerCar) {
+        } else {
           const seatTag =
             passengerTrafficCar?.seatId === 'front_right'
               ? 'Przód'
@@ -12534,62 +12741,26 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
                 : passengerTrafficCar?.seatId === 'rear_center'
                   ? 'Tył Śr.'
                   : 'Tył L';
-          badgeText = `💺 W ŚRODKU (${seatTag}) · ${tCar.brand || 'Auto'} ${tCar.modelName || ''}`.trim();
+          badgeText = `💺 ${seatTag}`;
           bgFill = 'rgba(7, 89, 133, 0.94)';
           borderHex = 'rgba(56, 189, 248, 0.88)';
           textHex = '#e0f2fe';
-        } else if (isAbandonedCar) {
-          badgeText = `🔑 WSIĄDŹ ZA KIEROWNICĘ · ${tCar.plateNumber || 'AUTO'}`;
-          bgFill = 'rgba(6, 78, 59, 0.94)';
-          borderHex = 'rgba(52, 211, 153, 0.85)';
-          textHex = '#6ee7b7';
-        } else if (isActiveRobberyCar) {
-          badgeText = `${tCar.brand || 'Auto'} ${tCar.modelName || ''} · ${tCar.plateNumber || ''}`.trim();
-          bgFill = 'rgba(127, 29, 29, 0.92)';
-          borderHex = 'rgba(248, 113, 113, 0.85)';
-          textHex = '#fecaca';
-        } else if (isIdlingShopCar) {
-          badgeText = isNearTrafficTarget
-            ? `🔑 AUTO ODPALONE · Pociągnij za klamkę i odjedź`
-            : `🔑 Auto odpalone · Kierowca wszedł do sklepu`;
-          bgFill = 'rgba(6, 78, 59, 0.93)';
-          borderHex = 'rgba(52, 211, 153, 0.88)';
-          textHex = '#a7f3d0';
-        } else if (isOccupiedShopCar || (!tCar.abandonedForPlayer && tCar.speed <= 26)) {
-          badgeText =
-            isNearTrafficTarget && playerArmedForCarjack
-              ? `${driverIcon} ${driverRoleWord} w aucie · Wsiądź i sterroryzuj`
-              : isCloseToDrivenCar
-                ? `${driverIcon} ${driverRoleWord} za kierownicą`
-                : `👤 Ktoś jest w samochodzie`;
-          bgFill = 'rgba(30, 41, 59, 0.93)';
-          borderHex = playerArmedForCarjack
-            ? 'rgba(251, 146, 60, 0.85)'
-            : tCar.driverGender === 'female' && isCloseToDrivenCar
-              ? 'rgba(244, 114, 182, 0.78)'
-              : 'rgba(251, 191, 36, 0.72)';
-          textHex = '#fef3c7';
-        } else {
-          badgeText = `${isCloseToDrivenCar ? driverIcon : '👤'} ${isCloseToDrivenCar ? driverRoleWord : 'Ktoś'} w samochodzie · ${tCar.brand || 'Auto'} ${tCar.modelName || ''}`.trim();
-          bgFill = 'rgba(15, 23, 42, 0.88)';
-          borderHex = 'rgba(251, 191, 36, 0.65)';
-          textHex = '#fde68a';
         }
 
         ctx.save();
         ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = 'center';
-        const tw = Math.min(310, Math.max(120, ctx.measureText(badgeText).width + 18));
+        const tw = Math.min(240, Math.max(84, ctx.measureText(badgeText).width + 16));
         const bx = tCar.x - tw / 2;
-        const by = tCar.y - Math.max(tCar.width, tCar.length * 0.55) / 2 - 28;
+        const by = tCar.y - Math.max(tCar.width, tCar.length * 0.55) / 2 - 26;
         ctx.fillStyle = bgFill;
-        drawRoundedRect(ctx, bx, by, tw, 19, 6);
+        drawRoundedRect(ctx, bx, by, tw, 18, 6);
         ctx.fill();
         ctx.strokeStyle = borderHex;
         ctx.lineWidth = 1.2;
         ctx.stroke();
         ctx.fillStyle = textHex;
-        ctx.fillText(badgeText, tCar.x, by + 13);
+        ctx.fillText(badgeText, tCar.x, by + 12.5);
         ctx.restore();
       }
     }
@@ -12793,18 +12964,6 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.rotate(-Math.PI / 2);
     drawTopDownBikeGeometry(ctx, pBike.frameColor, isNearBike, '#f59e0b');
     ctx.restore();
-
-    if (isNearBike) {
-      ctx.save();
-      ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(15,23,42,0.9)';
-      drawRoundedRect(ctx, pBike.x - 52, pBike.y - 34, 104, 18, 5);
-      ctx.fill();
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillText(`✂️ ${pBike.lockDifficulty}`, pBike.x, pBike.y - 22);
-      ctx.restore();
-    }
   }
 
   // Passing NPC Cyclists on sidewalks (for robbery interaction)
@@ -12824,18 +12983,6 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.arc(1.5, 0, 6.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-
-    if (isNearCyc) {
-      ctx.save();
-      ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(127,29,29,0.92)';
-      drawRoundedRect(ctx, cyc.x - 58, cyc.y - 32, 116, 18, 5);
-      ctx.fill();
-      ctx.fillStyle = '#fecaca';
-      ctx.fillText(`🚨 Rowerzysta`, cyc.x, cyc.y - 20);
-      ctx.restore();
-    }
   }
 
   // ========================

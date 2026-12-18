@@ -31,6 +31,14 @@ interface RailwayStationModalProps {
     quote: RailTicketQuote,
     paymentMethod: 'cash' | 'bank'
   ) => void;
+  onBoardTrainLive: (params: {
+    stationId: RailwayStationId;
+    trainId: string;
+    targetStationId: RailwayStationId | null;
+    ticketMode: 'ticket' | 'no_ticket';
+    paymentMethod: 'cash' | 'bank';
+    pricePln: number;
+  }) => void;
   onWaitMinutes: (minutes: number, label: string) => void;
 }
 
@@ -43,6 +51,7 @@ export const RailwayStationModal: React.FC<RailwayStationModalProps> = ({
   bankBalance,
   onClose,
   onTravelByTrain,
+  onBoardTrainLive,
   onWaitMinutes,
 }) => {
   const station = getRailwayStationById(stationId) ?? RAILWAY_STATIONS[0];
@@ -219,7 +228,24 @@ export const RailwayStationModal: React.FC<RailwayStationModalProps> = ({
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {nextPassengerRow.status !== 'NA PERONIE' &&
+                    {nextPassengerRow.status === 'NA PERONIE' ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onBoardTrainLive({
+                            stationId: station.id,
+                            trainId: nextPassengerRow.trainId,
+                            targetStationId: null,
+                            ticketMode: 'no_ticket',
+                            paymentMethod,
+                            pricePln: 0,
+                          })
+                        }
+                        className="rounded-xl border border-amber-400/60 bg-amber-950/75 px-3 py-2 text-xs font-extrabold text-amber-200 transition hover:bg-amber-900/80 cursor-pointer"
+                      >
+                        🕶️ Wsiądź na gapę (bez biletu)
+                      </button>
+                    ) : (
                       nextPassengerRow.etaMinutes > 0 && (
                         <button
                           type="button"
@@ -229,17 +255,18 @@ export const RailwayStationModal: React.FC<RailwayStationModalProps> = ({
                               `Poczekano na peronie na pociąg ${nextPassengerRow.trainNumber} (${nextPassengerRow.arrivalTimeStr}).`
                             )
                           }
-                          className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs font-extrabold text-amber-200 transition hover:bg-amber-500/25"
+                          className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs font-extrabold text-amber-200 transition hover:bg-amber-500/25 cursor-pointer"
                         >
                           ⏱️ Poczekaj {nextPassengerRow.etaMinutes} min na przyjazd
                         </button>
-                      )}
+                      )
+                    )}
                     <button
                       type="button"
                       onClick={() => setActiveTab('tickets')}
-                      className="rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-extrabold text-white transition hover:bg-sky-500"
+                      className="rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-extrabold text-white transition hover:bg-sky-500 cursor-pointer"
                     >
-                      🎫 Kup bilet i jedź
+                      🎫 Kup bilet i jedź na żywo
                     </button>
                   </div>
                 </div>
@@ -504,25 +531,71 @@ export const RailwayStationModal: React.FC<RailwayStationModalProps> = ({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={!ticketQuote || !canAfford}
-                  onClick={() => {
-                    if (ticketQuote && canAfford) {
-                      onTravelByTrain(ticketQuote, paymentMethod);
-                    }
-                  }}
-                  className={`mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-black transition ${
-                    canAfford
-                      ? 'bg-emerald-600 text-white shadow-lg hover:bg-emerald-500'
-                      : 'cursor-not-allowed bg-slate-800 text-slate-500'
-                  }`}
-                >
-                  <Navigation className="h-4 w-4" />
-                  {canAfford && ticketQuote
-                    ? `Kup bilet (${ticketQuote.pricePln} zł) i jedź do ${ticketQuote.toStation.city}`
-                    : 'Brak środków na bilet'}
-                </button>
+                <div className="mt-4 space-y-2">
+                  <button
+                    type="button"
+                    disabled={!ticketQuote || !canAfford}
+                    onClick={() => {
+                      if (ticketQuote && canAfford) {
+                        onBoardTrainLive({
+                          stationId: station.id,
+                          trainId: ticketQuote.trainId,
+                          targetStationId: ticketQuote.toStation.id,
+                          ticketMode: 'ticket',
+                          paymentMethod,
+                          pricePln: ticketQuote.pricePln,
+                        });
+                      }
+                    }}
+                    className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-black transition cursor-pointer ${
+                      canAfford
+                        ? 'bg-emerald-600 text-white shadow-lg hover:bg-emerald-500'
+                        : 'cursor-not-allowed bg-slate-800 text-slate-500'
+                    }`}
+                  >
+                    <TrainFront className="h-4 w-4" />
+                    {canAfford && ticketQuote
+                      ? `Kup bilet (${ticketQuote.pricePln} zł) i jedź na żywo do ${ticketQuote.toStation.city}`
+                      : 'Brak środków na bilet'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!ticketQuote}
+                    onClick={() => {
+                      if (ticketQuote) {
+                        onBoardTrainLive({
+                          stationId: station.id,
+                          trainId: ticketQuote.trainId,
+                          targetStationId: ticketQuote.toStation.id,
+                          ticketMode: 'no_ticket',
+                          paymentMethod,
+                          pricePln: 0,
+                        });
+                      }
+                    }}
+                    className="flex w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-amber-500/60 bg-amber-950/70 px-3 py-2 text-xs font-black text-amber-100 transition hover:bg-amber-900/80 cursor-pointer"
+                  >
+                    <span>🕶️ Wsiądź BEZ BILETU („na gapę” · 0 zł)</span>
+                    <span className="text-[10px] font-normal text-amber-200/80">
+                      Ryzyko kontroli konduktora PKP i mandatu (240–560 zł)
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!ticketQuote || !canAfford}
+                    onClick={() => {
+                      if (ticketQuote && canAfford) {
+                        onTravelByTrain(ticketQuote, paymentMethod);
+                      }
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-[11px] font-bold text-slate-300 transition hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                  >
+                    <Navigation className="h-3 w-3" />
+                    <span>⚡ Pomiń przejazd (szybki przyjazd do {ticketQuote?.toStation.city})</span>
+                  </button>
+                </div>
               </div>
             </div>
           )}

@@ -320,6 +320,7 @@ import {
   OutfitSpec,
   OwnedBike,
   OwnedPhoneRecord,
+  PendingSpeedCameraTicket,
   PhoneChargeSource,
   PlayerLocationState,
   PlayerLocationZone,
@@ -2531,6 +2532,15 @@ export function advanceDays(
     state = theftInsDay.nextState;
     for (const h of theftInsDay.highlights) {
       highlights.push(h);
+    }
+
+    // 12. Delayed CANARD speed camera tickets (1–3 months in-game; very rarely unissued)
+    if ((state.legal?.pendingSpeedCameraTickets?.length ?? 0) > 0) {
+      const camDay = processPendingSpeedCameraTickets(state, nextDate);
+      state = camDay.nextState;
+      for (const h of camDay.highlights) {
+        highlights.push(h);
+      }
     }
   }
 
@@ -10681,6 +10691,7 @@ export function createInitialLegalState(): LegalState {
     licenseSuspensionUntilDate: null,
     licenseSuspensionReason: null,
     lastLegalNotice: null,
+    pendingSpeedCameraTickets: [],
   };
 }
 
@@ -17357,6 +17368,230 @@ export function calculateSpeedingTicket2026(
     penaltyPoints,
     suspendLicense3Months: inBuiltUpArea && over > 50,
   };
+}
+
+export function scheduleSpeedCameraTicket(
+  state: SaveGame,
+  params: {
+    cameraId: string;
+    locationLabel: string;
+    speedKmh: number;
+    limitKmh: number;
+    carLabel?: string;
+    plateNumber?: string;
+  }
+): { nextState: SaveGame; ticket: PendingSpeedCameraTicket } {
+  const legal = getLegalState(state);
+  const measuredSpeed = Math.max(params.limitKmh + 1, Math.round(params.speedKmh));
+  const limitKmh = Math.max(20, Math.round(params.limitKmh));
+  const inBuiltUpArea = limitKmh <= 60;
+  const overspeedKmh = Math.max(1, measuredSpeed - limitKmh);
+  const recentRecidivismDates = (legal.speedingRecidivismDates || []).filter(
+    (d) => diffDaysISO(d, state.currentDate) >= 0 && diffDaysISO(d, state.currentDate) <= 730
+  );
+  const hasRecidivism = recentRecidivismDates.length > 0;
+  const calc = calculateSpeedingTicket2026(overspeedKmh, hasRecidivism, inBuiltUpArea);
+
+  const minDate = addMonthsISO(state.currentDate, 1);
+  const maxDate = addMonthsISO(state.currentDate, 3);
+  const spanDays = Math.max(1, diffDaysISO(minDate, maxDate));
+  const deliverOnDate = addDaysISO(minDate, Math.floor(Math.random() * (spanDays + 1)));
+
+  // Very rarely (~6% chance) the speed camera shot never turns into a fine
+  const willArrive = Math.random() >= 0.06;
+
+  const ticket: PendingSpeedCameraTicket = {
+    id: uid('camtkt'),
+    cameraId: params.cameraId,
+    locationLabel: params.locationLabel,
+    capturedDate: state.currentDate,
+    capturedTimeLabel: formatGameTime(state.currentTimeMinutes),
+    deliverOnDate,
+    willArrive,
+    speedKmh: measuredSpeed,
+    limitKmh,
+    inBuiltUpArea,
+    carLabel: params.carLabel || 'Samochód osobowy',
+    plateNumber: params.plateNumber || '',
+    finePLN: calc.finalFine,
+    penaltyPoints: calc.penaltyPoints,
+  };
+
+  const existingPending = Array.isArray(legal.pendingSpeedCameraTickets)
+    ? legal.pendingSpeedCameraTickets
+    : [];
+
+  return {
+    nextState: {
+      ...state,
+      legal: {
+        ...legal,
+        pendingSpeedCameraTickets: [...existingPending, ticket].slice(-40),
+      },
+    },
+    ticket,
+  };
+}
+
+export function processPendingSpeedCameraTickets(
+  state: SaveGame,
+  currentDate: string
+): { nextState: SaveGame; highlights: string[] } {
+  const legalStart = getLegalState(state);
+  const pending = Array.isArray(legalStart.pendingSpeedCameraTickets)
+    ? legalStart.pendingSpeedCameraTickets
+    : [];
+  if (pending.length === 0) {
+    return { nextState: state, highlights: [] };
+  }
+
+  const dueTickets: PendingSpeedCameraTicket[] = [];
+  const stillPending: PendingSpeedCameraTicket[] = [];
+  for (const t of pending) {
+    if (t.deliverOnDate <= currentDate) {
+      dueTickets.push(t);
+    } else {
+      stillPending.push(t);
+    }
+  }
+
+  if (dueTickets.length === 0) {
+    return { nextState: state, highlights: [] };
+  }
+
+  let workingState: SaveGame = {
+    ...state,
+    legal: {
+      ...legalStart,
+      pendingSpeedCameraTickets: stillPending,
+    },
+  };
+  const highlights: string[] = [];
+
+  for (const item of dueTickets) {
+    if (!item.willArrive) {
+      // Very rare case: photo rejected / unreadable plate — ticket never arrives
+      continue;
+    }
+
+    const curLegal = getLegalState(workingState);
+    const overspeedKmh = Math.max(1, Math.round(item.speedKmh - item.limitKmh));
+    const recentRecidivismDates = (curLegal.speedingRecidivismDates || []).filter(
+      (d) => diffDaysISO(d, item.capturedDate) >= 0 && diffDaysISO(d, item.capturedDate) <= 730
+    );
+    const hasRecidivism = recentRecidivismDates.length > 0;
+    const ticket = calculateSpeedingTicket2026(overspeedKmh, hasRecidivism, item.inBuiltUpArea);
+    const fineAmount = ticket.finalFine;
+    const pts = ticket.penaltyPoints;
+
+    const year = (currentDate || '2026').slice(0, 4);
+    const seq = 1000 + Math.floor(Math.random() * 8999);
+    const ticketNumber = `CANARD/${year}/${seq}`;
+
+    const fine: CourtFine = {
+      id: uid('fine'),
+      issuedDate: currentDate,
+      dueDate: addDaysISO(currentDate, 14),
+      reason: `Fotoradar CANARD (${formatShortDatePL(item.capturedDate)} ${item.capturedTimeLabel}): +${ticket.overspeedKmh} km/h (${item.speedKmh}/${item.limitKmh} km/h${
+        item.inBuiltUpArea ? ' · obszar zabudowany' : ''
+      }${ticket.isRecidivismApplied ? ' · RECYDYWA 2026' : ''}) — ${item.carLabel}${
+        item.plateNumber ? ` [${item.plateNumber}]` : ''
+      }`,
+      amount: fineAmount,
+      paid: false,
+      authority: 'GITD — CANARD (Fotoradar)',
+      ticketNumber,
+      penaltyPoints: pts,
+      location: item.locationLabel,
+    };
+
+    const nextFines = [fine, ...curLegal.courtFines];
+    const totalPoints = nextFines.reduce((sum, f) => sum + (f.penaltyPoints || 0), 0);
+    const pointsRevoked = totalPoints >= 24 && Boolean(workingState.hasDrivingLicense);
+    const suspend3m = ticket.suspendLicense3Months && Boolean(workingState.hasDrivingLicense);
+    const suspensionUntil = suspend3m
+      ? addMonthsISO(currentDate, 3)
+      : curLegal.licenseSuspensionUntilDate || null;
+    const suspensionReason = suspend3m
+      ? `Fotoradar CANARD: przekroczenie prędkości o +${ticket.overspeedKmh} km/h w obszarze zabudowanym (${item.speedKmh}/${item.limitKmh} km/h)`
+      : curLegal.licenseSuspensionReason || null;
+    const nextRecidivismDates =
+      ticket.overspeedKmh >= 31
+        ? [item.capturedDate, ...recentRecidivismDates].slice(0, 30)
+        : recentRecidivismDates;
+
+    const suspensionText = suspend3m
+      ? ` ZATRZYMANIE PRAWA JAZDY NA 3 MIESIĄCE (do ${suspensionUntil}) za >50 km/h w zabudowanym!`
+      : pointsRevoked
+        ? ' Przekroczono 24 pkt karne — utrata prawa jazdy!'
+        : '';
+
+    const prevHistory = Array.isArray(workingState.drivingControlHistory)
+      ? workingState.drivingControlHistory
+      : [];
+    const logEntry: DrivingControlLogEntry = {
+      id: uid('ctrl'),
+      date: currentDate,
+      reason: 'speeding',
+      carLabel: item.carLabel,
+      speedKmh: item.speedKmh,
+      fineAmount,
+      towed: false,
+      sentToCourt: false,
+    };
+
+    const noticeText = `📸 FOTORADAR CANARD (zdjęcie z ${formatShortDatePL(item.capturedDate)}): Przyszedł mandat ${formatPLN(fineAmount)} (+${pts} pkt karnych w mObywatelu) za ${item.speedKmh}/${item.limitKmh} km/h (${item.locationLabel}).${suspensionText}`;
+
+    const nextLegalBase: LegalState = {
+      ...curLegal,
+      courtFines: nextFines,
+      pendingSpeedCameraTickets: stillPending,
+      speedingRecidivismDates: nextRecidivismDates,
+      licenseSuspensionUntilDate: suspensionUntil,
+      licenseSuspensionReason: suspensionReason,
+      lastLegalNotice: {
+        id: uid('ln'),
+        text: noticeText,
+        tone: suspend3m || pointsRevoked ? 'danger' : 'warning',
+        date: currentDate,
+      },
+    };
+
+    workingState = {
+      ...workingState,
+      stress: clamp(Math.round((workingState.stress || 0) + (overspeedKmh > 50 ? 12 : 5)), 0, 100),
+      hasDrivingLicense: suspend3m || pointsRevoked ? false : workingState.hasDrivingLicense,
+      drivingControlHistory: [logEntry, ...prevHistory].slice(0, 50),
+      legal: { ...nextLegalBase, status: deriveLegalStatus(nextLegalBase, currentDate) },
+    };
+
+    workingState = applyHappinessDelta(
+      workingState,
+      suspend3m || pointsRevoked ? -16 : -4,
+      suspend3m
+        ? 'Zatrzymanie prawa jazdy przez CANARD (>50 km/h w zabudowanym)'
+        : pointsRevoked
+          ? 'Utrata prawa jazdy (przekroczono 24 pkt karne)'
+          : `Mandat z fotoradaru CANARD (+${ticket.overspeedKmh} km/h)`,
+      { notify: suspend3m || pointsRevoked }
+    );
+
+    workingState = addEvent(workingState, {
+      date: currentDate,
+      title: `Mandat z fotoradaru CANARD: +${ticket.overspeedKmh} km/h (-${formatPLN(fineAmount)} · +${pts} pkt)`,
+      description: `Doręczono wezwanie z GITD/CANARD za zdjęcie z dnia ${formatShortDatePL(item.capturedDate)} (${item.capturedTimeLabel}) na ${item.locationLabel}: ${item.speedKmh}/${item.limitKmh} km/h (${item.carLabel}${
+        item.plateNumber ? `, rej. ${item.plateNumber}` : ''
+      }). Mandat ${formatPLN(fineAmount)} oraz +${pts} pkt karnych (opłać w mObywatelu w ciągu 14 dni).${suspensionText}`,
+      tone: suspend3m || pointsRevoked ? 'negative' : 'warning',
+      amount: -fineAmount,
+    });
+
+    highlights.push(
+      `📸 Przyszedł mandat z fotoradaru CANARD (zdjęcie z ${formatShortDatePL(item.capturedDate)}): ${formatPLN(fineAmount)} oraz +${pts} pkt karnych!${suspensionText}`
+    );
+  }
+
+  return { nextState: workingState, highlights };
 }
 
 export function triggerDrivingPoliceStop(
@@ -27292,6 +27527,237 @@ export function resolveKanarInspectionFine(
   return {
     nextState: next,
     message: `Kanar wystawił wezwanie do zapłaty na ${formatPLN(BUS_KANAR_DEBT_FINE)} (termin 14 dni — widoczne w mandatach).`,
+  };
+}
+
+export const TRAIN_CONDUCTOR_SPOT_FINE = 240;
+export const TRAIN_CONDUCTOR_DEBT_FINE = 380;
+export const TRAIN_CONDUCTOR_ESCAPE_FAIL_FINE = 560;
+
+export function resolveTrainConductorFine(
+  state: SaveGame,
+  resolution: 'pay_cash' | 'pay_bank' | 'ticket_debt' | 'try_escape',
+  trainLabel: string,
+  nearStationName: string
+): {
+  nextState: SaveGame;
+  escaped?: boolean;
+  paidAndCleared?: boolean;
+  error?: string;
+  message: string;
+} {
+  if (resolution === 'pay_cash') {
+    const curCash = round2(state.cashBalance || 0);
+    if (curCash < TRAIN_CONDUCTOR_SPOT_FINE) {
+      return {
+        nextState: state,
+        error: `Za mało gotówki (${formatPLN(curCash)}) na opłatę dodatkową w pociągu (${formatPLN(TRAIN_CONDUCTOR_SPOT_FINE)}).`,
+        message: 'Za mało gotówki.',
+      };
+    }
+    let next: SaveGame = {
+      ...state,
+      cashBalance: round2(curCash - TRAIN_CONDUCTOR_SPOT_FINE),
+      stress: clamp(round2((state.stress || 0) + 7), 0, 100),
+    };
+    next = addEvent(next, {
+      date: next.currentDate,
+      title: '🚆 Mandat u konduktora PKP (na miejscu)',
+      description: `Konduktor pociągu ${trainLabel} przyłapał Cię na jeździe bez biletu w okolicy stacji ${nearStationName}. Opłacono opłatę dodatkową ${formatPLN(TRAIN_CONDUCTOR_SPOT_FINE)} gotówką — możesz kontynuować przejazd.`,
+      tone: 'warning',
+      amount: -TRAIN_CONDUCTOR_SPOT_FINE,
+    });
+    return {
+      nextState: next,
+      paidAndCleared: true,
+      message: `Opłacono mandat u konduktora na miejscu (${formatPLN(TRAIN_CONDUCTOR_SPOT_FINE)} gotówką). Konduktor wydał kwit na dalszą jazdę.`,
+    };
+  }
+
+  if (resolution === 'pay_bank') {
+    const curBank = typeof state.bankBalance === 'number' ? state.bankBalance : state.balance;
+    if (curBank < TRAIN_CONDUCTOR_SPOT_FINE) {
+      return {
+        nextState: state,
+        error: `Za mało środków na karcie (${formatPLN(curBank)}) na mandat w pociągu (${formatPLN(TRAIN_CONDUCTOR_SPOT_FINE)}).`,
+        message: 'Brak środków na karcie.',
+      };
+    }
+    let next = appendTransaction(state, {
+      title: `Opłata dodatkowa PKP (${trainLabel}) — jazda bez biletu`,
+      counterparty: 'PKP Konduktor / Terminal',
+      category: 'event',
+      amount: -TRAIN_CONDUCTOR_SPOT_FINE,
+    });
+    next = {
+      ...next,
+      stress: clamp(round2((next.stress || 0) + 7), 0, 100),
+    };
+    next = addEvent(next, {
+      date: next.currentDate,
+      title: '🚆 Mandat u konduktora PKP (karta)',
+      description: `Konduktor pociągu ${trainLabel} wystawił opłatę dodatkową za brak biletu (${nearStationName}). Zapłacono kartą ${formatPLN(TRAIN_CONDUCTOR_SPOT_FINE)}.`,
+      tone: 'warning',
+      amount: -TRAIN_CONDUCTOR_SPOT_FINE,
+    });
+    return {
+      nextState: next,
+      paidAndCleared: true,
+      message: `Opłacono mandat u konduktora kartą (${formatPLN(TRAIN_CONDUCTOR_SPOT_FINE)}). Możesz jechać dalej.`,
+    };
+  }
+
+  if (resolution === 'try_escape') {
+    const escaped = Math.random() < 0.36;
+    if (escaped) {
+      let next: SaveGame = {
+        ...state,
+        stress: clamp(round2((state.stress || 0) + 12), 0, 100),
+        energy: clamp(round2((state.energy || 100) - 7), 0, 100),
+      };
+      next = addEvent(next, {
+        date: next.currentDate,
+        title: '🏃 Ucieczka przed konduktorem PKP!',
+        description: `Przeszedłeś między wagonami i uciekłeś na peron w okolicy stacji ${nearStationName} zanim konduktor zdążył Cię spisać!`,
+        tone: 'neutral',
+      });
+      return {
+        nextState: next,
+        escaped: true,
+        message: `Udało się! Przemknąłeś do wyjścia na stacji ${nearStationName} i uniknąłeś mandatu!`,
+      };
+    }
+
+    const legal = getLegalState(state);
+    const fineRec: CourtFine = {
+      id: uid('fine'),
+      issuedDate: state.currentDate,
+      dueDate: addDaysISO(state.currentDate, 14),
+      reason: `PKP / Straż Ochrony Kolei: jazda pociągiem ${trainLabel} bez biletu i próba ucieczki (${nearStationName})`,
+      amount: TRAIN_CONDUCTOR_ESCAPE_FAIL_FINE,
+      paid: false,
+      authority: 'PKP Intercity / Straż Ochrony Kolei',
+      ticketNumber: `PKP-${Math.floor(100000 + Math.random() * 899999)}`,
+      location: `${trainLabel} · ${nearStationName}`,
+    };
+    let next: SaveGame = {
+      ...state,
+      stress: clamp(round2((state.stress || 0) + 18), 0, 100),
+      legal: {
+        ...legal,
+        courtFines: [fineRec, ...legal.courtFines],
+        status: legal.status === 'NIEPOSZUKIWANY' ? 'GRZYWNA_DO_ZAPLATY' : legal.status,
+      },
+    };
+    next = addEvent(next, {
+      date: next.currentDate,
+      title: '🚨 Nieudana ucieczka przed konduktorem PKP!',
+      description: `Konduktor z SOK zatrzymał Cię na pomoście wagonu. Wystawiono wezwanie na ${formatPLN(TRAIN_CONDUCTOR_ESCAPE_FAIL_FINE)} (termin 14 dni).`,
+      tone: 'negative',
+      amount: -TRAIN_CONDUCTOR_ESCAPE_FAIL_FINE,
+    });
+    return {
+      nextState: next,
+      escaped: false,
+      paidAndCleared: true,
+      message: `Nie udało się uciec! Konduktor spisał Twoje dane i wystawił wysoki mandat ${formatPLN(TRAIN_CONDUCTOR_ESCAPE_FAIL_FINE)} (14 dni na spłatę).`,
+    };
+  }
+
+  // ticket_debt -> official 380 PLN fine with 14-day due date
+  const legal = getLegalState(state);
+  const fineRec: CourtFine = {
+    id: uid('fine'),
+    issuedDate: state.currentDate,
+    dueDate: addDaysISO(state.currentDate, 14),
+    reason: `PKP Wezwanie do zapłaty: przejazd pociągiem ${trainLabel} bez ważnego biletu (${nearStationName})`,
+    amount: TRAIN_CONDUCTOR_DEBT_FINE,
+    paid: false,
+    authority: 'PKP Kontrola Przewozów',
+    ticketNumber: `PKP-${Math.floor(100000 + Math.random() * 899999)}`,
+    location: `${trainLabel} · ${nearStationName}`,
+  };
+  let next: SaveGame = {
+    ...state,
+    stress: clamp(round2((state.stress || 0) + 12), 0, 100),
+    legal: {
+      ...legal,
+      courtFines: [fineRec, ...legal.courtFines],
+      status: legal.status === 'NIEPOSZUKIWANY' ? 'GRZYWNA_DO_ZAPLATY' : legal.status,
+    },
+  };
+  next = addEvent(next, {
+    date: next.currentDate,
+    title: '📄 Wezwanie do zapłaty PKP (brak biletu)',
+    description: `Konduktor spisał Twoje dane w pociągu ${trainLabel}. Masz 14 dni na opłacenie kary ${formatPLN(TRAIN_CONDUCTOR_DEBT_FINE)}.`,
+    tone: 'warning',
+    amount: -TRAIN_CONDUCTOR_DEBT_FINE,
+  });
+
+  return {
+    nextState: next,
+    paidAndCleared: true,
+    message: `Konduktor wystawił wezwanie do zapłaty na ${formatPLN(TRAIN_CONDUCTOR_DEBT_FINE)} (14 dni — widoczne w mandatach).`,
+  };
+}
+
+export interface TrainWarsMenuItem {
+  id: 'wars_espresso' | 'wars_kanapka' | 'wars_zurek' | 'wars_schabowy';
+  name: string;
+  price: number;
+  energyDelta: number;
+  stressDelta: number;
+  emoji: string;
+}
+
+export const TRAIN_WARS_MENU: TrainWarsMenuItem[] = [
+  { id: 'wars_espresso', name: 'Kawa czarna / Espresso WARS', price: 14, energyDelta: 12, stressDelta: -4, emoji: '☕' },
+  { id: 'wars_kanapka', name: 'Świeża bagietka z szynką', price: 19, energyDelta: 15, stressDelta: -3, emoji: '🥖' },
+  { id: 'wars_zurek', name: 'Żurek Staropolski w chlebie', price: 29, energyDelta: 22, stressDelta: -6, emoji: '🥣' },
+  { id: 'wars_schabowy', name: 'Klasyczny schabowy WARS', price: 42, energyDelta: 30, stressDelta: -8, emoji: '🍽️' },
+];
+
+export function buyTrainWarsRefreshment(
+  state: SaveGame,
+  itemId: TrainWarsMenuItem['id'],
+  payMethod: 'cash' | 'bank'
+): { nextState: SaveGame; error?: string; message: string } {
+  const item = TRAIN_WARS_MENU.find((m) => m.id === itemId);
+  if (!item) return { nextState: state, error: 'Nieznana pozycja WARS.', message: '' };
+  const curCash = round2(state.cashBalance || 0);
+  const curBank = typeof state.bankBalance === 'number' ? state.bankBalance : state.balance;
+
+  if (payMethod === 'cash' && curCash < item.price) {
+    return { nextState: state, error: `Za mało gotówki (${formatPLN(curCash)}) na ${item.name}.`, message: '' };
+  }
+  if (payMethod === 'bank' && curBank < item.price) {
+    return { nextState: state, error: `Za mało środków na karcie (${formatPLN(curBank)}) na ${item.name}.`, message: '' };
+  }
+
+  let next: SaveGame = state;
+  if (payMethod === 'bank') {
+    next = appendTransaction(next, {
+      title: `WARS Wagon Restauracyjny — ${item.name}`,
+      counterparty: 'WARS S.A. PKP Intercity',
+      category: 'living',
+      amount: -item.price,
+    });
+  } else {
+    next = {
+      ...next,
+      cashBalance: round2(curCash - item.price),
+    };
+  }
+
+  next = {
+    ...next,
+    energy: clamp(round2((next.energy ?? 80) + item.energyDelta), 0, 100),
+    stress: clamp(round2((next.stress ?? 20) + item.stressDelta), 0, 100),
+  };
+
+  return {
+    nextState: next,
+    message: `${item.emoji} Kupiono w WARS: ${item.name} (−${formatPLN(item.price)}). Energia +${item.energyDelta}.`,
   };
 }
 

@@ -632,6 +632,7 @@ export const PretrialDetentionCard: React.FC<PretrialDetentionCardProps> = ({
   save,
   pretrial,
   onUpdateSave,
+  onAdvanceTime,
   onOpenMSad,
   onToast,
 }) => {
@@ -674,7 +675,7 @@ export const PretrialDetentionCard: React.FC<PretrialDetentionCardProps> = ({
   };
 
   return (
-    <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 w-[min(94vw,460px)] max-h-[calc(100vh-10rem)] overflow-y-auto rounded-2xl border border-red-500/60 bg-slate-950/95 backdrop-blur px-4 py-4 text-white shadow-2xl space-y-3">
+    <div className="pointer-events-auto absolute top-16 left-1/2 -translate-x-1/2 z-30 w-[min(94vw,460px)] max-h-[calc(100vh-10rem)] overflow-y-auto rounded-2xl border border-red-500/60 bg-slate-950/95 backdrop-blur px-4 py-4 text-white shadow-2xl space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2 text-red-400">
           <Lock className="w-4 h-4 shrink-0" />
@@ -911,8 +912,41 @@ export const PretrialDetentionCard: React.FC<PretrialDetentionCardProps> = ({
         </button>
       )}
 
-      <div className="rounded-xl border border-slate-800 bg-slate-900/75 px-3 py-2 text-[11px] text-slate-400">
-        ⏱️ Czas w areszcie śledczym płynie w tempie rzeczywistym (<strong className="text-amber-300">1x</strong>) — przyspieszanie czasu jest wyłączone.
+      <div className="rounded-xl border border-slate-800 bg-slate-900/85 p-2.5 space-y-2 text-[11px] text-slate-400">
+        <p>
+          ⏱️ Czas w areszcie śledczym płynie w tempie <strong className="text-amber-300">1x</strong> — możesz też pominąć czas aresztu:
+        </p>
+        {onAdvanceTime && (
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { days: 1, label: '+1 dzień', reason: 'Areszt śledczy (+1 dzień)' },
+                { days: 30, label: '+1 miesiąc', reason: 'Areszt śledczy (+1 miesiąc)' },
+                { days: 365, label: '+1 rok', reason: 'Areszt śledczy (+1 rok)' },
+              ] as const
+            ).map((preset) => {
+              const remainingDays = Math.max(
+                1,
+                Math.ceil((pretrial.remainingMinutes ?? 0) / 1440)
+              );
+              const daysToSkip = Math.min(preset.days, remainingDays);
+              return (
+                <button
+                  key={preset.days}
+                  type="button"
+                  onClick={() => {
+                    playLiveSfx('turn_tick');
+                    onAdvanceTime(daysToSkip, preset.reason);
+                  }}
+                  className="min-h-[34px] inline-flex items-center justify-center gap-1 rounded-xl border border-amber-500/45 bg-amber-950/60 hover:bg-amber-900/70 px-2 py-1.5 text-[11px] font-extrabold text-amber-200 cursor-pointer transition-colors"
+                >
+                  <FastForward className="w-3 h-3 shrink-0" />
+                  <span>{preset.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -511,6 +511,16 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
 
   if (!isOpen) return null;
 
+  const canardCourtFines = (save?.legal?.courtFines || []).filter(
+    (f) =>
+      (f.authority && f.authority.includes('CANARD')) ||
+      f.reason.startsWith('Fotoradar CANARD')
+  );
+  const totalFinesCount = fineHistory.length + canardCourtFines.length;
+  const totalFinesAmount =
+    fineHistory.reduce((acc, f) => acc + f.finePLN, 0) +
+    canardCourtFines.reduce((acc, f) => acc + f.amount, 0);
+
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-1.5 sm:p-4 select-none">
       <div className="relative flex flex-col w-full max-w-6xl h-[96vh] sm:h-[92vh] rounded-2xl border border-sky-500/40 bg-slate-900/95 shadow-2xl overflow-hidden text-slate-100">
@@ -549,7 +559,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                   : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
               }`}
             >
-              📸 Mandaty ({fineHistory.length})
+              📸 Mandaty ({totalFinesCount})
             </button>
             <button
               type="button"
@@ -562,55 +572,91 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
         </div>
 
         {activeTab === 'fines' ? (
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <div>
-                <h3 className="text-sm font-black text-amber-300">
-                  📸 REJESTR MANDATÓW Z FOTORADARÓW I PATROLI DROGÓWKI
-                </h3>
-                <p className="text-xs text-slate-400">
-                  Wszystkie zarejestrowane przekroczenia prędkości podczas podróży po otwartym świecie
-                </p>
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <div>
+                  <h3 className="text-sm font-black text-amber-300">
+                    📸 REJESTR MANDATÓW Z FOTORADARÓW I PATROLI DROGÓWKI
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Doręczone mandaty z CANARD (1–3 mies. po zdjęciu) oraz pomiary drogówki
+                  </p>
+                </div>
+                <div className="text-right">
+                  <span className="text-xs text-slate-400">Suma mandatów ({totalFinesCount}): </span>
+                  <span className="text-sm font-black text-rose-400">{totalFinesAmount} PLN</span>
+                </div>
               </div>
-              <div className="text-right">
-                <span className="text-xs text-slate-400">Suma mandatów: </span>
-                <span className="text-sm font-black text-rose-400">
-                  {fineHistory.reduce((acc, f) => acc + f.finePLN, 0)} PLN
-                </span>
-              </div>
-            </div>
 
-            {fineHistory.length === 0 ? (
-              <div className="py-12 text-center text-slate-400 text-sm">
-                ✅ Czyste konto kierowcy! Brak zarejestrowanych wykroczeń z fotoradarów i pomiarów policyjnych.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                {fineHistory.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between p-3 rounded-xl border border-slate-800 bg-slate-950/70"
-                  >
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-black px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
-                          {item.source === 'fotoradar' ? '📸 FOTORADAR' : '🚓 PATROL LASER'}
-                        </span>
-                        <span className="text-xs font-bold text-slate-200">{item.locationLabel}</span>
+              {totalFinesCount === 0 ? (
+                <div className="py-12 text-center text-slate-400 text-sm">
+                  ✅ Czyste konto kierowcy! Brak doręczonych mandatów z fotoradarów i pomiarów policyjnych.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {canardCourtFines.map((cf) => (
+                    <div
+                      key={cf.id}
+                      className="flex items-center justify-between gap-2 p-3 rounded-xl border border-slate-800 bg-slate-950/70"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-black px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                            📸 CANARD FOTORADAR
+                          </span>
+                          {typeof cf.penaltyPoints === 'number' && cf.penaltyPoints > 0 && (
+                            <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                              +{cf.penaltyPoints} pkt
+                            </span>
+                          )}
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                              cf.paid
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-rose-500/15 text-rose-300'
+                            }`}
+                          >
+                            {cf.paid ? 'Opłacony' : 'Do zapłaty w mObywatelu'}
+                          </span>
+                        </div>
+                        <p className="text-xs font-bold text-slate-200 mt-1 truncate">
+                          {cf.location || 'Fotoradar CANARD'}
+                        </p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">{cf.reason}</p>
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          Doręczono: {cf.issuedDate} · {cf.ticketNumber || 'GITD CANARD'}
+                        </p>
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-1">
-                        Zmierzono: <strong className="text-rose-300">{item.speedKmh} km/h</strong> przy ograniczeniu{' '}
-                        <strong className="text-amber-300">{item.limitKmh} km/h</strong> (+
-                        {item.speedKmh - item.limitKmh} km/h) · {item.timestamp}
-                      </p>
+                      <div className="text-right font-black text-sm text-rose-400 shrink-0">
+                        -{cf.amount} PLN
+                      </div>
                     </div>
-                    <div className="text-right font-black text-sm text-rose-400">-{item.finePLN} PLN</div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : (
+                  ))}
+                  {fineHistory.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between p-3 rounded-xl border border-slate-800 bg-slate-950/70"
+                    >
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-black px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                            {item.source === 'fotoradar' ? '📸 FOTORADAR' : '🚓 PATROL LASER'}
+                          </span>
+                          <span className="text-xs font-bold text-slate-200">{item.locationLabel}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1">
+                          Zmierzono: <strong className="text-rose-300">{item.speedKmh} km/h</strong> przy ograniczeniu{' '}
+                          <strong className="text-amber-300">{item.limitKmh} km/h</strong> (+
+                          {item.speedKmh - item.limitKmh} km/h) · {item.timestamp}
+                        </p>
+                      </div>
+                      <div className="text-right font-black text-sm text-rose-400">-{item.finePLN} PLN</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
           <div className="flex-1 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
             {/* Interactive Vector World Map Canvas / SVG */}
             <div className="flex flex-col bg-slate-950 p-2 sm:p-3 shrink-0 lg:shrink lg:flex-1 lg:min-h-0 lg:overflow-hidden">

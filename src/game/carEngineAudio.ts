@@ -1,4 +1,10 @@
-import { gameAudio } from './audio';
+import {
+  getAudioChannelGain,
+  getAudioSubchannelGain,
+  getAudioVolumeSettings,
+  subscribeAudioVolumeSettings,
+  updateAudioVolumeSettings,
+} from './audioSettings';
 import type { OwnedCar } from './cars';
 
 export type EngineSoundProfileId =
@@ -1276,7 +1282,6 @@ class CarEngineAudioEngine {
   private waveCache = new Map<CylinderWaveKind, PeriodicWave>();
 
   private isInitialized = false;
-  private userMuted = false;
   private activeCarId: string | null = null;
   private activeProfile: VehicleAcousticProfile | null = null;
 
@@ -1299,20 +1304,34 @@ class CarEngineAudioEngine {
   private hybridIceSwitchCooldownUntilMs = 0;
   private hybridIceBlend = 0; // 0 = pure EV, 1 = ICE running
 
+  constructor() {
+    subscribeAudioVolumeSettings((s) => {
+      if (s.masterMuted || s.masterPct <= 0 || (s.engineMuted && s.ambientMuted)) {
+        this.silenceNow();
+      }
+    });
+  }
+
   public isMuted(): boolean {
-    return this.userMuted;
+    const s = getAudioVolumeSettings();
+    return s.masterMuted || s.engineMuted;
   }
 
   public setMuted(muted: boolean): void {
-    this.userMuted = muted;
+    updateAudioVolumeSettings({ engineMuted: muted });
     if (muted) {
       this.silenceNow();
     }
   }
 
   public toggleMute(): boolean {
-    this.setMuted(!this.userMuted);
-    return this.userMuted;
+    const next = !this.isMuted();
+    if (!next && getAudioVolumeSettings().masterMuted) {
+      updateAudioVolumeSettings({ masterMuted: false, engineMuted: false });
+    } else {
+      this.setMuted(next);
+    }
+    return this.isMuted();
   }
 
   public isHybridIceActive(): boolean {
@@ -1642,7 +1661,8 @@ class CarEngineAudioEngine {
   }
 
   public triggerStarterCrank(car?: OwnedCar, engineTempC = 85): void {
-    if (this.userMuted || gameAudio.getIsMuted()) return;
+    const engineGain = getAudioChannelGain('engine');
+    if (engineGain <= 0) return;
     if (!this.ensureGraph() || !this.ctx || !this.masterGain) return;
 
     const profile = car ? resolveVehicleAcousticProfile(car) : this.activeProfile;
@@ -1663,7 +1683,7 @@ class CarEngineAudioEngine {
         osc1.frequency.exponentialRampToValueAtTime(659, now + 0.16);
         osc2.frequency.setValueAtTime(660, now + 0.08);
         osc2.frequency.exponentialRampToValueAtTime(880, now + 0.24);
-        g.gain.setValueAtTime(0.042, now);
+        g.gain.setValueAtTime(Math.max(0.0005, 0.042 * engineGain), now);
         g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
         osc1.connect(g);
         osc2.connect(g);
@@ -1689,7 +1709,7 @@ class CarEngineAudioEngine {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(523, now);
         osc.frequency.setValueAtTime(659, now + 0.08);
-        g.gain.setValueAtTime(0.036, now);
+        g.gain.setValueAtTime(Math.max(0.0005, 0.036 * engineGain), now);
         g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
         osc.connect(g);
         g.connect(this.ctx.destination);
@@ -1726,7 +1746,7 @@ class CarEngineAudioEngine {
         osc.type = 'triangle';
         osc.frequency.setValueAtTime(startFreq, t);
         osc.frequency.linearRampToValueAtTime(startFreq * 1.28, t + pulseStep * 0.72);
-        g.gain.setValueAtTime(isDiesel ? 0.062 : 0.048, t);
+        g.gain.setValueAtTime(Math.max(0.0005, (isDiesel ? 0.062 : 0.048) * engineGain), t);
         g.gain.exponentialRampToValueAtTime(0.004, t + pulseStep * 0.88);
         osc.connect(g);
         g.connect(ctx.destination);
@@ -1742,7 +1762,8 @@ class CarEngineAudioEngine {
   }
 
   private triggerHybridIceStart(profile: VehicleAcousticProfile): void {
-    if (this.userMuted || gameAudio.getIsMuted() || !this.ctx || this.ctx.state !== 'running') return;
+    const engineGain = getAudioChannelGain('engine');
+    if (engineGain <= 0 || !this.ctx || this.ctx.state !== 'running') return;
     try {
       const ctx = this.ctx;
       const now = ctx.currentTime;
@@ -1751,7 +1772,7 @@ class CarEngineAudioEngine {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(profile.baseHzMin * 1.6, now);
       osc.frequency.exponentialRampToValueAtTime(profile.baseHzMin * 2.4, now + 0.14);
-      g.gain.setValueAtTime(0.03, now);
+      g.gain.setValueAtTime(Math.max(0.0005, 0.03 * engineGain), now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
       osc.connect(g);
       g.connect(ctx.destination);
@@ -1766,7 +1787,7 @@ class CarEngineAudioEngine {
     this.lastEngineRunning = false;
     this.prevThrottle = 0;
     this.prevBoost = 0;
-    if (this.userMuted || gameAudio.getIsMuted()) {
+    if (getAudioChannelGain('engine') <= 0) {
       this.silenceNow();
       return;
     }
@@ -1815,7 +1836,8 @@ class CarEngineAudioEngine {
   }
 
   private playUpshiftBrap(profile: VehicleAcousticProfile, sporty: boolean, flapsOpen: boolean): void {
-    if (this.userMuted || gameAudio.getIsMuted()) return;
+    const engineSub = getAudioSubchannelGain('engine');
+    if (engineSub <= 0 || getAudioChannelGain('master') <= 0) return;
     if (!this.ctx || this.ctx.state !== 'running') return;
     try {
       const ctx = this.ctx;
@@ -1827,12 +1849,12 @@ class CarEngineAudioEngine {
       osc.frequency.setValueAtTime(baseHz, now);
       osc.frequency.exponentialRampToValueAtTime(46, now + 0.078);
       const vol =
-        profile.category === 'diesel'
+        (profile.category === 'diesel'
           ? 0.025
           : sporty || flapsOpen
             ? 0.075
-            : 0.032;
-      g.gain.setValueAtTime(vol, now);
+            : 0.032) * engineSub;
+      g.gain.setValueAtTime(Math.max(0.0005, vol), now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
       osc.connect(g);
       g.connect(this.cabinFilter ?? ctx.destination);
@@ -1844,7 +1866,8 @@ class CarEngineAudioEngine {
   }
 
   private playDownshiftBlip(profile: VehicleAcousticProfile, rpmRatio: number, flapsOpen: boolean): void {
-    if (this.userMuted || gameAudio.getIsMuted()) return;
+    const engineSub = getAudioSubchannelGain('engine');
+    if (engineSub <= 0 || getAudioChannelGain('master') <= 0) return;
     if (!this.ctx || this.ctx.state !== 'running') return;
     try {
       const ctx = this.ctx;
@@ -1856,7 +1879,7 @@ class CarEngineAudioEngine {
       osc.frequency.setValueAtTime(startHz, now);
       osc.frequency.exponentialRampToValueAtTime(startHz * 1.48, now + 0.09);
       osc.frequency.exponentialRampToValueAtTime(startHz * 1.15, now + 0.2);
-      g.gain.setValueAtTime(flapsOpen ? 0.085 : 0.055, now);
+      g.gain.setValueAtTime(Math.max(0.0005, (flapsOpen ? 0.085 : 0.055) * engineSub), now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
       osc.connect(g);
       g.connect(this.cabinFilter ?? ctx.destination);
@@ -1868,7 +1891,8 @@ class CarEngineAudioEngine {
   }
 
   private playTurboBovFlutter(profile: VehicleAcousticProfile, intensity: number): void {
-    if (this.userMuted || gameAudio.getIsMuted()) return;
+    const engineSub = getAudioSubchannelGain('engine');
+    if (engineSub <= 0 || getAudioChannelGain('master') <= 0) return;
     if (!this.ctx || this.ctx.state !== 'running') return;
     try {
       const ctx = this.ctx;
@@ -1882,7 +1906,10 @@ class CarEngineAudioEngine {
         const f = (1950 - i * 240) * (0.9 + intensity * 0.25);
         osc.frequency.setValueAtTime(f, t);
         osc.frequency.exponentialRampToValueAtTime(f * 0.62, t + 0.048);
-        g.gain.setValueAtTime(0.022 * Math.max(0.35, 1 - i * 0.22) * intensity, t);
+        g.gain.setValueAtTime(
+          Math.max(0.0005, 0.022 * Math.max(0.35, 1 - i * 0.22) * intensity * engineSub),
+          t
+        );
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.052);
         osc.connect(g);
         g.connect(this.cabinFilter ?? ctx.destination);
@@ -1895,7 +1922,8 @@ class CarEngineAudioEngine {
   }
 
   private playOverrunCrackle(intensity = 1): void {
-    if (this.userMuted || gameAudio.getIsMuted()) return;
+    const engineSub = getAudioSubchannelGain('engine');
+    if (engineSub <= 0 || getAudioChannelGain('master') <= 0) return;
     if (!this.ctx || this.ctx.state !== 'running') return;
     try {
       const ctx = this.ctx;
@@ -1908,7 +1936,7 @@ class CarEngineAudioEngine {
         osc.type = 'sawtooth';
         osc.frequency.setValueAtTime(148 + Math.random() * 90, now + delay);
         osc.frequency.exponentialRampToValueAtTime(36, now + delay + 0.058);
-        g.gain.setValueAtTime(0.068 * Math.min(1.25, intensity), now + delay);
+        g.gain.setValueAtTime(Math.max(0.0005, 0.068 * Math.min(1.25, intensity) * engineSub), now + delay);
         g.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.065);
         osc.connect(g);
         g.connect(this.cabinFilter ?? ctx.destination);
@@ -1921,8 +1949,10 @@ class CarEngineAudioEngine {
   }
 
   public update(input: EngineAudioFrameInput): void {
-    const globalMuted = gameAudio.getIsMuted();
-    if (this.userMuted || globalMuted) {
+    const masterGainMult = getAudioChannelGain('master');
+    const engineSubMult = getAudioSubchannelGain('engine');
+    const ambientSubMult = getAudioSubchannelGain('ambient');
+    if (masterGainMult <= 0 || (engineSubMult <= 0 && ambientSubMult <= 0)) {
       this.silenceNow();
       return;
     }
@@ -2155,7 +2185,7 @@ class CarEngineAudioEngine {
           now,
           smoothTc
         );
-        this.iceOutGain.gain.setTargetAtTime(iceActiveBlend, now, 0.045);
+        this.iceOutGain.gain.setTargetAtTime(iceActiveBlend * engineSubMult, now, 0.045);
       }
 
       if (this.idleLopeGain) {
@@ -2186,7 +2216,8 @@ class CarEngineAudioEngine {
             clatterIdleWeight *
             wearNoiseBoost *
             (0.68 + throttle * 0.35) *
-            iceActiveBlend;
+            iceActiveBlend *
+            engineSubMult;
           this.clatterFilter.frequency.setTargetAtTime(
             (profile.isTruck ? 1480 : 1920) + coldness * 420 + throttle * 260,
             now,
@@ -2235,7 +2266,7 @@ class CarEngineAudioEngine {
           const turboHz = 980 + currentBoost * 2450 + rpmRatio * 950;
           this.turboOsc.frequency.setTargetAtTime(turboHz, now, 0.065);
           this.turboOscGain.gain.setTargetAtTime(
-            profile.turboWhistleMix * turboSpool * 0.075 * iceActiveBlend,
+            profile.turboWhistleMix * turboSpool * 0.075 * iceActiveBlend * engineSubMult,
             now,
             0.065
           );
@@ -2245,7 +2276,7 @@ class CarEngineAudioEngine {
             0.065
           );
           this.turboHissGain.gain.setTargetAtTime(
-            profile.turboHissMix * turboSpool * 0.065 * iceActiveBlend,
+            profile.turboHissMix * turboSpool * 0.065 * iceActiveBlend * engineSubMult,
             now,
             0.065
           );
@@ -2331,7 +2362,7 @@ class CarEngineAudioEngine {
         // AVAS is primarily heard outside / through open windows
         const avasCabinScale = isInterior && !windowsOpen ? 0.24 : 0.78;
         this.avasGain.gain.setTargetAtTime(
-          avasEnv * profile.avasGain * avasCabinScale * 0.14,
+          avasEnv * profile.avasGain * avasCabinScale * 0.14 * engineSubMult,
           now,
           0.06
         );
@@ -2339,7 +2370,7 @@ class CarEngineAudioEngine {
         this.avasGain.gain.setTargetAtTime(0, now, 0.06);
       }
 
-      this.evOutGain.gain.setTargetAtTime(evDriveWeight, now, 0.05);
+      this.evOutGain.gain.setTargetAtTime(evDriveWeight * engineSubMult, now, 0.05);
     } else if (this.evOutGain && this.avasGain) {
       this.evOutGain.gain.setTargetAtTime(0, now, 0.04);
       this.avasGain.gain.setTargetAtTime(0, now, 0.04);
@@ -2359,7 +2390,7 @@ class CarEngineAudioEngine {
         0.08
       );
       this.roadNoiseGain.gain.setTargetAtTime(
-        Math.min(0.28, speedFactor * 0.21 * openWindowWindBoost * wetRoadBoost),
+        Math.min(0.28, speedFactor * 0.21 * openWindowWindBoost * wetRoadBoost) * ambientSubMult,
         now,
         0.08
       );
@@ -2448,7 +2479,7 @@ class CarEngineAudioEngine {
       }
 
       this.masterGain.gain.setTargetAtTime(
-        clamp(targetMaster, 0, 0.4),
+        clamp(targetMaster * masterGainMult, 0, 0.45),
         now,
         0.045
       );

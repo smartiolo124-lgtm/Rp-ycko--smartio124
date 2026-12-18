@@ -35,7 +35,9 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { getAudioChannelGain } from '../game/audioSettings';
 import { carHasFactoryDriveModes, OwnedCar } from '../game/cars';
+import { AudioMixerPanel } from './AudioMixerPanel';
 import { drawRoundedRect } from './liveSceneCanvas';
 import type {
   DrivingCameraViewMode,
@@ -455,6 +457,8 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
 // ============================================================================
 let lastPopsAudioMs = 0;
 export function playExhaustPopsAndBangsAudio(intensity = 1) {
+  const engineVol = getAudioChannelGain('engine');
+  if (engineVol <= 0) return;
   const now = performance.now();
   if (now - lastPopsAudioMs < 320) return;
   lastPopsAudioMs = now;
@@ -472,7 +476,10 @@ export function playExhaustPopsAndBangsAudio(intensity = 1) {
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(140 + Math.random() * 65, ctx.currentTime + delay);
       osc.frequency.exponentialRampToValueAtTime(38, ctx.currentTime + delay + 0.065);
-      gain.gain.setValueAtTime(0.085 * Math.min(1.3, intensity), ctx.currentTime + delay);
+      gain.gain.setValueAtTime(
+        Math.max(0.0005, 0.085 * Math.min(1.3, intensity) * engineVol),
+        ctx.currentTime + delay
+      );
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay + 0.07);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -493,6 +500,8 @@ export function playEngineRevAudio(
   maxRpmOrFlaps?: number | boolean,
   flapsOpenArg?: boolean
 ) {
+  const engineVol = getAudioChannelGain('engine');
+  if (engineVol <= 0) return;
   const now = performance.now();
   if (now - lastRevAudioMs < 180) return;
   lastRevAudioMs = now;
@@ -512,7 +521,10 @@ export function playEngineRevAudio(
     const baseFreq = 52 + (rpm / maxRpm) * (flapsOpen ? 210 : 155);
     osc.frequency.setValueAtTime(baseFreq, ctx.currentTime);
     osc.frequency.linearRampToValueAtTime(baseFreq * 1.12, ctx.currentTime + 0.14);
-    gain.gain.setValueAtTime(flapsOpen ? 0.055 : 0.032, ctx.currentTime);
+    gain.gain.setValueAtTime(
+      Math.max(0.0005, (flapsOpen ? 0.055 : 0.032) * engineVol),
+      ctx.currentTime
+    );
     gain.gain.exponentialRampToValueAtTime(0.002, ctx.currentTime + 0.16);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -527,6 +539,8 @@ export function playEngineRevAudio(
 }
 
 export function playCarHornAudio() {
+  const sfxVol = getAudioChannelGain('sfx');
+  if (sfxVol <= 0) return;
   try {
     const AudioCtx =
       window.AudioContext ||
@@ -538,7 +552,7 @@ export function playCarHornAudio() {
       const gain = ctx.createGain();
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(freq, ctx.currentTime);
-      gain.gain.setValueAtTime(0.05, ctx.currentTime);
+      gain.gain.setValueAtTime(Math.max(0.0005, 0.05 * sfxVol), ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.34);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -554,6 +568,8 @@ export function playCarHornAudio() {
 }
 
 export function playKeyFobChirpAudio(lock: boolean) {
+  const sfxVol = getAudioChannelGain('sfx');
+  if (sfxVol <= 0) return;
   try {
     const AudioCtx =
       window.AudioContext ||
@@ -566,7 +582,7 @@ export function playKeyFobChirpAudio(lock: boolean) {
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(lock ? 1480 : 1240, ctx.currentTime + d);
-      gain.gain.setValueAtTime(0.045, ctx.currentTime + d);
+      gain.gain.setValueAtTime(Math.max(0.0005, 0.045 * sfxVol), ctx.currentTime + d);
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + d + 0.075);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -582,6 +598,8 @@ export function playKeyFobChirpAudio(lock: boolean) {
 }
 
 export function playTrunkLatchAudio() {
+  const sfxVol = getAudioChannelGain('sfx');
+  if (sfxVol <= 0) return;
   try {
     const AudioCtx =
       window.AudioContext ||
@@ -593,7 +611,7 @@ export function playTrunkLatchAudio() {
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(160, ctx.currentTime);
     osc.frequency.exponentialRampToValueAtTime(75, ctx.currentTime + 0.14);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.setValueAtTime(Math.max(0.0005, 0.08 * sfxVol), ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -608,6 +626,8 @@ export function playTrunkLatchAudio() {
 }
 
 export function playCarAlarmSirenAudio(cycles = 4) {
+  const sfxVol = getAudioChannelGain('sfx');
+  if (sfxVol <= 0) return;
   try {
     const AudioCtx =
       window.AudioContext ||
@@ -623,7 +643,7 @@ export function playCarAlarmSirenAudio(cycles = 4) {
       osc.frequency.setValueAtTime(840, t0);
       osc.frequency.linearRampToValueAtTime(1320, t0 + 0.16);
       osc.frequency.linearRampToValueAtTime(780, t0 + 0.32);
-      gain.gain.setValueAtTime(0.055, t0);
+      gain.gain.setValueAtTime(Math.max(0.0005, 0.055 * sfxVol), t0);
       gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.34);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -2573,6 +2593,16 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
         )}
 
         {topExtraActions}
+      </div>
+
+      {/* In-vehicle Live Volume Mixer (Engine, Environment, Radio, SFX, Master) */}
+      <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-2.5">
+        <AudioMixerPanel
+          variant="hud"
+          compact
+          channels={['engine', 'ambient', 'radio', 'sfx', 'master']}
+          title="Głośność w pojeździe"
+        />
       </div>
 
       {(carToolsExtra || extraUtilityRow) && (

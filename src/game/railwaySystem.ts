@@ -27,6 +27,7 @@ export interface RailwayStationSpec {
   accessRoadRect: Rect;
   doorSide: 'north' | 'south';
   walkPoint: Vec2;
+  platformPoint: Vec2;
   curbPoint: Vec2;
   carParkSpot: { x: number; y: number; angle: number };
   trackStopPoint: Vec2;
@@ -114,6 +115,7 @@ export interface RailTicketQuote {
   nextDepartureStr: string;
   estimatedArrivalStr: string;
   waitMinutes: number;
+  trainId: string;
   trainNumber: string;
   trainName: string;
 }
@@ -254,9 +256,12 @@ function makeStation(spec: {
       ? spec.buildingRect.y + spec.buildingRect.h + 44
       : spec.buildingRect.y - 44;
 
+  const platformY = spec.platformRect.y + spec.platformRect.h / 2;
+
   return {
     ...spec,
     walkPoint: { x: doorX, y: walkY },
+    platformPoint: { x: doorX, y: platformY },
     curbPoint: { x: doorX, y: curbY },
     carParkSpot: {
       x: doorX - 88,
@@ -884,9 +889,55 @@ export function computeRailTicketQuote(
     nextDepartureStr: chosen ? chosen.departureTimeStr : formatClockMinutes(departureMin),
     estimatedArrivalStr: formatClockMinutes(arrivalMin),
     waitMinutes,
+    trainId: chosen
+      ? chosen.trainId
+      : trainClass === 'IC'
+        ? 'train_ic_101'
+        : 'train_reg_307',
     trainNumber: chosen ? chosen.trainNumber : trainClass === 'IC' ? 'EIP 101' : 'REG 307',
     trainName: chosen ? chosen.trainName : trainClass === 'IC' ? 'Pendolino „Bursztyn Express”' : 'Polregio „Pętla Polski”',
   };
+}
+
+/**
+ * Returns the integer minute offset >= 0 that lands a given passenger train cleanly
+ * at the requested station's platform (`status === 'at_station'`) for immediate live boarding.
+ */
+export function computeTrainPlatformArrivalWaitMinutes(
+  trainId: string,
+  stationId: RailwayStationId,
+  currentTimeMinutes: number
+): number {
+  const train = RAILWAY_TRAINS.find((t) => t.id === trainId && t.isPassenger);
+  if (!train) return 0;
+  const stationIdx = RAILWAY_STATIONS.findIndex((s) => s.id === stationId);
+  if (stationIdx < 0) return 0;
+
+  const snapNow = computeTrainLiveSnapshot(train, currentTimeMinutes, 0);
+  if (
+    snapNow.status === 'at_station' &&
+    snapNow.currentStation?.id === stationId &&
+    snapNow.dwellRemainingMinutes >= 0.4
+  ) {
+    return 0;
+  }
+
+  const schedule = TRAIN_CYCLE_SCHEDULES[train.id];
+  const stop = schedule[stationIdx];
+  const normNow = ((Math.floor(currentTimeMinutes) % 1440) + 1440) % 1440;
+  const cycleLen = train.cycleMinutes;
+  const baseCycle = Math.floor((normNow - train.phaseOffsetMinutes) / cycleLen);
+
+  for (let c = baseCycle - 1; c <= baseCycle + 3; c++) {
+    const arrAbs = c * cycleLen + train.phaseOffsetMinutes + stop.arrivalCycleMin;
+    const depAbs = c * cycleLen + train.phaseOffsetMinutes + stop.departureCycleMin;
+    // Land cleanly ~1 min after arrival so doors are wide open
+    const targetAbs = Math.ceil(arrAbs + 0.6);
+    if (targetAbs >= normNow && targetAbs < depAbs - 0.5) {
+      return Math.max(0, targetAbs - normNow);
+    }
+  }
+  return 0;
 }
 
 export function getNearestRailwayStation(
