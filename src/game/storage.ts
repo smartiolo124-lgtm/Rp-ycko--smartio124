@@ -132,6 +132,13 @@ import {
   roundGrams,
 } from './substances';
 import { ensureUniqueProfilePesel, isValidPesel } from './pesel';
+import {
+  bik100ToScore850,
+  createEmptyOverdraft,
+  createInitialBankingState,
+  score850ToBik100,
+} from './bankingSystem';
+import type { BankingSystemState, BankLoan } from './types';
 
 const STORAGE_KEY = 'kapital_zycia_slots_v1';
 
@@ -2026,6 +2033,87 @@ export function normalizeSaveGame(
         : undefined,
     relaySuitcaseTier: normalizedRelaySuitcaseTier,
     hasRelaySuitcasePro: normalizedRelaySuitcaseTier !== 'none',
+    bankLoans: Array.isArray(raw.bankLoans)
+      ? (raw.bankLoans as Partial<BankLoan>[])
+          .filter((l): l is BankLoan => Boolean(l && typeof l.id === 'string' && typeof l.name === 'string'))
+          .map((l) => ({
+            ...l,
+            principal: typeof l.principal === 'number' && Number.isFinite(l.principal) ? Math.max(0, l.principal) : 0,
+            apr: typeof l.apr === 'number' && Number.isFinite(l.apr) ? Math.max(0, l.apr) : 12,
+            monthlyInstallment:
+              typeof l.monthlyInstallment === 'number' && Number.isFinite(l.monthlyInstallment)
+                ? Math.max(0, l.monthlyInstallment)
+                : 0,
+            totalMonths: typeof l.totalMonths === 'number' && Number.isFinite(l.totalMonths) ? Math.max(1, Math.round(l.totalMonths)) : 12,
+            remainingMonths:
+              typeof l.remainingMonths === 'number' && Number.isFinite(l.remainingMonths)
+                ? Math.max(0, Math.round(l.remainingMonths))
+                : 0,
+            remainingBalance:
+              typeof l.remainingBalance === 'number' && Number.isFinite(l.remainingBalance)
+                ? Math.max(0, l.remainingBalance)
+                : 0,
+            missedPayments:
+              typeof l.missedPayments === 'number' && Number.isFinite(l.missedPayments)
+                ? Math.max(0, Math.round(l.missedPayments))
+                : 0,
+            penaltyAccrued:
+              typeof l.penaltyAccrued === 'number' && Number.isFinite(l.penaltyAccrued)
+                ? Math.max(0, l.penaltyAccrued)
+                : 0,
+            status:
+              l.status === 'paid' || l.status === 'overdue' || l.status === 'collection'
+                ? l.status
+                : 'active',
+          }))
+      : [],
+    ...(() => {
+      const base = createInitialBankingState(typeof raw.creditScore === 'number' ? raw.creditScore : 580);
+      const rb = raw.banking as Partial<BankingSystemState> | undefined;
+      if (!rb || typeof rb !== 'object') {
+        return { banking: base };
+      }
+      const safeBik100 =
+        typeof rb.bikScore === 'number' && Number.isFinite(rb.bikScore)
+          ? Math.max(0, Math.min(100, Math.round(rb.bikScore)))
+          : score850ToBik100(typeof raw.creditScore === 'number' ? raw.creditScore : 580);
+      const normalizedBanking: BankingSystemState = {
+        bikScore: safeBik100,
+        bikHistory: Array.isArray(rb.bikHistory) ? rb.bikHistory.slice(0, 120) : [],
+        creditApplications: Array.isArray(rb.creditApplications) ? rb.creditApplications.slice(0, 100) : [],
+        repaymentHistory: Array.isArray(rb.repaymentHistory) ? rb.repaymentHistory.slice(0, 180) : [],
+        collectionNotices: Array.isArray(rb.collectionNotices) ? rb.collectionNotices.slice(0, 80) : [],
+        personalOverdraft:
+          rb.personalOverdraft && typeof rb.personalOverdraft === 'object'
+            ? { ...createEmptyOverdraft('personal'), ...rb.personalOverdraft }
+            : createEmptyOverdraft('personal'),
+        businessOverdraft:
+          rb.businessOverdraft && typeof rb.businessOverdraft === 'object'
+            ? { ...createEmptyOverdraft('business'), ...rb.businessOverdraft }
+            : createEmptyOverdraft('business'),
+        leasingContracts: Array.isArray(rb.leasingContracts) ? rb.leasingContracts.slice(0, 40) : [],
+        insolvency:
+          rb.insolvency && typeof rb.insolvency === 'object'
+            ? {
+                ...base.insolvency,
+                ...rb.insolvency,
+                seizedAssetsLog: Array.isArray(rb.insolvency.seizedAssetsLog)
+                  ? rb.insolvency.seizedAssetsLog.slice(0, 30)
+                  : [],
+              }
+            : base.insolvency,
+        negotiationCache:
+          rb.negotiationCache && typeof rb.negotiationCache === 'object' ? rb.negotiationCache : {},
+      };
+      const synced850 =
+        typeof raw.creditScore === 'number' && Number.isFinite(raw.creditScore)
+          ? raw.creditScore
+          : bik100ToScore850(safeBik100);
+      return {
+        creditScore: synced850,
+        banking: normalizedBanking,
+      };
+    })(),
     carLoanApplications: normalizedCarLoanApps,
     smuggling: normalizedSmuggling,
     impoundedCars: normalizedImpoundedCars,

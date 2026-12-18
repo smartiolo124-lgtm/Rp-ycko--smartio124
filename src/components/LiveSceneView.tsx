@@ -86,6 +86,13 @@ import { carEngineAudio, resolveVehicleAcousticProfile } from '../game/carEngine
 import { carRadioAudio, RADIO_STATIONS, RadioStationId } from '../game/carRadioAudio';
 import { getCarAdasCapabilities, OwnedCar } from '../game/cars';
 import {
+  createInitialVehicleDriveSimState,
+  resolveVehiclePhysicsSpec,
+  stepVehicleLongitudinalPhysics,
+  type DriveStyleMode,
+  type VehicleDriveSimState,
+} from '../game/vehiclePhysics';
+import {
   resolveLiveWeatherState,
   SEASON_PALETTES,
   SeasonId,
@@ -782,6 +789,7 @@ interface ActiveCarDriveState {
     walkExit: Vec2;
   } | null;
   driftSlipAngle?: number;
+  physicsSim?: VehicleDriveSimState;
 }
 
 const DRIVE_PX_TO_KMH = 0.25; // 200 px/s = 50 km/h lawful city speed
@@ -8596,17 +8604,26 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         const fuelPowerMult =
           activeCarNow?.fuelQuality === 'premium' ? FUEL_QUALITY_SPECS.premium.powerBoostMult : 1;
         const motoMeta = activeCarNow?.motoSpec;
+        const carPhysSpec =
+          !motoMeta && activeCarNow ? resolveVehiclePhysicsSpec({ car: activeCarNow }) : null;
+        if (!motoMeta && carPhysSpec && !drv.physicsSim) {
+          drv.physicsSim = createInitialVehicleDriveSimState(carPhysSpec);
+        }
         const isOffroadMoto =
           motoMeta?.motoCategory === 'cross_budget' ||
           motoMeta?.motoCategory === 'motocross' ||
           motoMeta?.motoCategory === 'enduro' ||
           motoMeta?.motoCategory === 'electric_cross' ||
           motoMeta?.motoCategory === 'quad';
-        const baseTopForwardPx = motoMeta?.topSpeedKmh
-          ? clamp(motoMeta.topSpeedKmh / DRIVE_PX_TO_KMH, 70, 1050) * fuelPowerMult
-          : clamp(440 + (carHp - 100) * 1.15, 420, 960) * fuelPowerMult; // up to ~240 km/h uncapped (+8% on VERVA 98)
+        const baseTopSpeedKmh = motoMeta?.topSpeedKmh
+          ? motoMeta.topSpeedKmh * fuelPowerMult
+          : carPhysSpec
+            ? carPhysSpec.computedTopSpeedKmh
+            : clamp(110 + (carHp - 60) * 0.45, 110, 320);
+        const baseTopForwardPx = clamp(baseTopSpeedKmh / DRIVE_PX_TO_KMH, 70, 1650);
         const customLimNow = customSpeedLimitRef.current;
-        const limitMaxPx = customLimNow !== null ? clamp(customLimNow, 20, 260) / DRIVE_PX_TO_KMH : baseTopForwardPx;
+        const limitMaxPx =
+          customLimNow !== null ? clamp(customLimNow, 20, 390) / DRIVE_PX_TO_KMH : baseTopForwardPx;
         const onPavedRoad = isPointOnPavedSurface(drv.x, drv.y);
         const onDirtTrack = !onPavedRoad && isPointOnDirtTrack(drv.x, drv.y);
         const surfaceTopCapPx = onPavedRoad
@@ -8614,12 +8631,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           : onDirtTrack
             ? isOffroadMoto
               ? Math.min(baseTopForwardPx, Math.max(240, baseTopForwardPx * 0.92))
-              : Math.min(baseTopForwardPx, Math.max(210, baseTopForwardPx * 0.68))
+              : Math.min(baseTopForwardPx, Math.max(210, baseTopForwardPx * 0.62))
             : isOffroadMoto
               ? Math.min(baseTopForwardPx, Math.max(210, baseTopForwardPx * 0.72))
               : Math.min(baseTopForwardPx, 185); // smooth off-road grass/field cap (~46 km/h) so asphalt roads stay distinctly faster & consistent
         const surfaceDragMult = onPavedRoad ? 1 : onDirtTrack ? (isOffroadMoto ? 1.05 : 1.35) : isOffroadMoto ? 1.3 : 2.15;
+        const surfaceGripMult = onPavedRoad ? 1 : onDirtTrack ? 0.76 : 0.56;
         const maxForwardPx = Math.min(surfaceTopCapPx, limitMaxPx);
+        const externalCapKmh = maxForwardPx * DRIVE_PX_TO_KMH;
         const maxReversePx =
           motoMeta && motoMeta.motoCategory !== 'quad'
             ? -38 // walking push-back speed for 2-wheelers
@@ -8630,10 +8649,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           seasonOverride: seasonOverrideRef.current,
           weatherOverride: weatherOverrideRef.current,
         });
+        const carPowerToWeight = carPhysSpec
+          ? carPhysSpec.hp / Math.max(850, carPhysSpec.massKg)
+          : carHp / 1450;
         const accelRate =
-          clamp(240 + (carHp - 120) * 0.32, 230, 380) *
+          (motoMeta
+            ? clamp(240 + (carHp - 120) * 0.32, 230, 380) * modeAccelMult
+            : clamp(90 + carPowerToWeight * 1650, 95, 560) * modeAccelMult) *
           activeStyleSpec.accelMult *
-          modeAccelMult *
           fuelPowerMult *
           (onPavedRoad ? 1 : onDirtTrack ? (isOffroadMoto ? 0.96 : 0.84) : isOffroadMoto ? 0.84 : 0.65) *
           (0.65 + 0.35 * driveWeatherNow.roadGripMult);
@@ -8777,65 +8800,133 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
             if (!aebTriggeredNow) {
               const wxBrake = driveWeatherNow.brakingMult;
-              if (handbrake || gearboxNowTick === 'P') {
-                brakingNow = handbrake || Math.abs(drv.speed) > 4;
-                const decel = 720 * activeStyleSpec.brakeMult * wxBrake * manualDt;
-                if (Math.abs(drv.speed) <= decel) drv.speed = 0;
-                else drv.speed -= Math.sign(drv.speed) * decel;
-              } else if (!engineOnTick || gearboxNowTick === 'N') {
-                if (brakeRevPressed) {
-                  brakingNow = Math.abs(drv.speed) > 2;
-                  const decel = 540 * activeStyleSpec.brakeMult * wxBrake * manualDt;
-                  if (Math.abs(drv.speed) <= decel) drv.speed = 0;
-                  else drv.speed -= Math.sign(drv.speed) * decel;
-                } else {
-                  const coastN = 110 * surfaceDragMult * manualDt;
-                  if (Math.abs(drv.speed) <= coastN) drv.speed = 0;
-                  else drv.speed -= Math.sign(drv.speed) * coastN;
+              if (!motoMeta && carPhysSpec && drv.physicsSim) {
+                const pxPerMs = 3.6 / DRIVE_PX_TO_KMH; // 14.4 px/s per 1 m/s
+                if (Math.abs(drv.speed / pxPerMs - drv.physicsSim.speedMs) > 0.3) {
+                  drv.physicsSim.speedMs = drv.speed / pxPerMs;
                 }
-              } else if (gearboxNowTick === 'R') {
-                if (brakeRevPressed) {
-                  brakingNow = Math.abs(drv.speed) > 2;
-                  const decel = 560 * activeStyleSpec.brakeMult * wxBrake * manualDt;
+                const simDriveStyle: DriveStyleMode =
+                  gearboxNowTick === 'S'
+                    ? 'sport'
+                    : curBrandSysTick.hasDriveModes
+                      ? curBrandModeTick.style === 'sport'
+                        ? 'sport'
+                        : curBrandModeTick.style === 'eco'
+                          ? 'eco'
+                          : 'normal'
+                      : activeStyleSpec.id === 'calm'
+                        ? 'eco'
+                        : activeStyleSpec.id === 'aggressive'
+                          ? 'sport'
+                          : 'normal';
+                const simGas = gasPressed ? 1.0 : 0;
+                const simBrake = brakeRevPressed
+                  ? gearboxNowTick === 'R'
+                    ? 1.0
+                    : drv.speed > 10
+                      ? 1.0
+                      : 0
+                  : 0;
+                const reverseByBrake =
+                  (gearboxNowTick === 'D' || gearboxNowTick === 'S') &&
+                  brakeRevPressed &&
+                  drv.speed <= 10 &&
+                  !gasPressed;
+                const effectiveSelector: 'P' | 'R' | 'N' | 'D' | 'S' = reverseByBrake
+                  ? 'R'
+                  : gearboxNowTick;
+                const effectiveThrottle = reverseByBrake ? 0.82 : simGas;
+                const effectiveBrake = reverseByBrake ? 0 : simBrake;
+
+                brakingNow =
+                  handbrake ||
+                  (gearboxNowTick === 'P' && Math.abs(drv.speed) > 4) ||
+                  (effectiveBrake > 0.05 && Math.abs(drv.speed) > 2) ||
+                  (gasPressed && drv.speed < -6);
+
+                stepVehicleLongitudinalPhysics(
+                  drv.physicsSim,
+                  carPhysSpec,
+                  {
+                    throttle: effectiveThrottle,
+                    brake: effectiveBrake,
+                    handbrake,
+                    selector: effectiveSelector,
+                    engineRunning: engineOnTick,
+                    driveStyle: simDriveStyle,
+                    shiftRpmFactor: curBrandSysTick.hasDriveModes
+                      ? curBrandModeTick.shiftRpmFactor
+                      : undefined,
+                    surfaceGripMult,
+                    surfaceDragMult,
+                    weatherGripMult: driveWeatherNow.roadGripMult,
+                    weatherBrakeMult: wxBrake,
+                    fuelPowerMult,
+                    externalSpeedCapKmh: externalCapKmh,
+                  },
+                  manualDt
+                );
+                drv.speed = drv.physicsSim.speedMs * pxPerMs;
+              } else {
+                if (handbrake || gearboxNowTick === 'P') {
+                  brakingNow = handbrake || Math.abs(drv.speed) > 4;
+                  const decel = 720 * activeStyleSpec.brakeMult * wxBrake * manualDt;
                   if (Math.abs(drv.speed) <= decel) drv.speed = 0;
                   else drv.speed -= Math.sign(drv.speed) * decel;
+                } else if (!engineOnTick || gearboxNowTick === 'N') {
+                  if (brakeRevPressed) {
+                    brakingNow = Math.abs(drv.speed) > 2;
+                    const decel = 540 * activeStyleSpec.brakeMult * wxBrake * manualDt;
+                    if (Math.abs(drv.speed) <= decel) drv.speed = 0;
+                    else drv.speed -= Math.sign(drv.speed) * decel;
+                  } else {
+                    const coastN = 110 * surfaceDragMult * manualDt;
+                    if (Math.abs(drv.speed) <= coastN) drv.speed = 0;
+                    else drv.speed -= Math.sign(drv.speed) * coastN;
+                  }
+                } else if (gearboxNowTick === 'R') {
+                  if (brakeRevPressed) {
+                    brakingNow = Math.abs(drv.speed) > 2;
+                    const decel = 560 * activeStyleSpec.brakeMult * wxBrake * manualDt;
+                    if (Math.abs(drv.speed) <= decel) drv.speed = 0;
+                    else drv.speed -= Math.sign(drv.speed) * decel;
+                  } else if (gasPressed) {
+                    if (drv.speed > 10) {
+                      brakingNow = true;
+                      drv.speed = Math.max(0, drv.speed - 560 * activeStyleSpec.brakeMult * wxBrake * manualDt);
+                    } else {
+                      drv.speed = Math.max(maxReversePx, drv.speed - 210 * activeStyleSpec.accelMult * modeAccelMult * manualDt);
+                    }
+                  } else {
+                    const coastR = 130 * surfaceDragMult * manualDt;
+                    if (Math.abs(drv.speed) <= coastR) drv.speed = 0;
+                    else drv.speed -= Math.sign(drv.speed) * coastR;
+                  }
                 } else if (gasPressed) {
+                  if (drv.speed < -6) {
+                    brakingNow = true;
+                    drv.speed = Math.min(0, drv.speed + 560 * activeStyleSpec.brakeMult * wxBrake * manualDt);
+                  } else if (drv.speed > maxForwardPx + 4) {
+                    brakingNow = true;
+                    drv.speed = Math.max(maxForwardPx, drv.speed - 320 * activeStyleSpec.brakeMult * wxBrake * manualDt);
+                  } else {
+                    drv.speed = Math.min(maxForwardPx, drv.speed + accelRate * manualDt);
+                  }
+                } else if (brakeRevPressed) {
                   if (drv.speed > 10) {
                     brakingNow = true;
                     drv.speed = Math.max(0, drv.speed - 560 * activeStyleSpec.brakeMult * wxBrake * manualDt);
                   } else {
-                    drv.speed = Math.max(maxReversePx, drv.speed - 210 * activeStyleSpec.accelMult * modeAccelMult * manualDt);
+                    drv.speed = Math.max(maxReversePx, drv.speed - 195 * activeStyleSpec.accelMult * manualDt);
                   }
                 } else {
-                  const coastR = 130 * surfaceDragMult * manualDt;
-                  if (Math.abs(drv.speed) <= coastR) drv.speed = 0;
-                  else drv.speed -= Math.sign(drv.speed) * coastR;
+                  const coastBase =
+                    (activeStyleSpec.id === 'calm' ? 92 : activeStyleSpec.id === 'aggressive' ? 175 : 135) *
+                    surfaceDragMult;
+                  const drag = drv.speed > maxForwardPx + 2 ? 260 * activeStyleSpec.brakeMult * manualDt : coastBase * manualDt;
+                  if (Math.abs(drv.speed) <= drag) drv.speed = 0;
+                  else drv.speed -= Math.sign(drv.speed) * drag;
                 }
-              } else if (gasPressed) {
-                if (drv.speed < -6) {
-                  brakingNow = true;
-                  drv.speed = Math.min(0, drv.speed + 560 * activeStyleSpec.brakeMult * wxBrake * manualDt);
-                } else if (drv.speed > maxForwardPx + 4) {
-                  brakingNow = true;
-                  drv.speed = Math.max(maxForwardPx, drv.speed - 320 * activeStyleSpec.brakeMult * wxBrake * manualDt);
-                } else {
-                  drv.speed = Math.min(maxForwardPx, drv.speed + accelRate * manualDt);
-                }
-              } else if (brakeRevPressed) {
-                if (drv.speed > 10) {
-                  brakingNow = true;
-                  drv.speed = Math.max(0, drv.speed - 560 * activeStyleSpec.brakeMult * wxBrake * manualDt);
-                } else {
-                  drv.speed = Math.max(maxReversePx, drv.speed - 195 * activeStyleSpec.accelMult * manualDt);
-                }
-              } else {
-                // Natural rolling drag (or coasting down smoothly to speed limiter / off-road cap)
-                const coastBase =
-                  (activeStyleSpec.id === 'calm' ? 92 : activeStyleSpec.id === 'aggressive' ? 175 : 135) *
-                  surfaceDragMult;
-                const drag = drv.speed > maxForwardPx + 2 ? 260 * activeStyleSpec.brakeMult * manualDt : coastBase * manualDt;
-                if (Math.abs(drv.speed) <= drag) drv.speed = 0;
-                else drv.speed -= Math.sign(drv.speed) * drag;
               }
             }
 
@@ -9026,9 +9117,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   (raceNow.rival.topSpeedKmh / DRIVE_PX_TO_KMH) *
                   raceNow.rival.skillMult *
                   cornerFactor;
+                const rivalAccelPx =
+                  clamp(24 + Math.sqrt(Math.max(80, raceNow.rival.hp) / 100) * 34, 48, 132) *
+                  raceNow.rival.skillMult;
                 raceNow.rivalSpeedPx = Math.min(
                   maxRivalPx,
-                  raceNow.rivalSpeedPx + 245 * raceNow.rival.skillMult * manualDt
+                  raceNow.rivalSpeedPx + rivalAccelPx * manualDt
                 );
                 raceNow.rivalX += Math.cos(raceNow.rivalAngle) * raceNow.rivalSpeedPx * manualDt;
                 raceNow.rivalY += Math.sin(raceNow.rivalAngle) * raceNow.rivalSpeedPx * manualDt;
@@ -9634,10 +9728,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   ? Math.min(cornerSlowFactor, autoCruiseMax)
                   : autoCruiseMax;
               const speedDiff = targetAutoPx - drv.speed;
+              const autoPhysAccelPx = carPhysSpec
+                ? clamp(50 + (carPhysSpec.hp / Math.max(850, carPhysSpec.massKg)) * 900, 62, 290)
+                : 210;
               const rate =
                 speedDiff < 0
                   ? 460 * activeStyleSpec.brakeMult
-                  : 235 * activeStyleSpec.accelMult;
+                  : autoPhysAccelPx * activeStyleSpec.accelMult;
               drv.speed += clamp(speedDiff, -rate * dt, rate * dt);
               drv.braking = blockedAhead || speedDiff < -25;
               drv.reversing = false;
@@ -9954,19 +10051,44 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 : 0.12;
         const effectiveDriveStyle: 'eco' | 'normal' | 'sport' =
           curBrandSysTick.hasDriveModes ? curBrandModeTick.style : 'normal';
-        const targetTelemetry = estimateRealisticGearAndRpm({
-          speedKmh: drv.speedKmh,
-          gearbox: gearboxNowTick,
-          engineRunning: engineOnTick,
-          maxRpm: curBrandSysTick.maxRpm,
-          isSportStyle: curBrandModeTick.style === 'sport',
-          shiftRpmFactor: curBrandSysTick.hasDriveModes ? curBrandModeTick.shiftRpmFactor : undefined,
-          throttle: throttleNow,
-          driveStyle: effectiveDriveStyle,
-        });
-        const rpmRampRate = throttleNow > 0.08 ? 9.5 : 5.4;
-        liveEngineRpmRef.current +=
-          (targetTelemetry.rpm - liveEngineRpmRef.current) * Math.min(1, manualDt * rpmRampRate);
+        const effectiveMaxRpm =
+          !motoMeta && carPhysSpec ? carPhysSpec.redlineRpm : curBrandSysTick.maxRpm;
+        let targetTelemetry: { gearLabel: string; gearNum: number; rpm: number };
+        if (!motoMeta && carPhysSpec && drv.physicsSim && ch.mode === 'manual_drive') {
+          const simGearNum = drv.physicsSim.gearNum;
+          const simGearLabel = !engineOnTick
+            ? gearboxNowTick
+            : gearboxNowTick === 'P' || gearboxNowTick === 'N' || gearboxNowTick === 'R'
+              ? gearboxNowTick
+              : drv.speed < -2
+                ? 'R'
+                : `${gearboxNowTick}${simGearNum}`;
+          targetTelemetry = {
+            gearLabel: simGearLabel,
+            gearNum: simGearNum,
+            rpm: Math.round(drv.physicsSim.rpm),
+          };
+          liveEngineRpmRef.current = targetTelemetry.rpm;
+        } else {
+          targetTelemetry = estimateRealisticGearAndRpm({
+            speedKmh: drv.speedKmh,
+            gearbox: gearboxNowTick,
+            engineRunning: engineOnTick,
+            maxRpm: effectiveMaxRpm,
+            isSportStyle: curBrandModeTick.style === 'sport',
+            shiftRpmFactor: curBrandSysTick.hasDriveModes ? curBrandModeTick.shiftRpmFactor : undefined,
+            throttle: throttleNow,
+            driveStyle: effectiveDriveStyle,
+          });
+          const rpmRampRate = throttleNow > 0.08 ? 9.5 : 5.4;
+          liveEngineRpmRef.current +=
+            (targetTelemetry.rpm - liveEngineRpmRef.current) * Math.min(1, manualDt * rpmRampRate);
+          if (drv.physicsSim) {
+            drv.physicsSim.speedMs = drv.speed / (3.6 / DRIVE_PX_TO_KMH);
+            drv.physicsSim.rpm = liveEngineRpmRef.current;
+            drv.physicsSim.gearNum = targetTelemetry.gearNum;
+          }
+        }
         liveEngineGearRef.current = {
           gearLabel: targetTelemetry.gearLabel,
           gearNum: targetTelemetry.gearNum,
@@ -9980,7 +10102,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           const isHybridEvGlide =
             acousticProf.category === 'hybrid' && !carEngineAudio.isHybridIceActive();
           const rpmLoadFactor =
-            clamp(liveEngineRpmRef.current / Math.max(4000, curBrandSysTick.maxRpm), 0, 1) * 0.55 +
+            clamp(liveEngineRpmRef.current / Math.max(4000, effectiveMaxRpm), 0, 1) * 0.55 +
             throttleNow * 0.65;
           if (engineOnTick) {
             const targetOpTemp = isPureEvThermal
@@ -10019,7 +10141,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             engineRunning: engineOnTick,
             speedKmh: drv.speedKmh,
             rpm: liveEngineRpmRef.current,
-            maxRpm: curBrandSysTick.maxRpm,
+            maxRpm: effectiveMaxRpm,
             gearbox: gearboxNowTick,
             gearNum: targetTelemetry.gearNum,
             throttle: throttleNow,

@@ -35,6 +35,11 @@ import type {
   VinReportData,
 } from './usedCars';
 import { generateRealisticUsedMarket } from './usedCars';
+import {
+  resolveVehiclePhysicsSpec,
+  type EngineAspirationType,
+  type VehiclePhysicsInput,
+} from './vehiclePhysics';
 
 export type CarBodyType = 'hatchback' | 'sedan' | 'coupe' | 'suv' | 'supercar' | 'boxy_suv';
 export type CarScenery = 'showroom' | 'garage' | 'driveway' | 'parking' | 'street';
@@ -211,6 +216,12 @@ export interface CarModelSpec {
   powertrain: string;
   fuelType?: FuelType;
   displacementCc?: number;
+  torqueNm?: number;
+  massKg?: number;
+  gearbox?: string;
+  topSpeedKmh?: number;
+  redlineRpm?: number;
+  aspiration?: EngineAspirationType;
   drive: 'FWD' | 'RWD' | 'AWD';
   bodyType: CarBodyType;
   basePrice: number;
@@ -409,6 +420,12 @@ export interface CarConfiguration {
   standardSafetyCodes?: string[];
   fuelType?: FuelType;
   displacementCc?: number;
+  torqueNm?: number;
+  massKg?: number;
+  gearbox?: string;
+  topSpeedKmh?: number;
+  redlineRpm?: number;
+  aspiration?: EngineAspirationType;
   isDeliveryVan?: boolean;
   isPassengerVariant?: boolean;
   cargoVariant?: string;
@@ -2575,6 +2592,14 @@ export function calculateModelConfiguration(
     package: isPerformance ? 'performance' : isSport ? 'sport' : 'standard',
   };
 
+  const resolvedPhysics = resolveVehiclePhysicsSpec({ model, config });
+  config.torqueNm = resolvedPhysics.torqueNm;
+  config.massKg = resolvedPhysics.massKg;
+  config.gearbox = resolvedPhysics.gearboxLabel;
+  config.topSpeedKmh = resolvedPhysics.computedTopSpeedKmh;
+  config.redlineRpm = resolvedPhysics.redlineRpm;
+  config.aspiration = resolvedPhysics.aspiration;
+
   return {
     draft,
     breakdown,
@@ -2611,22 +2636,16 @@ export function calculateConfiguredPriceAndSpecs(
 export function estimateZeroToHundred(
   hp: number,
   bodyType: CarBodyType,
-  drive: 'FWD' | 'RWD' | 'AWD'
+  drive: 'FWD' | 'RWD' | 'AWD',
+  physicsExtra?: VehiclePhysicsInput
 ): string {
-  const massFactor =
-    bodyType === 'boxy_suv'
-      ? 1.24
-      : bodyType === 'suv'
-      ? 1.12
-      : bodyType === 'supercar'
-      ? 0.88
-      : bodyType === 'coupe'
-      ? 0.96
-      : 1.0;
-  const driveFactor = drive === 'AWD' ? 0.92 : drive === 'RWD' ? 0.98 : 1.04;
-  const raw = (1280 / Math.max(95, hp)) * massFactor * driveFactor;
-  const clamped = Math.max(2.6, Math.min(10.8, raw));
-  return `${clamped.toFixed(1)} s`;
+  const spec = resolveVehiclePhysicsSpec({
+    ...physicsExtra,
+    hp: physicsExtra?.hp ?? hp,
+    bodyType: physicsExtra?.bodyType ?? bodyType,
+    drive: physicsExtra?.drive ?? drive,
+  });
+  return `${spec.computedZeroToHundredSec.toFixed(1)} s`;
 }
 
 export function resolveCarDescriptiveNames(config: CarConfiguration): {

@@ -11,6 +11,7 @@ import type {
 import type { VehicleFault } from './usedCars';
 import { addDaysISO, addMonthsISO, addYearsISO } from './catalog';
 import type { MechanicFacilityType, MechanicServiceOrder, MechanicTuningPatch, SaveGame } from './types';
+import { resolveVehiclePhysicsSpec } from './vehiclePhysics';
 
 export interface BrandWarrantySpec {
   brand: string;
@@ -1224,6 +1225,23 @@ export function applyCompletedServiceOrderToCar(
         caliperHex: p.caliperHex ?? nextCar.config.caliperHex,
         blackPack: p.blackPack !== undefined ? p.blackPack : nextCar.config.blackPack,
         installedModIds: mergedModIds,
+      },
+    };
+
+    const tunedSpec = resolveVehiclePhysicsSpec({
+      car: nextCar,
+      config: { ...nextCar.config, torqueNm: undefined, topSpeedKmh: undefined, massKg: undefined },
+      chipTuningStage: nextStage,
+    });
+    nextCar = {
+      ...nextCar,
+      config: {
+        ...nextCar.config,
+        torqueNm: tunedSpec.torqueNm,
+        massKg: tunedSpec.massKg,
+        topSpeedKmh: tunedSpec.computedTopSpeedKmh,
+        redlineRpm: tunedSpec.redlineRpm,
+        aspiration: tunedSpec.aspiration,
       },
     };
   }

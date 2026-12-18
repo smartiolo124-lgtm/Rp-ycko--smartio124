@@ -42,6 +42,12 @@ import {
   reopenTerminatedBankAccountInBranch,
 } from '../game/bankAmlSystem';
 import {
+  computeBusinessCreditProfile,
+  getBankingState,
+  getBikScore0to100,
+  getBikTierLabel,
+} from '../game/bankingSystem';
+import {
   BusinessDocumentId,
   BusinessIndustryId,
   BusinessLegalForm,
@@ -70,6 +76,10 @@ export const LiveMBankBranchModal: React.FC<LiveMBankBranchModalProps> = ({
   const cashWallet = Math.max(0, save.cashBalance || 0);
   const amlState = useMemo(() => getBankAmlState(save), [save]);
   const amlDisplayStatus = useMemo(() => getCurrentBankAmlDisplayStatus(save), [save]);
+  const bankingState = useMemo(() => getBankingState(save), [save]);
+  const bik100 = useMemo(() => getBikScore0to100(save), [save]);
+  const bikTier = useMemo(() => getBikTierLabel(bik100), [bik100]);
+  const bizCredit = useMemo(() => computeBusinessCreditProfile(save), [save]);
 
   const [branchDesk, setBranchDesk] = useState<'kasa_aml' | 'mbiznes'>(() =>
     amlState.activeCase || amlState.cooperationTerminated || amlState.refusedCashToClaimPln > 0
@@ -945,6 +955,41 @@ export const LiveMBankBranchModal: React.FC<LiveMBankBranchModalProps> = ({
                     >
                       Wypłać zysk
                     </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Business Creditworthiness, Overdraft & BIK 0-100 Overview */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-1">
+                  <div className="text-xs text-slate-400">Zdolność kredytowa firmy mBiznes</div>
+                  <div className="font-mono text-lg font-bold text-sky-400 tabular-nums">
+                    {formatPLN(bizCredit.remainingBusinessCapacity)}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {bizCredit.businessRatingLabel} · Staż {Math.round(bizCredit.companyAgeDays)} dni
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-1">
+                  <div className="text-xs text-slate-400">Debet w rachunku firmowym</div>
+                  <div className="font-mono text-lg font-bold text-white tabular-nums">
+                    {bankingState.businessOverdraft.active
+                      ? `${formatPLN(Math.max(0, bankingState.businessOverdraft.limitPln - bankingState.businessOverdraft.usedPln))} wolne`
+                      : 'Nieaktywny'}
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+                    {bankingState.businessOverdraft.active
+                      ? `Limit ${formatPLN(bankingState.businessOverdraft.limitPln)} · Wykorzystano ${formatPLN(bankingState.businessOverdraft.usedPln)}`
+                      : 'Uruchom limit w zakładce Kredyty'}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-1">
+                  <div className="text-xs text-slate-400">Scoring BIK właściciela (0–100)</div>
+                  <div className="font-mono text-lg font-bold text-emerald-400 tabular-nums">
+                    {bik100} / 100 pkt
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {bikTier.label} · Zysk netto: {formatPLN(bizCredit.estimatedMonthlyNetProfit)}/mies.
                   </div>
                 </div>
               </div>

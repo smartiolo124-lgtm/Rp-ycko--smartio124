@@ -14,6 +14,12 @@ import {
   X,
 } from 'lucide-react';
 import { getCarAdasCapabilities, OwnedCar } from '../game/cars';
+import {
+  createInitialVehicleDriveSimState,
+  resolveVehiclePhysicsSpec,
+  stepVehicleLongitudinalPhysics,
+  type DriveStyleMode,
+} from '../game/vehiclePhysics';
 import { clampTimeSpeed, formatGameTime, formatPLN } from '../game/catalog';
 import { carRadioAudio, RADIO_STATIONS, RadioStationId } from '../game/carRadioAudio';
 import {
@@ -501,8 +507,9 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
     let carHeadingRad = 0; // vehicle heading angle relative to road axis (-0.62 .. +0.62 rad)
 
     const initialCar = carRef.current;
-    const maxRpm = initialCar.config.hp >= 350 ? 8200 : 6800;
-    const accelPower = 1.0 + Math.min(1.8, initialCar.config.hp / 220);
+    const carPhysSpec = resolveVehiclePhysicsSpec({ car: initialCar });
+    const physSim = createInitialVehicleDriveSimState(carPhysSpec);
+    const maxRpm = carPhysSpec.redlineRpm || brandModeSystem.maxRpm || 6800;
     const pedestrians: SidewalkPedestrianNpc[] = createInitialSidewalkPedestrians(12);
 
     const npcs: TopDownNpcCar[] = [
@@ -1674,34 +1681,28 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
       wheelSteer += (rawSteerInput - wheelSteer) * Math.min(1, dt * 13 * steerSensitivity);
       wheelSteerRadRef.current = wheelSteer * 0.58;
 
-      // 2. Gearbox (P, R, N, D, S) + Longitudinal Speed Physics
+      // 2. Gearbox (P, R, N, D, S) + Longitudinal Speed Physics (Real torque/mass/gears/traction)
+      const activePhysSpec = resolveVehiclePhysicsSpec({ car: activeCar });
       let desiredKmh = 0;
       if (!engOn || fob.isLocked || arrived || gb === 'P' || gb === 'N' || isParkedStopRef.current) {
         desiredKmh = 0;
       } else if (gb === 'R') {
-        // Reverse gear: car moves backward only when Gas (up) is pressed
         if (steerKeys.up && !steerKeys.down) {
-          desiredKmh = -34 * mode.accelMult;
+          desiredKmh = -32;
         } else {
           desiredKmh = 0;
         }
       } else {
-        // Forward gears D or S
-        const sportGearBonus = gb === 'S' ? 1.15 : 1.0;
         desiredKmh = inDriveway
           ? Math.min(baseCruiseKmh, 42)
-          : baseCruiseKmh * (gb === 'S' ? 1.08 : 1.0);
+          : Math.min(activePhysSpec.computedTopSpeedKmh, baseCruiseKmh * (gb === 'S' ? 1.08 : 1.0));
 
         if (steerKeys.up && !arrived) {
-          desiredKmh = Math.min(
-            240,
-            Math.max(desiredKmh + 48 * mode.accelMult * sportGearBonus * sportBoostMult, 85)
-          );
+          desiredKmh = activePhysSpec.computedTopSpeedKmh;
         } else if (steerKeys.down) {
           desiredKmh = 0;
         }
 
-        // ISA + TSR Fotoradar protection
         if (
           adas.hasIsaTsr &&
           fotoradarDistM !== null &&
@@ -1749,6 +1750,7 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
         desiredKmh = 0;
       }
 
+      const curKmh = speedMs * 3.6;
       const targetSpeedMs = desiredKmh / 3.6;
       const isBrake =
         arrived ||
@@ -1758,29 +1760,63 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
         fcwWarning ||
         (gb !== 'R' && targetSpeedMs < speedMs - 1.2);
 
+      const simDriveStyle: DriveStyleMode =
+        gb === 'S'
+          ? 'sport'
+          : mode.style === 'sport'
+            ? 'sport'
+            : mode.style === 'eco'
+              ? 'eco'
+              : 'normal';
+
+      let simThrottle = 0;
+      let simBrake = 0;
       if (arrived || gb === 'P' || gb === 'N' || !engOn || fob.isLocked || isParkedStopRef.current) {
-        const stopDecel = gb === 'P' || steerKeys.down ? 14 : 7.5;
-        if (speedMs > 0) speedMs = Math.max(0, speedMs - stopDecel * simDt);
-        else if (speedMs < 0) speedMs = Math.min(0, speedMs + stopDecel * simDt);
+        simThrottle = gb === 'P' || gb === 'N' ? (steerKeys.up && !fob.isLocked && engOn ? 1.0 : 0) : 0;
+        simBrake = gb === 'P' || steerKeys.down || arrived || isParkedStopRef.current ? 1.0 : 0;
       } else if (gb === 'R') {
-        const diff = targetSpeedMs - speedMs;
-        if (diff < 0) {
-          speedMs += Math.max(diff, -4.4 * mode.accelMult * simDt);
-        } else {
-          const rBrake = steerKeys.down ? 14 : 8.5;
-          speedMs += Math.min(diff, rBrake * simDt);
+        if (steerKeys.up && !steerKeys.down) simThrottle = 0.85;
+        if (steerKeys.down) simBrake = 1.0;
+      } else if (steerKeys.down) {
+        simBrake = 1.0;
+      } else if (fcwWarning && adas.hasAebBraking) {
+        simBrake = 1.0;
+      } else if (steerKeys.up && !arrived) {
+        simThrottle = 1.0;
+        if (curKmh > desiredKmh + 3) {
+          simThrottle = 0;
+          simBrake = clampVal((curKmh - desiredKmh) / 35, 0.15, 0.75);
         }
-      } else {
-        const diff = targetSpeedMs - speedMs;
-        if (diff > 0) {
-          const autoAccel =
-            4.8 * mode.accelMult * (gb === 'S' ? 1.18 : 1.0) * sportBoostMult * accelPower;
-          speedMs += Math.min(diff, autoAccel * simDt);
-        } else {
-          const brakeDecel = fcwWarning && adas.hasAebBraking ? 16.5 : steerKeys.down ? 14.5 : 8.5;
-          speedMs += Math.max(diff, -brakeDecel * simDt);
-        }
+      } else if (curKmh < desiredKmh - 0.5) {
+        simThrottle = clampVal((desiredKmh - curKmh) * 0.085, 0.08, 0.72);
+      } else if (curKmh > desiredKmh + 3) {
+        simBrake = clampVal((curKmh - desiredKmh) / 28, 0.15, 0.85);
       }
+
+      const physSteps = Math.max(1, Math.min(4, Math.ceil(simDt / 0.025)));
+      const stepDt = simDt / physSteps;
+      for (let ps = 0; ps < physSteps; ps++) {
+        stepVehicleLongitudinalPhysics(
+          physSim,
+          activePhysSpec,
+          {
+            throttle: simThrottle,
+            brake: simBrake,
+            handbrake: gb === 'P' || isParkedStopRef.current,
+            selector: gb,
+            engineRunning: engOn && !fob.isLocked,
+            driveStyle: simDriveStyle,
+            shiftRpmFactor: mode.shiftRpmFactor,
+            fuelPowerMult: activeCar.fuelQuality === 'premium' ? 1.05 : 1.0,
+            externalSpeedCapKmh:
+              gb === 'D' || gb === 'S'
+                ? Math.max(10, desiredKmh)
+                : activePhysSpec.computedTopSpeedKmh,
+          },
+          stepDt
+        );
+      }
+      speedMs = physSim.speedMs;
 
       // 3. Proportional Speed-Based Turning Physics (Vehicle Heading Angle & Lateral Position)
       const speedKmh = speedMs * 3.6;
@@ -1830,62 +1866,23 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
       worldDistanceM = Math.max(0, worldDistanceM + dz);
       worldDistanceMRef.current = worldDistanceM;
 
-      // 4. Engine RPM, Automatic Gear Shifts, Stationary Revving in P/N, and Exhaust Pops & Bangs
-      const idleRpm = !engOn ? 0 : gb === 'S' || mode.style === 'sport' ? 980 : 820;
-      const gears = [0, 32, 62, 96, 134, 178, 225, 290];
-      let gearNum = 1;
-      for (let g = 1; g < gears.length; g++) {
-        if (absSpeedKmh > gears[g] * mode.shiftRpmFactor) {
-          gearNum = Math.min(7, g + 1);
-        }
-      }
+      // 4. Engine RPM, Real Simulated Gear Shifts, Stationary Revving in P/N, and Exhaust Pops & Bangs
+      const gearNum = physSim.gearNum;
+      currentRpm = Math.round(physSim.rpm);
 
-      if (!engOn) {
-        currentRpm += (0 - currentRpm) * Math.min(1, dt * 8);
-      } else if (gb === 'P' || gb === 'N') {
-        // Stationary engine revving in P or N!
-        if (steerKeys.up && !fob.isLocked) {
-          const targetRevRpm = maxRpm * 0.94;
-          currentRpm += (targetRevRpm - currentRpm) * Math.min(1, dt * 8.5);
-          if (now - lastRevAudioMs > 180) {
-            lastRevAudioMs = now;
-            playEngineRevAudio(currentRpm, maxRpm, flapsOpen);
-          }
-        } else {
-          // Trigger Pops & Bangs when releasing throttle from high RPM in P/N with open flaps
-          if (prevGasPressed && currentRpm > 3600 && flapsOpen && now - lastPopsAudioMs > 420) {
-            lastPopsAudioMs = now;
-            popsBangsTimerSec = 0.85;
-            playExhaustPopsAndBangsAudio(1.0);
-          }
-          currentRpm += (idleRpm - currentRpm) * Math.min(1, dt * 5.2);
-        }
-      } else if (gb === 'R') {
-        const revFrac = Math.min(1, absSpeedKmh / 36);
-        const targetRpm = idleRpm + revFrac * (maxRpm * 0.58) + (steerKeys.up ? 750 : 0);
-        currentRpm += (targetRpm - currentRpm) * Math.min(1, dt * 9);
-      } else {
-        const prevThreshold = (gears[gearNum - 1] || 0) * mode.shiftRpmFactor;
-        const nextThreshold = (gears[gearNum] || 280) * mode.shiftRpmFactor;
-        const gearFrac = Math.max(
-          0,
-          Math.min(1, (absSpeedKmh - prevThreshold) / Math.max(16, nextThreshold - prevThreshold))
-        );
-        const sportRpmFloor = gb === 'S' || mode.style === 'sport' ? 1850 : 1150;
-        const targetRpm =
-          absSpeedKmh < 1.2
-            ? idleRpm
-            : idleRpm +
-              sportRpmFloor +
-              gearFrac * (maxRpm * mode.shiftRpmFactor - sportRpmFloor - 900) +
-              (steerKeys.up ? 650 : 0);
-
-        if (prevGasPressed && !steerKeys.up && currentRpm > 4100 && flapsOpen && now - lastPopsAudioMs > 500) {
+      if (engOn && (gb === 'P' || gb === 'N')) {
+        if (steerKeys.up && !fob.isLocked && now - lastRevAudioMs > 180) {
+          lastRevAudioMs = now;
+          playEngineRevAudio(currentRpm, maxRpm, flapsOpen);
+        } else if (prevGasPressed && !steerKeys.up && currentRpm > 3200 && flapsOpen && now - lastPopsAudioMs > 420) {
           lastPopsAudioMs = now;
-          popsBangsTimerSec = 0.78;
-          playExhaustPopsAndBangsAudio(0.9);
+          popsBangsTimerSec = 0.85;
+          playExhaustPopsAndBangsAudio(1.0);
         }
-        currentRpm += (Math.min(maxRpm, targetRpm) - currentRpm) * Math.min(1, dt * 10);
+      } else if (engOn && prevGasPressed && !steerKeys.up && currentRpm > 3900 && flapsOpen && now - lastPopsAudioMs > 500) {
+        lastPopsAudioMs = now;
+        popsBangsTimerSec = 0.78;
+        playExhaustPopsAndBangsAudio(0.9);
       }
       prevGasPressed = steerKeys.up;
 

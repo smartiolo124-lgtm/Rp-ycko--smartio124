@@ -49,6 +49,7 @@ import {
   upgradeCarAcTier,
 } from '../game/engine';
 import { MechanicFacilityType, MechanicTuningPatch, SaveGame } from '../game/types';
+import { resolveVehiclePhysicsSpec } from '../game/vehiclePhysics';
 import { Car2DViewer } from './Car2DViewer';
 
 export interface AutoCentrumModalProps {
@@ -322,6 +323,25 @@ export const AutoCentrumModal: React.FC<AutoCentrumModalProps> = ({
     draftWheelPresetId,
     draftPaintPresetId,
   ]);
+
+  const stockPhysPreview = useMemo(
+    () => (selectedCar ? resolveVehiclePhysicsSpec({ car: selectedCar }) : null),
+    [selectedCar]
+  );
+
+  const tunedPhysPreview = useMemo(() => {
+    if (!selectedCar || !previewConfig) return null;
+    return resolveVehiclePhysicsSpec({
+      car: selectedCar,
+      config: {
+        ...previewConfig,
+        torqueNm: undefined,
+        topSpeedKmh: undefined,
+        massKg: undefined,
+      },
+      chipTuningStage: draftChipStage,
+    });
+  }, [selectedCar, previewConfig, draftChipStage]);
 
   const warrantyStatus = selectedCar ? getCarWarrantyStatus(selectedCar, save.currentDate) : null;
   const warrantyOffers = selectedCar
@@ -891,12 +911,32 @@ export const AutoCentrumModal: React.FC<AutoCentrumModalProps> = ({
                         year={selectedCar.year}
                         compact
                       />
-                      <div className="mt-2.5 grid grid-cols-3 gap-2 text-center text-xs border-t border-slate-200 dark:border-slate-800 pt-2.5">
+                      <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs border-t border-slate-200 dark:border-slate-800 pt-2.5">
                         <div>
-                          <div className="text-[10px] uppercase text-slate-500">Moc (KM)</div>
+                          <div className="text-[10px] uppercase text-slate-500">Moc / Moment</div>
                           <div className="font-mono font-black text-amber-600 dark:text-amber-400">
                             {selectedCar.config.hp} → {previewConfig.hp} KM
                           </div>
+                          {stockPhysPreview && tunedPhysPreview && (
+                            <div className="text-[10px] font-mono text-slate-500">
+                              {stockPhysPreview.torqueNm} → {tunedPhysPreview.torqueNm} Nm
+                            </div>
+                          )}
+                        </div>
+                        <div>
+                          <div className="text-[10px] uppercase text-slate-500">0–100 / Vmax</div>
+                          {stockPhysPreview && tunedPhysPreview ? (
+                            <>
+                              <div className="font-mono font-bold text-sky-600 dark:text-sky-400">
+                                {stockPhysPreview.computedZeroToHundredSec.toFixed(1)} → {tunedPhysPreview.computedZeroToHundredSec.toFixed(1)} s
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-500">
+                                {stockPhysPreview.computedTopSpeedKmh} → {tunedPhysPreview.computedTopSpeedKmh} km/h
+                              </div>
+                            </>
+                          ) : (
+                            <div className="font-mono font-bold">—</div>
+                          )}
                         </div>
                         <div>
                           <div className="text-[10px] uppercase text-slate-500">Szyby / Stage</div>

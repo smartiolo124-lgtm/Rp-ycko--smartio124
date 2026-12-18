@@ -1104,7 +1104,85 @@ export type BankLoanProductId =
   | 'private_lender'
   | 'consolidation'
   | 'business_vip'
-  | 'mortgage_flex';
+  | 'mortgage_flex'
+  | 'cash_pkobp'
+  | 'cash_vistula'
+  | 'car_mbank_moto'
+  | 'car_vistula'
+  | 'car_pkobp'
+  | 'mortgage_bph'
+  | 'mortgage_pkobp'
+  | 'investment_vistula'
+  | 'investment_mbank'
+  | 'consolidation_pkobp'
+  | 'consolidation_mbank'
+  | 'biz_working_mbank'
+  | 'biz_working_agro'
+  | 'biz_working_pkobp'
+  | 'biz_investment_mbank'
+  | 'biz_investment_agro'
+  | 'short_term_szybkakasa'
+  | 'short_term_mbank'
+  | 'non_bank_capitalfast'
+  | 'non_bank_extraloan'
+  | 'non_bank_szybkakasa'
+  | 'leasing_car_euro'
+  | 'leasing_car_mbank'
+  | 'leasing_machinery_agro'
+  | 'leasing_machinery_euro';
+
+export type BankInstitutionId =
+  | 'mbank'
+  | 'pkobp'
+  | 'vistula'
+  | 'bph_hipoteczny'
+  | 'agro_biznes'
+  | 'euroleasing'
+  | 'szybkakasa'
+  | 'capitalfast'
+  | 'extraloan';
+
+export type FinancingCategory =
+  | 'cash'
+  | 'car'
+  | 'mortgage'
+  | 'business_working'
+  | 'business_investment'
+  | 'investment'
+  | 'consolidation'
+  | 'leasing_car'
+  | 'leasing_machinery'
+  | 'overdraft_personal'
+  | 'overdraft_business'
+  | 'short_term'
+  | 'non_bank';
+
+export type InstallmentType = 'equal' | 'decreasing';
+
+export type CollateralType =
+  | 'none'
+  | 'savings_pledge'
+  | 'portfolio_pledge'
+  | 'vehicle'
+  | 'real_estate'
+  | 'business_plot';
+
+export type GuarantorOptionId =
+  | 'none'
+  | 'mama_guarantor'
+  | 'mama_coborrower'
+  | 'tata_guarantor'
+  | 'tata_coborrower'
+  | 'partner_coborrower'
+  | 'business_partner';
+
+export type CollectionStage =
+  | 'none'
+  | 'reminder'
+  | 'payment_demand'
+  | 'windykacja'
+  | 'bailiff'
+  | 'insolvent';
 
 export interface LoanProduct {
   id: BankLoanProductId;
@@ -1136,6 +1214,180 @@ export interface BankLoan {
   missedPayments: number;
   penaltyAccrued: number;
   status: 'active' | 'overdue' | 'collection' | 'paid';
+  bankId?: BankInstitutionId;
+  financingCategory?: FinancingCategory;
+  scope?: 'personal' | 'business';
+  installmentType?: InstallmentType;
+  commissionFee?: number;
+  downPaymentAmount?: number;
+  collateralType?: CollateralType;
+  collateralAssetId?: string;
+  collateralLabel?: string;
+  collateralValue?: number;
+  coBorrowerName?: string;
+  guarantorName?: string;
+  guarantorRole?: GuarantorOptionId;
+  negotiatedDiscountPct?: number;
+  baseApr?: number;
+  paidInstallmentsCount?: number;
+  totalInterestPaid?: number;
+  earlyRepaymentCount?: number;
+  refinancedFromLoanIds?: string[];
+  collectionStage?: CollectionStage;
+  paymentDemandDate?: string;
+  isNonBank?: boolean;
+}
+
+export interface OverdraftFacility {
+  active: boolean;
+  bankId: BankInstitutionId;
+  bankName: string;
+  limitPln: number;
+  usedPln: number;
+  apr: number;
+  accruedInterestPln: number;
+  grantedDate: string | null;
+  lastInterestBilledMonth?: string | null;
+  missedInterestCount: number;
+  status: 'inactive' | 'active' | 'frozen' | 'collection';
+}
+
+export interface LeasingContract {
+  id: string;
+  kind: 'car' | 'machinery';
+  bankId: BankInstitutionId;
+  lessorName: string;
+  assetName: string;
+  machineryId?: string;
+  scope: 'personal' | 'business';
+  assetValuePln: number;
+  downPaymentPln: number;
+  financedAmountPln: number;
+  monthlyPaymentPln: number;
+  buyoutPricePln: number;
+  apr: number;
+  totalMonths: number;
+  remainingMonths: number;
+  remainingDebtPln: number;
+  startDate: string;
+  nextDueDate: string;
+  missedPayments: number;
+  penaltyAccrued: number;
+  status: 'active' | 'overdue' | 'collection' | 'bought_out' | 'repossessed';
+  dailyRevenueBoostPln?: number;
+  dailyCostReductionPct?: number;
+}
+
+export type BikEventType =
+  | 'on_time_payment'
+  | 'early_payoff'
+  | 'late_payment'
+  | 'payment_demand'
+  | 'collection'
+  | 'bailiff'
+  | 'inquiry_approved'
+  | 'inquiry_rejected'
+  | 'refinance'
+  | 'insolvency'
+  | 'overdraft'
+  | 'other';
+
+export interface BikHistoryEntry {
+  id: string;
+  date: string;
+  eventType: BikEventType;
+  title: string;
+  detail: string;
+  delta0to100: number;
+  scoreAfter0to100: number;
+  loanId?: string;
+}
+
+export interface CreditApplicationRecord {
+  id: string;
+  date: string;
+  bankId: BankInstitutionId;
+  bankName: string;
+  productId: string;
+  productName: string;
+  financingCategory: FinancingCategory;
+  scope: 'personal' | 'business';
+  requestedAmount: number;
+  downPaymentPln: number;
+  termMonths: number;
+  offeredApr: number;
+  approved: boolean;
+  reasons: string[];
+  bikScoreAtDecision: number;
+  dtiAtDecisionPct: number;
+  coBorrowerOrGuarantor?: string;
+  collateralLabel?: string;
+}
+
+export interface LoanRepaymentHistoryEntry {
+  id: string;
+  date: string;
+  loanId: string;
+  loanName: string;
+  lender: string;
+  kind:
+    | 'scheduled'
+    | 'manual'
+    | 'early_partial'
+    | 'early_full'
+    | 'consolidated'
+    | 'refinanced'
+    | 'garnished'
+    | 'missed';
+  amountPln: number;
+  principalPartPln: number;
+  interestPartPln: number;
+  penaltyPartPln: number;
+  remainingAfterPln: number;
+}
+
+export interface CollectionDemandNotice {
+  id: string;
+  date: string;
+  loanId: string;
+  loanName: string;
+  lender: string;
+  stage: 'payment_demand' | 'termination' | 'windykacja' | 'bailiff' | 'insolvency';
+  amountDemandedPln: number;
+  dueByDate: string;
+  message: string;
+  resolved: boolean;
+}
+
+export interface InsolvencyState {
+  isInsolvent: boolean;
+  declaredDate: string | null;
+  rehabilitationUntilDate: string | null;
+  writtenOffDebtTotalPln: number;
+  garnishedTotalPln: number;
+  seizedAssetsLog: string[];
+  insolvencyCount: number;
+}
+
+export interface AprNegotiationRecord {
+  discountPct: number;
+  attempts: number;
+  lastDate: string;
+  locked: boolean;
+  note: string;
+}
+
+export interface BankingSystemState {
+  bikScore: number; // 0-100
+  bikHistory: BikHistoryEntry[];
+  creditApplications: CreditApplicationRecord[];
+  repaymentHistory: LoanRepaymentHistoryEntry[];
+  collectionNotices: CollectionDemandNotice[];
+  personalOverdraft: OverdraftFacility;
+  businessOverdraft: OverdraftFacility;
+  leasingContracts: LeasingContract[];
+  insolvency: InsolvencyState;
+  negotiationCache: Record<string, AprNegotiationRecord>;
 }
 
 export type CarLoanApplicationStatus =
@@ -2454,9 +2706,10 @@ export interface SaveGame {
   p2pCarRental?: import('./p2pCarRentalTypes').P2PCarRentalState;
   healthAndWelfare?: import('./healthWelfare').HealthAndWelfareState;
 
-  // Loans
+  // Loans & Comprehensive Banking System
   familyLoans: FamilyLoan[];
   bankLoans: BankLoan[];
+  banking?: BankingSystemState;
   blikRequests?: BlikRequestRecord[];
   carLoanApplications?: CarLoanApplication[];
   familyLoansRepaidOnTime: number;

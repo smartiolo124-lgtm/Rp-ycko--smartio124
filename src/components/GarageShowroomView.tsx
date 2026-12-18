@@ -60,6 +60,7 @@ import {
   ShowroomBrandName,
   STANDARD_GSR2_SAFETY_SYSTEMS,
 } from '../game/cars';
+import { resolveVehiclePhysicsSpec } from '../game/vehiclePhysics';
 import {
   buyCarSafetyPackage,
   buyOlxCar,
@@ -362,17 +363,17 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
     return calculateModelConfiguration(activeModel, activeDraft);
   }, [activeModel, activeDraft]);
 
-  const configuredZeroToHundred = useMemo(
+  const configuredPhysics = useMemo(
     () =>
-      configured
-        ? estimateZeroToHundred(
-            configured.totalHp,
-            configured.config.bodyType,
-            configured.config.drive
-          )
-        : '—',
-    [configured]
+      activeModel && configured
+        ? resolveVehiclePhysicsSpec({ model: activeModel, config: configured.config })
+        : null,
+    [activeModel, configured]
   );
+
+  const configuredZeroToHundred = configuredPhysics
+    ? `${configuredPhysics.computedZeroToHundredSec.toFixed(1)} s`
+    : '—';
 
   // Strict model-filtered options for Stage B configurator
   const allowedWheelSizes = useMemo(() => {
@@ -1319,16 +1320,15 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                       </div>
                       <div className="flex justify-between py-2">
                         <span className="text-slate-500 dark:text-slate-400">
-                          {activeOwnedCar.motoSpec ? 'Moc / V-max' : 'Moc / 0–100 km/h'}
+                          {activeOwnedCar.motoSpec ? 'Moc / V-max' : 'Osiągi (Moc / Nm / 0–100 / Vmax)'}
                         </span>
-                        <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                        <span className="font-mono font-medium tabular-nums text-right text-slate-900 dark:text-slate-100">
                           {activeOwnedCar.motoSpec
                             ? `${activeOwnedCar.motoSpec.hp} KM (${activeOwnedCar.motoSpec.kw} kW) · ${activeOwnedCar.motoSpec.topSpeedKmh} km/h`
-                            : `${activeOwnedCar.config.hp} KM · ${estimateZeroToHundred(
-                                activeOwnedCar.config.hp,
-                                activeOwnedCar.config.bodyType,
-                                activeOwnedCar.config.drive
-                              )}`}
+                            : (() => {
+                                const phys = resolveVehiclePhysicsSpec({ car: activeOwnedCar });
+                                return `${phys.hp} KM · ${phys.torqueNm} Nm · ${phys.computedZeroToHundredSec.toFixed(1)} s · ${phys.computedTopSpeedKmh} km/h (${phys.massKg} kg)`;
+                              })()}
                         </span>
                       </div>
                       {activeOwnedCar.config.interiorName && (
@@ -2237,7 +2237,11 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                     const savedDraft = save.savedModelConfigs?.[m.id];
                     const previewRes = calculateModelConfiguration(m, savedDraft);
                     const hasCustomSave = Boolean(savedDraft);
-                    const estAccel = estimateZeroToHundred(m.baseHp, m.bodyType, m.drive);
+                    const cardPhys = resolveVehiclePhysicsSpec({ model: m, config: previewRes.config });
+                    const estAccel = estimateZeroToHundred(m.baseHp, m.bodyType, m.drive, {
+                      model: m,
+                      config: previewRes.config,
+                    });
 
                     return (
                       <div
@@ -2261,7 +2265,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center justify-between gap-1">
                               <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                                {m.seriesLabel} · {m.segment} · {m.baseHp} KM · {m.drive}
+                                {m.seriesLabel} · {m.segment} · {m.baseHp} KM · {cardPhys.torqueNm} Nm · {m.drive}
                               </p>
                               <div className="flex items-center gap-1 shrink-0">
                                 {(m.fuelType === 'Elektryczny' || previewRes.config.fuelType === 'Elektryczny') && (
@@ -2280,7 +2284,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                               {m.brand} {m.model}
                             </h4>
                             <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                              {m.powertrain} · 0–100 km/h: {estAccel}
+                              {m.powertrain} · 0–100: {estAccel} · Vmax {cardPhys.computedTopSpeedKmh} km/h
                             </p>
                             {m.isDeliveryVan && typeof previewRes.config.cargoVolumeM3 === 'number' && (
                               <p className="text-[11px] font-mono text-sky-700 dark:text-sky-300 tabular-nums pt-0.5">
@@ -2359,7 +2363,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                       {activeModel.brand} {activeModel.model}
                     </h3>
                     <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate tabular-nums">
-                      {activeModel.seriesLabel} · {activeModel.powertrain} · {configured.totalHp} KM · 0–100: {configuredZeroToHundred} · {activeModel.drive}
+                      {activeModel.seriesLabel} · {activeModel.powertrain} · {configured.totalHp} KM{configuredPhysics ? ` · ${configuredPhysics.torqueNm} Nm · ${configuredPhysics.massKg} kg · Vmax ${configuredPhysics.computedTopSpeedKmh} km/h` : ''} · 0–100: {configuredZeroToHundred} · {activeModel.drive}
                     </p>
                   </div>
                 </div>
@@ -3482,6 +3486,17 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                     {liveOlxListing.config.engineLabel} ({liveOlxListing.config.hp} KM)
                   </span>
                 </div>
+                {(() => {
+                  const olxPhys = resolveVehiclePhysicsSpec({ listing: liveOlxListing });
+                  return (
+                    <div className="flex justify-between py-2">
+                      <span className="text-slate-500">Moment / Masa / Osiągi</span>
+                      <span className="font-mono font-medium text-right">
+                        {olxPhys.torqueNm} Nm · {olxPhys.massKg} kg · 0–100: {olxPhys.computedZeroToHundredSec.toFixed(1)} s · Vmax {olxPhys.computedTopSpeedKmh} km/h
+                      </span>
+                    </div>
+                  );
+                })()}
                 <div className="flex justify-between py-2">
                   <span className="text-slate-500">Skrzynia / Napęd</span>
                   <span className="font-medium text-right">

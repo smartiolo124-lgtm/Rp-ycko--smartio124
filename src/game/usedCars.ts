@@ -1,4 +1,5 @@
 import { CarBodyType, CarConfiguration, OlxCarListing, computeCargoVolumeM3, formatCargoDimensionsLabel } from './cars';
+import { resolveVehiclePhysicsSpec } from './vehiclePhysics';
 
 export type UsedCarTier = 1 | 2 | 3 | 4 | 5;
 
@@ -67,6 +68,7 @@ export interface UsedCarEngineSpec {
   label: string;
   displacementCc: number;
   hp: number;
+  torqueNm?: number;
   fuels: FuelType[];
   gearboxes: string[];
   tierScore: number; // 0..1 relative desirability within this model
@@ -3327,7 +3329,22 @@ export function generateSingleUsedCarListing(
     cargoCatalogVolumeNote: cargoVariant?.catalogVolumeNote,
     gvwKg: cargoVariant?.gvwKg,
     payloadKg: cargoVariant?.payloadKg,
+    gearbox,
   };
+
+  const resolvedPhysics = resolveVehiclePhysicsSpec({
+    config,
+    usedModel: model,
+    usedEngine: engine,
+    year,
+    fuelType: fuel,
+    gearbox,
+  });
+  config.torqueNm = resolvedPhysics.torqueNm;
+  config.massKg = resolvedPhysics.massKg;
+  config.topSpeedKmh = resolvedPhysics.computedTopSpeedKmh;
+  config.redlineRpm = resolvedPhysics.redlineRpm;
+  config.aspiration = resolvedPhysics.aspiration;
 
   const payRoll = Math.random();
   const sellerPaymentMethod: OlxCarListing['sellerPaymentMethod'] =

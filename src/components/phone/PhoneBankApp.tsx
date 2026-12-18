@@ -93,6 +93,18 @@ import {
   getCurrentBankAmlDisplayStatus,
   getUnreadBankAmlCount,
 } from '../../game/bankAmlSystem';
+import { BANK_FINANCING_OFFERS, getBankOfferById } from '../../game/bankingCatalog';
+import {
+  computeBusinessCreditProfile,
+  drawFromOverdraft,
+  executeCreditApplication,
+  getBankingState,
+  getBikScore0to100,
+  getBikTierLabel,
+  makeEarlyLoanRepayment,
+  repayOverdraft,
+  simulateCreditApplication,
+} from '../../game/bankingSystem';
 import { PhoneBankAmlTab } from './PhoneBankAmlTab';
 import { FleetFuelAndOcStatusCard } from '../FleetFuelAndOcStatusCard';
 
@@ -335,47 +347,54 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
   const hasEtatJob = activeJob?.category === 'etat' && !hasCriminalConviction(save);
 
   const loanCapacity = useMemo(() => getLoanCreditCapacity(save), [save]);
-  const selectedLoanProd =
-    LOAN_PRODUCTS.find((p) => p.id === selectedLoanProdId) ?? LOAN_PRODUCTS[0];
-  const effectiveMaxBankLoan = Math.min(
-    selectedLoanProd.maxAmount,
-    Math.max(selectedLoanProd.minAmount, loanCapacity.remainingCapacity)
-  );
-  const clampedBankLoanAmount = Math.max(
-    selectedLoanProd.minAmount,
-    Math.min(effectiveMaxBankLoan, bankLoanAmount)
-  );
+  const bankingState = useMemo(() => getBankingState(save), [save]);
+  const bik100 = useMemo(() => getBikScore0to100(save), [save]);
+  const bikTier = useMemo(() => getBikTierLabel(bik100), [bik100]);
+  const bizCredit = useMemo(() => computeBusinessCreditProfile(save), [save]);
+
+  const selectedLoanProd = useMemo(() => getBankOfferById(selectedLoanProdId), [selectedLoanProdId]);
   const activeBankLoanTerm = selectedLoanProd.termOptions.includes(bankLoanMonths)
     ? bankLoanMonths
     : selectedLoanProd.termOptions[0];
+  const clampedBankLoanAmount = Math.max(
+    selectedLoanProd.minAmount,
+    Math.min(selectedLoanProd.maxAmount, bankLoanAmount)
+  );
+  const phoneSimulation = useMemo(
+    () =>
+      simulateCreditApplication(save, {
+        offerId: selectedLoanProd.id,
+        amount: clampedBankLoanAmount,
+        termMonths: activeBankLoanTerm,
+      }),
+    [save, selectedLoanProd.id, clampedBankLoanAmount, activeBankLoanTerm]
+  );
 
   const handleSelectLoanProd = (id: BankLoanProductId) => {
-    const nextProd = LOAN_PRODUCTS.find((p) => p.id === id) ?? LOAN_PRODUCTS[0];
-    const nextMax = Math.min(
-      nextProd.maxAmount,
-      Math.max(nextProd.minAmount, loanCapacity.remainingCapacity)
-    );
+    const nextProd = getBankOfferById(id);
     setSelectedLoanProdId(id);
-    setBankLoanAmount(
-      Math.min(nextMax, Math.max(nextProd.minAmount, Math.round((nextMax * 0.4) / 500) * 500))
+    const defaultAmt = Math.min(
+      nextProd.maxAmount,
+      Math.max(nextProd.minAmount, Math.round((nextProd.minAmount * 2) / 500) * 500)
     );
+    setBankLoanAmount(defaultAmt);
     setBankLoanMonths(nextProd.termOptions[0]);
   };
 
   const handleTakeBankLoan = (
-    productId: (typeof LOAN_PRODUCTS)[number]['id'],
+    productId: BankLoanProductId,
     amount: number,
     months: number
   ) => {
-    const res = takeBankLoan(save, productId, amount, months);
-    if (res.error) {
-      setNotice({ ok: false, text: res.error });
-      return;
-    }
+    const res = executeCreditApplication(save, {
+      offerId: productId,
+      amount,
+      termMonths: months,
+    });
     onUpdateSave(res.nextState);
     setNotice({
-      ok: true,
-      text: res.message || 'Uruchomiono pożyczkę bankową (mBank) — środki przelane na konto.',
+      ok: res.approved,
+      text: res.message,
     });
   };
 
@@ -856,8 +875,9 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                         <p className="text-[11px] text-slate-600 dark:text-slate-400 pt-0.5 tabular-nums">
                           scoring BIK:{' '}
                           <strong className="font-semibold text-slate-900 dark:text-slate-100">
-                            {save.creditScore} pkt
-                          </strong>
+                            {bik100}/100 pkt
+                          </strong>{' '}
+                          ({save.creditScore}/850)
                         </p>
                       </div>
 
@@ -1028,10 +1048,10 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
             <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3 flex items-center justify-between gap-2 shadow-2xs">
               <div className="min-w-0">
                 <p className="text-xs font-bold text-slate-900 dark:text-white">
-                  💳 Pożyczki i Kredyty (do 1 000 000 zł)
+                  💳 Kredyty, Pożyczki i Debety
                 </p>
                 <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                  Scoring BIK: <strong className="font-mono text-slate-800 dark:text-slate-200">{save.creditScore} pkt</strong> · Zadłużenie: <strong className="font-mono text-[#ae0018] dark:text-rose-400">{formatPLN(bankDebt)}</strong>
+                  BIK: <strong className="font-mono text-slate-800 dark:text-slate-200">{bik100}/100 pkt</strong> · Dług: <strong className="font-mono text-[#ae0018] dark:text-rose-400">{formatPLN(bankDebt)}</strong>
                 </p>
               </div>
               <button
@@ -1501,9 +1521,52 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
 
             {paymentMode === 'repay' && (
               <div className="space-y-2.5">
+                {bankingState.personalOverdraft.active && (
+                  <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-900 dark:text-white">
+                        Debet na koncie osobistym ({bankingState.personalOverdraft.bankName})
+                      </span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                        {formatPLN(Math.max(0, bankingState.personalOverdraft.limitPln - bankingState.personalOverdraft.usedPln))} wolne
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                      Limit: {formatPLN(bankingState.personalOverdraft.limitPln)} · Wykorzystano: {formatPLN(bankingState.personalOverdraft.usedPln + bankingState.personalOverdraft.accruedInterestPln)}
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = drawFromOverdraft(save, 'personal', 500);
+                          setNotice({ ok: !res.error, text: res.error || res.message || '' });
+                          if (!res.error) onUpdateSave(res.nextState);
+                        }}
+                        className="rounded-full border border-slate-300 dark:border-slate-700 px-3 py-1 text-[10px] font-semibold cursor-pointer"
+                      >
+                        Wypłać +500 zł
+                      </button>
+                      {bankingState.personalOverdraft.usedPln + bankingState.personalOverdraft.accruedInterestPln > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const owed = bankingState.personalOverdraft.usedPln + bankingState.personalOverdraft.accruedInterestPln;
+                            const res = repayOverdraft(save, 'personal', owed);
+                            setNotice({ ok: !res.error, text: res.error || res.message || '' });
+                            if (!res.error) onUpdateSave(res.nextState);
+                          }}
+                          className="rounded-full bg-[#008520] text-white px-3 py-1 text-[10px] font-semibold cursor-pointer"
+                        >
+                          Spłać całość
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3.5 space-y-2">
                   <p className="text-xs font-bold text-slate-900 dark:text-white">
-                    Aktywne kredyty bankowe ({activeBankLoans.length}/5)
+                    Aktywne kredyty i pożyczki ({activeBankLoans.length})
                   </p>
                   {activeBankLoans.length === 0 ? (
                     <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1522,20 +1585,35 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                             </span>
                           </div>
                           <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
-                            Rata: {formatPLN(l.monthlyInstallment)} · Do: {formatShortDatePL(l.nextDueDate)}
+                            {l.lender} · Rata: {formatPLN(l.monthlyInstallment)} · Do: {formatShortDatePL(l.nextDueDate)}
                           </p>
-                          <div className="flex gap-2">
+                          <div className="flex flex-wrap gap-1.5">
                             <button
                               type="button"
                               onClick={() => handleRepayBank(l.id, false)}
-                              className="rounded-full bg-[#ae0018] text-white px-3 py-1 text-[10px] font-semibold cursor-pointer"
+                              className="rounded-full bg-[#ae0018] text-white px-2.5 py-1 text-[10px] font-semibold cursor-pointer"
                             >
                               Spłać ratę
                             </button>
                             <button
                               type="button"
+                              onClick={() => {
+                                const res = makeEarlyLoanRepayment(save, l.id, {
+                                  mode: 'partial',
+                                  customAmount: 500,
+                                  recalculateMode: 'lower_installment',
+                                });
+                                setNotice({ ok: !res.error, text: res.error || res.message || '' });
+                                if (!res.error) onUpdateSave(res.nextState);
+                              }}
+                              className="rounded-full border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 px-2.5 py-1 text-[10px] font-semibold cursor-pointer"
+                            >
+                              Nadpłać 500 zł
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => handleRepayBank(l.id, true)}
-                              className="rounded-full border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 px-3 py-1 text-[10px] font-semibold cursor-pointer"
+                              className="rounded-full border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 px-2.5 py-1 text-[10px] font-semibold cursor-pointer"
                             >
                               Spłać całość
                             </button>
@@ -1582,44 +1660,27 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                   )}
                 </div>
 
-                {/* New Bank Loan Application Section inside mBank */}
+                {/* New Bank & Non-Bank Loan Application Section inside mBank */}
                 <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3.5 space-y-3">
                   <div className="space-y-1">
                     <p className="text-xs font-bold text-slate-900 dark:text-white">
-                      💳 Wnioskuj o nową pożyczkę w mBanku ({LOAN_PRODUCTS.length} ofert)
+                      💳 Oferty kredytowe i pozabankowe ({BANK_FINANCING_OFFERS.length} ofert)
                     </p>
                     <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Wiek {playerAgeYears} lat (18+) · BIK {save.creditScore} pkt ·{' '}
-                      {hasEtatJob ? 'Etat aktywny' : 'Brak etatu / wpis KRK'}
+                      Wiek {playerAgeYears} lat · BIK {bik100}/100 ({bikTier.label}) ·{' '}
+                      {hasEtatJob ? 'Etat aktywny' : bizCredit.active ? `mBiznes (${bizCredit.businessRatingLabel})` : 'Brak etatu'}
                     </p>
-                    <div className="rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 px-2.5 py-1.5 text-[10px] space-y-0.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-slate-500 dark:text-slate-400">Zdolność kredytowa:</span>
-                        <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                          {formatPLN(loanCapacity.remainingCapacity)} / {formatPLN(loanCapacity.maxTotalCreditCapacity)}
-                        </span>
-                      </div>
-                      <p className="text-[9.5px] text-amber-700 dark:text-amber-300 leading-snug">
-                        {loanCapacity.summaryLabel}
-                        {loanCapacity.youngAgeBikSurcharge > 0
-                          ? ` · W młodym wieku bank wymaga +${loanCapacity.youngAgeBikSurcharge} pkt BIK.`
-                          : ''}
+                    {activeBankLoans.length > 0 && (
+                      <p className="text-[9.5px] text-sky-700 dark:text-sky-300 leading-snug">
+                        Masz aktywny kredyt — pożyczki pozabankowe (SzybkaKasa, CapitalFast, ExtraPożyczka 24/7) pozostają dostępne!
                       </p>
-                    </div>
+                    )}
                   </div>
 
                   {/* Product Selector List */}
-                  <div className="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto pr-0.5">
-                    {LOAN_PRODUCTS.map((prod) => {
+                  <div className="grid grid-cols-1 gap-1.5 max-h-52 overflow-y-auto pr-0.5">
+                    {BANK_FINANCING_OFFERS.map((prod) => {
                       const isSelected = prod.id === selectedLoanProd.id;
-                      const reqBik = getEffectiveProductMinBik(prod, loanCapacity);
-                      const prodCapMax = Math.min(prod.maxAmount, loanCapacity.remainingCapacity);
-                      const prodOk =
-                        playerAgeYears >= 18 &&
-                        save.creditScore >= reqBik &&
-                        (!prod.requiresFullTimeJob || hasEtatJob) &&
-                        prod.minAmount <= loanCapacity.remainingCapacity &&
-                        activeBankLoans.length < loanCapacity.maxActiveLoans;
                       return (
                         <button
                           key={prod.id}
@@ -1635,16 +1696,16 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                             <span className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
                               {prod.name}
                             </span>
-                            <span className={`font-mono text-[10px] font-bold shrink-0 ${prod.apr >= 35 ? 'text-red-600 dark:text-red-400' : 'text-[#008520] dark:text-emerald-400'}`}>
-                              RRSO {prod.apr.toFixed(1)}%
+                            <span className={`font-mono text-[10px] font-bold shrink-0 ${prod.baseApr >= 35 ? 'text-red-600 dark:text-red-400' : 'text-[#008520] dark:text-emerald-400'}`}>
+                              RRSO {prod.baseApr.toFixed(1)}%
                             </span>
                           </div>
                           <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                            <span>
-                              {formatPLN(prod.minAmount)} – {formatPLN(Math.max(prod.minAmount, prodCapMax))}
+                            <span className="truncate">
+                              {prod.bankName} · {prod.isNonBank ? 'Pozabankowa' : prod.scope === 'business' ? 'mBiznes' : prod.categoryLabel}
                             </span>
-                            <span className={prodOk ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-400'}>
-                              BIK {reqBik}+{prod.requiresFullTimeJob ? ' · Etat' : ''}
+                            <span className="font-mono shrink-0">
+                              BIK {prod.minBik100}+
                             </span>
                           </div>
                         </button>
@@ -1652,110 +1713,98 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                     })}
                   </div>
 
-                  {/* Selected Offer Custom Amount & Term Calculator */}
-                  {(() => {
-                    const reqBik = getEffectiveProductMinBik(selectedLoanProd, loanCapacity);
-                    const monthly = calculateMonthlyInstallment(
-                      clampedBankLoanAmount,
-                      selectedLoanProd.apr,
-                      activeBankLoanTerm
-                    );
-                    const totalRepay = Math.round(monthly * activeBankLoanTerm * 100) / 100;
-                    const withinCapacity =
-                      selectedLoanProd.minAmount <= loanCapacity.remainingCapacity &&
-                      clampedBankLoanAmount <= loanCapacity.remainingCapacity;
-                    const eligible =
-                      playerAgeYears >= 18 &&
-                      save.creditScore >= reqBik &&
-                      (!selectedLoanProd.requiresFullTimeJob || hasEtatJob) &&
-                      withinCapacity &&
-                      activeBankLoans.length < loanCapacity.maxActiveLoans;
-
-                    return (
-                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 p-3 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-bold text-slate-900 dark:text-white">
-                            Kwota kredytu
-                          </span>
-                          <div className="flex items-center gap-1">
-                            <input
-                              type="number"
-                              min={selectedLoanProd.minAmount}
-                              max={effectiveMaxBankLoan}
-                              step={effectiveMaxBankLoan >= 100000 ? 1000 : 100}
-                              value={clampedBankLoanAmount}
-                              onChange={(e) => {
-                                const v = Number(e.target.value);
-                                if (Number.isFinite(v)) setBankLoanAmount(v);
-                              }}
-                              className="w-28 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-right font-mono text-xs font-bold text-slate-900 dark:text-white tabular-nums"
-                            />
-                            <span className="text-[10px] font-mono text-slate-500">zł</span>
-                          </div>
-                        </div>
-
+                  {/* Selected Offer Custom Amount & Live Creditworthiness Verdict */}
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-900 dark:text-white">
+                        Wnioskowana kwota
+                      </span>
+                      <div className="flex items-center gap-1">
                         <input
-                          type="range"
+                          type="number"
                           min={selectedLoanProd.minAmount}
-                          max={effectiveMaxBankLoan}
-                          step={effectiveMaxBankLoan >= 500000 ? 5000 : effectiveMaxBankLoan >= 100000 ? 1000 : 100}
+                          max={selectedLoanProd.maxAmount}
+                          step={selectedLoanProd.maxAmount >= 100000 ? 1000 : 500}
                           value={clampedBankLoanAmount}
-                          onChange={(e) => setBankLoanAmount(Number(e.target.value))}
-                          className="w-full accent-[#ae0018]"
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v)) setBankLoanAmount(v);
+                          }}
+                          className="w-28 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-right font-mono text-xs font-bold text-slate-900 dark:text-white tabular-nums"
                         />
-
-                        <div className="flex flex-wrap gap-1">
-                          {selectedLoanProd.termOptions.map((m) => (
-                            <button
-                              key={m}
-                              type="button"
-                              onClick={() => setBankLoanMonths(m)}
-                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-mono font-semibold cursor-pointer border ${
-                                activeBankLoanTerm === m
-                                  ? 'bg-[#ae0018] text-white border-[#ae0018]'
-                                  : 'bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                              }`}
-                            >
-                              {m} mies.
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-1.5 text-[10px] font-mono bg-white dark:bg-slate-950 rounded-lg p-2 border border-slate-100 dark:border-slate-800">
-                          <div>
-                            <span className="text-slate-400 block">Rata miesięczna:</span>
-                            <strong className="text-slate-900 dark:text-white">{formatPLN(monthly)}</strong>
-                          </div>
-                          <div className="text-right">
-                            <span className="text-slate-400 block">Całkowita spłata:</span>
-                            <strong className="text-slate-900 dark:text-white">{formatPLN(totalRepay)}</strong>
-                          </div>
-                        </div>
-
-                        {!withinCapacity && (
-                          <p className="text-[10px] text-amber-700 dark:text-amber-300 leading-snug">
-                            Kwota przekracza Twoją dostępną zdolność ({formatPLN(loanCapacity.remainingCapacity)}).{' '}
-                            {loanCapacity.growthHint}
-                          </p>
-                        )}
-
-                        <button
-                          type="button"
-                          disabled={!eligible}
-                          onClick={() =>
-                            handleTakeBankLoan(
-                              selectedLoanProd.id,
-                              clampedBankLoanAmount,
-                              activeBankLoanTerm
-                            )
-                          }
-                          className="w-full rounded-full bg-[#ae0018] hover:bg-[#910014] disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 py-2 text-xs font-bold text-white cursor-pointer disabled:cursor-not-allowed"
-                        >
-                          Weź pożyczkę (+{formatPLN(clampedBankLoanAmount)})
-                        </button>
+                        <span className="text-[10px] font-mono text-slate-500">zł</span>
                       </div>
-                    );
-                  })()}
+                    </div>
+
+                    <input
+                      type="range"
+                      min={selectedLoanProd.minAmount}
+                      max={selectedLoanProd.maxAmount}
+                      step={selectedLoanProd.maxAmount >= 500000 ? 5000 : selectedLoanProd.maxAmount >= 100000 ? 1000 : 500}
+                      value={clampedBankLoanAmount}
+                      onChange={(e) => setBankLoanAmount(Number(e.target.value))}
+                      className="w-full accent-[#ae0018]"
+                    />
+
+                    <div className="flex flex-wrap gap-1">
+                      {selectedLoanProd.termOptions.map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setBankLoanMonths(m)}
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-mono font-semibold cursor-pointer border ${
+                            activeBankLoanTerm === m
+                              ? 'bg-[#ae0018] text-white border-[#ae0018]'
+                              : 'bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {m} mies.
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 text-[10px] font-mono bg-white dark:bg-slate-950 rounded-lg p-2 border border-slate-100 dark:border-slate-800">
+                      <div>
+                        <span className="text-slate-400 block">Rata (RRSO {phoneSimulation.appliedApr.toFixed(1)}%):</span>
+                        <strong className="text-slate-900 dark:text-white">{formatPLN(phoneSimulation.firstMonthlyInstallment)}</strong>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-slate-400 block">Na rękę (po prowizji):</span>
+                        <strong className="text-emerald-700 dark:text-emerald-400">{formatPLN(phoneSimulation.netDisbursedPln)}</strong>
+                      </div>
+                    </div>
+
+                    <div
+                      className={`rounded-lg border p-2 text-[10px] space-y-1 ${
+                        phoneSimulation.approved
+                          ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+                          : 'border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200'
+                      }`}
+                    >
+                      <p className="font-bold">
+                        {phoneSimulation.approved
+                          ? 'Ocena zdolności: POZYTYWNA'
+                          : `Odmowa wstępna: ${phoneSimulation.reasons[0] || 'Brak zdolności'}`}
+                      </p>
+                      <p className="opacity-85">
+                        Pełną negocjację RRSO, wkład własny, zabezpieczenia i współkredytobiorców skonfigurujesz w głównej zakładce „Kredyty i Pożyczki”.
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleTakeBankLoan(
+                          selectedLoanProd.id,
+                          clampedBankLoanAmount,
+                          activeBankLoanTerm
+                        )
+                      }
+                      className="w-full rounded-full bg-[#ae0018] hover:bg-[#910014] py-2 text-xs font-bold text-white cursor-pointer"
+                    >
+                      Złóż wniosek ({formatPLN(clampedBankLoanAmount)})
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -2000,22 +2049,22 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
             <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3.5 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-900 dark:text-white">
-                  Ocena punktowa BIK
+                  Ocena punktowa BIK (0–100)
                 </span>
                 <span className="font-mono text-sm font-bold text-[#0066b3] dark:text-sky-400 tabular-nums">
-                  {save.creditScore} / 850 pkt
+                  {bik100} / 100 pkt
                 </span>
               </div>
               <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-[#ae0018] via-[#f59e0b] to-[#008520]"
                   style={{
-                    width: `${Math.max(5, Math.min(100, ((save.creditScore - 300) / 550) * 100))}%`,
+                    width: `${Math.max(4, Math.min(100, bik100))}%`,
                   }}
                 />
               </div>
               <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                Terminowa spłata rat i brak zaległości podnoszą Twoją zdolność kredytową.
+                {bikTier.label} (odp. {save.creditScore}/850) — {bikTier.summary}
               </p>
             </div>
 
@@ -2374,6 +2423,14 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                         ⚠️ Debet firmowy — bank nalicza karne odsetki 0,25% dziennie.
                       </p>
                     )}
+                    <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px]">
+                      <span className="text-slate-500 dark:text-slate-400">
+                        Zdolność mBiznes ({bizCredit.businessRatingLabel}):
+                      </span>
+                      <span className="font-mono font-bold text-sky-700 dark:text-sky-400 tabular-nums">
+                        {formatPLN(bizCredit.remainingBusinessCapacity)}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Active Severe Business Crisis Alert */}

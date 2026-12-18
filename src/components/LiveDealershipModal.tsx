@@ -43,6 +43,7 @@ import {
   ShowroomBrandName,
   STANDARD_GSR2_SAFETY_SYSTEMS,
 } from '../game/cars';
+import { resolveVehiclePhysicsSpec } from '../game/vehiclePhysics';
 import {
   calculateMonthlyInstallment,
   diffDaysISO,
@@ -225,17 +226,17 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
     return calculateModelConfiguration(activeModel, activeDraft);
   }, [activeModel, activeDraft]);
 
-  const configuredZeroToHundred = useMemo(
+  const configuredPhysics = useMemo(
     () =>
-      configured
-        ? estimateZeroToHundred(
-            configured.totalHp,
-            configured.config.bodyType,
-            configured.config.drive
-          )
-        : '—',
-    [configured]
+      activeModel && configured
+        ? resolveVehiclePhysicsSpec({ model: activeModel, config: configured.config })
+        : null,
+    [activeModel, configured]
   );
+
+  const configuredZeroToHundred = configuredPhysics
+    ? `${configuredPhysics.computedZeroToHundredSec.toFixed(1)} s`
+    : '—';
 
   const allowedWheelSizes = useMemo(() => {
     if (!activeModel) return [];
@@ -1423,10 +1424,12 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                   const savedDraft = save.savedModelConfigs?.[model.id];
                   const previewRes = calculateModelConfiguration(model, savedDraft);
                   const price = previewRes.totalPrice;
+                  const cardPhys = resolveVehiclePhysicsSpec({ model, config: previewRes.config });
                   const estAccel = estimateZeroToHundred(
                     previewRes.totalHp,
                     model.bodyType,
-                    model.drive
+                    model.drive,
+                    { model, config: previewRes.config }
                   );
                   const estAc = calculateMonthlyAcPremium(
                     price,
@@ -1523,9 +1526,10 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                           <div className="mt-2 flex flex-wrap items-center gap-1 text-[10px] text-slate-300 font-mono tabular-nums">
                             <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5">
                               <Gauge className="w-3 h-3 text-sky-400" />
-                              {previewRes.totalHp} KM
+                              {previewRes.totalHp} KM · {cardPhys.torqueNm} Nm
                             </span>
                             <span className="rounded bg-slate-800 px-1.5 py-0.5">0–100: {estAccel}</span>
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5">Vmax {cardPhys.computedTopSpeedKmh}</span>
                             <span className="rounded bg-slate-800 px-1.5 py-0.5">{model.drive}</span>
                             <span className="rounded bg-slate-800 px-1.5 py-0.5">{model.powertrain}</span>
                           </div>
@@ -1790,7 +1794,7 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                           {activeModel.brand} {activeModel.model}
                         </h3>
                         <p className="text-[11px] font-mono text-slate-400 truncate tabular-nums">
-                          {activeModel.seriesLabel} · {activeModel.powertrain} · {configured.totalHp} KM · 0–100: {configuredZeroToHundred} · {activeModel.drive}
+                          {activeModel.seriesLabel} · {activeModel.powertrain} · {configured.totalHp} KM{configuredPhysics ? ` · ${configuredPhysics.torqueNm} Nm · ${configuredPhysics.massKg} kg · Vmax ${configuredPhysics.computedTopSpeedKmh} km/h` : ''} · 0–100: {configuredZeroToHundred} · {activeModel.drive}
                         </p>
                       </div>
                     </div>

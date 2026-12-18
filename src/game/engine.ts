@@ -59,6 +59,18 @@ import {
   recordCareerEarnings,
 } from './careerHistory';
 import {
+  applyBikScoreDelta,
+  computeBusinessCreditProfile,
+  computePersonalFinancialProfile,
+  createInitialBankingState,
+  executeCreditApplication,
+  getActiveBusinessMachineryBonuses,
+  getBankingState,
+  getBikScore0to100,
+  makeEarlyLoanRepayment,
+  processDailyBankingTick,
+} from './bankingSystem';
+import {
   buildCombinedOutfitSpecFromWardrobe,
   createDefaultModularWardrobe,
   getElectronicsPrestigeBonus,
@@ -692,6 +704,7 @@ export function createNewSaveGame(
     anxietyLevel: 0,
     familyLoans: [],
     bankLoans: [],
+    banking: createInitialBankingState(preview.startingCreditScore),
     blikRequests: [],
     carLoanApplications: [],
     familyLoansRepaidOnTime: 0,
@@ -2130,12 +2143,13 @@ export function advanceDays(
       state = { ...state, familyLoans: updatedFamilyLoans };
     }
 
-    // 4. Check Bank Loans installments
+    // 4. Check Bank Loans installments (Personal, Non-Bank & Business) + Collections/Bailiff + Daily Banking Tick
     let bankLoansUpdated = [...state.bankLoans];
     for (let i = 0; i < bankLoansUpdated.length; i++) {
       const loan = bankLoansUpdated[i];
       if (loan.status === 'paid') continue;
 
+      const isBizLoan = loan.scope === 'business';
       const daysToDue = diffDaysISO(nextDate, loan.nextDueDate);
       if (daysToDue === 3) {
         const reminderId = `loan_rem_${loan.id}_${loan.nextDueDate}`;
@@ -2145,30 +2159,82 @@ export function advanceDays(
         if (!alreadyNotified) {
           state = addEvent(state, {
             date: nextDate,
-            title: `⏰ Przypomnienie: Rata pożyczki (${loan.name})`,
-            description: `Wyskakujące przypomnienie w kalendarzu mBank: Za 3 dni (${formatShortDatePL(loan.nextDueDate)}) nastąpi automatyczna spłata raty kredytu ${loan.name} w kwocie ${formatPLN(loan.monthlyInstallment)}. Upewnij się, że masz wystarczające środki na koncie mBank!`,
+            title: `⏰ Przypomnienie: Rata (${loan.name})`,
+            description: `Za 3 dni (${formatShortDatePL(loan.nextDueDate)}) nastąpi spłata raty ${loan.name} (${loan.lender}) w kwocie ${formatPLN(loan.monthlyInstallment)} z konta ${isBizLoan ? 'firmowego mBiznes' : 'osobistego'}.`,
             tone: 'warning',
             amount: loan.monthlyInstallment,
           });
-          highlights.push(`⏰ Przypomnienie w kalendarzu: Za 3 dni (termin ${formatShortDatePL(loan.nextDueDate)}) mBank pobierze ratę pożyczki ${loan.name} (${formatPLN(loan.monthlyInstallment)}).`);
+          highlights.push(`⏰ Za 3 dni (${formatShortDatePL(loan.nextDueDate)}) termin raty ${loan.name} (${formatPLN(loan.monthlyInstallment)}).`);
         }
       }
 
       if (nextDate >= loan.nextDueDate) {
         const monthlyInterest = round2(loan.remainingBalance * (loan.apr / 100 / 12));
+        let dueInstallment = loan.monthlyInstallment;
+        if (loan.installmentType === 'decreasing' && loan.remainingMonths > 0) {
+          dueInstallment = round2(loan.remainingBalance / loan.remainingMonths + monthlyInterest);
+        }
         const dueAmount = round2(
-          Math.min(loan.remainingBalance + monthlyInterest + loan.penaltyAccrued, loan.monthlyInstallment + loan.penaltyAccrued)
+          Math.min(loan.remainingBalance + monthlyInterest + loan.penaltyAccrued, dueInstallment + loan.penaltyAccrued)
         );
         const nextDue = addMonthsISO(loan.nextDueDate, 1);
 
-        if (state.balance >= dueAmount) {
-          state = appendTransaction(state, {
-            date: nextDate,
-            title: `Rata kredytu: ${loan.name}`,
-            counterparty: loan.lender,
-            category: 'bank_loan',
-            amount: -dueAmount,
-          });
+        const curBanking = getBankingState(state);
+        const overdraftFac = isBizLoan ? curBanking.businessOverdraft : curBanking.personalOverdraft;
+        const freeOverdraft =
+          overdraftFac.active && overdraftFac.status === 'active'
+            ? Math.max(0, round2(overdraftFac.limitPln - overdraftFac.usedPln))
+            : 0;
+        const accountCash = isBizLoan
+          ? round2(state.business?.businessBalance || 0)
+          : round2(typeof state.bankBalance === 'number' ? state.bankBalance : state.balance);
+
+        if (accountCash + freeOverdraft >= dueAmount) {
+          const paidFromOverdraft = accountCash < dueAmount ? round2(dueAmount - Math.max(0, accountCash)) : 0;
+          const paidFromAccount = round2(dueAmount - paidFromOverdraft);
+
+          if (paidFromAccount > 0) {
+            if (isBizLoan && state.business) {
+              const nextBizBal = round2((state.business.businessBalance || 0) - paidFromAccount);
+              state = {
+                ...state,
+                business: {
+                  ...state.business,
+                  businessBalance: nextBizBal,
+                  ledger: appendMBiznesLedger(
+                    state.business,
+                    { date: nextDate, title: `Rata kredytu firmowego: ${loan.name}`, amount: -paidFromAccount, kind: 'cost' },
+                    nextBizBal
+                  ),
+                },
+              };
+            } else {
+              state = appendTransaction(state, {
+                date: nextDate,
+                title: `Rata kredytu: ${loan.name}`,
+                counterparty: loan.lender,
+                category: 'bank_loan',
+                amount: -paidFromAccount,
+              });
+            }
+          }
+
+          if (paidFromOverdraft > 0) {
+            const bAfterOd = getBankingState(state);
+            const updatedOd = {
+              ...(isBizLoan ? bAfterOd.businessOverdraft : bAfterOd.personalOverdraft),
+              usedPln: round2(overdraftFac.usedPln + paidFromOverdraft),
+            };
+            state = {
+              ...state,
+              banking: {
+                ...bAfterOd,
+                ...(isBizLoan ? { businessOverdraft: updatedOd } : { personalOverdraft: updatedOd }),
+              },
+            };
+            highlights.push(`Limit debetowy pokrył brakujące ${formatPLN(paidFromOverdraft)} raty (${loan.name}).`);
+          }
+
           const principalPaid = Math.max(0, dueAmount - monthlyInterest - loan.penaltyAccrued);
           const newRem = round2(Math.max(0, loan.remainingBalance - principalPaid));
           const newRemMonths = Math.max(0, loan.remainingMonths - 1);
@@ -2177,62 +2243,213 @@ export function advanceDays(
             ...loan,
             remainingBalance: isPaid ? 0 : newRem,
             remainingMonths: isPaid ? 0 : newRemMonths,
+            monthlyInstallment:
+              loan.installmentType === 'decreasing' && !isPaid && newRemMonths > 0
+                ? round2(newRem / newRemMonths + newRem * (loan.apr / 100 / 12))
+                : loan.monthlyInstallment,
             penaltyAccrued: 0,
             nextDueDate: nextDue,
             status: isPaid ? 'paid' : 'active',
+            collectionStage: 'none',
+            paidInstallmentsCount: (loan.paidInstallmentsCount || 0) + 1,
+            totalInterestPaid: round2((loan.totalInterestPaid || 0) + monthlyInterest),
           };
-          state = { ...state, creditScore: clamp(state.creditScore + (isPaid ? 18 : 6), 300, 850) };
+          const curB2 = getBankingState(state);
+          state = {
+            ...state,
+            banking: {
+              ...curB2,
+              repaymentHistory: [
+                {
+                  id: uid('rep'),
+                  date: nextDate,
+                  loanId: loan.id,
+                  loanName: loan.name,
+                  lender: loan.lender,
+                  kind: 'scheduled' as const,
+                  amountPln: dueAmount,
+                  principalPartPln: round2(principalPaid),
+                  interestPartPln: monthlyInterest,
+                  penaltyPartPln: loan.penaltyAccrued,
+                  remainingAfterPln: isPaid ? 0 : newRem,
+                },
+                ...curB2.repaymentHistory,
+              ].slice(0, 180),
+              collectionNotices: curB2.collectionNotices.map((n) =>
+                n.loanId === loan.id && isPaid ? { ...n, resolved: true } : n
+              ),
+            },
+          };
+          state = applyBikScoreDelta(state, isPaid ? 4 : 1, {
+            date: nextDate,
+            eventType: isPaid ? 'early_payoff' : 'on_time_payment',
+            title: isPaid ? `Zakończono spłatę: ${loan.name}` : `Terminowa rata: ${loan.name}`,
+            detail: `Spłacono ${formatPLN(dueAmount)}.`,
+            loanId: loan.id,
+          });
           highlights.push(`Spłacono ratę (${loan.name}): -${formatPLN(dueAmount)}.`);
         } else {
-          // Missed payment!
-          const lateFee = 35;
+          // Missed payment -> Escalating Payment Demand -> Windykacja -> Bailiff!
+          const lateFee = loan.isNonBank ? 65 : 45;
           const penaltyInterest = round2((loan.remainingBalance + loan.penaltyAccrued) * 0.025);
           const missed = loan.missedPayments + 1;
           const nextStatus: BankLoan['status'] = missed >= 2 ? 'collection' : 'overdue';
+          const nextStage: NonNullable<BankLoan['collectionStage']> =
+            missed >= 3 ? 'bailiff' : missed === 2 ? 'windykacja' : 'payment_demand';
+          const newTotalPenalty = round2(loan.penaltyAccrued + lateFee + penaltyInterest);
+
           bankLoansUpdated[i] = {
             ...loan,
             missedPayments: missed,
-            penaltyAccrued: round2(loan.penaltyAccrued + lateFee + penaltyInterest),
+            penaltyAccrued: newTotalPenalty,
             nextDueDate: nextDue,
             status: nextStatus,
+            collectionStage: nextStage,
+            paymentDemandDate: loan.paymentDemandDate || nextDate,
           };
+
+          const curB3 = getBankingState(state);
+          const demandTotal = round2(loan.remainingBalance + newTotalPenalty);
+          const noticeStage =
+            missed >= 3 ? 'bailiff' : missed === 2 ? 'windykacja' : 'payment_demand';
+          const newNotice = {
+            id: uid('notice'),
+            date: nextDate,
+            loanId: loan.id,
+            loanName: loan.name,
+            lender: loan.lender,
+            stage: noticeStage as 'payment_demand' | 'windykacja' | 'bailiff',
+            amountDemandedPln: missed >= 2 ? demandTotal : dueAmount,
+            dueByDate: addDaysISO(nextDate, 14),
+            message:
+              missed >= 3
+                ? `EGZEKUCJA KOMORNICZA (${loan.lender}): Umowa ${loan.name} wypowiedziana. Komornik przystąpił do zajęcia rachunków, wynagrodzenia oraz zabezpieczeń na kwotę ${formatPLN(demandTotal)}.`
+                : missed === 2
+                  ? `WYPOWIEDZENIE UMOWY I WINDYKACJA (${loan.lender}): ${missed} niespłacone raty. Sprawa skierowana do mSĄD oraz windykacji na pełną kwotę ${formatPLN(demandTotal)}.`
+                  : `WEZWANIE DO ZAPŁATY (${loan.lender}): Zaległa rata ${loan.name} (${formatPLN(dueAmount)}) + koszty upomnienia ${formatPLN(lateFee + penaltyInterest)}. Spłać w ciągu 14 dni.`,
+            resolved: false,
+          };
+
           state = {
             ...state,
-            creditScore: clamp(state.creditScore - (missed >= 2 ? 45 : 28), 300, 850),
             stress: clamp(state.stress + 12, 0, 100),
+            banking: {
+              ...curB3,
+              collectionNotices: [newNotice, ...curB3.collectionNotices].slice(0, 80),
+              repaymentHistory: [
+                {
+                  id: uid('rep'),
+                  date: nextDate,
+                  loanId: loan.id,
+                  loanName: loan.name,
+                  lender: loan.lender,
+                  kind: 'missed' as const,
+                  amountPln: 0,
+                  principalPartPln: 0,
+                  interestPartPln: 0,
+                  penaltyPartPln: round2(lateFee + penaltyInterest),
+                  remainingAfterPln: loan.remainingBalance,
+                },
+                ...curB3.repaymentHistory,
+              ].slice(0, 180),
+            },
           };
+
+          state = applyBikScoreDelta(state, missed >= 3 ? -16 : missed === 2 ? -12 : -7, {
+            date: nextDate,
+            eventType: missed >= 3 ? 'bailiff' : missed === 2 ? 'collection' : 'payment_demand',
+            title:
+              missed >= 3
+                ? `Egzekucja komornicza: ${loan.name}`
+                : missed === 2
+                  ? `Windykacja i wypowiedzenie: ${loan.name}`
+                  : `Wezwanie do zapłaty: ${loan.name}`,
+            detail: `Brak środków na ratę (${missed} zaległość). Kary +${formatPLN(lateFee + penaltyInterest)}.`,
+            loanId: loan.id,
+          });
+
+          // If loan had a family guarantor/co-borrower and hits collection, family trust drops!
+          if (missed >= 2 && (loan.guarantorRole === 'mama_guarantor' || loan.guarantorRole === 'tata_coborrower')) {
+            state = {
+              ...state,
+              trust: clamp((state.trust || 50) - 12, 0, 100),
+            };
+            highlights.push(`⚠️ Windykacja uderzyła w poręczyciela (${loan.guarantorName || loan.coBorrowerName}) — zaufanie rodziny spadło.`);
+          }
+
+          // If 3+ missed payments and secured by a vehicle collateral -> Bailiff seizes vehicle!
+          if (missed >= 3 && loan.collateralType === 'vehicle' && loan.collateralAssetId) {
+            const targetCar = (state.ownedCars || []).find(
+              (c) => c.id === loan.collateralAssetId && !c.repossessedByLessor && !c.confiscatedByPolice
+            );
+            if (targetCar) {
+              const recoveredValue = round2((targetCar.currentValue || 10000) * 0.72);
+              const nextRemAfterSeize = round2(Math.max(0, loan.remainingBalance + newTotalPenalty - recoveredValue));
+              bankLoansUpdated[i] = {
+                ...bankLoansUpdated[i],
+                remainingBalance: nextRemAfterSeize,
+                penaltyAccrued: 0,
+                status: nextRemAfterSeize <= 1 ? 'paid' : 'collection',
+                collateralType: 'none',
+              };
+              const curB4 = getBankingState(state);
+              state = {
+                ...state,
+                ownedCars: state.ownedCars.map((c) =>
+                  c.id === targetCar.id
+                    ? { ...c, repossessedByLessor: true, repossessedDate: nextDate, immobilizedReason: 'Zajęcie komornicze zabezpieczenia kredytu' }
+                    : c
+                ),
+                banking: {
+                  ...curB4,
+                  insolvency: {
+                    ...curB4.insolvency,
+                    seizedAssetsLog: [
+                      `Komornik zajął zabezpieczenie (${targetCar.config.brand} ${targetCar.config.modelName}) i zaliczył ${formatPLN(recoveredValue)} na poczet długu.`,
+                      ...curB4.insolvency.seizedAssetsLog,
+                    ].slice(0, 30),
+                  },
+                },
+              };
+              highlights.push(`⚖️ KOMORNIK zajął pojazd z zastawu (${targetCar.config.brand} ${targetCar.config.modelName}) na poczet długu!`);
+            }
+          }
+
           highlights.push(
-            nextStatus === 'collection'
-              ? `WINDYKACJA mBank (${loan.name}): brak środków na ratę! Sprawa komornicza trafiła do mSĄD + status POSZUKIWANY.`
-              : `Monit bankowy (${loan.name}): opóźnienie w spłacie, naliczono ${formatPLN(lateFee + penaltyInterest)} kar.`
+            missed >= 3
+              ? `⚖️ KOMORNIK (${loan.name}): sprawa egzekucyjna w mSĄD! Doliczono ${formatPLN(lateFee + penaltyInterest)}.`
+              : nextStatus === 'collection'
+                ? `WINDYKACJA (${loan.name}): wypowiedzenie umowy i pozew w mSĄD + status POSZUKIWANY!`
+                : `Wezwanie do zapłaty (${loan.name}): opóźnienie w spłacie, naliczono ${formatPLN(lateFee + penaltyInterest)} kar.`
           );
           state = addEvent(state, {
             date: nextDate,
-            title: nextStatus === 'collection' ? 'Wezwanie windykacyjne i pozew w mSĄD!' : 'Brak środków na ratę kredytu',
-            description: `Nie opłacono raty ${loan.name}. Naliczono opłatę za monit i odsetki karne (${formatPLN(lateFee + penaltyInterest)}), a scoring BIK spadł.${
-              nextStatus === 'collection'
-                ? ' mBank skierował sprawę egzekucyjną do Sądu Rejonowego (mSĄD).'
-                : ''
-            }`,
+            title:
+              missed >= 3
+                ? `⚖️ Egzekucja komornicza: ${loan.name}`
+                : nextStatus === 'collection'
+                  ? 'Wezwanie windykacyjne i pozew w mSĄD!'
+                  : 'Wezwanie do zapłaty (opóźniona rata)',
+            description: newNotice.message,
             tone: 'negative',
           });
 
-          if (nextStatus === 'collection') {
+          if (nextStatus === 'collection' && missed === 2) {
             const curLegal = getLegalState(state);
             const caseNumber = generateCourtCaseNumber(state);
-            const totalOwed = round2(loan.remainingBalance + loan.penaltyAccrued + lateFee + penaltyInterest);
+            const totalOwed = demandTotal;
             const bailiffCase: CourtCaseRecord = {
               id: uid('case_loan'),
               caseNumber,
               charges: [
-                `Niespłacony kredyt bankowy mBank (${loan.name}) — zaległość ${formatPLN(totalOwed)}`,
+                `Niespłacone zobowiązanie (${loan.lender}: ${loan.name}) — zaległość ${formatPLN(totalOwed)}`,
                 'Egzekucja komornicza i uchylanie się od zobowiązań finansowych',
               ],
-              summary: `Bank (${loan.lender}) wypowiedział umowę pożyczki po ${missed} nieopłaconych ratach i skierował wniosek o nakaz zapłaty oraz egzekucję do mSĄD.`,
+              summary: `Instytucja (${loan.lender}) wypowiedziała umowę po ${missed} nieopłaconych ratach i skierowała wniosek o nakaz zapłaty oraz egzekucję do mSĄD.`,
               evidenceItems: [
-                `Umowa kredytowa mBank: ${loan.name} (RRSO ${loan.apr}%)`,
-                `Wyciąg bankowy potwierdzający ${missed} zaległe raty`,
-                'Wniosek działu windykacji o wszczęcie egzekucji',
+                `Umowa kredytowa: ${loan.name} (RRSO ${loan.apr.toFixed(1)}%)`,
+                `Wyciąg potwierdzający ${missed} zaległe raty i wezwanie do zapłaty`,
+                'Wniosek działu windykacji o wszczęcie egzekucji komorniczej',
               ],
               evidenceStrength: 'strong',
               severity: 'unpaid_fines',
@@ -2245,14 +2462,14 @@ export function advanceDays(
             const nextLegalBase: LegalState = {
               ...curLegal,
               wantedByPolice: true,
-              wantedReason: `Egzekucja komornicza mBank (${loan.name})`,
+              wantedReason: `Egzekucja komornicza (${loan.lender}: ${loan.name})`,
               wantedSeverity: 'break_in',
               wantedEstimatedFine: bailiffCase.baseFineAmount,
               wantedEstimatedPrisonDays: bailiffCase.basePrisonDays,
               pendingCourtCases: [bailiffCase, ...(curLegal.pendingCourtCases || [])],
               lastLegalNotice: {
                 id: uid('ln'),
-                text: `WINDYKACJA mBank! Brak spłaty pożyczki (${loan.name}) — sprawa komornicza (${caseNumber}) trafiła do mSĄD, a Twój status to POSZUKIWANY!`,
+                text: `WINDYKACJA! Brak spłaty zobowiązania (${loan.name}) — sprawa komornicza (${caseNumber}) trafiła do mSĄD!`,
                 tone: 'danger',
                 date: nextDate,
               },
@@ -2266,6 +2483,15 @@ export function advanceDays(
       }
     }
     state = { ...state, bankLoans: bankLoansUpdated };
+
+    // 4a. Daily overdraft interest, machinery/bank leasing & bailiff account sweep
+    {
+      const bankingDay = processDailyBankingTick(state, nextDate, dayNum === 1);
+      state = bankingDay.nextState;
+      for (const h of bankingDay.highlights) {
+        highlights.push(h);
+      }
+    }
 
     // 4b. Process pending Live 2D car dealership installment applications (mBank review up to 7 days)
     if ((state.carLoanApplications || []).some((a) => a.status === 'pending' && nextDate >= a.decisionDate)) {
@@ -4319,11 +4545,13 @@ export interface LoanCreditCapacityInfo {
 }
 
 export function getLoanCreditCapacity(state: SaveGame): LoanCreditCapacityInfo {
-  const ageYears = getExactAge(state.birthDate, state.currentDate).years;
+  const personal = computePersonalFinancialProfile(state);
+  const biz = computeBusinessCreditProfile(state);
+  const bik100 = getBikScore0to100(state);
+  const ageYears = personal.ageYears;
   const activeJob = JOBS_CATALOG.find((j) => j.id === state.currentJobId);
-  const convicted = hasCriminalConviction(state);
+  const convicted = personal.hasCriminalRecord;
   const hasFullTimeJob = Boolean(activeJob && activeJob.category === 'etat' && !convicted);
-  const hasAnyJob = Boolean(activeJob && !convicted);
   const activeBankLoans = state.bankLoans.filter((l) => l.status !== 'paid');
   const activeBankDebt = round2(
     activeBankLoans.reduce((sum, l) => sum + l.remainingBalance + l.penaltyAccrued, 0)
@@ -4342,50 +4570,15 @@ export function getLoanCreditCapacity(state: SaveGame): LoanCreditCapacityInfo {
       maxActiveLoans: 0,
       youngAgeBikSurcharge: 0,
       summaryLabel: 'Brak zdolności (wymagane 18 lat)',
-      growthHint: 'Pożyczki bankowe odblokują się w wieku 18 lat (na start maksymalnie do 10 000 zł).',
+      growthHint: 'Finansowanie bankowe odblokowuje się od 18. roku życia.',
     };
   }
 
-  // Wiek 18 lat: trudniejsze uzyskanie pożyczki i twardy limit maksymalnie 10 000 zł
-  if (ageYears === 18) {
-    let maxCap = YOUNG_ADULT_MAX_LOAN_CAP_PLN;
-    let bikSurcharge = 35;
-    if (!hasAnyJob) {
-      maxCap = state.creditScore >= 600 ? 6_500 : 4_000;
-      bikSurcharge = 75;
-    } else if (!hasFullTimeJob) {
-      maxCap = state.creditScore >= 620 ? YOUNG_ADULT_MAX_LOAN_CAP_PLN : 8_000;
-      bikSurcharge = 55;
-    } else {
-      maxCap = YOUNG_ADULT_MAX_LOAN_CAP_PLN;
-      bikSurcharge = 35;
-    }
-    const remainingCapacity = Math.max(0, round2(maxCap - activeBankDebt));
-    return {
-      ageYears,
-      isAdult: true,
-      isYoungStarterCap: true,
-      hasFullTimeJob,
-      canExpandWithFullTimeJob: false,
-      activeBankDebt,
-      maxTotalCreditCapacity: maxCap,
-      remainingCapacity,
-      maxActiveLoans: 2,
-      youngAgeBikSurcharge: bikSurcharge,
-      summaryLabel: 'Młody wiek (18 lat) · limit maks. 10 000 zł',
-      growthHint:
-        'W wieku 18 lat banki nakładają wyższe wymagania BIK i limit do 10 000 zł. Po ukończeniu 18 lat (od 19 r.ż.) praca na pełny etat zacznie podnosić Twoją zdolność kredytową.',
-    };
-  }
+  const profitableBiz = biz.active && biz.estimatedMonthlyNetProfit >= 2500 && biz.overdueObligationsCount === 0;
+  const highEarnerYoung = ageYears < 21 && (personal.totalMonthlyIncome >= 8000 || profitableBiz);
 
-  // Po 18. roku życia (19+), ale BEZ aktywnej pracy na pełny etat -> nadal ograniczenie do 10 000 zł
-  if (!hasFullTimeJob || !activeJob) {
-    const maxCap = hasAnyJob
-      ? YOUNG_ADULT_MAX_LOAN_CAP_PLN
-      : state.creditScore >= 600
-        ? 8_000
-        : 5_000;
-    const bikSurcharge = ageYears <= 20 ? 50 : ageYears <= 22 ? 30 : 15;
+  if (!hasFullTimeJob && !profitableBiz && personal.totalMonthlyIncome < 2000) {
+    const maxCap = personal.savingsPln >= 5000 ? Math.min(35000, Math.round(personal.savingsPln * 1.2)) : bik100 >= 45 ? 10000 : 5000;
     const remainingCapacity = Math.max(0, round2(maxCap - activeBankDebt));
     return {
       ageYears,
@@ -4397,66 +4590,48 @@ export function getLoanCreditCapacity(state: SaveGame): LoanCreditCapacityInfo {
       maxTotalCreditCapacity: maxCap,
       remainingCapacity,
       maxActiveLoans: 3,
-      youngAgeBikSurcharge: bikSurcharge,
-      summaryLabel: 'Brak etatu · limit maks. 10 000 zł',
-      growthHint: convicted
-        ? 'Wpis w KRK blokuje zatrudnienie na etacie, przez co bank ogranicza Twoją zdolność do maks. 10 000 zł.'
-        : 'Masz już ponad 18 lat, ale bez pracy na pełny etat bank nie podniesie limitu powyżej 10 000 zł. Zatrudnij się na etat, aby zwiększać zdolność.',
+      youngAgeBikSurcharge: ageYears < 21 ? 45 : 20,
+      summaryLabel: convicted
+        ? 'Ograniczona zdolność (wpis KRK / brak etatu)'
+        : 'Niski dochód stały · limit bazowy',
+      growthHint:
+        'Podejmij pracę (etat/zlecenie), rozwiń rentowną firmę mBiznes lub skorzystaj z pożyczki pozabankowej / zabezpieczenia.',
     };
   }
 
-  // Po 18. roku życia (19+) + aktywna praca na pełny etat -> rosnąca zdolność kredytowa!
-  const estNetMonthly = activeJob.grossMonthly * 0.72;
-  const tenureCurrent = Math.max(0, state.monthsWorkedCurrentJob || 0);
-  const tenureTotal = Math.max(tenureCurrent, state.monthsWorkedTotal || 0);
-  const ageFactor =
-    ageYears === 19
-      ? 1.0
-      : ageYears === 20
-        ? 1.35
-        : ageYears <= 22
-          ? 1.75
-          : ageYears <= 24
-            ? 2.25
-            : 2.85;
-  const tenureFactor =
-    0.75 + Math.min(24, tenureCurrent) * 0.16 + Math.min(36, tenureTotal) * 0.05;
-  const bikFactor =
-    state.creditScore >= 750
-      ? 2.1
-      : state.creditScore >= 680
-        ? 1.55
-        : state.creditScore >= 600
-          ? 1.1
-          : state.creditScore >= 520
-            ? 0.72
-            : 0.4;
-
-  const rawCap =
-    YOUNG_ADULT_MAX_LOAN_CAP_PLN +
-    Math.round((estNetMonthly * 4.5 * ageFactor * tenureFactor * bikFactor) / 500) * 500;
-  const maxCap = clamp(rawCap, 15_000, 1_200_000);
-  const bikSurcharge =
-    ageYears <= 20
-      ? Math.max(0, 35 - tenureCurrent * 6)
-      : ageYears <= 22
-        ? Math.max(0, 15 - tenureCurrent * 5)
-        : 0;
+  const bikFactor = clamp(0.4 + (bik100 / 100) * 1.85, 0.35, 2.25);
+  const ageFactor = ageYears >= 25 ? 2.4 : ageYears >= 21 ? 1.85 : highEarnerYoung ? 1.55 : 1.0;
+  const tenureFactor = 0.8 + Math.min(24, personal.monthsWorkedCurrentJob) * 0.08 + (profitableBiz ? Math.min(1.5, biz.companyAgeMonths * 0.12) : 0);
+  const freeCashflowBase = Math.max(personal.freeMonthlyCashflow, personal.totalMonthlyIncome * 0.45);
+  const rawCap = Math.round((freeCashflowBase * 18 * ageFactor * tenureFactor * bikFactor) / 500) * 500;
+  const maxCap = clamp(
+    rawCap + (profitableBiz ? Math.round(biz.remainingBusinessCapacity * 0.25) : 0),
+    ageYears < 21 && !highEarnerYoung ? 10000 : 18000,
+    2500000
+  );
   const remainingCapacity = Math.max(0, round2(maxCap - activeBankDebt));
 
   return {
     ageYears,
     isAdult: true,
-    isYoungStarterCap: false,
-    hasFullTimeJob: true,
-    canExpandWithFullTimeJob: true,
+    isYoungStarterCap: ageYears < 21 && !highEarnerYoung,
+    hasFullTimeJob,
+    canExpandWithFullTimeJob: hasFullTimeJob || profitableBiz,
     activeBankDebt,
     maxTotalCreditCapacity: maxCap,
     remainingCapacity,
-    maxActiveLoans: ageYears <= 20 ? 3 : 5,
-    youngAgeBikSurcharge: bikSurcharge,
-    summaryLabel: 'Rozszerzona zdolność na etacie (19+)',
-    growthHint: `Etat: ${activeJob.title} (staż ${tenureCurrent} mies.). Wyższa pensja, dłuższy staż na etacie, wiek i dobry BIK dalej podnoszą Twoją zdolność kredytową.`,
+    maxActiveLoans: ageYears >= 21 || highEarnerYoung ? 6 : 3,
+    youngAgeBikSurcharge: ageYears < 21 && !highEarnerYoung ? 30 : 0,
+    summaryLabel: profitableBiz
+      ? `Przedsiębiorca (${biz.companyName}) · BIK ${bik100}/100`
+      : ageYears >= 21
+        ? `Pełna zdolność bankowa (${ageYears} lat) · BIK ${bik100}/100`
+        : highEarnerYoung
+          ? `Młody profil o wysokich dochodach (${ageYears} lat) · BIK ${bik100}/100`
+          : `Zdolność startowa (${ageYears} lat) · BIK ${bik100}/100`,
+    growthHint: `Dochód netto: ${formatPLN(personal.totalMonthlyIncome)}/m. · Wolny cashflow: ${formatPLN(personal.freeMonthlyCashflow)}/m.${
+      profitableBiz ? ` · Zysk firmy: ${formatPLN(biz.estimatedMonthlyNetProfit)}/m.` : ''
+    }`,
   };
 }
 
@@ -4477,115 +4652,16 @@ export function takeBankLoan(
   amount: number,
   months: number
 ): { nextState: SaveGame; error?: string; message?: string } {
-  const blockStatus = isBankAccountBlocked(state);
-  if (blockStatus.blocked) {
-    return {
-      nextState: state,
-      error: `Konto mBank jest tymczasowo zablokowane do ${blockStatus.untilDate} (${blockStatus.reason}).`,
-    };
-  }
-  const capacity = getLoanCreditCapacity(state);
-  if (!capacity.isAdult) {
-    return { nextState: state, error: 'Pożyczki bankowe są dostępne dopiero od 18. roku życia.' };
-  }
-
-  const product = LOAN_PRODUCTS.find((p) => p.id === productId);
-  if (!product) return { nextState: state, error: 'Nieznana oferta kredytowa.' };
-
-  const cleanAmount = round2(amount);
-  if (cleanAmount < product.minAmount || cleanAmount > product.maxAmount) {
-    return {
-      nextState: state,
-      error: `Kwota dla tej oferty musi wynosić od ${formatPLN(product.minAmount)} do ${formatPLN(product.maxAmount)}.`,
-    };
-  }
-
-  const effectiveMinBik = getEffectiveProductMinBik(product, capacity);
-  if (state.creditScore < effectiveMinBik) {
-    const youngNote =
-      capacity.youngAgeBikSurcharge > 0
-        ? ` (w tym zaostrzony wymóg młodego wieku +${effectiveMinBik - product.minCreditScore} pkt BIK)`
-        : '';
-    return {
-      nextState: state,
-      error: `Odmowa banku: Twój scoring BIK (${state.creditScore}) jest poniżej wymaganego progu ${effectiveMinBik} pkt${youngNote}.`,
-    };
-  }
-
-  if (product.requiresFullTimeJob && hasCriminalConviction(state)) {
-    return {
-      nextState: state,
-      error:
-        'Odmowa mBank: Brak zaświadczenia o niekaralności (wpis w mObywatel -> Sprawdź swoje wyroki uniemożliwia pracę na etacie wymaganą do tego kredytu).',
-    };
-  }
-
-  const activeJob = JOBS_CATALOG.find((j) => j.id === state.currentJobId);
-  if (product.requiresFullTimeJob && (!activeJob || activeJob.category !== 'etat')) {
-    return {
-      nextState: state,
-      error: 'Ta oferta wymaga aktywnego zatrudnienia na pełny etat.',
-    };
-  }
-
-  const activeBankLoans = state.bankLoans.filter((l) => l.status !== 'paid');
-  if (activeBankLoans.some((l) => l.status === 'collection')) {
-    return { nextState: state, error: 'Masz aktywną windykację. Banki blokują nowe finansowanie.' };
-  }
-  if (activeBankLoans.length >= capacity.maxActiveLoans) {
-    return {
-      nextState: state,
-      error: `Osiągnąłeś limit aktywnych kredytów dla swojego wieku/profilu (${activeBankLoans.length}/${capacity.maxActiveLoans}). Spłać obecne zobowiązanie.`,
-    };
-  }
-
-  if (cleanAmount > capacity.remainingCapacity) {
-    return {
-      nextState: state,
-      error: `Odmowa zdolności kredytowej: możesz pożyczyć jeszcze maks. ${formatPLN(capacity.remainingCapacity)} (Twoja łączna zdolność: ${formatPLN(capacity.maxTotalCreditCapacity)}). ${capacity.growthHint}`,
-    };
-  }
-
-  const installment = calculateMonthlyInstallment(cleanAmount, product.apr, months);
-  const newLoan: BankLoan = {
-    id: uid('bl'),
-    productId: product.id,
-    name: product.name,
-    lender: product.lender,
-    principal: cleanAmount,
-    apr: product.apr,
-    monthlyInstallment: installment,
-    totalMonths: months,
-    remainingMonths: months,
-    remainingBalance: cleanAmount,
-    startDate: state.currentDate,
-    nextDueDate: addMonthsISO(state.currentDate, 1),
-    missedPayments: 0,
-    penaltyAccrued: 0,
-    status: 'active',
-  };
-
-  let next = appendTransaction(state, {
-    title: `Uruchomienie pożyczki bankowej (mBank): ${product.name}`,
-    counterparty: product.lender,
-    category: 'bank_loan',
-    amount: cleanAmount,
+  const res = executeCreditApplication(state, {
+    offerId: productId,
+    amount,
+    termMonths: months,
+    installmentType: 'equal',
   });
-
-  next = {
-    ...next,
-    bankLoans: [newLoan, ...next.bankLoans],
-    creditScore: clamp(
-      next.creditScore - (product.id === 'payday_fast' || product.id === 'private_lender' ? 28 : 10),
-      300,
-      850
-    ),
-  };
-
-  return {
-    nextState: next,
-    message: `Uruchomiono pożyczkę bankową (mBank) „${product.name}” na kwotę ${formatPLN(cleanAmount)}. Rata miesięczna: ${formatPLN(installment)}.`,
-  };
+  if (!res.approved) {
+    return { nextState: res.nextState, error: res.message };
+  }
+  return { nextState: res.nextState, message: res.message };
 }
 
 export function repayBankLoanManual(
@@ -4593,53 +4669,9 @@ export function repayBankLoanManual(
   loanId: string,
   fullPayoff: boolean
 ): { nextState: SaveGame; error?: string; message?: string } {
-  const loan = state.bankLoans.find((l) => l.id === loanId && l.status !== 'paid');
-  if (!loan) return { nextState: state, error: 'Nie znaleziono aktywnego kredytu.' };
-
-  const totalToClose = round2(loan.remainingBalance + loan.penaltyAccrued);
-  const payAmount = fullPayoff
-    ? totalToClose
-    : round2(Math.min(totalToClose, loan.monthlyInstallment + loan.penaltyAccrued));
-
-  if (state.balance < payAmount) {
-    return { nextState: state, error: `Brak wystarczających środków (potrzeba ${formatPLN(payAmount)}).` };
-  }
-
-  let next = appendTransaction(state, {
-    title: fullPayoff ? `Wcześniejsza spłata całości: ${loan.name}` : `Nadpłata raty: ${loan.name}`,
-    counterparty: loan.lender,
-    category: 'bank_loan',
-    amount: -payAmount,
+  return makeEarlyLoanRepayment(state, loanId, {
+    mode: fullPayoff ? 'full' : 'installment',
   });
-
-  const penaltyPaid = Math.min(payAmount, loan.penaltyAccrued);
-  const principalPaid = round2(payAmount - penaltyPaid);
-  const newRemaining = round2(Math.max(0, loan.remainingBalance - principalPaid));
-  const isPaid = fullPayoff || newRemaining <= 1;
-
-  next = {
-    ...next,
-    creditScore: clamp(next.creditScore + (isPaid ? 22 : 8), 300, 850),
-    bankLoans: next.bankLoans.map((l) =>
-      l.id === loanId
-        ? {
-            ...l,
-            remainingBalance: isPaid ? 0 : newRemaining,
-            remainingMonths: isPaid ? 0 : Math.max(1, l.remainingMonths - 1),
-            penaltyAccrued: isPaid ? 0 : round2(Math.max(0, l.penaltyAccrued - penaltyPaid)),
-            nextDueDate: isPaid ? l.nextDueDate : addMonthsISO(l.nextDueDate, 1),
-            status: isPaid ? 'paid' : 'active',
-          }
-        : l
-    ),
-  };
-
-  return {
-    nextState: next,
-    message: isPaid
-      ? `Spłacono w całości: ${loan.name} (-${formatPLN(payAmount)}). Twój BIK wzrósł!`
-      : `Opłacono ratę ${loan.name} (-${formatPLN(payAmount)}).`,
-  };
 }
 
 export function buyMarketAsset(
@@ -28607,6 +28639,13 @@ function tickMBiznesDay(
   if (nextBalance < 0) {
     overdraftFee = Math.max(25, Math.round(Math.abs(nextBalance) * 0.0025));
     nextBalance = round2(nextBalance - overdraftFee);
+  }
+
+  // Apply active leased machinery bonuses to mBiznes
+  const machineBonus = getActiveBusinessMachineryBonuses(nextState);
+  if (machineBonus.activeCount > 0 && (dailyTotalRev > 0 || (biz.ownedPlots || []).some((p) => p.isOpen))) {
+    dailyTotalRev = round2(dailyTotalRev + machineBonus.dailyRevenueBoostPln);
+    dailyTotalOpCost = round2(dailyTotalOpCost * machineBonus.costReductionFactor);
   }
 
   const dailyCashNet = round2(dailyTotalRev - dailyTotalOpCost);

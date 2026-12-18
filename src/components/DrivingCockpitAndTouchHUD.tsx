@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 import { getAudioChannelGain } from '../game/audioSettings';
 import { carHasFactoryDriveModes, OwnedCar } from '../game/cars';
+import { resolveVehiclePhysicsSpec } from '../game/vehiclePhysics';
 import { AudioMixerPanel } from './AudioMixerPanel';
 import { drawRoundedRect } from './liveSceneCanvas';
 import type {
@@ -177,8 +178,14 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
   const hasKeylessGo = car.year >= 2015 || car.mileageKm < 500 || (hasDriveModes && trimLvl >= 2);
   const hasModernInfotainment = car.year >= 2016;
 
+  const physRedlineRpm = !car.motoSpec
+    ? resolveVehiclePhysicsSpec({ car }).redlineRpm
+    : undefined;
+  const finalizeWithEngineRedline = (sys: BrandDriveModeSystem): BrandDriveModeSystem =>
+    physRedlineRpm ? { ...sys, maxRpm: physRedlineRpm } : sys;
+
   if (!hasDriveModes) {
-    return finalizeBrandSystem({
+    return finalizeWithEngineRedline(finalizeBrandSystem({
       brandName: car.config.brand,
       systemTitle: 'Układ klasyczny',
       hasDriveModes: false,
@@ -186,7 +193,7 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
       hasExhaustFlaps: false,
       hasKeylessGo,
       hasModernInfotainment,
-      maxRpm: hp >= 260 ? 7500 : 6800,
+      maxRpm: physRedlineRpm ?? (hp >= 260 ? 7500 : 6800),
       modes: [
         {
           id: 'standard',
@@ -200,7 +207,7 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
         },
       ],
       defaultModeId: 'standard',
-    });
+    }));
   }
 
   // 1. AUDI (Audi Drive Select)
@@ -218,7 +225,7 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
         { id: 'rs2', label: 'RS2 (ESC Sport)', accelMult: 1.56, steerMult: 1.4, shiftRpmFactor: 0.94, fuelBurnMult: 1.62, autoOpenFlaps: true, accentHex: '#f43f5e' }
       );
     }
-    return finalizeBrandSystem({
+    return finalizeWithEngineRedline(finalizeBrandSystem({
       brandName: 'Audi',
       systemTitle: 'Audi Drive Select',
       isSportTrim,
@@ -227,7 +234,7 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
       hasModernInfotainment,
       modes,
       defaultModeId: 'auto',
-    });
+    }));
   }
 
   // 2. MERCEDES-BENZ (DYNAMIC SELECT)
@@ -251,7 +258,7 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
         accentHex: '#dc2626',
       });
     }
-    return finalizeBrandSystem({
+    return finalizeWithEngineRedline(finalizeBrandSystem({
       brandName: 'Mercedes-Benz',
       systemTitle: 'DYNAMIC SELECT',
       isSportTrim,
@@ -260,7 +267,7 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
       hasModernInfotainment,
       modes,
       defaultModeId: 'comfort',
-    });
+    }));
   }
 
   // 3. BMW (Driving Experience Control)
@@ -277,7 +284,7 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
         { id: 'm2', label: 'M2 (Track)', accelMult: 1.6, steerMult: 1.45, shiftRpmFactor: 0.95, fuelBurnMult: 1.7, autoOpenFlaps: true, accentHex: '#dc2626' }
       );
     }
-    return finalizeBrandSystem({
+    return finalizeWithEngineRedline(finalizeBrandSystem({
       brandName: 'BMW',
       systemTitle: 'Driving Experience Control',
       isSportTrim,
@@ -286,12 +293,12 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
       hasModernInfotainment,
       modes,
       defaultModeId: 'comfort',
-    });
+    }));
   }
 
   // 4. VOLKSWAGEN (Driving Profile)
   if (b.includes('volkswagen') || b.includes('vw')) {
-    return finalizeBrandSystem({
+    return finalizeWithEngineRedline(finalizeBrandSystem({
       brandName: 'Volkswagen',
       systemTitle: 'Driving Profile Selection',
       isSportTrim,
@@ -306,12 +313,12 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
         { id: 'individual', label: 'Individual', accelMult: 1.18, steerMult: 1.14, shiftRpmFactor: 0.74, fuelBurnMult: 1.14, autoOpenFlaps: true, accentHex: '#a855f7' },
       ],
       defaultModeId: 'normal',
-    });
+    }));
   }
 
   // 5. RENAULT (MULTI-SENSE)
   if (b.includes('renault')) {
-    return finalizeBrandSystem({
+    return finalizeWithEngineRedline(finalizeBrandSystem({
       brandName: 'Renault',
       systemTitle: 'Renault MULTI-SENSE',
       isSportTrim,
@@ -325,7 +332,7 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
         { id: 'sport', label: 'Sport', accelMult: 1.3, steerMult: 1.22, shiftRpmFactor: 0.82, fuelBurnMult: 1.3, autoOpenFlaps: true, accentHex: '#ef4444' },
       ],
       defaultModeId: 'my_sense',
-    });
+    }));
   }
 
   // 6. PORSCHE (Drive Mode + Sport Response)
@@ -423,7 +430,7 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
           { id: 'normal', label: 'Normal', accelMult: 1.0, steerMult: 1.0, shiftRpmFactor: 0.58, fuelBurnMult: 0.98, autoOpenFlaps: false, accentHex: '#38bdf8' },
           { id: 'sport', label: 'Sport', accelMult: 1.26, steerMult: 1.18, shiftRpmFactor: 0.78, fuelBurnMult: 1.24, autoOpenFlaps: isSportTrim, accentHex: '#ef4444' },
         ];
-    return finalizeBrandSystem({
+    return finalizeWithEngineRedline(finalizeBrandSystem({
       brandName: 'Toyota',
       systemTitle: isGr ? 'GR Four Drive Mode' : 'Toyota Drive Mode',
       isSportTrim,
@@ -432,11 +439,11 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
       hasModernInfotainment,
       modes,
       defaultModeId: 'normal',
-    });
+    }));
   }
 
   // Fallback for other brands
-  return finalizeBrandSystem({
+  return finalizeWithEngineRedline(finalizeBrandSystem({
     brandName: car.config.brand,
     systemTitle: 'Tryb Jazdy (Drive Mode)',
     isSportTrim,
@@ -449,7 +456,7 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
       { id: 'sport', label: 'Sport', accelMult: 1.3, steerMult: 1.22, shiftRpmFactor: 0.82, fuelBurnMult: 1.3, autoOpenFlaps: isSportTrim, accentHex: '#ef4444' },
     ],
     defaultModeId: 'normal',
-  });
+  }));
 }
 
 // ============================================================================
@@ -3155,8 +3162,9 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
   const [collapsed, setCollapsed] = useState(false);
 
   const driveSystem = getBrandDriveModeSystem(car);
-  const maxRpm = maxRpmProp || driveSystem.maxRpm || 7500;
-  const maxRpmK = Math.max(6, Math.ceil(maxRpm / 1000));
+  const physSpec = !car.motoSpec ? resolveVehiclePhysicsSpec({ car }) : null;
+  const maxRpm = maxRpmProp || physSpec?.redlineRpm || driveSystem.maxRpm || 7500;
+  const maxRpmK = Math.max(5, Math.ceil(maxRpm / 1000));
   const effectiveRpm = engineRunning ? Math.max(0, Math.min(maxRpm, rpm)) : 0;
   const absSpeed = Math.abs(speedKmh);
   const roundedSpeed = Math.round(absSpeed);
@@ -3164,20 +3172,32 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
   const isSpeedingNow = absSpeed > speedLimitKmh + 2;
 
   const isTruck = Boolean(car.isTruckCatC || car.config?.isTruckCatC);
-  const isFastCar = !isTruck && ((car.config.hp || 120) >= 340 || driveSystem.isSportsOrLuxury);
-  const speedDialMax = isTruck ? 140 : isFastCar ? 320 : 240;
+  const isHyperCar = !isTruck && ((physSpec?.computedTopSpeedKmh ?? 0) > 315 || (car.config.hp || 120) >= 750);
+  const isFastCar =
+    !isTruck &&
+    ((physSpec?.computedTopSpeedKmh ?? 0) > 245 || (car.config.hp || 120) >= 340 || driveSystem.isSportsOrLuxury);
+  const isCityLowTop = !isTruck && !isFastCar && (physSpec?.computedTopSpeedKmh ?? 220) <= 195;
+  const speedDialMax = isTruck ? 140 : isHyperCar ? 380 : isFastCar ? 320 : isCityLowTop ? 200 : 240;
   const speedTicks = isTruck
     ? ['0', '35', '70', '105', '140']
-    : isFastCar
-      ? ['0', '80', '160', '240', '320']
-      : ['0', '60', '120', '180', '240'];
+    : isHyperCar
+      ? ['0', '95', '190', '285', '380']
+      : isFastCar
+        ? ['0', '80', '160', '240', '320']
+        : isCityLowTop
+          ? ['0', '50', '100', '150', '200']
+          : ['0', '60', '120', '180', '240'];
 
   const rpmTicks =
-    maxRpmK >= 9
-      ? ['0', '2', '4', '6', '9']
-      : maxRpmK === 8
-        ? ['0', '2', '4', '6', '8']
-        : ['0', '2', '4', '6', '7'];
+    maxRpmK >= 13
+      ? ['0', '3', '7', '10', '14']
+      : maxRpmK >= 9
+        ? ['0', '2', '4', '6', '9']
+        : maxRpmK === 8
+          ? ['0', '2', '4', '6', '8']
+          : maxRpmK <= 5
+            ? ['0', '1', '2', '3', '5']
+            : ['0', '2', '4', '6', '7'];
 
   const accentHex = activeModeAccentHex || '#38bdf8';
   const resolvedGear = activeGearLabel || gearbox;
@@ -3185,7 +3205,7 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
 
   const isFuelEmpty = fuelPct <= 0.5;
   const isFuelReserve = fuelPct <= 15;
-  const isElectricVeh = Boolean(car.motoSpec?.isElectric);
+  const isElectricVeh = Boolean(car.motoSpec?.isElectric || physSpec?.isElectric);
 
   if (compactPillOnly) {
     return (
