@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   Siren,
   UserCheck,
+  Wrench,
 } from 'lucide-react';
 import { OwnedCar } from '../game/cars';
 import { formatPLN } from '../game/catalog';
@@ -16,18 +17,27 @@ import {
   getActiveDrivingBan,
   getLegalState,
   getSubstancesState,
+  getTotalPenaltyPoints,
   InteractiveTrafficStopOutcomeKind,
   InteractiveTrafficStopReason,
   resolveInteractiveTrafficStop,
 } from '../game/engine';
 import {
+  BundledMandatOffenseInput,
   evaluateDrugTestGrounds,
   generateRadarEvidence,
   getPoliceSystemState,
-  issueGraphicalMandat,
+  issueMultipleGraphicalMandaty,
   logControlWarningOrEvent,
-  refuseMandatToCourt,
+  PoliceAdministrativeSanctionsInput,
+  refuseMultipleMandatyToCourt,
 } from '../game/policeSystem';
+import {
+  clearPendingRoadOffenses,
+  evaluateVehicleTechnicalInspection,
+  impoundPlayerCarToPoliceLot,
+  TechnicalInspectionResult,
+} from '../game/trafficOffenses';
 import {
   IssuedMandatDocument,
   PoliceBreathTestRecord,
@@ -90,6 +100,7 @@ type StopStage =
   | 'cepik_scan'
   | 'sobriety'
   | 'drug_scan'
+  | 'tech_check'
   | 'mandat_offer'
   | 'outcome';
 
@@ -129,6 +140,12 @@ function getReasonHeadline(ctx: ActivePoliceStopContext): string {
       return 'Alarm KSIP — pojazd bez legalnej rejestracji';
     case 'no_ac':
       return 'Kontrola polisy ubezpieczeniowej i dokumentów pojazdu';
+    case 'dangerous_driving':
+      return 'Niebezpieczna jazda / drift / naruszenie BRD';
+    case 'tech_check':
+      return 'Kontrola stanu technicznego pojazdu';
+    case 'collision':
+      return 'Udział w kolizji lub wypadku drogowym';
     case 'no_license':
     default:
       return 'Rutynowa kontrola drogowa i weryfikacja uprawnień';
@@ -177,22 +194,22 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
   const [highestPromile, setHighestPromile] = useState<number>(0);
   const [drugRecord, setDrugRecord] = useState<PoliceDrugTestRecord | null>(null);
 
-  // Mandat Karny proposal + graphical viewer state
-  const [pendingMandatOffer, setPendingMandatOffer] = useState<{
-    offenseKey: string;
-    offenseDescription: string;
-    amountPln: number;
-    penaltyPoints: number;
-    shouldExitCar: boolean;
-  } | null>(null);
+  // Mandat Karny proposal (single or multi-offense bundle) + graphical viewer + tech check state
+  const [techCheckResult, setTechCheckResult] = useState<TechnicalInspectionResult | null>(null);
+  const [pendingMandatOffers, setPendingMandatOffers] = useState<BundledMandatOffenseInput[]>([]);
+  const [pendingSanctions, setPendingSanctions] = useState<PoliceAdministrativeSanctionsInput>({});
+  const [pendingProcessedRoadIds, setPendingProcessedRoadIds] = useState<string[]>([]);
+  const [pendingShouldExitCar, setPendingShouldExitCar] = useState<boolean>(false);
   const [paymentChoice, setPaymentChoice] = useState<'gotówkowy' | 'kredytowany'>('kredytowany');
   const [paymentSource, setPaymentSource] = useState<'cash' | 'bank'>('cash');
   const [refuseMode, setRefuseMode] = useState(false);
   const [playerStatement, setPlayerStatement] = useState('');
   const [issuedMandatModal, setIssuedMandatModal] = useState<{
-    mandat: IssuedMandatDocument;
+    mandaty: IssuedMandatDocument[];
+    activeIndex: number;
     nextState: SaveGame;
     shouldExitCar: boolean;
+    summaryMessage: string;
   } | null>(null);
 
   const [finalResult, setFinalResult] = useState<{
@@ -539,18 +556,62 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
         return;
       }
 
-      prepareMandatOrOutcome(choice, false, [], 0, null);
+      proceedWithTechCheckOrDecision(choice, false, [], 0, null);
     }, 900);
   };
 
-  // ETAP 4/5: Przygotowanie decyzji mandatowej albo zatrzymania
+  const proceedWithTechCheckOrDecision = (
+    chosenDoc: DocumentActionChoice,
+    refusedBreath: boolean,
+    latestBreaths: PoliceBreathTestRecord[],
+    maxPromile: number,
+    latestDrug: PoliceDrugTestRecord | null,
+    skipTechCheck = false
+  ) => {
+    const isSeriousCustodyNow =
+      maxPromile >= 0.2 ||
+      latestDrug?.overallOutcome === 'POS' ||
+      Boolean(activeBan) ||
+      Boolean(car?.isStolenUnregistered) ||
+      refusedBreath;
+
+    const needsTechInspection =
+      !skipTechCheck &&
+      !isSeriousCustodyNow &&
+      Boolean(car) &&
+      (stopCtx.reason === 'tech_check' ||
+        stopCtx.reason === 'dangerous_driving' ||
+        stopCtx.reason === 'collision' ||
+        (car?.techPct ?? 100) < 75 ||
+        (car?.tireHealthPct ?? 100) < 40 ||
+        Boolean(car?.registrationDetained) ||
+        Boolean(car?.drivingProhibited));
+
+    if (needsTechInspection && car) {
+      const techEval = evaluateVehicleTechnicalInspection(car, save.currentDate);
+      setTechCheckResult(techEval);
+      setOfficerLine(
+        techEval.passed
+          ? 'Przeprowadziłem kontrolę stanu technicznego pojazdu i ogumienia — brak zastrzeżeń.'
+          : `Kontrola techniczna wykazała nieprawidłowości (${techEval.issues.length} uwag). Sprawdzam możliwość dalszej jazdy.`
+      );
+      setStage('tech_check');
+      return;
+    }
+
+    prepareMandatOrOutcome(chosenDoc, refusedBreath, latestBreaths, maxPromile, latestDrug, techCheckResult);
+  };
+
+  // ETAP 4/5: Przygotowanie decyzji mandatowej albo zatrzymania (obsługa wielu mandatów + sankcji)
   const prepareMandatOrOutcome = (
     chosenDoc: DocumentActionChoice,
     refusedBreath: boolean,
     latestBreaths: PoliceBreathTestRecord[],
     maxPromile: number,
-    latestDrug: PoliceDrugTestRecord | null
+    latestDrug: PoliceDrugTestRecord | null,
+    resolvedTech: TechnicalInspectionResult | null = techCheckResult
   ) => {
+    const pendingRoad = legal.pendingRoadOffenses || [];
     const minorSpeeding = stopCtx.reason === 'speeding' && overSpeed <= 18;
     const minorLights = stopCtx.reason === 'no_lights' && stopCtx.lightingContext !== 'tunnel';
     const eligibleForWarning =
@@ -560,6 +621,8 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
         latestDrug?.overallOutcome !== 'POS' &&
         !refusedBreath &&
         !car?.isStolenUnregistered &&
+        pendingRoad.length === 0 &&
+        (resolvedTech?.passed ?? true) &&
         (minorSpeeding || minorLights) &&
         (attitude === 'calm' || attitude === 'explain') &&
         Math.random() < (attitude === 'calm' ? 0.55 : 0.3));
@@ -630,7 +693,7 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
       return;
     }
 
-    // Standard Mandat Karny Offer -> Player chooses Przyjmuję / Nie przyjmuję!
+    // Build bundled offense list (primary stop + all pending drift/dangerous/collision road offenses + failed tech check)
     let mult = radarDiscountMult;
     if (attitude === 'calm') mult -= 0.1;
     if (chosenDoc === 'admit_no_license' || chosenDoc === 'admit_suspended') mult -= 0.15;
@@ -638,127 +701,281 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
     if (chosenDoc === 'bluff') mult += 0.22;
     mult = Math.max(0.5, mult);
 
-    let baseAmount = 300;
-    let basePoints = 3;
-    let desc = 'Wykroczenie w ruchu drogowym';
+    const ps = getPoliceSystemState(save);
+    const offenses: BundledMandatOffenseInput[] = [];
     let shouldExit = false;
 
     if (stopCtx.reason === 'speeding' && speedTicketPreview) {
-      baseAmount = speedTicketPreview.finalFine;
-      basePoints = speedTicketPreview.penaltyPoints;
-      desc = `Przekroczenie dopuszczalnej prędkości o ${overSpeed} km/h (${stopCtx.speedKmh}/${stopCtx.speedLimitKmh} km/h)`;
+      offenses.push({
+        offenseKey,
+        offenseDescription: `Przekroczenie dopuszczalnej prędkości o ${overSpeed} km/h (${stopCtx.speedKmh}/${stopCtx.speedLimitKmh} km/h)`,
+        amountPln: Math.max(100, Math.round((speedTicketPreview.finalFine * mult) / 50) * 50),
+        penaltyPoints: speedTicketPreview.penaltyPoints,
+        category: 'speeding',
+      });
     } else if (stopCtx.reason === 'no_lights') {
-      baseAmount = stopCtx.lightingContext === 'tunnel' ? 300 : stopCtx.lightingContext === 'night' ? 300 : 100;
-      basePoints = stopCtx.lightingContext === 'day' ? 2 : 6;
-      desc =
-        stopCtx.lightingContext === 'tunnel'
-          ? 'Jazda bez wymaganych świateł w tunelu'
-          : 'Jazda bez wymaganych świateł zewnętrznych';
+      const baseAmt = stopCtx.lightingContext === 'tunnel' ? 300 : stopCtx.lightingContext === 'night' ? 300 : 100;
+      const basePts = stopCtx.lightingContext === 'day' ? 2 : 6;
+      offenses.push({
+        offenseKey,
+        offenseDescription:
+          stopCtx.lightingContext === 'tunnel'
+            ? 'Jazda bez wymaganych świateł w tunelu'
+            : 'Jazda bez wymaganych świateł zewnętrznych',
+        amountPln: Math.max(100, Math.round((baseAmt * mult) / 50) * 50),
+        penaltyPoints: basePts,
+        category: 'no_lights',
+      });
     } else if (!hasValidLicense) {
-      baseAmount = 1500;
-      basePoints = 0;
-      desc = hasSuspendedLicense
-        ? 'Kierowanie pojazdem na zatrzymanym prawie jazdy'
-        : 'Kierowanie pojazdem bez uprawnień Kat. B';
+      offenses.push({
+        offenseKey,
+        offenseDescription: hasSuspendedLicense
+          ? 'Kierowanie pojazdem na zatrzymanym prawie jazdy'
+          : 'Kierowanie pojazdem bez uprawnień Kat. B',
+        amountPln: Math.max(500, Math.round((1500 * mult) / 50) * 50),
+        penaltyPoints: 0,
+        category: 'no_license',
+      });
       shouldExit = true;
     } else if (stopCtx.reason === 'no_ac') {
-      baseAmount = 600;
-      basePoints = 0;
-      desc = 'Brak wymaganych dokumentów / polisy pojazdu podczas kontroli';
+      offenses.push({
+        offenseKey,
+        offenseDescription: 'Brak wymaganych dokumentów / polisy pojazdu podczas kontroli',
+        amountPln: Math.max(200, Math.round((600 * mult) / 50) * 50),
+        penaltyPoints: 0,
+        category: 'no_ac',
+      });
+    } else if (
+      (stopCtx.reason === 'dangerous_driving' || stopCtx.reason === 'collision') &&
+      pendingRoad.length === 0
+    ) {
+      offenses.push({
+        offenseKey,
+        offenseDescription:
+          stopCtx.reason === 'collision'
+            ? 'Spowodowanie zagrożenia i kolizji w ruchu drogowym'
+            : 'Niebezpieczny styl jazdy stwarzający zagrożenie w ruchu',
+        amountPln: stopCtx.reason === 'collision' ? 1000 : 1500,
+        penaltyPoints: 10,
+        category: stopCtx.reason === 'collision' ? 'collision_accident' : 'drift_dangerous',
+      });
     }
 
-    // Deduplicate check: prevent issuing the same ticket twice
-    const ps = getPoliceSystemState(save);
-    if (ps.issuedMandaty.some((m) => m.offenseKey === offenseKey)) {
+    // Add every pending road offense (exact fine & points — sum across multiple violations!)
+    for (const ro of pendingRoad) {
+      offenses.push({
+        offenseKey: `${offenseKey}_road_${ro.id}`,
+        offenseDescription: ro.label,
+        amountPln: ro.finePln,
+        penaltyPoints: ro.penaltyPoints,
+        category: ro.category === 'collision_accident' ? 'collision_accident' : 'drift_dangerous',
+      });
+    }
+
+    // Add failed technical inspection ticket if applicable
+    if (resolvedTech && !resolvedTech.passed && resolvedTech.recommendedFinePln > 0) {
+      offenses.push({
+        offenseKey: `${offenseKey}_tech`,
+        offenseDescription: `Niesprawność techniczna pojazdu (${resolvedTech.issues[0] || 'stan niezgodny z przepisami'})`,
+        amountPln: resolvedTech.recommendedFinePln,
+        penaltyPoints: 0,
+        category: 'tech_admin',
+      });
+    }
+
+    // Deduplicate against already issued tickets
+    const freshOffenses = offenses.filter(
+      (off) => !ps.issuedMandaty.some((m) => m.offenseKey === off.offenseKey)
+    );
+
+    if (freshOffenses.length === 0) {
       finalizeStop({
         outcome: 'warning',
         chosenAttitude: attitude,
         chosenDoc,
-        outcomeTitle: 'Mandat za to wykroczenie został już wystawiony',
-        outcomeSubtitle: 'System nie zezwala na ponowne ukaranie za to samo zdarzenie.',
-        closingLine: '„Ten mandat figuruje już w systemie — może Pan odjechać.”',
+        outcomeTitle: 'Kontrola zakończona bez nowego mandatu',
+        outcomeSubtitle: 'Pojazd i dokumenty sprawdzone — brak nowych wykroczeń do ukarania.',
+        closingLine: '„Wszystko zweryfikowane w systemie — może Pan odjechać.”',
       });
       return;
     }
 
-    const finalAmount = Math.max(100, Math.round((baseAmount * mult) / 50) * 50);
-    setPendingMandatOffer({
-      offenseKey,
-      offenseDescription: desc,
-      amountPln: finalAmount,
-      penaltyPoints: basePoints,
-      shouldExitCar: shouldExit,
-    });
+    const totalProposedFine = freshOffenses.reduce((s, o) => s + o.amountPln, 0);
+    const totalProposedPts = freshOffenses.reduce((s, o) => s + o.penaltyPoints, 0);
+    const totalPointsBefore = getTotalPenaltyPoints(save);
+    const hasSevereCollision = pendingRoad.some(
+      (o) =>
+        o.code === 'pedestrian_hit' ||
+        o.code === 'serious_accident' ||
+        o.code === 'fleeing_collision' ||
+        o.code === 'ignoring_aid_duty'
+    );
+
+    const detainRegistration = Boolean(
+      resolvedTech?.shouldDetainRegistration ||
+        stopCtx.reason === 'collision' ||
+        (car && ((car.techPct ?? 100) < 62 || (car.tireHealthPct ?? 100) < 35))
+    );
+    const prohibitDriving = Boolean(
+      resolvedTech?.shouldProhibitDriving ||
+        !hasValidLicense ||
+        (car && ((car.techPct ?? 100) < 55 || (car.tireHealthPct ?? 100) < 30))
+    );
+    const impoundVehicle = Boolean(
+      resolvedTech?.shouldImpound ||
+        car?.drivingProhibited ||
+        (car && (car.techPct ?? 100) < 35)
+    );
+    const seizeLicense = Boolean(
+      save.hasDrivingLicense && (hasSevereCollision || totalPointsBefore + totalProposedPts >= 24)
+    );
+
+    if (prohibitDriving || impoundVehicle || seizeLicense) {
+      shouldExit = true;
+    }
+
+    const sanctions: PoliceAdministrativeSanctionsInput = {
+      detainRegistration,
+      detainRegistrationReason: resolvedTech?.issues[0] || 'Niesprawność techniczna / uszkodzenia pokolizyjne',
+      prohibitDriving,
+      prohibitDrivingReason: resolvedTech?.issues[0] || 'Stan pojazdu zagraża bezpieczeństwu ruchu',
+      impoundVehicle,
+      impoundReason:
+        car?.drivingProhibited
+          ? 'Naruszenie zakazu dalszej jazdy — odholowanie na Parking Policyjny'
+          : 'Poważne uszkodzenia techniczne pojazdu — odholowanie na Parking Policyjny',
+      seizeLicense,
+      seizeLicenseReason: hasSevereCollision
+        ? 'Rażące naruszenie zasad BRD / wypadek drogowy'
+        : 'Przekroczenie limitu 24 punktów karnych',
+      techCheckFailed: Boolean(resolvedTech && !resolvedTech.passed),
+    };
+
+    setPendingMandatOffers(freshOffenses);
+    setPendingSanctions(sanctions);
+    setPendingProcessedRoadIds(pendingRoad.map((o) => o.id));
+    setPendingShouldExitCar(shouldExit);
+
+    const sanctionSummaryParts: string[] = [];
+    if (sanctions.detainRegistration) sanctionSummaryParts.push('zatrzymuję dowód rejestracyjny');
+    if (sanctions.seizeLicense) sanctionSummaryParts.push('zatrzymuję prawo jazdy');
+    if (sanctions.prohibitDriving) sanctionSummaryParts.push('wydaję zakaz dalszej jazdy');
+    if (sanctions.impoundVehicle) sanctionSummaryParts.push('kieruję auto na parking policyjny');
+
     setOfficerLine(
-      `Za stwierdzone wykroczenie (${desc}) proponuję mandat karny w wysokości ${formatPLN(finalAmount)} oraz ${basePoints} pkt karnych. Czy przyjmuje Pan mandat?`
+      `Stwierdziłem ${freshOffenses.length === 1 ? 'wykroczenie' : `${freshOffenses.length} wykroczenia`}: łącznie ${formatPLN(totalProposedFine)} oraz +${totalProposedPts} pkt karnych${sanctionSummaryParts.length > 0 ? `. Dodatkowo ${sanctionSummaryParts.join(', ')}` : ''}. Czy przyjmuje Pan mandat${freshOffenses.length > 1 ? 'y' : ''}?`
     );
     setStage('mandat_offer');
   };
 
   const handleAcceptMandat = () => {
-    if (!pendingMandatOffer) return;
-    const res = issueGraphicalMandat(save, {
-      offenseKey: pendingMandatOffer.offenseKey,
+    if (pendingMandatOffers.length === 0) return;
+    const res = issueMultipleGraphicalMandaty(save, {
+      baseOffenseKey: offenseKey,
       carId: car?.id || 'car_unknown',
       carBrandModel: stopCtx.carLabel,
       carData: car ? `${car.year} · ${car.config.hp} KM · ${car.config.engineLabel}` : 'Samochód osobowy Kat. B',
       plateNumber: car?.plateNumber || 'WA 00000',
-      offenseDescription: pendingMandatOffer.offenseDescription,
       location: stopCtx.locationLabel,
-      amountPln: pendingMandatOffer.amountPln,
-      penaltyPoints: pendingMandatOffer.penaltyPoints,
       officerName,
       paymentType: paymentChoice,
       cashOrBankSource: paymentSource,
+      offenses: pendingMandatOffers,
       radar: radarEvidence ?? undefined,
       breathTests: breathRecords,
       drugTest: drugRecord ?? undefined,
+      sanctions: pendingSanctions,
     });
-    setIssuedMandatModal({
-      mandat: res.mandat,
-      nextState: res.nextState,
-      shouldExitCar: pendingMandatOffer.shouldExitCar,
-    });
+
+    let nextState = clearPendingRoadOffenses(res.nextState, pendingProcessedRoadIds);
+    if (pendingSanctions.impoundVehicle && car) {
+      const imp = impoundPlayerCarToPoliceLot(
+        nextState,
+        car.id,
+        pendingSanctions.impoundReason || 'Skierowanie na parking policyjny po kontroli drogowej'
+      );
+      nextState = imp.nextState;
+    }
+
+    const sanctionTags: string[] = [];
+    if (pendingSanctions.detainRegistration) sanctionTags.push('zatrzymano dowód rej.');
+    if (pendingSanctions.seizeLicense || res.licenseSuspendedByPoints) sanctionTags.push('zatrzymano prawo jazdy');
+    if (pendingSanctions.prohibitDriving) sanctionTags.push('zakaz dalszej jazdy');
+    if (pendingSanctions.impoundVehicle) sanctionTags.push('parking policyjny');
+
+    const summaryMessage = `Przyjęto ${res.mandaty.length} mandat(y) na ${formatPLN(res.totalAmountPln)} (+${res.totalPointsAdded} pkt; łącznie ${res.totalPointsAfter} pkt)${sanctionTags.length > 0 ? ` · ${sanctionTags.join(', ')}` : ''}.`;
+
+    if (res.mandaty.length > 0) {
+      setIssuedMandatModal({
+        mandaty: res.mandaty,
+        activeIndex: 0,
+        nextState,
+        shouldExitCar: pendingShouldExitCar,
+        summaryMessage,
+      });
+    } else {
+      onComplete({
+        nextState,
+        message: summaryMessage,
+        shouldExitCar: pendingShouldExitCar,
+        severity: 'warn',
+      });
+    }
   };
 
   const handleRefuseMandatToCourt = () => {
-    const desc =
-      pendingMandatOffer?.offenseDescription || getReasonHeadline(stopCtx);
-    const amount =
-      pendingMandatOffer?.amountPln || speedTicketPreview?.finalFine || 500;
-    const points =
-      pendingMandatOffer?.penaltyPoints || speedTicketPreview?.penaltyPoints || 4;
+    const offersToCourt: BundledMandatOffenseInput[] =
+      pendingMandatOffers.length > 0
+        ? pendingMandatOffers
+        : [
+            {
+              offenseKey,
+              offenseDescription: getReasonHeadline(stopCtx),
+              amountPln: speedTicketPreview?.finalFine || 500,
+              penaltyPoints: speedTicketPreview?.penaltyPoints || 4,
+            },
+          ];
 
-    const courtRes = refuseMandatToCourt(save, {
+    const courtRes = refuseMultipleMandatyToCourt(save, {
       offenseKey,
+      carId: car?.id || 'car_unknown',
       carBrandModel: stopCtx.carLabel,
       plateNumber: car?.plateNumber || 'WA 00000',
-      offenseDescription: desc,
       location: stopCtx.locationLabel,
-      proposedAmountPln: amount,
-      penaltyPoints: points,
+      offenses: offersToCourt,
       officerName,
       playerStatement:
         playerStatement.trim() ||
-        'Nie zgadzam się z ustaleniami kontroli i odmawiam przyjęcia mandatu — wnoszę o skierowanie sprawy do sądu.',
+        'Nie zgadzam się z ustaleniami kontroli i odmawiam przyjęcia mandatów — wnoszę o skierowanie sprawy do sądu.',
       radar: radarEvidence ?? undefined,
       breathTests: breathRecords,
       drugTest: drugRecord ?? undefined,
+      sanctions: pendingSanctions,
     });
 
+    let nextState = clearPendingRoadOffenses(courtRes.nextState, pendingProcessedRoadIds);
+    if (pendingSanctions.impoundVehicle && car) {
+      const imp = impoundPlayerCarToPoliceLot(
+        nextState,
+        car.id,
+        pendingSanctions.impoundReason || 'Skierowanie na parking policyjny po kontroli drogowej'
+      );
+      nextState = imp.nextState;
+    }
+
     setOfficerLine(
-      `Przyjąłem odmowę przyjęcia mandatu. Zabezpieczyliśmy pomiary, zdjęcia i Pana wyjaśnienia — sprawa ${courtRes.courtCase.caseNumber} trafiła do sądu mSĄD.`
+      `Przyjąłem odmowę przyjęcia mandatu. Zabezpieczyliśmy materiał dowodowy i Pana wyjaśnienia — sprawa ${courtRes.courtCase.caseNumber} trafiła do sądu mSĄD.`
     );
     setFinalResult({
-      nextState: courtRes.nextState,
-      message: `⚖️ Odmówiłeś przyjęcia mandatu — sprawa ${courtRes.courtCase.caseNumber} wraz z dowodami trafiła do mSĄD.`,
-      shouldExitCar: Boolean(pendingMandatOffer?.shouldExitCar),
+      nextState,
+      message: `Odmówiono przyjęcia mandatu — sprawa ${courtRes.courtCase.caseNumber} wraz z dowodami trafiła do mSĄD.`,
+      shouldExitCar: pendingShouldExitCar,
       fineTotal: 0,
       pointsAdded: 0,
       severity: 'warn',
       outcomeTitle: `Wniosek o ukaranie w mSĄD (${courtRes.courtCase.caseNumber})`,
       outcomeSubtitle:
-        'Mandat NIE został przyjęty. Zdjęcia, pomiary urządzeń oraz Twoje wyjaśnienia przekazano do Sądu.',
+        'Mandat NIE został przyjęty. Wszystkie wykroczenia, dowody i sankcje administracyjne przekazano do Sądu.',
     });
     setStage('outcome');
   };
@@ -768,7 +985,7 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
       ? 1
       : stage === 'radar_check' || stage === 'documents' || stage === 'cepik_scan'
         ? 2
-        : stage === 'sobriety' || stage === 'drug_scan'
+        : stage === 'sobriety' || stage === 'drug_scan' || stage === 'tech_check'
           ? 3
           : 4;
 
@@ -1256,11 +1473,11 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                     <button
                       type="button"
                       onClick={() =>
-                        prepareMandatOrOutcome(docAction, false, breathRecords, highestPromile, drugRecord)
+                        proceedWithTechCheckOrDecision(docAction, false, breathRecords, highestPromile, drugRecord)
                       }
                       className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-emerald-500 cursor-pointer"
                     >
-                      Zakończ pomiary i przejdź do decyzji
+                      Zakończ pomiary i przejdź dalej
                     </button>
                   )}
                 </div>
@@ -1293,102 +1510,236 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    prepareMandatOrOutcome(docAction, false, breathRecords, highestPromile, drugRecord)
+                    proceedWithTechCheckOrDecision(docAction, false, breathRecords, highestPromile, drugRecord)
                   }
                   className="w-full rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-sky-500 cursor-pointer"
                 >
-                  Przejdź do decyzji funkcjonariusza
+                  Przejdź do dalszych czynności
                 </button>
               )}
             </div>
           )}
 
-          {/* STAGE 4A: MANDAT KARNY OFFER (PRZYJMUJĘ / NIE PRZYJMUJĘ) */}
+          {/* STAGE 3C: KONTROLA TECHNICZNA POJAZDU */}
+          {stage === 'tech_check' && techCheckResult && (
+            <div className="space-y-3 rounded-2xl border border-slate-700 bg-slate-900/90 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Wrench className="w-4 h-4 text-sky-400 shrink-0" />
+                  <h4 className="text-sm font-bold text-white">
+                    Kontrola stanu technicznego pojazdu
+                  </h4>
+                </div>
+                <span
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-bold uppercase ${
+                    techCheckResult.passed
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-rose-500/20 text-rose-300'
+                  }`}
+                >
+                  {techCheckResult.passed ? 'Sprawny' : 'Usterki'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+                <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-2.5">
+                  <div className="text-[11px] text-slate-400">Stan techniczny</div>
+                  <div className="text-base font-black text-white tabular-nums">
+                    {Math.round(car?.techPct ?? 100)}%
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-2.5">
+                  <div className="text-[11px] text-slate-400">Bieżnik opon</div>
+                  <div className="text-base font-black text-white tabular-nums">
+                    {Math.round(car?.tireHealthPct ?? 100)}%
+                  </div>
+                </div>
+              </div>
+
+              {techCheckResult.issues.length > 0 ? (
+                <div className="rounded-xl border border-rose-500/35 bg-rose-950/25 p-3 space-y-1.5 text-xs text-rose-200">
+                  <div className="font-bold">Wykryte nieprawidłowości:</div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                    {techCheckResult.issues.map((iss, idx) => (
+                      <li key={idx}>{iss}</li>
+                    ))}
+                  </ul>
+                  {techCheckResult.shouldDetainRegistration && (
+                    <div className="pt-1 text-[11px] font-bold text-amber-300">
+                      Sankcja: Zatrzymanie dowodu rejestracyjnego
+                      {techCheckResult.shouldProhibitDriving ? ' + Zakaz dalszej jazdy' : ''}
+                      {techCheckResult.shouldImpound ? ' + Odholowanie na parking policyjny' : ''}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-emerald-300">
+                  Nadwozie, oświetlenie oraz ogumienie spełniają normy bezpieczeństwa ruchu drogowego.
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  prepareMandatOrOutcome(
+                    docAction,
+                    false,
+                    breathRecords,
+                    highestPromile,
+                    drugRecord,
+                    techCheckResult
+                  )
+                }
+                className="min-h-[44px] w-full rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-sky-500 cursor-pointer"
+              >
+                Przejdź do decyzji funkcjonariusza
+              </button>
+            </div>
+          )}
+
+          {/* STAGE 4A: MANDAT KARNY OFFER (POJEDYNCZY LUB KILKA MANDATÓW + SANKCJE) */}
           {stage === 'mandat_offer' && (
             <div className="space-y-3 rounded-2xl border border-sky-500/40 bg-slate-900/90 p-4">
-              {!refuseMode && pendingMandatOffer ? (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
-                        Rozstrzygnięcie mandatowe
-                      </p>
-                      <h4 className="text-sm font-bold text-white">
-                        {pendingMandatOffer.offenseDescription}
-                      </h4>
-                    </div>
-                    <div className="text-right font-mono">
-                      <div className="text-lg font-black text-rose-400 tabular-nums">
-                        {formatPLN(pendingMandatOffer.amountPln)}
+              {!refuseMode && pendingMandatOffers.length > 0 ? (() => {
+                const totalOfferPln = pendingMandatOffers.reduce((s, o) => s + o.amountPln, 0);
+                const totalOfferPts = pendingMandatOffers.reduce((s, o) => s + o.penaltyPoints, 0);
+                const totalPtsAfter = getTotalPenaltyPoints(save) + totalOfferPts;
+                return (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                          {pendingMandatOffers.length > 1
+                            ? `Rozstrzygnięcie mandatowe (${pendingMandatOffers.length} wykroczeń)`
+                            : 'Rozstrzygnięcie mandatowe'}
+                        </p>
+                        <h4 className="text-sm font-bold text-white">
+                          {pendingMandatOffers.length === 1
+                            ? pendingMandatOffers[0].offenseDescription
+                            : 'Suma wykroczeń ujawnionych podczas kontroli'}
+                        </h4>
                       </div>
-                      <div className="text-[11px] text-amber-300 tabular-nums">
-                        +{pendingMandatOffer.penaltyPoints} pkt karnych
+                      <div className="text-right font-mono">
+                        <div className="text-lg font-black text-rose-400 tabular-nums">
+                          {formatPLN(totalOfferPln)}
+                        </div>
+                        <div className="text-[11px] text-amber-300 tabular-nums">
+                          +{totalOfferPts} pkt (łącznie: {totalPtsAfter} / 24 pkt)
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Payment choice */}
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="text-slate-400">Forma mandatu:</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPaymentChoice('gotówkowy');
-                        setPaymentSource('cash');
-                      }}
-                      className={`rounded-lg px-2.5 py-1 font-bold ${
-                        paymentChoice === 'gotówkowy' && paymentSource === 'cash'
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      Gotówkowy ({formatPLN(save.cashBalance || 0)})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPaymentChoice('gotówkowy');
-                        setPaymentSource('bank');
-                      }}
-                      className={`rounded-lg px-2.5 py-1 font-bold ${
-                        paymentChoice === 'gotówkowy' && paymentSource === 'bank'
-                          ? 'bg-sky-600 text-white'
-                          : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      Karta / Bank ({formatPLN(typeof save.bankBalance === 'number' ? save.bankBalance : save.balance)})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPaymentChoice('kredytowany')}
-                      className={`rounded-lg px-2.5 py-1 font-bold ${
-                        paymentChoice === 'kredytowany'
-                          ? 'bg-amber-600 text-white'
-                          : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      Kredytowany (14 dni)
-                    </button>
-                  </div>
+                    {pendingMandatOffers.length > 1 && (
+                      <div className="rounded-xl border border-slate-800 bg-slate-950/75 divide-y divide-slate-800/80 max-h-40 overflow-y-auto">
+                        {pendingMandatOffers.map((off) => (
+                          <div
+                            key={off.offenseKey}
+                            className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="text-slate-200 font-medium">{off.offenseDescription}</span>
+                            <span className="font-mono font-bold text-slate-100 shrink-0 tabular-nums">
+                              {formatPLN(off.amountPln)} · +{off.penaltyPoints} pkt
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={handleAcceptMandat}
-                      className="rounded-xl bg-emerald-600 px-4 py-3 text-xs font-extrabold text-white transition hover:bg-emerald-500"
-                    >
-                      Przyjmuję mandat
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRefuseMode(true)}
-                      className="rounded-xl border border-rose-500/50 bg-rose-500/15 px-4 py-3 text-xs font-extrabold text-rose-200 transition hover:bg-rose-500/25"
-                    >
-                      Nie przyjmuję mandatu
-                    </button>
-                  </div>
-                </>
-              ) : (
+                    {(pendingSanctions.detainRegistration ||
+                      pendingSanctions.seizeLicense ||
+                      pendingSanctions.prohibitDriving ||
+                      pendingSanctions.impoundVehicle ||
+                      totalPtsAfter >= 24) && (
+                      <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 space-y-1 text-xs text-amber-200">
+                        <div className="font-bold text-amber-300">Dodatkowe sankcje policyjne:</div>
+                        <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                          {pendingSanctions.detainRegistration && (
+                            <li>Zatrzymanie dowodu rejestracyjnego ({pendingSanctions.detainRegistrationReason})</li>
+                          )}
+                          {(pendingSanctions.seizeLicense || totalPtsAfter >= 24) && (
+                            <li>
+                              Zatrzymanie prawa jazdy (
+                              {totalPtsAfter >= 24
+                                ? 'przekroczony limit 24 pkt karnych'
+                                : pendingSanctions.seizeLicenseReason}
+                              )
+                            </li>
+                          )}
+                          {pendingSanctions.prohibitDriving && (
+                            <li>Zakaz dalszej jazdy pojazdem do czasu usunięcia usterek</li>
+                          )}
+                          {pendingSanctions.impoundVehicle && (
+                            <li>Skierowanie pojazdu na Parking Policyjny</li>
+                          )}
+                        </ul>
+                      </div>
+                    )}
+
+                    {/* Payment choice */}
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="text-slate-400">Forma mandatu:</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentChoice('gotówkowy');
+                          setPaymentSource('cash');
+                        }}
+                        className={`rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
+                          paymentChoice === 'gotówkowy' && paymentSource === 'cash'
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        Gotówkowy ({formatPLN(save.cashBalance || 0)})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentChoice('gotówkowy');
+                          setPaymentSource('bank');
+                        }}
+                        className={`rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
+                          paymentChoice === 'gotówkowy' && paymentSource === 'bank'
+                            ? 'bg-sky-600 text-white'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        Karta / Bank ({formatPLN(typeof save.bankBalance === 'number' ? save.bankBalance : save.balance)})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentChoice('kredytowany')}
+                        className={`rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
+                          paymentChoice === 'kredytowany'
+                            ? 'bg-amber-600 text-white'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        Kredytowany (14 dni)
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleAcceptMandat}
+                        className="min-h-[44px] rounded-xl bg-emerald-600 px-4 py-3 text-xs font-extrabold text-white transition hover:bg-emerald-500 cursor-pointer"
+                      >
+                        {pendingMandatOffers.length > 1
+                          ? `Przyjmuję mandaty (${pendingMandatOffers.length})`
+                          : 'Przyjmuję mandat'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRefuseMode(true)}
+                        className="min-h-[44px] rounded-xl border border-rose-500/50 bg-rose-500/15 px-4 py-3 text-xs font-extrabold text-rose-200 transition hover:bg-rose-500/25 cursor-pointer"
+                      >
+                        Nie przyjmuję mandatu
+                      </button>
+                    </div>
+                  </>
+                );
+              })() : (
                 <div className="space-y-3">
                   <div>
                     <p className="text-[11px] font-bold uppercase tracking-wider text-rose-400">
@@ -1409,15 +1760,15 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
                     <button
                       type="button"
                       onClick={handleRefuseMandatToCourt}
-                      className="flex-1 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-rose-500"
+                      className="min-h-[44px] flex-1 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-rose-500 cursor-pointer"
                     >
                       Potwierdź odmowę i skieruj sprawę do mSĄD
                     </button>
-                    {pendingMandatOffer && (
+                    {pendingMandatOffers.length > 0 && (
                       <button
                         type="button"
                         onClick={() => setRefuseMode(false)}
-                        className="rounded-xl bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-300 hover:bg-slate-700"
+                        className="min-h-[44px] rounded-xl bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-300 hover:bg-slate-700 cursor-pointer"
                       >
                         Wróć
                       </button>
@@ -1526,43 +1877,77 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
         </div>
       </div>
 
-      {/* Graphical Mandat Karny Document Modal when player accepts */}
-      {issuedMandatModal && (
-        <MandatDocumentModal
-          mandat={issuedMandatModal.mandat}
-          playStampSound
-          onSaveToDocuments={(mId) => {
-            const ps = getPoliceSystemState(issuedMandatModal.nextState);
-            const updatedMandaty = ps.issuedMandaty.map((m) =>
-              m.id === mId ? { ...m, savedToDocuments: true } : m
-            );
-            const updatedCurrent =
-              issuedMandatModal.mandat.id === mId
-                ? { ...issuedMandatModal.mandat, savedToDocuments: true }
-                : issuedMandatModal.mandat;
-            setIssuedMandatModal({
-              ...issuedMandatModal,
-              mandat: updatedCurrent,
-              nextState: {
-                ...issuedMandatModal.nextState,
-                policeSystem: {
-                  ...ps,
-                  issuedMandaty: updatedMandaty,
+      {/* Graphical Mandat Karny Document Modal (with pager when multiple tickets issued) */}
+      {issuedMandatModal && issuedMandatModal.mandaty[issuedMandatModal.activeIndex] && (
+        <div className="fixed inset-0 z-[80] flex flex-col items-center justify-center">
+          {issuedMandatModal.mandaty.length > 1 && (
+            <div className="relative z-[90] mb-2 flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950/95 px-3 py-1.5 text-xs text-white shadow-lg">
+              <button
+                type="button"
+                disabled={issuedMandatModal.activeIndex <= 0}
+                onClick={() =>
+                  setIssuedMandatModal((m) =>
+                    m ? { ...m, activeIndex: Math.max(0, m.activeIndex - 1) } : null
+                  )
+                }
+                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 font-bold disabled:opacity-40 cursor-pointer"
+              >
+                Poprzedni
+              </button>
+              <span className="font-mono font-bold tabular-nums">
+                Mandat {issuedMandatModal.activeIndex + 1} / {issuedMandatModal.mandaty.length}
+              </span>
+              <button
+                type="button"
+                disabled={issuedMandatModal.activeIndex >= issuedMandatModal.mandaty.length - 1}
+                onClick={() =>
+                  setIssuedMandatModal((m) =>
+                    m
+                      ? { ...m, activeIndex: Math.min(m.mandaty.length - 1, m.activeIndex + 1) }
+                      : null
+                  )
+                }
+                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 font-bold disabled:opacity-40 cursor-pointer"
+              >
+                Następny
+              </button>
+            </div>
+          )}
+          <MandatDocumentModal
+            mandat={issuedMandatModal.mandaty[issuedMandatModal.activeIndex]}
+            playStampSound
+            onSaveToDocuments={(mId) => {
+              const ps = getPoliceSystemState(issuedMandatModal.nextState);
+              const updatedMandaty = ps.issuedMandaty.map((m) =>
+                m.id === mId ? { ...m, savedToDocuments: true } : m
+              );
+              const updatedBundle = issuedMandatModal.mandaty.map((m) =>
+                m.id === mId ? { ...m, savedToDocuments: true } : m
+              );
+              setIssuedMandatModal({
+                ...issuedMandatModal,
+                mandaty: updatedBundle,
+                nextState: {
+                  ...issuedMandatModal.nextState,
+                  policeSystem: {
+                    ...ps,
+                    issuedMandaty: updatedMandaty,
+                  },
                 },
-              },
-            });
-          }}
-          onClose={() => {
-            const done = issuedMandatModal;
-            setIssuedMandatModal(null);
-            onComplete({
-              nextState: done.nextState,
-              message: `📄 Przyjęto mandat ${done.mandat.series} ${done.mandat.number} (${formatPLN(done.mandat.amountPln)}, +${done.mandat.penaltyPoints} pkt).`,
-              shouldExitCar: done.shouldExitCar,
-              severity: 'warn',
-            });
-          }}
-        />
+              });
+            }}
+            onClose={() => {
+              const done = issuedMandatModal;
+              setIssuedMandatModal(null);
+              onComplete({
+                nextState: done.nextState,
+                message: done.summaryMessage,
+                shouldExitCar: done.shouldExitCar,
+                severity: 'warn',
+              });
+            }}
+          />
+        </div>
       )}
     </div>
   );

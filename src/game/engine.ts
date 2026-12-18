@@ -193,6 +193,7 @@ import {
   tickParkedVehicleThefts,
   tickPoliceTheftReports,
 } from './vehicleTheftSystem';
+import { tickDatingSimulation } from './datingPortal';
 import { tickVehicleTheftInsuranceDaily } from './vehicleInsuranceSystem';
 import {
   CICHY_PRISON_TRADES,
@@ -1311,6 +1312,7 @@ export function advanceDays(
     state = tickAddictionDailyRecovery(state, prevDate);
 
     state = tickHealthAndWelfareDaily(state, nextDate);
+    state = tickDatingSimulation(state, 1440);
 
     const curHappyNow = getHappinessValue(state);
     const legalNowForMood = getLegalState(state);
@@ -2746,7 +2748,8 @@ export function advanceGameMinutes(
     const afterMoto = tickMotoOrdersAndServices(afterTrucking, safeAdd).nextState;
     const afterPrisonCheck = applyPrisonFatigueBehaviorCheck(afterMoto);
     const afterThefts = tickParkedVehicleThefts(afterPrisonCheck, safeAdd);
-    return tickPoliceUnitOperations(afterThefts, safeAdd);
+    const afterDating = tickDatingSimulation(afterThefts, safeAdd);
+    return tickPoliceUnitOperations(afterDating, safeAdd);
   }
 
   const advanced = advanceDays(
@@ -2785,7 +2788,8 @@ export function advanceGameMinutes(
     extraCargoDamagePct: options?.truckingExtraCargoDamagePct,
   });
   const afterPrison = applyPrisonFatigueBehaviorCheck(afterTrucking);
-  return tickPoliceUnitOperations(afterPrison, safeAdd);
+  const afterDating = tickDatingSimulation(afterPrison, safeAdd);
+  return tickPoliceUnitOperations(afterDating, safeAdd);
 }
 
 export interface Work2DBonusOptions {
@@ -16875,7 +16879,17 @@ export function serviceOwnedCarTech(
     amount: -cost,
   });
 
-  const servicedCars = (next.ownedCars || []).map((c) => (c.id === carId ? { ...c, techPct: 100 } : c));
+  const servicedCars = (next.ownedCars || []).map((c) =>
+    c.id === carId
+      ? {
+          ...c,
+          techPct: 100,
+          tireHealthPct: 100,
+          drivingProhibited: false,
+          drivingProhibitedReason: undefined,
+        }
+      : c
+  );
   const servicedTarget = servicedCars.find((c) => c.id === carId);
   const nextParentsAfterService =
     servicedTarget?.isFamilyLoaner && next.parentsVehicle?.hasCar
@@ -17759,7 +17773,16 @@ export function processPendingSpeedCameraTickets(
 export function triggerDrivingPoliceStop(
   state: SaveGame,
   carId: string,
-  reason: 'dui' | 'stolen' | 'no_license' | 'speeding' | 'no_lights' | 'no_ac',
+  reason:
+    | 'dui'
+    | 'stolen'
+    | 'no_license'
+    | 'speeding'
+    | 'no_lights'
+    | 'no_ac'
+    | 'dangerous_driving'
+    | 'tech_check'
+    | 'collision',
   meta?: {
     speedKmh?: number;
     speedLimitKmh?: number;
@@ -18393,6 +18416,67 @@ export function triggerDrivingPoliceStop(
     return {
       nextState: next,
       message: `💡 KONTROLA ŚWIATEŁ! ${ruleLabel} — mandat ${formatPLN(fineAmount)} (+${pts} pkt karnych)!`,
+    };
+  }
+
+  if (reason === 'dangerous_driving' || reason === 'tech_check' || reason === 'collision') {
+    const legal = getLegalState(state);
+    const fineAmount = reason === 'collision' ? 1000 : reason === 'dangerous_driving' ? 1500 : 500;
+    const pts = reason === 'collision' ? 10 : reason === 'dangerous_driving' ? 10 : 0;
+    const labelText =
+      reason === 'collision'
+        ? 'Spowodowanie kolizji w ruchu drogowym'
+        : reason === 'tech_check'
+          ? 'Niesprawność techniczna pojazdu podczas kontroli'
+          : 'Niebezpieczna jazda / drift na drodze publicznej';
+    const logEntry: DrivingControlLogEntry = {
+      id: uid('ctrl'),
+      date: state.currentDate,
+      reason,
+      carLabel,
+      speedKmh: measuredSpeed,
+      fineAmount,
+      towed: false,
+      sentToCourt: false,
+    };
+    let next: SaveGame = {
+      ...state,
+      stress: clamp(Math.round(state.stress + 10), 0, 100),
+      drivingControlHistory: [logEntry, ...prevHistory].slice(0, 50),
+    };
+    const fine: CourtFine = {
+      id: uid('fine'),
+      issuedDate: next.currentDate,
+      dueDate: addDaysISO(next.currentDate, 14),
+      reason: `${labelText} (${carLabel})`,
+      amount: fineAmount,
+      paid: false,
+      authority: 'Policja — Wydział Ruchu Drogowego',
+      ticketNumber: generateTicketNumber(next.currentDate),
+      penaltyPoints: pts,
+      location: locationText,
+    };
+    const nextFines = [fine, ...legal.courtFines];
+    const totalPoints = nextFines.reduce((sum, f) => sum + (f.penaltyPoints || 0), 0);
+    const pointsRevoked = totalPoints >= 24 && Boolean(next.hasDrivingLicense);
+    const nextLegalBase: LegalState = {
+      ...legal,
+      courtFines: nextFines,
+      lastLegalNotice: {
+        id: uid('ln'),
+        text: `🚔 ${labelText}! Mandat ${formatPLN(fineAmount)}${pts > 0 ? ` (+${pts} pkt karnych)` : ''}.`,
+        tone: 'warning',
+        date: next.currentDate,
+      },
+    };
+    next = {
+      ...next,
+      hasDrivingLicense: pointsRevoked ? false : next.hasDrivingLicense,
+      legal: { ...nextLegalBase, status: deriveLegalStatus(nextLegalBase, next.currentDate) },
+    };
+    return {
+      nextState: next,
+      message: `🚔 ${labelText} — mandat ${formatPLN(fineAmount)}${pts > 0 ? ` (+${pts} pkt)` : ''}.`,
     };
   }
 
@@ -27930,7 +28014,10 @@ export type InteractiveTrafficStopReason =
   | 'no_license'
   | 'speeding'
   | 'no_lights'
-  | 'no_ac';
+  | 'no_ac'
+  | 'dangerous_driving'
+  | 'tech_check'
+  | 'collision';
 
 export type InteractiveTrafficStopOutcomeKind =
   | 'warning'

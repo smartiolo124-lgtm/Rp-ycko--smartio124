@@ -504,6 +504,8 @@ export interface DrawablePlayerVehicle {
   motoCategory?: MotoVehicleCategory;
   customTopDownImg?: HTMLImageElement | null;
   customTopDownRotationDeg?: 0 | 90 | 180 | 270;
+  driftSlipAngle?: number;
+  wheelieActive?: boolean;
 }
 
 export function drawRoundedRect(
@@ -1182,6 +1184,7 @@ export function drawTopDownMotoVehicle(
     plateNumber?: string;
     hazardBlink?: boolean;
     blinkerOn?: boolean;
+    wheelieActive?: boolean;
   }
 ) {
   const {
@@ -1199,12 +1202,16 @@ export function drawTopDownMotoVehicle(
     plateNumber,
     hazardBlink = false,
     blinkerOn = false,
+    wheelieActive = false,
   } = params;
   const wheelTurn = Math.max(-0.48, Math.min(0.48, steerInput * 0.42));
 
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
+  if (wheelieActive) {
+    ctx.scale(0.84, 1.06);
+  }
 
   if (motoCategory === 'escooter') {
     if (highlight) {
@@ -8697,6 +8704,19 @@ export interface RenderLiveWorldArgs {
     isFinish: boolean;
     countdownSec: number;
   } | null;
+  /** Persistent fading drift & burnout tire skid marks */
+  skidMarks?: Array<{ x1: number; y1: number; x2: number; y2: number; alpha: number }>;
+  /** Visiting Blisko.pl dating partner rendered inside player's apartment/home */
+  datingHomeGuest?: {
+    profileId: string;
+    name: string;
+    shirtHex: string;
+    headHex: string;
+    hairHex: string;
+    x: number;
+    y: number;
+    activityLabel: string;
+  } | null;
 }
 
 export interface WorldParticle {
@@ -8708,7 +8728,7 @@ export interface WorldParticle {
   color: string;
   life: number;
   maxLife: number;
-  kind: 'gunshot' | 'knife' | 'punch' | 'stealth' | 'cash' | 'spark';
+  kind: 'gunshot' | 'knife' | 'punch' | 'stealth' | 'cash' | 'spark' | 'smoke';
   ring?: boolean;
 }
 
@@ -11149,6 +11169,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     worldParticles = [],
     carMeetPhase = 'daytime',
     streetRaceVisual = null,
+    datingHomeGuest = null,
   } = args;
 
   const railVisHalfW = (cw / Math.max(0.12, scale)) * 0.65 + 420;
@@ -12361,6 +12382,22 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.restore();
   }
 
+  // Tire skid marks (drift & burnout)
+  if (args.skidMarks && args.skidMarks.length > 0) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 4.2;
+    for (const sk of args.skidMarks) {
+      if (sk.alpha <= 0.02) continue;
+      ctx.strokeStyle = `rgba(15, 23, 42, ${Math.min(0.72, sk.alpha)})`;
+      ctx.beginPath();
+      ctx.moveTo(sk.x1, sk.y1);
+      ctx.lineTo(sk.x2, sk.y2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // ========================
   // 5. VEHICLES: BREAK-IN PARKED CARS, PLAYER OWN CAR, UBER, TRAFFIC, POLICE
   // ========================
@@ -12475,7 +12512,10 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
 
       ctx.save();
       ctx.translate(playerVehicle.x, playerVehicle.y);
-      ctx.rotate(playerVehicle.angle);
+      ctx.rotate(playerVehicle.angle + (playerVehicle.driftSlipAngle ?? 0));
+      if (playerVehicle.wheelieActive) {
+        ctx.scale(0.84, 1.06);
+      }
 
       ctx.save();
       ctx.scale(1, Math.max(0.45, mWid / mLen));
@@ -12520,7 +12560,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       drawTopDownMotoVehicle(ctx, {
         x: playerVehicle.x,
         y: playerVehicle.y,
-        angle: playerVehicle.angle,
+        angle: playerVehicle.angle + (playerVehicle.driftSlipAngle ?? 0),
         paintHex: playerVehicle.paintHex,
         motoCategory: playerVehicle.motoCategory,
         occupied: playerVehicle.occupied,
@@ -12532,6 +12572,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         plateNumber: playerVehicle.plateNumber,
         hazardBlink: Boolean(playerVehicle.hazardBlink),
         blinkerOn: pvBlinkerOn,
+        wheelieActive: Boolean(playerVehicle.wheelieActive),
       });
     } else {
       drawTopDownCar(ctx, {
@@ -12539,7 +12580,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         y: playerVehicle.y,
         length: 78,
         width: 38,
-        angle: playerVehicle.angle,
+        angle: playerVehicle.angle + (playerVehicle.driftSlipAngle ?? 0),
         paintHex: playerVehicle.paintHex,
         carClass: playerVehicle.carClass,
         headlightsOn: pvHeadlightsMode === 'low',
@@ -13192,21 +13233,23 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.save();
     ctx.translate(ped.x, ped.y);
 
-    if (isWeirdo || isSpotter || isNearPed || ped.isCarMeetNpc) {
+    if (isWeirdo || isSpotter || isNearPed || ped.isCarMeetNpc || ped.isDatingNpc) {
       ctx.strokeStyle = isNearPed
         ? '#f43f5e'
-        : isSpotter
-          ? isTakingPhoto
-            ? `rgba(250, 204, 21, ${0.7 + Math.sin(nowSec * 10) * 0.25})`
-            : 'rgba(56, 189, 248, 0.55)'
-          : ped.isCarMeetNpc
-            ? ped.meetRole === 'vip_owner'
-              ? 'rgba(167, 139, 250, 0.72)'
-              : ped.meetRole === 'street_racer'
-                ? 'rgba(248, 113, 113, 0.75)'
-                : 'rgba(251, 191, 36, 0.65)'
-            : `rgba(192, 132, 252, ${0.45 + Math.sin(nowSec * 5) * 0.25})`;
-      ctx.lineWidth = isNearPed || isTakingPhoto ? 2.6 : 1.8;
+        : ped.isDatingNpc
+          ? `rgba(244, 63, 94, ${0.58 + Math.sin(nowSec * 3.5) * 0.2})`
+          : isSpotter
+            ? isTakingPhoto
+              ? `rgba(250, 204, 21, ${0.7 + Math.sin(nowSec * 10) * 0.25})`
+              : 'rgba(56, 189, 248, 0.55)'
+            : ped.isCarMeetNpc
+              ? ped.meetRole === 'vip_owner'
+                ? 'rgba(167, 139, 250, 0.72)'
+                : ped.meetRole === 'street_racer'
+                  ? 'rgba(248, 113, 113, 0.75)'
+                  : 'rgba(251, 191, 36, 0.65)'
+              : `rgba(192, 132, 252, ${0.45 + Math.sin(nowSec * 5) * 0.25})`;
+      ctx.lineWidth = isNearPed || isTakingPhoto || ped.isDatingNpc ? 2.6 : 1.8;
       ctx.beginPath();
       ctx.arc(0, 0, 18, 0, Math.PI * 2);
       ctx.stroke();
@@ -13359,6 +13402,84 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         ctx.fillText(ped.currentSpeech, 0, -44.5, 180);
       }
     }
+
+    // Blisko.pl dating NPC badge & speech bubble
+    if (ped.isDatingNpc) {
+      const badgeLabel = ped.name;
+      const badgeW = Math.max(106, Math.min(180, badgeLabel.length * 6 + 18));
+      ctx.fillStyle = 'rgba(76, 5, 25, 0.92)';
+      drawRoundedRect(ctx, -badgeW / 2, -36, badgeW, 17, 6);
+      ctx.fill();
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      ctx.fillStyle = '#ffe4e6';
+      ctx.font = '800 9px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(badgeLabel, 0, -24.5, badgeW - 10);
+
+      if (isNearPed) {
+        const line = ped.currentSpeech || ped.speechLines[0] || '';
+        if (line) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+          drawRoundedRect(ctx, -108, -56, 216, 17, 6);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(251, 113, 133, 0.6)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = '#fecdd3';
+          ctx.font = '700 8.5px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(line, 0, -44.5, 206);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  // Blisko.pl visiting dating partner inside player's home
+  if (isInsideHome && datingHomeGuest) {
+    ctx.save();
+    ctx.translate(datingHomeGuest.x, datingHomeGuest.y);
+    const sway = Math.sin(nowSec * 2.4) * 1.1;
+
+    ctx.strokeStyle = `rgba(244, 63, 94, ${0.55 + Math.sin(nowSec * 4) * 0.2})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath();
+    ctx.ellipse(1, 3, 9, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = datingHomeGuest.shirtHex;
+    drawRoundedRect(ctx, -7, -9 + sway * 0.3, 14, 18, 5);
+    ctx.fill();
+
+    ctx.fillStyle = datingHomeGuest.headHex;
+    ctx.beginPath();
+    ctx.arc(0, 0 + sway * 0.3, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = datingHomeGuest.hairHex;
+    ctx.beginPath();
+    ctx.arc(-1, -1 + sway * 0.3, 6.2, Math.PI * 0.45, Math.PI * 1.65);
+    ctx.closePath();
+    ctx.fill();
+
+    const guestLabel = `❤️ ${datingHomeGuest.name} (${datingHomeGuest.activityLabel})`;
+    const gw = Math.max(118, Math.min(220, guestLabel.length * 5.6 + 18));
+    ctx.fillStyle = 'rgba(76, 5, 25, 0.94)';
+    drawRoundedRect(ctx, -gw / 2, -34, gw, 17, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#ffe4e6';
+    ctx.font = '800 8.5px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(guestLabel, 0, -23, gw - 10);
     ctx.restore();
   }
 
@@ -13446,6 +13567,12 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, ringRadius, 0, Math.PI * 2);
         ctx.stroke();
+      } else if (pt.kind === 'smoke') {
+        ctx.globalAlpha = alpha * 0.52;
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.radius * (1.85 - alpha * 0.85), 0, Math.PI * 2);
+        ctx.fill();
       } else {
         ctx.fillStyle = pt.color;
         ctx.beginPath();

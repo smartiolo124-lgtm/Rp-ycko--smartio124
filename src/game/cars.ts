@@ -613,6 +613,14 @@ export interface OwnedCar {
   parkedSinceTotalMinutes?: number;
   parkedPos?: import('./types').LiveVehiclePosition | null;
   keyStoredAtHome?: boolean;
+  // Drift & Traffic Police Technical / Registration Status
+  awdDisconnected?: boolean;
+  tireHealthPct?: number;
+  registrationDetained?: boolean;
+  registrationDetainedReason?: string;
+  registrationDetainedDate?: string;
+  drivingProhibited?: boolean;
+  drivingProhibitedReason?: string;
 }
 
 export interface CarAdasCapabilities {

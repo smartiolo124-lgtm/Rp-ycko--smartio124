@@ -1175,6 +1175,9 @@ export function applyCompletedServiceOrderToCar(
       faults: remainingFaults,
       estimatedRepairCost: remainingRepairCost,
       techPct: nextTech,
+      tireHealthPct: order.repairFullOverhaul ? 100 : Math.min(100, Math.max(nextCar.tireHealthPct ?? 100, 85)),
+      drivingProhibited: nextTech >= 75 ? false : nextCar.drivingProhibited,
+      drivingProhibitedReason: nextTech >= 75 ? undefined : nextCar.drivingProhibitedReason,
       technicalCondition:
         remainingFaults.length === 0 ? 'Bardzo dobry' : nextCar.technicalCondition || 'Dobry',
       visualCondition:

@@ -1260,6 +1260,281 @@ export function refuseMandatToCourt(
   return { nextState: next, courtCase };
 }
 
+export interface BundledMandatOffenseInput {
+  offenseKey: string;
+  offenseDescription: string;
+  amountPln: number;
+  penaltyPoints: number;
+  category?: 'speeding' | 'no_lights' | 'no_license' | 'no_ac' | 'drift_dangerous' | 'collision_accident' | 'tech_admin';
+}
+
+export interface PoliceAdministrativeSanctionsInput {
+  detainRegistration?: boolean;
+  detainRegistrationReason?: string;
+  seizeLicense?: boolean;
+  seizeLicenseReason?: string;
+  prohibitDriving?: boolean;
+  prohibitDrivingReason?: string;
+  impoundVehicle?: boolean;
+  impoundReason?: string;
+  techCheckFailed?: boolean;
+}
+
+export function issueMultipleGraphicalMandaty(
+  state: SaveGame,
+  input: {
+    baseOffenseKey: string;
+    carId: string;
+    carBrandModel: string;
+    carData: string;
+    plateNumber: string;
+    location: string;
+    officerName: string;
+    paymentType: 'kredytowany' | 'gotówkowy';
+    cashOrBankSource?: 'cash' | 'bank';
+    offenses: BundledMandatOffenseInput[];
+    radar?: PoliceRadarEvidence;
+    breathTests?: PoliceBreathTestRecord[];
+    drugTest?: PoliceDrugTestRecord;
+    sanctions?: PoliceAdministrativeSanctionsInput;
+  }
+): {
+  nextState: SaveGame;
+  mandaty: IssuedMandatDocument[];
+  totalAmountPln: number;
+  totalPointsAdded: number;
+  totalPointsAfter: number;
+  licenseSuspendedByPoints: boolean;
+} {
+  let working = state;
+  const issuedList: IssuedMandatDocument[] = [];
+  let totalAmountPln = 0;
+  let totalPointsAdded = 0;
+
+  // Issue each individual ticket so history & points sum accurately per offense
+  for (let i = 0; i < input.offenses.length; i++) {
+    const off = input.offenses[i];
+    const single = issueGraphicalMandat(working, {
+      offenseKey: off.offenseKey,
+      carId: input.carId,
+      carBrandModel: input.carBrandModel,
+      carData: input.carData,
+      plateNumber: input.plateNumber,
+      offenseDescription: off.offenseDescription,
+      location: input.location,
+      amountPln: off.amountPln,
+      penaltyPoints: off.penaltyPoints,
+      officerName: input.officerName,
+      paymentType: input.paymentType,
+      cashOrBankSource: input.cashOrBankSource,
+      radar: i === 0 ? input.radar : undefined,
+      breathTests: i === 0 ? input.breathTests : undefined,
+      drugTest: i === 0 ? input.drugTest : undefined,
+    });
+    working = single.nextState;
+    if (!single.alreadyIssued) {
+      issuedList.push(single.mandat);
+      totalAmountPln += single.mandat.amountPln;
+      totalPointsAdded += single.mandat.penaltyPoints;
+    }
+  }
+
+  // Apply administrative sanctions (registration detention, license seizure, driving prohibition)
+  const sanctions = input.sanctions;
+  if (sanctions?.detainRegistration || sanctions?.prohibitDriving) {
+    working = {
+      ...working,
+      ownedCars: (working.ownedCars || []).map((c) =>
+        c.id === input.carId
+          ? {
+              ...c,
+              registrationDetained: sanctions.detainRegistration ? true : c.registrationDetained,
+              registrationDetainedReason: sanctions.detainRegistration
+                ? sanctions.detainRegistrationReason || 'Niesprawność techniczna / zagrożenie w ruchu'
+                : c.registrationDetainedReason,
+              registrationDetainedDate: sanctions.detainRegistration
+                ? working.currentDate
+                : c.registrationDetainedDate,
+              drivingProhibited: sanctions.prohibitDriving ? true : c.drivingProhibited,
+              drivingProhibitedReason: sanctions.prohibitDriving
+                ? sanctions.prohibitDrivingReason || 'Zakaz dalszej jazdy wydany przez patrol WRD'
+                : c.drivingProhibitedReason,
+            }
+          : c
+      ),
+    };
+  }
+
+  if (sanctions?.seizeLicense && working.hasDrivingLicense) {
+    const prevLegal = working.legal;
+    working = {
+      ...working,
+      hasDrivingLicense: false,
+      legal: {
+        ...prevLegal,
+        licenseSuspensionUntilDate: addDaysISO(working.currentDate, 90),
+        licenseSuspensionReason:
+          sanctions.seizeLicenseReason || 'Zatrzymanie prawa jazdy przez patrol WRD podczas kontroli',
+      },
+    };
+  }
+
+  const totalPointsAfter = (working.legal.courtFines || []).reduce(
+    (sum, f) => sum + (f.penaltyPoints || 0),
+    0
+  );
+  const licenseSuspendedByPoints = Boolean(state.hasDrivingLicense) && !working.hasDrivingLicense;
+
+  // Update the top PoliceControlHistoryEntry with bundle/sanction summary if multiple tickets or sanctions applied
+  const psNow = getPoliceSystemState(working);
+  if (psNow.controlHistory.length > 0 && (issuedList.length > 1 || sanctions)) {
+    const [latest, ...restHistory] = psNow.controlHistory;
+    const sanctionTags: string[] = [];
+    if (sanctions?.detainRegistration) sanctionTags.push('zatrzymano dowód rej.');
+    if (sanctions?.seizeLicense || licenseSuspendedByPoints) sanctionTags.push('zatrzymano prawo jazdy');
+    if (sanctions?.prohibitDriving) sanctionTags.push('zakaz dalszej jazdy');
+    if (sanctions?.impoundVehicle) sanctionTags.push('parking policyjny');
+
+    working = {
+      ...working,
+      policeSystem: {
+        ...psNow,
+        controlHistory: [
+          {
+            ...latest,
+            reason:
+              issuedList.length > 1
+                ? `${issuedList.length} wykroczenia podczas kontroli (${issuedList.map((m) => m.offenseDescription).join('; ')})`
+                : latest.reason,
+            additionalMandatIds: issuedList.slice(1).map((m) => m.id),
+            totalFinePln: totalAmountPln,
+            totalPoints: totalPointsAdded,
+            registrationDetained: Boolean(sanctions?.detainRegistration),
+            licenseSeized: Boolean(sanctions?.seizeLicense || licenseSuspendedByPoints),
+            vehicleImpounded: Boolean(sanctions?.impoundVehicle),
+            drivingProhibited: Boolean(sanctions?.prohibitDriving),
+            techCheckFailed: Boolean(sanctions?.techCheckFailed),
+            summaryText: `Wystawiono ${issuedList.length} mandat(y) łącznie na ${formatPLN(totalAmountPln)} (+${totalPointsAdded} pkt)${sanctionTags.length > 0 ? ` · ${sanctionTags.join(', ')}` : ''}.`,
+          },
+          ...restHistory,
+        ],
+      },
+    };
+  }
+
+  return {
+    nextState: working,
+    mandaty: issuedList,
+    totalAmountPln,
+    totalPointsAdded,
+    totalPointsAfter,
+    licenseSuspendedByPoints,
+  };
+}
+
+export function refuseMultipleMandatyToCourt(
+  state: SaveGame,
+  input: {
+    offenseKey: string;
+    carId: string;
+    carBrandModel: string;
+    plateNumber: string;
+    location: string;
+    offenses: BundledMandatOffenseInput[];
+    officerName: string;
+    playerStatement: string;
+    radar?: PoliceRadarEvidence;
+    breathTests?: PoliceBreathTestRecord[];
+    drugTest?: PoliceDrugTestRecord;
+    sanctions?: PoliceAdministrativeSanctionsInput;
+  }
+): { nextState: SaveGame; courtCase: CourtCaseRecord } {
+  const totalProposed = input.offenses.reduce((s, o) => s + Math.max(50, o.amountPln), 0);
+  const totalPts = input.offenses.reduce((s, o) => s + Math.max(0, o.penaltyPoints), 0);
+  const combinedDesc = input.offenses.map((o) => `${o.offenseDescription} (${formatPLN(o.amountPln)}, +${o.penaltyPoints} pkt)`).join('; ');
+
+  const baseCourt = refuseMandatToCourt(state, {
+    offenseKey: input.offenseKey,
+    carBrandModel: input.carBrandModel,
+    plateNumber: input.plateNumber,
+    offenseDescription: combinedDesc || 'Wykroczenia w ruchu drogowym',
+    location: input.location,
+    proposedAmountPln: Math.max(200, totalProposed),
+    penaltyPoints: totalPts,
+    officerName: input.officerName,
+    playerStatement: input.playerStatement,
+    radar: input.radar,
+    breathTests: input.breathTests,
+    drugTest: input.drugTest,
+  });
+
+  let working = baseCourt.nextState;
+  const sanctions = input.sanctions;
+
+  if (sanctions?.detainRegistration || sanctions?.prohibitDriving) {
+    working = {
+      ...working,
+      ownedCars: (working.ownedCars || []).map((c) =>
+        c.id === input.carId
+          ? {
+              ...c,
+              registrationDetained: sanctions.detainRegistration ? true : c.registrationDetained,
+              registrationDetainedReason: sanctions.detainRegistration
+                ? sanctions.detainRegistrationReason || 'Niesprawność techniczna'
+                : c.registrationDetainedReason,
+              registrationDetainedDate: sanctions.detainRegistration
+                ? working.currentDate
+                : c.registrationDetainedDate,
+              drivingProhibited: sanctions.prohibitDriving ? true : c.drivingProhibited,
+              drivingProhibitedReason: sanctions.prohibitDriving
+                ? sanctions.prohibitDrivingReason || 'Zakaz dalszej jazdy'
+                : c.drivingProhibitedReason,
+            }
+          : c
+      ),
+    };
+  }
+
+  if (sanctions?.seizeLicense && working.hasDrivingLicense) {
+    working = {
+      ...working,
+      hasDrivingLicense: false,
+      legal: {
+        ...working.legal,
+        licenseSuspensionUntilDate: addDaysISO(working.currentDate, 90),
+        licenseSuspensionReason:
+          sanctions.seizeLicenseReason || 'Zatrzymanie prawa jazdy przez patrol WRD podczas kontroli',
+      },
+    };
+  }
+
+  const psNow = getPoliceSystemState(working);
+  if (psNow.controlHistory.length > 0 && sanctions) {
+    const [latest, ...rest] = psNow.controlHistory;
+    working = {
+      ...working,
+      policeSystem: {
+        ...psNow,
+        controlHistory: [
+          {
+            ...latest,
+            totalFinePln: totalProposed,
+            totalPoints: totalPts,
+            registrationDetained: Boolean(sanctions.detainRegistration),
+            licenseSeized: Boolean(sanctions.seizeLicense),
+            vehicleImpounded: Boolean(sanctions.impoundVehicle),
+            drivingProhibited: Boolean(sanctions.prohibitDriving),
+            techCheckFailed: Boolean(sanctions.techCheckFailed),
+          },
+          ...rest,
+        ],
+      },
+    };
+  }
+
+  return { nextState: working, courtCase: baseCourt.courtCase };
+}
+
 export function logControlWarningOrEvent(
   state: SaveGame,
   entry: Omit<PoliceControlHistoryEntry, 'id' | 'date' | 'timeLabel'>

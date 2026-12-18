@@ -680,6 +680,25 @@ export interface LegalState {
   electronicMonitoringSde?: ElectronicMonitoringSdeState | null;
   pendingPoliceRobberyReports?: PendingPoliceRobberyReport[];
   pendingSpeedCameraTickets?: PendingSpeedCameraTicket[];
+  pendingRoadOffenses?: RecordedTrafficOffense[];
+}
+
+export type TrafficOffenseCategory = 'drift_dangerous' | 'collision_accident' | 'tech_admin';
+
+export interface RecordedTrafficOffense {
+  id: string;
+  code: string;
+  category: TrafficOffenseCategory;
+  label: string;
+  finePln: number;
+  penaltyPoints: number;
+  recordedDate: string;
+  recordedTimeLabel: string;
+  locationLabel: string;
+  carId: string;
+  carLabel: string;
+  plateNumber: string;
+  details?: string;
 }
 
 export interface PendingSpeedCameraTicket {
@@ -984,7 +1003,17 @@ export interface ActiveDrivingSession {
 export interface DrivingControlLogEntry {
   id: string;
   date: string;
-  reason: 'no_license' | 'dui' | 'stolen' | 'speeding' | 'no_lights' | 'no_ac' | 'chop_shop_pursuit';
+  reason:
+    | 'no_license'
+    | 'dui'
+    | 'stolen'
+    | 'speeding'
+    | 'no_lights'
+    | 'no_ac'
+    | 'chop_shop_pursuit'
+    | 'dangerous_driving'
+    | 'tech_check'
+    | 'collision';
   carLabel: string;
   speedKmh: number;
   fineAmount: number;
@@ -1777,7 +1806,15 @@ export interface PoliceControlHistoryEntry {
   breathTests: PoliceBreathTestRecord[];
   drugTest?: PoliceDrugTestRecord;
   mandatId?: string;
+  additionalMandatIds?: string[];
   courtCaseId?: string;
+  totalFinePln?: number;
+  totalPoints?: number;
+  registrationDetained?: boolean;
+  licenseSeized?: boolean;
+  vehicleImpounded?: boolean;
+  drivingProhibited?: boolean;
+  techCheckFailed?: boolean;
   resolution:
     | 'warning'
     | 'mandat_accepted'
@@ -2120,7 +2157,7 @@ export interface PhoneCallRecord {
   contactId: string;
   contactName: string;
   phoneNumber: string;
-  role: 'parent' | 'olx_seller' | 'dealer' | 'bank_advisor' | 'emergency_112' | 'random_number' | 'school_friend' | 'rental_agency';
+  role: 'parent' | 'olx_seller' | 'dealer' | 'bank_advisor' | 'emergency_112' | 'random_number' | 'school_friend' | 'rental_agency' | 'dating_contact';
   date: string;
   summary: string;
   listingId?: string;
@@ -2142,7 +2179,7 @@ export interface AiContactThread {
   id: string;
   contactName: string;
   phoneNumber: string;
-  role: 'olx_seller' | 'dealer' | 'bank_advisor' | 'emergency_112' | 'random_number' | 'school_friend' | 'rental_agency';
+  role: 'olx_seller' | 'dealer' | 'bank_advisor' | 'emergency_112' | 'random_number' | 'school_friend' | 'rental_agency' | 'dating_contact';
   listingId?: string;
   rentalContractId?: string;
   unread?: boolean;

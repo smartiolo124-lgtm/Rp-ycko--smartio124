@@ -708,6 +708,9 @@ export interface LivePedestrianNpc {
   meetCarLabel?: string;
   meetCarHp?: number;
   meetMinPrestige?: CarMeetPrestigeTier;
+  // Blisko.pl dating NPC map presence
+  isDatingNpc?: boolean;
+  datingProfileId?: string;
 }
 
 export interface FriendHangoutSpotSpec {

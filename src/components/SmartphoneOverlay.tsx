@@ -1363,7 +1363,20 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
           <PhoneInstagramApp save={save} onUpdateSave={onUpdateSave} />
         )}
         {activeApp === 'dating' && (
-          <PhoneDatingPortalApp save={save} onUpdateSave={onUpdateSave} />
+          <PhoneDatingPortalApp
+            save={save}
+            onUpdateSave={onUpdateSave}
+            onOpenExternalComms={(jump) => {
+              setPendingTarget({
+                id: `dating_${jump.profileId}`,
+                contactName: jump.name,
+                phoneNumber: jump.phoneNumber,
+                role: 'dating_contact',
+                datingProfileId: jump.profileId,
+              });
+              navigateAppWithHardwarePerf(jump.mode, 'push');
+            }}
+          />
         )}
         {activeApp === 'uber' && (
           <PhoneUberDriverApp

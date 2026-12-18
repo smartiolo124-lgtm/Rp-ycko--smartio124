@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { formatPLN } from '../../game/catalog';
-import { getLegalState, payCourtFine, resolvePoliceArrest } from '../../game/engine';
+import { getLegalState, payCourtFine, recoverImpoundedCar, resolvePoliceArrest } from '../../game/engine';
 import { PoliceInteriorRoomId } from '../../game/liveWorld';
 import {
   approvePoliceReport,
@@ -21,6 +21,7 @@ import {
   submitStationInterrogation,
   verifyStationIdentity,
 } from '../../game/policeSystem';
+import { recoverDetainedRegistration } from '../../game/trafficOffenses';
 import { IssuedMandatDocument, PoliceTheftKind, SaveGame } from '../../game/types';
 import { formatTimeMinutesClock, submitPoliceTheftReport } from '../../game/vehicleTheftSystem';
 import { MandatDocumentModal } from './MandatDocumentModal';
@@ -402,6 +403,100 @@ export const PoliceStationModal: React.FC<PoliceStationModalProps> = ({
                     ))
                   )}
                 </div>
+
+                {/* Zatrzymane dowody rejestracyjne & zakazy jazdy */}
+                {(save.ownedCars || []).some((c) => c.registrationDetained || c.drivingProhibited) && (
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-amber-300">
+                      Zatrzymane dowody rejestracyjne i zakazy jazdy
+                    </h4>
+                    {(save.ownedCars || [])
+                      .filter((c) => c.registrationDetained || c.drivingProhibited)
+                      .map((car) => (
+                        <div
+                          key={car.id}
+                          className="rounded-xl border border-amber-500/40 bg-amber-950/25 p-3 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="text-xs font-extrabold text-amber-200">
+                              {car.config.brand} {car.config.modelName} ({car.plateNumber})
+                            </div>
+                            <div className="text-[11px] text-slate-300">
+                              {car.registrationDetained ? 'Zatrzymany dowód rejestracyjny' : 'Zakaz dalszej jazdy'}
+                              {car.registrationDetainedReason || car.drivingProhibitedReason
+                                ? ` · ${car.registrationDetainedReason || car.drivingProhibitedReason}`
+                                : ''}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400">
+                              Stan tech.: {Math.round(car.techPct ?? 100)}% · Opony: {Math.round(car.tireHealthPct ?? 100)}%
+                            </div>
+                          </div>
+                          {car.registrationDetained ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = recoverDetainedRegistration(save, car.id, payMethod);
+                                if (res.error) {
+                                  onToast('err', res.error);
+                                } else {
+                                  onUpdateSave(res.nextState);
+                                  onToast('ok', res.message || 'Odebrano zatrzymany dowód rejestracyjny.');
+                                }
+                              }}
+                              className="shrink-0 min-h-[40px] rounded-xl bg-amber-600 hover:bg-amber-500 px-3.5 py-2 text-xs font-black text-white cursor-pointer"
+                            >
+                              Odbierz dowód (250 zł)
+                            </button>
+                          ) : (
+                            <span className="text-[11px] font-bold text-amber-300">
+                              Wymagana naprawa w ASO/warsztacie (min. 75%)
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                )}
+
+                {/* Parking Policyjny — Pojazdy odholowane */}
+                {(save.impoundedCars || []).length > 0 && (
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-rose-300">
+                      Parking Policyjny — Pojazdy odholowane ({(save.impoundedCars || []).length})
+                    </h4>
+                    {(save.impoundedCars || []).map((imp) => (
+                      <div
+                        key={imp.id}
+                        className="rounded-xl border border-rose-500/40 bg-rose-950/25 p-3 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="text-xs font-extrabold text-white">
+                            {imp.car.config.brand} {imp.car.config.modelName}{' '}
+                            <span className="font-mono text-rose-300">({imp.car.plateNumber})</span>
+                          </div>
+                          <div className="text-[11px] text-slate-300">{imp.reason}</div>
+                          <div className="text-[10px] font-mono text-slate-400">
+                            Odholowano: {imp.impoundedDate}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = recoverImpoundedCar(save, imp.id, payMethod);
+                            if (res.error) {
+                              onToast('err', res.error);
+                            } else {
+                              onUpdateSave(res.nextState);
+                              onToast('ok', res.message || 'Wykupiono pojazd z Parkingu Policyjnego.');
+                            }
+                          }}
+                          className="shrink-0 min-h-[40px] rounded-xl bg-rose-600 hover:bg-rose-500 px-3.5 py-2 text-xs font-black text-white cursor-pointer"
+                        >
+                          Wykup pojazd ({formatPLN(imp.releaseFee)})
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : (
               /* Preserved Zgłoszenie Kradzieży */

@@ -48,6 +48,7 @@ import {
   mergeMultipleLegalSentences,
   payAllCourtFines,
   payCourtFine,
+  recoverImpoundedCar,
 } from '../../game/engine';
 import {
   getAllMordDocuments,
@@ -57,6 +58,7 @@ import {
 import { getAdulthoodHousingState, LIVING_STATUS_LABELS } from '../../game/adulthoodHousing';
 import { ensureUniqueProfilePesel, isValidPesel } from '../../game/pesel';
 import { getPoliceSystemState, saveMandatToDocuments } from '../../game/policeSystem';
+import { recoverDetainedRegistration } from '../../game/trafficOffenses';
 import { SaveCharacterAvatar } from '../PlayerCharacterSprite';
 import {
   CourtFine,
@@ -1179,26 +1181,80 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                     </div>
                   )}
 
-                  <div className="grid grid-cols-3 gap-1.5 text-[10px] bg-slate-50 rounded-xl p-2 text-center">
+                  <div className="grid grid-cols-4 gap-1.5 text-[10px] bg-slate-50 rounded-xl p-2 text-center">
                     <div>
                       <span className="text-slate-400 block">Przebieg</span>
-                      <span className="font-mono font-bold text-slate-800">
+                      <span className="font-mono tabular-nums font-bold text-slate-800">
                         {Math.round(c.mileageKm).toLocaleString('pl-PL')} km
                       </span>
                     </div>
                     <div>
                       <span className="text-slate-400 block">Paliwo</span>
-                      <span className="font-mono font-bold text-slate-800">
+                      <span className="font-mono tabular-nums font-bold text-slate-800">
                         {Math.round(c.fuelPct ?? 100)}%
                       </span>
                     </div>
                     <div>
                       <span className="text-slate-400 block">Stan tech.</span>
-                      <span className="font-mono font-bold text-slate-800">
+                      <span className="font-mono tabular-nums font-bold text-slate-800">
                         {Math.round(c.techPct ?? 100)}%
                       </span>
                     </div>
+                    <div>
+                      <span className="text-slate-400 block">Opony</span>
+                      <span
+                        className={`font-mono tabular-nums font-bold ${
+                          (c.tireHealthPct ?? 100) < 40 ? 'text-rose-600' : 'text-slate-800'
+                        }`}
+                      >
+                        {Math.round(c.tireHealthPct ?? 100)}%
+                      </span>
+                    </div>
                   </div>
+                  {(c.registrationDetained || c.drivingProhibited) && !c.confiscatedByPolice && (
+                    <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2.5 space-y-2 text-[10px] text-amber-950">
+                      <div className="font-extrabold flex items-center gap-1.5 text-amber-900">
+                        <ShieldAlert className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                        <span>
+                          {c.registrationDetained
+                            ? 'ZATRZYMANY DOWÓD REJESTRACYJNY'
+                            : 'ZAKAZ DALSZEJ JAZDY'}
+                          {c.registrationDetained && c.drivingProhibited ? ' + ZAKAZ JAZDY' : ''}
+                        </span>
+                      </div>
+                      {(c.registrationDetainedReason || c.drivingProhibitedReason) && (
+                        <p className="text-amber-900 leading-snug">
+                          {c.registrationDetainedReason || c.drivingProhibitedReason}
+                        </p>
+                      )}
+                      {c.registrationDetained ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = recoverDetainedRegistration(save, c.id, 'bank');
+                            if (res.error) {
+                              setFeedback({ ok: false, text: res.error });
+                            } else {
+                              onUpdateSave(res.nextState);
+                              setFeedback({
+                                ok: true,
+                                text:
+                                  res.message ||
+                                  'Odebrano dowód rejestracyjny i przywrócono pojazd do ruchu.',
+                              });
+                            }
+                          }}
+                          className="w-full min-h-[38px] rounded-lg bg-amber-700 hover:bg-amber-600 text-white px-2.5 py-1.5 text-[10px] font-extrabold cursor-pointer transition-colors"
+                        >
+                          Odbierz dowód po przeglądzie (250 zł)
+                        </button>
+                      ) : (
+                        <p className="text-[10px] text-amber-800 font-semibold">
+                          Napraw pojazd w warsztacie / ASO (min. 75% stanu tech.), aby znieść zakaz jazdy.
+                        </p>
+                      )}
+                    </div>
+                  )}
                   {!c.isStolenUnregistered && !c.confiscatedByPolice && (
                     <div
                       className={`rounded-lg px-2.5 py-1 text-[10px] font-bold flex items-center justify-between ${
@@ -1221,6 +1277,60 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                   )}
                 </div>
               ))
+            )}
+
+            {(save.impoundedCars || []).length > 0 && (
+              <div className="rounded-2xl bg-rose-50/70 border border-rose-300 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold text-rose-900 flex items-center gap-1.5">
+                    <Siren className="w-4 h-4 text-rose-600 shrink-0" />
+                    Parking Policyjny — Pojazdy odholowane ({(save.impoundedCars || []).length})
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  {(save.impoundedCars || []).map((imp) => (
+                    <div
+                      key={imp.id}
+                      className="rounded-xl bg-white border border-rose-200 p-2.5 space-y-1.5 text-[10px]"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-extrabold text-slate-900 text-[11px]">
+                            {imp.car.config.brand} {imp.car.config.modelName}
+                          </p>
+                          <p className="text-slate-500">
+                            Odholowano: {formatShortDatePL(imp.impoundedDate)}
+                          </p>
+                        </div>
+                        <span className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono font-black text-slate-800">
+                          {imp.car.plateNumber}
+                        </span>
+                      </div>
+                      <p className="text-rose-800 leading-snug">{imp.reason}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = recoverImpoundedCar(save, imp.id, 'bank');
+                          if (res.error) {
+                            setFeedback({ ok: false, text: res.error });
+                          } else {
+                            onUpdateSave(res.nextState);
+                            setFeedback({
+                              ok: true,
+                              text:
+                                res.message ||
+                                `Wykupiono pojazd ${imp.car.plateNumber} z Parkingu Policyjnego.`,
+                            });
+                          }
+                        }}
+                        className="w-full min-h-[38px] rounded-lg bg-[#0b4ea2] hover:bg-blue-800 text-white px-3 py-1.5 text-[10px] font-extrabold cursor-pointer transition-colors"
+                      >
+                        Wykup z Parkingu Policyjnego ({formatPLN(imp.releaseFee)})
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
         )}

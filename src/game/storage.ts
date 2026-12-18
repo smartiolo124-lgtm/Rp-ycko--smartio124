@@ -7,6 +7,7 @@ import {
 } from './catalog';
 import { hydrateFamilyProfileForSave } from './familySystem';
 import { normalizePlayerAppearance } from './characterAppearance';
+import { normalizeDatingPortalState } from './datingPortal';
 import { calculateMonthlyAcPremium, generateOlxListings, OwnedCar } from './cars';
 import { ensureCarKeyProfile, normalizeCarKeySettings } from './carKeys';
 import { generateMissingCommercialVanListings } from './usedCars';
@@ -806,6 +807,17 @@ export function normalizeSaveGame(
             penaltyPoints: Math.max(1, Math.round(Number(t.penaltyPoints) || 1)),
           }))
           .slice(0, 40)
+      : [],
+    pendingRoadOffenses: Array.isArray(rawLegal?.pendingRoadOffenses)
+      ? rawLegal.pendingRoadOffenses
+          .filter(
+            (o) =>
+              o &&
+              typeof o.id === 'string' &&
+              typeof o.code === 'string' &&
+              typeof o.label === 'string'
+          )
+          .slice(0, 12)
       : [],
   };
 
@@ -3033,6 +3045,7 @@ export function normalizeSaveGame(
               })),
           }))
       : [],
+    datingPortal: normalizeDatingPortalState(raw.datingPortal, raw as SaveGame),
   };
 }
 

@@ -353,6 +353,10 @@ import {
   getStationTimetable,
   computeTrainPlatformArrivalWaitMinutes,
   formatClockMinutes,
+  CAR_MEET_PARKING_RECT,
+  CASINO_VALET_PARKING_RECT,
+  MORD_PARKING_RECT,
+  WORLD_PARKING_BAYS,
   type ClinicInteriorRoomSpec,
   type MordInteriorRoomSpec,
   type PoliceInteriorRoomId,
@@ -404,6 +408,18 @@ import {
   syncCarMeetNpcs,
   syncCarMeetParkedCars,
 } from '../game/carMeetSystem';
+import {
+  syncDatingWorldNpcs,
+  getHomeVisitNpcRenderPos,
+} from '../game/datingWorldSync';
+import {
+  ensureDatingPortalState,
+  getDatingProfileById,
+  goOnDatingDate,
+  likeDatingProfile,
+  startHomeVisit,
+} from '../game/datingPortal';
+import { DatingHomeVisitModal } from './phone/DatingHomeVisitModal';
 import {
   applyShopRobberyAction,
   commitShopRobberyToSave,
@@ -477,6 +493,21 @@ import {
 } from './TrainInteriorOverlay';
 import { ActivePoliceStopContext, PoliceStopModal } from './PoliceStopModal';
 import { PoliceTransportOverlay } from './police/PoliceTransportOverlay';
+import { CriticalSituationModal } from './CriticalSituationModal';
+import { CollisionConsequenceModal } from './CollisionConsequenceModal';
+import {
+  ActiveCriticalSituation,
+  applyCriticalSituationOutcome,
+  createCriticalSituationState,
+  CriticalSituationOutcome,
+  DRIFT_STYLE_SPECS,
+  DriftStyleId,
+  getCarDriftCapability,
+  recordRoadTrafficViolation,
+  resolveCriticalFailureOutcome,
+  resolvePostCrashDecision,
+  toggleCarAwdDisconnect,
+} from '../game/trafficOffenses';
 import {
   DrivingBottomCockpitDock,
   estimateRealisticGearAndRpm,
@@ -750,12 +781,46 @@ interface ActiveCarDriveState {
     parkSpot: Vec2 & { angle: number };
     walkExit: Vec2;
   } | null;
+  driftSlipAngle?: number;
 }
 
 const DRIVE_PX_TO_KMH = 0.25; // 200 px/s = 50 km/h lawful city speed
 
 function getCityStreetNameForPoint(x: number, y: number): string {
   return getRoadZoneInfoAtPoint(x, y).roadName;
+}
+
+function isPointInAnyParkingLot(x: number, y: number): boolean {
+  if (
+    x >= CAR_MEET_PARKING_RECT.x - 16 &&
+    x <= CAR_MEET_PARKING_RECT.x + CAR_MEET_PARKING_RECT.w + 16 &&
+    y >= CAR_MEET_PARKING_RECT.y - 16 &&
+    y <= CAR_MEET_PARKING_RECT.y + CAR_MEET_PARKING_RECT.h + 16
+  ) {
+    return true;
+  }
+  if (
+    x >= CASINO_VALET_PARKING_RECT.x - 20 &&
+    x <= CASINO_VALET_PARKING_RECT.x + CASINO_VALET_PARKING_RECT.w + 20 &&
+    y >= CASINO_VALET_PARKING_RECT.y - 20 &&
+    y <= CASINO_VALET_PARKING_RECT.y + CASINO_VALET_PARKING_RECT.h + 24
+  ) {
+    return true;
+  }
+  if (
+    x >= MORD_PARKING_RECT.x - 12 &&
+    x <= MORD_PARKING_RECT.x + MORD_PARKING_RECT.w + 12 &&
+    y >= MORD_PARKING_RECT.y - 12 &&
+    y <= MORD_PARKING_RECT.y + MORD_PARKING_RECT.h + 12
+  ) {
+    return true;
+  }
+  for (const bay of WORLD_PARKING_BAYS) {
+    if (x >= bay.x - 20 && x <= bay.x + bay.w + 20 && y >= bay.y - 20 && y <= bay.y + bay.h + 36) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function resolveActiveHomeKey(s: SaveGame): string | null {
@@ -1129,10 +1194,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   // Expanded city systems: Map ATMs, Pedestrians/Car Spotters/Night Weirdos, Hiding Alleys, Residential Buildings, Friends & Map Zoom
   const mapAtmsRef = useRef<LiveAtmKiosk[]>(generateRandomMapAtms(11));
   const pedestriansRef = useRef<LivePedestrianNpc[]>(
-    syncCarMeetNpcs(
-      createInitialCityPedestriansAndSpotters(),
-      save.currentDate,
-      save.currentTimeMinutes
+    syncDatingWorldNpcs(
+      syncCarMeetNpcs(
+        createInitialCityPedestriansAndSpotters(),
+        save.currentDate,
+        save.currentTimeMinutes
+      ),
+      save
     )
   );
   const nextPedSpawnRef = useRef<number>(0.8);
@@ -1622,6 +1690,36 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [emergencyPullOverActive, setEmergencyPullOverActive] = useState<boolean>(false);
   const inCityTunnelRef = useRef<boolean>(false);
 
+  // Drift, Burnout, Wheelie & 0.5x Critical Situation Minigame state
+  const [driftModeEnabled, setDriftModeEnabled] = useState<boolean>(false);
+  const driftModeEnabledRef = useRef<boolean>(false);
+  driftModeEnabledRef.current = driftModeEnabled;
+  const [driftStyle, setDriftStyle] = useState<DriftStyleId>('spokojny');
+  const driftStyleRef = useRef<DriftStyleId>('spokojny');
+  driftStyleRef.current = driftStyle;
+  const [burnoutActive, setBurnoutActive] = useState<boolean>(false);
+  const burnoutHeldRef = useRef<boolean>(false);
+  burnoutHeldRef.current = burnoutActive;
+  const [wheelieActive, setWheelieActive] = useState<boolean>(false);
+  const wheelieActiveRef = useRef<boolean>(false);
+  wheelieActiveRef.current = wheelieActive;
+  const skidMarksRef = useRef<Array<{ x1: number; y1: number; x2: number; y2: number; alpha: number }>>([]);
+  const prevTireMarkPosRef = useRef<{ lx: number; ly: number; rx: number; ry: number } | null>(null);
+  const offenseCooldownsRef = useRef<Record<string, number>>({});
+  const lastCriticalTriggerMsRef = useRef<number>(0);
+  const [activeCriticalSituation, setActiveCriticalSituation] = useState<ActiveCriticalSituation | null>(null);
+  const activeCriticalSituationRef = useRef<ActiveCriticalSituation | null>(null);
+  activeCriticalSituationRef.current = activeCriticalSituation;
+  const [pendingCollisionOutcome, setPendingCollisionOutcome] = useState<{
+    sit: ActiveCriticalSituation;
+    outcome: CriticalSituationOutcome;
+  } | null>(null);
+  const pendingCollisionOutcomeRef = useRef<{
+    sit: ActiveCriticalSituation;
+    outcome: CriticalSituationOutcome;
+  } | null>(null);
+  pendingCollisionOutcomeRef.current = pendingCollisionOutcome;
+
   // Autopilot EXTRA: Automated InPost package delivery & autonomous re-routing
   const [autopilotExtraInPost, setAutopilotExtraInPost] = useState<boolean>(false);
   const autopilotExtraInPostRef = useRef<boolean>(false);
@@ -1972,6 +2070,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [openFridgeModal, setOpenFridgeModal] = useState(false);
   const [openUnderBedModal, setOpenUnderBedModal] = useState(false);
   const [openHomeTableModal, setOpenHomeTableModal] = useState(false);
+  const [openDatingHomeModal, setOpenDatingHomeModal] = useState(false);
   const [openWcToiletModal, setOpenWcToiletModal] = useState<{ locationLabel: string } | null>(null);
   const [wcUseCannabisGrams, setWcUseCannabisGrams] = useState<number>(0.5);
   const [wcUsePowderGrams, setWcUsePowderGrams] = useState<number>(0.5);
@@ -2137,6 +2236,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       openFridgeModal ||
       openUnderBedModal ||
       openHomeTableModal ||
+      openDatingHomeModal ||
       Boolean(openWcToiletModal) ||
       openCarStashModal ||
       openCaptiveModal ||
@@ -2170,6 +2270,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       Boolean(activePoliceStop) ||
       Boolean(activePoliceTransport) ||
       Boolean(activeCarjackingScene) ||
+      Boolean(pendingCollisionOutcome) ||
       selectedInmateId ||
       Boolean(save.activeDrive?.isDriving && save.activeDrive.isChopShopEscape && !isPlayerInPrison(save))
   );
@@ -2635,6 +2736,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       showToast('err', 'Musisz mieć wybrane własne auto, żeby stanąć na kresce.');
       return;
     }
+    if (car.drivingProhibited) {
+      showToast(
+        'err',
+        'Zakaz dalszej jazdy dla tego pojazdu! Napraw pojazd w serwisie i odbierz dowód rejestracyjny.'
+      );
+      return;
+    }
     if ((car.fuelPct ?? 100) <= 2) {
       showToast('err', '⛽ Zbyt mało paliwa w baku! Zatankuj przed startem.');
       return;
@@ -2775,7 +2883,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       curMin,
       activeBreakInCar?.id ?? null
     );
-    pedestriansRef.current = syncCarMeetNpcs(pedestriansRef.current, save.currentDate, curMin);
+    pedestriansRef.current = syncDatingWorldNpcs(
+      syncCarMeetNpcs(pedestriansRef.current, save.currentDate, curMin),
+      save
+    );
     if (meetSched.phase !== lastCarMeetPhaseRef.current) {
       lastCarMeetPhaseRef.current = meetSched.phase;
       if (meetSched.phase === 'weekend_peak') {
@@ -2808,7 +2919,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         curMin
       );
     }
-  }, [save.currentTimeMinutes, save.currentDate, activeBreakInCar?.id]);
+  }, [
+    save.currentTimeMinutes,
+    save.currentDate,
+    activeBreakInCar?.id,
+    save.datingPortal?.matches.length,
+    save.datingPortal?.activeHomeVisit?.active,
+    save.datingPortal?.playerProfile.isActive,
+  ]);
 
   // Auto-check 30-minute MORD Category B document issuance timer & Bank AML verification decisions
   useEffect(() => {
@@ -3542,6 +3660,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       showToast(
         'err',
         `Auto stoi w serwisie (${workshopOrder.facilityName}) — pozostało ${formatServiceDuration(workshopOrder.remainingMinutes)}.`
+      );
+      return;
+    }
+    if (car.drivingProhibited) {
+      showToast(
+        'err',
+        'Zakaz dalszej jazdy! Napraw pojazd w ASO/serwisie i odbierz dowód rejestracyjny w mObywatel lub na Komendzie.'
       );
       return;
     }
@@ -6621,6 +6746,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       );
       return;
     }
+    if (car.drivingProhibited) {
+      showToast(
+        'err',
+        'Zakaz dalszej jazdy dla tego pojazdu! Napraw go w warsztacie i odbierz dowód w mObywatel lub na Komendzie.'
+      );
+      return;
+    }
 
     const destPark =
       target.id === 'home'
@@ -7261,6 +7393,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         return 'Pojazd poszukiwany / bez rejestracji!';
       case 'no_ac':
         return 'Kontrola polisy / homologacji pojazdu';
+      case 'dangerous_driving':
+        return 'Niebezpieczna jazda / drift / naruszenie BRD';
+      case 'tech_check':
+        return 'Kontrola stanu technicznego pojazdu';
+      case 'collision':
+        return 'Udział w kolizji lub wypadku drogowym';
       case 'no_license':
       default:
         return 'Rutynowa kontrola drogowa';
@@ -8432,11 +8570,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       const drv = activeDriveRef.current;
       if (drv && (ch.mode === 'auto_drive' || ch.mode === 'manual_drive')) {
         const interceptPullOverLock = policeInterceptRef.current?.phase === 'pulling_over';
-        const gasPressed = !pausedForModal && !interceptPullOverLock && k.up;
-        const brakeRevPressed = !pausedForModal && !interceptPullOverLock && k.down;
-        const steerLeft = !pausedForModal && !interceptPullOverLock && k.left;
-        const steerRight = !pausedForModal && !interceptPullOverLock && k.right;
-        const handbrake = !pausedForModal && (interceptPullOverLock || handbrakeRef.current);
+        const critLock = Boolean(activeCriticalSituationRef.current);
+        const crashLock = Boolean(pendingCollisionOutcomeRef.current);
+        const lockInputs = pausedForModal || interceptPullOverLock || critLock || crashLock;
+        const gasPressed = !lockInputs && k.up;
+        const brakeRevPressed = !lockInputs && k.down;
+        const steerLeft = !lockInputs && k.left;
+        const steerRight = !lockInputs && k.right;
+        const handbrake = !pausedForModal && !critLock && !crashLock && (interceptPullOverLock || handbrakeRef.current);
         const anyManualInput = gasPressed || brakeRevPressed || steerLeft || steerRight || handbrake;
 
         const activeCarNow = activeOwnedCarRef.current;
@@ -8956,6 +9097,276 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               drv.speed *= Math.pow(0.92, manualDt * 8);
             } else {
               errRec.offRoadSec = Math.max(0, errRec.offRoadSec - manualDt * 0.4);
+            }
+          }
+
+          // ================================================================
+          // DRIFT, BURNOUT, WHEELIE, DANGEROUS OFFENSES & 0.5x CRITICAL SITUATION
+          // ================================================================
+          {
+            const driftCap = getCarDriftCapability(activeCarNow ?? null);
+            const driftSpec = DRIFT_STYLE_SPECS[driftStyleRef.current];
+            const isMoto = Boolean(activeCarNow?.motoSpec);
+            const curSpeedKmh = Math.round(Math.abs(drv.speed) * DRIVE_PX_TO_KMH);
+            const inParkingZone = isPointInAnyParkingLot(drv.x, drv.y);
+            const nearbyTrafficCars = trafficCarsRef.current.filter(
+              (tc) => Math.hypot(tc.x - drv.x, tc.y - drv.y) < 160
+            );
+            const nearbyPeds = pedestriansRef.current.filter(
+              (ped) => Math.hypot(ped.x - drv.x, ped.y - drv.y) < 125
+            );
+            const nearbyParked = parkedCarsRef.current.filter(
+              (pc) => Math.hypot(pc.x - drv.x, pc.y - drv.y) < 130
+            );
+
+            const recordOffenseWithCooldown = (code: string, cooldownMs: number, details?: string) => {
+              if (!activeCarNow) return;
+              const lastMs = offenseCooldownsRef.current[code] ?? 0;
+              if (nowMs - lastMs < cooldownMs) return;
+              offenseCooldownsRef.current[code] = nowMs;
+              const roadLabel = getCityStreetNameForPoint(drv.x, drv.y);
+              const res = recordRoadTrafficViolation(saveRef.current, {
+                offenseCode: code,
+                carId: activeCarNow.id,
+                carLabel: `${activeCarNow.config.brand} ${activeCarNow.config.modelName}`,
+                plateNumber: activeCarNow.plateNumber || 'WA 00000',
+                locationLabel: roadLabel,
+                details,
+              });
+              if (res.recorded) {
+                saveRef.current = res.nextState;
+                onUpdateSaveRef.current(res.nextState);
+                showToast(
+                  'err',
+                  `Odnotowano wykroczenie: ${res.recorded.label} (${res.recorded.finePln} zł · +${res.recorded.penaltyPoints} pkt)`
+                );
+              }
+            };
+
+            const isAutoDriftingInCurve =
+              driftModeEnabledRef.current &&
+              driftCap.supported &&
+              !isMoto &&
+              Math.abs(drv.steerInput) > 0.14 &&
+              curSpeedKmh > 16;
+
+            const isBurningOutNow =
+              burnoutHeldRef.current &&
+              driftCap.supported &&
+              !isMoto &&
+              engineRunningRef.current &&
+              curSpeedKmh < 28;
+
+            const isWheelieNow =
+              wheelieActiveRef.current &&
+              isMoto &&
+              curSpeedKmh > 24 &&
+              !brakingNow;
+
+            const targetSlip = isAutoDriftingInCurve
+              ? -Math.sign(drv.steerInput) *
+                driftSpec.targetSlipRad *
+                Math.min(1.15, Math.abs(drv.steerInput) * 1.1)
+              : 0;
+            const prevSlip = drv.driftSlipAngle ?? 0;
+            drv.driftSlipAngle =
+              prevSlip + (targetSlip - prevSlip) * Math.min(1, manualDt * (isAutoDriftingInCurve ? 6.5 : 8.5));
+
+            // Tire marks & smoke during drift or burnout
+            if (isAutoDriftingInCurve || isBurningOutNow || Math.abs(drv.driftSlipAngle) > 0.22) {
+              const visualAngle = drv.angle + (drv.driftSlipAngle ?? 0);
+              const rearCx = drv.x - Math.cos(visualAngle) * 26;
+              const rearCy = drv.y - Math.sin(visualAngle) * 26;
+              const perpX = -Math.sin(visualAngle) * 12;
+              const perpY = Math.cos(visualAngle) * 12;
+              const lx = rearCx + perpX;
+              const ly = rearCy + perpY;
+              const rx = rearCx - perpX;
+              const ry = rearCy - perpY;
+
+              if (prevTireMarkPosRef.current && hudSyncDt > 0) {
+                const p = prevTireMarkPosRef.current;
+                skidMarksRef.current.push(
+                  { x1: p.lx, y1: p.ly, x2: lx, y2: ly, alpha: 0.65 },
+                  { x1: p.rx, y1: p.ry, x2: rx, y2: ry, alpha: 0.65 }
+                );
+                if (skidMarksRef.current.length > 260) {
+                  skidMarksRef.current = skidMarksRef.current.slice(-260);
+                }
+              }
+              prevTireMarkPosRef.current = { lx, ly, rx, ry };
+
+              if (hudSyncDt > 0 && Math.random() < (isBurningOutNow ? 0.92 : 0.62)) {
+                const smokeCol = isBurningOutNow ? '#e2e8f0' : '#cbd5e1';
+                worldParticlesRef.current.push({
+                  x: lx + (Math.random() - 0.5) * 6,
+                  y: ly + (Math.random() - 0.5) * 6,
+                  vx: -Math.cos(visualAngle) * 24 + (Math.random() - 0.5) * 18,
+                  vy: -Math.sin(visualAngle) * 24 + (Math.random() - 0.5) * 18,
+                  radius: isBurningOutNow ? 8.5 : 6.5 * driftSpec.smokeIntensity,
+                  color: smokeCol,
+                  life: 0.72,
+                  maxLife: 0.72,
+                  kind: 'smoke',
+                });
+                worldParticlesRef.current.push({
+                  x: rx + (Math.random() - 0.5) * 6,
+                  y: ry + (Math.random() - 0.5) * 6,
+                  vx: -Math.cos(visualAngle) * 24 + (Math.random() - 0.5) * 18,
+                  vy: -Math.sin(visualAngle) * 24 + (Math.random() - 0.5) * 18,
+                  radius: isBurningOutNow ? 8.5 : 6.5 * driftSpec.smokeIntensity,
+                  color: smokeCol,
+                  life: 0.72,
+                  maxLife: 0.72,
+                  kind: 'smoke',
+                });
+                if (worldParticlesRef.current.length > 180) {
+                  worldParticlesRef.current = worldParticlesRef.current.slice(-180);
+                }
+              }
+
+              // Gradual tire wear on active car
+              if (activeCarNow && Math.random() < 0.04 * driftSpec.tireWearMult * manualDt * 12) {
+                const nextCars = (saveRef.current.ownedCars || []).map((c) =>
+                  c.id === activeCarNow.id
+                    ? { ...c, tireHealthPct: Math.max(8, Math.round(((c.tireHealthPct ?? 100) - 0.4) * 10) / 10) }
+                    : c
+                );
+                saveRef.current = { ...saveRef.current, ownedCars: nextCars };
+              }
+            } else {
+              prevTireMarkPosRef.current = null;
+            }
+
+            // Offense detection (10 drift & dangerous driving violations)
+            if (isAutoDriftingInCurve) {
+              if (inParkingZone) {
+                recordOffenseWithCooldown('drift_parking', 18000, 'Kontrolowany poślizg na parkingu');
+              } else if (nearbyTrafficCars.length > 0 || nearbyPeds.length > 0 || curSpeedKmh >= 85) {
+                recordOffenseWithCooldown('drift_hazard', 18000, `Drift przy ${curSpeedKmh} km/h obok uczestników ruchu`);
+              } else if (onPavedRoad) {
+                recordOffenseWithCooldown('drift_public_road', 18000, 'Poślizg na drodze publicznej');
+              }
+            }
+            if (isBurningOutNow) {
+              recordOffenseWithCooldown('burnout', 15000, 'Celowe palenie gumy w miejscu');
+            }
+            if (isWheelieNow) {
+              recordOffenseWithCooldown('wheelie', 15000, `Jazda na jednym kole przy ${curSpeedKmh} km/h`);
+            }
+            if (streetRaceRef.current?.phase === 'racing') {
+              recordOffenseWithCooldown('street_racing', 35000, 'Udział w nielegalnym wyścigu ulicznym');
+            }
+            if (recentErraticDrivingRef.current.swerveScore >= 3.0 && nearbyTrafficCars.length >= 2) {
+              recordOffenseWithCooldown('slalom', 25000, 'Slalom między pojazdami');
+            }
+            if (nearbyTrafficCars.length > 0) {
+              const fwdX = Math.cos(drv.angle);
+              const fwdY = Math.sin(drv.angle);
+              for (const tc of nearbyTrafficCars) {
+                const dxT = tc.x - drv.x;
+                const dyT = tc.y - drv.y;
+                const distT = Math.hypot(dxT, dyT);
+                const proj = dxT * fwdX + dyT * fwdY;
+                const lat = Math.abs(-dxT * fwdY + dyT * fwdX);
+                if (curSpeedKmh > 78 && distT < 58 && Math.abs(proj) < 34 && lat > 18) {
+                  recordOffenseWithCooldown('dangerous_overtaking', 22000, `Wyprzedzanie na żyletkę przy ${curSpeedKmh} km/h`);
+                }
+                if (brakingNow && curSpeedKmh > 52 && proj < -22 && proj > -95 && lat < 30) {
+                  recordOffenseWithCooldown('sudden_braking', 22000, 'Gwałtowne hamowanie tuż przed jadącym pojazdem');
+                }
+                if (Math.abs(drv.steerInput) > 0.55 && curSpeedKmh > 48 && proj < -16 && proj > -78 && lat < 28) {
+                  recordOffenseWithCooldown('cutting_off', 24000, 'Zajechanie drogi innemu kierującemu');
+                }
+              }
+            }
+
+            // Pedestrian hit check during manual driving
+            if (curSpeedKmh > 22 && !activeCriticalSituationRef.current && !pendingCollisionOutcomeRef.current) {
+              for (const ped of pedestriansRef.current) {
+                if (Math.hypot(drv.x - ped.x, drv.y - ped.y) < 25) {
+                  const lastPedHit = offenseCooldownsRef.current['ped_hit_modal'] ?? 0;
+                  if (nowMs - lastPedHit > 25000 && activeCarNow) {
+                    offenseCooldownsRef.current['ped_hit_modal'] = nowMs;
+                    const sit = createCriticalSituationState({
+                      carId: activeCarNow.id,
+                      carLabel: `${activeCarNow.config.brand} ${activeCarNow.config.modelName}`,
+                      plateNumber: activeCarNow.plateNumber || 'WA 00000',
+                      locationLabel: getCityStreetNameForPoint(drv.x, drv.y),
+                      speedKmh: curSpeedKmh,
+                      steerDir: drv.steerInput,
+                      hasNearbyTraffic: nearbyTrafficCars.length > 0,
+                      hasNearbyParked: nearbyParked.length > 0,
+                      hasNearbyPedestrian: true,
+                      nearBuilding: false,
+                    });
+                    const pedOutcome: CriticalSituationOutcome = {
+                      recovered: false,
+                      crashTarget: 'pedestrian',
+                      title: 'Potrącenie pieszego!',
+                      description: `Uderzyłeś w przechodnia (${ped.name}) przy prędkości ${curSpeedKmh} km/h! Poszkodowany potrzebuje natychmiastowej pomocy.`,
+                      techDamagePct: 12,
+                      tireDamagePct: 4,
+                      stressDelta: 26,
+                      energyDelta: -8,
+                      needsPostCrashDecision: true,
+                      offenseCode: 'pedestrian_hit',
+                    };
+                    const nextSave = applyCriticalSituationOutcome(saveRef.current, {
+                      carId: sit.carId,
+                      carLabel: sit.carLabel,
+                      plateNumber: sit.plateNumber,
+                      locationLabel: sit.locationLabel,
+                      outcome: pedOutcome,
+                    });
+                    saveRef.current = nextSave;
+                    onUpdateSaveRef.current(nextSave);
+                    drv.speed = 0;
+                    playLiveSfx('alarm');
+                    setPendingCollisionOutcome({ sit, outcome: pedOutcome });
+                  }
+                  break;
+                }
+              }
+            }
+
+            // 0.5x Critical Situation Trigger during aggressive drift OR aggressive driving style
+            const aggressiveStyleTrigger =
+              drivingStyleRef.current === 'aggressive' && curSpeedKmh > 74 && Math.abs(drv.steerInput) > 0.45;
+            const aggressiveDriftTrigger =
+              isAutoDriftingInCurve && driftStyleRef.current === 'agresywny' && curSpeedKmh > 46;
+            if (
+              (aggressiveDriftTrigger || aggressiveStyleTrigger) &&
+              activeCarNow &&
+              !activeCriticalSituationRef.current &&
+              !pendingCollisionOutcomeRef.current &&
+              !activePoliceStopRef.current &&
+              !policeInterceptRef.current &&
+              nowMs - lastCriticalTriggerMsRef.current > 32000
+            ) {
+              const probPerStep = (aggressiveDriftTrigger ? driftSpec.criticalRiskPerSec : 0.085) * manualDt;
+              if (Math.random() < probPerStep) {
+                lastCriticalTriggerMsRef.current = nowMs;
+                const nearBuilding = isVehiclePositionBlocked(
+                  drv.x + Math.cos(drv.angle) * 58,
+                  drv.y + Math.sin(drv.angle) * 58,
+                  18
+                );
+                const critSit = createCriticalSituationState({
+                  carId: activeCarNow.id,
+                  carLabel: `${activeCarNow.config.brand} ${activeCarNow.config.modelName}`,
+                  plateNumber: activeCarNow.plateNumber || 'WA 00000',
+                  locationLabel: getCityStreetNameForPoint(drv.x, drv.y),
+                  speedKmh: curSpeedKmh,
+                  steerDir: drv.steerInput,
+                  hasNearbyTraffic: nearbyTrafficCars.length > 0,
+                  hasNearbyParked: nearbyParked.length > 0,
+                  hasNearbyPedestrian: nearbyPeds.length > 0,
+                  nearBuilding,
+                });
+                playLiveSfx('alarm');
+                setActiveCriticalSituation(critSit);
+              }
             }
           }
 
@@ -10059,6 +10470,21 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             isPointOnPavedSurface(activeDriveRef.current.x, activeDriveRef.current.y)
         );
       const isUnlicensedCityDrive = isDrivingNow && !sNow.hasDrivingLicense;
+      const hasPendingRoadOffenses = isDrivingNow && (legalNow.pendingRoadOffenses?.length || 0) > 0;
+      const hasBadVehicleCondition =
+        isDrivingNow &&
+        Boolean(
+          activeOwnedCarRef.current &&
+            ((activeOwnedCarRef.current.techPct ?? 100) < 68 ||
+              (activeOwnedCarRef.current.tireHealthPct ?? 100) < 35 ||
+              activeOwnedCarRef.current.registrationDetained ||
+              activeOwnedCarRef.current.drivingProhibited)
+        );
+      const isDangerousManner =
+        isDrivingNow &&
+        (recentErraticDrivingRef.current.swerveScore >= 3.2 ||
+          driftModeEnabledRef.current ||
+          wheelieActiveRef.current);
       const isWantedOutside =
         !inPrisonNow && legalNow.status === 'POSZUKIWANY' && !isInsideAnyBuildingNow && !isHiddenInAlleyNow;
       const pedSearch =
@@ -10078,6 +10504,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           isDrivingStolen ||
           isNonHomologatedRoadDrive ||
           isUnlicensedCityDrive ||
+          hasPendingRoadOffenses ||
+          hasBadVehicleCondition ||
+          isDangerousManner ||
           pedSearch.allowed);
 
       const isOutsideCityNow = roadZoneNow.zoneId !== 'city' && roadZoneNow.zoneId !== 'east_city';
@@ -10438,6 +10867,29 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               triggerInteractiveDrivingStop(activeDriveRef.current, 'no_license', {
                 speedKmh: Math.max(40, currentDriveKmh),
                 locationLabel: currentStreetName,
+              });
+            }
+          } else if ((hasPendingRoadOffenses || isDangerousManner) && distP < 175 && activeDriveRef.current) {
+            patrol.cooldownUntilMs = nowMs + nextPassCooldownMs;
+            const hasCollisionPending = (legalNow.pendingRoadOffenses || []).some(
+              (o) => o.category === 'collision_accident'
+            );
+            if (Math.random() < (hasCollisionPending ? 0.85 : isOutsideCityNow ? 0.65 : 0.45)) {
+              triggerInteractiveDrivingStop(
+                activeDriveRef.current,
+                hasCollisionPending ? 'collision' : 'dangerous_driving',
+                {
+                  speedKmh: Math.max(40, currentDriveKmh),
+                  locationLabel: currentStreetName,
+                }
+              );
+            }
+          } else if (hasBadVehicleCondition && distP < 160 && activeDriveRef.current) {
+            patrol.cooldownUntilMs = nowMs + nextPassCooldownMs;
+            if (Math.random() < (isOutsideCityNow ? 0.55 : 0.35)) {
+              triggerInteractiveDrivingStop(activeDriveRef.current, 'tech_check', {
+                speedKmh: Math.max(30, currentDriveKmh),
+                locationLabel: `${currentStreetName} (kontrola stanu technicznego)`,
               });
             }
           } else if (isMissingAc && distP < 150 && activeDriveRef.current) {
@@ -11329,6 +11781,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             }
             if (ped.kind === 'weirdo') {
               ped.y = ped.baseY + Math.sin(ped.erraticPhase * 2.4) * 5;
+            }
+            if (ped.isDatingNpc) {
+              ped.direction = Math.sin(ped.erraticPhase * 0.45) >= 0 ? 1 : -1;
             }
           }
 
@@ -13144,6 +13599,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         }
         worldParticlesRef.current = aliveParticles;
       }
+      if (skidMarksRef.current.length > 0) {
+        const fadeDt = Math.min(0.05, frameDt) * 0.045;
+        skidMarksRef.current = skidMarksRef.current
+          .map((sk) => ({ ...sk, alpha: sk.alpha - fadeDt }))
+          .filter((sk) => sk.alpha > 0.02);
+      }
 
       const worldRenderArgs: RenderLiveWorldArgs = {
         ctx,
@@ -13309,6 +13770,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   hazardBlink: continuousHazard || keyPulseActive,
                   hazardBlinkSolid: !continuousHazard && keyPulseActive,
                   trunkOpen: Boolean(ownedCar.keyProfile?.trunkOpen),
+                  driftSlipAngle: drv?.driftSlipAngle ?? 0,
+                  wheelieActive: Boolean(wheelieActiveRef.current && ownedCar.motoSpec),
                   customTopDownImg:
                     (customSceneryCfg ? customSceneryCfg.topDownApplied : true) &&
                     cachedSceneryMedia?.topDownImg
@@ -13377,6 +13840,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         nearbyDoorwayBuildingId: nearbyDoorwayBuildingRef.current?.id ?? null,
         isInsideHome: Boolean(renderEnteredHomeLayout),
         enteredHomeLayout: renderEnteredHomeLayout,
+        datingHomeGuest: renderEnteredHomeLayout
+          ? getHomeVisitNpcRenderPos(sNow, renderEnteredHomeLayout)
+          : null,
         activeHomeKey: resolveActiveHomeKey(sNow),
         accessibleHomeBuildingIds: renderAccessibleHomeIds,
         nearbyHomeDoorwayId: nearbyHomeDoorwayIdRef.current,
@@ -13457,6 +13923,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             countdownSec: r.phase === 'countdown' ? r.countdownSec : 0,
           };
         })(),
+        skidMarks: skidMarksRef.current,
       };
       const lukRenderSess = mordLukSessionRef.current;
       const isDrivingCockpit3D =
@@ -13710,7 +14177,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       );
 
       const isSlowMoDecision = policeInterceptRef.current?.phase === 'slow_mo_decision';
-      const slowMoFactor = isSlowMoDecision ? 0.22 : 1;
+      const isCriticalSlowMo = Boolean(activeCriticalSituationRef.current);
+      const slowMoFactor = isSlowMoDecision ? 0.22 : isCriticalSlowMo ? 0.5 : 1;
 
       // Smoothly interpolate clock minutes at 60fps so day/dusk/night lighting & weather glide seamlessly
       const clk = smoothClockRef.current;
@@ -15373,6 +15841,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 (nearbyPedestrian.kind === 'weirdo' ||
                   nearbyPedestrian.kind === 'spotter' ||
                   nearbyPedestrian.isCarMeetNpc ||
+                  nearbyPedestrian.isDatingNpc ||
                   !hideTheftPrompts) && (() => {
                   const ownPosNow = activeOwnedCar ? getOwnCarWorldPos(save) : null;
                   const carNearPed = Boolean(
@@ -15483,7 +15952,74 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                             <span>📸 Zagadaj</span>
                           </button>
                         )}
-                        {!hideTheftPrompts && (
+                        {nearbyPedestrian.isDatingNpc && nearbyPedestrian.datingProfileId && (() => {
+                          const dp = ensureDatingPortalState(save);
+                          const profileId = nearbyPedestrian.datingProfileId!;
+                          const profile = getDatingProfileById(profileId, dp.extraSeed);
+                          const match = dp.matches.find((m) => m.profileId === profileId && !m.blocked);
+                          return (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const line =
+                                    nearbyPedestrian.speechLines[
+                                      Math.floor(Math.random() * nearbyPedestrian.speechLines.length)
+                                    ] ?? '„Hej! Miło Cię spotkać na mieście.”';
+                                  nearbyPedestrian.currentSpeech = line;
+                                  if (!match) {
+                                    const res = likeDatingProfile(saveRef.current, profileId);
+                                    saveRef.current = res.nextState;
+                                    onUpdateSave(res.nextState);
+                                    showToast(
+                                      'ok',
+                                      res.matched
+                                        ? `❤️ ${profile?.name ?? nearbyPedestrian.name}: ${line} (Nowe dopasowanie na Blisko.pl!)`
+                                        : `❤️ ${profile?.name ?? nearbyPedestrian.name}: ${line}`
+                                    );
+                                  } else {
+                                    showToast('ok', `❤️ ${profile?.name ?? nearbyPedestrian.name}: ${line}`);
+                                  }
+                                }}
+                                className={`${chipBaseCls} border-rose-400/85 bg-rose-950/92 hover:bg-rose-900 text-rose-100`}
+                              >
+                                <span>❤️ Zagadaj</span>
+                              </button>
+                              {match && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const res = goOnDatingDate(saveRef.current, profileId, 'car_ride');
+                                      saveRef.current = res.nextState;
+                                      onUpdateSave(res.nextState);
+                                      showToast(res.success ? 'ok' : 'err', res.summaryText);
+                                    }}
+                                    className={`${chipMiniCls} border-sky-400/85 bg-sky-950/92 hover:bg-sky-900 text-sky-100`}
+                                  >
+                                    <span>🚗 Przejażdżka</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const res = startHomeVisit(saveRef.current, profileId);
+                                      saveRef.current = res.nextState;
+                                      onUpdateSave(res.nextState);
+                                      showToast(res.started ? 'ok' : 'err', res.feedback);
+                                      if (res.started) {
+                                        setOpenDatingHomeModal(true);
+                                      }
+                                    }}
+                                    className={`${chipMiniCls} border-fuchsia-400/85 bg-fuchsia-950/92 hover:bg-fuchsia-900 text-fuchsia-100`}
+                                  >
+                                    <span>🏠 Zaproś do domu</span>
+                                  </button>
+                                </>
+                              )}
+                            </>
+                          );
+                        })()}
+                        {!hideTheftPrompts && !nearbyPedestrian.isDatingNpc && (
                           <button
                             type="button"
                             onClick={() => setPedestrianRestrainOpen((v) => !v)}
@@ -15494,7 +16030,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         )}
                       </div>
 
-                      {!hideTheftPrompts && pedestrianRestrainOpen && (
+                      {!hideTheftPrompts && !nearbyPedestrian.isDatingNpc && pedestrianRestrainOpen && (
                         <div className="pointer-events-auto w-[244px] rounded-xl border border-rose-500/70 bg-slate-950/95 backdrop-blur-md p-2 text-white shadow-2xl space-y-1.5">
                           <RobberyTensionBar
                             compact
@@ -15694,6 +16230,22 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       )}
                     </div>
                   )}
+                  {save.datingPortal?.activeHomeVisit?.active && (() => {
+                    const visit = save.datingPortal.activeHomeVisit;
+                    const guestProfile = getDatingProfileById(visit.profileId, save.datingPortal.extraSeed ?? 0);
+                    return (
+                      <div className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-30">
+                        <button
+                          type="button"
+                          onClick={() => setOpenDatingHomeModal(true)}
+                          className="flex items-center gap-2 rounded-full border border-rose-400/85 bg-rose-950/95 hover:bg-rose-900 px-3.5 py-1.5 text-xs font-extrabold text-rose-100 shadow-lg backdrop-blur-md cursor-pointer"
+                        >
+                          <span>❤️ Gość w domu: {guestProfile?.name ?? 'Partner'} ({visit.currentActivityLabel})</span>
+                          <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] text-white">Interakcje</span>
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </>
               )}
 
@@ -18763,6 +19315,119 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         </span>
                       </button>
 
+                      {/* Drift Mode, AWD Disconnect, Burnout & Wheelie Controls */}
+                      {(() => {
+                        const driftCap = getCarDriftCapability(activeOwnedCar);
+                        const isMoto = Boolean(activeOwnedCar.motoSpec);
+                        return (
+                          <>
+                            {driftCap.canToggleAwdDisconnect && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = toggleCarAwdDisconnect(saveRef.current, activeOwnedCar.id);
+                                  if (res.error) {
+                                    showToast('err', res.error);
+                                    return;
+                                  }
+                                  saveRef.current = res.nextState;
+                                  onUpdateSave(res.nextState);
+                                  if (!res.disconnected && driftModeEnabled) {
+                                    setDriftModeEnabled(false);
+                                  }
+                                  showToast('ok', res.message || 'Zmieniono tryb napędu.');
+                                }}
+                                className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.96] ${
+                                  driftCap.awdDisconnected
+                                    ? 'border-amber-400/60 bg-[#2a1f10] text-amber-200'
+                                    : 'border-white/[0.11] bg-[#161b25] text-slate-200 hover:bg-[#1e2533]'
+                                }`}
+                                title={driftCap.reasonLabel}
+                              >
+                                <span>{driftCap.awdDisconnected ? 'Napęd: RWD (rozł.)' : 'Napęd: AWD'}</span>
+                              </button>
+                            )}
+
+                            {!isMoto && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!driftCap.supported) {
+                                    showToast('err', driftCap.reasonLabel);
+                                    return;
+                                  }
+                                  setDriftModeEnabled((v) => !v);
+                                }}
+                                className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.96] ${
+                                  !driftCap.supported
+                                    ? 'border-white/[0.07] bg-[#11151e] text-slate-500'
+                                    : driftModeEnabled
+                                      ? 'border-orange-400/70 bg-[#2d180e] text-orange-200'
+                                      : 'border-white/[0.11] bg-[#161b25] text-slate-200 hover:bg-[#1e2533]'
+                                }`}
+                                title={driftCap.reasonLabel}
+                              >
+                                <span>
+                                  {driftCap.supported
+                                    ? driftModeEnabled
+                                      ? `Drift: WŁ (${DRIFT_STYLE_SPECS[driftStyle].label})`
+                                      : 'Drift: WYŁ'
+                                    : `Drift: niedostępny (${driftCap.nativeDrive})`}
+                                </span>
+                              </button>
+                            )}
+
+                            {!isMoto && driftModeEnabled && driftCap.supported && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDriftStyle((s) => (s === 'spokojny' ? 'agresywny' : 'spokojny'))
+                                }
+                                className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.96] ${
+                                  driftStyle === 'agresywny'
+                                    ? 'border-rose-400/70 bg-[#321217] text-rose-200'
+                                    : 'border-emerald-400/60 bg-[#11241c] text-emerald-200'
+                                }`}
+                                title={DRIFT_STYLE_SPECS[driftStyle].subtitle}
+                              >
+                                <span>Poślizg: {DRIFT_STYLE_SPECS[driftStyle].label}</span>
+                              </button>
+                            )}
+
+                            {!isMoto && driftCap.supported && (
+                              <button
+                                type="button"
+                                onPointerDown={() => setBurnoutActive(true)}
+                                onPointerUp={() => setBurnoutActive(false)}
+                                onPointerLeave={() => setBurnoutActive(false)}
+                                onClick={() => setBurnoutActive((v) => !v)}
+                                className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.96] ${
+                                  burnoutActive
+                                    ? 'border-amber-400 bg-amber-500 text-slate-950'
+                                    : 'border-white/[0.11] bg-[#161b25] text-slate-200 hover:bg-[#1e2533]'
+                                }`}
+                              >
+                                <span>{burnoutActive ? 'Palenie gumy: AKTYWNE' : 'Palenie gumy'}</span>
+                              </button>
+                            )}
+
+                            {isMoto && (
+                              <button
+                                type="button"
+                                onClick={() => setWheelieActive((v) => !v)}
+                                className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[10.5px] font-bold cursor-pointer whitespace-nowrap transition-all active:scale-[0.96] ${
+                                  wheelieActive
+                                    ? 'border-orange-400/75 bg-[#2d180e] text-orange-200'
+                                    : 'border-white/[0.11] bg-[#161b25] text-slate-200 hover:bg-[#1e2533]'
+                                }`}
+                              >
+                                <span>{wheelieActive ? 'Na 1 kole: WŁ' : 'Na 1 kole'}</span>
+                              </button>
+                            )}
+                          </>
+                        );
+                      })()}
+
                       {/* InPost Courier Autopilot EXTRA Toggle Button */}
                       {(() => {
                         const inpost = getInteractiveJobsState(save).inpost;
@@ -19467,6 +20132,17 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           onUpdateSave={onUpdateSave}
           onClose={() => setOpenHomeTableModal(false)}
           onToast={showToast}
+        />
+      )}
+
+      {openDatingHomeModal && save.datingPortal?.activeHomeVisit?.active && (
+        <DatingHomeVisitModal
+          save={save}
+          onUpdateSave={(next) => {
+            saveRef.current = next;
+            onUpdateSave(next);
+          }}
+          onClose={() => setOpenDatingHomeModal(false)}
         />
       )}
 
@@ -23176,6 +23852,109 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           session={activeShopRobbery}
           onAction={handleShopRobberyAction}
           onCompleteAndExit={handleCompleteShopRobbery}
+        />
+      )}
+
+      {/* 0.5x Slow-Motion Critical Situation Counter-Steer Minigame */}
+      {activeCriticalSituation && (
+        <CriticalSituationModal
+          situation={activeCriticalSituation}
+          onUpdateSituation={setActiveCriticalSituation}
+          onRecovered={(sit) => {
+            const nextSave = applyCriticalSituationOutcome(saveRef.current, {
+              carId: sit.carId,
+              carLabel: sit.carLabel,
+              plateNumber: sit.plateNumber,
+              locationLabel: sit.locationLabel,
+              outcome: {
+                recovered: true,
+                crashTarget: 'lucky_escape',
+                title: 'Opanowano sytuację krytyczną!',
+                description: 'Błyskawiczna kontra kierownicą pozwoliła wyprowadzić pojazd z poślizgu.',
+                techDamagePct: 0,
+                tireDamagePct: 2,
+                stressDelta: 7,
+                energyDelta: 10,
+                needsPostCrashDecision: false,
+              },
+            });
+            saveRef.current = nextSave;
+            onUpdateSave(nextSave);
+            setActiveCriticalSituation(null);
+            lastCriticalTriggerMsRef.current = performance.now();
+            if (activeDriveRef.current) {
+              activeDriveRef.current.driftSlipAngle = 0;
+              activeDriveRef.current.speed *= 0.68;
+            }
+            playLiveSfx('turn_tick');
+            showToast('ok', 'Opanowano poślizg w tempie 0,5x! Wzrost: +10 Energii, +7 Stresu.');
+          }}
+          onFailed={(sit) => {
+            const outcome = resolveCriticalFailureOutcome(sit);
+            const nextSave = applyCriticalSituationOutcome(saveRef.current, {
+              carId: sit.carId,
+              carLabel: sit.carLabel,
+              plateNumber: sit.plateNumber,
+              locationLabel: sit.locationLabel,
+              outcome,
+            });
+            saveRef.current = nextSave;
+            onUpdateSave(nextSave);
+            setActiveCriticalSituation(null);
+            lastCriticalTriggerMsRef.current = performance.now();
+            if (activeDriveRef.current) {
+              activeDriveRef.current.driftSlipAngle = 0;
+              activeDriveRef.current.speed *= outcome.crashTarget === 'lucky_escape' ? 0.35 : 0.08;
+            }
+            if (outcome.crashTarget === 'lucky_escape') {
+              playLiveSfx('turn_tick');
+              showToast('ok', 'Niesamowite szczęście — mimo utraty panowania auto nie ucierpiało!');
+            } else if (outcome.needsPostCrashDecision) {
+              playLiveSfx('alarm');
+              setPendingCollisionOutcome({ sit, outcome });
+            } else {
+              playLiveSfx('alarm');
+              showToast(
+                'err',
+                `${outcome.title} (Stan tech: -${outcome.techDamagePct}%, Opony: -${outcome.tireDamagePct}%)`
+              );
+            }
+          }}
+        />
+      )}
+
+      {/* Post-Collision Consequence Decision Modal */}
+      {pendingCollisionOutcome && (
+        <CollisionConsequenceModal
+          carLabel={pendingCollisionOutcome.sit.carLabel}
+          locationLabel={pendingCollisionOutcome.sit.locationLabel}
+          outcome={pendingCollisionOutcome.outcome}
+          onChoose={(choice) => {
+            const { sit, outcome } = pendingCollisionOutcome;
+            const res = resolvePostCrashDecision(saveRef.current, {
+              carId: sit.carId,
+              carLabel: sit.carLabel,
+              plateNumber: sit.plateNumber,
+              locationLabel: sit.locationLabel,
+              crashTarget: outcome.crashTarget,
+              choice,
+            });
+            saveRef.current = res.nextState;
+            onUpdateSave(res.nextState);
+            setPendingCollisionOutcome(null);
+            if (res.shouldTriggerImmediatePolice && activeDriveRef.current) {
+              startLivePoliceInterceptRef.current(
+                activeDriveRef.current,
+                'collision',
+                {
+                  speedKmh: Math.max(35, activeDriveRef.current.speedKmh),
+                  locationLabel: sit.locationLabel,
+                },
+                'patrol'
+              );
+            }
+            showToast(choice === 'stay_and_help' ? 'ok' : 'err', res.message);
+          }}
         />
       )}
     </div>
