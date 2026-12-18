@@ -228,6 +228,8 @@ import {
   S11_WEST_EXPRESS_RECT,
   DW305_MID_WEST_RECT,
   A1_RECT,
+  CAR_MEET_PARKING_RECT,
+  CAR_MEET_ACCESS_ROAD_RECT,
   S17_EAST_EXPRESS_RECT,
   DK58_FAR_EAST_RECT,
   DK15_CENTRAL_EW_RECT,
@@ -277,6 +279,11 @@ import {
   PRISON_WORLD_W,
   samplePrisonGuardPose,
 } from '../game/prison';
+import {
+  CAR_MEET_BAY_SPECS,
+  CAR_MEET_PLAYER_VIP_SPOT,
+  CarMeetPhaseId,
+} from '../game/carMeetSystem';
 import { BUSINESS_PLOTS_CATALOG, getBusinessIndustryById } from '../game/business';
 import { darkenHex } from '../game/characterAppearance';
 import { getPropertyById } from '../game/realEstate';
@@ -8675,6 +8682,21 @@ export interface RenderLiveWorldArgs {
   policeUnits?: PoliceOfficerUnit[];
   /** Live world-space visual particle effects (robbery gunfire, knife slashes, stealth takedown sparks, cash) */
   worldParticles?: WorldParticle[];
+  /** Current suburban S8 Car Meet schedule phase */
+  carMeetPhase?: CarMeetPhaseId;
+  /** Active street race rival & next checkpoint visualization */
+  streetRaceVisual?: {
+    rivalX: number;
+    rivalY: number;
+    rivalAngle: number;
+    rivalPaintHex: string;
+    rivalLabel: string;
+    checkpointX: number;
+    checkpointY: number;
+    checkpointLabel: string;
+    isFinish: boolean;
+    countdownSec: number;
+  } | null;
 }
 
 export interface WorldParticle {
@@ -11125,6 +11147,8 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     currentTimeMinutes = 480,
     policeUnits = [],
     worldParticles = [],
+    carMeetPhase = 'daytime',
+    streetRaceVisual = null,
   } = args;
 
   const railVisHalfW = (cw / Math.max(0.12, scale)) * 0.65 + 420;
@@ -11532,6 +11556,135 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.fillStyle = spot.isCasinoVip ? '#f59e0b' : '#94a3b8';
     drawRoundedRect(ctx, spot.x - 20, spot.y - 52, 40, 6, 2);
     ctx.fill();
+  }
+
+  // Huge Suburban Car Meet Parking Lot (S8 East)
+  {
+    const cml = CAR_MEET_PARKING_RECT;
+    const cmAccess = CAR_MEET_ACCESS_ROAD_RECT;
+    if (
+      cml.x + cml.w >= railVisMinX &&
+      cml.x <= railVisMaxX &&
+      cml.y + cml.h + 120 >= railVisMinY &&
+      cml.y <= railVisMaxY
+    ) {
+      const isMeetActive = carMeetPhase !== 'daytime';
+      const isPeak = carMeetPhase === 'weekend_peak';
+
+      // Access road connecting S8 to parking plaza
+      ctx.fillStyle = '#2a3342';
+      ctx.fillRect(cmAccess.x, cmAccess.y, cmAccess.w, cmAccess.h + 8);
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([12, 10]);
+      ctx.beginPath();
+      ctx.moveTo(cmAccess.x + cmAccess.w / 2, cmAccess.y + 6);
+      ctx.lineTo(cmAccess.x + cmAccess.w / 2, cmAccess.y + cmAccess.h);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Main giant tarmac lot
+      ctx.fillStyle = isMeetActive ? '#1c2432' : '#2c3545';
+      drawRoundedRect(ctx, cml.x, cml.y, cml.w, cml.h, 14);
+      ctx.fill();
+      ctx.strokeStyle = isPeak
+        ? 'rgba(245, 158, 11, 0.9)'
+        : isMeetActive
+          ? 'rgba(56, 189, 248, 0.78)'
+          : 'rgba(148, 163, 184, 0.45)';
+      ctx.lineWidth = isMeetActive ? 3.2 : 2;
+      ctx.stroke();
+
+      // Painted parking stalls
+      for (const bay of CAR_MEET_BAY_SPECS) {
+        ctx.strokeStyle = bay.isVipCenterRow && isMeetActive
+          ? 'rgba(251, 191, 36, 0.72)'
+          : 'rgba(226, 232, 240, 0.48)';
+        ctx.lineWidth = bay.isVipCenterRow ? 2 : 1.5;
+        ctx.strokeRect(bay.x - bay.w / 2 - 4, bay.y - bay.h / 2 - 3, bay.w + 8, bay.h + 6);
+      }
+
+      // Central Player Showcase VIP Pad
+      const vip = CAR_MEET_PLAYER_VIP_SPOT;
+      ctx.save();
+      ctx.fillStyle = isPeak
+        ? 'rgba(245, 158, 11, 0.14)'
+        : isMeetActive
+          ? 'rgba(56, 189, 248, 0.12)'
+          : 'rgba(148, 163, 184, 0.08)';
+      drawRoundedRect(ctx, vip.x - 95, vip.y - 54, 190, 108, 10);
+      ctx.fill();
+      ctx.strokeStyle = isPeak
+        ? 'rgba(251, 191, 36, 0.85)'
+        : isMeetActive
+          ? 'rgba(56, 189, 248, 0.75)'
+          : 'rgba(148, 163, 184, 0.4)';
+      ctx.setLineDash([8, 6]);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = isPeak ? '#fde047' : isMeetActive ? '#7dd3fc' : '#cbd5e1';
+      ctx.font = '800 10px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        isPeak
+          ? '👑 STREFA POKAZOWA VIP · MEGA ZLOT'
+          : isMeetActive
+            ? '🏁 STREFA POKAZOWA ZLOTU'
+            : '🅿️ MIEJSCE POSTOJOWE',
+        vip.x,
+        vip.y + 44
+      );
+      ctx.restore();
+
+      // Header sign / asphalt lettering
+      ctx.save();
+      ctx.fillStyle = isPeak ? '#fbbf24' : isMeetActive ? '#38bdf8' : 'rgba(226,232,240,0.75)';
+      ctx.font = '900 14px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        isPeak
+          ? '🏁 WIELKI PARKING S8 · WEEKENDOWY MEGA ZLOT (19:00–03:00)'
+          : isMeetActive
+            ? '🏁 WIELKI PARKING S8 · NOCNY ZLOT SAMOCHODÓW (18:00–01:00)'
+            : '🅿️ WIELKI PARKING PODMIEJSKI S8 · ZLOTY WIECZORAMI OD 18:00',
+        cml.x + cml.w / 2,
+        cml.y + 26
+      );
+      ctx.restore();
+
+      // Night floodlight poles & glowing cones during active meets
+      const floodPoles = [
+        { x: cml.x + 120, y: cml.y + 90 },
+        { x: cml.x + cml.w - 120, y: cml.y + 90 },
+        { x: cml.x + 120, y: cml.y + cml.h - 90 },
+        { x: cml.x + cml.w - 120, y: cml.y + cml.h - 90 },
+        { x: cml.x + cml.w / 2, y: cml.y + 115 },
+      ];
+      for (const fp of floodPoles) {
+        if (isMeetActive || lighting.isNight) {
+          const glowR = isPeak ? 235 : 175;
+          const grad = ctx.createRadialGradient(fp.x, fp.y, 6, fp.x, fp.y, glowR);
+          grad.addColorStop(
+            0,
+            isPeak ? 'rgba(251, 191, 36, 0.34)' : 'rgba(56, 189, 248, 0.25)'
+          );
+          grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(fp.x, fp.y, glowR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(fp.x, fp.y, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = isMeetActive ? '#fef08a' : '#64748b';
+        ctx.beginPath();
+        ctx.arc(fp.x, fp.y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
 
   // Dark side alleys & hiding spots across the city
@@ -13039,14 +13192,20 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.save();
     ctx.translate(ped.x, ped.y);
 
-    if (isWeirdo || isSpotter || isNearPed) {
+    if (isWeirdo || isSpotter || isNearPed || ped.isCarMeetNpc) {
       ctx.strokeStyle = isNearPed
         ? '#f43f5e'
         : isSpotter
           ? isTakingPhoto
             ? `rgba(250, 204, 21, ${0.7 + Math.sin(nowSec * 10) * 0.25})`
             : 'rgba(56, 189, 248, 0.55)'
-          : `rgba(192, 132, 252, ${0.45 + Math.sin(nowSec * 5) * 0.25})`;
+          : ped.isCarMeetNpc
+            ? ped.meetRole === 'vip_owner'
+              ? 'rgba(167, 139, 250, 0.72)'
+              : ped.meetRole === 'street_racer'
+                ? 'rgba(248, 113, 113, 0.75)'
+                : 'rgba(251, 191, 36, 0.65)'
+            : `rgba(192, 132, 252, ${0.45 + Math.sin(nowSec * 5) * 0.25})`;
       ctx.lineWidth = isNearPed || isTakingPhoto ? 2.6 : 1.8;
       ctx.beginPath();
       ctx.arc(0, 0, 18, 0, Math.PI * 2);
@@ -13217,6 +13376,59 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.setLineDash([]);
     ctx.restore();
   }
+  // Active Street Race Rival Car & Next Checkpoint Gate
+  if (streetRaceVisual) {
+    // Checkpoint / Finish beacon
+    const pulse = 0.55 + Math.sin(nowSec * 8) * 0.25;
+    ctx.save();
+    ctx.translate(streetRaceVisual.checkpointX, streetRaceVisual.checkpointY);
+    ctx.strokeStyle = streetRaceVisual.isFinish
+      ? `rgba(250, 204, 21, ${pulse + 0.2})`
+      : `rgba(244, 63, 94, ${pulse + 0.2})`;
+    ctx.fillStyle = streetRaceVisual.isFinish
+      ? 'rgba(250, 204, 21, 0.14)'
+      : 'rgba(244, 63, 94, 0.14)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 68 + Math.sin(nowSec * 6) * 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 12px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      streetRaceVisual.isFinish ? `🏁 ${streetRaceVisual.checkpointLabel}` : `🚩 ${streetRaceVisual.checkpointLabel}`,
+      0,
+      -78
+    );
+    ctx.restore();
+
+    // Rival street racer car
+    drawTopDownCar(ctx, {
+      x: streetRaceVisual.rivalX,
+      y: streetRaceVisual.rivalY,
+      length: 58,
+      width: 29,
+      angle: streetRaceVisual.rivalAngle,
+      paintHex: streetRaceVisual.rivalPaintHex,
+      carClass: 'sport',
+      headlightsOn: true,
+      drlOn: true,
+      braking: false,
+      highlight: true,
+      highlightColor: 'rgba(244, 63, 94, 0.92)',
+    });
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    drawRoundedRect(ctx, streetRaceVisual.rivalX - 68, streetRaceVisual.rivalY - 46, 136, 20, 6);
+    ctx.fill();
+    ctx.fillStyle = '#fda4af';
+    ctx.font = '800 10px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`🏎️ RYWAL · ${streetRaceVisual.rivalLabel}`, streetRaceVisual.rivalX, streetRaceVisual.rivalY - 32.5);
+    ctx.restore();
+  }
+
   drawTopDownCharacter(ctx, player, nowSec);
 
   // ========================

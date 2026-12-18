@@ -2242,7 +2242,7 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
             {onSetTimeSpeed && (
               <div className="inline-flex rounded-lg border border-white/[0.12] bg-[#090c11] p-0.5 text-xs font-bold shrink-0 items-center gap-0.5 shadow-[inset_0_2px_6px_rgba(0,0,0,0.65)]">
                 <Clock className="w-3 h-3 text-slate-400 mx-1 shrink-0" />
-                {[1, 2, 5].map((spd) => {
+                {[1, 2, 3, 5].map((spd) => {
                   const currentSpd = clampTimeSpeed(timeSpeed);
                   const isActive = currentSpd === spd;
                   return (

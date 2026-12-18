@@ -81,6 +81,7 @@ import {
   formatShortDatePL,
   formatTimeSpeedLabel,
   getExactAge,
+  MAX_TIME_SPEED,
   TIME_SPEED_PRESETS,
 } from './game/catalog';
 import { processExpiredVehicleRentals, VehicleRentalContract } from './game/automotiveWebPortals';
@@ -244,20 +245,30 @@ export default function App() {
     store.activeSlotId !== null ? store.slots[store.activeSlotId] : null;
   const activeSlotId = store.activeSlotId;
   const [isLiveSceneDriving, setIsLiveSceneDriving] = useState(false);
+  const [liveSceneVehicleTimeMode, setLiveSceneVehicleTimeMode] = useState<
+    'none' | 'manual' | 'autopilot_or_passenger'
+  >('none');
   const [isShowroomDriving, setIsShowroomDriving] = useState(false);
   const isTimeSpeedLocked = Boolean(
     activeSave &&
       (isPlayerInPrison(activeSave) ||
         Boolean(activeSave.legal?.activeHeavyArrestProcedure) ||
-        activeSave.activeDrive?.isDriving ||
-        isLiveSceneDriving ||
-        isShowroomDriving)
+        liveSceneVehicleTimeMode === 'manual')
   );
+  const isVehicleMax5xMode = Boolean(
+    activeSave &&
+      !isTimeSpeedLocked &&
+      (liveSceneVehicleTimeMode === 'autopilot_or_passenger' ||
+        isShowroomDriving ||
+        Boolean(activeSave.activeDrive?.isDriving))
+  );
+  const maxAllowedTimeSpeed = isTimeSpeedLocked ? 1 : isVehicleMax5xMode ? 5 : MAX_TIME_SPEED;
+  const rawClampedTimeSpeed = activeSave ? clampTimeSpeed(activeSave.timeSpeed) : 1;
   const activeTimeSpeed = isTimeSpeedLocked
     ? 1
-    : activeSave
-      ? clampTimeSpeed(activeSave.timeSpeed)
-      : 1;
+    : isVehicleMax5xMode
+      ? Math.min(5, Math.max(1, rawClampedTimeSpeed))
+      : rawClampedTimeSpeed;
   const isPhoneConfiscated = activeSave ? isPhoneConfiscatedInPrison(activeSave) : false;
 
   const [policeTransportEvent, setPoliceTransportEvent] = useState<PoliceTransportEventInfo | null>(
@@ -271,20 +282,41 @@ export default function App() {
   const [rentalReturnNotice, setRentalReturnNotice] = useState<VehicleRentalContract | null>(null);
 
   useEffect(() => {
-    if (!isTimeSpeedLocked || !activeSave || activeSave.timeSpeed === 1) return;
-    setStore((prev) => {
-      if (prev.activeSlotId === null) return prev;
-      const cur = prev.slots[prev.activeSlotId];
-      if (!cur || cur.timeSpeed === 1) return prev;
-      return {
-        ...prev,
-        slots: {
-          ...prev.slots,
-          [prev.activeSlotId]: { ...cur, timeSpeed: 1 },
-        },
-      };
-    });
-  }, [isTimeSpeedLocked, activeSave?.slotId, activeSave?.timeSpeed]);
+    if (!activeSave) return;
+    if (isTimeSpeedLocked && activeSave.timeSpeed !== 1) {
+      setStore((prev) => {
+        if (prev.activeSlotId === null) return prev;
+        const cur = prev.slots[prev.activeSlotId];
+        if (!cur || cur.timeSpeed === 1) return prev;
+        return {
+          ...prev,
+          slots: {
+            ...prev.slots,
+            [prev.activeSlotId]: { ...cur, timeSpeed: 1 },
+          },
+        };
+      });
+      return;
+    }
+    if (isVehicleMax5xMode) {
+      const clampedNow = clampTimeSpeed(activeSave.timeSpeed);
+      const bounded = Math.min(5, Math.max(1, clampedNow));
+      if (clampedNow !== bounded) {
+        setStore((prev) => {
+          if (prev.activeSlotId === null) return prev;
+          const cur = prev.slots[prev.activeSlotId];
+          if (!cur || cur.timeSpeed === bounded) return prev;
+          return {
+            ...prev,
+            slots: {
+              ...prev.slots,
+              [prev.activeSlotId]: { ...cur, timeSpeed: bounded },
+            },
+          };
+        });
+      }
+    }
+  }, [isTimeSpeedLocked, isVehicleMax5xMode, activeSave?.slotId, activeSave?.timeSpeed]);
   const prevWorkClockRef = useRef<{
     slotId: SlotId | null;
     epoch: number;
@@ -753,18 +785,24 @@ export default function App() {
   };
 
   const handleSetTimeSpeed = (nextSpeed: number) => {
-    const clamped = isTimeSpeedLocked ? 1 : clampTimeSpeed(nextSpeed);
+    const clamped = isTimeSpeedLocked
+      ? 1
+      : Math.min(maxAllowedTimeSpeed, clampTimeSpeed(nextSpeed));
     setStore((prev) => {
       if (prev.activeSlotId === null) return prev;
       const current = prev.slots[prev.activeSlotId];
       if (!current) return prev;
-      const isDriving = Boolean(current.activeDrive?.isDriving);
+      const isShowroomOrExpressway = isShowroomDriving || Boolean(current.activeDrive?.isDriving);
       const lockedForCurrent =
         isTimeSpeedLocked ||
-        isPlayerInPrison(current);
-      const effectiveSpeed = isDriving
-        ? Math.min(5, Math.max(1, clamped))
-        : (lockedForCurrent ? 1 : clamped);
+        isPlayerInPrison(current) ||
+        Boolean(current.legal?.activeHeavyArrestProcedure);
+      const capTo5x = isVehicleMax5xMode || isShowroomOrExpressway;
+      const effectiveSpeed = lockedForCurrent
+        ? 1
+        : capTo5x
+          ? Math.min(5, Math.max(1, clamped))
+          : clamped;
       if (current.timeSpeed === effectiveSpeed) return prev;
       return {
         ...prev,
@@ -1464,7 +1502,35 @@ export default function App() {
                           ? 'przyspieszanie czasu jest wyłączone podczas odbywania kary w więzieniu.'
                           : activeSave.legal?.activeHeavyArrestProcedure
                             ? 'przyspieszanie czasu jest wyłączone podczas procedury zatrzymania.'
-                            : 'przyspieszanie czasu jest wyłączone podczas jazdy pojazdem.'}
+                            : 'przyspieszanie czasu jest wyłączone podczas ręcznego prowadzenia auta (włącz Autopilot GPS lub jedź jako pasażer, aby przyspieszyć do 5x).'}
+                      </div>
+                    ) : isVehicleMax5xMode ? (
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-300">
+                          🚗 Pasażer / Autopilot — max 5x
+                        </p>
+                        <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Prędkość czasu w pojeździe">
+                          {[1, 2, 3, 5].map((spd) => {
+                            const isActive = activeTimeSpeed === spd;
+                            return (
+                              <button
+                                key={spd}
+                                type="button"
+                                onClick={() => {
+                                  handleSetTimeSpeed(spd);
+                                  gameAudio.playClick();
+                                }}
+                                className={`rounded-xl py-2 font-mono text-xs font-bold tabular-nums text-center transition-all cursor-pointer border ${
+                                  isActive
+                                    ? 'bg-sky-600 border-sky-400 text-white shadow-sm'
+                                    : 'border-slate-200 dark:border-[#2a3948] bg-slate-100/80 dark:bg-[#101821] text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-[#1f2c3a]'
+                                }`}
+                              >
+                                {formatTimeSpeedLabel(spd)}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     ) : (
                       <div className="space-y-1.5">
@@ -1615,6 +1681,7 @@ export default function App() {
             onOpenMordApp={() => openPhoneTo('mord')}
             onAutoWorkRunningChange={setAutoWorkRunning}
             onDrivingModeChange={setIsLiveSceneDriving}
+            onVehicleTimeModeChange={setLiveSceneVehicleTimeMode}
             onOpenPhone={() => {
               setRequestedPhoneApp(null);
               setPhoneMinimized(false);

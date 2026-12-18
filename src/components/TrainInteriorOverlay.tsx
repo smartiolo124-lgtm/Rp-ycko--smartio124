@@ -118,6 +118,8 @@ interface TrainInteriorOverlayProps {
   ride: ActiveTrainRideHudState;
   isNight: boolean;
   weatherKind: 'clear' | 'rain' | 'snow' | 'fog' | string;
+  timeSpeed?: number;
+  onSetTimeSpeed?: (speed: number) => void;
   onSelectCar: (carIndex: number) => void;
   onSelectSeat: (carIndex: number, seatId: string | null) => void;
   onSwitchToMapView: () => void;
@@ -131,6 +133,8 @@ export const TrainInteriorOverlay: React.FC<TrainInteriorOverlayProps> = ({
   ride,
   isNight,
   weatherKind,
+  timeSpeed = 1,
+  onSetTimeSpeed,
   onSelectCar,
   onSelectSeat,
   onSwitchToMapView,
@@ -241,6 +245,32 @@ export const TrainInteriorOverlay: React.FC<TrainInteriorOverlayProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onSetTimeSpeed && (
+              <div
+                className="inline-flex items-center gap-1 rounded-xl border border-sky-400/35 bg-slate-900/90 px-1.5 py-1"
+                role="group"
+                aria-label="Przyspieszenie czasu w pociągu"
+              >
+                <span className="text-[10px] font-bold text-sky-200 px-1">⏱️</span>
+                {[1, 2, 3, 5].map((spd) => {
+                  const active = Math.min(5, Math.max(1, Math.round(timeSpeed))) === spd;
+                  return (
+                    <button
+                      key={spd}
+                      type="button"
+                      onClick={() => onSetTimeSpeed(spd)}
+                      className={`min-w-[28px] h-6 px-1.5 rounded-lg font-mono text-[11px] font-black cursor-pointer transition-all active:scale-95 ${
+                        active
+                          ? 'bg-sky-500 text-white shadow'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                      }`}
+                    >
+                      {spd}x
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <button
               type="button"
               onClick={onSwitchToMapView}

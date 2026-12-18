@@ -7,7 +7,7 @@ import {
 import { CarBodyType, SHOWROOM_MODELS, ShowroomBrandName } from './cars';
 import { ATM_CATALOG } from './catalog';
 import { BIKE_SHOP_CATALOG, getPropertyById } from './realEstate';
-import { AtmMachineId, BikeModelId, PropertyId } from './types';
+import { AtmMachineId, BikeModelId, CarMeetPrestigeTier, PropertyId } from './types';
 import { USED_CAR_MODELS, UsedCarModelDef } from './usedCars';
 import {
   WORLD_W_45,
@@ -367,7 +367,8 @@ export type LiveLocationId =
   | 'dealer_maserati'
   | 'dealer_toyota'
   | 'dealer_rolls_royce'
-  | 'moto_center';
+  | 'moto_center'
+  | 'car_meet_lot';
 
 export interface CityResidentialBuilding {
   id: string;
@@ -509,6 +510,8 @@ export interface LiveParkedCar {
   looted: boolean;
   alarmUntilMs: number;
   isCasinoVipCar?: boolean;
+  isCarMeetCar?: boolean;
+  isCarMeetShowCar?: boolean;
   cameraCount?: number;
   detectionRiskBonus?: number;
 }
@@ -698,6 +701,13 @@ export interface LivePedestrianNpc {
   photoTargetY?: number;
   photoTargetLabel?: string;
   photoTargetIsMoving?: boolean;
+  // Suburban S8 Car Meet attendee & spotter metadata
+  isCarMeetNpc?: boolean;
+  meetAttendeeId?: string;
+  meetRole?: 'spotter' | 'tuner' | 'vip_owner' | 'street_racer' | 'spectator';
+  meetCarLabel?: string;
+  meetCarHp?: number;
+  meetMinPrestige?: CarMeetPrestigeTier;
 }
 
 export interface FriendHangoutSpotSpec {
@@ -996,6 +1006,22 @@ export const AUTO_CENTRUM_RECT: Rect = sRect(13960, 2920, 960, 350);
 // InPost Centrum Logistyczne (outside city border along S8 East)
 export const INPOST_DEPOT_RECT: Rect = sRect(7340, 680, 560, 255);
 export const INPOST_YARD_RECT: Rect = sRect(7310, 935, 620, 65);
+// Huge Suburban Parking Lot along S8 East (outside Main City: empty/few normal cars by day, Car Meets by night & peak weekends)
+export const CAR_MEET_PARKING_RECT: Rect = sRect(8040, 200, 1140, 720);
+export const CAR_MEET_ACCESS_ROAD_RECT: Rect = sRect(8500, 920, 200, 80);
+export const CAR_MEET_LOT_CENTER: Vec2 = {
+  x: CAR_MEET_PARKING_RECT.x + CAR_MEET_PARKING_RECT.w / 2,
+  y: CAR_MEET_PARKING_RECT.y + CAR_MEET_PARKING_RECT.h / 2,
+};
+
+export function isPointInCarMeetLot(x: number, y: number, pad = 0): boolean {
+  return (
+    x >= CAR_MEET_PARKING_RECT.x - pad &&
+    x <= CAR_MEET_PARKING_RECT.x + CAR_MEET_PARKING_RECT.w + pad &&
+    y >= CAR_MEET_PARKING_RECT.y - pad &&
+    y <= CAR_MEET_PARKING_RECT.y + CAR_MEET_PARKING_RECT.h + pad
+  );
+}
 
 // Additional Gas Stations across Main City South, Countryside S8, and Nowe Miasto
 export const GAS_STATION_SOUTH_RECT: Rect = sRect(5580, 1380, 334, 234);
@@ -1844,6 +1870,15 @@ export function getRoadZoneInfoAtPoint(x: number, y: number): RoadZoneInfo {
       inBuiltUpArea: false,
     };
   }
+  if (isPointInCarMeetLot(x, y, 16) || (x >= CAR_MEET_ACCESS_ROAD_RECT.x - 10 && x <= CAR_MEET_ACCESS_ROAD_RECT.x + CAR_MEET_ACCESS_ROAD_RECT.w + 10 && y >= CAR_MEET_ACCESS_ROAD_RECT.y - 10 && y <= CAR_MEET_ACCESS_ROAD_RECT.y + CAR_MEET_ACCESS_ROAD_RECT.h + 10)) {
+    return {
+      zoneId: 'expressway_s8',
+      roadName: 'Wielki Parking Podmiejski S8 · Strefa Zlotów',
+      badge: 'ZLOT',
+      speedLimitKmh: 30,
+      inBuiltUpArea: false,
+    };
+  }
   if (x >= S8_X_LEFT - 20 && x <= S8_X_RIGHT + 20 && y >= S8_Y_TOP - 20 && y <= S8_Y_BOTTOM + 20) {
     return {
       zoneId: 'expressway_s8',
@@ -2422,6 +2457,8 @@ export const CITY_ROAD_RECTS: Rect[] = [
   COAST_LOOP_GDANSK_E_RECT,
   COAST_LOOP_HEL_E_RECT,
   PRISON_ACCESS_ROAD_RECT,
+  CAR_MEET_ACCESS_ROAD_RECT,
+  CAR_MEET_PARKING_RECT,
   ...RAILWAY_STATIONS.map((s) => s.accessRoadRect),
 ];
 
@@ -2630,6 +2667,9 @@ export function isPointOnDrivableRoadOrLot(x: number, y: number, shoulderAllowan
     y >= INPOST_YARD_RECT.y - 8 &&
     y <= INPOST_YARD_RECT.y + INPOST_YARD_RECT.h + 24
   ) {
+    return true;
+  }
+  if (isPointInCarMeetLot(x, y, 16)) {
     return true;
   }
   // MORD Centrum Nowego Miasta Bursztynowego: customer/exam parking + giant maneuvering yard
@@ -4479,6 +4519,18 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     curbPoint: sPt(7620, 1030),
     carParkSpot: { x: MC_DX + 7490, y: MC_DY + 970, angle: 0 },
     icon: '📦',
+  },
+  {
+    id: 'car_meet_lot',
+    name: 'Wielki Parking Podmiejski S8 · Nocne Zloty & Wyścigi Uliczne',
+    shortName: '🏁 Zlot S8 · Wielki Parking',
+    category: 'service',
+    side: 'north',
+    buildingRect: CAR_MEET_PARKING_RECT,
+    walkPoint: { x: MC_DX + 8610, y: MC_DY + 560 },
+    curbPoint: { x: MC_DX + 8600, y: MC_DY + 985 },
+    carParkSpot: { x: MC_DX + 8610, y: MC_DY + 555, angle: -Math.PI / 2 },
+    icon: '🏁',
   },
   {
     id: 'village_shop',
@@ -7345,8 +7397,9 @@ const BASE_HEARTLAND_ROAD_GRAPH_NODES: RoadGraphNode[] = [
   { id: 'blvd_e', x: 5416, y: 1106, neighbors: ['blvd_c3', 's7_s8', 'main_e', 'park_e'] },
 
   // S7 <-> S8 Interchange & Extended S8 Corridor
-  { id: 's7_s8', x: 6600, y: 1120, neighbors: ['s7_main', 'blvd_e', 's7_park', 's8_mid'] },
-  { id: 's8_mid', x: 9354, y: 1120, neighbors: ['s7_s8', 'vil_w', 'dirt_w', 's8_dk92'] },
+  { id: 's7_s8', x: 6600, y: 1120, neighbors: ['s7_main', 'blvd_e', 's7_park', 's8_car_meet'] },
+  { id: 's8_car_meet', x: 8600, y: 1120, neighbors: ['s7_s8', 's8_mid'] },
+  { id: 's8_mid', x: 9354, y: 1120, neighbors: ['s8_car_meet', 'vil_w', 'dirt_w', 's8_dk92'] },
   { id: 's8_dk92', x: 11760, y: 1120, neighbors: ['s8_mid', 'dk92_vil', 'dk92_dirt', 's8_a1'] },
   { id: 's8_a1', x: 13000, y: 1120, neighbors: ['s8_dk92', 's8_brzozowka', 'a1_foothill', 'a1_a2'] },
   { id: 's8_brzozowka', x: 14504, y: 1120, neighbors: ['s8_a1', 'vil2_mid', 's8_dk50'] },
@@ -8177,6 +8230,10 @@ export function rotateLiveParkedCars(
   const isVipNight = isCasinoNightVipWindow(currentTimeMinutes);
 
   for (const car of existing) {
+    if (car.isCarMeetCar) {
+      kept.push(car);
+      continue;
+    }
     const isCasinoSpot = CASINO_VIP_SPOT_INDICES.has(car.spotIndex);
     if (isCasinoSpot && !isVipNight && car.id !== lockedCarId) {
       continue;

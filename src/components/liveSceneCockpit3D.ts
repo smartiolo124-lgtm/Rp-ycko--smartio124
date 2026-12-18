@@ -57,8 +57,11 @@ import {
   WORLD_ROUNDABOUTS,
   WORLD_SPEED_CAMERAS,
   WORLD_TOLL_BOOTHS,
+  CAR_MEET_PARKING_RECT,
+  CAR_MEET_ACCESS_ROAD_RECT,
   isPointInCityTunnel,
 } from '../game/liveWorld';
+import { CAR_MEET_BAY_SPECS } from '../game/carMeetSystem';
 import type { MotoVehicleCategory } from '../game/types';
 import type { RenderLiveWorldArgs } from './liveSceneCanvas';
 
@@ -455,6 +458,8 @@ export function renderLiveWorldCockpit3D(
     activeDestination,
     uberDriverRide,
     liveTrains = [],
+    carMeetPhase = 'daytime',
+    streetRaceVisual = null,
   } = args;
 
   const angle = camState.angle;
@@ -814,6 +819,41 @@ export function renderLiveWorldCockpit3D(
   for (const br of WORLD_BRIDGES) {
     if (Math.hypot(br.rect.x - camX, br.rect.y - camY) < MAX_VIEW_DIST + 300) {
       drawGroundRect(br.rect, '#374151', '#cbd5e1', 2);
+    }
+  }
+
+  // Huge Suburban Car Meet Parking Lot (S8 East)
+  if (
+    Math.hypot(
+      camX - (CAR_MEET_PARKING_RECT.x + CAR_MEET_PARKING_RECT.w / 2),
+      camY - (CAR_MEET_PARKING_RECT.y + CAR_MEET_PARKING_RECT.h / 2)
+    ) <
+    MAX_VIEW_DIST + 900
+  ) {
+    const isMeet = carMeetPhase !== 'daytime';
+    const isPeak = carMeetPhase === 'weekend_peak';
+    drawGroundRect(CAR_MEET_ACCESS_ROAD_RECT, '#2a3342', '#94a3b8', 1.4);
+    drawGroundRect(
+      CAR_MEET_PARKING_RECT,
+      isMeet ? '#1b2434' : '#2d3748',
+      isPeak ? '#f59e0b' : isMeet ? '#38bdf8' : '#64748b',
+      2.4
+    );
+    for (const bay of CAR_MEET_BAY_SPECS) {
+      const r: Rect = {
+        x: bay.x - bay.w / 2 - 4,
+        y: bay.y - bay.h / 2 - 3,
+        w: bay.w + 8,
+        h: bay.h + 6,
+      };
+      if (Math.hypot(bay.x - camX, bay.y - camY) < MAX_VIEW_DIST) {
+        drawGroundRect(
+          r,
+          isMeet ? '#202b3d' : '#313d4f',
+          bay.isVipCenterRow && isMeet ? 'rgba(251, 191, 36, 0.72)' : 'rgba(226, 232, 240, 0.45)',
+          1.2
+        );
+      }
     }
   }
 
@@ -2264,6 +2304,19 @@ export function renderLiveWorldCockpit3D(
     });
   }
 
+  // Active Street Race Rival Car
+  if (streetRaceVisual) {
+    pushVehicle3D({
+      x: streetRaceVisual.rivalX,
+      y: streetRaceVisual.rivalY,
+      vehAngle: streetRaceVisual.rivalAngle,
+      length: 58,
+      width: 29,
+      height: 15,
+      paintHex: streetRaceVisual.rivalPaintHex || '#ef4444',
+    });
+  }
+
   // PKP Trains
   for (const tr of liveTrains) {
     for (const car of tr.cars) {
@@ -2384,6 +2437,44 @@ export function renderLiveWorldCockpit3D(
             wPx * 0.56,
             Math.max(1.5, hPx * 0.22)
           );
+        },
+      });
+    }
+  }
+
+  // Active Street Race Checkpoint / Finish Beacon in 3D view
+  if (streetRaceVisual) {
+    const c = toCam(streetRaceVisual.checkpointX, streetRaceVisual.checkpointY);
+    if (c.fwd >= 14 && c.fwd <= MAX_VIEW_DIST + 750 && Math.abs(c.lat) < c.fwd * 1.45) {
+      queue.push({
+        depth: c.fwd,
+        draw: () => {
+          const pB = proj(c.lat, 0, c.fwd);
+          const pT = proj(c.lat, 170, c.fwd);
+          const colRgb = streetRaceVisual.isFinish ? '250, 204, 21' : '244, 63, 94';
+          const grad = ctx.createLinearGradient(0, pB.y, 0, pT.y);
+          grad.addColorStop(0, `rgba(${colRgb}, 0.88)`);
+          grad.addColorStop(1, `rgba(${colRgb}, 0)`);
+          ctx.fillStyle = grad;
+          const bw = Math.max(7, (26 / c.fwd) * focal);
+          ctx.fillRect(pB.x - bw / 2, pT.y, bw, pB.y - pT.y);
+          const ringRx = Math.max(12, (48 / c.fwd) * focal);
+          const ringRy = Math.max(5, ringRx * 0.35);
+          ctx.strokeStyle = streetRaceVisual.isFinish ? '#facc15' : '#fb7185';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.ellipse(pB.x, pB.y, ringRx, ringRy, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          if (c.fwd < 800) {
+            ctx.font = 'bold 11px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = streetRaceVisual.isFinish ? '#fef08a' : '#ffe4e6';
+            ctx.fillText(
+              streetRaceVisual.isFinish ? `🏁 ${streetRaceVisual.checkpointLabel}` : `🚩 ${streetRaceVisual.checkpointLabel}`,
+              pB.x,
+              Math.max(24, pB.y - Math.max(24, (40 / c.fwd) * focal))
+            );
+          }
         },
       });
     }

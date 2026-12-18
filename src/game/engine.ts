@@ -16679,6 +16679,168 @@ export function refuelOwnedCar(
   };
 }
 
+export type RoadsideFuelOption = 'emergency' | 'full';
+
+export interface RoadsideFuelAssistanceQuote {
+  carId: string;
+  carName: string;
+  currentFuelPct: number;
+  targetFuelPct: number;
+  litersAdded: number;
+  fuelCostPln: number;
+  extraFeePln: number;
+  totalCostPln: number;
+  hasAcDiscount: boolean;
+  alreadyFull: boolean;
+  fuelSpec: FuelQualitySpec;
+}
+
+export function getRoadsideFuelAssistanceQuote(
+  state: SaveGame,
+  carId: string,
+  option: RoadsideFuelOption = 'emergency',
+  fuelQuality: FuelQualityType = 'standard'
+): RoadsideFuelAssistanceQuote | null {
+  const backingTruckUid = carId.startsWith('truck_key_') ? carId.slice('truck_key_'.length) : null;
+  const backingTruck = backingTruckUid
+    ? (state.trucking?.ownedTrucks || []).find((tr) => tr.uid === backingTruckUid)
+    : undefined;
+  const car =
+    (state.ownedCars || []).find((c) => c.id === carId) ??
+    (backingTruck ? buildOwnedCarWrapperFromTruck(backingTruck) : undefined);
+  if (!car) return null;
+
+  const currentFuelPct = typeof car.fuelPct === 'number' ? clamp(car.fuelPct, 0, 100) : 100;
+  const alreadyFull = currentFuelPct >= 99;
+  const targetFuelPct = alreadyFull
+    ? 100
+    : option === 'full'
+      ? 100
+      : Math.min(100, Math.max(Math.round(currentFuelPct) + 25, 35));
+  const missingPct = Math.max(0, targetFuelPct - currentFuelPct);
+  const fuelSpec = FUEL_QUALITY_SPECS[fuelQuality];
+  const litersAdded = alreadyFull
+    ? 0
+    : Math.max(option === 'emergency' ? 8 : 1, Math.round(missingPct * 0.55));
+  const fuelCostPln = alreadyFull ? 0 : Math.max(15, round2(litersAdded * fuelSpec.pricePerLiter));
+  const acSpec = AC_INSURANCE_TIERS[car.acTier ?? 'standard'];
+  const hasAcDiscount = Boolean(car.acPolicyActive && acSpec.freeRoadsideTow);
+  const extraFeePln = hasAcDiscount ? 59 : 129;
+  const totalCostPln = round2(fuelCostPln + extraFeePln);
+
+  return {
+    carId,
+    carName: `${car.config.brand} ${car.config.modelName}`,
+    currentFuelPct,
+    targetFuelPct,
+    litersAdded,
+    fuelCostPln,
+    extraFeePln,
+    totalCostPln,
+    hasAcDiscount,
+    alreadyFull,
+    fuelSpec,
+  };
+}
+
+export function callRoadsideFuelAssistance(
+  state: SaveGame,
+  carId: string,
+  method: 'bank' | 'cash' = 'bank',
+  option: RoadsideFuelOption = 'emergency',
+  fuelQuality: FuelQualityType = 'standard'
+): { nextState: SaveGame; error?: string; message?: string; quote?: RoadsideFuelAssistanceQuote } {
+  const backingTruckUid = carId.startsWith('truck_key_') ? carId.slice('truck_key_'.length) : null;
+  const backingTruck = backingTruckUid
+    ? (state.trucking?.ownedTrucks || []).find((tr) => tr.uid === backingTruckUid)
+    : undefined;
+  const car =
+    (state.ownedCars || []).find((c) => c.id === carId) ??
+    (backingTruck ? buildOwnedCarWrapperFromTruck(backingTruck) : undefined);
+  if (!car) return { nextState: state, error: 'Nie wybrano pojazdu.' };
+  if (car.confiscatedByPolice) {
+    return {
+      nextState: state,
+      error: '🚔 Pojazd zarekwirowany przez Policję nie podlega pomocy drogowej.',
+    };
+  }
+
+  const quote = getRoadsideFuelAssistanceQuote(state, carId, option, fuelQuality);
+  if (!quote) return { nextState: state, error: 'Nie można wycenić dowozu paliwa.' };
+  if (quote.alreadyFull) {
+    return { nextState: state, error: 'Bak jest już pełny (100%) — nie trzeba wzywać pomocy z paliwem.' };
+  }
+
+  let next = state;
+  if (method === 'cash') {
+    const curCash = round2(state.cashBalance || 0);
+    if (curCash < quote.totalCostPln) {
+      return {
+        nextState: state,
+        error: `Brak gotówki na pomoc z paliwem (${formatPLN(quote.totalCostPln)}).`,
+      };
+    }
+    next = { ...next, cashBalance: round2(curCash - quote.totalCostPln) };
+  } else {
+    const curBank = typeof state.bankBalance === 'number' ? state.bankBalance : state.balance;
+    if (curBank < quote.totalCostPln) {
+      return {
+        nextState: state,
+        error: `Brak środków w banku na pomoc z paliwem (${formatPLN(quote.totalCostPln)}).`,
+      };
+    }
+    next = appendTransaction(next, {
+      title: `Pomoc Drogowa 24h: dowóz paliwa ${quote.litersAdded} L (+${formatPLN(quote.extraFeePln)} dojazd) — ${quote.carName}`,
+      counterparty: 'Pomoc Drogowa 24h',
+      category: 'car',
+      amount: -quote.totalCostPln,
+    });
+  }
+
+  const nextParentsAfterAssist =
+    car.isFamilyLoaner && next.parentsVehicle?.hasCar
+      ? { ...next.parentsVehicle, fuelPct: quote.targetFuelPct }
+      : next.parentsVehicle;
+
+  const nextTruckingAfterAssist =
+    backingTruck && next.trucking
+      ? {
+          ...next.trucking,
+          ownedTrucks: next.trucking.ownedTrucks.map((tr) =>
+            tr.uid === backingTruck.uid
+              ? {
+                  ...tr,
+                  fuelLiters: clamp(
+                    round2((quote.targetFuelPct / 100) * tr.fuelTankLiters),
+                    0,
+                    tr.fuelTankLiters
+                  ),
+                }
+              : tr
+          ),
+        }
+      : next.trucking;
+
+  next = {
+    ...next,
+    ownedCars: (next.ownedCars || []).map((c) =>
+      c.id === carId ? { ...c, fuelPct: quote.targetFuelPct, fuelQuality } : c
+    ),
+    trucking: nextTruckingAfterAssist,
+    parentsVehicle: nextParentsAfterAssist,
+    startPreferences:
+      nextParentsAfterAssist && next.startPreferences
+        ? { ...next.startPreferences, parentsVehicle: nextParentsAfterAssist }
+        : next.startPreferences,
+  };
+
+  return {
+    nextState: next,
+    quote,
+    message: `🚚 Pomoc drogowa zatankowała ${quote.carName} do ${Math.round(quote.targetFuelPct)}% (${quote.litersAdded} L · paliwo ${formatPLN(quote.fuelCostPln)} + dojazd ${formatPLN(quote.extraFeePln)}). Możesz odpalić silnik!`,
+  };
+}
+
 export function serviceOwnedCarTech(
   state: SaveGame,
   carId: string

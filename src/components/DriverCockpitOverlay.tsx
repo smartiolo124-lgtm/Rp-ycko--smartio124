@@ -65,6 +65,7 @@ export interface DriverCockpitOverlayProps {
   centerMirrorCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
   rightMirrorCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
   isMordExam?: boolean;
+  onCallRoadsideFuel?: () => void;
 }
 
 interface BrandCockpitProfile {
@@ -500,6 +501,146 @@ const AnalogDial: React.FC<{
   );
 };
 
+const FuelNeedleDial: React.FC<{
+  fuelPct: number;
+  size?: number;
+  isElectric?: boolean;
+  compact?: boolean;
+}> = ({ fuelPct, size = 38, isElectric = false, compact = false }) => {
+  const clamped = Math.max(0, Math.min(100, fuelPct));
+  const ratio = clamped / 100;
+  // Sweep from -120deg (E) to +120deg (F)
+  const angleDeg = -120 + ratio * 240;
+  const isEmpty = clamped <= 0.5;
+  const isReserve = clamped <= 15;
+  const needleColor = isEmpty ? '#fb7185' : isReserve ? '#f59e0b' : '#ef4444';
+
+  // Red reserve arc from -120deg to -84deg (15% of 240deg = 36deg)
+  const polar = (deg: number, r: number) => {
+    const rad = ((deg - 90) * Math.PI) / 180;
+    return {
+      x: 50 + Math.cos(rad) * r,
+      y: 50 + Math.sin(rad) * r,
+    };
+  };
+  const rArc = 38;
+  const resStart = polar(-120, rArc);
+  const resEnd = polar(-84, rArc);
+  const normalEnd = polar(120, rArc);
+
+  return (
+    <div
+      className={`relative rounded-full border flex flex-col items-center justify-center shrink-0 ${
+        isEmpty
+          ? 'border-rose-500/90 bg-[#19080c] shadow-[0_0_10px_rgba(244,63,94,0.45)]'
+          : isReserve
+            ? 'border-amber-400/85 bg-[#161006] shadow-[0_0_8px_rgba(245,158,11,0.35)]'
+            : 'border-slate-600/85 bg-[#080c14]'
+      }`}
+      style={{ width: size, height: size }}
+      title={`${isElectric ? 'Bateria' : 'Paliwo'}: ${Math.round(clamped)}%${isReserve ? ' (REZERWA!)' : ''}`}
+    >
+      <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none">
+        {/* Normal fuel arc (15% -> 100%) */}
+        <path
+          d={`M ${resEnd.x.toFixed(1)} ${resEnd.y.toFixed(1)} A ${rArc} ${rArc} 0 1 1 ${normalEnd.x.toFixed(1)} ${normalEnd.y.toFixed(1)}`}
+          fill="none"
+          stroke="rgba(148, 163, 184, 0.32)"
+          strokeWidth="6"
+          strokeLinecap="round"
+        />
+        {/* Red reserve zone arc (0% -> 15%) */}
+        <path
+          d={`M ${resStart.x.toFixed(1)} ${resStart.y.toFixed(1)} A ${rArc} ${rArc} 0 0 1 ${resEnd.x.toFixed(1)} ${resEnd.y.toFixed(1)}`}
+          fill="none"
+          stroke="#ef4444"
+          strokeWidth="7"
+          strokeLinecap="round"
+        />
+        {/* 5 major scale ticks: E, 1/4, 1/2, 3/4, F */}
+        {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
+          const deg = -120 + frac * 240;
+          return (
+            <line
+              key={idx}
+              x1="50"
+              y1="9"
+              x2="50"
+              y2={idx % 2 === 0 ? '20' : '16'}
+              stroke={frac === 0 ? '#ef4444' : '#e2e8f0'}
+              strokeWidth={idx % 2 === 0 ? '3.4' : '2.2'}
+              transform={`rotate(${deg} 50 50)`}
+            />
+          );
+        })}
+        {/* E and F labels */}
+        <text
+          x="23"
+          y="74"
+          textAnchor="middle"
+          fill={isReserve ? '#fb7185' : '#f87171'}
+          fontSize="14"
+          fontWeight="900"
+          fontFamily="monospace"
+        >
+          E
+        </text>
+        <text
+          x="77"
+          y="74"
+          textAnchor="middle"
+          fill="#e2e8f0"
+          fontSize="14"
+          fontWeight="900"
+          fontFamily="monospace"
+        >
+          F
+        </text>
+        {/* Physical Moving Fuel Needle */}
+        <g
+          style={{
+            transform: `rotate(${angleDeg}deg)`,
+            transformOrigin: '50px 50px',
+            transition: 'transform 140ms ease-out',
+          }}
+        >
+          <line
+            x1="50"
+            y1="56"
+            x2="50"
+            y2="16"
+            stroke={needleColor}
+            strokeWidth="4.4"
+            strokeLinecap="round"
+          />
+          <circle cx="50" cy="50" r="6.5" fill="#1e293b" stroke="#cbd5e1" strokeWidth="2.2" />
+        </g>
+      </svg>
+      {/* Reserve warning indicator LED + label at bottom center */}
+      <div className="relative z-10 mt-auto mb-[2px] flex items-center gap-[2px]">
+        <span
+          className={`w-1.5 h-1.5 rounded-full ${
+            isEmpty
+              ? 'bg-rose-500 animate-ping'
+              : isReserve
+                ? 'bg-amber-400 animate-pulse'
+                : 'bg-slate-600/60'
+          }`}
+        />
+        {!compact && (
+          <span
+            className={`font-mono text-[6px] font-black leading-none ${
+              isEmpty ? 'text-rose-300' : isReserve ? 'text-amber-300' : 'text-slate-400'
+            }`}
+          >
+            {isElectric ? '⚡' : '⛽'}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   car,
   speedKmh,
@@ -552,6 +693,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   centerMirrorCanvasRef,
   rightMirrorCanvasRef,
   isMordExam = false,
+  onCallRoadsideFuel,
 }) => {
   const resolvedHasDriveModes = hasDriveModes ?? carHasFactoryDriveModes(car);
   const baseProfile = resolveCockpitProfile(car, driveMode, resolvedHasDriveModes);
@@ -645,6 +787,145 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
       (cockpit3DLayout ? 0.65 : 1)
     : 0;
 
+  const clampedFuelPct = Math.max(0, Math.min(100, fuelPct));
+  const isFuelEmpty = clampedFuelPct <= 0.5;
+  const isFuelReserve = clampedFuelPct <= 15;
+  const isElectricVeh = Boolean(car.motoSpec?.isElectric);
+
+  const renderTopDigitalCluster = (showAlerts: boolean) => {
+    if (!cockpit3DLayout) return null;
+    const absSpd = Math.round(Math.abs(speedKmh));
+    return (
+      <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[54px] sm:top-[62px] z-26 flex flex-col items-center gap-1 max-w-[94vw]">
+        <div
+          className={`pointer-events-auto flex items-center gap-2 sm:gap-3 rounded-2xl border px-2.5 sm:px-3.5 py-1 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.68)] ${
+            isFuelEmpty
+              ? 'border-rose-500/80 bg-[#14070b]/88'
+              : isFuelReserve
+                ? 'border-amber-400/70 bg-[#0b1019]/88'
+                : 'border-white/15 bg-[#080d16]/80'
+          }`}
+          aria-label="Cyfrowy licznik w kokpicie"
+        >
+          {/* Digital Speed */}
+          <div className="flex items-baseline gap-1 shrink-0">
+            <span
+              className={`font-mono text-lg sm:text-2xl font-black leading-none tabular-nums ${
+                isOverSpeedLimit ? 'text-rose-400' : 'text-white'
+              }`}
+            >
+              {absSpd}
+            </span>
+            <span className="text-[8.5px] font-mono font-bold text-slate-300 uppercase">
+              km/h{speedKmh < -0.5 ? ' R' : ''}
+            </span>
+          </div>
+
+          <div className="h-5 w-px bg-white/15 shrink-0" />
+
+          {/* Gear & Digital RPM */}
+          <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
+            <span
+              className="px-1.5 py-0.5 rounded bg-white/10 text-[10.5px] font-black leading-none"
+              style={{ color: profile.accentHex }}
+            >
+              {gear}
+            </span>
+            <div className="hidden xs:flex flex-col leading-none">
+              <span className="text-[6.5px] text-slate-400 uppercase">RPM</span>
+              <span className="text-[9.5px] font-bold text-slate-200">
+                {engineRunning ? Math.round(rpm) : 'OFF'}
+              </span>
+            </div>
+            {!engineRunning && (
+              <span className="px-1.5 py-0.5 rounded bg-rose-600/85 text-[8px] font-black text-white uppercase tracking-wide">
+                SILNIK OFF
+              </span>
+            )}
+          </div>
+
+          <div className="h-5 w-px bg-white/15 shrink-0" />
+
+          {/* Fuel Needle Gauge + Digital % + Reserve Indicator */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <FuelNeedleDial
+              fuelPct={clampedFuelPct}
+              size={34}
+              isElectric={isElectricVeh}
+              compact
+            />
+            <div className="flex flex-col leading-tight font-mono tabular-nums">
+              <span
+                className={`text-[10px] font-black ${
+                  isFuelEmpty
+                    ? 'text-rose-400 animate-pulse'
+                    : isFuelReserve
+                      ? 'text-amber-300 animate-pulse'
+                      : 'text-emerald-300'
+                }`}
+              >
+                {isElectricVeh ? '⚡' : '⛽'} {Math.round(clampedFuelPct)}%
+              </span>
+              {isFuelEmpty ? (
+                <span className="text-[7.5px] font-black text-rose-400 uppercase tracking-wider animate-pulse">
+                  BRAK PALIWA
+                </span>
+              ) : isFuelReserve ? (
+                <span className="text-[7.5px] font-black text-amber-300 uppercase tracking-wider animate-pulse">
+                  REZERWA
+                </span>
+              ) : (
+                <span className="text-[7px] text-slate-400">
+                  {Math.round(engineTempC)}°C
+                </span>
+              )}
+            </div>
+            {isFuelReserve && !isMordExam && onCallRoadsideFuel && (
+              <button
+                type="button"
+                onClick={onCallRoadsideFuel}
+                title="Wezwij pomoc drogową z paliwem za dodatkową opłatą"
+                className={`ml-0.5 rounded-lg border px-1.5 py-1 text-[8.5px] font-black cursor-pointer whitespace-nowrap transition-transform active:scale-95 ${
+                  isFuelEmpty
+                    ? 'border-rose-300 bg-rose-600 hover:bg-rose-500 text-white animate-pulse'
+                    : 'border-amber-300/80 bg-amber-500 hover:bg-amber-400 text-slate-950'
+                }`}
+              >
+                🚚 Pomoc
+              </button>
+            )}
+          </div>
+        </div>
+
+        {showAlerts &&
+          (fcwWarning || evasiveActive || popsBangsActive || (adas.hasIsaTsr && isOverSpeedLimit)) && (
+            <div className="flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/78 backdrop-blur-xs shadow-md">
+              {adas.hasIsaTsr && isOverSpeedLimit && (
+                <div className="flex items-center gap-1">
+                  <span className="w-4 h-4 rounded-full bg-white border border-red-600 flex items-center justify-center shrink-0 ring-1 ring-red-500">
+                    <span className="font-mono text-[7px] font-black text-slate-950 leading-none">
+                      {activeLimit}
+                    </span>
+                  </span>
+                  <span className="text-[8.5px] font-mono font-bold text-red-400 whitespace-nowrap">
+                    +{Math.round(Math.abs(speedKmh) - activeLimit)} km/h
+                  </span>
+                </div>
+              )}
+              {popsBangsActive && (
+                <span className="text-[8px] font-mono font-bold text-amber-300">💥 Pops</span>
+              )}
+              {(fcwWarning || evasiveActive) && (
+                <span className="text-[8.5px] font-mono font-black text-white bg-red-600 rounded px-1.5 py-0.5 animate-pulse">
+                  {evasiveActive ? '⚠️ Omijanie' : '⚠️ Hamowanie'}
+                </span>
+              )}
+            </div>
+          )}
+      </div>
+    );
+  };
+
   // Responsive clamped camera geometry so zooming/moving never clips or stretches cockpit elements
   const zoomClamped = Math.max(0.75, Math.min(1.45, cameraZoom));
   const hOff = Math.max(-3.0, Math.min(4.5, cameraHeightOffset));
@@ -729,9 +1010,14 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
     );
     return (
       <div className="pointer-events-none absolute inset-0 z-20 select-none overflow-hidden">
+        {renderTopDigitalCluster(false)}
         {/* Top Windshield Alert Badges (ISA / Speed / Radar / FCW) */}
         {(adas.hasIsaTsr || fcwWarning || evasiveActive || popsBangsActive) && (
-          <div className="absolute left-1/2 -translate-x-1/2 top-14 z-25 flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full border border-white/15 bg-slate-950/80 backdrop-blur-xs shadow-md">
+          <div
+            className={`absolute left-1/2 -translate-x-1/2 ${
+              cockpit3DLayout ? 'top-[104px] sm:top-[114px]' : 'top-14'
+            } z-25 flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full border border-white/15 bg-slate-950/80 backdrop-blur-xs shadow-md`}
+          >
             {adas.hasIsaTsr &&
               (isOverSpeedLimit || (fotoradarAheadM !== null && fotoradarAheadM <= 350)) && (
                 <span
@@ -834,10 +1120,18 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
               <span className="font-mono text-xs font-black text-sky-400 shrink-0">{gear}</span>
             )}
 
-            <div className="flex items-center gap-2 text-[9px] font-mono tabular-nums shrink-0">
-              <span className={fuelPct <= 15 ? 'text-rose-400 font-bold' : 'text-emerald-400'}>
-                ⛽ {Math.round(fuelPct)}%
+            <div className="flex items-center gap-1.5 text-[9px] font-mono tabular-nums shrink-0">
+              <FuelNeedleDial fuelPct={clampedFuelPct} size={28} isElectric={isElectricVeh} compact />
+              <span className={isFuelEmpty ? 'text-rose-400 font-black animate-pulse' : isFuelReserve ? 'text-amber-300 font-black animate-pulse' : 'text-emerald-400'}>
+                ⛽ {Math.round(clampedFuelPct)}%
               </span>
+              {isFuelReserve && (
+                <span className={`px-1 py-0.5 rounded text-[7.5px] font-black uppercase ${
+                  isFuelEmpty ? 'bg-rose-600 text-white animate-pulse' : 'bg-amber-500 text-slate-950 animate-pulse'
+                }`}>
+                  {isFuelEmpty ? 'BRAK' : 'REZ'}
+                </span>
+              )}
               <span className={engineTempC > 106 ? 'text-rose-400 font-bold' : 'text-slate-300'}>
                 {Math.round(engineTempC)}°C
               </span>
@@ -1051,8 +1345,9 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
           </div>
         )}
 
-        {/* Top HUD Speed / Radar / FCW Pill */}
-        {(fcwWarning || evasiveActive || popsBangsActive || (adas.hasIsaTsr && isOverSpeedLimit)) && (
+        {renderTopDigitalCluster(true)}
+        {/* Top HUD Speed / Radar / FCW Pill (only when non-cockpit3D) */}
+        {!cockpit3DLayout && (fcwWarning || evasiveActive || popsBangsActive || (adas.hasIsaTsr && isOverSpeedLimit)) && (
           <div className="absolute left-1/2 -translate-x-1/2 top-14 z-25 flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/78 backdrop-blur-xs shadow-md">
             {adas.hasIsaTsr && isOverSpeedLimit && (
               <div className="flex items-center gap-1">
@@ -1124,9 +1419,16 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
-                <span className={fuelPct <= 15 ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}>
-                  {motoFuelLabel} {Math.round(fuelPct)}%
+              <div className="flex items-center gap-1 shrink-0 tabular-nums">
+                {isFuelReserve && (
+                  <span className={`px-1 rounded text-[6px] font-black uppercase ${
+                    isFuelEmpty ? 'bg-rose-600 text-white animate-pulse' : 'bg-amber-500 text-slate-950 animate-pulse'
+                  }`}>
+                    {isFuelEmpty ? 'BRAK' : 'REZ'}
+                  </span>
+                )}
+                <span className={isFuelEmpty ? 'text-rose-400 font-bold animate-pulse' : isFuelReserve ? 'text-amber-300 font-bold' : 'text-emerald-400 font-bold'}>
+                  {motoFuelLabel} {Math.round(clampedFuelPct)}%
                 </span>
                 {!motoSpec?.isElectric && (
                   <span className={engineTempC > 106 ? 'text-rose-400 font-bold' : 'text-slate-300'}>
@@ -1185,9 +1487,9 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
               })}
             </div>
 
-            {/* Center Speed + RPM + Gear Readout */}
-            <div className="grid grid-cols-3 items-center gap-1">
-              <div className="text-left">
+            {/* Center Speed + Fuel Needle + Gear Readout */}
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="text-left min-w-[38px]">
                 <p className="text-[5.5px] text-slate-400 uppercase">Obroty</p>
                 <p className="font-mono text-[9.5px] font-bold text-slate-200 tabular-nums">
                   {Math.round(engineRunning ? rpm : 0)}
@@ -1205,7 +1507,13 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                   km/h {speedKmh < -0.5 ? '(R)' : ''}
                 </p>
               </div>
-              <div className="text-right">
+              <FuelNeedleDial
+                fuelPct={clampedFuelPct}
+                size={30}
+                isElectric={Boolean(motoSpec?.isElectric)}
+                compact
+              />
+              <div className="text-right min-w-[26px]">
                 <p className="text-[5.5px] text-slate-400 uppercase">Bieg</p>
                 <p
                   className="font-mono text-xs sm:text-sm font-black leading-none tabular-nums"
@@ -1669,8 +1977,9 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
         </div>
       )}
 
-      {/* Minimal Windshield Top HUD Alerts (ISA / Radar / FCW) */}
-      {(fcwWarning || evasiveActive || popsBangsActive || (adas.hasIsaTsr && isOverSpeedLimit)) && (
+      {renderTopDigitalCluster(true)}
+      {/* Minimal Windshield Top HUD Alerts (ISA / Radar / FCW) when non-cockpit3D */}
+      {!cockpit3DLayout && (fcwWarning || evasiveActive || popsBangsActive || (adas.hasIsaTsr && isOverSpeedLimit)) && (
         <div className="absolute left-1/2 -translate-x-1/2 top-14 z-25 flex items-center justify-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-slate-950/78 backdrop-blur-xs shadow-md">
           {adas.hasIsaTsr && isOverSpeedLimit && (
             <div className="flex items-center gap-1">
@@ -2032,9 +2341,28 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5 text-[6.5px] font-mono tabular-nums text-slate-300 shrink-0">
-                  <span className={fuelPct <= 15 ? 'text-rose-400 font-bold' : 'text-emerald-400'}>
-                    ⛽ {Math.round(fuelPct)}%
+                <div className="flex items-center gap-1 text-[6.5px] font-mono tabular-nums text-slate-300 shrink-0">
+                  {isFuelReserve && (
+                    <span
+                      className={`rounded px-1 text-[5.5px] font-black uppercase tracking-wide ${
+                        isFuelEmpty
+                          ? 'bg-rose-600 text-white animate-pulse'
+                          : 'bg-amber-500 text-slate-950 animate-pulse'
+                      }`}
+                    >
+                      {isFuelEmpty ? 'BRAK PALIWA' : 'REZERWA'}
+                    </span>
+                  )}
+                  <span
+                    className={
+                      isFuelEmpty
+                        ? 'text-rose-400 font-black animate-pulse'
+                        : isFuelReserve
+                          ? 'text-amber-300 font-black'
+                          : 'text-emerald-400'
+                    }
+                  >
+                    ⛽ {Math.round(clampedFuelPct)}%
                   </span>
                   <span className={engineTempC > 106 ? 'text-rose-400 font-bold' : ''}>
                     {Math.round(engineTempC)}°C
@@ -2044,14 +2372,14 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
               {/* Brand Gauge Cluster */}
               {profile.key === 'porsche' || profile.key === 'ferrari' ? (
-                <div className="flex items-center justify-center gap-1.5">
+                <div className="flex items-center justify-center gap-1">
                   <AnalogDial
                     value={Math.abs(speedKmh)}
                     max={320}
                     label="KM/H"
                     unit="km/h"
                     needleHex="#f8fafc"
-                    size={46}
+                    size={42}
                     redlineFrom={0.95}
                   />
                   <AnalogDial
@@ -2060,13 +2388,14 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                     label={profile.key === 'ferrari' ? 'FERRARI' : 'PORSCHE'}
                     unit="x100"
                     needleHex="#ef4444"
-                    size={56}
+                    size={52}
                     redlineFrom={0.84}
                     dialBg={
                       profile.key === 'ferrari' || profile.isPerformance ? '#422006' : '#090d16'
                     }
                   />
-                  <div className="flex flex-col items-center justify-center px-1.5 py-1 rounded-lg border border-slate-700 bg-slate-950 text-center">
+                  <FuelNeedleDial fuelPct={clampedFuelPct} size={36} isElectric={isElectricVeh} />
+                  <div className="flex flex-col items-center justify-center px-1 py-1 rounded-lg border border-slate-700 bg-slate-950 text-center">
                     <span className="font-mono text-xs font-black text-amber-400">{gear}</span>
                     <span className="font-mono text-[8px] text-slate-300 tabular-nums">
                       {Math.round(Math.abs(speedKmh))}
@@ -2105,8 +2434,8 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                     })}
                   </div>
 
-                  <div className="grid grid-cols-3 items-center gap-1 pt-0.5">
-                    <div className="text-left">
+                  <div className="flex items-center justify-between gap-1 pt-0.5">
+                    <div className="text-left min-w-[36px]">
                       <p className="text-[5.5px] text-slate-400 uppercase">Obroty</p>
                       <p className="font-mono text-[9.5px] font-bold text-slate-200 tabular-nums">
                         {Math.round(engineRunning ? rpm : 0)}
@@ -2124,7 +2453,8 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                         km/h {speedKmh < -0.5 ? '(R)' : ''}
                       </p>
                     </div>
-                    <div className="text-right">
+                    <FuelNeedleDial fuelPct={clampedFuelPct} size={34} isElectric={isElectricVeh} />
+                    <div className="text-right min-w-[24px]">
                       <p className="text-[5.5px] text-slate-400 uppercase">Bieg</p>
                       <p
                         className="font-mono text-xs sm:text-sm font-black leading-none tabular-nums"
@@ -2143,35 +2473,36 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                     label="RPM"
                     unit="x100"
                     needleHex={profile.key === 'bmw' ? '#f97316' : '#ef4444'}
-                    size={48}
+                    size={42}
                     redlineFrom={0.82}
                   />
                   <div className="flex-1 rounded-md border border-slate-700/80 bg-[#0b1019] px-1 py-0.5 text-center space-y-0.5 min-w-0">
                     <p
-                      className={`font-mono text-[13px] font-black leading-none tabular-nums ${
+                      className={`font-mono text-[12px] font-black leading-none tabular-nums ${
                         isOverSpeedLimit ? 'text-rose-400' : 'text-white'
                       }`}
                     >
                       {Math.round(Math.abs(speedKmh))}{' '}
-                      <span className="text-[6.5px] font-normal text-slate-400">km/h</span>
+                      <span className="text-[6px] font-normal text-slate-400">km/h</span>
                     </p>
                     <p
-                      className="font-mono text-[9.5px] font-bold leading-none"
+                      className="font-mono text-[9px] font-bold leading-none"
                       style={{ color: profile.accentHex }}
                     >
                       {gear}
                     </p>
-                    <p className="font-mono text-[6px] text-slate-400 tabular-nums truncate">
+                    <p className="font-mono text-[5.5px] text-slate-400 tabular-nums truncate">
                       {totalOdo.toLocaleString('pl-PL')} km
                     </p>
                   </div>
+                  <FuelNeedleDial fuelPct={clampedFuelPct} size={34} isElectric={isElectricVeh} />
                   <AnalogDial
                     value={Math.abs(speedKmh)}
                     max={260}
                     label="KM/H"
                     unit="km/h"
                     needleHex={profile.key === 'bmw' ? '#f97316' : '#ef4444'}
-                    size={48}
+                    size={42}
                     redlineFrom={0.95}
                   />
                 </div>

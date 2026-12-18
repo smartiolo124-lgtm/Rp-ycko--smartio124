@@ -1228,6 +1228,121 @@ export const ClusterGaugeWithNeedle: React.FC<{
   );
 };
 
+export const ClusterFuelGaugeWithNeedle: React.FC<{
+  fuelPct: number;
+  size?: number;
+  transparent?: boolean;
+  isElectric?: boolean;
+}> = ({ fuelPct, size = 40, transparent = false, isElectric = false }) => {
+  const clamped = Math.max(0, Math.min(100, fuelPct));
+  const angleDeg = -120 + (clamped / 100) * 240;
+  const isEmpty = clamped <= 0.5;
+  const isReserve = clamped <= 15;
+  const needleColor = isEmpty ? '#fb7185' : isReserve ? '#f59e0b' : '#ef4444';
+
+  const polar = (deg: number, r: number) => {
+    const rad = ((deg - 90) * Math.PI) / 180;
+    return {
+      x: 50 + Math.cos(rad) * r,
+      y: 50 + Math.sin(rad) * r,
+    };
+  };
+  const rArc = 39;
+  const resStart = polar(-120, rArc);
+  const resEnd = polar(-84, rArc);
+  const normalEnd = polar(120, rArc);
+
+  return (
+    <div
+      className={`relative rounded-full flex flex-col items-center justify-center shrink-0 ${
+        isEmpty
+          ? 'border border-rose-500/90 bg-rose-950/35 shadow-[0_0_10px_rgba(244,63,94,0.45)]'
+          : isReserve
+            ? 'border border-amber-400/80 bg-amber-950/25 shadow-[0_0_8px_rgba(245,158,11,0.35)]'
+            : transparent
+              ? 'border border-white/25 bg-transparent drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]'
+              : 'border border-slate-700/90 bg-slate-950 shadow-inner'
+      }`}
+      style={{
+        width: size,
+        height: size,
+        background:
+          transparent || isEmpty || isReserve
+            ? undefined
+            : 'radial-gradient(circle at 50% 42%, #172033 0%, #070b13 78%)',
+      }}
+      title={`${isElectric ? 'Bateria' : 'Paliwo'}: ${Math.round(clamped)}%${isReserve ? ' — REZERWA!' : ''}`}
+    >
+      <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none">
+        <path
+          d={`M ${resEnd.x.toFixed(1)} ${resEnd.y.toFixed(1)} A ${rArc} ${rArc} 0 1 1 ${normalEnd.x.toFixed(1)} ${normalEnd.y.toFixed(1)}`}
+          fill="none"
+          stroke={transparent ? 'rgba(255, 255, 255, 0.25)' : 'rgba(148, 163, 184, 0.22)'}
+          strokeWidth="6"
+          strokeLinecap="round"
+        />
+        <path
+          d={`M ${resStart.x.toFixed(1)} ${resStart.y.toFixed(1)} A ${rArc} ${rArc} 0 0 1 ${resEnd.x.toFixed(1)} ${resEnd.y.toFixed(1)}`}
+          fill="none"
+          stroke="#ef4444"
+          strokeWidth="7"
+          strokeLinecap="round"
+        />
+        {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
+          const deg = -120 + frac * 240;
+          return (
+            <line
+              key={idx}
+              x1="50"
+              y1="8"
+              x2="50"
+              y2={idx % 2 === 0 ? '19' : '14'}
+              stroke={frac === 0 ? '#ef4444' : '#f8fafc'}
+              strokeWidth={idx % 2 === 0 ? '3.4' : '2'}
+              transform={`rotate(${deg} 50 50)`}
+            />
+          );
+        })}
+        <text x="23" y="74" textAnchor="middle" fill="#f87171" fontSize="14" fontWeight="900" fontFamily="monospace">
+          E
+        </text>
+        <text x="77" y="74" textAnchor="middle" fill="#e2e8f0" fontSize="14" fontWeight="900" fontFamily="monospace">
+          F
+        </text>
+        <g
+          style={{
+            transform: `rotate(${angleDeg}deg)`,
+            transformOrigin: '50px 50px',
+            transition: 'transform 140ms ease-out',
+          }}
+        >
+          <line
+            x1="50"
+            y1="56"
+            x2="50"
+            y2="15"
+            stroke={needleColor}
+            strokeWidth="4.2"
+            strokeLinecap="round"
+          />
+          <circle cx="50" cy="50" r="6" fill="#1e293b" stroke="#cbd5e1" strokeWidth="2" />
+        </g>
+      </svg>
+      <div className="relative z-10 mt-auto mb-[2px] flex items-center gap-[2px]">
+        <span
+          className={`w-1.5 h-1.5 rounded-full ${
+            isEmpty
+              ? 'bg-rose-500 animate-ping'
+              : isReserve
+                ? 'bg-amber-400 animate-pulse'
+                : 'bg-slate-500/50'
+          }`}
+        />
+      </div>
+    </div>
+  );
+};
+
 // ============================================================================
 // INTERACTIVE SMART KEY FOB WIDGET (IN CORNER OF SCREEN)
 // ============================================================================
@@ -1842,6 +1957,7 @@ export interface DrivingBottomCockpitDockProps {
   cameraPanelOpen?: boolean;
   onToggleCameraPanel?: () => void;
   onSelectCameraView?: (mode: DrivingCameraViewMode | 'top_down') => void;
+  onOpenRoadsideFuel?: () => void;
 }
 
 export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> = ({
@@ -1917,6 +2033,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   cameraPanelOpen = false,
   onToggleCameraPanel,
   onSelectCameraView,
+  onOpenRoadsideFuel,
 }) => {
   const [localTouchUi, setLocalTouchUi] = useState({
     left: false,
@@ -2675,15 +2792,36 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           </button>
         </div>
 
-        {/* BOTTOM-CENTER: Quick One-Tap Ignition Push-Button + Compact Functional Pill Dock */}
+        {/* BOTTOM-CENTER: Low Fuel / Roadside Assist Quick Call + Ignition Push-Button + Compact Pill Dock */}
         <div className="pointer-events-auto flex flex-col items-center gap-1 shrink-0">
+          {fuelPct <= 15 && onOpenRoadsideFuel && (
+            <button
+              type="button"
+              onClick={onOpenRoadsideFuel}
+              title="Wezwij pomoc drogową z paliwem za dodatkową opłatą"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 h-7 text-[9.5px] sm:text-[10px] font-black shadow-lg backdrop-blur-md cursor-pointer transition-transform active:scale-95 ${
+                fuelPct <= 0.5
+                  ? 'border-rose-300 bg-rose-600/95 hover:bg-rose-500 text-white animate-pulse'
+                  : 'border-amber-300/85 bg-amber-500/95 hover:bg-amber-400 text-slate-950'
+              }`}
+            >
+              <Fuel className="w-3 h-3 shrink-0" />
+              <span className="whitespace-nowrap">
+                {fuelPct <= 0.5
+                  ? 'Brak paliwa · Wezwij pomoc'
+                  : `Rezerwa (${Math.round(fuelPct)}%) · Pomoc`}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggleEngine}
             title={
-              engineRunning
-                ? 'Wyłącz silnik jednym kliknięciem (Stacyjka)'
-                : 'Odpal silnik jednym kliknięciem (Rozruch)'
+              fuelPct <= 0.5 && !engineRunning
+                ? 'Brak paliwa! Wezwij pomoc drogową z paliwem'
+                : engineRunning
+                  ? 'Wyłącz silnik jednym kliknięciem (Stacyjka)'
+                  : 'Odpal silnik jednym kliknięciem (Rozruch)'
             }
             aria-label={
               engineRunning
@@ -2716,7 +2854,9 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                 ? 'ROZRUCH...'
                 : engineRunning
                   ? 'SILNIK ON'
-                  : 'ODPAL SILNIK'}
+                  : fuelPct <= 0.5
+                    ? 'BRAK PALIWA'
+                    : 'ODPAL SILNIK'}
             </span>
           </button>
 
@@ -2980,6 +3120,7 @@ export interface TopCarSpeedometerClusterProps {
   engineAudioMuted?: boolean;
   onToggleEngineAudio?: () => void;
   compactPillOnly?: boolean;
+  onOpenRoadsideFuel?: () => void;
   className?: string;
 }
 
@@ -3008,6 +3149,7 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
   engineAudioMuted = false,
   onToggleEngineAudio,
   compactPillOnly = false,
+  onOpenRoadsideFuel,
   className = '',
 }) => {
   const [collapsed, setCollapsed] = useState(false);
@@ -3041,10 +3183,20 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
   const resolvedGear = activeGearLabel || gearbox;
   const odoKm = Math.round(car.mileageKm || 0);
 
+  const isFuelEmpty = fuelPct <= 0.5;
+  const isFuelReserve = fuelPct <= 15;
+  const isElectricVeh = Boolean(car.motoSpec?.isElectric);
+
   if (compactPillOnly) {
     return (
       <div
-        className={`pointer-events-auto select-none inline-flex items-center gap-1.5 rounded-full border border-white/[0.14] bg-[#0a0f18]/78 px-2.5 py-1 backdrop-blur-md shadow-[0_6px_18px_rgba(0,0,0,0.45)] font-mono tabular-nums ${className}`}
+        className={`pointer-events-auto select-none inline-flex items-center gap-1.5 rounded-full border ${
+          isFuelEmpty
+            ? 'border-rose-500/80 bg-[#1a090e]/88'
+            : isFuelReserve
+              ? 'border-amber-400/70 bg-[#141008]/88'
+              : 'border-white/[0.14] bg-[#0a0f18]/78'
+        } px-2.5 py-1 backdrop-blur-md shadow-[0_6px_18px_rgba(0,0,0,0.45)] font-mono tabular-nums ${className}`}
         aria-label="Kompaktowy licznik jazdy"
       >
         <span
@@ -3072,15 +3224,41 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
         <span className="text-[9.5px] text-slate-300 hidden xs:inline">
           {engineRunning ? `${Math.round(effectiveRpm)}` : 'OFF'}
         </span>
+        <ClusterFuelGaugeWithNeedle fuelPct={fuelPct} size={22} transparent isElectric={isElectricVeh} />
         <span
           className={`inline-flex items-center gap-0.5 text-[9.5px] font-bold ${
-            fuelPct <= 15 ? 'text-rose-400' : fuelPct <= 35 ? 'text-amber-300' : 'text-emerald-300'
+            isFuelEmpty
+              ? 'text-rose-400 animate-pulse'
+              : isFuelReserve
+                ? 'text-amber-300 animate-pulse'
+                : fuelPct <= 35
+                  ? 'text-amber-300'
+                  : 'text-emerald-300'
           }`}
           title={`Paliwo: ${Math.round(fuelPct)}%`}
         >
-          <Fuel className="w-2.5 h-2.5 shrink-0" />
           {Math.round(fuelPct)}%
         </span>
+        {isFuelReserve && (
+          <span
+            className={`px-1 py-0.5 rounded text-[8px] font-black uppercase ${
+              isFuelEmpty
+                ? 'bg-rose-600 text-white animate-pulse'
+                : 'bg-amber-500 text-slate-950 animate-pulse'
+            }`}
+          >
+            {isFuelEmpty ? 'BRAK' : 'REZERWA'}
+          </span>
+        )}
+        {isFuelReserve && onOpenRoadsideFuel && (
+          <button
+            type="button"
+            onClick={onOpenRoadsideFuel}
+            className="rounded-full bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 text-[8px] font-black text-white cursor-pointer"
+          >
+            Pomoc
+          </button>
+        )}
         <span className="text-[9.5px] text-slate-300 hidden sm:inline">
           {Math.round(engineTempC)}°C
         </span>
@@ -3261,16 +3439,20 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
           <div className="w-full flex items-center justify-between gap-1 text-[7.5px] font-mono tabular-nums">
             <span
               className={`inline-flex items-center gap-0.5 font-bold ${
-                fuelPct <= 15
+                isFuelEmpty
                   ? 'text-rose-400 animate-pulse'
-                  : fuelPct <= 35
-                    ? 'text-amber-300'
-                    : 'text-emerald-400'
+                  : isFuelReserve
+                    ? 'text-amber-300 animate-pulse'
+                    : fuelPct <= 35
+                      ? 'text-amber-300'
+                      : 'text-emerald-400'
               }`}
               title={`Paliwo: ${Math.round(fuelPct)}%`}
             >
               <Fuel className="w-2 h-2 shrink-0" />
-              <span>{Math.round(fuelPct)}%</span>
+              <span>
+                {Math.round(fuelPct)}%{isFuelEmpty ? ' BRAK' : isFuelReserve ? ' REZ' : ''}
+              </span>
             </span>
 
             <span
@@ -3306,6 +3488,14 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
             </span>
           </div>
         </div>
+
+        {/* FUEL NEEDLE DIAL */}
+        <ClusterFuelGaugeWithNeedle
+          fuelPct={fuelPct}
+          size={36}
+          transparent
+          isElectric={isElectricVeh}
+        />
 
         {/* RIGHT DIAL: SPEEDOMETER (KM/H) */}
         <ClusterGaugeWithNeedle

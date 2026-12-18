@@ -2553,6 +2553,9 @@ export interface SaveGame {
   // Narodowy Bank Polski (NBP) large-deposit (>100 000 zł) compliance & verification queue
   nbpPendingDeposits?: NbpPendingDeposit[];
 
+  // Suburban S8 Night Car Meets, Contacts, Reputation & Illegal Street Racing
+  carMeet?: CarMeetState;
+
   // mBank mBiznes — player's own registered company & purchasable commercial plots on the map
   business?: MBiznesState;
 
@@ -3265,6 +3268,36 @@ export interface MotoServiceOrder {
     canRegister: boolean;
     license: MotoLicenseCategory;
   };
+}
+
+export type CarMeetPrestigeTier =
+  | 'none'
+  | 'gruz'
+  | 'budget'
+  | 'respect'
+  | 'envy_admire'
+  | 'showstopper';
+
+export interface CarMeetContactRecord {
+  id: string;
+  name: string;
+  roleLabel: string;
+  carLabel: string;
+  carHp: number;
+  trustLevel: number;
+  metDate: string;
+  lastTalkedDate: string;
+  notes: string;
+}
+
+export interface CarMeetState {
+  reputation: number;
+  racesWon: number;
+  racesLost: number;
+  totalMeetsVisited: number;
+  lastVisitDate: string | null;
+  lastMeetRewardDate: string | null;
+  metContacts: CarMeetContactRecord[];
 }
 
 export interface SaveSlotsStore {

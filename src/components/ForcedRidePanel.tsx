@@ -43,6 +43,8 @@ interface ForcedRidePanelProps {
   onMurderDriver: (method: MurderMethod) => void;
   onTakeDriverWheel: () => void;
   onAbortExit: () => void;
+  timeSpeed?: number;
+  onSetTimeSpeed?: (speed: number) => void;
 }
 
 export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
@@ -70,6 +72,8 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
   onMurderDriver,
   onTakeDriverWheel,
   onAbortExit,
+  timeSpeed = 1,
+  onSetTimeSpeed,
 }) => {
   const hasRealGun = Boolean(
     ride.capabilities ? ride.capabilities.lethalFirearmName : ride.weapon.isLethalFirearm
@@ -290,6 +294,33 @@ export const ForcedRidePanel: React.FC<ForcedRidePanelProps> = ({
           </button>
         </div>
       </div>
+
+      {onSetTimeSpeed && (
+        <div className="flex items-center justify-between gap-2 border-b border-rose-500/25 bg-slate-900/90 px-3 py-1.5">
+          <span className="text-[10px] font-bold text-slate-300">
+            ⏱️ Tempo jazdy (max 5x)
+          </span>
+          <div className="inline-flex items-center gap-1" role="group" aria-label="Przyspieszenie czasu w pojeździe">
+            {[1, 2, 3, 5].map((spd) => {
+              const active = Math.min(5, Math.max(1, Math.round(timeSpeed))) === spd;
+              return (
+                <button
+                  key={spd}
+                  type="button"
+                  onClick={() => onSetTimeSpeed(spd)}
+                  className={`min-w-[28px] h-6 px-1.5 rounded-md border font-mono text-[10px] font-black cursor-pointer transition-all active:scale-95 ${
+                    active
+                      ? 'border-rose-300/75 bg-rose-600 text-white shadow'
+                      : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  {spd}x
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {!isCollapsed && (
       <div className="p-2.5 space-y-2 max-h-[68vh] overflow-y-auto">
