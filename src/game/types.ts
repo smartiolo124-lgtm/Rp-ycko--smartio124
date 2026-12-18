@@ -678,6 +678,53 @@ export interface LegalState {
   preventiveMeasures?: PreventiveMeasureRecord[];
   caseRegistry?: CriminalCaseRegistryEntry[];
   electronicMonitoringSde?: ElectronicMonitoringSdeState | null;
+  pendingPoliceRobberyReports?: PendingPoliceRobberyReport[];
+}
+
+export interface PendingPoliceRobberyReport {
+  id: string;
+  remainingMinutes: number;
+  totalMinutes?: number;
+  crimeTitle: string;
+  crimeDesc: string;
+  estimatedFine: number;
+  estimatedPrisonDays: number;
+  wantedDelta?: number;
+  stolenPlate?: string;
+  wasDaylight?: boolean;
+  witnessesCount?: number;
+  victimVehicleLabel?: string;
+  victimVehicleValue?: number;
+  isFailedVehicleTheft?: boolean;
+}
+
+export interface VictimRelativeContact {
+  id: string;
+  name: string;
+  relation: string;
+  phoneHint: string;
+  maxAmount: number;
+  trustBias: number;
+  contacted: boolean;
+  status: 'idle' | 'accepted' | 'rejected';
+  requestedAmount?: number;
+  receivedAmount?: number;
+  pretextId?: string;
+  sentText?: string;
+  replyText?: string;
+}
+
+export interface StolenVictimPhoneRecord {
+  id: string;
+  victimName: string;
+  phoneModel: string;
+  phoneValuePln: number;
+  stolenDate: string;
+  vehicleLabel: string;
+  plateNumber: string;
+  policeTraceTriggered: boolean;
+  disposedStatus: 'active' | 'sold' | 'discarded';
+  relatives: VictimRelativeContact[];
 }
 
 export type PrisonBehaviorId = 'normal' | 'friendly' | 'serious' | 'angry';
@@ -2341,6 +2388,7 @@ export interface SaveGame {
   lastSalaryPaidMonth?: string | null; // YYYY-MM ostatniego wypłaconego miesiąca
   anxietyLevel?: number; // 0-100 (🧠 Lęki — rośnie gdy idziesz zmęczony do pracy)
   careerHistory?: CareerHistoryEntry[];
+  industryExperience?: Partial<Record<SkillDomainId, number>>;
   interactiveJobs?: import('./interactiveJobs').InteractiveJobsState;
   mord?: import('./mordSystem').MordState;
   bankAml?: import('./bankAmlSystem').BankAmlState;
@@ -2373,6 +2421,7 @@ export interface SaveGame {
   activePhoneId: string;
   ownedPhoneIds: string[];
   ownedPhones?: OwnedPhoneRecord[];
+  stolenVictimPhones?: StolenVictimPhoneRecord[];
   phoneScale?: import('./phones').PhoneDisplayScale;
   phoneWallpaper?: string;
   phoneBatteryPct?: number; // 0-100 persisted smartphone battery %
@@ -2699,6 +2748,16 @@ export type BusinessIndustryId =
   | 'orchard_agrotourism'
   | 'fitness_studio';
 
+export type SkillDomainId =
+  | 'automotive'
+  | 'gastronomy'
+  | 'retail'
+  | 'logistics'
+  | 'agriculture'
+  | 'it_digital'
+  | 'management'
+  | 'construction';
+
 export type BusinessLegalForm = 'jdg' | 'sp_zoo';
 
 export type BusinessTaxForm = 'skala_12' | 'liniowy_19' | 'ryczalt_8_5';
@@ -2846,6 +2905,10 @@ export interface OwnedBusinessPlot {
   closedByAuthorityReason?: string | null; // Sealed by Sanepid / PSP / WIOŚ until remediated
   closedByAuthorityId?: BusinessAuthorityId | null;
   lastInspectionDate?: string;
+  unpreparedOutcome?: 'prepared' | 'stumbling' | 'lucky_success';
+  competenceScoreAtStart?: number;
+  stumbleCount?: number;
+  lastStumbleDate?: string | null;
 }
 
 export interface MBiznesLedgerItem {
@@ -2889,6 +2952,8 @@ export interface MBiznesState {
   activeCrisis?: BusinessCrisisState | null;
   crisisHistory?: BusinessCrisisHistoryItem[];
   lastCrisisEndedDate?: string;
+  primaryReadinessOutcome?: 'prepared' | 'stumbling' | 'lucky_success';
+  primaryCompetenceAtStart?: number;
 }
 
 export type MechanicFacilityType = 'independent_mechanic' | 'aso_centrum';

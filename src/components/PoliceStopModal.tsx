@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -55,6 +55,7 @@ export interface ActivePoliceStopContext {
   carX: number;
   carY: number;
   carAngle: number;
+  initialEscapeFailed?: boolean;
 }
 
 interface PoliceStopModalProps {
@@ -246,6 +247,8 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
   const bribeAmount = stopCtx.reason === 'speeding' && overSpeed > 40 ? 2500 : 1500;
   const canAttemptBribe = stopCtx.reason !== 'stolen' && (save.cashBalance || 0) >= bribeAmount;
 
+  const autoEscapeFailedTriggeredRef = useRef(false);
+
   useEffect(() => {
     setOfficerLine(
       `Dzień dobry, ${officerName}, Wydział Ruchu Drogowego. Powód zatrzymania: ${getReasonHeadline(stopCtx)}. Proszę zgasić silnik i przygotować dokumenty.`
@@ -253,6 +256,25 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
     const t = window.setTimeout(() => setOfficerArrived(true), 120);
     return () => window.clearTimeout(t);
   }, [officerName, stopCtx]);
+
+  useEffect(() => {
+    if (!stopCtx.initialEscapeFailed || autoEscapeFailedTriggeredRef.current) return;
+    autoEscapeFailedTriggeredRef.current = true;
+    finalizeStop({
+      outcome: 'escape_failed',
+      chosenAttitude: 'escape',
+      chosenDoc: 'none',
+      fineModifierMult: 1.25,
+      outcomeTitle: 'Radiowóz zablokował ucieczkę — Art. 178b KK',
+      outcomeSubtitle:
+        'Pościg policyjny zakończył się zablokowaniem auta, zatrzymaniem i użyciem kajdanek.',
+      closingLine:
+        '„Zablokowany! Natychmiast wysiadać z pojazdu! Ręce na dach! Art. 178b KK!”',
+      offerTransport: true,
+      handcuffed: true,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stopCtx.initialEscapeFailed]);
 
   const finalizeStop = (opts: {
     outcome: InteractiveTrafficStopOutcomeKind;

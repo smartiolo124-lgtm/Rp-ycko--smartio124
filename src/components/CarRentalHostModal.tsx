@@ -75,7 +75,7 @@ export const CarRentalHostModal: React.FC<CarRentalHostModalProps> = ({
       setDepositInput(String(existingOffer?.depositPln || suggestedDepositPln));
       setKmLimitSelect(typeof existingOffer?.kmLimitPerDay === 'number' ? existingOffer.kmLimitPerDay : 250);
       setAllowUberDeliveryCheck(existingOffer?.allowUberDelivery ?? true);
-      setMinAgeSelect(existingOffer?.minDriverAge || 21);
+      setMinAgeSelect(existingOffer?.minDriverAge || 18);
     }
   }, [selectedCar, p2p.offers]);
 
@@ -664,7 +664,7 @@ export const CarRentalHostModal: React.FC<CarRentalHostModalProps> = ({
                             className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
                           >
                             <option value={18}>18+ lat (wszyscy kierowcy)</option>
-                            <option value={21}>21+ lat (min. 1 rok prawa jazdy)</option>
+                            <option value={21}>21+ lat (standard)</option>
                             <option value={25}>25+ lat (doświadczeni kierowcy)</option>
                           </select>
                         </div>

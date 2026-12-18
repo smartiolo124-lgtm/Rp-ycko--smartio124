@@ -112,6 +112,43 @@ const REGION_VIEWPORTS: Record<
   all: { minX: 0, minY: 0, w: WORLD_W, h: WORLD_H },
 };
 
+function computeUberMiniMapViewport(
+  selectedRegion: UberMapRegionId | 'all',
+  mapPickerOpen: boolean,
+  activeRide: UberPassengerOrder | null,
+  customOrderPreview: UberPassengerOrder | null,
+  playerApproxPos: Vec2
+): { minX: number; minY: number; w: number; h: number } {
+  if (activeRide) {
+    const minX = Math.min(playerApproxPos.x, activeRide.pickupX, activeRide.dropoffX) - 450;
+    const maxX = Math.max(playerApproxPos.x, activeRide.pickupX, activeRide.dropoffX) + 450;
+    const minY = Math.min(playerApproxPos.y, activeRide.pickupY, activeRide.dropoffY) - 450;
+    const maxY = Math.max(playerApproxPos.y, activeRide.pickupY, activeRide.dropoffY) + 450;
+    return {
+      minX,
+      minY,
+      w: Math.max(1600, maxX - minX),
+      h: Math.max(1200, maxY - minY),
+    };
+  }
+  if (!mapPickerOpen && customOrderPreview) {
+    const minX = Math.min(customOrderPreview.pickupX, customOrderPreview.dropoffX) - 420;
+    const maxX = Math.max(customOrderPreview.pickupX, customOrderPreview.dropoffX) + 420;
+    const minY = Math.min(customOrderPreview.pickupY, customOrderPreview.dropoffY) - 420;
+    const maxY = Math.max(customOrderPreview.pickupY, customOrderPreview.dropoffY) + 420;
+    return {
+      minX,
+      minY,
+      w: Math.max(1500, maxX - minX),
+      h: Math.max(1100, maxY - minY),
+    };
+  }
+  if (mapPickerOpen && selectedRegion === 'all') {
+    return REGION_VIEWPORTS.all;
+  }
+  return REGION_VIEWPORTS[selectedRegion === 'all' ? 'main_city' : selectedRegion];
+}
+
 export const PhoneUberDriverApp: React.FC<PhoneUberDriverAppProps> = ({
   save,
   onUpdateSave,
@@ -127,11 +164,19 @@ export const PhoneUberDriverApp: React.FC<PhoneUberDriverAppProps> = ({
   const currentTimeClock = formatTimeClock(save.currentTimeMinutes);
 
   const playerApproxPos: Vec2 = useMemo(() => {
+    if (
+      save.playerLocation &&
+      typeof save.playerLocation.x === 'number' &&
+      typeof save.playerLocation.y === 'number' &&
+      (save.playerLocation.x > 0 || save.playerLocation.y > 0)
+    ) {
+      return { x: save.playerLocation.x, y: save.playerLocation.y };
+    }
     if (save.parkedVehiclePos) {
       return { x: save.parkedVehiclePos.x, y: save.parkedVehiclePos.y };
     }
     return { x: MC_DX + 640, y: MC_DY + 960 };
-  }, [save.parkedVehiclePos]);
+  }, [save.playerLocation, save.parkedVehiclePos]);
 
   const nearestPickupDefault = useMemo(
     () => findNearestMapAddress(playerApproxPos, allAddresses),
@@ -205,7 +250,9 @@ export const PhoneUberDriverApp: React.FC<PhoneUberDriverAppProps> = ({
   }, [allAddresses, selectedRegion, searchQuery]);
 
   const customOrderPreview: UberPassengerOrder | null = useMemo(() => {
-    if (!selectedPickup || !selectedDropoff) return null;
+    if (!selectedPickup || !selectedDropoff || selectedPickup.id === selectedDropoff.id) {
+      return null;
+    }
     return createCustomAddressUberOrder(
       save,
       selectedPickup,
@@ -236,33 +283,13 @@ export const PhoneUberDriverApp: React.FC<PhoneUberDriverAppProps> = ({
     ctx.fillStyle = '#0c0f17';
     ctx.fillRect(0, 0, cw, ch);
 
-    let vp = REGION_VIEWPORTS[selectedRegion === 'all' ? 'main_city' : selectedRegion];
-
-    if (activeRide) {
-      const minX = Math.min(playerApproxPos.x, activeRide.pickupX, activeRide.dropoffX) - 450;
-      const maxX = Math.max(playerApproxPos.x, activeRide.pickupX, activeRide.dropoffX) + 450;
-      const minY = Math.min(playerApproxPos.y, activeRide.pickupY, activeRide.dropoffY) - 450;
-      const maxY = Math.max(playerApproxPos.y, activeRide.pickupY, activeRide.dropoffY) + 450;
-      vp = {
-        minX,
-        minY,
-        w: Math.max(1600, maxX - minX),
-        h: Math.max(1200, maxY - minY),
-      };
-    } else if (!mapPickerOpen && customOrderPreview) {
-      const minX = Math.min(customOrderPreview.pickupX, customOrderPreview.dropoffX) - 420;
-      const maxX = Math.max(customOrderPreview.pickupX, customOrderPreview.dropoffX) + 420;
-      const minY = Math.min(customOrderPreview.pickupY, customOrderPreview.dropoffY) - 420;
-      const maxY = Math.max(customOrderPreview.pickupY, customOrderPreview.dropoffY) + 420;
-      vp = {
-        minX,
-        minY,
-        w: Math.max(1500, maxX - minX),
-        h: Math.max(1100, maxY - minY),
-      };
-    } else if (mapPickerOpen && selectedRegion === 'all') {
-      vp = REGION_VIEWPORTS.all;
-    }
+    const vp = computeUberMiniMapViewport(
+      selectedRegion,
+      mapPickerOpen,
+      activeRide,
+      customOrderPreview,
+      playerApproxPos
+    );
 
     const scaleX = cw / vp.w;
     const scaleY = ch / vp.h;
@@ -417,10 +444,13 @@ export const PhoneUberDriverApp: React.FC<PhoneUberDriverAppProps> = ({
     const cw = canvas.width;
     const ch = canvas.height;
 
-    let vp = REGION_VIEWPORTS[selectedRegion === 'all' ? 'main_city' : selectedRegion];
-    if (mapPickerOpen && selectedRegion === 'all') {
-      vp = REGION_VIEWPORTS.all;
-    }
+    const vp = computeUberMiniMapViewport(
+      selectedRegion,
+      mapPickerOpen,
+      activeRide,
+      customOrderPreview,
+      playerApproxPos
+    );
 
     const scale = Math.min(cw / vp.w, ch / vp.h);
     const offsetX = (cw - vp.w * scale) / 2 - vp.minX * scale;
@@ -442,9 +472,17 @@ export const PhoneUberDriverApp: React.FC<PhoneUberDriverAppProps> = ({
 
     if (mapPickerMode === 'pickup') {
       setSelectedPickupId(closest.id);
+      if (selectedDropoffId === closest.id) {
+        const alt = allAddresses.find((a) => a.id !== closest.id);
+        setSelectedDropoffId(alt ? alt.id : null);
+      }
       showNotice(`Wybrano miejsce odbioru: ${closest.name} (${closest.streetAddress})`);
     } else {
       setSelectedDropoffId(closest.id);
+      if (selectedPickup?.id === closest.id) {
+        const alt = allAddresses.find((a) => a.id !== closest.id);
+        if (alt) setSelectedPickupId(alt.id);
+      }
       setSearchQuery(closest.name);
       setShowSuggestions(false);
       setPassengerSeed((s) => s + 1);
@@ -473,13 +511,46 @@ export const PhoneUberDriverApp: React.FC<PhoneUberDriverAppProps> = ({
     showNotice(res.message, 'ok');
   };
 
+  const activeRideDistMeters = useMemo(() => {
+    if (!activeRide) return 99999;
+    const tx = activeRide.stage === 'to_pickup' ? activeRide.pickupX : activeRide.dropoffX;
+    const ty = activeRide.stage === 'to_pickup' ? activeRide.pickupY : activeRide.dropoffY;
+    return Math.round(Math.hypot(tx - playerApproxPos.x, ty - playerApproxPos.y));
+  }, [activeRide, playerApproxPos]);
+
+  const isAtActiveRideTarget = activeRideDistMeters <= 260;
+
   const handlePickupPassenger = () => {
+    if (!activeRide) return;
+    if (!isAtActiveRideTarget) {
+      showNotice(
+        `Podjedź autem pod punkt odbioru (${activeRide.pickupName} — pozostało ${
+          activeRideDistMeters >= 1000
+            ? `${(activeRideDistMeters / 1000).toFixed(1)} km`
+            : `${activeRideDistMeters} m`
+        }), aby zabrać pasażera.`,
+        'warn'
+      );
+      return;
+    }
     const { nextSave, message } = pickupUberPassenger(save, playerApproxPos);
     onUpdateSave(nextSave);
     showNotice(message, 'ok');
   };
 
   const handleCompleteCourse = () => {
+    if (!activeRide) return;
+    if (!isAtActiveRideTarget) {
+      showNotice(
+        `Dojedź pod adres docelowy (${activeRide.dropoffName} — pozostało ${
+          activeRideDistMeters >= 1000
+            ? `${(activeRideDistMeters / 1000).toFixed(1)} km`
+            : `${activeRideDistMeters} m`
+        }), aby zakończyć kurs.`,
+        'warn'
+      );
+      return;
+    }
     const { nextSave, record, message } = completeUberDriverRide(save);
     onUpdateSave(nextSave);
     showNotice(message, record?.dirtyCarPenaltyApplied ? 'warn' : 'ok');
@@ -930,23 +1001,80 @@ export const PhoneUberDriverApp: React.FC<PhoneUberDriverAppProps> = ({
             })()}
 
             <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-[11px]">
+                <span className="text-zinc-400">
+                  {activeRide.stage === 'to_pickup'
+                    ? 'Odległość do pasażera:'
+                    : 'Odległość do celu:'}
+                </span>
+                <span
+                  className={`font-mono font-bold ${
+                    isAtActiveRideTarget ? 'text-emerald-400' : 'text-sky-300'
+                  }`}
+                >
+                  {isAtActiveRideTarget
+                    ? 'Na miejscu!'
+                    : activeRideDistMeters >= 1000
+                      ? `${(activeRideDistMeters / 1000).toFixed(1)} km`
+                      : `${activeRideDistMeters} m`}
+                </span>
+              </div>
+
               {activeRide.stage === 'to_pickup' ? (
                 <button
-                  onClick={handlePickupPassenger}
-                  className="w-full py-2.5 px-3 rounded-lg bg-sky-500 hover:bg-sky-400 text-black font-black text-xs flex items-center justify-center gap-2 transition-colors shadow cursor-pointer"
+                  onClick={isAtActiveRideTarget ? handlePickupPassenger : onClosePhone || handlePickupPassenger}
+                  className={`w-full py-2.5 px-3 rounded-lg font-black text-xs flex items-center justify-center gap-2 transition-colors shadow cursor-pointer ${
+                    isAtActiveRideTarget
+                      ? 'bg-sky-500 hover:bg-sky-400 text-black'
+                      : 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/50'
+                  }`}
                 >
-                  <UserCheck className="w-4 h-4" />
-                  <span>Odbierz pasażera ({activeRide.passengerName})</span>
+                  {isAtActiveRideTarget ? (
+                    <>
+                      <UserCheck className="w-4 h-4" />
+                      <span>Odbierz pasażera ({activeRide.passengerName})</span>
+                    </>
+                  ) : (
+                    <>
+                      <Navigation className="w-4 h-4" />
+                      <span>
+                        Jedź do pasażera (pozostało{' '}
+                        {activeRideDistMeters >= 1000
+                          ? `${(activeRideDistMeters / 1000).toFixed(1)} km`
+                          : `${activeRideDistMeters} m`}
+                        )
+                      </span>
+                    </>
+                  )}
                 </button>
               ) : (
                 <button
-                  onClick={handleCompleteCourse}
-                  className="w-full py-2.5 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs flex items-center justify-center gap-2 transition-colors shadow cursor-pointer"
+                  onClick={isAtActiveRideTarget ? handleCompleteCourse : onClosePhone || handleCompleteCourse}
+                  className={`w-full py-2.5 px-3 rounded-lg font-black text-xs flex items-center justify-center gap-2 transition-colors shadow cursor-pointer ${
+                    isAtActiveRideTarget
+                      ? 'bg-emerald-500 hover:bg-emerald-400 text-black'
+                      : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/50'
+                  }`}
                 >
-                  <Flag className="w-4 h-4" />
-                  <span>
-                    Zakończ kurs (przelew na mBank +{activeRide.estimatedFarePln + activeRide.expectedTipPln} zł)
-                  </span>
+                  {isAtActiveRideTarget ? (
+                    <>
+                      <Flag className="w-4 h-4" />
+                      <span>
+                        Zakończ kurs (przelew na mBank +{activeRide.estimatedFarePln + activeRide.expectedTipPln} zł)
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Navigation className="w-4 h-4" />
+                      <span>
+                        Jedź do celu (pozostało{' '}
+                        {activeRideDistMeters >= 1000
+                          ? `${(activeRideDistMeters / 1000).toFixed(1)} km`
+                          : `${activeRideDistMeters} m`}
+                        )
+                      </span>
+                    </>
+                  )}
                 </button>
               )}
 
@@ -957,7 +1085,7 @@ export const PhoneUberDriverApp: React.FC<PhoneUberDriverAppProps> = ({
                     className="flex-1 py-2 px-3 rounded-lg bg-white/10 hover:bg-white/15 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Navigation className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Jedź po mapie 2D</span>
+                    <span>Wróć do auta / mapy</span>
                   </button>
                 )}
                 <button
@@ -1657,7 +1785,14 @@ export const PhoneUberDriverApp: React.FC<PhoneUberDriverAppProps> = ({
                 <span className="text-[11px] text-zinc-400 shrink-0">Odbiór:</span>
                 <select
                   value={selectedPickup?.id || ''}
-                  onChange={(e) => setSelectedPickupId(e.target.value)}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSelectedPickupId(nextId);
+                    if (selectedDropoffId === nextId) {
+                      const alt = allAddresses.find((a) => a.id !== nextId);
+                      setSelectedDropoffId(alt ? alt.id : null);
+                    }
+                  }}
                   className="flex-1 bg-transparent text-xs font-semibold text-white focus:outline-none truncate"
                 >
                   {allAddresses.map((a) => (

@@ -889,3 +889,22 @@ export function computePhoneBatteryStep(
     nextCharging: false,
   };
 }
+
+export function pickRandomStarterPhone(maxPricePln = 3500): {
+  phone: PhoneModel;
+  colorId: PhoneColorId;
+} {
+  const eligibleModels = PHONES_CATALOG.filter((p) => p.price <= maxPricePln);
+  const pool = eligibleModels.length > 0 ? eligibleModels : PHONES_CATALOG.slice(0, 1);
+  const phone = pool[Math.floor(Math.random() * pool.length)] ?? pool[0];
+
+  const standardColors = PHONE_COLORS.filter((c) => c.surcharge === 0);
+  const colorPool = standardColors.length > 0 ? standardColors : PHONE_COLORS;
+  const colorSpec = colorPool[Math.floor(Math.random() * colorPool.length)];
+
+  return {
+    phone,
+    colorId: colorSpec ? colorSpec.id : DEFAULT_PHONE_COLOR_ID,
+  };
+}
+

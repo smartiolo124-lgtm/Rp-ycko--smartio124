@@ -163,6 +163,7 @@ import {
   resolveLiveBreakInFailure,
   resolveLiveBreakInStripParts,
   resolveLiveSchoolFriendCarDelivery,
+  resolveInteractiveTrafficStop,
   resolvePoliceArrest,
   startChopShopEscapeDrive,
   resolveStealthBikeTheft,
@@ -643,6 +644,38 @@ interface PolicePatrolState {
   speed: number;
   nextSpawnInSec: number;
   cooldownUntilMs: number;
+  customAngle?: number;
+  sirenActive?: boolean;
+  interceptStatusText?: string;
+}
+
+interface LivePoliceInterceptState {
+  phase: 'slow_mo_decision' | 'pulling_over' | 'chasing';
+  positionMode: 'behind' | 'ahead';
+  reasonHeadline: string;
+  decisionSecondsLeft: number;
+  decisionTotalSeconds: number;
+  pullOverElapsedSec: number;
+  chaseElapsedSec: number;
+  chaseDistanceM: number;
+  escapeProgressPct: number;
+  escapeHoldSec: number;
+  pinTimerSec: number;
+  stopCtx: ActivePoliceStopContext;
+}
+
+interface PoliceInterceptHudState {
+  phase: LivePoliceInterceptState['phase'];
+  positionMode: 'behind' | 'ahead';
+  reasonHeadline: string;
+  decisionSecondsLeft: number;
+  decisionTotalSeconds: number;
+  chaseDistanceM: number;
+  escapeProgressPct: number;
+  pinDangerPct: number;
+  speedKmh: number;
+  carLabel: string;
+  locationLabel: string;
 }
 
 interface UberSessionState {
@@ -1001,6 +1034,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   >(null);
   const [nearbyInPostParcel, setNearbyInPostParcel] = useState<InPostParcelItem | null>(null);
   const [nearUberTarget, setNearUberTarget] = useState(false);
+  const [uberTargetDistM, setUberTargetDistM] = useState(0);
   const lastSyncedUberKeyRef = useRef<string | null>(null);
   const [nearOwnCar, setNearOwnCar] = useState(false);
   const [nearCyganAlley, setNearCyganAlley] = useState(false);
@@ -1478,6 +1512,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [activePoliceStop, setActivePoliceStop] = useState<ActivePoliceStopContext | null>(null);
   const activePoliceStopRef = useRef<ActivePoliceStopContext | null>(null);
   activePoliceStopRef.current = activePoliceStop;
+  const policeInterceptRef = useRef<LivePoliceInterceptState | null>(null);
+  const [policeInterceptHud, setPoliceInterceptHud] = useState<PoliceInterceptHudState | null>(null);
+  const lastInterceptHudSyncMsRef = useRef<number>(0);
 
   const [activeBreakInCar, setActiveBreakInCar] = useState<LiveParkedCar | null>(null);
   const [activeBikeTheftTarget, setActiveBikeTheftTarget] = useState<LiveParkedBike | null>(null);
@@ -2765,6 +2802,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     walkGpsWaypointsRef.current = [];
     keysRef.current = { up: false, down: false, left: false, right: false };
     handbrakeRef.current = false;
+    if (policeInterceptRef.current) {
+      policeInterceptRef.current = null;
+      setPoliceInterceptHud(null);
+      policePatrolRef.current.active = false;
+      policePatrolRef.current.sirenActive = false;
+      policePatrolRef.current.customAngle = undefined;
+      policePatrolRef.current.interceptStatusText = undefined;
+    }
     emergencyPullOverRef.current = false;
     setEmergencyPullOverActive(false);
     setAdasAlertBanner(null);
@@ -6441,9 +6486,229 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     }
   };
 
+  const getInterceptReasonHeadline = (
+    reason: ActivePoliceStopContext['reason'],
+    speedKmh: number,
+    speedLimitKmh: number,
+    lightingContext?: 'day' | 'night' | 'tunnel'
+  ): string => {
+    switch (reason) {
+      case 'speeding':
+        return `Przekroczenie prędkości (${speedKmh} / ${speedLimitKmh} km/h)`;
+      case 'no_lights':
+        return lightingContext === 'tunnel'
+          ? 'Brak świateł mijania w tunelu'
+          : lightingContext === 'night'
+            ? 'Jazda bez świateł w nocy'
+            : 'Brak wymaganych świateł';
+      case 'dui':
+        return 'Podejrzenie jazdy pod wpływem alkoholu';
+      case 'drug_dui':
+        return 'Podejrzenie jazdy pod wpływem narkotyków';
+      case 'stolen':
+        return 'Pojazd poszukiwany / bez rejestracji!';
+      case 'no_ac':
+        return 'Kontrola polisy / homologacji pojazdu';
+      case 'no_license':
+      default:
+        return 'Rutynowa kontrola drogowa';
+    }
+  };
+
+  const syncInterceptHudNow = (intercept: LivePoliceInterceptState | null, speedKmh = 0) => {
+    if (!intercept) {
+      setPoliceInterceptHud(null);
+      return;
+    }
+    setPoliceInterceptHud({
+      phase: intercept.phase,
+      positionMode: intercept.positionMode,
+      reasonHeadline: intercept.reasonHeadline,
+      decisionSecondsLeft: intercept.decisionSecondsLeft,
+      decisionTotalSeconds: intercept.decisionTotalSeconds,
+      chaseDistanceM: intercept.chaseDistanceM,
+      escapeProgressPct: intercept.escapeProgressPct,
+      pinDangerPct: Math.round(clamp((intercept.pinTimerSec / 1.35) * 100, 0, 100)),
+      speedKmh,
+      carLabel: intercept.stopCtx.carLabel,
+      locationLabel: intercept.stopCtx.locationLabel,
+    });
+  };
+
+  const startLivePoliceInterceptRef = useRef<
+    (
+      curDrv: ActiveCarDriveState,
+      reason: ActivePoliceStopContext['reason'],
+      extra: {
+        speedKmh?: number;
+        speedLimitKmh?: number;
+        inBuiltUpArea?: boolean;
+        lightingContext?: 'day' | 'night' | 'tunnel';
+        locationLabel?: string;
+      } | undefined,
+      source: 'patrol' | 'radar'
+    ) => void
+  >(() => {});
+
+  startLivePoliceInterceptRef.current = (curDrv, reason, extra, source) => {
+    if (activePoliceStopRef.current || policeInterceptRef.current) return;
+    const ownedCarNow = activeOwnedCarRef.current;
+    const roadZoneNow = getRoadZoneInfoAtPoint(curDrv.x, curDrv.y);
+    const dayPhase = getDayNightLighting(saveRef.current.currentTimeMinutes).phase;
+    const speedKmh = Math.round(extra?.speedKmh ?? Math.max(35, curDrv.speedKmh));
+    const speedLimitKmh = Math.round(extra?.speedLimitKmh ?? roadZoneNow.speedLimitKmh);
+    const inBuiltUpArea = extra?.inBuiltUpArea ?? roadZoneNow.inBuiltUpArea;
+    const locationLabel = extra?.locationLabel ?? roadZoneNow.roadName;
+
+    const stopCtx: ActivePoliceStopContext = {
+      carId: curDrv.carId,
+      carLabel: ownedCarNow
+        ? `${ownedCarNow.config.brand} ${ownedCarNow.config.modelName}`
+        : 'Samochód osobowy',
+      carColor: ownedCarNow?.config.paintHex || '#38bdf8',
+      carHp: ownedCarNow?.config.hp ?? 180,
+      reason,
+      speedKmh,
+      speedLimitKmh,
+      inBuiltUpArea,
+      lightingContext: extra?.lightingContext,
+      locationLabel,
+      isNight: dayPhase === 'night' || dayPhase === 'dusk',
+      isHighway:
+        roadZoneNow.zoneId === 'highway_a2' ||
+        roadZoneNow.zoneId === 'expressway_s8' ||
+        roadZoneNow.zoneId === 'expressway_s7',
+      carX: curDrv.x,
+      carY: curDrv.y,
+      carAngle: curDrv.angle,
+    };
+
+    const patrol = policePatrolRef.current;
+    const fwdX = Math.cos(curDrv.angle);
+    const fwdY = Math.sin(curDrv.angle);
+    let positionMode: 'behind' | 'ahead';
+    if (source === 'patrol' && patrol.active) {
+      const proj = (patrol.x - curDrv.x) * fwdX + (patrol.y - curDrv.y) * fwdY;
+      positionMode = proj > 24 ? 'ahead' : proj < -24 ? 'behind' : Math.random() < 0.5 ? 'ahead' : 'behind';
+    } else {
+      positionMode = Math.random() < 0.45 ? 'ahead' : 'behind';
+    }
+
+    const offsetPx = positionMode === 'behind' ? -104 : 114;
+    const desiredX = clamp(curDrv.x + fwdX * offsetPx, 36, WORLD_W - 44);
+    const desiredY = clamp(curDrv.y + fwdY * offsetPx, 52, WORLD_H - 44);
+
+    if (source === 'radar' || !patrol.active || Math.hypot(patrol.x - curDrv.x, patrol.y - curDrv.y) > 220) {
+      patrol.x = !isVehiclePositionBlocked(desiredX, desiredY, 18) ? desiredX : curDrv.x - fwdX * 72;
+      patrol.y = !isVehiclePositionBlocked(desiredX, desiredY, 18) ? desiredY : curDrv.y - fwdY * 72;
+    }
+    patrol.active = true;
+    patrol.sirenActive = true;
+    patrol.interceptStatusText = '🚨 POLICJA · STOP!';
+    patrol.customAngle = curDrv.angle;
+    patrol.speed = Math.max(110, Math.abs(curDrv.speed));
+
+    // Switch autopilot to manual control so player can react immediately (pull over or flee)
+    if (charRef.current.mode === 'auto_drive') {
+      charRef.current.mode = 'manual_drive';
+      setCharModeHud('manual_drive');
+    }
+    curDrv.autopilotTarget = null;
+    curDrv.waypoints = [];
+
+    const decisionTotalSeconds = 6.5;
+    const interceptState: LivePoliceInterceptState = {
+      phase: 'slow_mo_decision',
+      positionMode,
+      reasonHeadline: getInterceptReasonHeadline(reason, speedKmh, speedLimitKmh, extra?.lightingContext),
+      decisionSecondsLeft: decisionTotalSeconds,
+      decisionTotalSeconds,
+      pullOverElapsedSec: 0,
+      chaseElapsedSec: 0,
+      chaseDistanceM: Math.max(6, Math.round(Math.hypot(patrol.x - curDrv.x, patrol.y - curDrv.y) * 0.45)),
+      escapeProgressPct: 0,
+      escapeHoldSec: 0,
+      pinTimerSec: 0,
+      stopCtx,
+    };
+
+    policeInterceptRef.current = interceptState;
+    lastInterceptHudSyncMsRef.current = performance.now();
+    syncInterceptHudNow(interceptState, curDrv.speedKmh);
+    playLiveSfx('alarm');
+  };
+
+  const handleInterceptPullOverRef = useRef<() => void>(() => {});
+  handleInterceptPullOverRef.current = () => {
+    const intercept = policeInterceptRef.current;
+    if (!intercept || intercept.phase !== 'slow_mo_decision') return;
+    intercept.phase = 'pulling_over';
+    intercept.pullOverElapsedSec = 0;
+    policePatrolRef.current.sirenActive = true;
+    policePatrolRef.current.interceptStatusText = '🚨 ZATRZYMANIE';
+    syncInterceptHudNow(intercept, activeDriveRef.current?.speedKmh ?? 0);
+    playLiveSfx('brake_soft');
+  };
+
+  const handleInterceptEscapeRef = useRef<() => void>(() => {});
+  handleInterceptEscapeRef.current = () => {
+    const intercept = policeInterceptRef.current;
+    const curDrv = activeDriveRef.current;
+    if (!intercept || intercept.phase !== 'slow_mo_decision' || !curDrv) return;
+    intercept.phase = 'chasing';
+    intercept.chaseElapsedSec = 0;
+    intercept.escapeHoldSec = 0;
+    intercept.pinTimerSec = 0;
+    const distPx = Math.hypot(policePatrolRef.current.x - curDrv.x, policePatrolRef.current.y - curDrv.y);
+    intercept.chaseDistanceM = Math.max(6, Math.round(distPx * 0.45));
+    intercept.escapeProgressPct = 0;
+    policePatrolRef.current.active = true;
+    policePatrolRef.current.sirenActive = true;
+    policePatrolRef.current.interceptStatusText = '🚨 POŚCIG!';
+    if (charRef.current.mode === 'auto_drive') {
+      charRef.current.mode = 'manual_drive';
+      setCharModeHud('manual_drive');
+    }
+    if (curDrv.gear === 'P') {
+      curDrv.gear = 'D';
+    }
+    if (gearboxRef.current === 'P' || gearboxRef.current === 'N') {
+      gearboxRef.current = 'D';
+      setGearbox('D');
+    }
+    syncInterceptHudNow(intercept, curDrv.speedKmh);
+    playLiveSfx('alarm');
+    showToast('err', '🚨 UCIECZKA! Wciśnij gaz i zgub radiowóz na trasie!');
+  };
+
   const lastManualSteerMsRef = useRef<number>(0);
   const exitActiveVehicleRef = useRef<() => void>(() => {});
   exitActiveVehicleRef.current = () => {
+    const interceptNow = policeInterceptRef.current;
+    if (interceptNow?.phase === 'slow_mo_decision') {
+      showToast('err', 'Najpierw wybierz decyzję: Zatrzymuję się [Z] lub Uciekam [U]!');
+      return;
+    }
+    if (interceptNow?.phase === 'chasing') {
+      const drvNow = activeDriveRef.current;
+      const distToPatrol = drvNow
+        ? Math.hypot(policePatrolRef.current.x - drvNow.x, policePatrolRef.current.y - drvNow.y)
+        : 0;
+      if (drvNow && distToPatrol < 240) {
+        const caughtCtx: ActivePoliceStopContext = {
+          ...interceptNow.stopCtx,
+          carX: drvNow.x,
+          carY: drvNow.y,
+          carAngle: drvNow.angle,
+          initialEscapeFailed: true,
+        };
+        policeInterceptRef.current = null;
+        setPoliceInterceptHud(null);
+        drvNow.speed = 0;
+        setActivePoliceStop(caughtCtx);
+        return;
+      }
+    }
     const modeNow = charRef.current.mode;
     if (modeNow === 'manual_drive' || modeNow === 'auto_drive') {
       handleExitOwnCar();
@@ -6469,6 +6734,19 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || targetEl?.isContentEditable) return;
+
+      if (policeInterceptRef.current?.phase === 'slow_mo_decision') {
+        if (e.code === 'KeyZ' || e.key === 'z' || e.key === 'Z') {
+          e.preventDefault();
+          handleInterceptPullOverRef.current();
+          return;
+        }
+        if (e.code === 'KeyU' || e.key === 'u' || e.key === 'U') {
+          e.preventDefault();
+          handleInterceptEscapeRef.current();
+          return;
+        }
+      }
 
       if (e.code === 'KeyI' || e.key === 'i' || e.key === 'I' || e.code === 'KeyB' || e.key === 'b' || e.key === 'B') {
         e.preventDefault();
@@ -7168,11 +7446,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       // ========================
       const drv = activeDriveRef.current;
       if (drv && (ch.mode === 'auto_drive' || ch.mode === 'manual_drive')) {
-        const gasPressed = !pausedForModal && k.up;
-        const brakeRevPressed = !pausedForModal && k.down;
-        const steerLeft = !pausedForModal && k.left;
-        const steerRight = !pausedForModal && k.right;
-        const handbrake = !pausedForModal && handbrakeRef.current;
+        const interceptPullOverLock = policeInterceptRef.current?.phase === 'pulling_over';
+        const gasPressed = !pausedForModal && !interceptPullOverLock && k.up;
+        const brakeRevPressed = !pausedForModal && !interceptPullOverLock && k.down;
+        const steerLeft = !pausedForModal && !interceptPullOverLock && k.left;
+        const steerRight = !pausedForModal && !interceptPullOverLock && k.right;
+        const handbrake = !pausedForModal && (interceptPullOverLock || handbrakeRef.current);
         const anyManualInput = gasPressed || brakeRevPressed || steerLeft || steerRight || handbrake;
 
         const activeCarNow = activeOwnedCarRef.current;
@@ -7685,33 +7964,27 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     };
                   }
 
-                  // If speeding directly in the officer's laser beam within close measurement range -> Interactive Handheld Radar Stop
-                  if (distToOfficer <= 240 && drv.speedKmh > spot.limitKmh + 10 && !activePoliceStopRef.current) {
+                  // If speeding directly in the officer's laser beam within close measurement range -> Live Squad Car Slow-Motion Intercept
+                  if (
+                    distToOfficer <= 240 &&
+                    drv.speedKmh > spot.limitKmh + 10 &&
+                    !activePoliceStopRef.current &&
+                    !policeInterceptRef.current
+                  ) {
                     const lastFineMs = policeRadarFineCooldownsRef.current[spot.id] ?? 0;
                     if (nowMs - lastFineMs > 55000) {
                       policeRadarFineCooldownsRef.current[spot.id] = nowMs;
-                      const ownedCarNow = activeOwnedCarRef.current;
-                      drv.speed = 0;
-                      playLiveSfx('alarm');
-                      const dayPhase = getDayNightLighting(saveRef.current.currentTimeMinutes).phase;
-                      setActivePoliceStop({
-                        carId: drv.carId,
-                        carLabel: ownedCarNow
-                          ? `${ownedCarNow.config.brand} ${ownedCarNow.config.modelName}`
-                          : 'Samochód osobowy',
-                        carColor: ownedCarNow?.config.paintHex || '#38bdf8',
-                        carHp: ownedCarNow?.config.hp ?? 180,
-                        reason: 'speeding',
-                        speedKmh: Math.round(drv.speedKmh),
-                        speedLimitKmh: spot.limitKmh,
-                        inBuiltUpArea: spot.limitKmh <= 60,
-                        locationLabel: spot.name,
-                        isNight: dayPhase === 'night' || dayPhase === 'dusk',
-                        isHighway: spot.limitKmh >= 100,
-                        carX: drv.x,
-                        carY: drv.y,
-                        carAngle: drv.angle,
-                      });
+                      startLivePoliceInterceptRef.current(
+                        drv,
+                        'speeding',
+                        {
+                          speedKmh: Math.round(drv.speedKmh),
+                          speedLimitKmh: spot.limitKmh,
+                          inBuiltUpArea: spot.limitKmh <= 60,
+                          locationLabel: spot.name,
+                        },
+                        'radar'
+                      );
                     }
                   }
                 }
@@ -8077,9 +8350,24 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             drv.reversing = false;
             drv.steerInput = 0;
             const arrivedLabel = drv.destLabel;
-            drv.destLabel = '';
-            drv.autopilotTarget = null;
-            activeDestMarkerRef.current = null;
+            const uberRideAtArrival = saveRef.current.uberDriver?.activeRide ?? null;
+            const arrivedAtUberSpot =
+              Boolean(uberRideAtArrival) &&
+              Math.hypot(
+                parked.x -
+                  (uberRideAtArrival!.stage === 'to_pickup'
+                    ? uberRideAtArrival!.pickupX
+                    : uberRideAtArrival!.dropoffX),
+                parked.y -
+                  (uberRideAtArrival!.stage === 'to_pickup'
+                    ? uberRideAtArrival!.pickupY
+                    : uberRideAtArrival!.dropoffY)
+              ) < 320;
+            if (!arrivedAtUberSpot) {
+              drv.destLabel = '';
+              drv.autopilotTarget = null;
+              activeDestMarkerRef.current = null;
+            }
             ch.x = parked.x;
             ch.y = parked.y;
             ch.mode = 'manual_drive';
@@ -8095,7 +8383,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             nextSave = updateParkedVehiclePos(nextSave, parked);
             onUpdateSaveRef.current(nextSave);
             playLiveSfx('door');
-            showToast('ok', `📍 Zaparkowano pod celem: ${arrivedLabel}. Kliknij „Wysiądź” lub jedź dalej!`);
+            showToast(
+              'ok',
+              arrivedAtUberSpot
+                ? uberRideAtArrival!.stage === 'to_pickup'
+                  ? `📍 Dotarłeś po pasażera ${uberRideAtArrival!.passengerName}! Kliknij „Odbierz pasażera” na pasku poniżej.`
+                  : `📍 Dotarłeś do celu (${uberRideAtArrival!.dropoffName})! Kliknij „Zakończ kurs” na pasku poniżej.`
+                : `📍 Zaparkowano pod celem: ${arrivedLabel}. Kliknij „Wysiądź” lub jedź dalej!`
+            );
           }
         }
 
@@ -8666,7 +8961,206 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         ch.mode !== 'in_uber' &&
         ch.mode !== 'in_bus';
 
-      if (patrol.active) {
+      const activeIntercept = policeInterceptRef.current;
+      if (activeIntercept) {
+        const curDrv = activeDriveRef.current;
+        if (!curDrv || !isDrivingNow) {
+          policeInterceptRef.current = null;
+          setPoliceInterceptHud(null);
+          patrol.active = false;
+          patrol.sirenActive = false;
+          patrol.customAngle = undefined;
+          patrol.interceptStatusText = undefined;
+        } else if (activeIntercept.phase === 'slow_mo_decision') {
+          const offsetPx = activeIntercept.positionMode === 'behind' ? -104 : 114;
+          const targetX = clamp(curDrv.x + Math.cos(curDrv.angle) * offsetPx, 36, WORLD_W - 44);
+          const targetY = clamp(curDrv.y + Math.sin(curDrv.angle) * offsetPx, 52, WORLD_H - 44);
+          patrol.active = true;
+          patrol.sirenActive = true;
+          patrol.interceptStatusText = '🚨 POLICJA · STOP!';
+          patrol.customAngle = curDrv.angle;
+          if (!isVehiclePositionBlocked(targetX, targetY, 18)) {
+            const blend = Math.min(1, dt * 11);
+            patrol.x += (targetX - patrol.x) * blend;
+            patrol.y += (targetY - patrol.y) * blend;
+          }
+          if (hudSyncDt > 0) {
+            activeIntercept.decisionSecondsLeft = Math.max(
+              0,
+              activeIntercept.decisionSecondsLeft - hudSyncDt
+            );
+            if (activeIntercept.decisionSecondsLeft <= 0) {
+              handleInterceptPullOverRef.current();
+            } else if (nowMs - lastInterceptHudSyncMsRef.current > 70) {
+              lastInterceptHudSyncMsRef.current = nowMs;
+              syncInterceptHudNow(activeIntercept, curDrv.speedKmh);
+            }
+          }
+        } else if (activeIntercept.phase === 'pulling_over') {
+          activeIntercept.pullOverElapsedSec += dt;
+          const decel = 380 * dt;
+          if (Math.abs(curDrv.speed) <= decel) curDrv.speed = 0;
+          else curDrv.speed -= Math.sign(curDrv.speed) * decel;
+          curDrv.braking = Math.abs(curDrv.speed) > 4;
+          curDrv.speedKmh = Math.round(Math.abs(curDrv.speed) * DRIVE_PX_TO_KMH);
+
+          const parkOffset = activeIntercept.positionMode === 'behind' ? -92 : 106;
+          const targetX = clamp(curDrv.x + Math.cos(curDrv.angle) * parkOffset, 36, WORLD_W - 44);
+          const targetY = clamp(curDrv.y + Math.sin(curDrv.angle) * parkOffset, 52, WORLD_H - 44);
+          patrol.active = true;
+          patrol.sirenActive = true;
+          patrol.interceptStatusText = '🚨 ZATRZYMANIE';
+          patrol.customAngle = curDrv.angle;
+          if (!isVehiclePositionBlocked(targetX, targetY, 18)) {
+            const blend = Math.min(1, dt * 5.2);
+            patrol.x += (targetX - patrol.x) * blend;
+            patrol.y += (targetY - patrol.y) * blend;
+          }
+
+          if (Math.abs(curDrv.speed) <= 6 || activeIntercept.pullOverElapsedSec >= 1.25) {
+            curDrv.speed = 0;
+            curDrv.speedKmh = 0;
+            curDrv.braking = false;
+            const stopCtx: ActivePoliceStopContext = {
+              ...activeIntercept.stopCtx,
+              carX: curDrv.x,
+              carY: curDrv.y,
+              carAngle: curDrv.angle,
+            };
+            policeInterceptRef.current = null;
+            setPoliceInterceptHud(null);
+            patrol.cooldownUntilMs = nowMs + 35000;
+            patrol.nextSpawnInSec = getNextPatrolDelaySec(isOutsideCityNow, patrolThreatActive);
+            setActivePoliceStop(stopCtx);
+          }
+        } else if (activeIntercept.phase === 'chasing') {
+          activeIntercept.chaseElapsedSec += dt;
+          patrol.active = true;
+          patrol.sirenActive = true;
+          patrol.interceptStatusText = '🚨 POŚCIG!';
+
+          const dxP = curDrv.x - patrol.x;
+          const dyP = curDrv.y - patrol.y;
+          const distPx = Math.hypot(dxP, dyP);
+          const wantedLv = legalNow.wantedLevel || 0;
+          const chaseTopSpeedPx = clamp(470 + wantedLv * 30, 470, 660);
+          const desiredTargetSpeed =
+            activeIntercept.chaseElapsedSec < 0.9
+              ? Math.min(chaseTopSpeedPx, Math.max(200, Math.abs(curDrv.speed) * 0.78))
+              : distPx > 120
+                ? chaseTopSpeedPx
+                : clamp(Math.max(145, Math.abs(curDrv.speed) + 45), 145, chaseTopSpeedPx);
+          patrol.speed += (desiredTargetSpeed - patrol.speed) * Math.min(1, dt * 3.1);
+
+          const desiredAng = Math.atan2(dyP, dxP);
+          const curAng =
+            patrol.customAngle ??
+            (patrol.axis === 'ns'
+              ? patrol.lane === 0
+                ? -Math.PI / 2
+                : Math.PI / 2
+              : patrol.lane === 0
+                ? Math.PI
+                : 0);
+          let angDiff = desiredAng - curAng;
+          while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+          while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+          const nextAng = curAng + angDiff * Math.min(1, dt * 4.4);
+          patrol.customAngle = nextAng;
+
+          const pStep = patrol.speed * dt;
+          const stepX = Math.cos(nextAng) * pStep;
+          const stepY = Math.sin(nextAng) * pStep;
+          const pWasBlocked = isVehiclePositionBlocked(patrol.x, patrol.y, 18);
+          if (!isVehiclePositionBlocked(patrol.x + stepX, patrol.y, 18) || pWasBlocked) {
+            patrol.x = clamp(patrol.x + stepX, 24, WORLD_W - 44);
+          }
+          if (!isVehiclePositionBlocked(patrol.x, patrol.y + stepY, 18) || pWasBlocked) {
+            patrol.y = clamp(patrol.y + stepY, 48, WORLD_H - 44);
+          }
+
+          const newDistPx = Math.hypot(curDrv.x - patrol.x, curDrv.y - patrol.y);
+          const ESCAPE_INSTANT_DIST_PX = 940;
+          const ESCAPE_PULL_AWAY_DIST_PX = 440;
+          if (newDistPx >= ESCAPE_PULL_AWAY_DIST_PX) {
+            activeIntercept.escapeHoldSec = Math.min(
+              3.2,
+              activeIntercept.escapeHoldSec + dt * (newDistPx >= 660 ? 1.55 : 0.85)
+            );
+          } else {
+            activeIntercept.escapeHoldSec = Math.max(0, activeIntercept.escapeHoldSec - dt * 0.9);
+          }
+          const distRatio = clamp((newDistPx - 140) / (ESCAPE_INSTANT_DIST_PX - 140), 0, 1);
+          const holdRatio = clamp(activeIntercept.escapeHoldSec / 3.2, 0, 1);
+          activeIntercept.chaseDistanceM = Math.max(3, Math.round(newDistPx * 0.45));
+          activeIntercept.escapeProgressPct = Math.round(
+            clamp(Math.max(distRatio * 0.88, holdRatio), 0, 1) * 100
+          );
+
+          if (newDistPx >= ESCAPE_INSTANT_DIST_PX || activeIntercept.escapeHoldSec >= 3.2) {
+            const escRes = resolveInteractiveTrafficStop(saveRef.current, {
+              carId: activeIntercept.stopCtx.carId,
+              reason: activeIntercept.stopCtx.reason,
+              outcome: 'escape_success',
+              attitude: 'escape',
+              documentAction: 'none',
+              meta: {
+                speedKmh: activeIntercept.stopCtx.speedKmh,
+                speedLimitKmh: activeIntercept.stopCtx.speedLimitKmh,
+                inBuiltUpArea: activeIntercept.stopCtx.inBuiltUpArea,
+                lightingContext: activeIntercept.stopCtx.lightingContext,
+                locationLabel: activeIntercept.stopCtx.locationLabel,
+              },
+            });
+            onUpdateSaveRef.current(escRes.nextState);
+            policeInterceptRef.current = null;
+            setPoliceInterceptHud(null);
+            patrol.active = false;
+            patrol.sirenActive = false;
+            patrol.customAngle = undefined;
+            patrol.interceptStatusText = undefined;
+            patrol.cooldownUntilMs = nowMs + 42000;
+            patrol.nextSpawnInSec = getNextPatrolDelaySec(isOutsideCityNow, patrolThreatActive);
+            playLiveSfx('success');
+            showToast('ok', escRes.message);
+          } else if (
+            activeIntercept.chaseElapsedSec > 2.4 &&
+            newDistPx < 76 &&
+            curDrv.speedKmh < 42
+          ) {
+            activeIntercept.pinTimerSec += dt;
+            if (activeIntercept.pinTimerSec >= 1.35) {
+              curDrv.speed = 0;
+              curDrv.speedKmh = 0;
+              curDrv.braking = false;
+              const caughtCtx: ActivePoliceStopContext = {
+                ...activeIntercept.stopCtx,
+                carX: curDrv.x,
+                carY: curDrv.y,
+                carAngle: curDrv.angle,
+                initialEscapeFailed: true,
+              };
+              policeInterceptRef.current = null;
+              setPoliceInterceptHud(null);
+              patrol.sirenActive = true;
+              patrol.interceptStatusText = '🚨 ZABLOKOWANO!';
+              patrol.cooldownUntilMs = nowMs + 42000;
+              patrol.nextSpawnInSec = getNextPatrolDelaySec(isOutsideCityNow, patrolThreatActive);
+              playLiveSfx('alarm');
+              setActivePoliceStop(caughtCtx);
+            } else if (hudSyncDt > 0 && nowMs - lastInterceptHudSyncMsRef.current > 70) {
+              lastInterceptHudSyncMsRef.current = nowMs;
+              syncInterceptHudNow(activeIntercept, curDrv.speedKmh);
+            }
+          } else {
+            activeIntercept.pinTimerSec = Math.max(0, activeIntercept.pinTimerSec - dt * 1.4);
+            if (hudSyncDt > 0 && nowMs - lastInterceptHudSyncMsRef.current > 70) {
+              lastInterceptHudSyncMsRef.current = nowMs;
+              syncInterceptHudNow(activeIntercept, curDrv.speedKmh);
+            }
+          }
+        }
+      } else if (patrol.active) {
         const dir = patrol.lane === 0 ? -1 : 1;
         const distToPlayerPatrol = Math.hypot(patrol.x - ch.x, patrol.y - ch.y);
         const onFastHighway =
@@ -8697,39 +9191,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             locationLabel?: string;
           }
         ) => {
-          if (activePoliceStopRef.current) return;
-          const ownedCarNow = activeOwnedCarRef.current;
-          patrol.active = false;
+          if (activePoliceStopRef.current || policeInterceptRef.current) return;
           patrol.cooldownUntilMs = nowMs + 35000;
           patrol.nextSpawnInSec = getNextPatrolDelaySec(isOutsideCityNow, patrolThreatActive);
-          curDrv.speed = 0;
-          playLiveSfx('alarm');
-          const dayPhase = getDayNightLighting(sNow.currentTimeMinutes).phase;
-          setActivePoliceStop({
-            carId: curDrv.carId,
-            carLabel: ownedCarNow
-              ? `${ownedCarNow.config.brand} ${ownedCarNow.config.modelName}`
-              : 'Samochód osobowy',
-            carColor: ownedCarNow?.config.paintHex || '#38bdf8',
-            carHp: ownedCarNow?.config.hp ?? 180,
-            reason,
-            speedKmh: Math.round(extra?.speedKmh ?? Math.max(35, currentDriveKmh)),
-            speedLimitKmh: Math.round(extra?.speedLimitKmh ?? roadZoneNow.speedLimitKmh),
-            inBuiltUpArea: extra?.inBuiltUpArea ?? roadZoneNow.inBuiltUpArea,
-            lightingContext: extra?.lightingContext,
-            locationLabel: extra?.locationLabel ?? currentStreetName,
-            isNight: dayPhase === 'night' || dayPhase === 'dusk',
-            isHighway:
-              roadZoneNow.zoneId === 'highway_a2' ||
-              roadZoneNow.zoneId === 'expressway_s8' ||
-              roadZoneNow.zoneId === 'expressway_s7',
-            carX: curDrv.x,
-            carY: curDrv.y,
-            carAngle: curDrv.angle,
-          });
+          startLivePoliceInterceptRef.current(curDrv, reason, extra, 'patrol');
         };
 
-        if (patrolThreatActive && nowMs >= patrol.cooldownUntilMs && !activePoliceStopRef.current) {
+        if (patrolThreatActive && nowMs >= patrol.cooldownUntilMs && !activePoliceStopRef.current && !policeInterceptRef.current) {
           const dxP = Math.abs(patrol.x - ch.x);
           const distP = Math.hypot(patrol.x - ch.x, patrol.y - ch.y);
           const nextPassCooldownMs = isOutsideCityNow ? 15000 : 26000;
@@ -8902,6 +9370,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           const lane: 0 | 1 = Math.random() < 0.5 ? 0 : 1;
           patrol.active = true;
           patrol.lane = lane;
+          patrol.customAngle = undefined;
+          patrol.sirenActive = false;
+          patrol.interceptStatusText = undefined;
           // Patrol spawns along the exact corridor closest to the player across the whole 45x45 km world
           if (Math.abs(ch.y - (A2_Y_TOP + 160)) <= 420) {
             patrol.axis = 'ew';
@@ -10086,8 +10557,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           const activeUberRideNow = saveRef.current.uberDriver?.activeRide ?? null;
           if (activeUberRideNow) {
             const syncKey = `${activeUberRideNow.id}:${activeUberRideNow.stage}`;
-            const curX = activeDriveRef.current ? activeDriveRef.current.x : ch.x;
-            const curY = activeDriveRef.current ? activeDriveRef.current.y : ch.y;
+            const drv = activeDriveRef.current;
+            const curX = drv ? drv.x : ch.x;
+            const curY = drv ? drv.y : ch.y;
             const targetX =
               activeUberRideNow.stage === 'to_pickup'
                 ? activeUberRideNow.pickupX
@@ -10101,31 +10573,57 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 ? `Odbiór Uber: ${activeUberRideNow.passengerName} (${activeUberRideNow.pickupName})`
                 : `Cel Uber: ${activeUberRideNow.dropoffName}`;
 
-            if (lastSyncedUberKeyRef.current !== syncKey) {
+            const needsSync =
+              lastSyncedUberKeyRef.current !== syncKey ||
+              !activeDestMarkerRef.current ||
+              Boolean(drv && (!drv.autopilotTarget || drv.autopilotTarget.label !== targetLabel));
+
+            if (needsSync) {
               lastSyncedUberKeyRef.current = syncKey;
+              const snappedTarget = snapPointToNearestRoad(targetX, targetY);
               const roadWps = buildRoadDrivePath(
                 { x: curX, y: curY },
-                { x: targetX, y: targetY }
+                snappedTarget.carParkSpot
               );
+              const resolvedWps =
+                roadWps.length > 0
+                  ? roadWps
+                  : [{ x: snappedTarget.carParkSpot.x, y: snappedTarget.carParkSpot.y }];
+
               activeDestMarkerRef.current = {
                 x: targetX,
                 y: targetY,
                 label: targetLabel,
               };
-              walkGpsWaypointsRef.current = roadWps;
-              if (activeDriveRef.current) {
-                activeDriveRef.current.waypoints = roadWps;
-                activeDriveRef.current.destLabel = targetLabel;
+              walkGpsWaypointsRef.current = resolvedWps;
+              if (drv) {
+                drv.waypoints = resolvedWps;
+                drv.destLabel = targetLabel;
+                drv.parkFinalPos = { ...snappedTarget.carParkSpot };
+                drv.walkExitPos = { ...snappedTarget.walkPoint };
+                drv.autopilotTarget = {
+                  x: targetX,
+                  y: targetY,
+                  label: targetLabel,
+                  parkSpot: { ...snappedTarget.carParkSpot },
+                  walkExit: { ...snappedTarget.walkPoint },
+                };
               }
             }
 
             const distToTarget = Math.hypot(curX - targetX, curY - targetY);
-            const isNearTargetNow = !isNowInside && distToTarget < 190;
+            const roundedDist =
+              distToTarget < 1000
+                ? Math.round(distToTarget / 10) * 10
+                : Math.round(distToTarget / 100) * 100;
+            setUberTargetDistM((prev) => (prev === roundedDist ? prev : roundedDist));
+            const isNearTargetNow = !isNowInside && distToTarget < 260;
             setNearUberTarget((prev) => (prev === isNearTargetNow ? prev : isNearTargetNow));
           } else {
             if (lastSyncedUberKeyRef.current !== null) {
               lastSyncedUberKeyRef.current = null;
             }
+            setUberTargetDistM((prev) => (prev === 0 ? prev : 0));
             setNearUberTarget((prev) => (prev ? false : prev));
           }
 
@@ -10989,13 +11487,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         policePatrol: {
           ...policePatrolRef.current,
           angle:
-            policePatrolRef.current.axis === 'ns'
+            policePatrolRef.current.customAngle ??
+            (policePatrolRef.current.axis === 'ns'
               ? policePatrolRef.current.lane === 0
                 ? -Math.PI / 2
                 : Math.PI / 2
               : policePatrolRef.current.lane === 0
                 ? Math.PI
-                : 0,
+                : 0),
         },
         uber: uberRef.current,
         playerVehicle:
@@ -11274,6 +11773,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         isDrivingOrPrisonLoop
       );
 
+      const isSlowMoDecision = policeInterceptRef.current?.phase === 'slow_mo_decision';
+      const slowMoFactor = isSlowMoDecision ? 0.22 : 1;
+
       // Smoothly interpolate clock minutes at 60fps so day/dusk/night lighting & weather glide seamlessly
       const clk = smoothClockRef.current;
       if (clk.date !== sNowLoop.currentDate) {
@@ -11293,7 +11795,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           }
         }
         if (!anyModalOpenRef.current) {
-          clk.smoothMin += rawClockSpeed * rawDt;
+          clk.smoothMin += rawClockSpeed * rawDt * slowMoFactor;
         }
         if (clk.smoothMin < clk.baseMin) {
           clk.smoothMin += (clk.baseMin - clk.smoothMin) * Math.min(1, rawDt * 12);
@@ -11305,8 +11807,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       }
 
       const MAX_SUBSTEP_DT = 0.035;
-      const totalWorldDt = rawDt * worldScale;
-      const totalManualDt = rawDt * manualScale;
+      const totalWorldDt = rawDt * worldScale * slowMoFactor;
+      const totalManualDt = rawDt * manualScale * slowMoFactor;
       const subSteps = Math.max(1, Math.min(24, Math.ceil(totalWorldDt / MAX_SUBSTEP_DT)));
       const stepWorldDt = totalWorldDt / subSteps;
       const stepManualDt = totalManualDt / subSteps;
@@ -13889,7 +14391,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       {!inPrison && !anyModalOpenRef.current && (
         <div
           className={`absolute left-1/2 -translate-x-1/2 z-20 flex flex-col gap-1.5 w-[min(88vw,310px)] ${
-            isDrivingMode ? 'bottom-[194px] sm:bottom-[200px]' : 'bottom-[128px] sm:bottom-5'
+            isCompactCockpitDriving
+              ? 'bottom-[218px] sm:bottom-[228px]'
+              : isDrivingMode
+                ? 'bottom-[194px] sm:bottom-[200px]'
+                : 'bottom-[128px] sm:bottom-5'
           }`}
         >
           {/* 00. Dziupla Drive-In & Walk-In Bar */}
@@ -13940,6 +14446,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           {save.uberDriver?.activeRide && (() => {
             const ride = save.uberDriver.activeRide;
             const isPickup = ride.stage === 'to_pickup';
+            const distLabel =
+              uberTargetDistM >= 1000
+                ? `${(uberTargetDistM / 1000).toFixed(1)} km`
+                : `${uberTargetDistM} m`;
             return (
               <div className="space-y-1.5">
                 {nearUberTarget && (
@@ -13985,37 +14495,35 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     </span>
                     <span className="text-zinc-200">
                       {isPickup
-                        ? `Jedź po pasażera: ${ride.passengerName} (${ride.pickupName})`
-                        : `W trasie z ${ride.passengerName} → ${ride.dropoffName}`}
+                        ? `Po pasażera: ${ride.passengerName} (${ride.pickupName})`
+                        : `Do celu: ${ride.dropoffName}`}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!nearUberTarget && (
+                      <span className="font-mono text-sky-300 font-bold text-[10.5px]">
+                        {distLabel}
+                      </span>
+                    )}
                     <span className="font-mono text-emerald-400 font-black">
                       +{ride.estimatedFarePln + ride.expectedTipPln} zł
                     </span>
-                    {!nearUberTarget && (
+                    {isDrivingMode && !nearUberTarget && (
                       <button
                         type="button"
-                        onClick={() => {
-                          const curPos = activeDriveRef.current
-                            ? { x: activeDriveRef.current.x, y: activeDriveRef.current.y }
-                            : { x: charRef.current.x, y: charRef.current.y };
-                          if (isPickup) {
-                            const res = pickupUberPassenger(save, curPos);
-                            onUpdateSave(res.nextSave);
-                            showToast('ok', res.message);
-                          } else {
-                            const res = completeUberDriverRide(save);
-                            onUpdateSave(res.nextSave);
-                            showToast(
-                              res.record?.dirtyCarPenaltyApplied ? 'err' : 'ok',
-                              res.message
-                            );
-                          }
-                        }}
-                        className="px-2 py-0.5 rounded bg-emerald-500 hover:bg-emerald-400 text-black font-black text-[10px] cursor-pointer"
+                        onClick={handleToggleCityAutopilot}
+                        className={`px-2 py-0.5 rounded font-black text-[10px] cursor-pointer transition-colors ${
+                          charModeHud === 'auto_drive'
+                            ? 'bg-amber-400 hover:bg-amber-300 text-black'
+                            : 'bg-sky-400 hover:bg-sky-300 text-black'
+                        }`}
+                        title={
+                          charModeHud === 'auto_drive'
+                            ? 'Przełącz na sterowanie ręczne'
+                            : 'Włącz Autopilot GPS prosto do punktu Uber'
+                        }
                       >
-                        {isPickup ? 'Odbierz' : 'Zakończ kurs'}
+                        {charModeHud === 'auto_drive' ? '🛑 Ręcznie' : '🤖 Autopilot'}
                       </button>
                     )}
                   </div>
@@ -19567,6 +20075,149 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           }}
         />
       )}
+      {/* Live Police Intercept Slow-Motion Decision & Active Pursuit HUD */}
+      {policeInterceptHud && !activePoliceStop && (
+        <div className="pointer-events-none fixed inset-0 z-[45] flex flex-col justify-between p-3 sm:p-5">
+          {policeInterceptHud.phase === 'slow_mo_decision' && (
+            <div
+              className="pointer-events-none fixed inset-0 animate-pulse"
+              style={{
+                boxShadow:
+                  'inset 0 0 90px rgba(37,99,235,0.42), inset 0 0 55px rgba(239,68,68,0.36)',
+              }}
+            />
+          )}
+
+          {/* Top Bar */}
+          <div className="relative flex justify-center pt-9 sm:pt-11">
+            {policeInterceptHud.phase === 'slow_mo_decision' ? (
+              <div className="rounded-2xl border border-blue-400/55 bg-slate-950/90 backdrop-blur-md px-4 py-2 text-center shadow-2xl">
+                <div className="flex items-center justify-center gap-2 text-[11px] font-black uppercase tracking-wider text-sky-300">
+                  <Siren className="w-4 h-4 text-rose-400 animate-pulse" />
+                  <span>SLOW MOTION · ZATRZYMANIE POLICYJNE</span>
+                  <span className="rounded bg-blue-500/25 border border-blue-400/40 px-1.5 py-0.5 text-[10px] text-blue-200">
+                    {policeInterceptHud.decisionSecondsLeft.toFixed(1)}s
+                  </span>
+                </div>
+                <div className="mt-0.5 text-xs font-semibold text-white">
+                  {policeInterceptHud.positionMode === 'behind'
+                    ? '🚔 Radiowóz na sygnale jedzie tuż za Tobą!'
+                    : '🚔 Radiowóz na sygnale jedzie tuż przed Tobą i nakazuje stop!'}
+                </div>
+              </div>
+            ) : policeInterceptHud.phase === 'pulling_over' ? (
+              <div className="rounded-2xl border border-sky-400/60 bg-slate-950/90 backdrop-blur-md px-4 py-2 text-center shadow-2xl">
+                <div className="flex items-center justify-center gap-2 text-xs font-black text-sky-300">
+                  <Siren className="w-4 h-4 text-blue-400 animate-pulse" />
+                  <span>Zjeżdżasz na pobocze · Radiowóz zatrzymuje się przy Tobie...</span>
+                </div>
+              </div>
+            ) : (
+              <div className="w-full max-w-md rounded-2xl border border-rose-500/70 bg-slate-950/92 backdrop-blur-md px-4 py-2.5 shadow-2xl">
+                <div className="flex items-center justify-between gap-2 text-xs font-black">
+                  <span className="inline-flex items-center gap-1.5 text-rose-300">
+                    <Siren className="w-4 h-4 text-rose-400 animate-pulse" />
+                    POŚCIG POLICYJNY
+                  </span>
+                  <span className="font-mono text-amber-300">
+                    Radiowóz: {policeInterceptHud.chaseDistanceM} m · {policeInterceptHud.speedKmh} km/h
+                  </span>
+                </div>
+                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-amber-500 via-emerald-400 to-emerald-500 transition-all duration-100"
+                    style={{ width: `${policeInterceptHud.escapeProgressPct}%` }}
+                  />
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[10px] font-semibold text-slate-300">
+                  <span>Zgub radiowóz ({policeInterceptHud.escapeProgressPct}%)</span>
+                  {policeInterceptHud.pinDangerPct > 15 ? (
+                    <span className="text-rose-400 font-black animate-pulse">
+                      ⚠️ ZABLOKOWANIE: {policeInterceptHud.pinDangerPct}%
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">Jedź szybko i utrzymaj dystans!</span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Decision Card (Only during slow_mo_decision, positioned clear of center road) */}
+          {policeInterceptHud.phase === 'slow_mo_decision' && (
+            <div className="relative flex justify-center pb-24 sm:pb-28">
+              <div className="pointer-events-auto w-full max-w-lg rounded-2xl border border-slate-700/90 bg-slate-950/94 backdrop-blur-xl p-3.5 sm:p-4 shadow-[0_20px_60px_rgba(0,0,0,0.75)] space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-rose-400">
+                      🚨 Sygnały świetlne i dźwiękowe Policji
+                    </div>
+                    <div className="text-sm font-black text-white mt-0.5">
+                      {policeInterceptHud.reasonHeadline}
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      {policeInterceptHud.carLabel} · {policeInterceptHud.locationLabel}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400">Czas decyzji</div>
+                    <div className="font-mono text-base font-black text-amber-300">
+                      {policeInterceptHud.decisionSecondsLeft.toFixed(1)}s
+                    </div>
+                  </div>
+                </div>
+
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-blue-500 via-sky-400 to-rose-500 transition-all duration-75"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(
+                          100,
+                          (policeInterceptHud.decisionSecondsLeft /
+                            Math.max(1, policeInterceptHud.decisionTotalSeconds)) *
+                            100
+                        )
+                      )}%`,
+                    }}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleInterceptPullOverRef.current()}
+                    className="min-h-[48px] rounded-xl border border-sky-400/50 bg-gradient-to-b from-sky-600 to-blue-700 hover:from-sky-500 hover:to-blue-600 px-3 py-2 text-left text-white shadow-lg transition-all active:scale-[0.98] cursor-pointer"
+                  >
+                    <div className="text-xs sm:text-sm font-black flex items-center justify-between gap-1">
+                      <span>🛑 Zatrzymuję się</span>
+                      <span className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px]">Z</span>
+                    </div>
+                    <div className="text-[10px] text-sky-100/90 mt-0.5">
+                      Zjedź i przejdź kontrolę drogową
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleInterceptEscapeRef.current()}
+                    className="min-h-[48px] rounded-xl border border-rose-400/55 bg-gradient-to-b from-rose-600 to-red-700 hover:from-rose-500 hover:to-red-600 px-3 py-2 text-left text-white shadow-lg transition-all active:scale-[0.98] cursor-pointer"
+                  >
+                    <div className="text-xs sm:text-sm font-black flex items-center justify-between gap-1">
+                      <span>💨 Uciekam!</span>
+                      <span className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px]">U</span>
+                    </div>
+                    <div className="text-[10px] text-rose-100/90 mt-0.5">
+                      Gaz do dechy — pościg na żywo!
+                    </div>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Interactive Animated Police Traffic Stop Modal */}
       {activePoliceStop && (
         <PoliceStopModal
@@ -19581,6 +20232,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           onTransportToStation={(tp) => {
             setActivePoliceStop(null);
             policePatrolRef.current.active = false;
+            policePatrolRef.current.sirenActive = false;
+            policePatrolRef.current.customAngle = undefined;
+            policePatrolRef.current.interceptStatusText = undefined;
             policePatrolRef.current.cooldownUntilMs = performance.now() + 45000;
             onUpdateSave(tp.nextState);
             setActivePoliceTransport(tp);
@@ -19589,6 +20243,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             const ctx = activePoliceStop;
             setActivePoliceStop(null);
             policePatrolRef.current.active = false;
+            policePatrolRef.current.sirenActive = false;
+            policePatrolRef.current.customAngle = undefined;
+            policePatrolRef.current.interceptStatusText = undefined;
             policePatrolRef.current.cooldownUntilMs = performance.now() + 35000;
             const nextWithPark = result.shouldExitCar
               ? result.nextState

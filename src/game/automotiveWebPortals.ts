@@ -390,7 +390,7 @@ const AUTOLOKALE_OFFERS: AutomotivePortalOffer[] = [
       'Komfortowa limuzyna kwalifikująca się do wyższych stawek Uber Comfort i transferów lotniskowych.',
     canBuy: false,
     canRent: true,
-    rentalTerms: makeRentalTerms(185, 1300, 500, 0.85, 19, 'B'),
+    rentalTerms: makeRentalTerms(185, 1300, 500, 0.85, 18, 'B'),
   },
   {
     id: 'al-uber-eclass-black',
@@ -429,7 +429,7 @@ const AUTOLOKALE_OFFERS: AutomotivePortalOffer[] = [
       'Reprezentacyjny Mercedes Klasy E przystosowany do przewozów VIP i kursów Uber Black z najwyższymi ocenami pasażerów.',
     canBuy: false,
     canRent: true,
-    rentalTerms: makeRentalTerms(289, 2200, 450, 1.4, 21, 'B'),
+    rentalTerms: makeRentalTerms(289, 2200, 450, 1.4, 18, 'B'),
   },
   {
     id: 'al-yaris-city',

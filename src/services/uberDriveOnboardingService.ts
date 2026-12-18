@@ -1,6 +1,5 @@
 import {
   signInWithPopup,
-  signInAnonymously,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -424,21 +423,26 @@ export function validateStep5Consents(form: DriverApplicationFormInput): StepVal
 }
 
 // ============================================================================
-// Firebase Auth & Firestore Operations
+// Firebase Auth & Local Fallback Helpers
 // ============================================================================
+export function isVerifiedCloudUser(user: User | null | undefined): boolean {
+  return Boolean(user && user.emailVerified);
+}
+
 export async function signInDriverWithGoogle(): Promise<User> {
   try {
     const cred = await signInWithPopup(auth, googleProvider);
     return cred.user;
-  } catch (err: any) {
+  } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('network-request-failed') || msg.includes('network') || msg.includes('popup')) {
-      try {
-        const anonCred = await signInAnonymously(auth);
-        return anonCred.user;
-      } catch (anonErr) {
-        throw new Error('Brak połączenia z siecią (auth/network-request-failed). Sprawdź połączenie internetowe.');
-      }
+    if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
+      throw new Error('popup-closed-by-user');
+    }
+    if (msg.includes('popup-blocked')) {
+      throw new Error('Przeglądarka zablokowała okno logowania Google. Zapisz zgłoszenie lokalnie lub odblokuj wyskakujące okna.');
+    }
+    if (msg.includes('network-request-failed') || msg.includes('network')) {
+      throw new Error('Brak połączenia z siecią. Możesz kontynuować rejestrację w trybie lokalnym.');
     }
     throw err;
   }
@@ -446,6 +450,172 @@ export async function signInDriverWithGoogle(): Promise<User> {
 
 export async function signOutDriver(): Promise<void> {
   await signOut(auth);
+}
+
+const LOCAL_ONBOARDING_KEY_PREFIX = 'uber_drive_onboarding_v1_';
+
+interface LocalDriverOnboardingBundle {
+  application: DriverApplicationRecord | null;
+  documents: Partial<Record<DriverDocumentKey, DriverDocumentRecord>>;
+}
+
+function getLocalStorageKey(profileKey: string): string {
+  const safeKey = (profileKey || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `${LOCAL_ONBOARDING_KEY_PREFIX}${safeKey}`;
+}
+
+export function loadLocalDriverOnboarding(profileKey: string): LocalDriverOnboardingBundle {
+  try {
+    const raw = localStorage.getItem(getLocalStorageKey(profileKey));
+    if (!raw) return { application: null, documents: {} };
+    const parsed = JSON.parse(raw) as LocalDriverOnboardingBundle;
+    return {
+      application: parsed?.application || null,
+      documents: parsed?.documents || {},
+    };
+  } catch {
+    return { application: null, documents: {} };
+  }
+}
+
+function saveLocalDriverOnboarding(profileKey: string, bundle: LocalDriverOnboardingBundle): void {
+  try {
+    localStorage.setItem(getLocalStorageKey(profileKey), JSON.stringify(bundle));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function submitDriverApplicationLocal(
+  profileKey: string,
+  form: DriverApplicationFormInput,
+  docs: Partial<Record<DriverDocumentKey, DriverDocumentDraft>>
+): LocalDriverOnboardingBundle {
+  const applicationNumber = generateApplicationNumber();
+  const yearNum = Number.parseInt(form.vehicleYear.trim(), 10);
+  const application: DriverApplicationRecord = {
+    uid: `local_${profileKey}`,
+    applicationNumber,
+    status: 'pending_review',
+    firstName: form.firstName.trim().slice(0, 60),
+    lastName: form.lastName.trim().slice(0, 60),
+    email: form.email.trim().slice(0, 120),
+    phone: form.phone.trim().slice(0, 20),
+    city: form.city.trim().slice(0, 60),
+    cooperationType: form.cooperationType,
+    partnerCode:
+      form.cooperationType === 'fleet_partner' ? form.partnerCode.trim().slice(0, 80) : '',
+    nip: form.cooperationType === 'jdg' ? form.nip.replace(/[\s-]/g, '').slice(0, 15) : '',
+    vehicleMake: form.vehicleMake.trim().slice(0, 50),
+    vehicleModel: form.vehicleModel.trim().slice(0, 60),
+    vehicleYear: Math.max(2005, Math.min(2030, Number.isInteger(yearNum) ? yearNum : 2020)),
+    vehiclePlate: form.vehiclePlate.trim().toUpperCase().slice(0, 16),
+    vehicleColor: form.vehicleColor.trim().slice(0, 40),
+    acceptedTerms: true,
+    acceptedRodo: true,
+    reviewNote:
+      'Twoje zgłoszenie zostało przyjęte. Zespół weryfikacji sprawdza kompletność dokumentów (zwykle 24–48 godzin).',
+    estimatedReviewWindow: '24–48 godz.',
+    createdAt: null,
+    updatedAt: null,
+  };
+
+  const documents: Partial<Record<DriverDocumentKey, DriverDocumentRecord>> = {};
+  for (const spec of DRIVER_DOCUMENT_SPECS) {
+    const draft = docs[spec.key];
+    if (!draft) {
+      throw new Error(`Brakuje dokumentu: ${spec.title}`);
+    }
+    documents[spec.key] = {
+      uid: `local_${profileKey}`,
+      docKey: spec.key,
+      fileName: draft.fileName.trim().slice(0, 160),
+      mimeType: draft.mimeType,
+      fileSizeBytes: Math.max(1, Math.min(MAX_UPLOAD_FILE_BYTES, Math.round(draft.fileSizeBytes))),
+      sourceKind: draft.sourceKind,
+      previewDataUrl: draft.previewDataUrl.slice(0, MAX_PREVIEW_DATA_URL_LENGTH),
+      status: 'pending',
+      rejectionReason: '',
+      createdAt: null,
+      updatedAt: null,
+    };
+  }
+
+  const bundle: LocalDriverOnboardingBundle = { application, documents };
+  saveLocalDriverOnboarding(profileKey, bundle);
+  return bundle;
+}
+
+export function reuploadDriverDocumentLocal(
+  profileKey: string,
+  docKey: DriverDocumentKey,
+  draft: DriverDocumentDraft
+): LocalDriverOnboardingBundle {
+  const bundle = loadLocalDriverOnboarding(profileKey);
+  if (!bundle.application) return bundle;
+  const nextDocs: Partial<Record<DriverDocumentKey, DriverDocumentRecord>> = {
+    ...bundle.documents,
+    [docKey]: {
+      uid: bundle.application.uid,
+      docKey,
+      fileName: draft.fileName.trim().slice(0, 160),
+      mimeType: draft.mimeType,
+      fileSizeBytes: Math.max(1, Math.min(MAX_UPLOAD_FILE_BYTES, Math.round(draft.fileSizeBytes))),
+      sourceKind: draft.sourceKind,
+      previewDataUrl: draft.previewDataUrl.slice(0, MAX_PREVIEW_DATA_URL_LENGTH),
+      status: 'pending',
+      rejectionReason: '',
+      createdAt: null,
+      updatedAt: null,
+    },
+  };
+  const nextApp: DriverApplicationRecord = {
+    ...bundle.application,
+    status: 'pending_review',
+    reviewNote: 'Otrzymaliśmy poprawiony dokument. Ponowna weryfikacja potrwa do 24 godzin.',
+  };
+  const nextBundle: LocalDriverOnboardingBundle = { application: nextApp, documents: nextDocs };
+  saveLocalDriverOnboarding(profileKey, nextBundle);
+  return nextBundle;
+}
+
+export function advanceVerificationSimulationLocal(
+  profileKey: string,
+  mode: 'request_fix' | 'approve_all'
+): LocalDriverOnboardingBundle {
+  const bundle = loadLocalDriverOnboarding(profileKey);
+  if (!bundle.application) return bundle;
+  const nextDocs: Partial<Record<DriverDocumentKey, DriverDocumentRecord>> = { ...bundle.documents };
+  for (const spec of DRIVER_DOCUMENT_SPECS) {
+    const needsFix = mode === 'request_fix' && spec.key === 'registration_taxi_oc';
+    const existing = nextDocs[spec.key];
+    nextDocs[spec.key] = {
+      uid: bundle.application.uid,
+      docKey: spec.key,
+      fileName: existing?.fileName || spec.gameArchiveFileName,
+      mimeType: existing?.mimeType || spec.gameArchiveMime,
+      fileSizeBytes: existing?.fileSizeBytes || spec.gameArchiveSizeBytes,
+      sourceKind: existing?.sourceKind || 'game_archive',
+      previewDataUrl: existing?.previewDataUrl || '',
+      status: needsFix ? 'needs_fix' : 'approved',
+      rejectionReason: needsFix
+        ? 'Pieczątka TAXI w dowodzie rejestracyjnym jest częściowo nieczytelna. Prześlij wyraźniejsze zdjęcie lub plik PDF.'
+        : '',
+      createdAt: null,
+      updatedAt: null,
+    };
+  }
+  const nextApp: DriverApplicationRecord = {
+    ...bundle.application,
+    status: mode === 'request_fix' ? 'action_required' : 'approved',
+    reviewNote:
+      mode === 'request_fix'
+        ? '5 z 6 dokumentów zaakceptowano. Popraw jeden załącznik oznaczony poniżej, aby aktywować konto kierowcy.'
+        : 'Gratulacje! Wszystkie dokumenty zostały pozytywnie zweryfikowane. Twoje konto kierowcy Uber Drive jest aktywne.',
+  };
+  const nextBundle: LocalDriverOnboardingBundle = { application: nextApp, documents: nextDocs };
+  saveLocalDriverOnboarding(profileKey, nextBundle);
+  return nextBundle;
 }
 
 function generateApplicationNumber(): string {

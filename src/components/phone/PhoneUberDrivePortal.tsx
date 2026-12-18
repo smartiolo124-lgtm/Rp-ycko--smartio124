@@ -30,19 +30,27 @@ import {
   X,
 } from 'lucide-react';
 import { auth } from '../../firebase';
-import { ensureUberDriverState } from '../../game/uberDriverSystem';
+import {
+  ensureUberDriverState,
+  syncUberPortalApprovalToSave,
+} from '../../game/uberDriverSystem';
 import type { SaveGame } from '../../game/types';
 import {
   advanceVerificationSimulationInCloud,
+  advanceVerificationSimulationLocal,
   createGameArchiveDocumentDraft,
   DRIVER_DOCUMENT_SPECS,
   FLEET_PARTNER_SUGGESTIONS,
   formatFileSizePL,
+  isVerifiedCloudUser,
+  loadLocalDriverOnboarding,
   POLISH_DRIVER_CITIES,
   processUploadedDriverFile,
+  reuploadDriverDocumentLocal,
   reuploadDriverDocumentToCloud,
   signInDriverWithGoogle,
   signOutDriver,
+  submitDriverApplicationLocal,
   submitDriverApplicationToCloud,
   subscribeDriverOnboarding,
   validateStep1Personal,
@@ -190,9 +198,19 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ kind: 'ok' | 'info' | 'err'; text: string } | null>(null);
 
-  // Cloud state from Firestore
-  const [application, setApplication] = useState<DriverApplicationRecord | null>(null);
+  const localProfileKey = useMemo(() => {
+    const raw = (save.playerName || 'default').trim().toLowerCase();
+    return raw.replace(/[^a-z0-9_-]+/g, '_') || 'default';
+  }, [save.playerName]);
+
+  // Cloud state from Firestore + local persistence fallback
+  const [cloudApplication, setCloudApplication] = useState<DriverApplicationRecord | null>(null);
   const [cloudDocs, setCloudDocs] = useState<Partial<Record<DriverDocumentKey, DriverDocumentRecord>>>({});
+  const [localBundle, setLocalBundle] = useState(() => loadLocalDriverOnboarding(localProfileKey));
+
+  const usingCloudSession = Boolean(isVerifiedCloudUser(firebaseUser) && (cloudApplication || !localBundle.application));
+  const application = cloudApplication || localBundle.application;
+  const activeDocs = cloudApplication ? cloudDocs : localBundle.documents;
 
   // Local navigation & 5-step wizard state
   const [view, setView] = useState<PortalView>('landing');
@@ -215,6 +233,10 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
     [save.ownedCars]
   );
 
+  useEffect(() => {
+    setLocalBundle(loadLocalDriverOnboarding(localProfileKey));
+  }, [localProfileKey]);
+
   // Subscribe to Firebase Auth state
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
@@ -223,8 +245,8 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
       if (user?.email) {
         setForm((prev) => (prev.email ? prev : { ...prev, email: user.email || '' }));
       }
-      if (!user) {
-        setApplication(null);
+      if (!user || !isVerifiedCloudUser(user)) {
+        setCloudApplication(null);
         setCloudDocs({});
         setCloudLoading(false);
       }
@@ -232,10 +254,13 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
     return unsub;
   }, []);
 
-  // Attach Firestore real-time listeners strictly after authReady && user.uid
+  // Attach Firestore real-time listeners strictly for verified Google accounts
   useEffect(() => {
     const uid = firebaseUser?.uid;
-    if (!authReady || !uid) return;
+    if (!authReady || !uid || !isVerifiedCloudUser(firebaseUser)) {
+      setCloudLoading(false);
+      return;
+    }
 
     setCloudLoading(true);
     setCloudError(null);
@@ -243,7 +268,7 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
     const unsubscribe = subscribeDriverOnboarding(
       uid,
       (appRecord) => {
-        setApplication(appRecord);
+        setCloudApplication(appRecord);
       },
       (docsMap) => {
         setCloudDocs(docsMap);
@@ -253,38 +278,28 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
       },
       (err) => {
         setCloudLoading(false);
-        setCloudError(err.message);
+        // Ignore Firestore permission errors silently if fallback local profile exists
+        if (!localBundle.application) {
+          setCloudError(err.message);
+        }
       }
     );
 
     return unsubscribe;
-  }, [authReady, firebaseUser?.uid]);
+  }, [authReady, firebaseUser, localBundle.application]);
 
-  // Mirror verified driver status into game save once (no render loops)
+  // Mirror driver onboarding & full approval activation into game save
   useEffect(() => {
     if (!onUpdateSave || !application) return;
-    const syncKey = `${application.applicationNumber}:${application.status}:${application.vehiclePlate}`;
+    const currentUber = ensureUberDriverState(save);
+    const syncKey = `${application.applicationNumber}:${application.status}:${application.vehiclePlate}:${currentUber.accountVerifiedActive ? '1' : '0'}`;
     if (lastSyncedAppKeyRef.current === syncKey) return;
     lastSyncedAppKeyRef.current = syncKey;
 
-    const currentUber = ensureUberDriverState(save);
-    if (
-      currentUber.onboardingStatus === application.status &&
-      currentUber.onboardingApplicationNumber === application.applicationNumber
-    ) {
-      return;
+    const nextSave = syncUberPortalApprovalToSave(save, application);
+    if (nextSave !== save) {
+      onUpdateSave(nextSave);
     }
-
-    onUpdateSave({
-      ...save,
-      uberDriver: {
-        ...currentUber,
-        onboardingStatus: application.status,
-        onboardingApplicationNumber: application.applicationNumber,
-        onboardingCity: application.city,
-        onboardingVehicleLabel: `${application.vehicleMake} ${application.vehicleModel} (${application.vehiclePlate})`,
-      },
-    });
   }, [application, onUpdateSave, save]);
 
   const scrollToTop = () => {
@@ -324,9 +339,9 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes('popup-closed-by-user')) {
-        showToast('info', 'Okno logowania Google zostało zamknięte.');
+        showToast('info', 'Logowanie Google anulowane — możesz złożyć wniosek bezpośrednio w trybie lokalnym.');
       } else {
-        showToast('err', 'Nie udało się zalogować kontem Google. Spróbuj ponownie.');
+        showToast('info', msg || 'Logowanie Google niedostępne — rejestracja zapisze się lokalnie w profilu gry.');
       }
     } finally {
       setAuthBusy(false);
@@ -477,7 +492,7 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
   };
 
   const handleSubmitApplication = async () => {
-    // Re-validate all 5 steps defensively before writing to Firestore
+    // Re-validate all 5 steps defensively before saving
     const allErrors: StepValidationErrors = {
       ...validateStep1Personal(form),
       ...validateStep2Cooperation(form),
@@ -495,22 +510,30 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
     setSubmitBusy(true);
     setCloudError(null);
     try {
-      let activeUser = firebaseUser;
-      if (!activeUser) {
-        activeUser = await signInDriverWithGoogle();
+      if (isVerifiedCloudUser(firebaseUser) && firebaseUser) {
+        try {
+          const appNumber = await submitDriverApplicationToCloud(firebaseUser.uid, form, draftDocs);
+          showToast('ok', `Zgłoszenie ${appNumber} zostało wysłane do weryfikacji!`);
+          setView('status');
+          scrollToTop();
+          return;
+        } catch {
+          // Graceful fallback to local onboarding profile if Firestore write fails
+        }
       }
-      const appNumber = await submitDriverApplicationToCloud(activeUser.uid, form, draftDocs);
-      showToast('ok', `Zgłoszenie ${appNumber} zostało wysłane do weryfikacji!`);
+
+      const bundle = submitDriverApplicationLocal(localProfileKey, form, draftDocs);
+      setLocalBundle(bundle);
+      showToast(
+        'ok',
+        `Zgłoszenie ${bundle.application?.applicationNumber || ''} zostało przyjęte do weryfikacji!`
+      );
       setView('status');
       scrollToTop();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('popup-closed-by-user')) {
-        showToast('info', 'Zaloguj się kontem Google, aby zapisać zgłoszenie w chmurze.');
-      } else {
-        setCloudError(msg);
-        showToast('err', 'Nie udało się zapisać zgłoszenia w Firebase. Spróbuj ponownie.');
-      }
+      setCloudError(msg);
+      showToast('err', 'Nie udało się zapisać zgłoszenia. Sprawdź dane i spróbuj ponownie.');
     } finally {
       setSubmitBusy(false);
     }
@@ -521,7 +544,6 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
     file: File | null,
     useArchive = false
   ) => {
-    if (!firebaseUser) return;
     setReuploadingKey(spec.key);
     try {
       let draft: DriverDocumentDraft | undefined;
@@ -540,7 +562,12 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
       }
       if (!draft) return;
 
-      await reuploadDriverDocumentToCloud(firebaseUser.uid, spec.key, draft);
+      if (cloudApplication && isVerifiedCloudUser(firebaseUser) && firebaseUser) {
+        await reuploadDriverDocumentToCloud(firebaseUser.uid, spec.key, draft);
+      } else {
+        const nextBundle = reuploadDriverDocumentLocal(localProfileKey, spec.key, draft);
+        setLocalBundle(nextBundle);
+      }
       showToast('ok', `Przesłano poprawiony dokument: ${spec.title}.`);
     } catch (err) {
       setCloudError(err instanceof Error ? err.message : String(err));
@@ -551,10 +578,19 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
   };
 
   const handleSimulateVerification = async (mode: 'request_fix' | 'approve_all') => {
-    if (!firebaseUser || !application) return;
+    if (!application) return;
     setSimBusy(true);
     try {
-      await advanceVerificationSimulationInCloud(firebaseUser.uid, mode);
+      if (cloudApplication && isVerifiedCloudUser(firebaseUser) && firebaseUser) {
+        await advanceVerificationSimulationInCloud(firebaseUser.uid, mode);
+      } else {
+        const nextBundle = advanceVerificationSimulationLocal(localProfileKey, mode);
+        setLocalBundle(nextBundle);
+        if (mode === 'approve_all' && nextBundle.application && onUpdateSave) {
+          const synced = syncUberPortalApprovalToSave(save, nextBundle.application);
+          if (synced !== save) onUpdateSave(synced);
+        }
+      }
       showToast(
         mode === 'approve_all' ? 'ok' : 'info',
         mode === 'approve_all'
@@ -575,25 +611,22 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
     let pending = 0;
     let needsFix = 0;
     for (const spec of DRIVER_DOCUMENT_SPECS) {
-      const rec = cloudDocs[spec.key];
+      const rec = activeDocs[spec.key];
       const st = rec?.status || 'pending';
       if (st === 'approved') approved += 1;
       else if (st === 'needs_fix') needsFix += 1;
       else pending += 1;
     }
     return { approved, pending, needsFix, total: DRIVER_DOCUMENT_SPECS.length };
-  }, [cloudDocs]);
+  }, [activeDocs]);
 
   const uploadedDraftCount = useMemo(
     () => DRIVER_DOCUMENT_SPECS.filter((s) => Boolean(draftDocs[s.key])).length,
     [draftDocs]
   );
 
-  // If user clicked into status view while logged in and has no application yet, show friendly CTA
-  const effectiveView: PortalView =
-    view === 'status' && authReady && firebaseUser && !cloudLoading && !application
-      ? 'status'
-      : view;
+  // Keep status view accessible for both cloud and local applications
+  const effectiveView: PortalView = view;
 
   return (
     <div className="flex-1 flex flex-col h-full bg-[#090C0B] text-zinc-100 overflow-hidden select-none">
@@ -618,7 +651,7 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
         </button>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {firebaseUser ? (
+          {(usingCloudSession || application) ? (
             <>
               <button
                 type="button"
@@ -630,15 +663,17 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
               >
                 {application ? 'Status konta' : 'Formularz'}
               </button>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                disabled={authBusy}
-                title="Wyloguj się"
-                className="min-h-[36px] min-w-[36px] rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-400 hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
+              {firebaseUser && (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  disabled={authBusy}
+                  title="Wyloguj się"
+                  className="min-h-[36px] min-w-[36px] rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-400 hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              )}
             </>
           ) : (
             <button
@@ -749,7 +784,7 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      if (firebaseUser) {
+                      if (application || isVerifiedCloudUser(firebaseUser)) {
                         setView('status');
                         scrollToTop();
                       } else {
@@ -1751,32 +1786,46 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
                   Pobieranie statusu Twojego zgłoszenia z chmury...
                 </p>
               </div>
-            ) : !firebaseUser ? (
+            ) : !application && !isVerifiedCloudUser(firebaseUser) ? (
               <div className="rounded-2xl bg-[#111614] border border-white/10 p-5 text-center space-y-4">
                 <div className="w-11 h-11 mx-auto rounded-2xl bg-lime-400/15 border border-lime-400/30 flex items-center justify-center text-lime-400">
                   <LogIn className="w-5 h-5" />
                 </div>
                 <div className="space-y-1">
                   <h2 className="font-display text-base font-bold text-white">
-                    Zaloguj się, aby sprawdzić status
+                    Brak wysłanego zgłoszenia
                   </h2>
                   <p className="text-xs text-zinc-400 leading-relaxed">
-                    Użyj konta Google powiązanego z Twoim zgłoszeniem kierowcy Uber Drive.
+                    Wypełnij szybki formularz rejestracyjny (zapisze się od razu w Twoim profilu) lub zaloguj się kontem Google, aby pobrać status z chmury.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleGoogleSignIn(true)}
-                  disabled={authBusy}
-                  className="w-full min-h-[48px] rounded-xl bg-lime-400 hover:bg-lime-300 text-neutral-950 font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                >
-                  {authBusy ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <LogIn className="w-4 h-4" />
-                  )}
-                  <span>Zaloguj się przez Google</span>
-                </button>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep(1);
+                      setView('register');
+                      scrollToTop();
+                    }}
+                    className="w-full min-h-[48px] rounded-xl bg-lime-400 hover:bg-lime-300 text-neutral-950 font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <span>Zarejestruj się jako kierowca</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleGoogleSignIn(true)}
+                    disabled={authBusy}
+                    className="w-full min-h-[44px] rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 font-semibold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    {authBusy ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <LogIn className="w-4 h-4" />
+                    )}
+                    <span>Zaloguj się przez Google (chmura)</span>
+                  </button>
+                </div>
               </div>
             ) : !application ? (
               <div className="rounded-2xl bg-[#111614] border border-white/10 p-5 text-center space-y-4">
@@ -1788,7 +1837,7 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
                     Brak wysłanego zgłoszenia
                   </h2>
                   <p className="text-xs text-zinc-400 leading-relaxed">
-                    Na koncie <span className="text-zinc-200">{firebaseUser.email}</span> nie ma jeszcze aktywnej rejestracji kierowcy Uber Drive.
+                    Na koncie <span className="text-zinc-200">{firebaseUser?.email}</span> nie ma jeszcze aktywnej rejestracji kierowcy Uber Drive.
                   </p>
                 </div>
                 <button
@@ -1896,7 +1945,7 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
 
                   <div className="space-y-2">
                     {DRIVER_DOCUMENT_SPECS.map((spec) => {
-                      const rec = cloudDocs[spec.key];
+                      const rec = activeDocs[spec.key];
                       const st = rec?.status || 'pending';
                       const isBusy = reuploadingKey === spec.key;
 
@@ -2018,7 +2067,13 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
                   {application.status === 'approved' && onOpenUberApp && (
                     <button
                       type="button"
-                      onClick={onOpenUberApp}
+                      onClick={() => {
+                        if (onUpdateSave) {
+                          const synced = syncUberPortalApprovalToSave(save, application);
+                          if (synced !== save) onUpdateSave(synced);
+                        }
+                        onOpenUberApp();
+                      }}
                       className="w-full min-h-[48px] rounded-xl bg-lime-400 hover:bg-lime-300 text-neutral-950 font-extrabold text-xs flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer transition-colors shadow-lg shadow-lime-400/15"
                     >
                       <Car className="w-4 h-4 shrink-0" />
@@ -2032,6 +2087,10 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
                       type="button"
                       disabled={application.status !== 'approved'}
                       onClick={() => {
+                        if (onUpdateSave) {
+                          const synced = syncUberPortalApprovalToSave(save, application);
+                          if (synced !== save) onUpdateSave(synced);
+                        }
                         showToast(
                           'ok',
                           'Aplikacja Uber Drive (Android / Google Play) jest gotowa na Twoim telefonie!'
@@ -2059,6 +2118,10 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
                       type="button"
                       disabled={application.status !== 'approved'}
                       onClick={() => {
+                        if (onUpdateSave) {
+                          const synced = syncUberPortalApprovalToSave(save, application);
+                          if (synced !== save) onUpdateSave(synced);
+                        }
                         showToast(
                           'ok',
                           'Aplikacja Uber Drive (iOS / App Store) jest gotowa na Twoim telefonie!'

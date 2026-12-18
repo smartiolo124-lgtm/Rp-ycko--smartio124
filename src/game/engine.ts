@@ -142,6 +142,7 @@ import {
   getPhoneInsuranceOption,
   PhoneColorId,
   PhoneInsuranceTier,
+  pickRandomStarterPhone,
 } from './phones';
 import {
   BIKE_SHOP_CATALOG,
@@ -582,9 +583,11 @@ export function createNewSaveGame(
       ? parentsVehicles.map((v) => v.label).join(', ')
       : 'Brak samochodu w domu';
 
+  const starterPhone = pickRandomStarterPhone(3500);
+
   const startEventDesc = isTeenPost8th
-    ? `Start w wieku 14 lat po 8. klasie SP · Dom rodzinny (${zoneMeta.label}): ${familyProfile.residence.address} · Sytuacja rodziny: ${tierMeta.label} · Auta rodziców: ${carsSummary}${businessSummary} · Znajomi: ${friendsOpt.shortLabel}.`
-    : `Start w wieku ${safeAge} lat · Dom rodzinny: ${familyProfile.residence.address} · Rodzina: ${famOpt.shortLabel} (${tierMeta.label}) · Znajomi: ${friendsOpt.shortLabel}. Kapitał startowy: ${formatPLN(startingCash)}.`;
+    ? `Start w wieku 14 lat po 8. klasie SP · Dom rodzinny (${zoneMeta.label}): ${familyProfile.residence.address} · Sytuacja rodziny: ${tierMeta.label} · Auta rodziców: ${carsSummary}${businessSummary} · Znajomi: ${friendsOpt.shortLabel} · Startowy telefon: ${starterPhone.phone.name} (${formatPLN(starterPhone.phone.price)}).`
+    : `Start w wieku ${safeAge} lat · Dom rodzinny: ${familyProfile.residence.address} · Rodzina: ${famOpt.shortLabel} (${tierMeta.label}) · Znajomi: ${friendsOpt.shortLabel}. Kapitał startowy: ${formatPLN(startingCash)} · Startowy telefon: ${starterPhone.phone.name} (${formatPLN(starterPhone.phone.price)}).`;
 
   const initialSaveWithAutoCheck: SaveGame = {
     slotId,
@@ -697,13 +700,13 @@ export function createNewSaveGame(
     casinoWon: 0,
     casinoRounds: 0,
     casinoHistory: [],
-    activePhoneId: DEFAULT_PHONE_ID,
-    ownedPhoneIds: [DEFAULT_PHONE_ID],
+    activePhoneId: starterPhone.phone.id,
+    ownedPhoneIds: [starterPhone.phone.id],
     stolenVictimPhones: [],
     ownedPhones: [
       {
-        phoneId: DEFAULT_PHONE_ID,
-        colorId: DEFAULT_PHONE_COLOR_ID,
+        phoneId: starterPhone.phone.id,
+        colorId: starterPhone.colorId,
         insuranceTier: 'brak',
         batteryHealthPct: 100,
         maxChargeCapPct: 100,
@@ -713,7 +716,7 @@ export function createNewSaveGame(
         carChargeMinutes: 0,
         zeroDrainCount: 0,
         purchaseDate: startDate,
-        purchasePricePaid: getPhoneById(DEFAULT_PHONE_ID).price,
+        purchasePricePaid: starterPhone.phone.price,
         standardClaimRejectedBattery: false,
         standardClaimRejectedScreen: false,
         lastClaimRejectionReason: null,

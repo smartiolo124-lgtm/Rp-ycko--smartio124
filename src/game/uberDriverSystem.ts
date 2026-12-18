@@ -428,10 +428,15 @@ export function evaluateCarUberEligibility(
 export function getActivePlayerUberCar(save: SaveGame): OwnedCar | null {
   if (!Array.isArray(save.ownedCars) || save.ownedCars.length === 0) return null;
   if (save.selectedCarId) {
-    const found = save.ownedCars.find((c) => c.id === save.selectedCarId);
-    if (found) return found;
+    const selected = save.ownedCars.find((c) => c.id === save.selectedCarId);
+    if (selected && !selected.confiscatedByPolice) return selected;
   }
-  return save.ownedCars[0] || null;
+  const eligibleCar = save.ownedCars.find(
+    (c) => !c.confiscatedByPolice && evaluateCarUberEligibility(c, save.currentDate).eligible
+  );
+  if (eligibleCar) return eligibleCar;
+  const usableCar = save.ownedCars.find((c) => !c.confiscatedByPolice);
+  return usableCar || save.ownedCars[0] || null;
 }
 
 export function getUberDriverQualificationStatus(save: SaveGame): UberDriverQualificationStatus {
@@ -828,6 +833,134 @@ export function verifyAndActivateUberDriver(save: SaveGame): {
       ].slice(0, 50),
     },
     message,
+  };
+}
+
+export function syncUberPortalApprovalToSave(
+  save: SaveGame,
+  portalApp: {
+    applicationNumber: string;
+    status: 'pending_review' | 'action_required' | 'approved';
+    city: string;
+    cooperationType?: 'jdg' | 'fleet_partner';
+    partnerCode?: string;
+    vehicleMake: string;
+    vehicleModel: string;
+    vehiclePlate: string;
+  }
+): SaveGame {
+  const currentUber = ensureUberDriverState(save);
+  const vehicleLabel = `${portalApp.vehicleMake} ${portalApp.vehicleModel} (${portalApp.vehiclePlate})`;
+
+  if (portalApp.status !== 'approved') {
+    if (
+      currentUber.onboardingStatus === portalApp.status &&
+      currentUber.onboardingApplicationNumber === portalApp.applicationNumber &&
+      currentUber.onboardingVehicleLabel === vehicleLabel
+    ) {
+      return save;
+    }
+    return {
+      ...save,
+      uberDriver: {
+        ...currentUber,
+        onboardingStatus: portalApp.status,
+        onboardingApplicationNumber: portalApp.applicationNumber,
+        onboardingCity: portalApp.city,
+        onboardingVehicleLabel: vehicleLabel,
+      },
+    };
+  }
+
+  const validUntil = addDaysISO(save.currentDate, 365);
+  const activeCar = getActivePlayerUberCar(save);
+  const carEligible = evaluateCarUberEligibility(activeCar, save.currentDate).eligible;
+  const nowTime = formatTimeClock(save.currentTimeMinutes);
+
+  const isJdg = portalApp.cooperationType === 'jdg';
+  const matchedPartner =
+    UBER_FLEET_PARTNERS.find(
+      (p) =>
+        portalApp.partnerCode &&
+        (p.id.toLowerCase() === portalApp.partnerCode.toLowerCase() ||
+          p.name.toLowerCase().includes(portalApp.partnerCode.toLowerCase()))
+    ) || UBER_FLEET_PARTNERS[0];
+
+  const nextCooperationMode: UberCooperationMode =
+    currentUber.cooperationMode && currentUber.cooperationMode !== 'none'
+      ? currentUber.cooperationMode
+      : isJdg
+        ? 'taxi_license'
+        : 'fleet_partner';
+
+  const nextTaxiLicenseActive =
+    nextCooperationMode === 'taxi_license' ? true : Boolean(currentUber.taxiLicenseActive);
+  const nextTaxiLicenseNumber =
+    nextCooperationMode === 'taxi_license'
+      ? currentUber.taxiLicenseNumber || `TAXI-PL-${Math.floor(10000 + Math.random() * 89999)}`
+      : currentUber.taxiLicenseNumber;
+
+  const nextFleetId =
+    nextCooperationMode === 'fleet_partner'
+      ? currentUber.fleetPartnerId || matchedPartner.id
+      : null;
+  const nextFleetName =
+    nextCooperationMode === 'fleet_partner'
+      ? currentUber.fleetPartnerName || matchedPartner.name
+      : null;
+  const nextFleetComm =
+    nextCooperationMode === 'fleet_partner'
+      ? currentUber.fleetPartnerCommissionPct ?? matchedPartner.commissionPct
+      : 0;
+
+  if (
+    currentUber.onboardingStatus === 'approved' &&
+    currentUber.onboardingApplicationNumber === portalApp.applicationNumber &&
+    currentUber.accountVerifiedActive &&
+    currentUber.medicalExamPassed &&
+    currentUber.psychExamPassed &&
+    currentUber.cooperationMode !== 'none'
+  ) {
+    return save;
+  }
+
+  return {
+    ...save,
+    uberDriver: {
+      ...currentUber,
+      onboardingStatus: 'approved',
+      onboardingApplicationNumber: portalApp.applicationNumber,
+      onboardingCity: portalApp.city,
+      onboardingVehicleLabel: vehicleLabel,
+      medicalExamPassed: true,
+      medicalExamDate: currentUber.medicalExamDate || save.currentDate,
+      medicalExamValidUntilDate: currentUber.medicalExamValidUntilDate || validUntil,
+      psychExamPassed: true,
+      psychExamDate: currentUber.psychExamDate || save.currentDate,
+      psychExamValidUntilDate: currentUber.psychExamValidUntilDate || validUntil,
+      cooperationMode: nextCooperationMode,
+      taxiLicenseActive: nextTaxiLicenseActive,
+      taxiLicenseNumber: nextTaxiLicenseNumber,
+      taxiLicenseIssuedDate:
+        nextCooperationMode === 'taxi_license'
+          ? currentUber.taxiLicenseIssuedDate || save.currentDate
+          : currentUber.taxiLicenseIssuedDate,
+      fleetPartnerId: nextFleetId,
+      fleetPartnerName: nextFleetName,
+      fleetPartnerCommissionPct: nextFleetComm,
+      accountVerifiedActive: true,
+      verifiedDate: currentUber.verifiedDate || save.currentDate,
+      isOnline: carEligible ? true : Boolean(currentUber.isOnline),
+      currentShift:
+        carEligible && !currentUber.currentShift
+          ? {
+              ridesCompleted: 0,
+              earnedPln: 0,
+              startedDate: save.currentDate,
+              startedTimeLabel: nowTime,
+            }
+          : currentUber.currentShift,
+    },
   };
 }
 
@@ -1412,9 +1545,13 @@ export function generateUberPassengerOrders(
     const pickup = poolFrom[Math.floor(Math.random() * poolFrom.length)];
     let dropoff = poolTo[Math.floor(Math.random() * poolTo.length)];
     let guard = 0;
-    while (dropoff.id === pickup.id && guard < 15) {
+    while (dropoff.id === pickup.id && guard < 25) {
       dropoff = allAddresses[Math.floor(Math.random() * allAddresses.length)];
       guard++;
+    }
+    if (dropoff.id === pickup.id) {
+      const fallback = allAddresses.find((a) => a.id !== pickup.id);
+      if (fallback) dropoff = fallback;
     }
 
     const profile =
@@ -1546,7 +1683,7 @@ export function startUberDriverRide(
       message: 'Jesteś obecnie OFFLINE. Włącz dostępność kierowcy (ONLINE), aby przyjąć kurs.',
     };
   }
-  if (qual.carCheck.fuelPct < 8) {
+  if (qual.carCheck.fuelPct < 5) {
     return {
       nextSave: save,
       started: false,
@@ -1717,12 +1854,11 @@ export function completeUberDriverRide(
   const totalEarnedPln = Math.max(10, baseFarePln - partnerCommissionPln + tipPln);
 
   const currentMins = save.currentTimeMinutes ?? 540;
-  const elapsedGameMins = Math.max(
-    active.estimatedMinutes,
+  const rawElapsedMins =
     currentMins >= active.startedAtTimeMinutes
       ? currentMins - active.startedAtTimeMinutes
-      : active.estimatedMinutes
-  );
+      : 1440 - active.startedAtTimeMinutes + currentMins;
+  const elapsedGameMins = Math.max(active.estimatedMinutes, rawElapsedMins);
 
   const timeLabel = formatTimeClock(currentMins);
 

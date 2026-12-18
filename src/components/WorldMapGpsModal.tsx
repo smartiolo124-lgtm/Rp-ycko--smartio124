@@ -1247,6 +1247,61 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                       );
                     })}
 
+                  {/* Active Uber Driver Ride Pin (pickup or dropoff) */}
+                  {save?.uberDriver?.activeRide && (() => {
+                    const ride = save.uberDriver.activeRide;
+                    const isPickup = ride.stage === 'to_pickup';
+                    const ux = isPickup ? ride.pickupX : ride.dropoffX;
+                    const uy = isPickup ? ride.pickupY : ride.dropoffY;
+                    const zScale = Math.sqrt(mapZoom);
+                    const colorHex = isPickup ? '#38bdf8' : '#10b981';
+                    const labelText = isPickup
+                      ? `🙋 UBER Odbiór: ${ride.passengerName}`
+                      : `🏁 UBER Cel: ${ride.dropoffName}`;
+                    return (
+                      <g
+                        data-poi-pin="true"
+                        className="cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onSelectCustomDestination) {
+                            onSelectCustomDestination({ x: ux, y: uy, label: labelText });
+                          }
+                        }}
+                      >
+                        <circle
+                          cx={ux}
+                          cy={uy}
+                          r={880 / zScale}
+                          fill={isPickup ? 'rgba(56, 189, 248, 0.28)' : 'rgba(16, 185, 129, 0.28)'}
+                          stroke={colorHex}
+                          strokeWidth={75 / zScale}
+                        />
+                        <circle
+                          cx={ux}
+                          cy={uy}
+                          r={400 / zScale}
+                          fill={colorHex}
+                          stroke="#ffffff"
+                          strokeWidth={85 / zScale}
+                        />
+                        <text
+                          x={ux}
+                          y={uy - 540 / zScale}
+                          fill={isPickup ? '#bae6fd' : '#a7f3d0'}
+                          stroke="#090d16"
+                          strokeWidth={120 / zScale}
+                          paintOrder="stroke"
+                          fontSize={330 / zScale}
+                          fontWeight={900}
+                          textAnchor="middle"
+                        >
+                          {labelText}
+                        </text>
+                      </g>
+                    );
+                  })()}
+
                   {/* Custom Arbitrary Map Point Pin */}
                   {displayedCustomDest && (
                     <g pointerEvents="none">

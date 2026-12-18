@@ -29,9 +29,11 @@ import {
   DriverRobberyCrimeRecord,
   LegalState,
   LifeEventItem,
+  PendingPoliceRobberyReport,
   RestraintMode,
   SaveGame,
   StolenVehicleCrimeRecord,
+  StolenVictimPhoneRecord,
 } from './types';
 
 export type DriverPersonality =
@@ -4140,6 +4142,378 @@ export function resolveForcedRideOnlineLoan(
     message,
   };
 }
+
+export interface StolenCarSearchResult {
+  totalCashGained: number;
+  foundDocuments: boolean;
+  foundGpsTracker: boolean;
+  compartments: {
+    glovebox: string;
+    cabin: string;
+    trunk: string;
+  };
+}
+
+export interface UrgentPhonePretextOption {
+  id: 'breakdown' | 'accident' | 'fine' | 'hospital';
+  icon: string;
+  label: string;
+  buildMessage: (params: {
+    victimFirstName: string;
+    vehicleLabel: string;
+    amount: number;
+  }) => string;
+}
+
+export const URGENT_PHONE_PRETEXTS: UrgentPhonePretextOption[] = [
+  {
+    id: 'breakdown',
+    icon: '🔧',
+    label: 'Awaria auta w trasie',
+    buildMessage: ({ victimFirstName, vehicleLabel, amount }) =>
+      `Hej, tu ${victimFirstName}. Padło mi ${vehicleLabel} na trasie pod miastem, laweta/mechanik chce ${amount.toLocaleString('pl-PL')} zł na już, a karta mi nie przechodzi. Przelej proszę BLIKiem, oddam jak wrócę!`,
+  },
+  {
+    id: 'fine',
+    icon: '🚓',
+    label: 'Pilny mandat / kaucja',
+    buildMessage: ({ victimFirstName, vehicleLabel, amount }) =>
+      `Słuchaj, zatrzymała mnie drogówka w ${vehicleLabel}, muszę opłacić ${amount.toLocaleString('pl-PL')} zł na miejscu, bo inaczej odholują auto. Wyślij proszę BLIKiem, wyjaśnię wszystko w domu!`,
+  },
+  {
+    id: 'accident',
+    icon: '💥',
+    label: 'Stłuczka bez policji',
+    buildMessage: ({ victimFirstName, vehicleLabel, amount }) =>
+      `Miałem lekką stłuczkę (${vehicleLabel}), dogadałem się z drugim kierowcą bez policji i zniżek, ale brakuje mi ${amount.toLocaleString('pl-PL')} zł gotówką/BLIKiem. Pomóż proszę teraz!`,
+  },
+  {
+    id: 'hospital',
+    icon: '🏥',
+    label: 'Nagły wydatek medyczny',
+    buildMessage: ({ victimFirstName, amount }) =>
+      `Cześć, to ja (${victimFirstName}). Pilna sprawa, jestem w przychodni prywatnej i muszę szybko dopłacić ${amount.toLocaleString('pl-PL')} zł za badania, bateria mi pada. Podeślij BLIK, proszę!`,
+  },
+];
+
+export function advancePendingCarjackingReports(
+  state: SaveGame,
+  elapsedMinutes: number
+): { nextState: SaveGame; highlight?: string } {
+  const pending = state.legal?.pendingPoliceRobberyReports || [];
+  if (pending.length === 0 || elapsedMinutes <= 0) {
+    return { nextState: state };
+  }
+
+  const stillPending: PendingPoliceRobberyReport[] = [];
+  const triggered: PendingPoliceRobberyReport[] = [];
+
+  for (const rep of pending) {
+    const rem = Math.max(0, (rep.remainingMinutes || 0) - elapsedMinutes);
+    if (rem > 0) {
+      stillPending.push({ ...rep, remainingMinutes: rem });
+    } else {
+      triggered.push(rep);
+    }
+  }
+
+  if (triggered.length === 0) {
+    return {
+      nextState: {
+        ...state,
+        legal: {
+          ...state.legal,
+          pendingPoliceRobberyReports: stillPending,
+        },
+      },
+    };
+  }
+
+  let workingState: SaveGame = {
+    ...state,
+    legal: {
+      ...state.legal,
+      pendingPoliceRobberyReports: stillPending,
+    },
+  };
+  let highlight: string | undefined;
+
+  for (const rep of triggered) {
+    const legalRes = escalateLegalForCarjacking(workingState, {
+      crimeTitle: rep.crimeTitle,
+      crimeDesc: rep.crimeDesc,
+      estimatedFine: rep.estimatedFine,
+      estimatedPrisonDays: rep.estimatedPrisonDays,
+      wantedDelta: rep.wantedDelta ?? 2,
+      reportedImmediately: true,
+      stolenPlate: rep.stolenPlate,
+      wasDaylight: rep.wasDaylight ?? true,
+      witnessesCount: rep.witnessesCount ?? 1,
+      isFailedVehicleTheft: rep.isFailedVehicleTheft,
+      victimVehicleLabel: rep.victimVehicleLabel,
+      victimVehicleValue: rep.victimVehicleValue,
+    });
+    workingState = {
+      ...workingState,
+      criminalRecordCount: (workingState.criminalRecordCount || 0) + (legalRes.reported ? 1 : 0),
+      legal: {
+        ...legalRes.nextLegal,
+        pendingPoliceRobberyReports: stillPending,
+      },
+    };
+    if (!highlight && legalRes.reported) {
+      highlight = `🚨 Poszkodowany dotarł do zabudowań i zgłosił napad na 112 (${rep.crimeTitle})!`;
+    }
+  }
+
+  return { nextState: workingState, highlight };
+}
+
+export function sendUrgentMoneyRequestFromVictimPhone(
+  state: SaveGame,
+  params: {
+    phoneId: string;
+    relativeId: string;
+    requestedAmount: number;
+    pretextId: UrgentPhonePretextOption['id'];
+    customMessage?: string;
+  }
+): {
+  nextState: SaveGame;
+  accepted: boolean;
+  policeTraceTriggered: boolean;
+  message: string;
+  error?: string;
+} {
+  const phones = state.stolenVictimPhones || [];
+  const phoneIdx = phones.findIndex((p) => p.id === params.phoneId);
+  if (phoneIdx < 0) {
+    return {
+      nextState: state,
+      accepted: false,
+      policeTraceTriggered: false,
+      message: '',
+      error: 'Nie znaleziono wybranego telefonu ofiary.',
+    };
+  }
+  const phone = phones[phoneIdx];
+  if (phone.disposedStatus !== 'active') {
+    return {
+      nextState: state,
+      accepted: false,
+      policeTraceTriggered: false,
+      message: '',
+      error: 'Ten telefon został już sprzedany lub wyrzucony.',
+    };
+  }
+
+  const relIdx = phone.relatives.findIndex((r) => r.id === params.relativeId);
+  if (relIdx < 0) {
+    return {
+      nextState: state,
+      accepted: false,
+      policeTraceTriggered: false,
+      message: '',
+      error: 'Nie wybrano kontaktu z książki adresowej.',
+    };
+  }
+  const rel = phone.relatives[relIdx];
+  if (rel.contacted) {
+    return {
+      nextState: state,
+      accepted: false,
+      policeTraceTriggered: false,
+      message: '',
+      error: `Do kontaktu ${rel.name} wysłano już wiadomość.`,
+    };
+  }
+
+  const cleanAmount = clampNum(Math.round(params.requestedAmount || 200), 50, 4000);
+  const pretext =
+    URGENT_PHONE_PRETEXTS.find((p) => p.id === params.pretextId) ?? URGENT_PHONE_PRETEXTS[0];
+  const victimFirst = phone.victimName.split(/\s+/)[0] || phone.victimName;
+  const sentText =
+    (params.customMessage || '').trim() ||
+    pretext.buildMessage({
+      victimFirstName: victimFirst,
+      vehicleLabel: phone.vehicleLabel,
+      amount: cleanAmount,
+    });
+
+  const priorAttempts = phone.relatives.filter((r) => r.contacted).length;
+  const ratio = cleanAmount / Math.max(100, rel.maxAmount);
+  const successProb = clampNum(
+    rel.trustBias - Math.max(0, ratio - 0.85) * 0.55 - priorAttempts * 0.14 - (phone.policeTraceTriggered ? 0.2 : 0),
+    0.08,
+    0.92
+  );
+  const accepted = Math.random() < successProb;
+  const receivedAmount = accepted ? cleanAmount : 0;
+
+  // Higher amounts and repeated SMS increase risk of SIM/police trace
+  const traceProb = clampNum(
+    (accepted ? 0.12 : 0.34) + priorAttempts * 0.16 + Math.max(0, ratio - 1) * 0.25,
+    0.08,
+    0.85
+  );
+  const newlyTraced = !phone.policeTraceTriggered && Math.random() < traceProb;
+  const policeTraceTriggered = phone.policeTraceTriggered || newlyTraced;
+
+  const replyText = accepted
+    ? `Już puszczam ${receivedAmount.toLocaleString('pl-PL')} zł BLIKiem, uważaj na siebie i odezwij się jak wrócisz!`
+    : newlyTraced
+      ? `To nie brzmi jak Ty... Dzwonię do Ciebie i zgłaszam podejrzenie kradzieży telefonu na policję!`
+      : `Przykro mi, nie mam teraz tyle na koncie ani jak wysłać BLIKiem.`;
+
+  const updatedRelatives = phone.relatives.map((r, idx) =>
+    idx === relIdx
+      ? {
+          ...r,
+          contacted: true,
+          status: (accepted ? 'accepted' : 'rejected') as 'accepted' | 'rejected',
+          requestedAmount: cleanAmount,
+          receivedAmount,
+          pretextId: params.pretextId,
+          sentText,
+          replyText,
+        }
+      : r
+  );
+
+  const updatedPhone: StolenVictimPhoneRecord = {
+    ...phone,
+    policeTraceTriggered,
+    relatives: updatedRelatives,
+  };
+  const nextPhones = phones.map((p, idx) => (idx === phoneIdx ? updatedPhone : p));
+
+  let nextLegal = state.legal;
+  if (newlyTraced) {
+    const legalRes = escalateLegalForCarjacking(state, {
+      crimeTitle: `Oszustwo BLIK ze skradzionego telefonu (${phone.victimName})`,
+      crimeDesc: `Bliska osoba ofiary (${rel.name}) powiadomiła służby po podejrzanym SMS-ie ze skradzionego aparatu ${phone.phoneModel}. Namierzanie BTS/SIM aktywne.`,
+      estimatedFine: 3800 + Math.round(cleanAmount * 0.5),
+      estimatedPrisonDays: 365,
+      wantedDelta: 1,
+      reportedImmediately: true,
+      stolenPlate: phone.plateNumber || undefined,
+      wasDaylight: true,
+      witnessesCount: 1,
+    });
+    nextLegal = legalRes.nextLegal;
+  }
+
+  const eventItem: LifeEventItem = {
+    id: makeUid('ev_vphone_sms'),
+    date: state.currentDate,
+    title: accepted
+      ? `📱💸 Wyłudzenie BLIK z telefonu ofiary: +${receivedAmount.toLocaleString('pl-PL')} zł`
+      : `📱❌ Odmowa przelewu BLIK (${rel.name})`,
+    description: accepted
+      ? `${rel.name} (${rel.relation} ofiary ${phone.victimName}) wysłał(a) ${receivedAmount.toLocaleString('pl-PL')} zł BLIKiem.${
+          newlyTraced ? ' Operator i policja namierzyły aktywną kartę SIM!' : ''
+        }`
+      : `${rel.name} odmówił(a) przelewu na ${cleanAmount.toLocaleString('pl-PL')} zł.${
+          newlyTraced ? ' Zgłoszono kradzież aparatu na policję!' : ''
+        }`,
+    tone: newlyTraced ? 'negative' : accepted ? 'positive' : 'warning',
+    amount: receivedAmount > 0 ? receivedAmount : undefined,
+  };
+
+  const nextBank = Math.round(((state.bankBalance || 0) + receivedAmount) * 100) / 100;
+  const nextState: SaveGame = {
+    ...state,
+    bankBalance: nextBank,
+    balance: nextBank,
+    illegalEarningsTotal: Math.round(((state.illegalEarningsTotal || 0) + receivedAmount) * 100) / 100,
+    criminalRecordCount: (state.criminalRecordCount || 0) + (newlyTraced ? 1 : 0),
+    stress: clampNum((state.stress || 0) + (newlyTraced ? 8 : 3), 0, 100),
+    legal: nextLegal,
+    stolenVictimPhones: nextPhones,
+    events: [eventItem, ...(state.events || [])].slice(0, 120),
+  };
+
+  const message = accepted
+    ? `💸 ${rel.name} wysłał(a) +${receivedAmount.toLocaleString('pl-PL')} zł BLIKiem na mBank!${
+        newlyTraced ? ' 🚨 Uwaga: wykryto ślad logowania SIM!' : ''
+      }`
+    : newlyTraced
+      ? `🚨 ${rel.name} nabrał(a) podejrzeń i zgłosił(a) kradzież telefonu na policję!`
+      : `💬 ${rel.name} odmówił(a) wysłania pieniędzy.`;
+
+  return {
+    nextState,
+    accepted,
+    policeTraceTriggered: newlyTraced,
+    message,
+  };
+}
+
+export function resolveStolenVictimPhoneDisposal(
+  state: SaveGame,
+  phoneId: string,
+  action: 'sell' | 'discard'
+): {
+  nextState: SaveGame;
+  message: string;
+  error?: string;
+} {
+  const phones = state.stolenVictimPhones || [];
+  const phone = phones.find((p) => p.id === phoneId);
+  if (!phone) {
+    return {
+      nextState: state,
+      message: '',
+      error: 'Nie znaleziono wskazanego telefonu.',
+    };
+  }
+  if (phone.disposedStatus !== 'active') {
+    return {
+      nextState: state,
+      message: '',
+      error: 'Ten telefon nie jest już aktywny w ekwipunku.',
+    };
+  }
+
+  const nextStatus: StolenVictimPhoneRecord['disposedStatus'] =
+    action === 'sell' ? 'sold' : 'discarded';
+  const gainedCash = action === 'sell' ? Math.max(150, Math.round(phone.phoneValuePln || 500)) : 0;
+  const nextPhones = phones.map((p) =>
+    p.id === phoneId ? { ...p, disposedStatus: nextStatus } : p
+  );
+
+  const eventItem: LifeEventItem = {
+    id: makeUid('ev_vphone_disp'),
+    date: state.currentDate,
+    title:
+      action === 'sell'
+        ? `📱💵 Sprzedano telefon ofiary paserowi: +${gainedCash.toLocaleString('pl-PL')} zł`
+        : `🗑️ Zniszczono i wyrzucono telefon ofiary (${phone.phoneModel})`,
+    description:
+      action === 'sell'
+        ? `Paser GSM odkupił ${phone.phoneModel} (${phone.victimName}) na części za ${gainedCash.toLocaleString('pl-PL')} zł w gotówce.`
+        : `Wyjęto kartę SIM i wyrzucono ${phone.phoneModel} do studzienki/kosza, usuwając ślad lokalizacji.`,
+    tone: action === 'sell' ? 'positive' : 'neutral',
+    amount: gainedCash > 0 ? gainedCash : undefined,
+  };
+
+  const nextState: SaveGame = {
+    ...state,
+    cashBalance: Math.round(((state.cashBalance || 0) + gainedCash) * 100) / 100,
+    illegalEarningsTotal: Math.round(((state.illegalEarningsTotal || 0) + gainedCash) * 100) / 100,
+    stolenVictimPhones: nextPhones,
+    events: [eventItem, ...(state.events || [])].slice(0, 120),
+  };
+
+  return {
+    nextState,
+    message:
+      action === 'sell'
+        ? `💵 Sprzedano ${phone.phoneModel} w skupie GSM za +${gainedCash.toLocaleString('pl-PL')} zł w gotówce!`
+        : `🗑️ Wyrzucono ${phone.phoneModel} — karta SIM i ślad lokalizacji zniknęły.`,
+  };
+}
+
 
 
 

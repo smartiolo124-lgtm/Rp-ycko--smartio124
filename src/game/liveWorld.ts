@@ -427,6 +427,7 @@ export interface HomeWorldLayout {
   walkPoint: Vec2;
   curbPoint: Vec2;
   drivewaySpot: Vec2 & { angle: number };
+  carParkSpots?: Array<Vec2 & { angle: number }>;
   roofHex: string;
   facadeHex: string;
   accentHex: string;

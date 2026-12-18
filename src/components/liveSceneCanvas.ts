@@ -462,6 +462,8 @@ export interface DrawablePolicePatrol {
   y: number;
   lane: 0 | 1;
   angle?: number;
+  sirenActive?: boolean;
+  interceptStatusText?: string;
 }
 
 export interface DrawableUberVehicle {
@@ -517,6 +519,224 @@ export function drawRoundedRect(
   ctx.lineTo(x, y + rad);
   ctx.quadraticCurveTo(x, y, x + rad, y);
   ctx.closePath();
+}
+
+export function drawTopDownTruckRig(
+  ctx: CanvasRenderingContext2D,
+  params: {
+    x: number;
+    y: number;
+    angle: number;
+    scale?: number;
+    paintHex: string;
+    isSoloRigid: boolean;
+    hasTrailer: boolean;
+    trailerAngle: number;
+    trailerHex: string;
+    headlightsOn: boolean;
+    drlOn?: boolean;
+    braking: boolean;
+    steerInput?: number;
+    highlight?: boolean;
+    highlightColor?: string;
+    plateNumber?: string;
+    blinkerDir?: 'left' | 'right' | null;
+    blinkerOn?: boolean;
+    hazardBlink?: boolean;
+    bodyTypeLabel?: string;
+  }
+) {
+  const {
+    x,
+    y,
+    angle,
+    scale = 1,
+    paintHex,
+    isSoloRigid,
+    hasTrailer,
+    trailerAngle,
+    trailerHex,
+    headlightsOn,
+    drlOn = false,
+    braking,
+    steerInput = 0,
+    highlight = false,
+    highlightColor = 'rgba(56, 189, 248, 0.75)',
+    plateNumber,
+    blinkerDir = null,
+    blinkerOn = false,
+    hazardBlink = false,
+  } = params;
+
+  const cabLen = isSoloRigid ? 58 : 42;
+  const cabWid = 24;
+  const trailerLen = 84;
+  const trailerWid = 25;
+
+  // Draw articulated semi-trailer behind tractor fifth wheel when attached
+  if (!isSoloRigid && hasTrailer) {
+    const fifthWheelOffset = -8;
+    const pivotX = x + Math.cos(angle) * fifthWheelOffset;
+    const pivotY = y + Math.sin(angle) * fifthWheelOffset;
+    const trailerCenterOffset = -trailerLen * 0.44;
+    const tx = pivotX + Math.cos(trailerAngle) * trailerCenterOffset;
+    const ty = pivotY + Math.sin(trailerAngle) * trailerCenterOffset;
+
+    ctx.save();
+    ctx.translate(tx, ty);
+    ctx.rotate(trailerAngle);
+    ctx.scale(scale, scale);
+
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    drawRoundedRect(ctx, -trailerLen / 2 + 2, -trailerWid / 2 + 3, trailerLen, trailerWid, 4);
+    ctx.fill();
+
+    if (highlight) {
+      ctx.strokeStyle = highlightColor;
+      ctx.lineWidth = 2.2;
+      drawRoundedRect(ctx, -trailerLen / 2 - 3, -trailerWid / 2 - 3, trailerLen + 6, trailerWid + 6, 6);
+      ctx.stroke();
+    }
+
+    // Trailer body
+    ctx.fillStyle = trailerHex || '#e2e8f0';
+    drawRoundedRect(ctx, -trailerLen / 2, -trailerWid / 2, trailerLen, trailerWid, 3.5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Roof ribs
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
+    ctx.lineWidth = 1;
+    for (let rx = -trailerLen / 2 + 12; rx < trailerLen / 2 - 6; rx += 12) {
+      ctx.beginPath();
+      ctx.moveTo(rx, -trailerWid / 2 + 2);
+      ctx.lineTo(rx, trailerWid / 2 - 2);
+      ctx.stroke();
+    }
+
+    // Trailer brake / tail lights
+    ctx.fillStyle = braking ? '#ff2b2b' : '#991b1b';
+    ctx.fillRect(-trailerLen / 2 - 0.5, -trailerWid / 2 + 2, 2.8, 5);
+    ctx.fillRect(-trailerLen / 2 - 0.5, trailerWid / 2 - 7, 2.8, 5);
+
+    // Trailer blinkers
+    if (blinkerOn && (hazardBlink || blinkerDir === 'left')) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(-trailerLen / 2 - 0.5, -trailerWid / 2 + 0.5, 3, 3.2);
+    }
+    if (blinkerOn && (hazardBlink || blinkerDir === 'right')) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(-trailerLen / 2 - 0.5, trailerWid / 2 - 3.7, 3, 3.2);
+    }
+
+    if (plateNumber) {
+      ctx.save();
+      ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = 'rgba(15,23,42,0.72)';
+      ctx.font = 'bold 5px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(plateNumber, 0, trailerLen / 2 - 4);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  // Draw Tractor / Solo Rigid Truck Cab
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.scale(scale, scale);
+
+  // Drop shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.36)';
+  drawRoundedRect(ctx, -cabLen / 2 + 2.5, -cabWid / 2 + 3.5, cabLen, cabWid, 5);
+  ctx.fill();
+
+  if (highlight) {
+    ctx.strokeStyle = highlightColor;
+    ctx.lineWidth = 2.4;
+    drawRoundedRect(ctx, -cabLen / 2 - 3.5, -cabWid / 2 - 3.5, cabLen + 7, cabWid + 7, 7);
+    ctx.stroke();
+  }
+
+  // Steered front wheels
+  const wheelTurn = Math.max(-0.45, Math.min(0.45, steerInput * 0.42));
+  for (const wy of [-cabWid / 2 - 1, cabWid / 2 - 2]) {
+    ctx.save();
+    ctx.translate(cabLen / 2 - 10, wy + 1.5);
+    ctx.rotate(wheelTurn);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(-4, -1.5, 8, 3);
+    ctx.restore();
+  }
+
+  if (isSoloRigid) {
+    // Cargo box behind rigid cab
+    const boxLen = cabLen * 0.62;
+    ctx.fillStyle = trailerHex || '#e2e8f0';
+    drawRoundedRect(ctx, -cabLen / 2, -cabWid / 2, boxLen, cabWid, 3.5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.5)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // Cab at front
+    ctx.fillStyle = paintHex || '#2563eb';
+    drawRoundedRect(ctx, -cabLen / 2 + boxLen - 1, -cabWid / 2 + 0.8, cabLen * 0.39, cabWid - 1.6, 5);
+    ctx.fill();
+  } else {
+    // Chassis frame tail (fifth wheel plate)
+    ctx.fillStyle = '#1e293b';
+    drawRoundedRect(ctx, -cabLen / 2, -cabWid / 2 + 3.5, cabLen * 0.44, cabWid - 7, 2.5);
+    ctx.fill();
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(-cabLen / 2 + 8, 0, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tractor cab
+    ctx.fillStyle = paintHex || '#2563eb';
+    drawRoundedRect(ctx, -cabLen * 0.14, -cabWid / 2, cabLen * 0.64, cabWid, 5.5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+  }
+
+  // Windshield
+  ctx.fillStyle = '#0f172a';
+  drawRoundedRect(ctx, cabLen / 2 - 11, -cabWid / 2 + 3, 7, cabWid - 6, 2.5);
+  ctx.fill();
+
+  // Headlights / DRL
+  if (headlightsOn || drlOn) {
+    ctx.fillStyle = headlightsOn ? '#fef9c3' : '#e0f2fe';
+    ctx.fillRect(cabLen / 2 - 1.5, -cabWid / 2 + 2.5, 2.5, 5);
+    ctx.fillRect(cabLen / 2 - 1.5, cabWid / 2 - 7.5, 2.5, 5);
+  }
+
+  // Cab rear tail/brake lights (visible on solo rigid or bobtail tractor)
+  if (isSoloRigid || !hasTrailer) {
+    ctx.fillStyle = braking ? '#ff2b2b' : '#991b1b';
+    ctx.fillRect(-cabLen / 2 - 0.5, -cabWid / 2 + 2, 2.5, 4.5);
+    ctx.fillRect(-cabLen / 2 - 0.5, cabWid / 2 - 6.5, 2.5, 4.5);
+  }
+
+  // Front/cab blinkers
+  if (blinkerOn && (hazardBlink || blinkerDir === 'left')) {
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(cabLen / 2 - 2, -cabWid / 2 - 0.5, 3, 3);
+  }
+  if (blinkerOn && (hazardBlink || blinkerDir === 'right')) {
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(cabLen / 2 - 2, cabWid / 2 - 2.5, 3, 3);
+  }
+
+  ctx.restore();
 }
 
 export function drawTopDownCar(
@@ -1260,38 +1480,53 @@ function drawPoliceCruiser(
   drawRoundedRect(ctx, -hl * 0.36, -hw + 7, length * 0.28, width - 14, 3);
   ctx.fill();
 
-  const flashPhase = Math.floor(nowSec * 10) % 2 === 0;
+  const flashSpeed = patrol.sirenActive ? 16 : 10;
+  const flashPhase = Math.floor(nowSec * flashSpeed) % 2 === 0;
   ctx.fillStyle = flashPhase ? '#2563eb' : '#ef4444';
   ctx.fillRect(-4, -hw + 7, 7, (width - 14) / 2);
   ctx.fillStyle = flashPhase ? '#ef4444' : '#2563eb';
   ctx.fillRect(-4, 0, 7, (width - 14) / 2);
 
-  ctx.fillStyle = headlightsOn ? '#fef9c3' : '#f8fafc';
+  ctx.fillStyle = headlightsOn || patrol.sirenActive ? '#fef9c3' : '#f8fafc';
   ctx.fillRect(hl - 3, -hw + 4, 3, 6);
   ctx.fillRect(hl - 3, hw - 10, 3, 6);
   ctx.fillStyle = '#ef4444';
   ctx.fillRect(-hl, -hw + 4, 2.5, 6);
   ctx.fillRect(-hl, hw - 10, 2.5, 6);
 
-  const glowColor = flashPhase ? 'rgba(37, 99, 235, 0.55)' : 'rgba(239, 68, 68, 0.55)';
-  const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, 58);
+  const glowRadius = patrol.sirenActive ? 92 : 58;
+  const glowColor = flashPhase
+    ? patrol.sirenActive
+      ? 'rgba(37, 99, 235, 0.78)'
+      : 'rgba(37, 99, 235, 0.55)'
+    : patrol.sirenActive
+      ? 'rgba(239, 68, 68, 0.78)'
+      : 'rgba(239, 68, 68, 0.55)';
+  const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, glowRadius);
   grad.addColorStop(0, glowColor);
   grad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.arc(0, 0, 58, 0, Math.PI * 2);
+  ctx.arc(0, 0, glowRadius, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();
 
+  const badgeLabel = patrol.interceptStatusText || (patrol.sirenActive ? '🚨 POLICJA · STOP!' : 'POLICJA');
+  const badgeW = patrol.sirenActive ? Math.max(88, badgeLabel.length * 6.4 + 14) : 64;
   ctx.save();
   ctx.font = '800 10px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(15,23,42,0.88)';
-  drawRoundedRect(ctx, patrol.x - 32, patrol.y - 34, 64, 16, 5);
+  ctx.fillStyle = patrol.sirenActive ? 'rgba(15,23,42,0.95)' : 'rgba(15,23,42,0.88)';
+  drawRoundedRect(ctx, patrol.x - badgeW / 2, patrol.y - 36, badgeW, 17, 5);
   ctx.fill();
-  ctx.fillStyle = Math.floor(nowSec * 8) % 2 === 0 ? '#60a5fa' : '#f87171';
-  ctx.fillText('POLICJA', patrol.x, patrol.y - 23);
+  if (patrol.sirenActive) {
+    ctx.strokeStyle = flashPhase ? '#3b82f6' : '#ef4444';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+  ctx.fillStyle = Math.floor(nowSec * (patrol.sirenActive ? 12 : 8)) % 2 === 0 ? '#60a5fa' : '#f87171';
+  ctx.fillText(badgeLabel, patrol.x, patrol.y - 24);
   ctx.restore();
 }
 

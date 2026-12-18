@@ -441,6 +441,7 @@ export function renderLiveWorldCockpit3D(
     parkedBikes = [],
     activeDriveWaypoints = [],
     activeDestination,
+    uberDriverRide,
     liveTrains = [],
   } = args;
 
@@ -2248,6 +2249,49 @@ export function renderLiveWorldCockpit3D(
           ctx.fillStyle = grad;
           const bw = Math.max(4, (14 / c.fwd) * focal);
           ctx.fillRect(pB.x - bw / 2, pT.y, bw, pB.y - pT.y);
+        },
+      });
+    }
+  }
+
+  // Waiting Uber Passenger & Pickup/Dropoff Zone in 3D perspective
+  if (uberDriverRide) {
+    const isPickup = uberDriverRide.stage === 'to_pickup';
+    const ux = isPickup ? uberDriverRide.pickupX : uberDriverRide.dropoffX;
+    const uy = isPickup ? uberDriverRide.pickupY : uberDriverRide.dropoffY;
+    const c = toCam(ux, uy);
+    if (c.fwd >= 18 && c.fwd <= MAX_VIEW_DIST + 200 && Math.abs(c.lat) < c.fwd * 1.2) {
+      queue.push({
+        depth: c.fwd - 0.2,
+        draw: () => {
+          const pFoot = proj(c.lat, 0, c.fwd);
+          const pTop = proj(c.lat, 150, c.fwd);
+          const grad = ctx.createLinearGradient(0, pFoot.y, 0, pTop.y);
+          grad.addColorStop(0, isPickup ? 'rgba(56, 189, 248, 0.85)' : 'rgba(16, 185, 129, 0.85)');
+          grad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = grad;
+          const bw = Math.max(5, (16 / c.fwd) * focal);
+          ctx.fillRect(pFoot.x - bw / 2, pTop.y, bw, pFoot.y - pTop.y);
+
+          if (isPickup && c.fwd < 760) {
+            const pHead = proj(c.lat, 15, c.fwd);
+            const hPx = Math.max(6, pFoot.y - pHead.y);
+            const wPx = Math.max(3, hPx * 0.38);
+            ctx.fillStyle = uberDriverRide.shirtHex || '#38bdf8';
+            ctx.fillRect(pHead.x - wPx / 2, pHead.y + hPx * 0.25, wPx, hPx * 0.45);
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(pHead.x - wPx * 0.4, pHead.y + hPx * 0.7, wPx * 0.8, hPx * 0.3);
+            ctx.fillStyle = uberDriverRide.avatarColorHex || '#f1c27d';
+            ctx.beginPath();
+            ctx.arc(pHead.x, pHead.y + hPx * 0.14, Math.max(2, wPx * 0.45), 0, Math.PI * 2);
+            ctx.fill();
+            if (c.fwd < 340) {
+              ctx.font = 'bold 10px sans-serif';
+              ctx.textAlign = 'center';
+              ctx.fillStyle = '#e0f2fe';
+              ctx.fillText(`🙋 ${uberDriverRide.passengerName}`, pHead.x, pHead.y - 6);
+            }
+          }
         },
       });
     }
