@@ -17,6 +17,10 @@ import {
   SaveGame,
 } from './types';
 
+export const PLAYER_VEHICLE_THEFT_MIN_VALUE_PLN = 400_000;
+export const PLAYER_VEHICLE_LOCKED_NIGHT_THEFT_CHANCE = 0.06;
+const NIGHT_DURATION_MINUTES = 450; // 22:00 - 05:30
+
 export interface VehicleParkingZoneContext {
   zoneLabel: string;
   wellLit: boolean;
@@ -155,9 +159,9 @@ export function evaluateParkedVehicleTheftRisk(
   currentTotalMinutes: number
 ): VehicleTheftRiskAssessment {
   const zoneContext = computeVehicleParkingZoneContext(save, pos);
-  const val = Math.max(1500, car.currentValue || car.purchasePrice || 15000);
+  const val = Math.max(0, car.currentValue || car.purchasePrice || 0);
   const valueTier: 'low' | 'elevated' | 'high' =
-    val <= 12000 ? 'low' : val <= 100000 ? 'elevated' : 'high';
+    val <= PLAYER_VEHICLE_THEFT_MIN_VALUE_PLN ? 'low' : 'high';
   const isLux = isLuxuryOrSportCar(car);
 
   const isLocked = Boolean(car.keyProfile?.isLocked);
@@ -171,19 +175,53 @@ export function evaluateParkedVehicleTheftRisk(
       : currentTotalMinutes;
   const unattendedHours = Math.max(0.25, (currentTotalMinutes - parkedSince) / 60);
 
-  // Base hourly probability for an UNLOCKED car in neutral lighting
-  let baseWhole =
-    valueTier === 'low'
-      ? 0.004 // <= 12k PLN: very low
-      : valueTier === 'elevated'
-        ? 0.022 // 12k-100k PLN: elevated
-        : 0.048; // > 100k PLN: high
+  // Only vehicles strictly worth MORE than 400 000 PLN can be stolen
+  if (val <= PLAYER_VEHICLE_THEFT_MIN_VALUE_PLN) {
+    return {
+      valueTier: 'low',
+      isLuxuryOrSport: isLux,
+      isLocked,
+      trunkOpen,
+      hasAlarm,
+      hasImmobilizer,
+      unattendedHours,
+      wholeVehicleRiskPerHour: 0,
+      contentsRiskPerHour: 0,
+      zoneContext,
+    };
+  }
 
+  const isSecuredLocked = isLocked && !trunkOpen;
+
+  if (isSecuredLocked) {
+    // Locked vehicle > 400k PLN, out of range at night: exact 6% chance per night (0% during daytime)
+    const perHourFromNight = zoneContext.isNight
+      ? 1 - Math.pow(1 - PLAYER_VEHICLE_LOCKED_NIGHT_THEFT_CHANCE, 1 / (NIGHT_DURATION_MINUTES / 60))
+      : 0;
+    return {
+      valueTier,
+      isLuxuryOrSport: isLux,
+      isLocked,
+      trunkOpen,
+      hasAlarm,
+      hasImmobilizer,
+      unattendedHours,
+      wholeVehicleRiskPerHour: perHourFromNight,
+      contentsRiskPerHour: 0,
+      zoneContext,
+    };
+  }
+
+  // Unlocked (or trunk left open) vehicle > 400k PLN
+  let baseWhole = 0.048;
   if (isLux) {
     baseWhole *= 1.55;
   }
 
-  let baseContents = 0.032 + ((car.stashedCash || 0) > 1000 ? 0.018 : 0) + ((car.trunkItems?.length || 0) > 0 ? 0.015 : 0);
+  const baseContents =
+    0.032 +
+    ((car.stashedCash || 0) > 1000 ? 0.018 : 0) +
+    ((car.trunkItems?.length || 0) > 0 ? 0.015 : 0);
 
   // Day/Night & Lighting & CCTV & Pedestrians
   const nightMult = zoneContext.isNight ? 1.85 : 0.72;
@@ -191,22 +229,20 @@ export function evaluateParkedVehicleTheftRisk(
   const cctvMult = zoneContext.hasCctv ? 0.45 : 1.15;
   const pedWholeMult =
     zoneContext.pedestrianTraffic === 'high'
-      ? 0.62 // Witnesses deter stealing whole car
+      ? 0.62
       : zoneContext.pedestrianTraffic === 'medium'
         ? 0.95
-        : 1.38; // Quiet/isolated -> easier whole vehicle theft
+        : 1.38;
   const pedContentsMult =
     zoneContext.pedestrianTraffic === 'high'
-      ? 1.2 // Opportunistic grab from unlocked cabin
+      ? 1.2
       : zoneContext.pedestrianTraffic === 'medium'
         ? 0.95
         : 1.15;
   const drivewayMult = zoneContext.isPrivateDriveway ? 0.42 : 1.0;
   const durationMult = 1 + Math.min(1.85, unattendedHours / 14);
 
-  // Security locks & electronics dramatically cut risk
-  const lockWholeMult = isLocked ? (trunkOpen ? 0.25 : 0.055) : 1.0;
-  const lockContentsMult = !isLocked || trunkOpen ? 1.0 : 0.025;
+  const lockWholeMult = isLocked ? 0.25 : 1.0; // trunkOpen is true here
   const alarmMult = hasAlarm && car.alarmArmed !== false ? 0.48 : 1.0;
   const immobMult = hasImmobilizer ? 0.65 : 1.0;
 
@@ -233,7 +269,6 @@ export function evaluateParkedVehicleTheftRisk(
       pedContentsMult *
       drivewayMult *
       durationMult *
-      lockContentsMult *
       (hasAlarm && car.alarmArmed !== false ? 0.6 : 1.0)
   );
 
@@ -297,10 +332,16 @@ export function tickParkedVehicleThefts(
   const targetCar = usable.find((c) => c.id === state.selectedCarId) ?? usable[0];
   if (!targetCar) return state;
 
+  // Hard rule: vehicles worth 400 000 PLN or less are NEVER stolen
+  const targetCarValue = Math.max(0, targetCar.currentValue || targetCar.purchasePrice || 0);
+  if (targetCarValue <= PLAYER_VEHICLE_THEFT_MIN_VALUE_PLN) {
+    return state;
+  }
+
   const fallbackHome = getActiveHomeWorldLayout(state);
   const carPos = state.parkedVehiclePos ?? fallbackHome.drivewaySpot;
 
-  // Player standing nearby in exterior deters thieves
+  // Player standing nearby in exterior deters thieves (out-of-range check)
   if (
     options?.playerWitnessing ||
     (state.playerLocation?.zone === 'zewnatrz' &&
@@ -330,10 +371,23 @@ export function tickParkedVehicleThefts(
     nowTotalMins
   );
 
-  // Convert hourly rate to step probability: 1 - (1 - p)^hours
-  const pWhole = 1 - Math.pow(Math.max(0.01, 1 - risk.wholeVehicleRiskPerHour), hoursStep);
+  const isSecuredLocked = risk.isLocked && !risk.trunkOpen;
+  let pWhole = 0;
+
+  if (isSecuredLocked) {
+    // Locked vehicle > 400 000 PLN, out of range: exact 6% chance per night (0% daytime)
+    const coversNight = risk.zoneContext.isNight || minutesElapsed >= NIGHT_DURATION_MINUTES;
+    if (!coversNight) return state;
+    const nightFraction = Math.min(1, minutesElapsed / NIGHT_DURATION_MINUTES);
+    pWhole = 1 - Math.pow(1 - PLAYER_VEHICLE_LOCKED_NIGHT_THEFT_CHANCE, nightFraction);
+  } else {
+    // Unlocked (or trunk left open) vehicle > 400 000 PLN
+    pWhole = 1 - Math.pow(Math.max(0.01, 1 - risk.wholeVehicleRiskPerHour), hoursStep);
+  }
+
   const hasContentsToSteal =
-    (targetCar.stashedCash || 0) > 0 || (targetCar.trunkItems || []).some((s) => s.quantity > 0);
+    !isSecuredLocked &&
+    ((targetCar.stashedCash || 0) > 0 || (targetCar.trunkItems || []).some((s) => s.quantity > 0));
   const pContents = hasContentsToSteal
     ? 1 - Math.pow(Math.max(0.01, 1 - risk.contentsRiskPerHour), hoursStep)
     : 0;

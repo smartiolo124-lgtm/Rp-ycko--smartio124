@@ -6,7 +6,10 @@ import {
   ChevronLeft,
   ChevronRight,
   ImagePlus,
+  Lightbulb,
   MapPin,
+  Monitor,
+  Move,
   Plus,
   RefreshCw,
   RotateCw,
@@ -16,15 +19,23 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
+import {
+  getCarAmbientLightingCapabilities,
+  resolveCustomVehicleSceneryConfig,
+} from '../../game/cars';
 import { formatPLN } from '../../game/catalog';
 import {
   buildUnifiedMyVehiclesList,
-  findNearestParkingSpotForPlayer,
+  findNearestSpotCloseToPlayer,
   MyVehicleCategory,
   MyVehicleEntry,
   summonVehicleToNearestParking,
 } from '../../game/myVehiclesService';
-import { CustomVehicleSceneryConfig, SaveGame } from '../../game/types';
+import {
+  CustomAmbientLedZoneId,
+  CustomVehicleSceneryConfig,
+  SaveGame,
+} from '../../game/types';
 import {
   deleteVehiclePhoto,
   ensureVehiclePhotosPersisted,
@@ -146,12 +157,19 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
   } | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<VehiclePhotoRecord | null>(null);
 
+  const [cockpitStudioTab, setCockpitStudioTab] = useState<'mirrors' | 'mmi' | 'led'>('mirrors');
+  const [activeMirrorKey, setActiveMirrorKey] = useState<'left' | 'right' | 'center'>('left');
+  const [activeLedZoneId, setActiveLedZoneId] = useState<CustomAmbientLedZoneId>('dash_upper');
+
   const cockpitInputRef = useRef<HTMLInputElement | null>(null);
   const topDownInputRef = useRef<HTMLInputElement | null>(null);
+  const mirrorLeftInputRef = useRef<HTMLInputElement | null>(null);
+  const mirrorRightInputRef = useRef<HTMLInputElement | null>(null);
+  const mirrorCenterInputRef = useRef<HTMLInputElement | null>(null);
   const extraInputRef = useRef<HTMLInputElement | null>(null);
 
   const fleet = useMemo(() => buildUnifiedMyVehiclesList(save), [save]);
-  const nearestSpot = useMemo(() => findNearestParkingSpotForPlayer(save), [save]);
+  const nearestSpot = useMemo(() => findNearestSpotCloseToPlayer(save), [save]);
 
   const filteredFleet = useMemo(() => {
     if (activeFilter === 'all') return fleet;
@@ -198,33 +216,77 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
     () => vehiclePhotos.find((p) => p.slot === 'top_down') ?? null,
     [vehiclePhotos]
   );
+  const mirrorLeftPhoto = useMemo(
+    () => vehiclePhotos.find((p) => p.slot === 'mirror_left') ?? null,
+    [vehiclePhotos]
+  );
+  const mirrorRightPhoto = useMemo(
+    () => vehiclePhotos.find((p) => p.slot === 'mirror_right') ?? null,
+    [vehiclePhotos]
+  );
+  const mirrorCenterPhoto = useMemo(
+    () => vehiclePhotos.find((p) => p.slot === 'mirror_center') ?? null,
+    [vehiclePhotos]
+  );
   const extraPhotos = useMemo(
     () => vehiclePhotos.filter((p) => p.slot === 'extra'),
     [vehiclePhotos]
   );
 
+  const selectedVehicleAmbientCar = useMemo(() => {
+    if (!selectedVehicle) return null;
+    if (selectedVehicle.ownedCar) return selectedVehicle.ownedCar;
+    if (selectedVehicle.parentsSpec) {
+      return {
+        year: selectedVehicle.parentsSpec.year,
+        source: 'used' as const,
+        isTruckCatC: false,
+        config: {
+          brand: selectedVehicle.parentsSpec.brand,
+          modelId: '',
+          modelName: selectedVehicle.parentsSpec.modelName,
+          extraIds: [] as string[],
+          equipment: [] as string[],
+        },
+      };
+    }
+    return {
+      year: selectedVehicle.year,
+      source: 'used' as const,
+      isTruckCatC: false,
+      config: {
+        brand: selectedVehicle.brand,
+        modelId: '',
+        modelName: selectedVehicle.modelName,
+        extraIds: [] as string[],
+        equipment: [] as string[],
+      },
+    };
+  }, [selectedVehicle]);
+
+  const ambientCaps = useMemo(
+    () => getCarAmbientLightingCapabilities(selectedVehicleAmbientCar),
+    [selectedVehicleAmbientCar]
+  );
+
   const selectedSceneryConfig: CustomVehicleSceneryConfig = useMemo(() => {
     if (!selectedVehicle) {
-      return { cockpitApplied: false, topDownApplied: false, topDownRotationDeg: 0 };
+      return resolveCustomVehicleSceneryConfig(undefined, null);
     }
-    return (
-      save.customVehicleScenery?.[selectedVehicle.id] ?? {
-        cockpitApplied: false,
-        topDownApplied: false,
-        topDownRotationDeg: 0,
-      }
+    return resolveCustomVehicleSceneryConfig(
+      save.customVehicleScenery?.[selectedVehicle.id],
+      selectedVehicleAmbientCar
     );
-  }, [save.customVehicleScenery, selectedVehicle]);
+  }, [save.customVehicleScenery, selectedVehicle, selectedVehicleAmbientCar]);
 
   const updateSelectedSceneryConfig = (
     vehicleId: string,
     updater: (prev: CustomVehicleSceneryConfig) => CustomVehicleSceneryConfig
   ) => {
-    const prev = save.customVehicleScenery?.[vehicleId] ?? {
-      cockpitApplied: false,
-      topDownApplied: false,
-      topDownRotationDeg: 0,
-    };
+    const prev = resolveCustomVehicleSceneryConfig(
+      save.customVehicleScenery?.[vehicleId],
+      selectedVehicleAmbientCar
+    );
     const nextCfg = updater(prev);
     onUpdateSave({
       ...save,
@@ -254,7 +316,7 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
       tone: 'ok',
       text:
         res.message ||
-        `Pojazd ${entry.brand} ${entry.modelName} podstawiono na najbliższy parking.`,
+        `Pojazd ${entry.brand} ${entry.modelName} pojawił się blisko Ciebie.`,
     });
     onAfterSummonToParking?.();
   };
@@ -296,13 +358,21 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
           ? 'kokpitu'
           : slot === 'top_down'
             ? 'widoku z góry'
-            : 'dodatkowe';
+            : slot === 'mirror_left'
+              ? 'lewego lusterka'
+              : slot === 'mirror_right'
+                ? 'prawego lusterka'
+                : slot === 'mirror_center'
+                  ? 'lusterka górnego'
+                  : 'dodatkowe';
       setStatusNotice({
         tone: 'ok',
         text:
           slot === 'top_down'
             ? `Zapisano na stałe zdjęcie z góry dla ${selectedVehicle.brand} ${selectedVehicle.modelName}. Domyślny pojazd w scenerii został zastąpiony pojazdem ze zdjęcia.`
-            : `Dodano i zapisano na stałe zdjęcie ${slotName} dla ${selectedVehicle.brand} ${selectedVehicle.modelName}. Kliknij „Zaimplementuj w scenerii”, aby użyć go podczas gry.`,
+            : slot.startsWith('mirror_')
+              ? `Zapisano zdjęcie ${slotName} — zostanie wyświetlone w kokpicie podczas jazdy.`
+              : `Dodano i zapisano na stałe zdjęcie ${slotName} dla ${selectedVehicle.brand} ${selectedVehicle.modelName}. Kliknij „Zaimplementuj w scenerii”, aby użyć go podczas gry.`,
       });
     } catch (err) {
       setStatusNotice({
@@ -357,7 +427,7 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
       tone: 'ok',
       text: selectedVehicle.isSelectedActive
         ? `Zapisano i zaimplementowano w scenerii dla ${selectedVehicle.brand} ${selectedVehicle.modelName}! Wygląd pojazdu w grze został zaktualizowany.`
-        : `Zapisano i zaimplementowano w scenerii! Kliknij poniżej „Postaw na najbliższym parkingu”, aby zobaczyć ${selectedVehicle.brand} ${selectedVehicle.modelName} w świecie gry.`,
+        : `Zapisano i zaimplementowano w scenerii! Kliknij poniżej „Przywołaj blisko mnie”, aby zobaczyć ${selectedVehicle.brand} ${selectedVehicle.modelName} w świecie gry.`,
     });
   };
 
@@ -425,6 +495,9 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
   const openPickerForSlot = (slot: VehiclePhotoSlot) => {
     if (slot === 'cockpit') cockpitInputRef.current?.click();
     else if (slot === 'top_down') topDownInputRef.current?.click();
+    else if (slot === 'mirror_left') mirrorLeftInputRef.current?.click();
+    else if (slot === 'mirror_right') mirrorRightInputRef.current?.click();
+    else if (slot === 'mirror_center') mirrorCenterInputRef.current?.click();
     else extraInputRef.current?.click();
   };
 
@@ -519,7 +592,7 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
           <MapPin className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-slate-800 dark:text-slate-200 truncate">
-              Najbliższy parking: {nearestSpot.label}
+              Miejsce przywołania: {nearestSpot.label}
             </p>
             <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               Odległość od Twojej pozycji: ~{nearestSpot.distanceMeters} m
@@ -631,7 +704,7 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                           className="min-h-[44px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                         >
                           <MapPin className="w-3.5 h-3.5" />
-                          {entry.isSelectedActive ? 'Przestaw na parking' : 'Postaw na parkingu'}
+                          {entry.isSelectedActive ? 'Przywołaj blisko mnie' : 'Przywołaj pojazd'}
                         </button>
                       </div>
                     </div>
@@ -709,6 +782,39 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                 const file = e.target.files?.[0];
                 e.target.value = '';
                 void handleUploadFile('top_down', file);
+              }}
+            />
+            <input
+              ref={mirrorLeftInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                void handleUploadFile('mirror_left', file);
+              }}
+            />
+            <input
+              ref={mirrorRightInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                void handleUploadFile('mirror_right', file);
+              }}
+            />
+            <input
+              ref={mirrorCenterInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                void handleUploadFile('mirror_center', file);
               }}
             />
             <input
@@ -833,6 +939,884 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                     </span>
                   </button>
                 )}
+
+                {/* CUSTOM COCKPIT STUDIO: MIRRORS, MMI & AMBIENT LED */}
+                {cockpitPhoto && (() => {
+                  const mirrorsCfg = selectedSceneryConfig.mirrors!;
+                  const mmiCfg = selectedSceneryConfig.mmiScreen!;
+                  const ledCfg = selectedSceneryConfig.ambientLed!;
+                  const activeMirror = mirrorsCfg[activeMirrorKey]!;
+                  const activeLedZone =
+                    ledCfg.zones.find((z) => z.id === activeLedZoneId) || ledCfg.zones[0];
+
+                  const ledPresets = [
+                    '#38bdf8',
+                    '#2563eb',
+                    '#a855f7',
+                    '#ec4899',
+                    '#ef4444',
+                    '#f97316',
+                    '#eab308',
+                    '#22c55e',
+                    '#14b8a6',
+                    '#f8fafc',
+                  ];
+
+                  const handlePreviewTap = (e: React.MouseEvent<HTMLDivElement>) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    if (rect.width <= 0 || rect.height <= 0) return;
+                    const xPct = Math.round(
+                      Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100))
+                    );
+                    const yPct = Math.round(
+                      Math.max(4, Math.min(96, ((e.clientY - rect.top) / rect.height) * 100))
+                    );
+
+                    if (cockpitStudioTab === 'mirrors') {
+                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                        ...prev,
+                        mirrors: {
+                          ...prev.mirrors,
+                          [activeMirrorKey]: {
+                            ...prev.mirrors![activeMirrorKey]!,
+                            enabled: true,
+                            xPct,
+                            yPct,
+                          },
+                        },
+                      }));
+                    } else if (cockpitStudioTab === 'mmi') {
+                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                        ...prev,
+                        mmiScreen: {
+                          ...prev.mmiScreen!,
+                          enabled: true,
+                          xPct,
+                          yPct,
+                        },
+                      }));
+                    } else if (cockpitStudioTab === 'led' && ambientCaps.hasAmbientLighting) {
+                      // Map viewport Y (bottom 56% holds the cockpit image) into cockpit-relative Y %
+                      const cockpitRelY = Math.round(
+                        Math.max(4, Math.min(96, ((yPct - 44) / 56) * 100))
+                      );
+                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                        ...prev,
+                        ambientLed: {
+                          ...prev.ambientLed!,
+                          enabled: true,
+                          zones: prev.ambientLed!.zones.map((z) =>
+                            z.id === activeLedZone.id
+                              ? { ...z, enabled: true, xPct, yPct: cockpitRelY }
+                              : z
+                          ),
+                        },
+                      }));
+                    }
+                  };
+
+                  return (
+                    <div className="mt-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/80 p-2.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-bold text-slate-900 dark:text-white">
+                            Wyposażenie własnego kokpitu
+                          </p>
+                          <p className="text-[9.5px] text-slate-500 dark:text-slate-400">
+                            Lusterka (L/P/Góra), ekran MMI {ambientCaps.hasAmbientLighting ? 'oraz paski LED' : ''} — kliknij podgląd, aby ustawić miejsce
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Interactive Live Mini-Cockpit Preview */}
+                      <div
+                        onClick={handlePreviewTap}
+                        title="Kliknij w wybrane miejsce, aby przenieść aktywny element"
+                        className="relative w-full aspect-video rounded-xl overflow-hidden border border-slate-700 bg-gradient-to-b from-sky-900 via-slate-800 to-slate-950 cursor-crosshair select-none"
+                      >
+                        {/* Road horizon simulation in upper 44% */}
+                        <div className="absolute inset-x-0 top-0 h-[44%] bg-gradient-to-b from-sky-700/60 via-slate-700/45 to-slate-800/85 pointer-events-none">
+                          <div className="absolute inset-x-0 bottom-0 h-5 bg-slate-700/60" />
+                        </div>
+
+                        {/* Uploaded cockpit anchored at bottom 56% with Ambient LED strips overlay */}
+                        <div
+                          className="absolute inset-x-0 bottom-0 h-[56%] overflow-hidden pointer-events-none"
+                          style={{
+                            WebkitMaskImage:
+                              'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.65) 12%, #000 22%, #000 100%)',
+                            maskImage:
+                              'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.65) 12%, #000 22%, #000 100%)',
+                          }}
+                        >
+                          <img
+                            src={cockpitPhoto.dataUrl}
+                            alt="Podgląd dopasowania kokpitu"
+                            className="w-full h-full object-cover object-bottom"
+                          />
+                          {ambientCaps.hasAmbientLighting &&
+                            ledCfg.enabled &&
+                            ledCfg.zones
+                              .filter((z) => z.enabled)
+                              .map((zone) => {
+                                const opacity = Math.max(0.3, ledCfg.brightnessPct / 100);
+                                const isSel =
+                                  cockpitStudioTab === 'led' && zone.id === activeLedZone.id;
+                                if (zone.id === 'footwell') {
+                                  return (
+                                    <div
+                                      key={zone.id}
+                                      style={{
+                                        left: `${zone.xPct}%`,
+                                        top: `${zone.yPct}%`,
+                                        width: `${zone.widthPct}%`,
+                                        height: '18%',
+                                        transform: `translate(-50%, -50%) rotate(${zone.angleDeg}deg)`,
+                                        background: `radial-gradient(ellipse at center, ${ledCfg.colorHex}cc 0%, transparent 72%)`,
+                                        opacity: opacity * 0.75,
+                                        outline: isSel ? '1px dashed rgba(255,255,255,0.75)' : undefined,
+                                      }}
+                                      className="absolute rounded-full"
+                                    />
+                                  );
+                                }
+                                return (
+                                  <div
+                                    key={zone.id}
+                                    style={{
+                                      left: `${zone.xPct}%`,
+                                      top: `${zone.yPct}%`,
+                                      width: `${zone.widthPct}%`,
+                                      height: '3px',
+                                      transform: `translate(-50%, -50%) rotate(${zone.angleDeg}deg)`,
+                                      background: `linear-gradient(90deg, transparent 0%, ${ledCfg.colorHex} 14%, #ffffff 50%, ${ledCfg.colorHex} 86%, transparent 100%)`,
+                                      boxShadow: `0 0 8px ${ledCfg.colorHex}, 0 0 14px ${ledCfg.colorHex}`,
+                                      opacity,
+                                      outline: isSel ? '1px solid rgba(255,255,255,0.85)' : undefined,
+                                    }}
+                                    className="absolute rounded-full"
+                                  />
+                                );
+                              })}
+                        </div>
+
+                        {/* Top Mirror Preview */}
+                        {mirrorsCfg.center?.enabled && (
+                          <div
+                            style={{
+                              left: `${mirrorsCfg.center.xPct}%`,
+                              top: `${mirrorsCfg.center.yPct}%`,
+                              transform: `translate(-50%, -50%) scale(${(mirrorsCfg.center.scalePct || 100) / 100})`,
+                            }}
+                            className={`absolute w-14 h-4.5 rounded-md border bg-slate-950/90 overflow-hidden flex items-center justify-center pointer-events-none ${
+                              cockpitStudioTab === 'mirrors' && activeMirrorKey === 'center'
+                                ? 'border-amber-400 ring-1 ring-amber-400'
+                                : 'border-slate-500'
+                            }`}
+                          >
+                            {mirrorCenterPhoto && mirrorsCfg.center.useCustomPhoto !== false ? (
+                              <img
+                                src={mirrorCenterPhoto.dataUrl}
+                                alt="Lusterko górne"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span className="text-[6px] font-mono text-sky-300">GÓRNE</span>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Left Mirror Preview */}
+                        {mirrorsCfg.left?.enabled && (
+                          <div
+                            style={{
+                              left: `${mirrorsCfg.left.xPct}%`,
+                              top: `${mirrorsCfg.left.yPct}%`,
+                              transform: `translate(-50%, -50%) scale(${(mirrorsCfg.left.scalePct || 100) / 100})`,
+                            }}
+                            className={`absolute w-9 h-6 rounded-l-lg rounded-r-sm border bg-slate-950/90 overflow-hidden flex items-center justify-center pointer-events-none ${
+                              cockpitStudioTab === 'mirrors' && activeMirrorKey === 'left'
+                                ? 'border-amber-400 ring-1 ring-amber-400'
+                                : 'border-slate-500'
+                            }`}
+                          >
+                            {mirrorLeftPhoto && mirrorsCfg.left.useCustomPhoto !== false ? (
+                              <img
+                                src={mirrorLeftPhoto.dataUrl}
+                                alt="Lusterko lewe"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span className="text-[6px] font-mono text-sky-300">L</span>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Right Mirror Preview */}
+                        {mirrorsCfg.right?.enabled && (
+                          <div
+                            style={{
+                              left: `${mirrorsCfg.right.xPct}%`,
+                              top: `${mirrorsCfg.right.yPct}%`,
+                              transform: `translate(-50%, -50%) scale(${(mirrorsCfg.right.scalePct || 100) / 100})`,
+                            }}
+                            className={`absolute w-9 h-6 rounded-r-lg rounded-l-sm border bg-slate-950/90 overflow-hidden flex items-center justify-center pointer-events-none ${
+                              cockpitStudioTab === 'mirrors' && activeMirrorKey === 'right'
+                                ? 'border-amber-400 ring-1 ring-amber-400'
+                                : 'border-slate-500'
+                            }`}
+                          >
+                            {mirrorRightPhoto && mirrorsCfg.right.useCustomPhoto !== false ? (
+                              <img
+                                src={mirrorRightPhoto.dataUrl}
+                                alt="Lusterko prawe"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span className="text-[6px] font-mono text-sky-300">P</span>
+                            )}
+                          </div>
+                        )}
+
+                        {/* MMI Screen Preview */}
+                        {mmiCfg.enabled && (
+                          <div
+                            style={{
+                              left: `${mmiCfg.xPct}%`,
+                              top: `${mmiCfg.yPct}%`,
+                              transform: `translate(-50%, -50%) scale(${(mmiCfg.scalePct || 100) / 100})`,
+                              borderColor:
+                                cockpitStudioTab === 'mmi' ? '#f59e0b' : ledCfg.colorHex,
+                            }}
+                            className="absolute w-16 h-9 rounded-md border bg-slate-950/95 px-1 py-0.5 flex flex-col justify-between pointer-events-none shadow-md"
+                          >
+                            <div className="flex items-center justify-between text-[5px] font-mono text-cyan-300">
+                              <span>MMI</span>
+                              <span>GPS</span>
+                            </div>
+                            <div className="h-1 rounded bg-emerald-400/70 w-3/4" />
+                            <span className="text-[5px] font-mono text-slate-300 truncate">
+                              {selectedVehicle.brand}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Configurator Section Tabs */}
+                      <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-200/80 dark:bg-slate-900 p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setCockpitStudioTab('mirrors')}
+                          className={`min-h-[32px] rounded-md text-[10.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                            cockpitStudioTab === 'mirrors'
+                              ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          <Move className="w-3 h-3" />
+                          Lusterka
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCockpitStudioTab('mmi')}
+                          className={`min-h-[32px] rounded-md text-[10.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                            cockpitStudioTab === 'mmi'
+                              ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          <Monitor className="w-3 h-3" />
+                          Ekran MMI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCockpitStudioTab('led')}
+                          className={`min-h-[32px] rounded-md text-[10.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                            cockpitStudioTab === 'led'
+                              ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          <Lightbulb className="w-3 h-3" />
+                          Paski LED
+                        </button>
+                      </div>
+
+                      {/* TAB 1: MIRRORS (LEFT, RIGHT, CENTER) */}
+                      {cockpitStudioTab === 'mirrors' && (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-3 gap-1">
+                            {(
+                              [
+                                { k: 'left', label: 'Lewe boczne', slot: 'mirror_left', photo: mirrorLeftPhoto },
+                                { k: 'center', label: 'Górne', slot: 'mirror_center', photo: mirrorCenterPhoto },
+                                { k: 'right', label: 'Prawe boczne', slot: 'mirror_right', photo: mirrorRightPhoto },
+                              ] as const
+                            ).map((item) => {
+                              const cfg = mirrorsCfg[item.k]!;
+                              const isActive = activeMirrorKey === item.k;
+                              return (
+                                <button
+                                  key={item.k}
+                                  type="button"
+                                  onClick={() => setActiveMirrorKey(item.k)}
+                                  className={`rounded-lg border p-1.5 text-left cursor-pointer transition-colors ${
+                                    isActive
+                                      ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/50'
+                                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                                  }`}
+                                >
+                                  <p className="text-[10px] font-bold truncate">{item.label}</p>
+                                  <p className="text-[9px] font-mono text-slate-500 dark:text-slate-400">
+                                    {cfg.enabled ? (item.photo ? 'Własne foto' : 'Na żywo') : 'Ukryte'}
+                                  </p>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {(() => {
+                            const activeSlot: VehiclePhotoSlot =
+                              activeMirrorKey === 'left'
+                                ? 'mirror_left'
+                                : activeMirrorKey === 'right'
+                                  ? 'mirror_right'
+                                  : 'mirror_center';
+                            const activeMirrorPhoto =
+                              activeMirrorKey === 'left'
+                                ? mirrorLeftPhoto
+                                : activeMirrorKey === 'right'
+                                  ? mirrorRightPhoto
+                                  : mirrorCenterPhoto;
+                            return (
+                              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 space-y-2">
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <label className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={activeMirror.enabled}
+                                      onChange={(e) =>
+                                        updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                          ...prev,
+                                          mirrors: {
+                                            ...prev.mirrors,
+                                            [activeMirrorKey]: {
+                                              ...prev.mirrors![activeMirrorKey]!,
+                                              enabled: e.target.checked,
+                                            },
+                                          },
+                                        }))
+                                      }
+                                      className="rounded"
+                                    />
+                                    Pokaż lusterko w kokpicie
+                                  </label>
+
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={uploadingSlot === activeSlot}
+                                      onClick={() => openPickerForSlot(activeSlot)}
+                                      className="min-h-[30px] px-2 py-1 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <ImagePlus className="w-3 h-3" />
+                                      {activeMirrorPhoto ? 'Zmień zdjęcie' : 'Dodaj zdjęcie'}
+                                    </button>
+                                    {activeMirrorPhoto && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDeletePhoto(activeMirrorPhoto)}
+                                        title="Usuń własne zdjęcie lusterka"
+                                        className="min-h-[30px] px-1.5 py-1 rounded-md text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {activeMirrorPhoto && (
+                                  <div className="flex items-center gap-2 text-[10px]">
+                                    <img
+                                      src={activeMirrorPhoto.dataUrl}
+                                      alt="Miniatura lusterka"
+                                      className="w-12 h-8 rounded object-cover border border-slate-300 dark:border-slate-700 shrink-0"
+                                    />
+                                    <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={activeMirror.useCustomPhoto !== false}
+                                        onChange={(e) =>
+                                          updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                            ...prev,
+                                            mirrors: {
+                                              ...prev.mirrors,
+                                              [activeMirrorKey]: {
+                                                ...prev.mirrors![activeMirrorKey]!,
+                                                useCustomPhoto: e.target.checked,
+                                              },
+                                            },
+                                          }))
+                                        }
+                                      />
+                                      Użyj obudowy z mojego zdjęcia + lustro na żywo
+                                    </label>
+                                  </div>
+                                )}
+
+                                <div className="grid grid-cols-3 gap-2 text-[9.5px] font-mono">
+                                  <label className="space-y-0.5">
+                                    <span className="flex justify-between text-slate-500">
+                                      <span>Pozycja X</span>
+                                      <span>{activeMirror.xPct}%</span>
+                                    </span>
+                                    <input
+                                      type="range"
+                                      min={3}
+                                      max={97}
+                                      value={activeMirror.xPct}
+                                      onChange={(e) =>
+                                        updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                          ...prev,
+                                          mirrors: {
+                                            ...prev.mirrors,
+                                            [activeMirrorKey]: {
+                                              ...prev.mirrors![activeMirrorKey]!,
+                                              xPct: Number(e.target.value),
+                                            },
+                                          },
+                                        }))
+                                      }
+                                      className="w-full"
+                                    />
+                                  </label>
+                                  <label className="space-y-0.5">
+                                    <span className="flex justify-between text-slate-500">
+                                      <span>Pozycja Y</span>
+                                      <span>{activeMirror.yPct}%</span>
+                                    </span>
+                                    <input
+                                      type="range"
+                                      min={5}
+                                      max={88}
+                                      value={activeMirror.yPct}
+                                      onChange={(e) =>
+                                        updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                          ...prev,
+                                          mirrors: {
+                                            ...prev.mirrors,
+                                            [activeMirrorKey]: {
+                                              ...prev.mirrors![activeMirrorKey]!,
+                                              yPct: Number(e.target.value),
+                                            },
+                                          },
+                                        }))
+                                      }
+                                      className="w-full"
+                                    />
+                                  </label>
+                                  <label className="space-y-0.5">
+                                    <span className="flex justify-between text-slate-500">
+                                      <span>Skala</span>
+                                      <span>{activeMirror.scalePct}%</span>
+                                    </span>
+                                    <input
+                                      type="range"
+                                      min={65}
+                                      max={145}
+                                      value={activeMirror.scalePct}
+                                      onChange={(e) =>
+                                        updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                          ...prev,
+                                          mirrors: {
+                                            ...prev.mirrors,
+                                            [activeMirrorKey]: {
+                                              ...prev.mirrors![activeMirrorKey]!,
+                                              scalePct: Number(e.target.value),
+                                            },
+                                          },
+                                        }))
+                                      }
+                                      className="w-full"
+                                    />
+                                  </label>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      )}
+
+                      {/* TAB 2: MMI DISPLAY */}
+                      {cockpitStudioTab === 'mmi' && (
+                        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={mmiCfg.enabled}
+                                onChange={(e) =>
+                                  updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                    ...prev,
+                                    mmiScreen: { ...prev.mmiScreen!, enabled: e.target.checked },
+                                  }))
+                                }
+                              />
+                              Wyświetlaj ekran MMI na desce
+                            </label>
+                            <select
+                              value={mmiCfg.theme || 'auto'}
+                              onChange={(e) =>
+                                updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                  ...prev,
+                                  mmiScreen: {
+                                    ...prev.mmiScreen!,
+                                    theme: e.target.value as 'auto' | 'audi' | 'mercedes' | 'bmw',
+                                  },
+                                }))
+                              }
+                              className="rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-1.5 py-1 text-[10px] font-medium"
+                            >
+                              <option value="auto">Auto ({selectedVehicle.brand})</option>
+                              <option value="audi">Audi MMI</option>
+                              <option value="mercedes">Mercedes MBUX</option>
+                              <option value="bmw">BMW iDrive</option>
+                            </select>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2 text-[9.5px] font-mono">
+                            <label className="space-y-0.5">
+                              <span className="flex justify-between text-slate-500">
+                                <span>Pozycja X</span>
+                                <span>{mmiCfg.xPct}%</span>
+                              </span>
+                              <input
+                                type="range"
+                                min={15}
+                                max={85}
+                                value={mmiCfg.xPct}
+                                onChange={(e) =>
+                                  updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                    ...prev,
+                                    mmiScreen: { ...prev.mmiScreen!, xPct: Number(e.target.value) },
+                                  }))
+                                }
+                                className="w-full"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="flex justify-between text-slate-500">
+                                <span>Pozycja Y</span>
+                                <span>{mmiCfg.yPct}%</span>
+                              </span>
+                              <input
+                                type="range"
+                                min={35}
+                                max={86}
+                                value={mmiCfg.yPct}
+                                onChange={(e) =>
+                                  updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                    ...prev,
+                                    mmiScreen: { ...prev.mmiScreen!, yPct: Number(e.target.value) },
+                                  }))
+                                }
+                                className="w-full"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="flex justify-between text-slate-500">
+                                <span>Rozmiar</span>
+                                <span>{mmiCfg.scalePct}%</span>
+                              </span>
+                              <input
+                                type="range"
+                                min={65}
+                                max={145}
+                                value={mmiCfg.scalePct}
+                                onChange={(e) =>
+                                  updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                    ...prev,
+                                    mmiScreen: { ...prev.mmiScreen!, scalePct: Number(e.target.value) },
+                                  }))
+                                }
+                                className="w-full"
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* TAB 3: INTERIOR AMBIENT LED STRIPS (ONLY IF VEHICLE HAS AMBIENT LIGHTING) */}
+                      {cockpitStudioTab === 'led' && (
+                        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 space-y-2">
+                          {!ambientCaps.hasAmbientLighting ? (
+                            <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug py-1">
+                              {ambientCaps.reasonLabel}. Paski Ambient LED są dostępne wyłącznie w pojazdach wyposażonych w oświetlenie wnętrza.
+                            </p>
+                          ) : (
+                            <>
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={ledCfg.enabled}
+                                    onChange={(e) =>
+                                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                        ...prev,
+                                        ambientLed: {
+                                          ...prev.ambientLed!,
+                                          enabled: e.target.checked,
+                                        },
+                                      }))
+                                    }
+                                  />
+                                  Oświetlenie Ambient LED
+                                </label>
+
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[9.5px] text-slate-500">Kolor:</span>
+                                  <input
+                                    type="color"
+                                    value={ledCfg.colorHex}
+                                    onChange={(e) =>
+                                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                        ...prev,
+                                        ambientLed: {
+                                          ...prev.ambientLed!,
+                                          enabled: true,
+                                          colorHex: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    className="w-6 h-5 rounded border border-slate-300 dark:border-slate-700 cursor-pointer bg-transparent p-0"
+                                  />
+                                </div>
+                              </div>
+
+                              {/* Preset Color Swatches */}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {ledPresets.map((hex) => {
+                                  const selected =
+                                    ledCfg.colorHex.toLowerCase() === hex.toLowerCase();
+                                  return (
+                                    <button
+                                      key={hex}
+                                      type="button"
+                                      onClick={() =>
+                                        updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                          ...prev,
+                                          ambientLed: {
+                                            ...prev.ambientLed!,
+                                            enabled: true,
+                                            colorHex: hex,
+                                          },
+                                        }))
+                                      }
+                                      aria-label={`Kolor LED ${hex}`}
+                                      className={`w-5 h-5 rounded-full border cursor-pointer transition-transform ${
+                                        selected
+                                          ? 'scale-115 border-slate-900 dark:border-white ring-2 ring-sky-500/60'
+                                          : 'border-white/40'
+                                      }`}
+                                      style={{
+                                        backgroundColor: hex,
+                                        boxShadow: `0 0 6px ${hex}99`,
+                                      }}
+                                    />
+                                  );
+                                })}
+                                <label className="ml-auto flex items-center gap-1.5 text-[9.5px] font-mono text-slate-500">
+                                  <span>Moc {ledCfg.brightnessPct}%</span>
+                                  <input
+                                    type="range"
+                                    min={25}
+                                    max={100}
+                                    value={ledCfg.brightnessPct}
+                                    onChange={(e) =>
+                                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                        ...prev,
+                                        ambientLed: {
+                                          ...prev.ambientLed!,
+                                          brightnessPct: Number(e.target.value),
+                                        },
+                                      }))
+                                    }
+                                    className="w-16"
+                                  />
+                                </label>
+                              </div>
+
+                              {/* Interior LED Zone Selectors */}
+                              <div className="space-y-1">
+                                <p className="text-[10px] font-semibold text-slate-700 dark:text-slate-300">
+                                  Gdzie mają świecić paski LED (kliknij strefę, aby dopasować):
+                                </p>
+                                <div className="grid grid-cols-2 gap-1">
+                                  {ledCfg.zones.map((zone) => {
+                                    const isActiveZone = activeLedZone.id === zone.id;
+                                    return (
+                                      <div
+                                        key={zone.id}
+                                        className={`flex items-center justify-between gap-1 rounded-md border px-2 py-1 text-[10px] ${
+                                          isActiveZone
+                                            ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/50'
+                                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50'
+                                        }`}
+                                      >
+                                        <label className="inline-flex items-center gap-1.5 cursor-pointer min-w-0">
+                                          <input
+                                            type="checkbox"
+                                            checked={zone.enabled}
+                                            onChange={(e) =>
+                                              updateSelectedSceneryConfig(
+                                                selectedVehicle.id,
+                                                (prev) => ({
+                                                  ...prev,
+                                                  ambientLed: {
+                                                    ...prev.ambientLed!,
+                                                    zones: prev.ambientLed!.zones.map((z) =>
+                                                      z.id === zone.id
+                                                        ? { ...z, enabled: e.target.checked }
+                                                        : z
+                                                    ),
+                                                  },
+                                                })
+                                              )
+                                            }
+                                          />
+                                          <span className="truncate font-medium">{zone.label}</span>
+                                        </label>
+                                        <button
+                                          type="button"
+                                          onClick={() => setActiveLedZoneId(zone.id)}
+                                          className={`px-1.5 py-0.5 rounded text-[9px] font-semibold cursor-pointer ${
+                                            isActiveZone
+                                              ? 'bg-sky-600 text-white'
+                                              : 'text-sky-600 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-900/40'
+                                          }`}
+                                        >
+                                          Ustaw
+                                        </button>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              {/* Fine Position / Length / Tilt Calibration for Active LED Zone */}
+                              <div className="grid grid-cols-2 gap-x-2.5 gap-y-1.5 pt-1 border-t border-slate-100 dark:border-slate-800 text-[9.5px] font-mono">
+                                <label className="space-y-0.5">
+                                  <span className="flex justify-between text-slate-500">
+                                    <span>{activeLedZone.label}: X</span>
+                                    <span>{activeLedZone.xPct}%</span>
+                                  </span>
+                                  <input
+                                    type="range"
+                                    min={5}
+                                    max={95}
+                                    value={activeLedZone.xPct}
+                                    onChange={(e) =>
+                                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                        ...prev,
+                                        ambientLed: {
+                                          ...prev.ambientLed!,
+                                          zones: prev.ambientLed!.zones.map((z) =>
+                                            z.id === activeLedZone.id
+                                              ? { ...z, xPct: Number(e.target.value) }
+                                              : z
+                                          ),
+                                        },
+                                      }))
+                                    }
+                                    className="w-full"
+                                  />
+                                </label>
+                                <label className="space-y-0.5">
+                                  <span className="flex justify-between text-slate-500">
+                                    <span>Wysokość Y</span>
+                                    <span>{activeLedZone.yPct}%</span>
+                                  </span>
+                                  <input
+                                    type="range"
+                                    min={5}
+                                    max={95}
+                                    value={activeLedZone.yPct}
+                                    onChange={(e) =>
+                                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                        ...prev,
+                                        ambientLed: {
+                                          ...prev.ambientLed!,
+                                          zones: prev.ambientLed!.zones.map((z) =>
+                                            z.id === activeLedZone.id
+                                              ? { ...z, yPct: Number(e.target.value) }
+                                              : z
+                                          ),
+                                        },
+                                      }))
+                                    }
+                                    className="w-full"
+                                  />
+                                </label>
+                                <label className="space-y-0.5">
+                                  <span className="flex justify-between text-slate-500">
+                                    <span>Długość</span>
+                                    <span>{activeLedZone.widthPct}%</span>
+                                  </span>
+                                  <input
+                                    type="range"
+                                    min={10}
+                                    max={85}
+                                    value={activeLedZone.widthPct}
+                                    onChange={(e) =>
+                                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                        ...prev,
+                                        ambientLed: {
+                                          ...prev.ambientLed!,
+                                          zones: prev.ambientLed!.zones.map((z) =>
+                                            z.id === activeLedZone.id
+                                              ? { ...z, widthPct: Number(e.target.value) }
+                                              : z
+                                          ),
+                                        },
+                                      }))
+                                    }
+                                    className="w-full"
+                                  />
+                                </label>
+                                <label className="space-y-0.5">
+                                  <span className="flex justify-between text-slate-500">
+                                    <span>Kąt</span>
+                                    <span>{activeLedZone.angleDeg}°</span>
+                                  </span>
+                                  <input
+                                    type="range"
+                                    min={-45}
+                                    max={45}
+                                    value={activeLedZone.angleDeg}
+                                    onChange={(e) =>
+                                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                        ...prev,
+                                        ambientLed: {
+                                          ...prev.ambientLed!,
+                                          zones: prev.ambientLed!.zones.map((z) =>
+                                            z.id === activeLedZone.id
+                                              ? { ...z, angleDeg: Number(e.target.value) }
+                                              : z
+                                          ),
+                                        },
+                                      }))
+                                    }
+                                    className="w-full"
+                                  />
+                                </label>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Dedicated Slot 2: Top-Down View */}
@@ -1049,7 +2033,7 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
             >
               <MapPin className="w-4 h-4 shrink-0" />
               <span className="truncate">
-                Postaw na najbliższym parkingu ({nearestSpot.distanceMeters} m)
+                Przywołaj blisko mnie (~{nearestSpot.distanceMeters} m)
               </span>
             </button>
           )}

@@ -885,6 +885,16 @@ export interface RealEstateState {
   ownedPropertyIds: PropertyId[];
   evictionWarnings: number;
   extraGarageSlots: number;
+  partnerOwnedProperties?: Record<
+    string,
+    {
+      profileId: string;
+      ownerName: string;
+      ownershipType: 'owned' | 'rent';
+      saleApproved: boolean;
+      propertyName?: string;
+    }
+  >;
 }
 
 export type HideoutId =
@@ -2004,7 +2014,19 @@ export interface PoliceTheftReport {
   recoveredProcessed?: boolean;
 }
 
-export type PoliceDrugSubstanceCode = 'AMP' | 'MET' | 'THC' | 'COC' | 'OPI' | 'BZO';
+export type PoliceDrugSubstanceCode =
+  | 'AMP'
+  | 'MET'
+  | 'THC'
+  | 'COC'
+  | 'OPI'
+  | 'FYL'
+  | 'BZO'
+  | 'MDMA'
+  | 'KET'
+  | 'GHB'
+  | 'LSD'
+  | 'DMT';
 export type PoliceDrugStripOutcome = 'POS' | 'NEG' | 'INVALID';
 
 export interface PoliceRadarPhoto {
@@ -2670,6 +2692,8 @@ export interface SaveGame {
   stolenVehicleRecords?: StolenVehicleCrimeRecord[];
   restrainedCaptives?: RestrainedCaptiveRecord[];
   casinoBalance?: number; // Dedicated Total Casino account balance
+  casinoCashWagerRequired?: number; // Remaining cash-deposit turnover target required before bank withdrawal
+  casinoCashWagerProgress?: number; // Amount already wagered toward cash-deposit turnover target
   underBedCash?: number; // Physical cash stashed under the bedroom bed at home (max 40 000 PLN)
   tableCash?: number; // Physical cash placed openly on the living room table at home (unlimited)
   atmDailyUsage: AtmDailyUsage; // Daily ATM withdrawal totals (reset at 00:00)
@@ -2774,6 +2798,7 @@ export interface SaveGame {
   stolenVictimPhones?: StolenVictimPhoneRecord[];
   phoneScale?: import('./phones').PhoneDisplayScale;
   phoneWallpaper?: string;
+  installedPhoneApps?: string[];
   phoneBatteryPct?: number; // 0-100 persisted smartphone battery %
   phoneCharging?: boolean; // true while charger is plugged in
   phoneChargeSource?: PhoneChargeSource; // 'dom' | 'budynek' | 'auto' | 'brak'
@@ -2888,6 +2913,9 @@ export interface SaveGame {
   // Suburban S8 Night Car Meets, Contacts, Reputation & Illegal Street Racing
   carMeet?: CarMeetState;
 
+  // Off-City Race Track („Bursztyn Ring”) laps, rentals, best lap & drift records
+  raceTrack?: RaceTrackState;
+
   // mBank mBiznes — player's own registered company & purchasable commercial plots on the map
   business?: MBiznesState;
 
@@ -2944,9 +2972,17 @@ export interface SaveGame {
   wholesaleContraband?: import('./borderAndWholesale').WholesaleContrabandLoad[];
   borderCrossingStats?: import('./borderAndWholesale').BorderCrossingStats;
 
-  // Permanent end-of-career record (fatal car crash without seatbelts OR murdered in robbery — no continue allowed)
+  // Expanded 22-substance psychoactive system, health vitals, anon market & transport missions
+  psychoactive?: import('./psychoactiveEngine').ExtendedPsychoactiveState;
+
+  // Permanent end-of-career record (ZGON — no continue/revive/undo allowed)
   careerEnded?: {
-    reason: 'fatal_car_crash' | 'murdered_in_robbery';
+    reason:
+      | 'fatal_car_crash'
+      | 'murdered_in_robbery'
+      | 'substance_overdose'
+      | 'organ_failure'
+      | 'medical_complication';
     date: string;
     timeMinutes: number;
     speedKmh: number;
@@ -2955,11 +2991,61 @@ export interface SaveGame {
     hadSeatbelt: boolean;
     killerDesc?: string;
     summary: string;
+    causeLabel?: string;
+    ageYears?: number;
+    ageMonths?: number;
+    lifeSummary?: string;
+    achievements?: string[];
+    lastEvents?: string[];
+    netWorthAtDeath?: number;
+    overdoseCount?: number;
+    hospitalizationsCount?: number;
   } | null;
 
   // Events & Last Skip Summary
   events: LifeEventItem[];
   lastSummary: TimeSummary | null;
+}
+
+export interface CustomCockpitMirrorConfig {
+  enabled: boolean;
+  xPct: number;
+  yPct: number;
+  scalePct: number;
+  useCustomPhoto?: boolean;
+}
+
+export interface CustomCockpitMmiConfig {
+  enabled: boolean;
+  xPct: number;
+  yPct: number;
+  scalePct: number;
+  theme?: 'auto' | 'audi' | 'mercedes' | 'bmw';
+}
+
+export type CustomAmbientLedZoneId =
+  | 'dash_upper'
+  | 'dash_lower'
+  | 'door_left'
+  | 'door_right'
+  | 'center_console'
+  | 'footwell';
+
+export interface CustomAmbientLedZoneConfig {
+  id: CustomAmbientLedZoneId;
+  label: string;
+  enabled: boolean;
+  xPct: number;
+  yPct: number;
+  widthPct: number;
+  angleDeg: number;
+}
+
+export interface CustomAmbientLedConfig {
+  enabled: boolean;
+  colorHex: string;
+  brightnessPct: number;
+  zones: CustomAmbientLedZoneConfig[];
 }
 
 export interface CustomVehicleSceneryConfig {
@@ -2969,6 +3055,13 @@ export interface CustomVehicleSceneryConfig {
   cockpitPhotoSaved?: boolean;
   topDownPhotoSaved?: boolean;
   savedPermanentlyAt?: number;
+  mirrors?: {
+    left?: CustomCockpitMirrorConfig;
+    right?: CustomCockpitMirrorConfig;
+    center?: CustomCockpitMirrorConfig;
+  };
+  mmiScreen?: CustomCockpitMmiConfig;
+  ambientLed?: CustomAmbientLedConfig;
 }
 
 export interface ActiveFreightRental {
@@ -3184,7 +3277,14 @@ export type BusinessAuthorityId =
   | 'itd_vet'
   | 'straz_pinb'
   | 'payroll_staff'
-  | 'crisis_emergency';
+  | 'crisis_emergency'
+  | 'b2b_services';
+
+export type BusinessServiceId =
+  | 'accountant'
+  | 'cleaning_company'
+  | 'bhp_fire_service'
+  | 'eco_legal_service';
 
 export type BusinessCrisisId =
   | 'demand_crash'
@@ -3328,6 +3428,7 @@ export interface MBiznesState {
   totalCrisisLossesAllTime?: number;
   autoPayTaxes?: boolean;
   autoPaySalaries?: boolean;
+  hiredServices?: BusinessServiceId[];
   activeCrisis?: BusinessCrisisState | null;
   crisisHistory?: BusinessCrisisHistoryItem[];
   lastCrisisEndedDate?: string;
@@ -3656,6 +3757,28 @@ export interface CarMeetState {
   lastVisitDate: string | null;
   lastMeetRewardDate: string | null;
   metContacts: CarMeetContactRecord[];
+}
+
+export interface RaceTrackRentalState {
+  rentalCarId: string;
+  carLabel: string;
+  withInstructor: boolean;
+  lapsPaid: number;
+  damageBillPln: number;
+  techPctRemaining: number;
+}
+
+export interface RaceTrackState {
+  lapsRemaining: number;
+  totalLapsCompleted: number;
+  bestLapSec: number | null;
+  bestDriftComboPts: number;
+  totalDriftPoints: number;
+  totalRacesEntered: number;
+  totalRacesWon: number;
+  totalUninsuredRepairPaidPln: number;
+  disclaimerAccepted: boolean;
+  activeRental: RaceTrackRentalState | null;
 }
 
 export interface SaveSlotsStore {

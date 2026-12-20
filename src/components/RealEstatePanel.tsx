@@ -458,21 +458,41 @@ export const RealEstatePanel: React.FC<RealEstatePanelProps> = ({
                       </p>
                     </div>
 
-                    {isCurrent ? (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600 text-white px-2 py-0.5 text-[10px] font-bold uppercase shrink-0">
-                        <CheckCircle2 className="w-3 h-3" />
-                        {isOwned ? 'Twój dom' : 'Wynajmujesz'}
-                      </span>
-                    ) : isOwned ? (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-sky-600 text-white px-2 py-0.5 text-[10px] font-bold uppercase shrink-0">
-                        <ShieldCheck className="w-3 h-3" />
-                        Własność
-                      </span>
-                    ) : isHighlighted ? (
-                      <span className="inline-flex items-center rounded-md bg-sky-500/15 text-sky-700 dark:text-sky-300 px-2 py-0.5 text-[10px] font-bold shrink-0">
-                        Wybrany budynek
-                      </span>
-                    ) : null}
+                    {(() => {
+                      const partnerMeta = re.partnerOwnedProperties?.[prop.id];
+                      return (
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          {isCurrent ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600 text-white px-2 py-0.5 text-[10px] font-bold uppercase shrink-0">
+                              <CheckCircle2 className="w-3 h-3" />
+                              {isOwned ? 'Twój dom' : 'Wynajmujesz'}
+                            </span>
+                          ) : isOwned ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-sky-600 text-white px-2 py-0.5 text-[10px] font-bold uppercase shrink-0">
+                              <ShieldCheck className="w-3 h-3" />
+                              Własność
+                            </span>
+                          ) : isHighlighted ? (
+                            <span className="inline-flex items-center rounded-md bg-sky-500/15 text-sky-700 dark:text-sky-300 px-2 py-0.5 text-[10px] font-bold shrink-0">
+                              Wybrany budynek
+                            </span>
+                          ) : null}
+                          {partnerMeta && (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                                partnerMeta.saleApproved
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'
+                              }`}
+                            >
+                              {partnerMeta.saleApproved ? '✓' : '🔒'}{' '}
+                              {partnerMeta.ownershipType === 'rent' ? 'Najem partnera' : 'Majątek partnera'}:{' '}
+                              {partnerMeta.ownerName}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Key structural specs & availability inline */}

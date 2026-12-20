@@ -57,6 +57,7 @@ import {
   THEFT_SUITCASE_CATALOG,
 } from '../game/engine';
 import { JobOffer, SaveGame } from '../game/types';
+import { PhoneTransportMissionsPanel } from './phone/PhoneTransportMissionsPanel';
 import {
   completeZabkaShift,
   generateInPostAvailableParcels,
@@ -1779,6 +1780,10 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
           onAbortBeforeStart={() => setActiveHeistTarget(null)}
         />
       )}
+      {/* Separate illegal domestic & cross-border transport missions category */}
+      <div className="mt-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+        <PhoneTransportMissionsPanel save={save} onUpdateSave={onUpdateSave} />
+      </div>
     </div>
   );
 };

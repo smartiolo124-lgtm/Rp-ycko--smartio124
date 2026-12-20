@@ -15,6 +15,8 @@ import {
   DATING_STATUS_SPECS,
   DATING_TRAIT_SPECS,
   type DatingChatMessage,
+  type DatingCompanionMode,
+  type DatingCompanionState,
   type DatingDateTypeId,
   type DatingGender,
   type DatingGoalId,
@@ -25,9 +27,11 @@ import {
   type DatingMatchRecord,
   type DatingNotificationItem,
   type DatingNpcIntentionId,
+  type DatingNpcPhoto,
   type DatingNpcScheduleSlot,
   type DatingPhotoCategoryId,
   type DatingPhotoVisibility,
+  type DatingRomanticActionId,
   type DatingPlayerApproach,
   type DatingPlayerAvatarStyle,
   type DatingPlayerDrinkingHabit,
@@ -45,10 +49,15 @@ import {
   type DatingSeekingGender,
   type DatingTraitId,
 } from './datingTypes';
+import {
+  reclaimUnapprovedPartnerAssets,
+  transferPartnerAssetsToPlayer,
+} from './datingFamilyAssets';
 import { getPropertyById } from './realEstate';
 import type { SaveGame } from './types';
 
 export * from './datingTypes';
+export * from './datingFamilyAssets';
 export { GENERATED_DATING_IMAGES, getDatingCatalog, getDatingProfileById };
 
 export const DATING_LOOKING_FOR_OPTIONS: ReadonlyArray<{
@@ -486,6 +495,10 @@ export function getDefaultDatingPortalState(save?: SaveGame): DatingPortalState 
     ],
     settings: getDefaultDatingPortalSettings(),
     activeHomeVisit: null,
+    activeCompanion: null,
+    customNpcPhotos: {},
+    pregnancy: null,
+    children: [],
     lastAutonomousLikeDate: save?.currentDate || '2026-09-01',
   };
 }
@@ -537,6 +550,13 @@ export function normalizeDatingPortalState(
       ...(raw.settings || {}),
     },
     activeHomeVisit: raw.activeHomeVisit?.active ? raw.activeHomeVisit : null,
+    activeCompanion: raw.activeCompanion?.active ? raw.activeCompanion : null,
+    customNpcPhotos:
+      raw.customNpcPhotos && typeof raw.customNpcPhotos === 'object' && !Array.isArray(raw.customNpcPhotos)
+        ? raw.customNpcPhotos
+        : {},
+    pregnancy: raw.pregnancy?.active ? raw.pregnancy : null,
+    children: Array.isArray(raw.children) ? raw.children : [],
     lastSimMinuteStamp: raw.lastSimMinuteStamp,
     lastAutonomousLikeDate: raw.lastAutonomousLikeDate || save?.currentDate || '2026-09-01',
   };
@@ -2058,12 +2078,14 @@ export function proposeRelationshipStage(
       timeLabel,
       unread: false,
     });
+    const reclaimedSave = reclaimUnapprovedPartnerAssets(save, profileId);
     return {
       nextState: {
-        ...save,
+        ...reclaimedSave,
         datingPortal: {
           ...dp,
           activeHomeVisit: dp.activeHomeVisit?.profileId === profileId ? null : dp.activeHomeVisit,
+          activeCompanion: dp.activeCompanion?.profileId === profileId ? null : dp.activeCompanion,
           notifications: notifs,
           matches: dp.matches.map((m) =>
             m.profileId === profileId
@@ -2071,6 +2093,7 @@ export function proposeRelationshipStage(
                   ...m,
                   stage: 'broken_up',
                   cohabitingPropertyId: null,
+                  sharedAssetsTransferred: false,
                   stats: nextStats,
                   messages: [
                     ...m.messages,
@@ -2182,30 +2205,33 @@ export function proposeRelationshipStage(
   const housing = getAdulthoodHousingState(save);
   const propId = housing.activeRentalPropertyId || save.realEstate?.propertyId || 'home';
   const nextStats = applyStatDelta(match.stats, { commitment: 18, attachment: 18, trust: 10 });
-  return {
-    nextState: {
-      ...save,
-      datingPortal: {
-        ...dp,
-        matches: dp.matches.map((m) =>
-          m.profileId === profileId
-            ? {
-                ...m,
-                stage: 'cohabiting',
-                cohabitingPropertyId: propId,
-                stats: nextStats,
-                messages: [
-                  ...m.messages,
-                  { id: uid('dmsg_sys'), sender: 'system', text: `🏠 Zamieszkaliście razem (${housing.currentAddress})!`, timeLabel, date: save.currentDate },
-                  { id: uid('dmsg_g'), sender: 'girl', text: 'Pakuję swoje rzeczy — świetnie będzie dzielić z Tobą wspólny dom!', timeLabel, date: save.currentDate },
-                ],
-              }
-            : m
-        ),
-      },
+  const baseSave: SaveGame = {
+    ...save,
+    datingPortal: {
+      ...dp,
+      matches: dp.matches.map((m) =>
+        m.profileId === profileId
+          ? {
+              ...m,
+              stage: 'cohabiting',
+              cohabitingPropertyId: propId,
+              sharedAssetsTransferred: true,
+              stats: nextStats,
+              messages: [
+                ...m.messages,
+                { id: uid('dmsg_sys'), sender: 'system', text: `🏠 Zamieszkaliście razem na stałe (${housing.currentAddress})!`, timeLabel, date: save.currentDate },
+                { id: uid('dmsg_g'), sender: 'girl', text: 'Pakuję swoje rzeczy — od dziś dzielimy wspólny dom i majątek!', timeLabel, date: save.currentDate },
+              ],
+            }
+          : m
+      ),
     },
+  };
+  const transfer = transferPartnerAssetsToPlayer(baseSave, profile);
+  return {
+    nextState: transfer.nextState,
     accepted: true,
-    feedback: `${profile.name} zamieszkał/a z Tobą pod adresem: ${housing.currentAddress}.`,
+    feedback: `${profile.name} zamieszkał/a z Tobą na stałe pod adresem: ${housing.currentAddress}. ${transfer.summary}`,
   };
 }
 
@@ -2311,6 +2337,13 @@ export interface HomeActionSpec {
 }
 
 export const DATING_HOME_ACTION_SPECS: readonly HomeActionSpec[] = [
+  {
+    id: 'hold_hands',
+    label: 'Złapmy się za rękę',
+    room: 'salon',
+    durationMinutes: 10,
+    description: 'Usiądźcie blisko obok siebie i trzymajcie się za ręce.',
+  },
   {
     id: 'watch_tv',
     label: 'Wspólny film i telewizja',
@@ -2443,6 +2476,12 @@ export function performHomeInteraction(
   let happyDelta = 5;
 
   switch (actionId) {
+    case 'hold_hands':
+      reactionText = `${profile.name} z uśmiechem splata swoje palce z Twoimi — zrobiło się naprawdę ciepło i spokojnie.`;
+      statDelta = { sympathy: 6, trust: 5, attachment: 7, attraction: 4 };
+      warmthGain = 10;
+      moodGain = 7;
+      break;
     case 'watch_tv':
       reactionText = `Obejrzeliście razem świetny film na kanapie — ${profile.name} opiera głowę o Twoje ramię.`;
       statDelta = { sympathy: 7, trust: 5, attachment: 6 };
@@ -2770,6 +2809,8 @@ export function getRelationshipStageLabel(stage: DatingRelationshipStage): strin
       return 'Zaręczeni';
     case 'cohabiting':
       return 'Wspólne mieszkanie';
+    case 'married':
+      return 'Małżeństwo 💍';
     case 'friendship':
       return 'Przyjaźń';
     case 'casual':
@@ -2901,3 +2942,573 @@ export function getSharedGirlProfileHints(
   }
   return hints.slice(0, 2);
 }
+
+// ============================================================================
+// CUSTOM PRIVATE PHOTOS FOR ANY BLISKO.PL PERSON
+// ============================================================================
+
+export function getEffectiveNpcPhotos(
+  dp: DatingPortalState | undefined,
+  profile: DatingProfile | undefined | null
+): DatingNpcPhoto[] {
+  if (!profile) return [];
+  const custom = dp?.customNpcPhotos?.[profile.id];
+  if (!Array.isArray(custom) || custom.length === 0) {
+    return profile.photos;
+  }
+  const sortedCustom = [...custom].sort((a, b) => (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0));
+  return [...sortedCustom, ...profile.photos];
+}
+
+export function getCustomNpcPhotos(
+  dp: DatingPortalState | undefined,
+  profileId: string
+): DatingNpcPhoto[] {
+  const list = dp?.customNpcPhotos?.[profileId];
+  return Array.isArray(list) ? list : [];
+}
+
+export function addCustomNpcPhoto(
+  save: SaveGame,
+  profileId: string,
+  payload: {
+    dataUrl: string;
+    caption?: string;
+    category?: DatingPhotoCategoryId;
+    makeMain?: boolean;
+  }
+): SaveGame {
+  const dp = ensureDatingPortalState(save);
+  const existing = getCustomNpcPhotos(dp, profileId);
+  const shouldBeMain = payload.makeMain ?? existing.length === 0;
+  const newPhoto: DatingNpcPhoto = {
+    id: `custom_npc_photo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    url: payload.dataUrl,
+    category: payload.category || 'selfie_portrait',
+    caption: (payload.caption || 'Prywatne zdjęcie').trim().slice(0, 48),
+    sceneTheme: 'portrait',
+    isCustom: true,
+    isMain: shouldBeMain,
+    createdDate: save.currentDate,
+  };
+  const updatedList = [
+    ...(shouldBeMain ? existing.map((p) => ({ ...p, isMain: false })) : existing),
+    newPhoto,
+  ].slice(-8);
+
+  return {
+    ...save,
+    datingPortal: {
+      ...dp,
+      customNpcPhotos: {
+        ...(dp.customNpcPhotos || {}),
+        [profileId]: updatedList,
+      },
+    },
+  };
+}
+
+export function setMainCustomNpcPhoto(
+  save: SaveGame,
+  profileId: string,
+  photoId: string
+): SaveGame {
+  const dp = ensureDatingPortalState(save);
+  const existing = getCustomNpcPhotos(dp, profileId);
+  if (existing.length === 0) return save;
+  return {
+    ...save,
+    datingPortal: {
+      ...dp,
+      customNpcPhotos: {
+        ...(dp.customNpcPhotos || {}),
+        [profileId]: existing.map((p) => ({ ...p, isMain: p.id === photoId })),
+      },
+    },
+  };
+}
+
+export function deleteCustomNpcPhoto(
+  save: SaveGame,
+  profileId: string,
+  photoId: string
+): SaveGame {
+  const dp = ensureDatingPortalState(save);
+  const existing = getCustomNpcPhotos(dp, profileId);
+  const filtered = existing.filter((p) => p.id !== photoId);
+  const nextList =
+    filtered.length > 0 && !filtered.some((p) => p.isMain)
+      ? filtered.map((p, idx) => ({ ...p, isMain: idx === 0 }))
+      : filtered;
+  const nextMap = { ...(dp.customNpcPhotos || {}) };
+  if (nextList.length === 0) {
+    delete nextMap[profileId];
+  } else {
+    nextMap[profileId] = nextList;
+  }
+  return {
+    ...save,
+    datingPortal: {
+      ...dp,
+      customNpcPhotos: nextMap,
+    },
+  };
+}
+
+export function resetCustomNpcPhotos(save: SaveGame, profileId: string): SaveGame {
+  const dp = ensureDatingPortalState(save);
+  const nextMap = { ...(dp.customNpcPhotos || {}) };
+  delete nextMap[profileId];
+  return {
+    ...save,
+    datingPortal: {
+      ...dp,
+      customNpcPhotos: nextMap,
+    },
+  };
+}
+
+// ============================================================================
+// PARTNER ROLE LABELS, LIVE COMPANION & ROMANTIC GESTURES
+// ============================================================================
+
+export function getPartnerRoleLabel(
+  profile: Pick<DatingProfile, 'gender'>,
+  stage: DatingRelationshipStage | undefined
+): string {
+  const isMan = profile.gender === 'man';
+  switch (stage) {
+    case 'married':
+      return isMan ? 'Mąż' : 'Żona';
+    case 'engaged':
+      return isMan ? 'Narzeczony' : 'Narzeczona';
+    case 'cohabiting':
+    case 'relationship':
+      return isMan ? 'Chłopak' : 'Dziewczyna';
+    case 'dating':
+      return isMan ? 'Partner z randek' : 'Partnerka z randek';
+    case 'casual':
+      return isMan ? 'Bliska relacja' : 'Bliska relacja';
+    case 'friendship':
+      return isMan ? 'Przyjaciel' : 'Przyjaciółka';
+    default:
+      return isMan ? 'Znajomy' : 'Znajoma';
+  }
+}
+
+export function getPrimaryPartnerMatch(dp: DatingPortalState | undefined): DatingMatchRecord | null {
+  if (!dp) return null;
+  const activeMatches = dp.matches.filter((m) => !m.blocked && m.stage !== 'none' && m.stage !== 'broken_up');
+  if (activeMatches.length === 0) return null;
+  const stagePriority: Record<DatingRelationshipStage, number> = {
+    married: 7,
+    engaged: 6,
+    cohabiting: 5,
+    relationship: 4,
+    dating: 3,
+    casual: 2,
+    friendship: 1,
+    acquaintance: 1,
+    talking: 0,
+    none: 0,
+    broken_up: -1,
+  };
+  return [...activeMatches].sort((a, b) => {
+    const diff = (stagePriority[b.stage] ?? 0) - (stagePriority[a.stage] ?? 0);
+    if (diff !== 0) return diff;
+    return b.stats.sympathy + b.stats.attachment - (a.stats.sympathy + a.stats.attachment);
+  })[0];
+}
+
+export interface RomanticActionSpec {
+  id: DatingRomanticActionId;
+  label: string;
+  shortLabel: string;
+  emoji: string;
+  durationMinutes: number;
+  description: string;
+}
+
+export const DATING_ROMANTIC_ACTION_SPECS: readonly RomanticActionSpec[] = [
+  {
+    id: 'hold_hands',
+    label: 'Złapmy się za rękę',
+    shortLabel: 'Za rękę',
+    emoji: '🤝',
+    durationMinutes: 5,
+    description: 'Splatajcie dłonie i idźcie blisko obok siebie.',
+  },
+  {
+    id: 'hug',
+    label: 'Przytul się',
+    shortLabel: 'Przytul',
+    emoji: '🤗',
+    durationMinutes: 5,
+    description: 'Ciepłe, długie przytulenie na poprawę nastroju.',
+  },
+  {
+    id: 'kiss_cheek',
+    label: 'Pocałuj w policzek',
+    shortLabel: 'W policzek',
+    emoji: '😘',
+    durationMinutes: 2,
+    description: 'Delikatny, słodki buziak w policzek.',
+  },
+  {
+    id: 'kiss',
+    label: 'Pocałuj',
+    shortLabel: 'Pocałuj',
+    emoji: '💋',
+    durationMinutes: 3,
+    description: 'Romantyczny pocałunek (wymaga trochę chemii lub relacji).',
+  },
+  {
+    id: 'walk_together',
+    label: 'Pójdźmy razem na spacer',
+    shortLabel: 'Spacer',
+    emoji: '🚶',
+    durationMinutes: 15,
+    description: 'Przespacerujcie się razem ramię w ramię po okolicy.',
+  },
+  {
+    id: 'compliment',
+    label: 'Powiedz komplement',
+    shortLabel: 'Komplement',
+    emoji: '😊',
+    durationMinutes: 3,
+    description: 'Szczery, ciepły komplement poprawiający sympatię.',
+  },
+  {
+    id: 'couple_selfie',
+    label: 'Zróbmy wspólne zdjęcie',
+    shortLabel: 'Selfie',
+    emoji: '🤳',
+    durationMinutes: 5,
+    description: 'Wspólna pamiątka do zapisania wspomnień.',
+  },
+  {
+    id: 'release_hands',
+    label: 'Puść rękę',
+    shortLabel: 'Puść rękę',
+    emoji: '✋',
+    durationMinutes: 0,
+    description: 'Idźcie dalej swobodnie obok siebie.',
+  },
+  {
+    id: 'end_meetup',
+    label: 'Pożegnaj się',
+    shortLabel: 'Pożegnaj',
+    emoji: '👋',
+    durationMinutes: 2,
+    description: 'Ciepłe pożegnanie i zakończenie spotkania na żywo.',
+  },
+] as const;
+
+export function summonDatingCompanion(
+  save: SaveGame,
+  profileId: string,
+  initialMode: DatingCompanionMode = 'walking'
+): { nextState: SaveGame; started: boolean; feedback: string } {
+  const dp = ensureDatingPortalState(save);
+  const profile = getDatingProfileById(profileId, dp.extraSeed);
+  if (!profile) {
+    return { nextState: save, started: false, feedback: 'Nie znaleziono tej osoby.' };
+  }
+  const match = dp.matches.find((m) => m.profileId === profileId && !m.blocked && m.stage !== 'broken_up');
+  const roleLabel = getPartnerRoleLabel(profile, match?.stage);
+
+  if (!match) {
+    // Allow spontaneous quick meetup even if only liked/talking: auto-ensure basic talking record
+    const likeRes = likeDatingProfile(save, profileId);
+    const updatedDp = ensureDatingPortalState(likeRes.nextState);
+    const createdMatch = updatedDp.matches.find((m) => m.profileId === profileId);
+    if (!createdMatch) {
+      return {
+        nextState: likeRes.nextState,
+        started: false,
+        feedback: `${profile.name} musi najpierw odwzajemnić polubienie na Blisko.pl, żeby spotkać się na żywo.`,
+      };
+    }
+    const companion: DatingCompanionState = {
+      active: true,
+      profileId,
+      mode: initialMode,
+      startedDate: save.currentDate,
+      lastActionLabel: 'Spotkanie na żywo',
+      lastReactionText: `${profile.name} podbiega z uśmiechem: „Hej! Fajnie było w końcu zobaczyć się na żywo!”`,
+      lastReactionAccepted: true,
+      mood: 70,
+      warmth: 50,
+      animationToken: 1,
+    };
+    return {
+      nextState: {
+        ...likeRes.nextState,
+        datingPortal: {
+          ...updatedDp,
+          activeHomeVisit: null,
+          activeCompanion: companion,
+        },
+      },
+      started: true,
+      feedback: `❤️ ${roleLabel} (${profile.name}) pojawił/a się obok Ciebie!`,
+    };
+  }
+
+  const moodBase = clamp(Math.round((match.stats.sympathy + match.stats.interest) / 2), 35, 100);
+  const warmthBase = clamp(Math.round((match.stats.trust + match.stats.attachment) / 2), 30, 100);
+  const greeting =
+    match.stage === 'relationship' || match.stage === 'engaged' || match.stage === 'cohabiting'
+      ? `${profile.name} biegnie do Ciebie z szerokim uśmiechem: „Hej kochanie! Tęskniłem/am, co robimy?”`
+      : `${profile.name} uśmiecha się i macha: „Hej! Super, że się odezwałeś — jestem już obok.”`;
+
+  const companion: DatingCompanionState = {
+    active: true,
+    profileId,
+    mode: initialMode,
+    startedDate: save.currentDate,
+    lastActionLabel: 'Obok Ciebie',
+    lastReactionText: greeting,
+    lastReactionAccepted: true,
+    mood: moodBase,
+    warmth: warmthBase,
+    animationToken: (dp.activeCompanion?.animationToken ?? 0) + 1,
+  };
+
+  return {
+    nextState: {
+      ...save,
+      datingPortal: {
+        ...dp,
+        activeHomeVisit: null,
+        activeCompanion: companion,
+      },
+    },
+    started: true,
+    feedback: `❤️ ${roleLabel} ${profile.name} jest już obok Ciebie!`,
+  };
+}
+
+export function dismissDatingCompanion(save: SaveGame): SaveGame {
+  const dp = ensureDatingPortalState(save);
+  if (!dp.activeCompanion) return save;
+  return {
+    ...save,
+    datingPortal: {
+      ...dp,
+      activeCompanion: null,
+    },
+  };
+}
+
+export function performRomanticAction(
+  save: SaveGame,
+  profileId: string,
+  actionId: DatingRomanticActionId
+): { nextState: SaveGame; accepted: boolean; reactionText: string } {
+  const dp = ensureDatingPortalState(save);
+  const profile = getDatingProfileById(profileId, dp.extraSeed);
+  const match = dp.matches.find((m) => m.profileId === profileId && !m.blocked);
+  const spec = DATING_ROMANTIC_ACTION_SPECS.find((a) => a.id === actionId);
+  if (!profile || !spec) {
+    return { nextState: save, accepted: false, reactionText: 'Nie znaleziono tej osoby.' };
+  }
+  if (!match) {
+    return {
+      nextState: save,
+      accepted: false,
+      reactionText: `Najpierw poznaj ${profile.name} na Blisko.pl (polubcie się nawzajem).`,
+    };
+  }
+
+  if (actionId === 'end_meetup') {
+    const bye = `${profile.name} uśmiecha się ciepło na pożegnanie: „Dzięki za wspólny czas! Napisz później ❤️”`;
+    return {
+      nextState: {
+        ...save,
+        currentTimeMinutes: (save.currentTimeMinutes + spec.durationMinutes) % 1440,
+        datingPortal: {
+          ...dp,
+          activeCompanion: null,
+        },
+      },
+      accepted: true,
+      reactionText: bye,
+    };
+  }
+
+  const prevComp: DatingCompanionState =
+    dp.activeCompanion?.active && dp.activeCompanion.profileId === profileId
+      ? dp.activeCompanion
+      : {
+          active: true,
+          profileId,
+          mode: 'walking',
+          startedDate: save.currentDate,
+          lastActionLabel: 'Spotkanie',
+          lastReactionText: '',
+          lastReactionAccepted: true,
+          mood: clamp(Math.round((match.stats.sympathy + match.stats.interest) / 2), 35, 100),
+          warmth: clamp(Math.round((match.stats.trust + match.stats.attachment) / 2), 30, 100),
+          animationToken: 0,
+        };
+
+  let accepted = true;
+  let reactionText = '';
+  let nextMode: DatingCompanionMode = prevComp.mode;
+  let statDelta: Partial<DatingRelationshipStats> = {};
+  let happyDelta = 0;
+  let stressDelta = 0;
+  let warmthDelta = 0;
+  let moodDelta = 0;
+
+  const isCommitted =
+    match.stage === 'relationship' || match.stage === 'engaged' || match.stage === 'cohabiting';
+
+  switch (actionId) {
+    case 'hold_hands':
+      if (!isCommitted && match.stats.sympathy < 35 && match.stats.trust < 30) {
+        accepted = false;
+        reactionText = `${profile.name} uśmiecha się lekko zawstydzony/a: „Może najpierw jeszcze trochę pogadajmy, dobrze?”`;
+      } else {
+        nextMode = 'holding_hands';
+        reactionText = `${profile.name} z uśmiechem chwyta Twoją dłoń i splata palce z Twoimi — idziecie teraz za rękę! 🤝❤️`;
+        statDelta = { sympathy: 5, trust: 4, attachment: 7, attraction: 4 };
+        happyDelta = 6;
+        stressDelta = -7;
+        warmthDelta = 9;
+        moodDelta = 7;
+      }
+      break;
+    case 'release_hands':
+      nextMode = 'walking';
+      reactionText = `Puszczacie ręce i idziecie dalej swobodnie obok siebie.`;
+      break;
+    case 'hug':
+      if (!isCommitted && match.stats.sympathy < 30) {
+        accepted = false;
+        reactionText = `${profile.name} cofa się o pół kroku: „Wolę jeszcze chwilę się poznać, zanim się przytulimy.”`;
+      } else {
+        nextMode = 'hugging';
+        reactionText = `Mocno i ciepło się przytulacie — ${profile.name} opiera głowę o Twoje ramię. 🤗❤️`;
+        statDelta = { sympathy: 6, trust: 6, attachment: 8, attraction: 4 };
+        happyDelta = 7;
+        stressDelta = -9;
+        warmthDelta = 10;
+        moodDelta = 8;
+      }
+      break;
+    case 'kiss_cheek':
+      if (!isCommitted && match.stats.sympathy < 42 && match.stats.attraction < 42) {
+        accepted = false;
+        reactionText = `${profile.name} rumieni się i uśmiecha niepewnie: „Trochę za szybko, dajmy sobie chwilkę.”`;
+      } else {
+        nextMode = prevComp.mode === 'holding_hands' ? 'holding_hands' : 'standing';
+        reactionText = `Dajesz ${profile.name} delikatnego buziaka w policzek — od razu się rumieni i szeroko uśmiecha! 😘`;
+        statDelta = { attraction: 7, sympathy: 5, attachment: 6 };
+        happyDelta = 7;
+        stressDelta = -6;
+        warmthDelta = 8;
+        moodDelta = 8;
+      }
+      break;
+    case 'kiss':
+      if (!isCommitted && (match.stats.attraction < 50 || match.stats.trust < 42)) {
+        accepted = false;
+        reactionText = `${profile.name} szczerze się uśmiecha: „Zostańmy na razie przy trzymaniu za rękę i buziaku w policzek.”`;
+        statDelta = { trust: -2 };
+      } else {
+        nextMode = 'hugging';
+        reactionText = `${profile.name} patrzy Ci w oczy i odwzajemnia długi, romantyczny pocałunek! 💋❤️`;
+        statDelta = { attraction: 11, attachment: 11, sympathy: 5, commitment: 4 };
+        happyDelta = 10;
+        stressDelta = -12;
+        warmthDelta = 14;
+        moodDelta = 12;
+      }
+      break;
+    case 'walk_together':
+      nextMode = prevComp.mode === 'holding_hands' ? 'holding_hands' : 'walking';
+      reactionText = `Idziecie razem na spokojny spacer — rozmawiacie, śmiejecie się i łapiecie świetny rytm. 🚶`;
+      statDelta = { sympathy: 6, trust: 5, interest: 5, attachment: 5 };
+      happyDelta = 5;
+      stressDelta = -8;
+      warmthDelta = 6;
+      moodDelta = 6;
+      break;
+    case 'compliment': {
+      const lines = [
+        `${profile.name} aż się rozpromienia: „Jejku, to było przesłodkie! Dzięki, naprawdę poprawiłeś mi dzień.”`,
+        `${profile.name} śmieje się i lekko rumieni: „Przestań, bo zaraz się zawstydzę! Dziękuję ❤️”`,
+        `${profile.name} łapie Cię na sekundę za ramię: „Bardzo miło to słyszeć właśnie od Ciebie.”`,
+      ];
+      reactionText = lines[Math.floor(Math.random() * lines.length)];
+      statDelta = { sympathy: 7, attraction: 6, interest: 4 };
+      happyDelta = 4;
+      stressDelta = -4;
+      warmthDelta = 6;
+      moodDelta = 7;
+      break;
+    }
+    case 'couple_selfie':
+      reactionText = `Robicie sobie razem świetne selfie! ${profile.name} przytula się do zdjęcia i śmieje z efektu. 🤳`;
+      statDelta = { attachment: 7, sympathy: 5, commitment: 3 };
+      happyDelta = 6;
+      warmthDelta = 7;
+      moodDelta = 6;
+      break;
+  }
+
+  const nextStats = applyStatDelta(match.stats, statDelta);
+  const nextComp: DatingCompanionState = {
+    ...prevComp,
+    active: true,
+    mode: nextMode,
+    lastActionLabel: spec.label,
+    lastReactionText: reactionText,
+    lastReactionAccepted: accepted,
+    mood: clamp(prevComp.mood + (accepted ? moodDelta : -4), 0, 100),
+    warmth: clamp(prevComp.warmth + (accepted ? warmthDelta : -2), 0, 100),
+    animationToken: prevComp.animationToken + 1,
+  };
+
+  return {
+    nextState: {
+      ...save,
+      currentTimeMinutes: (save.currentTimeMinutes + spec.durationMinutes) % 1440,
+      happiness: clamp((save.happiness ?? 60) + (accepted ? happyDelta : -2), 0, 100),
+      stress: clamp((save.stress ?? 20) + (accepted ? stressDelta : 2), 0, 100),
+      datingPortal: {
+        ...dp,
+        activeCompanion: nextComp,
+        matches: dp.matches.map((m) =>
+          m.profileId === profileId
+            ? {
+                ...m,
+                stats: nextStats,
+                npcFeelsTowardPlayer: computeNpcFeels(profile, nextStats, m.argumentActive),
+                playerPerspective: {
+                  ...m.playerPerspective,
+                  playerSympathy: clamp(m.playerPerspective.playerSympathy + (accepted ? 3 : 0), 0, 100),
+                  playerInfatuation: clamp(m.playerPerspective.playerInfatuation + (accepted ? 4 : 0), 0, 100),
+                },
+                messages: [
+                  ...m.messages.slice(-45),
+                  {
+                    id: `msg_rom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                    sender: 'system' as const,
+                    text: `${spec.emoji} ${spec.label}: ${reactionText}`,
+                    timeLabel: formatGameTime(save.currentTimeMinutes),
+                    date: save.currentDate,
+                  },
+                ],
+              }
+            : m
+        ),
+      },
+    },
+    accepted,
+    reactionText,
+  };
+}
+

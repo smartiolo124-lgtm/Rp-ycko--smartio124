@@ -94,6 +94,7 @@ import {
   VehicleConditionGrade,
 } from '../../game/usedCars';
 import { hasPlayerCatCLicense } from '../../game/truckingEngine';
+import { askPartnerForAssetSaleConsent } from '../../game/datingPortal';
 import { ActiveContactTarget } from './PhoneCommsApp';
 
 function getConditionToneClass(grade?: VehicleConditionGrade): string {
@@ -1428,6 +1429,31 @@ export const PhoneOlxApp: React.FC<PhoneOlxAppProps> = ({
                       <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-2 text-[10px] font-semibold text-rose-600 dark:text-rose-300">
                         🚫 Pojazd skradziony — sprzedaż przez OLX zablokowana. Aby go sprzedać, musisz posiadać własną Dziuple poza miastem (wypłata 30%–60% wartości).
                       </div>
+                    ) : car.sharedPartnerProfileId && !car.partnerSaleApproved ? (
+                      <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 flex items-center justify-between gap-2">
+                        <div className="text-[10px] font-semibold text-amber-800 dark:text-amber-200 flex items-center gap-1.5 min-w-0">
+                          <Lock className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            Współwłasność: {car.sharedPartnerName || 'partner'} — sprzedaż wymaga zgody.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = askPartnerForAssetSaleConsent(
+                              save,
+                              car.sharedPartnerProfileId!,
+                              'car',
+                              car.id
+                            );
+                            onUpdateSave(res.nextState);
+                            setNotice({ ok: res.approved, text: res.feedback });
+                          }}
+                          className="shrink-0 rounded-md bg-amber-600 hover:bg-amber-700 text-white px-2 py-1 text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          Poproś o zgodę
+                        </button>
+                      </div>
                     ) : (
                       <div className="flex items-center gap-1.5">
                         <input
@@ -1738,6 +1764,31 @@ const DEALERSHIP_SUGGESTIONS: SavedDealershipSuggestion[] = [
       'przemyt',
       'granica',
       'przejscie graniczne',
+    ],
+    kind: 'onion',
+  },
+  {
+    label: 'cichy-rynek.local — Anonimowy Rynek (fikcyjny)',
+    brand: '__szaryrynek__',
+    slug: 'cichyrynek',
+    keywords: [
+      'cichy',
+      'cichy rynek',
+      'cichy-rynek',
+      'szary rynek',
+      'anonimowy',
+      'rynek',
+      'substancje',
+      'opioidy',
+      'fentanyl',
+      'heroina',
+      'lsd',
+      'dmt',
+      'xanax',
+      'mdma',
+      'ketamina',
+      'kokaina',
+      'amfetamina',
     ],
     kind: 'onion',
   },

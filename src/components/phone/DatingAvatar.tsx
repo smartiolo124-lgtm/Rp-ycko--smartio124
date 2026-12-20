@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight, Heart } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ChevronLeft, ChevronRight, Heart, Lock } from 'lucide-react';
 import type {
   DatingAvatarPalette,
   DatingNpcPhoto,
@@ -122,6 +122,10 @@ export const DatingPhotoSurface: React.FC<{
 }> = ({ url, palette, isMale = false, sceneTheme = 'portrait', alt, className = 'w-full h-full' }) => {
   const [imgFailed, setImgFailed] = useState(false);
 
+  useEffect(() => {
+    setImgFailed(false);
+  }, [url]);
+
   if (url && !imgFailed) {
     return (
       <img
@@ -169,6 +173,10 @@ export const DatingNpcGalleryCarousel: React.FC<{
   heightClass?: string;
 }> = ({ photos, palette, isMale, name, heightClass = 'h-56' }) => {
   const [index, setIndex] = useState(0);
+  const firstId = photos[0]?.id || '';
+  useEffect(() => {
+    setIndex(0);
+  }, [firstId, photos.length]);
   const safePhotos = photos.length > 0 ? photos : [{ id: 'f', category: 'selfie_portrait' as const, caption: name, sceneTheme: 'portrait' as const }];
   const current = safePhotos[index % safePhotos.length];
   const catLabel = DATING_PHOTO_CATEGORIES.find((c) => c.id === current.category)?.shortLabel || 'Zdjęcie';
@@ -185,8 +193,9 @@ export const DatingNpcGalleryCarousel: React.FC<{
       />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/85 via-slate-950/40 to-transparent" />
       <div className="absolute top-2 inset-x-2 flex items-center justify-between gap-2">
-        <span className="rounded-md bg-slate-950/70 backdrop-blur-xs px-2 py-0.5 text-[10px] font-medium text-white">
-          {catLabel}
+        <span className="inline-flex items-center gap-1 rounded-md bg-slate-950/70 backdrop-blur-xs px-2 py-0.5 text-[10px] font-medium text-white">
+          {current.isCustom && <Lock className="w-2.5 h-2.5 text-rose-400" />}
+          {current.isCustom ? 'Prywatne' : catLabel}
         </span>
         <span className="rounded-md bg-slate-950/70 backdrop-blur-xs px-2 py-0.5 text-[10px] font-mono tabular-nums text-white">
           {(index % safePhotos.length) + 1}/{safePhotos.length}

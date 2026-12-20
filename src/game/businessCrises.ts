@@ -222,11 +222,19 @@ export function maybeRollNewBusinessCrisis(
       0
     ) / activePlots.length;
 
+  const hired = biz.hiredServices || [];
   let crisisChance = 0.032 + Math.min(0.025, activePlots.length * 0.007);
   if (avgCompliance < 62) crisisChance += 0.022;
   if (avgRep < 50) crisisChance += 0.02;
   if (unpaidCount >= 2) crisisChance += 0.025;
   if ((biz.businessBalance || 0) < 0) crisisChance += 0.018;
+
+  let serviceMitigation = 1;
+  if (hired.includes('accountant')) serviceMitigation -= 0.16;
+  if (hired.includes('eco_legal_service')) serviceMitigation -= 0.28;
+  if (hired.includes('bhp_fire_service')) serviceMitigation -= 0.22;
+  if (hired.includes('cleaning_company')) serviceMitigation -= 0.12;
+  crisisChance *= Math.max(0.32, serviceMitigation);
 
   if (!options?.forceStaffStrikeIfPayrollOverdue && Math.random() >= crisisChance) {
     return { crisis: null, updatedPlots: biz.ownedPlots, initialDamage: 0, highlight: null };
@@ -240,13 +248,20 @@ export function maybeRollNewBusinessCrisis(
     return true;
   });
   const pool = eligible.length > 0 ? eligible : BUSINESS_CRISIS_CATALOG;
-  const totalWeight = pool.reduce((s, t) => s + t.weight, 0);
+  const weightedPool = pool.map((tpl) => {
+    let w = tpl.weight;
+    if (hired.includes('accountant') && tpl.id === 'cashflow_insolvency') w *= 0.35;
+    if (hired.includes('eco_legal_service') && tpl.id === 'pr_boycott') w *= 0.45;
+    if (hired.includes('bhp_fire_service') && (tpl.id === 'equipment_breakdown' || tpl.id === 'catastrophic_incident' || tpl.id === 'staff_strike')) w *= 0.45;
+    return { tpl, weight: w };
+  });
+  const totalWeight = weightedPool.reduce((s, item) => s + item.weight, 0);
   let r = Math.random() * totalWeight;
-  let picked = pool[0];
-  for (const t of pool) {
-    r -= t.weight;
+  let picked = weightedPool[0].tpl;
+  for (const item of weightedPool) {
+    r -= item.weight;
     if (r <= 0) {
-      picked = t;
+      picked = item.tpl;
       break;
     }
   }

@@ -50,6 +50,13 @@ import {
   getPlotComplianceSnapshot,
 } from '../../game/businessCompliance';
 import {
+  BUSINESS_SERVICE_CATALOG,
+  computeMBiznesServiceMonthlyCost,
+  computeTotalMBiznesServicesMonthlyCost,
+  getMBiznesServiceProtectionSummary,
+  normalizeHiredServices,
+} from '../../game/businessServices';
+import {
   calculateMonthlyInstallment,
   formatPLN,
   formatShortDatePL,
@@ -76,6 +83,7 @@ import {
   takeBankLoan,
   toggleBusinessAutoPaySalaries,
   toggleBusinessAutoPayTaxes,
+  toggleHireMBiznesService,
   transferMBiznesFunds,
   transferSavings,
 } from '../../game/engine';
@@ -2557,8 +2565,95 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                       0
                     );
 
+                    const hiredServices = normalizeHiredServices(biz.hiredServices);
+                    const openPlotsCount = (biz.ownedPlots || []).filter((p) => p.industryId && p.isOpen).length;
+                    const servicesMonthlyTotal = computeTotalMBiznesServicesMonthlyCost(
+                      hiredServices,
+                      openPlotsCount
+                    );
+                    const svcSummary = getMBiznesServiceProtectionSummary(hiredServices);
+
                     return (
-                      <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3 space-y-2.5">
+                      <div className="space-y-2.5">
+                        {/* Księgowa, Firma Sprzątająca, BHP/PPOŻ i Kancelaria BDO */}
+                        <div className="rounded-xl bg-white dark:bg-[#111827] border border-sky-300/70 dark:border-sky-800/70 p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                              <ShieldCheck className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                              <span>Księgowa i Usługi Bez Kar</span>
+                            </div>
+                            <span
+                              className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
+                                svcSummary.allProtected
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-400/60'
+                                  : hiredServices.length > 0
+                                    ? 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border-sky-400/60'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-300 dark:border-slate-700'
+                              }`}
+                            >
+                              {hiredServices.length}/4 aktywne
+                              {servicesMonthlyTotal > 0 ? ` · ${formatPLN(servicesMonthlyTotal)}/m-c` : ''}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-600 dark:text-slate-300 leading-snug">
+                            Wynajmij stałą obsługę firmy, aby automatycznie utrzymywać porządek, dokumenty i blokować mandaty z kontroli.
+                          </p>
+                          <div className="space-y-1.5">
+                            {BUSINESS_SERVICE_CATALOG.map((svc) => {
+                              const active = hiredServices.includes(svc.id);
+                              const monthlyCost = computeMBiznesServiceMonthlyCost(svc.id, openPlotsCount);
+                              return (
+                                <div
+                                  key={svc.id}
+                                  className={`rounded-lg border p-2 flex items-start justify-between gap-2 text-[10px] ${
+                                    active
+                                      ? 'border-emerald-400/70 dark:border-emerald-700/80 bg-emerald-50/70 dark:bg-emerald-950/30'
+                                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70'
+                                  }`}
+                                >
+                                  <div className="min-w-0 space-y-0.5">
+                                    <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1 flex-wrap">
+                                      <span>{svc.emoji} {svc.shortName}</span>
+                                      {active && (
+                                        <span className="text-[9px] font-bold text-emerald-700 dark:text-emerald-300">
+                                          ✓ Chroni firmę
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[9.5px] text-slate-600 dark:text-slate-300 leading-snug">
+                                      {svc.preventsLabels.join(' · ')}
+                                    </div>
+                                    <div className="text-[9px] text-sky-700 dark:text-sky-300 leading-snug">
+                                      {svc.perks[0]}
+                                    </div>
+                                  </div>
+                                  <div className="text-right shrink-0 flex flex-col items-end gap-1">
+                                    <span className="font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                                      {formatPLN(monthlyCost)}/m-c
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const res = toggleHireMBiznesService(save, svc.id);
+                                        setNotice({ ok: res.ok, text: res.message });
+                                        if (res.ok) onUpdateSave(res.nextState);
+                                      }}
+                                      className={`rounded-md px-2 py-1 text-[9.5px] font-bold cursor-pointer ${
+                                        active
+                                          ? 'bg-rose-100 dark:bg-rose-950/60 hover:bg-rose-200 text-rose-700 dark:text-rose-300 border border-rose-300/70 dark:border-rose-700/70'
+                                          : 'bg-[#0066b3] hover:bg-sky-700 text-white'
+                                      }`}
+                                    >
+                                      {active ? 'Zakończ' : 'Wynajmij'}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
                             {oblSum.unpaidCount > 0 || oblSum.closedPlotsCount > 0 ? (
@@ -2777,6 +2872,20 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                               <span>📋 Księgowość, ZAiKS, koncesje i kasa</span>
                               <span className="font-mono tabular-nums">{formatPLN(taxForecast.licensesZaiksAmount)}</span>
                             </div>
+                            {(taxForecast.accountantSavingsAmount || 0) > 0 && (
+                              <div className="flex justify-between text-emerald-700 dark:text-emerald-300 font-semibold">
+                                <span>👩‍💼 Oszczędność Księgowej VIP (-12% PIT/VAT)</span>
+                                <span className="font-mono tabular-nums">
+                                  -{formatPLN(taxForecast.accountantSavingsAmount || 0)}
+                                </span>
+                              </div>
+                            )}
+                            {servicesMonthlyTotal > 0 && (
+                              <div className="flex justify-between text-sky-700 dark:text-sky-300 font-semibold">
+                                <span>🛡️ Abonament usług ({hiredServices.length} aktywne)</span>
+                                <span className="font-mono tabular-nums">{formatPLN(servicesMonthlyTotal)}</span>
+                              </div>
+                            )}
                           </div>
                           <div className="pt-1 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[9px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                             <span>Podatki: {formatPLN(biz.totalTaxesPaidAllTime || 0)}</span>
@@ -2838,6 +2947,7 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                             </div>
                           </div>
                         )}
+                      </div>
                       </div>
                     );
                   })()}

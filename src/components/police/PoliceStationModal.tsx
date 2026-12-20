@@ -1078,6 +1078,12 @@ export const PoliceStationModal: React.FC<PoliceStationModalProps> = ({
                   {ctrl.drugTest && (
                     <div className="text-[11px] font-mono text-sky-300">
                       WipeAlyser: {ctrl.drugTest.overallOutcome}
+                      {(() => {
+                        const posCodes = Object.entries(ctrl.drugTest.results)
+                          .filter(([, out]) => out === 'POS')
+                          .map(([code]) => code);
+                        return posCodes.length > 0 ? ` (${posCodes.join(', ')})` : '';
+                      })()}
                     </div>
                   )}
                 </div>

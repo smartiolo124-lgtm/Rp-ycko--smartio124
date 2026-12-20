@@ -27,6 +27,7 @@ import {
 } from '../game/catalog';
 import {
   completeSchoolLesson,
+  choosePrimaryOnlyEducation,
   enrollInSecondarySchool,
   interactWithSchoolFriend,
   previewSchoolTimeSkip,
@@ -58,6 +59,7 @@ interface SchoolInteriorModalProps {
   save: SaveGame;
   onUpdateSave: (next: SaveGame) => void;
   onClose: () => void;
+  initialOpenPicker?: boolean;
 }
 
 type SchoolModalTab = 'schedule' | 'friends' | 'secretariat';
@@ -66,16 +68,22 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
   save,
   onUpdateSave,
   onClose,
+  initialOpenPicker = false,
 }) => {
   const [activeTab, setActiveTab] = useState<SchoolModalTab>('schedule');
+  const [manualPickerOpen, setManualPickerOpen] = useState<boolean>(initialOpenPicker);
   const [currentRoomId, setCurrentRoomId] = useState<SchoolRoomId>('hallway');
   const [activeLesson, setActiveLesson] = useState<SchoolLessonSlot | null>(null);
   const [lessonElapsedMin, setLessonElapsedMin] = useState<number>(0);
   const [lessonApproach, setLessonApproach] = useState<'active' | 'notes' | 'calm'>('active');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [activeDialogue, setActiveDialogue] = useState<{ name: string; text: string } | null>(null);
-  const [selectedTrack, setSelectedTrack] = useState<SecondarySchoolTrackId>('technikum');
-  const [selectedProgramId, setSelectedProgramId] = useState<string>('tech_informatyk');
+  const [selectedTrack, setSelectedTrack] = useState<SecondarySchoolTrackId>(
+    save.secondarySchoolTrack || 'technikum'
+  );
+  const [selectedProgramId, setSelectedProgramId] = useState<string>(
+    save.secondarySchoolProgramId || 'tech_informatyk'
+  );
   const [programSearch, setProgramSearch] = useState<string>('');
   const [skipSelection, setSkipSelection] = useState<SchoolTimeSkipSelection>(6);
   const [customMonths, setCustomMonths] = useState<number>(6);
@@ -84,7 +92,7 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
   const exactAgeLabel = formatExactAgePL(save.birthDate, save.currentDate);
   const isAdult = age.years >= 18;
   const friendsRelOpt = getFriendsRelationOption(save.startPreferences?.friendsRelation);
-  const isRecruitmentPending = Boolean(save.schoolEnrollmentPending);
+  const isRecruitmentPending = Boolean(save.schoolEnrollmentPending || manualPickerOpen);
   const activeProgram = useMemo(
     () => getSecondarySchoolProgramById(save.secondarySchoolProgramId),
     [save.secondarySchoolProgramId]
@@ -744,23 +752,53 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
                       Po ukończeniu: {selectedProgram.graduationTitle}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const res = enrollInSecondarySchool(save, selectedProgram.id);
-                      if (res.error) {
-                        setFeedback({ type: 'err', text: res.error });
-                        return;
-                      }
-                      onUpdateSave(res.nextState);
-                      setFeedback({ type: 'ok', text: res.message });
-                    }}
-                    className="shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-3 text-sm font-bold text-white shadow-lg transition-colors cursor-pointer"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                    Zapisz się do tej szkoły ({selectedProgram.durationYears} lata)
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = choosePrimaryOnlyEducation(save);
+                        if (res.error) {
+                          setFeedback({ type: 'err', text: res.error });
+                          return;
+                        }
+                        onUpdateSave(res.nextState);
+                        setManualPickerOpen(false);
+                        setFeedback({ type: 'ok', text: res.message });
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-600 bg-slate-900 hover:bg-slate-800 px-4 py-3 text-xs sm:text-sm font-semibold text-slate-200 transition-colors cursor-pointer"
+                    >
+                      Nie idę do szkoły (tylko podstawówka)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = enrollInSecondarySchool(save, selectedProgram.id);
+                        if (res.error) {
+                          setFeedback({ type: 'err', text: res.error });
+                          return;
+                        }
+                        onUpdateSave(res.nextState);
+                        setManualPickerOpen(false);
+                        setFeedback({ type: 'ok', text: res.message });
+                      }}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-3 text-sm font-bold text-white shadow-lg transition-colors cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      Zapisz się do tej szkoły ({selectedProgram.durationYears} lata)
+                    </button>
+                  </div>
                 </div>
+                {!save.schoolEnrollmentPending && manualPickerOpen && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setManualPickerOpen(false)}
+                      className="text-xs font-semibold text-slate-400 hover:text-white underline cursor-pointer"
+                    >
+                      Wróć do widoku szkoły
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })()}
@@ -1283,14 +1321,45 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
                 <div className="text-xs text-slate-400">
-                  {isAdult
-                    ? 'Jako osoba pełnoletnia (18+) sam decydujesz, czy kontynuujesz zajęcia w szkole.'
-                    : `Masz ${age.years} lat — nauka szkolna jest obecnie aktywna. Po 18-tce będziesz mógł ją dowolnie kontynuować.`}
+                  {save.inSchool
+                    ? isAdult
+                      ? 'Jako osoba pełnoletnia (18+) sam decydujesz, czy kontynuujesz zajęcia w szkole.'
+                      : 'Możesz zmienić wybraną szkołę / kierunek albo zakończyć edukację na szkole podstawowej.'
+                    : save.graduatedHighSchool
+                      ? 'Ukończyłeś szkołę średnią. Możesz ponownie wybrać kierunek lub kontynuować naukę.'
+                      : 'Aktualnie nie chodzisz do szkoły (wykształcenie podstawowe). Możesz wybrać szkołę w dowolnym momencie.'}
                 </div>
 
-                {isAdult && (
-                  <div className="flex flex-wrap gap-2">
-                    {!save.inSchool ? (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setManualPickerOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 px-3.5 py-2.5 text-xs font-bold text-amber-200 cursor-pointer"
+                  >
+                    <GraduationCap className="h-4 w-4" />
+                    {save.inSchool ? 'Zmień szkołę / kierunek' : 'Wybierz szkołę i kierunek'}
+                  </button>
+
+                  {save.inSchool && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = choosePrimaryOnlyEducation(save);
+                        if (res.error) {
+                          setFeedback({ type: 'err', text: res.error });
+                          return;
+                        }
+                        onUpdateSave(res.nextState);
+                        setFeedback({ type: 'ok', text: res.message });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/50 hover:bg-rose-900/60 px-3.5 py-2.5 text-xs font-semibold text-rose-200 cursor-pointer"
+                    >
+                      Nie chodzę do szkoły (tylko podstawówka)
+                    </button>
+                  )}
+
+                  {isAdult && (
+                    !save.inSchool ? (
                       <button
                         type="button"
                         onClick={() => handleToggleEnrollment(true)}
@@ -1299,29 +1368,18 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
                         <UserCheck className="h-4 w-4" />
                         Zapisz się i kontynuuj szkołę (18+)
                       </button>
-                    ) : (
-                      <>
-                        {!schedState.continuingAfter18 && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleEnrollment(true)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-bold text-white cursor-pointer"
-                          >
-                            <UserCheck className="h-4 w-4" />
-                            Potwierdź kontynuację po 18-tce
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleToggleEnrollment(false)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/50 hover:bg-rose-900/60 px-4 py-2.5 text-xs font-semibold text-rose-200 cursor-pointer"
-                        >
-                          Wypisz się ze szkoły
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
+                    ) : !schedState.continuingAfter18 ? (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleEnrollment(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-bold text-white cursor-pointer"
+                      >
+                        <UserCheck className="h-4 w-4" />
+                        Potwierdź kontynuację po 18-tce
+                      </button>
+                    ) : null
+                  )}
+                </div>
               </div>
             </div>
           )}

@@ -26,6 +26,7 @@ import {
   EU_TACHO_LIMITS,
   generateFreightBoard,
   generateUsedCatCTruckMarket,
+  generateUsedTractorMarket,
   getOnTimeStreakTier,
   getTruckSpecById,
   MEDICAL_EXAM_PRICE,
@@ -386,6 +387,7 @@ export function createInitialTruckingState(save: SaveGame): TruckingState {
     ownedTrucks: [],
     activeTruckUid: null,
     usedTruckMarket: generateUsedCatCTruckMarket(false),
+    usedTractorMarket: generateUsedTractorMarket(false),
     pendingInspection: null,
     inspectionHistory: [],
     finesHistory: [],
@@ -453,6 +455,10 @@ export function getTruckingState(save: SaveGame): TruckingState {
         Array.isArray(t.usedTruckMarket) && t.usedTruckMarket.length > 0
           ? t.usedTruckMarket
           : generateUsedCatCTruckMarket(false),
+      usedTractorMarket:
+        Array.isArray(t.usedTractorMarket) && t.usedTractorMarket.length > 0
+          ? t.usedTractorMarket
+          : generateUsedTractorMarket(false),
       onTimeStreak: t.onTimeStreak ?? 0,
       bestOnTimeStreak: t.bestOnTimeStreak ?? 0,
       totalOnTimeOrders: t.totalOnTimeOrders ?? 0,
@@ -507,12 +513,15 @@ export function getTruckingState(save: SaveGame): TruckingState {
               horsepower: tr.horsepower ?? spec.horsepower,
               displacementL: tr.displacementL ?? spec.displacementL,
               engineLabel: tr.engineLabel ?? spec.engineLabel,
+              torqueNm: tr.torqueNm ?? spec.torqueNm,
               gearbox: tr.gearbox ?? spec.gearbox,
               axleConfig: tr.axleConfig ?? spec.axleConfig,
               drivetrainLabel: tr.drivetrainLabel ?? spec.drivetrainLabel,
               dmcLabel: tr.dmcLabel ?? spec.dmcLabel,
+              fuelConsumptionLPer100Km: tr.fuelConsumptionLPer100Km ?? spec.fuelConsumptionLPer100Km,
               requiredLicenseCategory: tr.requiredLicenseCategory ?? spec.requiredLicenseCategory ?? 'CE',
               isSoloRigidTruck: tr.isSoloRigidTruck ?? Boolean(spec.isSoloRigidTruck),
+              isTractorUnit: tr.isTractorUnit ?? !Boolean(tr.isSoloRigidTruck ?? spec.isSoloRigidTruck),
               hasTrailer: tr.hasTrailer ?? (spec.hasTrailer !== false),
               exteriorImage: tr.exteriorImage ?? spec.exteriorImage,
               bodyType: tr.bodyType ?? fallbackVariant?.bodyType,
@@ -527,6 +536,12 @@ export function getTruckingState(save: SaveGame): TruckingState {
               paintHex: tr.paintHex ?? spec.accentHex,
               liveStatus: tr.liveStatus ?? 'postoj',
               currentLocationLabel: tr.currentLocationLabel ?? 'Baza firmy (Żerań-Logistyk)',
+              engineWearPct: tr.engineWearPct ?? Math.round(clamp(100 - tr.conditionPct, 5, 85)),
+              clutchGearboxWearPct: tr.clutchGearboxWearPct ?? Math.round(clamp(100 - tr.conditionPct, 5, 85)),
+              tireConditionPct: tr.tireConditionPct ?? Math.round(clamp(tr.conditionPct, 25, 100)),
+              suspensionConditionPct: tr.suspensionConditionPct ?? Math.round(clamp(tr.conditionPct, 25, 100)),
+              serviceHistory: Array.isArray(tr.serviceHistory) ? tr.serviceHistory : [],
+              minorFaults: Array.isArray(tr.minorFaults) ? tr.minorFaults : [],
             };
             return ensureTruckKeyProfile(baseTruck);
           })
@@ -2407,10 +2422,16 @@ export function tickTruckingDaily(
         dailyPunctualityBonusGross = round2(dailyPunctualityBonusGross + routePunctualityBonus);
         dailyDriverBonusPayout = round2(dailyDriverBonusPayout + driverBonus);
         dailyFuelAndToll = round2(dailyFuelAndToll + costs);
+        const burnedLiters = round2((km / 100) * (truck.fuelConsumptionLPer100Km ?? 27.5) * ecoSave);
         t.ownedTrucks[truckIdx] = {
           ...truck,
           mileageKm: round2(truck.mileageKm + km),
+          fuelLiters: Math.max(25, round2(truck.fuelLiters - burnedLiters)),
           conditionPct: clamp(round2(truck.conditionPct - 1.1), 5, 100),
+          engineWearPct: clamp(round2((truck.engineWearPct ?? 15) + 0.35), 0, 100),
+          clutchGearboxWearPct: clamp(round2((truck.clutchGearboxWearPct ?? 15) + 0.4), 0, 100),
+          tireConditionPct: clamp(round2((truck.tireConditionPct ?? 85) - 0.65), 10, 100),
+          suspensionConditionPct: clamp(round2((truck.suspensionConditionPct ?? 85) - 0.3), 10, 100),
         };
         const routeNetContribution = round2(gross + routePunctualityBonus - routeLatePenalty - driverBonus - costs);
         const xpGain = awardAiDriverXp(drv, 35);
@@ -4046,14 +4067,14 @@ export function buyUsedCatCTruck(
     isSoloRigidTruck: true,
     hasTrailer: false,
     isUsedPurchase: true,
-    bodyType: offer.bodyVariant.bodyType,
-    bodyTypeLabel: offer.bodyVariant.bodyTypeLabel,
-    wheelbaseLabel: offer.bodyVariant.wheelbaseLabel,
-    cargoLengthM: offer.bodyVariant.cargoLengthM,
-    cargoWidthM: offer.bodyVariant.cargoWidthM,
-    cargoHeightM: offer.bodyVariant.cargoHeightM,
-    cargoVolumeM3: offer.bodyVariant.cargoVolumeM3,
-    payloadKg: offer.bodyVariant.payloadKg,
+    bodyType: offer.bodyVariant?.bodyType,
+    bodyTypeLabel: offer.bodyVariant?.bodyTypeLabel,
+    wheelbaseLabel: offer.bodyVariant?.wheelbaseLabel,
+    cargoLengthM: offer.bodyVariant?.cargoLengthM,
+    cargoWidthM: offer.bodyVariant?.cargoWidthM,
+    cargoHeightM: offer.bodyVariant?.cargoHeightM,
+    cargoVolumeM3: offer.bodyVariant?.cargoVolumeM3,
+    payloadKg: offer.bodyVariant?.payloadKg,
     exteriorImage: offer.exteriorImage,
   };
 
@@ -4078,7 +4099,7 @@ export function buyUsedCatCTruck(
     save.currentDate,
     'expense',
     mode === 'buy' ? 'purchase' : 'leasing',
-    `Komis kat. C: ${offer.brand === 'Iveco' ? 'IVECO' : offer.brand} ${offer.model} (${offer.year}, ${offer.bodyVariant.bodyTypeLabel})`,
+    `Komis kat. C: ${offer.brand === 'Iveco' ? 'IVECO' : offer.brand} ${offer.model} (${offer.year}, ${offer.bodyVariant?.bodyTypeLabel || 'Kontener'})`,
     upfrontCost
   );
 
@@ -4093,7 +4114,297 @@ export function buyUsedCatCTruck(
           : syncedCarRes.nextSave.creditScore,
       trucking: nextT,
     },
-    message: `Zakupiono używaną ciężarówkę kat. C: ${brandLabel} ${offer.model} ${offer.year} (${newTruck.plate}, ${offer.bodyVariant.bodyTypeLabel}, stan ${offer.trueConditionPct}%).`,
+    message: `Zakupiono używaną ciężarówkę kat. C: ${brandLabel} ${offer.model} ${offer.year} (${newTruck.plate}, ${offer.bodyVariant?.bodyTypeLabel || 'Kontener'}, stan ${offer.trueConditionPct}%).`,
+  };
+}
+
+// ============================================================================
+// KOMIS UŻYWANYCH CIĄGNIKÓW SIODŁOWYCH (10 MODELI · KAT. C+E)
+// ============================================================================
+export function refreshUsedTractorMarket(save: SaveGame): SaveGame {
+  const t = getTruckingState(save);
+  return {
+    ...save,
+    trucking: {
+      ...t,
+      usedTractorMarket: generateUsedTractorMarket(true),
+    },
+  };
+}
+
+export function inspectUsedTractor(
+  save: SaveGame,
+  offerId: string,
+  method: 'bank' | 'cash' = 'bank'
+): { ok: boolean; nextState: SaveGame; message: string } {
+  const t = getTruckingState(save);
+  const market = t.usedTractorMarket || [];
+  const offer = market.find((o) => o.id === offerId);
+  if (!offer) return { ok: false, nextState: save, message: 'Nie znaleziono ogłoszenia ciągnika w komisie.' };
+  if (offer.inspected) {
+    return { ok: false, nextState: save, message: 'Ten ciągnik przeszedł już pełną diagnostykę przedzakupową.' };
+  }
+
+  const fin = applyFinancialFlow(
+    save,
+    -offer.inspectionFeePln,
+    `Diagnostyka ciągnika: ${offer.brand} ${offer.model} (${offer.year})`,
+    `${offer.sellerName} · Serwis TIR / SKP`,
+    'car',
+    method
+  );
+  if (!fin.ok) return { ok: false, nextState: save, message: fin.error || 'Brak środków na przegląd.' };
+
+  const updatedMarket: UsedTruckOffer[] = market.map((o) =>
+    o.id === offerId ? { ...o, inspected: true } : o
+  );
+  const faultsInfo =
+    offer.faults.length > 0
+      ? `Usterki (${offer.faults.length}, szac. naprawa ${formatPLN(offer.estimatedRepairCost)}): ${offer.faults.join('; ')}`
+      : 'Brak wykrytych usterek — bardzo dobry stan mechaniczny!';
+
+  return {
+    ok: true,
+    nextState: {
+      ...fin.nextState,
+      trucking: {
+        ...t,
+        usedTractorMarket: updatedMarket,
+      },
+    },
+    message: `Diagnostyka zakończona (${offer.trueConditionPct}% — ${offer.trueConditionLabel}, silnik zuż. ${offer.engineWearPct ?? 0}%, sprzęgło ${offer.clutchGearboxWearPct ?? 0}%, opony ${offer.tireConditionPct ?? 100}%). ${faultsInfo}`,
+  };
+}
+
+export function buyUsedTractor(
+  save: SaveGame,
+  offerId: string,
+  mode: 'buy' | 'credit' | 'lease',
+  method: 'bank' | 'cash' = 'bank',
+  options?: {
+    downPaymentPct?: number;
+    termMonths?: 24 | 36 | 48 | 60;
+    useGrossPrice?: boolean;
+  }
+): { ok: boolean; nextState: SaveGame; message: string } {
+  const t = getTruckingState(save);
+  const market = t.usedTractorMarket || [];
+  const offer = market.find((o) => o.id === offerId);
+  if (!offer) {
+    return { ok: false, nextState: save, message: 'Ten ciągnik siodłowy nie jest już dostępny w komisie.' };
+  }
+
+  const age = getExactAge(save.birthDate, save.currentDate).years;
+  if (age < 18) {
+    return { ok: false, nextState: save, message: 'Zakup lub finansowanie ciągnika wymagają ukończenia 18 lat.' };
+  }
+
+  const maxSlots = t.company.founded
+    ? (COMPANY_BASE_TIERS.find((b) => b.level === t.company.baseLevel)?.maxTrucks ?? 3)
+    : 3;
+  if (t.ownedTrucks.length >= maxSlots) {
+    return {
+      ok: false,
+      nextState: save,
+      message: t.company.founded
+        ? `Osiągnięto limit floty na bazie (${maxSlots} pojazdów). Rozbuduj bazę w zakładce „Moja firma”.`
+        : 'Bez własnej firmy możesz posiadać maks. 3 prywatne ciężarówki w garażu.',
+    };
+  }
+
+  const hasDefaultedLoan = (save.bankLoans || []).some(
+    (l) => l.status === 'collection' || l.status === 'overdue'
+  );
+  if (mode === 'credit') {
+    if (hasDefaultedLoan) {
+      return { ok: false, nextState: save, message: 'Odmowa kredytu: posiadasz zaległy kredyt lub sprawę w windykacji.' };
+    }
+    if ((save.creditScore || 0) < 460) {
+      return { ok: false, nextState: save, message: 'Odmowa kredytu: wymagany scoring BIK min. 460 pkt.' };
+    }
+  }
+
+  const baseNetPrice = offer.priceNet ?? offer.price;
+  const grossPrice = offer.priceGross ?? Math.round(baseNetPrice * 1.23);
+  const transactionPrice = options?.useGrossPrice ? grossPrice : baseNetPrice;
+
+  const spec = getTruckSpecById(offer.baseSpecId);
+  const creditQuote = calculateTruckCreditQuote(spec, options?.downPaymentPct, options?.termMonths, transactionPrice);
+  const leaseTerm: 24 | 36 | 48 =
+    options?.termMonths === 24 || options?.termMonths === 36 || options?.termMonths === 48
+      ? options.termMonths
+      : 48;
+  const leaseQuote = calculateTruckLeasingQuote(spec, options?.downPaymentPct, leaseTerm, transactionPrice);
+
+  const upfrontCost =
+    mode === 'buy'
+      ? transactionPrice
+      : mode === 'credit'
+        ? creditQuote.downPaymentPln
+        : leaseQuote.initialFeePln;
+
+  const finLabel =
+    mode === 'buy'
+      ? 'Zakup używanego ciągnika'
+      : mode === 'credit'
+        ? 'Kredyt na używany ciągnik'
+        : 'Leasing używanego ciągnika';
+
+  const fin = applyFinancialFlow(
+    save,
+    -upfrontCost,
+    `${finLabel}: ${offer.brand} ${offer.model} (${offer.year})`,
+    `${offer.sellerName} (${offer.city})`,
+    'car',
+    method
+  );
+  if (!fin.ok) return { ok: false, nextState: save, message: fin.error || 'Brak środków.' };
+
+  const tankCap = offer.fuelTankLiters ?? spec.fuelTankLiters;
+  const newTruck: OwnedTruck = {
+    uid: uid('trk'),
+    specId: offer.baseSpecId,
+    brand: offer.brand,
+    model: offer.model,
+    plate: generateTruckPlate(),
+    year: offer.year,
+    purchaseType: mode === 'buy' ? 'owned' : mode === 'credit' ? 'credit' : 'leased',
+    purchaseDate: save.currentDate,
+    purchasePrice: transactionPrice,
+    priceNet: baseNetPrice,
+    priceGross: grossPrice,
+    mileageKm: offer.mileageKm,
+    conditionPct: offer.trueConditionPct,
+    fuelLiters: Math.round(tankCap * 0.42),
+    fuelTankLiters: tankCap,
+    fuelConsumptionLPer100Km: offer.fuelConsumptionLPer100Km ?? spec.fuelConsumptionLPer100Km,
+    curbWeightKg: offer.curbWeightKg ?? 8000,
+    leaseMonthlyPayment: mode === 'lease' ? leaseQuote.monthlyLeasePln : 0,
+    leaseMonthsRemaining: mode === 'lease' ? leaseQuote.termMonths : 0,
+    creditMonthlyPayment: mode === 'credit' ? creditQuote.monthlyInstallment : 0,
+    creditMonthsRemaining: mode === 'credit' ? creditQuote.termMonths : 0,
+    creditTotalMonths: mode === 'credit' ? creditQuote.termMonths : 0,
+    creditRemainingPrincipal: mode === 'credit' ? creditQuote.financedPrincipal : 0,
+    creditAprPct: mode === 'credit' ? creditQuote.aprPct : 0,
+    horsepower: offer.horsepower,
+    displacementL: offer.displacementL,
+    engineLabel: offer.engineLabel,
+    torqueNm: offer.torqueNm ?? spec.torqueNm,
+    euroNorm: offer.euroNorm ?? 'Euro 6',
+    gearbox: offer.gearbox,
+    axleConfig: offer.axleConfig,
+    drivetrainLabel: offer.drivetrainLabel,
+    dmcLabel: offer.dmcLabel,
+    monthlyInsurance: spec.monthlyInsurance,
+    assignedDriverId: null,
+    requiredLicenseCategory: 'CE',
+    isSoloRigidTruck: false,
+    isTractorUnit: true,
+    hasTrailer: false,
+    isUsedPurchase: true,
+    engineWearPct: offer.engineWearPct ?? Math.round(100 - offer.trueConditionPct),
+    clutchGearboxWearPct: offer.clutchGearboxWearPct ?? Math.round(100 - offer.trueConditionPct),
+    tireConditionPct: offer.tireConditionPct ?? offer.trueConditionPct,
+    suspensionConditionPct: offer.suspensionConditionPct ?? offer.trueConditionPct,
+    serviceHistory: offer.serviceHistory ? [...offer.serviceHistory] : [],
+    minorFaults: offer.faults ? [...offer.faults] : [],
+    bodyTypeLabel: offer.cabType || 'Ciągnik siodłowy 4x2',
+    exteriorImage: offer.exteriorImage,
+    paintHex: spec.accentHex || '#f8fafc',
+  };
+
+  const newTruckWithKeyBase = ensureTruckKeyProfile(newTruck, {
+    provenanceOverride: mode === 'lease' ? 'company' : 'used_owner',
+    randomRoll: true,
+  });
+  const syncedCarRes = syncTruckIntoOwnedCars(fin.nextState, newTruckWithKeyBase, null);
+  const newTruckWithKey: OwnedTruck = {
+    ...newTruckWithKeyBase,
+    linkedOwnedCarId: syncedCarRes.linkedCarId,
+  };
+
+  let nextT: TruckingState = {
+    ...t,
+    ownedTrucks: [...t.ownedTrucks, newTruckWithKey],
+    activeTruckUid: t.activeTruckUid || newTruckWithKey.uid,
+    usedTractorMarket: market.filter((o) => o.id !== offerId),
+  };
+  nextT = appendLedger(
+    nextT,
+    save.currentDate,
+    'expense',
+    mode === 'buy' ? 'purchase' : 'leasing',
+    `Komis ciągników C+E: ${offer.brand === 'Iveco' ? 'IVECO' : offer.brand} ${offer.model} (${offer.year})`,
+    upfrontCost
+  );
+
+  const brandLabel = offer.brand === 'Iveco' ? 'IVECO' : offer.brand;
+  return {
+    ok: true,
+    nextState: {
+      ...syncedCarRes.nextSave,
+      creditScore:
+        mode === 'credit'
+          ? clamp((syncedCarRes.nextSave.creditScore ?? 650) - 8, 300, 850)
+          : syncedCarRes.nextSave.creditScore,
+      trucking: nextT,
+    },
+    message: `Zakupiono ciągnik siodłowy: ${brandLabel} ${offer.model} ${offer.year} (${newTruck.plate}, ${offer.mileageKm.toLocaleString('pl-PL')} km, stan ${offer.trueConditionPct}%). Pojazd trafił do garażu firmy i jest gotowy do jazdy w scenerii.`,
+  };
+}
+
+export function calculateTruckTireReplacementCost(tr: OwnedTruck): number {
+  const tirePct = tr.tireConditionPct ?? 80;
+  if (tirePct >= 95) return 0;
+  // Zestaw 6 opon 315/70 R22.5 dla ciągnika 4x2 (lub lżejszych dla solówki)
+  const baseFullSetCost = tr.isSoloRigidTruck ? 6800 : 10800;
+  const wearFrac = Math.max(0.25, (100 - tirePct) / 100);
+  return Math.round((baseFullSetCost * wearFrac) / 100) * 100;
+}
+
+export function replaceTruckTires(
+  save: SaveGame,
+  truckUid: string,
+  method: 'bank' | 'cash' = 'bank'
+): { ok: boolean; nextState: SaveGame; message: string } {
+  const t = getTruckingState(save);
+  const tr = t.ownedTrucks.find((x) => x.uid === truckUid);
+  if (!tr) return { ok: false, nextState: save, message: 'Nie znaleziono pojazdu.' };
+  const cost = calculateTruckTireReplacementCost(tr);
+  if (cost <= 0) {
+    return { ok: false, nextState: save, message: 'Opony są już w świetnym stanie (95–100%).' };
+  }
+
+  const fin = applyFinancialFlow(
+    save,
+    -cost,
+    `Wymiana kompletu opon (4x2) — ${tr.brand} ${tr.model} (${tr.plate})`,
+    'Serwis Opon Ciężarowych TIR',
+    'car',
+    method
+  );
+  if (!fin.ok) return { ok: false, nextState: save, message: fin.error || 'Brak środków na wymianę opon.' };
+
+  const historyLine = `${save.currentDate} (${Math.round(tr.mileageKm).toLocaleString('pl-PL')} km): Wymiana kompletu opon 22.5"`;
+  let nextT: TruckingState = {
+    ...t,
+    ownedTrucks: t.ownedTrucks.map((x) =>
+      x.uid === truckUid
+        ? {
+            ...x,
+            tireConditionPct: 100,
+            conditionPct: clamp(Math.round(x.conditionPct + 4), 5, 100),
+            serviceHistory: [historyLine, ...(x.serviceHistory || [])].slice(0, 12),
+          }
+        : x
+    ),
+  };
+  nextT = appendLedger(nextT, save.currentDate, 'expense', 'repairs', `Wymiana opon ${tr.brand} ${tr.plate}`, cost);
+
+  return {
+    ok: true,
+    nextState: { ...fin.nextState, trucking: nextT },
+    message: `Wymieniono opony w ${tr.brand === 'Iveco' ? 'IVECO' : tr.brand} ${tr.model} (${tr.plate}) za ${formatPLN(cost)}. Stan bieżnika: 100%.`,
   };
 }
 
@@ -4179,14 +4490,16 @@ export function calculateOwnedTruckResaleValue(tr: OwnedTruck): {
 export function calculateOwnedTruckRepairCost(save: SaveGame, tr: OwnedTruck): number {
   const t = getTruckingState(save);
   const wear = Math.max(0, 100 - tr.conditionPct);
-  if (wear < 2) return 0;
+  const hasFaults = (tr.minorFaults?.length ?? 0) > 0;
+  if (wear < 2 && !hasFaults) return 0;
   const discountPct = t.company.founded
     ? (COMPANY_BASE_TIERS.find((b) => b.level === t.company.baseLevel)?.repairDiscountPct ?? 0)
     : 0;
-  const perPctRate = tr.isSoloRigidTruck ? 195 : 185;
-  const severitySurcharge = tr.conditionPct < 55 ? 1400 : 450;
-  const mileageWearSurcharge = tr.mileageKm > 350000 ? Math.round(((tr.mileageKm - 350000) / 1000) * 6) : 0;
-  const rawCost = Math.round(wear * perPctRate + severitySurcharge + mileageWearSurcharge);
+  const perPctRate = tr.isSoloRigidTruck ? 195 : 215;
+  const severitySurcharge = tr.conditionPct < 55 ? 1800 : 550;
+  const mileageWearSurcharge = tr.mileageKm > 350000 ? Math.round(((tr.mileageKm - 350000) / 1000) * 6.5) : 0;
+  const faultSurcharge = (tr.minorFaults?.length ?? 0) * 1400;
+  const rawCost = Math.round(wear * perPctRate + severitySurcharge + mileageWearSurcharge + faultSurcharge);
   return Math.round(rawCost * (1 - discountPct / 100));
 }
 
@@ -4357,9 +4670,23 @@ export function serviceOwnedTruck(
   );
   if (!fin.ok) return { ok: false, nextState: save, message: fin.error || 'Brak środków na serwis.' };
 
+  const historyLine = `${save.currentDate} (${Math.round(tr.mileageKm).toLocaleString('pl-PL')} km): Pełny serwis ASO / naprawa usterek`;
   let nextT: TruckingState = {
     ...t,
-    ownedTrucks: t.ownedTrucks.map((x) => (x.uid === truckUid ? { ...x, conditionPct: 100 } : x)),
+    ownedTrucks: t.ownedTrucks.map((x) =>
+      x.uid === truckUid
+        ? {
+            ...x,
+            conditionPct: 100,
+            engineWearPct: Math.max(4, Math.round((x.engineWearPct ?? 12) * 0.35)),
+            clutchGearboxWearPct: Math.max(4, Math.round((x.clutchGearboxWearPct ?? 12) * 0.25)),
+            suspensionConditionPct: 100,
+            minorFaults: [],
+            lastServicedDate: save.currentDate,
+            serviceHistory: [historyLine, ...(x.serviceHistory || [])].slice(0, 12),
+          }
+        : x
+    ),
   };
   nextT = appendLedger(nextT, save.currentDate, 'expense', 'repairs', `Serwis ${tr.brand} ${tr.plate}`, cost);
 
@@ -4373,7 +4700,7 @@ export function serviceOwnedTruck(
   return {
     ok: true,
     nextState: { ...fin.nextState, ownedCars: nextOwnedCars, trucking: nextT },
-    message: `Wykonano pełny serwis ${tr.brand === 'Iveco' ? 'IVECO' : tr.brand} ${tr.plate} (stan: 100%) za ${formatPLN(cost)}${discountPct > 0 ? ` (rabat bazy -${discountPct}%)` : ''}.`,
+    message: `Wykonano pełny serwis ${tr.brand === 'Iveco' ? 'IVECO' : tr.brand} ${tr.plate} (stan: 100%, usunięto usterki) za ${formatPLN(cost)}${discountPct > 0 ? ` (rabat bazy -${discountPct}%)` : ''}.`,
   };
 }
 

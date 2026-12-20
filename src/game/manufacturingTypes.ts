@@ -343,4 +343,5 @@ export interface ManufacturingCompanyState {
   totalUnitsDefectiveAllTime: number;
   auditRiskLaunched?: boolean;
   startupErrorsCount?: number;
+  hiredServices?: import('./types').BusinessServiceId[];
 }

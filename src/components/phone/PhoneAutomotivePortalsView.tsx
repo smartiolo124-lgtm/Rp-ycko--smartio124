@@ -16,6 +16,7 @@ import {
   ChevronRight,
   Package,
   DollarSign,
+  Lock,
 } from 'lucide-react';
 import { SaveGame } from '../../game/types';
 import { addDaysISO, formatPLN, getExactAge } from '../../game/catalog';
@@ -664,13 +665,20 @@ export const PhoneAutomotivePortalsView: React.FC<PhoneAutomotivePortalsViewProp
                           <div className="text-[10px] text-slate-500 uppercase font-bold">Wycena od ręki</div>
                           <div className="text-sm font-black text-emerald-700">{formatPLN(buyoutPrice)}</div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleSellPlayerVehicle(car.id)}
-                          className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow"
-                        >
-                          Sprzedaj teraz
-                        </button>
+                        {car.sharedPartnerProfileId && !car.partnerSaleApproved ? (
+                          <div className="flex items-center gap-1.5 rounded-lg border border-amber-400/60 bg-amber-50 px-2.5 py-1.5 text-[10px] font-bold text-amber-800">
+                            <Lock className="w-3.5 h-3.5 shrink-0" />
+                            <span>Wymaga zgody ({car.sharedPartnerName || 'partner'})</span>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSellPlayerVehicle(car.id)}
+                            className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow"
+                          >
+                            Sprzedaj teraz
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

@@ -5,8 +5,11 @@ import { borrowFamilyCar } from './engine';
 import { getParentsAvailableVehicles } from './familySystem';
 import {
   getActiveHomeWorldLayout,
+  isPointOnDrivableRoadOrLot,
+  isVehiclePositionBlocked,
   MORD_PARKING_RECT,
   PARENTS_CAR_PARKING_SPOT,
+  snapPointToNearestRoad,
   WORLD_PARKING_BAYS,
 } from './liveWorld';
 import { ParentsVehicleSpec, SaveGame } from './types';
@@ -146,6 +149,65 @@ export function findNearestParkingSpotForPlayer(state: SaveGame): NearestParking
     label: best.label,
     distanceMeters,
   };
+}
+
+export function findNearestSpotCloseToPlayer(state: SaveGame): NearestParkingSpotResult {
+  const ref = getPlayerReferenceCoords(state);
+  const snap = snapPointToNearestRoad(ref.x, ref.y);
+  const defaultAngle = snap.carParkSpot.angle;
+  const radii = [56, 74, 94, 118, 148, 184];
+  const angleSteps = 12;
+
+  // 1. Closest unblocked drivable road/lot spot right beside the player
+  for (const r of radii) {
+    for (let i = 0; i < angleSteps; i++) {
+      const theta = (i * Math.PI * 2) / angleSteps;
+      const cx = Math.round(ref.x + Math.cos(theta) * r);
+      const cy = Math.round(ref.y + Math.sin(theta) * r);
+      if (isPointOnDrivableRoadOrLot(cx, cy, 20) && !isVehiclePositionBlocked(cx, cy, 22)) {
+        return {
+          x: cx,
+          y: cy,
+          angle: defaultAngle,
+          label: 'Blisko Ciebie',
+          distanceMeters: Math.max(2, Math.round(r / 12)),
+        };
+      }
+    }
+  }
+
+  // 2. Closest unblocked exterior spot right beside the player (e.g. park, yard, sidewalk edge)
+  for (const r of radii) {
+    for (let i = 0; i < angleSteps; i++) {
+      const theta = (i * Math.PI * 2) / angleSteps;
+      const cx = Math.round(ref.x + Math.cos(theta) * r);
+      const cy = Math.round(ref.y + Math.sin(theta) * r);
+      if (!isVehiclePositionBlocked(cx, cy, 22)) {
+        return {
+          x: cx,
+          y: cy,
+          angle: defaultAngle,
+          label: 'Blisko Ciebie',
+          distanceMeters: Math.max(2, Math.round(r / 12)),
+        };
+      }
+    }
+  }
+
+  // 3. Closest road curb snap if player is wedged inside dense obstacles
+  const snapSpot = snap.carParkSpot;
+  if (!isVehiclePositionBlocked(snapSpot.x, snapSpot.y, 20)) {
+    const distPx = Math.hypot(snapSpot.x - ref.x, snapSpot.y - ref.y);
+    return {
+      x: Math.round(snapSpot.x),
+      y: Math.round(snapSpot.y),
+      angle: snapSpot.angle,
+      label: `Blisko Ciebie (${snap.label})`,
+      distanceMeters: Math.max(2, Math.round(distPx / 12)),
+    };
+  }
+
+  return findNearestParkingSpotForPlayer(state);
 }
 
 function getBodyTypeLabel(car: OwnedCar): string {
@@ -349,7 +411,7 @@ export function summonVehicleToNearestParking(
     };
   }
 
-  const spot = findNearestParkingSpotForPlayer(state);
+  const spot = findNearestSpotCloseToPlayer(state);
 
   // If player is currently sitting inside another vehicle, step out smoothly near the old spot
   const safePlayerLocation =
@@ -384,7 +446,7 @@ export function summonVehicleToNearestParking(
           angle: spot.angle,
         },
       },
-      message: `${entry.brand} ${entry.modelName} [${entry.plateNumber}] czeka na parkingu: ${spot.label} (~${spot.distanceMeters} m).`,
+      message: `${entry.brand} ${entry.modelName} [${entry.plateNumber}] pojawił się blisko Ciebie (~${spot.distanceMeters} m).`,
     };
   }
 
@@ -422,7 +484,7 @@ export function summonVehicleToNearestParking(
           angle: spot.angle,
         },
       },
-      message: `Pożyczono i podstawiono ${entry.brand} ${entry.modelName} (${formatPLN(entry.valuePln)}) na parking: ${spot.label} (~${spot.distanceMeters} m).`,
+      message: `Pożyczono i podstawiono ${entry.brand} ${entry.modelName} (${formatPLN(entry.valuePln)}) blisko Ciebie (~${spot.distanceMeters} m).`,
     };
   }
 
@@ -446,6 +508,6 @@ export function summonVehicleToNearestParking(
         angle: spot.angle,
       },
     },
-    message: `${entry.brand} ${entry.modelName} [${entry.plateNumber}] podstawiono na parking: ${spot.label} (~${spot.distanceMeters} m).`,
+    message: `${entry.brand} ${entry.modelName} [${entry.plateNumber}] pojawił się blisko Ciebie (~${spot.distanceMeters} m).`,
   };
 }

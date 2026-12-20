@@ -531,6 +531,7 @@ export interface OwnedCar {
   stolenSearchCashFound?: number;
   stolenSearchHasDocs?: boolean;
   idlingShopTheftOrigin?: IdlingShopTheftOrigin;
+  engineLeftRunning?: boolean;
   // Mandatory OC + Technical Inspection (Przegląd techniczny) & AC Insurance
   ocPolicyActive?: boolean;
   ocPaidUntilDate?: string;
@@ -577,9 +578,18 @@ export interface OwnedCar {
   rentalContractId?: string;
   rentalEndDate?: string;
   rentalPortalName?: string;
+  // Partner / spouse shared vehicle metadata (requires partner consent to sell)
+  sharedPartnerProfileId?: string;
+  sharedPartnerName?: string;
+  partnerSaleApproved?: boolean;
+  partnerAssetLabel?: string;
   // Outbound P2P Rental (wynajem własnego auta innym kierowcom)
   p2pRentalOffer?: PlayerCarRentalOfferConfig;
   activeP2PRental?: ActiveCarRentalOut;
+  // Off-city Race Track flags (insurance does NOT apply to track damage)
+  isTrackRentalCar?: boolean;
+  hasTrackUninsuredDamage?: boolean;
+  trackUninsuredDamageCostPln?: number;
   // Commercial delivery van technical specs
   isDeliveryVan?: boolean;
   isPassengerVariant?: boolean;
@@ -3091,4 +3101,256 @@ export function carHasFactoryDriveModes(
 
   return false;
 }
+
+export interface CarAmbientLightingCapabilities {
+  hasAmbientLighting: boolean;
+  defaultColorHex: string;
+  supportsMultiZone: boolean;
+  reasonLabel: string;
+}
+
+export interface AmbientLightingCarInput {
+  year?: number;
+  source?: string;
+  isTruckCatC?: boolean;
+  motoSpec?: unknown;
+  config?: {
+    brand?: string;
+    modelId?: string;
+    modelName?: string;
+    extraIds?: string[];
+    equipment?: string[];
+    isTruckCatC?: boolean;
+    isDeliveryVan?: boolean;
+  } | null;
+}
+
+export function getCarAmbientLightingCapabilities(
+  car: AmbientLightingCarInput | null | undefined
+): CarAmbientLightingCapabilities {
+  if (!car || car.motoSpec) {
+    return {
+      hasAmbientLighting: false,
+      defaultColorHex: '#38bdf8',
+      supportsMultiZone: false,
+      reasonLabel: 'Brak fabrycznego oświetlenia Ambient LED',
+    };
+  }
+
+  const year = car.year || 2005;
+  const brand = (car.config?.brand || '').toLowerCase();
+  const modelId = (car.config?.modelId || '').toLowerCase();
+  const modelName = (car.config?.modelName || '').toLowerCase();
+  const extraIds = Array.isArray(car.config?.extraIds) ? car.config.extraIds : [];
+  const equipment = Array.isArray(car.config?.equipment) ? car.config.equipment : [];
+
+  const hasExplicitAmbientExtra =
+    extraIds.includes('mb_ambient') ||
+    extraIds.some((id) => /ambient|led_int|illuminat/i.test(id)) ||
+    equipment.some((eq) =>
+      /ambient|nastrojow|led wnętrza|oświetlenie wnętrza/i.test(eq)
+    );
+
+  const isTruck =
+    modelId.startsWith('used_truck_') ||
+    Boolean(car.isTruckCatC || car.config?.isTruckCatC);
+  const isWorkVan =
+    Boolean(car.config?.isDeliveryVan) ||
+    modelId.includes('transporter') ||
+    modelId.includes('master') ||
+    modelId.includes('ducato') ||
+    modelId.includes('boxer') ||
+    modelId.includes('crafter') ||
+    modelId.includes('transit') ||
+    modelId.includes('daily');
+
+  if (isTruck) {
+    const hasTruckCabLed = year >= 2022 || hasExplicitAmbientExtra;
+    return {
+      hasAmbientLighting: hasTruckCabLed,
+      defaultColorHex: '#f59e0b',
+      supportsMultiZone: hasTruckCabLed,
+      reasonLabel: hasTruckCabLed
+        ? 'Fabryczne oświetlenie nocne kabiny (LED)'
+        : 'Klasyczna kabina ciężarowa bez pakietu Ambient LED',
+    };
+  }
+
+  if (isWorkVan) {
+    const hasVanLed = year >= 2022 || hasExplicitAmbientExtra;
+    return {
+      hasAmbientLighting: hasVanLed,
+      defaultColorHex: '#38bdf8',
+      supportsMultiZone: false,
+      reasonLabel: hasVanLed
+        ? 'Nowoczesny pakiet oświetlenia kabiny'
+        : 'Auto dostawcze — brak pasków Ambient LED',
+    };
+  }
+
+  const isShowroom =
+    car.source === 'showroom' || SHOWROOM_MODELS.some((m) => m.id === modelId);
+
+  let defaultColorHex = '#38bdf8';
+  if (brand.includes('mercedes')) defaultColorHex = '#a855f7';
+  else if (brand.includes('bmw')) defaultColorHex = '#f97316';
+  else if (brand.includes('audi')) defaultColorHex = /rs|s\d/i.test(modelName) ? '#ef4444' : '#38bdf8';
+  else if (brand.includes('ferrari') || brand.includes('alfa')) defaultColorHex = '#ef4444';
+  else if (brand.includes('lamborghini') || brand.includes('porsche')) defaultColorHex = '#f59e0b';
+  else if (brand.includes('volkswagen') && modelName.includes('gti')) defaultColorHex = '#ef4444';
+  else if (brand.includes('kia')) defaultColorHex = '#22c55e';
+
+  if (hasExplicitAmbientExtra || isShowroom) {
+    return {
+      hasAmbientLighting: true,
+      defaultColorHex,
+      supportsMultiZone: true,
+      reasonLabel: hasExplicitAmbientExtra
+        ? 'Wyposażony w wielostrefowy pakiet Ambient LED'
+        : 'Fabryczne wielostrefowe paski Ambient LED',
+    };
+  }
+
+  const brandWithModernAmbient =
+    (brand.includes('mercedes') && year >= 2013) ||
+    (brand.includes('bmw') && year >= 2012) ||
+    (brand.includes('audi') && year >= 2015) ||
+    (brand.includes('porsche') && year >= 2015) ||
+    (brand.includes('rolls-royce') && year >= 2010) ||
+    ((brand.includes('ferrari') || brand.includes('lamborghini') || brand.includes('maserati')) &&
+      year >= 2015) ||
+    (brand.includes('volkswagen') && (year >= 2018 || (year >= 2013 && /gti|\br\b|arteon|touareg/i.test(modelName)))) ||
+    (brand.includes('renault') && year >= 2016) ||
+    (brand.includes('kia') && year >= 2019) ||
+    year >= 2020;
+
+  return {
+    hasAmbientLighting: brandWithModernAmbient,
+    defaultColorHex,
+    supportsMultiZone: brandWithModernAmbient,
+    reasonLabel: brandWithModernAmbient
+      ? 'Fabryczne oświetlenie wnętrza Ambient LED'
+      : 'Rocznik / wersja bez fabrycznych pasków Ambient LED',
+  };
+}
+
+export function createDefaultCustomAmbientLedZones(): import('./types').CustomAmbientLedZoneConfig[] {
+  return [
+    {
+      id: 'dash_upper',
+      label: 'Deska góra',
+      enabled: true,
+      xPct: 50,
+      yPct: 33,
+      widthPct: 68,
+      angleDeg: 0,
+    },
+    {
+      id: 'dash_lower',
+      label: 'Deska dół',
+      enabled: false,
+      xPct: 54,
+      yPct: 52,
+      widthPct: 52,
+      angleDeg: 0,
+    },
+    {
+      id: 'door_left',
+      label: 'Drzwi lewe',
+      enabled: true,
+      xPct: 11,
+      yPct: 54,
+      widthPct: 20,
+      angleDeg: -22,
+    },
+    {
+      id: 'door_right',
+      label: 'Drzwi prawe',
+      enabled: true,
+      xPct: 89,
+      yPct: 54,
+      widthPct: 20,
+      angleDeg: 22,
+    },
+    {
+      id: 'center_console',
+      label: 'Konsola śr.',
+      enabled: false,
+      xPct: 56,
+      yPct: 74,
+      widthPct: 28,
+      angleDeg: 0,
+    },
+    {
+      id: 'footwell',
+      label: 'Strefa nóg',
+      enabled: false,
+      xPct: 36,
+      yPct: 88,
+      widthPct: 44,
+      angleDeg: 0,
+    },
+  ];
+}
+
+export function resolveCustomVehicleSceneryConfig(
+  raw: import('./types').CustomVehicleSceneryConfig | undefined,
+  car?: AmbientLightingCarInput | null
+): import('./types').CustomVehicleSceneryConfig {
+  const ambientCaps = getCarAmbientLightingCapabilities(car);
+  const defaultZones = createDefaultCustomAmbientLedZones();
+  const savedZones = raw?.ambientLed?.zones;
+  const mergedZones = defaultZones.map((defZone) => {
+    const match = savedZones?.find((z) => z.id === defZone.id);
+    return match ? { ...defZone, ...match } : defZone;
+  });
+
+  return {
+    cockpitApplied: Boolean(raw?.cockpitApplied),
+    topDownApplied: Boolean(raw?.topDownApplied),
+    topDownRotationDeg: raw?.topDownRotationDeg ?? 0,
+    cockpitPhotoSaved: raw?.cockpitPhotoSaved,
+    topDownPhotoSaved: raw?.topDownPhotoSaved,
+    savedPermanentlyAt: raw?.savedPermanentlyAt,
+    mirrors: {
+      left: {
+        enabled: raw?.mirrors?.left?.enabled ?? true,
+        xPct: raw?.mirrors?.left?.xPct ?? 7,
+        yPct: raw?.mirrors?.left?.yPct ?? 50,
+        scalePct: raw?.mirrors?.left?.scalePct ?? 100,
+        useCustomPhoto: raw?.mirrors?.left?.useCustomPhoto ?? true,
+      },
+      right: {
+        enabled: raw?.mirrors?.right?.enabled ?? true,
+        xPct: raw?.mirrors?.right?.xPct ?? 93,
+        yPct: raw?.mirrors?.right?.yPct ?? 50,
+        scalePct: raw?.mirrors?.right?.scalePct ?? 100,
+        useCustomPhoto: raw?.mirrors?.right?.useCustomPhoto ?? true,
+      },
+      center: {
+        enabled: raw?.mirrors?.center?.enabled ?? true,
+        xPct: raw?.mirrors?.center?.xPct ?? 50,
+        yPct: raw?.mirrors?.center?.yPct ?? 11,
+        scalePct: raw?.mirrors?.center?.scalePct ?? 100,
+        useCustomPhoto: raw?.mirrors?.center?.useCustomPhoto ?? true,
+      },
+    },
+    mmiScreen: {
+      enabled: raw?.mmiScreen?.enabled ?? true,
+      xPct: raw?.mmiScreen?.xPct ?? 56,
+      yPct: raw?.mmiScreen?.yPct ?? 63,
+      scalePct: raw?.mmiScreen?.scalePct ?? 100,
+      theme: raw?.mmiScreen?.theme ?? 'auto',
+    },
+    ambientLed: {
+      enabled:
+        ambientCaps.hasAmbientLighting &&
+        (raw?.ambientLed?.enabled ?? true),
+      colorHex: raw?.ambientLed?.colorHex || ambientCaps.defaultColorHex,
+      brightnessPct: raw?.ambientLed?.brightnessPct ?? 85,
+      zones: mergedZones,
+    },
+  };
+}
+
 

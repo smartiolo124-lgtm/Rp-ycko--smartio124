@@ -259,23 +259,37 @@ export interface UsedTruckOffer {
   model: string;
   year: number;
   price: number;
+  priceNet?: number;
+  priceGross?: number;
   baseMarketPrice: number;
   horsepower: number;
   displacementL: number;
   engineLabel: string;
+  torqueNm?: number;
+  euroNorm?: string;
   gearbox: string;
   axleConfig: '4x2';
   drivetrainLabel: string;
   gvwTons: number;
   dmcLabel: string;
+  fuelTankLiters?: number;
+  fuelConsumptionLPer100Km?: number;
+  curbWeightKg?: number;
+  cabType?: string;
   mileageKm: number;
   declaredConditionLabel: 'Bardzo dobry' | 'Dobry' | 'Przeciętny' | 'Słaby';
   trueConditionPct: number;
   trueConditionLabel: 'Bardzo dobry' | 'Dobry' | 'Przeciętny' | 'Słaby';
-  bodyVariant: TruckBodyVariantSpec;
-  requiredLicenseCategory: 'C';
-  isSoloRigidTruck: true;
-  hasTrailer: false;
+  engineWearPct?: number; // 0-100 (wyższe = większe zużycie)
+  clutchGearboxWearPct?: number; // 0-100 (wyższe = większe zużycie)
+  tireConditionPct?: number; // 0-100 (wyższe = lepszy bieżnik/stan)
+  suspensionConditionPct?: number; // 0-100 (wyższe = lepszy stan)
+  serviceHistory?: string[];
+  bodyVariant?: TruckBodyVariantSpec;
+  requiredLicenseCategory: 'C' | 'CE';
+  isSoloRigidTruck: boolean;
+  isTractorUnit?: boolean;
+  hasTrailer: boolean;
   city: string;
   sellerName: string;
   exteriorImage: string;
@@ -340,10 +354,23 @@ export interface OwnedTruck {
   horsepower?: number;
   displacementL?: number;
   engineLabel?: string;
+  torqueNm?: number;
+  euroNorm?: string;
   gearbox?: string;
   axleConfig?: '4x2' | '6x2' | '6x4';
   drivetrainLabel?: string;
   dmcLabel?: string;
+  fuelConsumptionLPer100Km?: number;
+  curbWeightKg?: number;
+  priceNet?: number;
+  priceGross?: number;
+  engineWearPct?: number; // 0-100
+  clutchGearboxWearPct?: number; // 0-100
+  tireConditionPct?: number; // 0-100
+  suspensionConditionPct?: number; // 0-100
+  serviceHistory?: string[];
+  minorFaults?: string[];
+  isTractorUnit?: boolean;
   monthlyInsurance: number;
   assignedDriverId: string | null; // null = player's truck or unassigned
   assignedTrailerUid?: string | null;
@@ -765,6 +792,7 @@ export interface TruckingState {
   ownedTrucks: OwnedTruck[];
   activeTruckUid: string | null;
   usedTruckMarket?: UsedTruckOffer[];
+  usedTractorMarket?: UsedTruckOffer[];
   pendingInspection: ItdInspectionRecord | null;
   inspectionHistory: ItdInspectionRecord[];
   finesHistory: TruckingFineRecord[];

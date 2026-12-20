@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Baby,
   Ban,
   Bell,
   Briefcase,
   CalendarHeart,
+  Camera,
   Compass,
   DollarSign,
   Eye,
@@ -33,6 +35,7 @@ import {
   DATING_TRAIT_SPECS,
   deleteDatingConversation,
   deletePlayerDatingProfile,
+  dismissDatingCompanion,
   dismissDatingMatchBanner,
   ensureDatingPortalState,
   evaluatePlayerMaterialShowcase,
@@ -41,9 +44,11 @@ import {
   getDatingCatalog,
   getDatingProfileById,
   getDatingProfileCompleteness,
+  getEffectiveNpcPhotos,
   getFeelingLabel,
   getGoalLabel,
   getNpcCurrentScheduleSlot,
+  getPartnerRoleLabel,
   getRelationshipStageLabel,
   getSharedGirlProfileHints,
   getTraitLabel,
@@ -51,12 +56,14 @@ import {
   markAllDatingNotificationsRead,
   markDatingMatchRead,
   passDatingProfile,
+  performRomanticAction,
   resetDatingFilters,
   resetPassedAndRefreshProfiles,
   sendDatingChatChoice,
   sendDatingMessage,
   shareWealthOrAssetInChat,
   startHomeVisit,
+  summonDatingCompanion,
   toggleDatingTraitFilter,
   updateDatingFilters,
   updateDatingPortalSettings,
@@ -68,8 +75,10 @@ import {
 } from '../../game/datingPortal';
 import type { SaveGame } from '../../game/types';
 import { DatingNpcGalleryCarousel, DatingPhotoSurface } from './DatingAvatar';
+import { DatingFamilyPanel } from './DatingFamilyPanel';
 import { DatingHomeVisitModal } from './DatingHomeVisitModal';
 import { DatingNpcDetailModal } from './DatingNpcDetailModal';
+import { DatingNpcPhotoManagerModal } from './DatingNpcPhotoManagerModal';
 import { DatingPlayerProfileTab } from './DatingProfileSetupModal';
 
 export interface DatingExternalContactJump {
@@ -106,7 +115,9 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
   );
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [detailProfileId, setDetailProfileId] = useState<string | null>(null);
+  const [photoManagerProfileId, setPhotoManagerProfileId] = useState<string | null>(null);
   const [showHomeVisitModal, setShowHomeVisitModal] = useState<boolean>(false);
+  const [showFamilyPanel, setShowFamilyPanel] = useState<boolean>(false);
   const [chatInput, setChatInput] = useState('');
   const [showShowcaseDrawer, setShowShowcaseDrawer] = useState(false);
   const [customCashBrag, setCustomCashBrag] = useState<number>(
@@ -183,6 +194,12 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
     ? getDatingProfileById(detailProfileId, dp.extraSeed) ?? null
     : null;
   const detailMatch = detailProfile ? matchByProfileId.get(detailProfile.id) : undefined;
+  const photoManagerProfile = photoManagerProfileId
+    ? getDatingProfileById(photoManagerProfileId, dp.extraSeed) ?? null
+    : null;
+  const activeCompanionProfile = dp.activeCompanion?.active
+    ? getDatingProfileById(dp.activeCompanion.profileId, dp.extraSeed) ?? null
+    : null;
 
   const lastBannerProfile = dp.lastMatchBannerProfileId
     ? getDatingProfileById(dp.lastMatchBannerProfileId, dp.extraSeed) ?? null
@@ -226,6 +243,20 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowFamilyPanel(true)}
+            aria-label="Rodzina i dzieci"
+            title="Rodzina, dzieci i wspólny majątek"
+            className="relative h-8 w-8 rounded-lg flex items-center justify-center text-pink-600 dark:text-pink-400 hover:bg-pink-50 dark:hover:bg-pink-950/40 cursor-pointer"
+          >
+            <Baby className="w-4 h-4" />
+            {(dp.pregnancy?.active || (dp.children?.length ?? 0) > 0) && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-pink-600 text-[9px] font-bold text-white flex items-center justify-center font-mono">
+                {dp.pregnancy?.active ? '!' : dp.children?.length ?? 0}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -286,6 +317,42 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
           </span>
           <span className="underline shrink-0">Otwórz pokój →</span>
         </button>
+      )}
+
+      {/* Active Live Companion Banner */}
+      {dp.activeCompanion?.active && activeCompanionProfile && !dp.activeHomeVisit?.active && (
+        <div className="px-3 py-1.5 bg-pink-600/95 text-white text-[11px] font-semibold flex items-center justify-between gap-2 shrink-0">
+          <span className="truncate flex items-center gap-1.5">
+            <span>{dp.activeCompanion.mode === 'holding_hands' ? '🤝' : dp.activeCompanion.mode === 'hugging' ? '🤗' : '❤️'}</span>
+            {getPartnerRoleLabel(activeCompanionProfile, matchByProfileId.get(activeCompanionProfile.id)?.stage)}:{' '}
+            {activeCompanionProfile.name} obok Ciebie
+          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const act = dp.activeCompanion?.mode === 'holding_hands' ? 'release_hands' : 'hold_hands';
+                const res = performRomanticAction(save, activeCompanionProfile.id, act);
+                onUpdateSave(res.nextState);
+                showToast(res.reactionText);
+              }}
+              className="rounded-md bg-white/20 hover:bg-white/30 px-2 py-0.5 text-[10px] font-bold cursor-pointer"
+            >
+              {dp.activeCompanion.mode === 'holding_hands' ? 'Puść' : 'Za rękę'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onUpdateSave(dismissDatingCompanion(save));
+                showToast(`Pożegnałeś się z ${activeCompanionProfile.name}.`);
+              }}
+              className="rounded-md bg-black/25 hover:bg-black/40 px-1.5 py-0.5 text-[10px] cursor-pointer"
+              title="Pożegnaj"
+            >
+              ×
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Toast Banner */}
@@ -380,7 +447,7 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
             {currentCard ? (
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
                 <DatingNpcGalleryCarousel
-                  photos={currentCard.photos}
+                  photos={getEffectiveNpcPhotos(dp, currentCard)}
                   palette={currentCard.avatarPalette}
                   isMale={currentCard.gender === 'man'}
                   name={currentCard.name}
@@ -399,13 +466,23 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                         <Briefcase className="w-3 h-3 shrink-0" /> {currentCard.job}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setDetailProfileId(currentCard.id)}
-                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
-                    >
-                      Pełny profil
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setPhotoManagerProfileId(currentCard.id)}
+                        title="Dodaj własne prywatne zdjęcia tej osoby"
+                        className="h-8 w-8 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 flex items-center justify-center text-rose-600 dark:text-rose-300 cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDetailProfileId(currentCard.id)}
+                        className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
+                      >
+                        Pełny profil
+                      </button>
+                    </div>
                   </div>
 
                   <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-200 line-clamp-3">
@@ -499,7 +576,7 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                     >
                       <div className="h-28 relative">
                         <DatingPhotoSurface
-                          url={p.photos[0]?.url}
+                          url={getEffectiveNpcPhotos(dp, p)[0]?.url}
                           palette={p.avatarPalette}
                           isMale={p.gender === 'man'}
                           alt={p.name}
@@ -543,7 +620,7 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                         className="w-16 h-16 rounded-xl overflow-hidden shrink-0 cursor-pointer"
                       >
                         <DatingPhotoSurface
-                          url={p.photos[0]?.url}
+                          url={getEffectiveNpcPhotos(dp, p)[0]?.url}
                           palette={p.avatarPalette}
                           isMale={p.gender === 'man'}
                           alt={p.name}
@@ -651,7 +728,7 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                         className="w-14 h-14 rounded-xl overflow-hidden shrink-0 cursor-pointer"
                       >
                         <DatingPhotoSurface
-                          url={p.photos[0]?.url}
+                          url={getEffectiveNpcPhotos(dp, p)[0]?.url}
                           palette={p.avatarPalette}
                           isMale={p.gender === 'man'}
                           alt={p.name}
@@ -676,7 +753,7 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         onClick={() => handleOpenChat(p.id)}
@@ -686,10 +763,21 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => {
+                          const res = summonDatingCompanion(save, p.id, 'walking');
+                          onUpdateSave(res.nextState);
+                          showToast(res.feedback);
+                        }}
+                        className="rounded-lg bg-rose-600 hover:bg-rose-500 text-white py-1.5 text-[11px] font-bold cursor-pointer"
+                      >
+                        ❤️ Spotkaj na żywo
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setDetailProfileId(p.id)}
                         className="rounded-lg border border-slate-300 dark:border-slate-700 py-1.5 text-[11px] font-semibold cursor-pointer"
                       >
-                        Relacja / Randka
+                        Profil / Gesty
                       </button>
                       <button
                         type="button"
@@ -704,7 +792,7 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                         }}
                         className="rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200 cursor-pointer"
                       >
-                        Do domu
+                        🏠 Do domu
                       </button>
                     </div>
                   </div>
@@ -729,18 +817,37 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                   <button
                     type="button"
                     onClick={() => setDetailProfileId(selectedMatchProfile.id)}
-                    className="min-w-0 text-left cursor-pointer"
+                    className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
                   >
-                    <p className="text-xs font-bold truncate hover:underline">
-                      {selectedMatchProfile.name}, {selectedMatchProfile.age}
-                    </p>
-                    <p className="text-[10px] text-slate-500 truncate">
-                      {getNpcCurrentScheduleSlot(selectedMatchProfile, save.currentTimeMinutes).activity}
-                    </p>
+                    <div className="h-8 w-8 rounded-lg overflow-hidden shrink-0 border border-rose-300/60">
+                      <DatingPhotoSurface
+                        url={getEffectiveNpcPhotos(dp, selectedMatchProfile)[0]?.url}
+                        palette={selectedMatchProfile.avatarPalette}
+                        isMale={selectedMatchProfile.gender === 'man'}
+                        alt={selectedMatchProfile.name}
+                        className="w-full h-full"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold truncate hover:underline">
+                        {selectedMatchProfile.name}, {selectedMatchProfile.age}
+                      </p>
+                      <p className="text-[10px] text-slate-500 truncate">
+                        {getNpcCurrentScheduleSlot(selectedMatchProfile, save.currentTimeMinutes).activity}
+                      </p>
+                    </div>
                   </button>
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPhotoManagerProfileId(selectedMatchProfile.id)}
+                    title="Prywatne zdjęcia tej osoby"
+                    className="h-8 w-8 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 flex items-center justify-center text-rose-600 dark:text-rose-300 cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1005,6 +1112,28 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => {
+                        const res = summonDatingCompanion(save, selectedMatchProfile.id, 'walking');
+                        onUpdateSave(res.nextState);
+                        showToast(res.feedback);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-pink-300 dark:border-pink-800 bg-pink-50 dark:bg-pink-950/35 px-2 py-1 text-[10px] font-semibold text-pink-700 dark:text-pink-300 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Users className="w-3 h-3" /> Spotkaj na żywo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = performRomanticAction(save, selectedMatchProfile.id, 'hold_hands');
+                        onUpdateSave(res.nextState);
+                        showToast(res.reactionText);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/35 px-2 py-1 text-[10px] font-semibold text-rose-700 dark:text-rose-300 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      🤝 Za rękę
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setDetailProfileId(selectedMatchProfile.id)}
                       className="inline-flex items-center gap-1 rounded-lg border border-rose-200 dark:border-rose-800 px-2 py-1 text-[10px] font-semibold text-rose-600 dark:text-rose-400 whitespace-nowrap shrink-0 cursor-pointer"
                     >
@@ -1064,7 +1193,7 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                     >
                       <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0">
                         <DatingPhotoSurface
-                          url={p.photos[0]?.url}
+                          url={getEffectiveNpcPhotos(dp, p)[0]?.url}
                           palette={p.avatarPalette}
                           isMale={p.gender === 'man'}
                           alt={p.name}
@@ -1466,6 +1595,23 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
           save={save}
           onUpdateSave={onUpdateSave}
           onClose={() => setShowHomeVisitModal(false)}
+        />
+      )}
+
+      {photoManagerProfile && (
+        <DatingNpcPhotoManagerModal
+          save={save}
+          profile={photoManagerProfile}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setPhotoManagerProfileId(null)}
+        />
+      )}
+
+      {showFamilyPanel && (
+        <DatingFamilyPanel
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setShowFamilyPanel(false)}
         />
       )}
     </div>

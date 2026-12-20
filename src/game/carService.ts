@@ -790,6 +790,22 @@ export function quoteRepairForCar(
     }, fullOverhaul ? 90 : 0)
   );
 
+  // Off-City Race Track Damage: Insurance (AC) and Factory Warranty NEVER apply!
+  if (car.hasTrackUninsuredDamage) {
+    const uninsuredTotal = Math.max(facilityBase, car.trackUninsuredDamageCostPln ?? 0);
+    return {
+      rawPartsCost: uninsuredTotal,
+      warrantySaved: 0,
+      acSaved: 0,
+      finalCost: uninsuredTotal,
+      coveredByWarranty: false,
+      coveredByAcTier: false,
+      workMinutes,
+      explanation:
+        'Szkoda torowa (jazda na własne ryzyko) — polisa AC i gwarancja NIE obowiązują (100% koszt własny).',
+    };
+  }
+
   // Factory Warranty applies cleanly at ASO Centrum (or covers 85-100% of mechanical defects)
   if (warranty.isActive && !car.isStolenUnregistered) {
     const hasConsumableOnly = faultsToRepair.every((f) => f.area === 'Hamulce' || f.area === 'Blacharka / Lakier');

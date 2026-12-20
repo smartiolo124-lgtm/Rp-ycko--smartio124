@@ -297,6 +297,9 @@ export interface DatingNpcPhoto {
     | 'nightlife'
     | 'pet'
     | 'work';
+  isCustom?: boolean;
+  isMain?: boolean;
+  createdDate?: string;
 }
 
 export interface DatingChatStepOption {
@@ -384,6 +387,7 @@ export type DatingRelationshipStage =
   | 'relationship'
   | 'engaged'
   | 'cohabiting'
+  | 'married'
   | 'friendship'
   | 'casual'
   | 'broken_up';
@@ -429,6 +433,9 @@ export interface DatingMatchRecord {
   lastInteractionDate?: string;
   lastMessageMinute?: number;
   cohabitingPropertyId?: string | null;
+  marriedDate?: string | null;
+  weddingType?: DatingWeddingTypeId | null;
+  sharedAssetsTransferred?: boolean;
   lastWealthShownPln?: number;
   shownCarNames?: string[];
   shownHomeName?: string;
@@ -468,6 +475,7 @@ export interface DatingNotificationItem {
 export type DatingHomeRoomId = 'salon' | 'kuchnia' | 'sypialnia';
 
 export type DatingHomeActionId =
+  | 'hold_hands'
   | 'watch_tv'
   | 'sofa_talk'
   | 'hug_kiss'
@@ -488,6 +496,94 @@ export interface DatingHomeVisitState {
   lastReactionAccepted: boolean;
   animationToken: number;
   activityHistory: string[];
+}
+
+export type DatingCompanionMode = 'standing' | 'walking' | 'holding_hands' | 'hugging';
+
+export type DatingRomanticActionId =
+  | 'hold_hands'
+  | 'release_hands'
+  | 'hug'
+  | 'kiss_cheek'
+  | 'kiss'
+  | 'walk_together'
+  | 'compliment'
+  | 'couple_selfie'
+  | 'end_meetup';
+
+export interface DatingCompanionState {
+  active: boolean;
+  profileId: string;
+  mode: DatingCompanionMode;
+  startedDate: string;
+  lastActionLabel: string;
+  lastReactionText: string;
+  lastReactionAccepted: boolean;
+  mood: number;
+  warmth: number;
+  animationToken: number;
+}
+
+export type DatingWeddingTypeId = 'civil' | 'church_classic' | 'luxury_resort';
+
+export type DatingChildCareActionId =
+  | 'feed'
+  | 'hygiene'
+  | 'play'
+  | 'read_study'
+  | 'walk_park'
+  | 'doctor'
+  | 'buy_gift'
+  | 'celebrate_birthday';
+
+export interface DatingPregnancyState {
+  active: boolean;
+  parentProfileId: string;
+  parentName: string;
+  startedDate: string;
+  week: number; // 1..36 (birth at 36)
+  babyGender: 'boy' | 'girl';
+  doctorVisits: number;
+  lastCheckupDate?: string;
+}
+
+export interface DatingChildRecord {
+  id: string;
+  name: string;
+  gender: 'boy' | 'girl';
+  birthDate: string;
+  parentProfileId: string;
+  parentName: string;
+  ageYears: number;
+  ageMonths: number;
+  health: number;
+  happiness: number;
+  hunger: number; // 100 = full, 0 = hungry
+  bond: number;
+  education: number;
+  lastCareDate?: string;
+  lastCareNote?: string;
+}
+
+export interface DatingPartnerAssetsSpec {
+  housing?: {
+    propertyId: string;
+    ownershipType: 'owned' | 'rent';
+    label: string;
+    rentMonthlyPln?: number;
+    valuePln?: number;
+  };
+  car?: {
+    brand: string;
+    modelName: string;
+    year: number;
+    hp: number;
+    valuePln: number;
+    bodyLabel: string;
+    fuelType: 'benzyna' | 'diesel' | 'hybryda' | 'elektryk';
+    plateNumber: string;
+    colorHex: string;
+  };
 }
 
 export interface DatingPortalSettings {
@@ -511,6 +607,10 @@ export interface DatingPortalState {
   notifications: DatingNotificationItem[];
   settings: DatingPortalSettings;
   activeHomeVisit?: DatingHomeVisitState | null;
+  activeCompanion?: DatingCompanionState | null;
+  customNpcPhotos?: Record<string, DatingNpcPhoto[]>;
+  pregnancy?: DatingPregnancyState | null;
+  children?: DatingChildRecord[];
   lastSimMinuteStamp?: string;
   lastAutonomousLikeDate?: string;
 }

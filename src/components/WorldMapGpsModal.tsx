@@ -33,6 +33,10 @@ import {
   type LiveLocationId,
 } from '../game/liveWorld';
 import {
+  RACE_TRACK_PADDOCK_RECT,
+  RACE_TRACK_SAMPLES,
+} from '../game/raceTrack';
+import {
   normalizeInPostParcelCoords,
   type InPostParcelItem,
 } from '../game/interactiveJobs';
@@ -1036,6 +1040,44 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                       strokeWidth={35}
                     />
                   ))}
+
+                  {/* Off-City Race Track („Bursztyn Ring”) Circuit Silhouette */}
+                  <g pointerEvents="none">
+                    <polygon
+                      points={RACE_TRACK_SAMPLES.map((p) => `${p.x},${p.y}`).join(' ')}
+                      fill="none"
+                      stroke="#dc2626"
+                      strokeWidth={260}
+                      strokeLinejoin="round"
+                    />
+                    <polygon
+                      points={RACE_TRACK_SAMPLES.map((p) => `${p.x},${p.y}`).join(' ')}
+                      fill="none"
+                      stroke="#1e293b"
+                      strokeWidth={170}
+                      strokeLinejoin="round"
+                    />
+                    <rect
+                      x={RACE_TRACK_PADDOCK_RECT.x}
+                      y={RACE_TRACK_PADDOCK_RECT.y}
+                      width={RACE_TRACK_PADDOCK_RECT.w}
+                      height={RACE_TRACK_PADDOCK_RECT.h}
+                      rx={80}
+                      fill="#334155"
+                      stroke="#f59e0b"
+                      strokeWidth={45}
+                    />
+                    <text
+                      x={RACE_TRACK_PADDOCK_RECT.x + RACE_TRACK_PADDOCK_RECT.w / 2}
+                      y={RACE_TRACK_PADDOCK_RECT.y - 340}
+                      fill="#fde047"
+                      fontSize={360}
+                      fontWeight={900}
+                      textAnchor="middle"
+                    >
+                      🏎️ TOR WYŚCIGOWY „BURSZTYN RING”
+                    </text>
+                  </g>
 
                   {/* Roundabouts */}
                   {WORLD_ROUNDABOUTS.map((rb) => (

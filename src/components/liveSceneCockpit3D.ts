@@ -62,6 +62,18 @@ import {
   isPointInCityTunnel,
 } from '../game/liveWorld';
 import { CAR_MEET_BAY_SPECS } from '../game/carMeetSystem';
+import {
+  RACE_TRACK_ACCESS_ROAD_RECT,
+  RACE_TRACK_ASPHALT_HALF_W,
+  RACE_TRACK_GARAGE_RECT,
+  RACE_TRACK_GRAVEL_HALF_W,
+  RACE_TRACK_KERB_HALF_W,
+  RACE_TRACK_OFFICE_RECT,
+  RACE_TRACK_PADDOCK_RECT,
+  RACE_TRACK_PIT_APRON_RECT,
+  RACE_TRACK_SAMPLES,
+  isPointInRaceTrackZone,
+} from '../game/raceTrack';
 import type { MotoVehicleCategory } from '../game/types';
 import type { RenderLiveWorldArgs } from './liveSceneCanvas';
 
@@ -300,6 +312,8 @@ const COCKPIT_BUILDINGS_3D: Building3DSpec[] = (() => {
     { id: 'casino', rect: CASINO_ROYAL_RECT, height: 132, roof: '#4c1d95', facade: '#1e1b4b', accent: '#fbbf24', label: 'Kasyno Royal' },
     { id: 'dziupla', rect: CHOP_SHOP_DOCK_RECT, height: 74, roof: '#27272a', facade: '#3f3f46', accent: '#f59e0b', label: 'Dziupla Port' },
     { id: 'mord_bld', rect: MORD_BUILDING_RECT, height: 86, roof: '#1e293b', facade: '#475569', accent: '#f59e0b', label: 'WORD / MORD' },
+    { id: 'race_track_office', rect: RACE_TRACK_OFFICE_RECT, height: 68, roof: '#1e293b', facade: '#334155', accent: '#f59e0b', label: 'Biuro Toru' },
+    { id: 'race_track_garage', rect: RACE_TRACK_GARAGE_RECT, height: 62, roof: '#0f172a', facade: '#1e293b', accent: '#38bdf8', label: 'Boksy Torowe' },
   ];
   for (const lm of extraLandmarks) {
     pushBuilding({
@@ -460,6 +474,7 @@ export function renderLiveWorldCockpit3D(
     liveTrains = [],
     carMeetPhase = 'daytime',
     streetRaceVisual = null,
+    raceTrackVisual = null,
   } = args;
 
   const angle = camState.angle;
@@ -853,6 +868,85 @@ export function renderLiveWorldCockpit3D(
           bay.isVipCenterRow && isMeet ? 'rgba(251, 191, 36, 0.72)' : 'rgba(226, 232, 240, 0.45)',
           1.2
         );
+      }
+    }
+  }
+
+  // Off-City Race Track („Bursztyn Ring”) 3D circuit, gravel traps, kerbs & paddock
+  if (isPointInRaceTrackZone(camX, camY, MAX_VIEW_DIST + 200)) {
+    drawGroundRect(RACE_TRACK_ACCESS_ROAD_RECT, asphaltColor, '#94a3b8', 1.4);
+    drawGroundRect(RACE_TRACK_PADDOCK_RECT, '#293242', '#f59e0b', 2);
+    drawGroundRect(RACE_TRACK_PIT_APRON_RECT, '#2e3748', '#94a3b8', 1.2);
+
+    const drawQuadPts = (
+      ax: number,
+      ay: number,
+      bx: number,
+      by: number,
+      cx: number,
+      cy: number,
+      dx: number,
+      dy: number,
+      fill: string,
+      stroke?: string
+    ) => {
+      const c0 = toCam(ax, ay);
+      const c1 = toCam(bx, by);
+      const c2 = toCam(cx, cy);
+      const c3 = toCam(dx, dy);
+      if (c0.fwd < NEAR_Z && c1.fwd < NEAR_Z && c2.fwd < NEAR_Z && c3.fwd < NEAR_Z) return;
+      const clipped = clipPolygonNearZ([c0, c1, c2, c3]);
+      if (clipped.length < 3) return;
+      ctx.beginPath();
+      for (let k = 0; k < clipped.length; k++) {
+        const p = proj(clipped[k].lat, 0, clipped[k].fwd);
+        if (k === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+    };
+
+    const nSamples = RACE_TRACK_SAMPLES.length;
+    for (let i = 0; i < nSamples; i++) {
+      const p0 = RACE_TRACK_SAMPLES[i];
+      if (Math.hypot(p0.x - camX, p0.y - camY) > MAX_VIEW_DIST + 240) continue;
+      const p1 = RACE_TRACK_SAMPLES[(i + 1) % nSamples];
+      const n0x = -Math.sin(p0.angle);
+      const n0y = Math.cos(p0.angle);
+      const n1x = -Math.sin(p1.angle);
+      const n1y = Math.cos(p1.angle);
+
+      const drawStrip = (halfW: number, fill: string, stroke?: string) => {
+        drawQuadPts(
+          p0.x + n0x * halfW,
+          p0.y + n0y * halfW,
+          p0.x - n0x * halfW,
+          p0.y - n0y * halfW,
+          p1.x - n1x * halfW,
+          p1.y - n1y * halfW,
+          p1.x + n1x * halfW,
+          p1.y + n1y * halfW,
+          fill,
+          stroke
+        );
+      };
+
+      drawStrip(RACE_TRACK_GRAVEL_HALF_W, lighting.phase === 'night' ? '#4b463d' : '#a89f91');
+      drawStrip(
+        RACE_TRACK_KERB_HALF_W,
+        i % 2 === 0 ? '#dc2626' : '#f8fafc'
+      );
+      drawStrip(RACE_TRACK_ASPHALT_HALF_W, lighting.phase === 'night' ? '#181e29' : '#242c38', 'rgba(248,250,252,0.45)');
+
+      if (i === 0) {
+        drawStrip(RACE_TRACK_ASPHALT_HALF_W - 6, '#f8fafc');
       }
     }
   }
@@ -2315,6 +2409,21 @@ export function renderLiveWorldCockpit3D(
       height: 15,
       paintHex: streetRaceVisual.rivalPaintHex || '#ef4444',
     });
+  }
+
+  // Off-City Race Track AI Participant Cars
+  if (raceTrackVisual && raceTrackVisual.aiRacers.length > 0) {
+    for (const ai of raceTrackVisual.aiRacers) {
+      pushVehicle3D({
+        x: ai.x,
+        y: ai.y,
+        vehAngle: ai.angle,
+        length: 58,
+        width: 29,
+        height: 15,
+        paintHex: ai.paintHex || '#f59e0b',
+      });
+    }
   }
 
   // PKP Trains

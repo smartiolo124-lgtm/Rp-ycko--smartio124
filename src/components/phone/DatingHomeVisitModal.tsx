@@ -3,6 +3,7 @@ import {
   BedDouble,
   Film,
   Flame,
+  Handshake,
   Heart,
   Home,
   MessageSquareHeart,
@@ -18,10 +19,12 @@ import {
   endHomeVisit,
   ensureDatingPortalState,
   getDatingProfileById,
+  getEffectiveNpcPhotos,
   performHomeInteraction,
   type DatingHomeActionId,
 } from '../../game/datingPortal';
 import type { SaveGame } from '../../game/types';
+import { DatingPhotoSurface } from './DatingAvatar';
 
 interface DatingHomeVisitModalProps {
   save: SaveGame;
@@ -30,6 +33,7 @@ interface DatingHomeVisitModalProps {
 }
 
 const ACTION_ICONS: Record<DatingHomeActionId, React.FC<{ className?: string }>> = {
+  hold_hands: Handshake,
   watch_tv: Film,
   sofa_talk: MessageSquareHeart,
   cook_eat: Utensils,
@@ -49,6 +53,7 @@ export const DatingHomeVisitModal: React.FC<DatingHomeVisitModalProps> = ({
   if (!visit || !visit.active) return null;
 
   const profile = getDatingProfileById(visit.profileId, dp.extraSeed);
+  const partnerPhotos = getEffectiveNpcPhotos(dp, profile);
   const homeInfo = canInviteHome(save);
   const playerAge = getExactAge(save.birthDate, save.currentDate).years;
   const bothAdults = playerAge >= 18 && (profile?.age ?? 18) >= 18;
@@ -82,12 +87,25 @@ export const DatingHomeVisitModal: React.FC<DatingHomeVisitModalProps> = ({
       <div className="w-full max-w-md max-h-[90vh] rounded-2xl bg-slate-900 text-slate-100 border border-slate-800 shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
-          <div className="min-w-0">
-            <h3 className="text-sm font-bold flex items-center gap-1.5 truncate">
-              <Home className="w-4 h-4 text-rose-400 shrink-0" />
-              Wizyta w domu: {profile?.name || 'Gość'}
-            </h3>
-            <p className="text-[11px] text-slate-400 truncate">{homeInfo.addressLabel}</p>
+          <div className="flex items-center gap-2.5 min-w-0">
+            {profile && (
+              <div className="h-9 w-9 rounded-xl overflow-hidden border border-rose-400/50 shrink-0">
+                <DatingPhotoSurface
+                  url={partnerPhotos[0]?.url}
+                  palette={profile.avatarPalette}
+                  isMale={profile.gender === 'man'}
+                  alt={profile.name}
+                  className="w-full h-full"
+                />
+              </div>
+            )}
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold flex items-center gap-1.5 truncate">
+                <Home className="w-4 h-4 text-rose-400 shrink-0" />
+                Wizyta w domu: {profile?.name || 'Gość'}
+              </h3>
+              <p className="text-[11px] text-slate-400 truncate">{homeInfo.addressLabel}</p>
+            </div>
           </div>
           <button
             type="button"

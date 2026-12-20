@@ -6,6 +6,7 @@ import {
   FreightOrder,
   TrailerTypeId,
   TruckBodyVariantSpec,
+  TruckBrand,
   TruckCatalogSpec,
   TruckCourseQuestion,
   TruckCourseSpec,
@@ -2533,6 +2534,443 @@ export function generateUsedCatCTruckMarket(randomize = false): UsedTruckOffer[]
 }
 
 // ============================================================================
+// KOMIS UŻYWANYCH CIĄGNIKÓW SIODŁOWYCH (10 MODELI · KAT. C+E · 4x2)
+// ============================================================================
+export interface UsedTractorBaseSpec {
+  id: string;
+  brand: TruckBrand;
+  model: string;
+  defaultYear: number;
+  basePriceNet: number; // cena bazowa netto w wirtualnym komisie
+  brandFactor: number;
+  horsepower: number;
+  displacementL: number;
+  engineLabel: string;
+  torqueNm: number;
+  euroNorm: string;
+  gearbox: string;
+  axleConfig: '4x2';
+  drivetrainLabel: string;
+  fuelTankLiters: number;
+  fuelConsumptionLPer100Km: number;
+  curbWeightKg: number;
+  cabType: string;
+  defaultMileageKm: number;
+  defaultConditionPct: number;
+  monthlyInsurance: number;
+  exteriorImage: string;
+  accentHex: string;
+  highlights: string;
+}
+
+export const USED_TRACTOR_SPECS: UsedTractorBaseSpec[] = [
+  {
+    id: 'used_tractor_daf_xf_480',
+    brand: 'DAF',
+    model: 'XF 480',
+    defaultYear: 2022,
+    basePriceNet: 183292,
+    brandFactor: 1.0,
+    horsepower: 480,
+    displacementL: 12.9,
+    engineLabel: '12,9 l PACCAR MX-13 (R6 Diesel)',
+    torqueNm: 2500,
+    euroNorm: 'Euro 6',
+    gearbox: 'TraXon 12-bieg. (automatyczna)',
+    axleConfig: '4x2',
+    drivetrainLabel: 'Napęd 4x2',
+    fuelTankLiters: 1275,
+    fuelConsumptionLPer100Km: 26.8,
+    curbWeightKg: 7950,
+    cabType: 'Super Space Cab',
+    defaultMileageKm: 412000,
+    defaultConditionPct: 83,
+    monthlyInsurance: 1490,
+    exteriorImage: '/assets/aistudio/1797781129812_b213a24b.jpg',
+    accentHex: '#e2e8f0',
+    highlights: 'Przestronny ciągnik międzynarodowy z oszczędnym silnikiem MX-13, podwójnymi zbiornikami i bogatym wyposażeniem kabiny Super Space Cab.',
+  },
+  {
+    id: 'used_tractor_scania_r450',
+    brand: 'Scania',
+    model: 'R450',
+    defaultYear: 2022,
+    basePriceNet: 269000,
+    brandFactor: 1.08,
+    horsepower: 450,
+    displacementL: 12.7,
+    engineLabel: '12,7 l Scania DC13 (R6 Diesel)',
+    torqueNm: 2350,
+    euroNorm: 'Euro 6',
+    gearbox: 'Opticruise 12+2 (automatyczna)',
+    axleConfig: '4x2',
+    drivetrainLabel: 'Napęd 4x2',
+    fuelTankLiters: 1200,
+    fuelConsumptionLPer100Km: 25.9,
+    curbWeightKg: 8050,
+    cabType: 'Highline R',
+    defaultMileageKm: 365000,
+    defaultConditionPct: 88,
+    monthlyInsurance: 1620,
+    exteriorImage: '/assets/aistudio/1797781131572_24b89602.jpg',
+    accentHex: '#f1f5f9',
+    highlights: 'Topowa ekonomika spalania w klasie 450 KM, wysoka wartość rezydualna i pełna dokumentacja serwisowa z tras zachodnich.',
+  },
+  {
+    id: 'used_tractor_volvo_fh_500',
+    brand: 'Volvo',
+    model: 'FH 500',
+    defaultYear: 2019,
+    basePriceNet: 178000,
+    brandFactor: 1.06,
+    horsepower: 500,
+    displacementL: 12.8,
+    engineLabel: '12,8 l Volvo D13K (R6 Diesel)',
+    torqueNm: 2500,
+    euroNorm: 'Euro 6',
+    gearbox: 'I-Shift 12-bieg. (automatyczna)',
+    axleConfig: '4x2',
+    drivetrainLabel: 'Napęd 4x2',
+    fuelTankLiters: 1310,
+    fuelConsumptionLPer100Km: 27.1,
+    curbWeightKg: 8120,
+    cabType: 'Globetrotter',
+    defaultMileageKm: 640000,
+    defaultConditionPct: 79,
+    monthlyInsurance: 1580,
+    exteriorImage: '/assets/aistudio/1797781133913_b7a84819.jpg',
+    accentHex: '#f8fafc',
+    highlights: 'Słynna skrzynia I-Shift i niezawodna jednostka D13K. Pewne prowadzenie pod pełnym obciążeniem 40 ton DMC.',
+  },
+  {
+    id: 'used_tractor_mb_actros_1845_mp5',
+    brand: 'Mercedes-Benz',
+    model: 'Actros 1845 MP5',
+    defaultYear: 2022,
+    basePriceNet: 189000,
+    brandFactor: 1.04,
+    horsepower: 450,
+    displacementL: 12.8,
+    engineLabel: '12,8 l OM 471 (R6 Diesel)',
+    torqueNm: 2200,
+    euroNorm: 'Euro 6',
+    gearbox: 'PowerShift 3 12-bieg. (automatyczna)',
+    axleConfig: '4x2',
+    drivetrainLabel: 'Napęd 4x2',
+    fuelTankLiters: 1190,
+    fuelConsumptionLPer100Km: 26.4,
+    curbWeightKg: 8020,
+    cabType: 'BigSpace MP5 (MirrorCam)',
+    defaultMileageKm: 448000,
+    defaultConditionPct: 84,
+    monthlyInsurance: 1550,
+    exteriorImage: '/assets/aistudio/1797781134044_8464c1e6.jpg',
+    accentHex: '#cbd5e1',
+    highlights: 'Nowoczesny MP5 z cyfrowym kokpitem Multimedia Cockpit i systemem MirrorCam zmniejszającym opór powietrza.',
+  },
+  {
+    id: 'used_tractor_man_tgx_18510',
+    brand: 'MAN',
+    model: 'TGX 18.510',
+    defaultYear: 2021,
+    basePriceNet: 169900,
+    brandFactor: 1.01,
+    horsepower: 510,
+    displacementL: 12.4,
+    engineLabel: '12,4 l MAN D2676 (R6 Diesel)',
+    torqueNm: 2600,
+    euroNorm: 'Euro 6',
+    gearbox: 'TipMatic 12.26 DD (automatyczna)',
+    axleConfig: '4x2',
+    drivetrainLabel: 'Napęd 4x2',
+    fuelTankLiters: 1160,
+    fuelConsumptionLPer100Km: 27.4,
+    curbWeightKg: 7980,
+    cabType: 'GX High Roof',
+    defaultMileageKm: 525000,
+    defaultConditionPct: 80,
+    monthlyInsurance: 1480,
+    exteriorImage: '/assets/aistudio/1797781135519_7b698dfe.jpg',
+    accentHex: '#e2e8f0',
+    highlights: 'Nowa generacja MAN TGX o mocy 510 KM i momencie 2600 Nm. Idealny na pagórkowate trasy alpejskie i ekspresowe.',
+  },
+  {
+    id: 'used_tractor_renault_t480',
+    brand: 'Renault Trucks',
+    model: 'T480',
+    defaultYear: 2018,
+    basePriceNet: 84500,
+    brandFactor: 0.94,
+    horsepower: 480,
+    displacementL: 12.8,
+    engineLabel: '12,8 l DTI 13 (R6 Diesel)',
+    torqueNm: 2400,
+    euroNorm: 'Euro 6',
+    gearbox: 'Optidriver 12-bieg. (automatyczna)',
+    axleConfig: '4x2',
+    drivetrainLabel: 'Napęd 4x2',
+    fuelTankLiters: 1260,
+    fuelConsumptionLPer100Km: 27.6,
+    curbWeightKg: 7890,
+    cabType: 'High Sleeper Cab',
+    defaultMileageKm: 875000,
+    defaultConditionPct: 68,
+    monthlyInsurance: 1290,
+    exteriorImage: '/assets/aistudio/1797781136672_81cbf02d.jpg',
+    accentHex: '#cbd5e1',
+    highlights: 'Przystępny cenowo koń roboczy na start firmy transportowej — technologia układu napędowego oparta na rozwiązaniach Volvo.',
+  },
+  {
+    id: 'used_tractor_iveco_sway_500',
+    brand: 'Iveco',
+    model: 'S-Way 500',
+    defaultYear: 2025,
+    basePriceNet: 280000,
+    brandFactor: 0.98,
+    horsepower: 500,
+    displacementL: 12.9,
+    engineLabel: '12,9 l Cursor 13 / xC13 (R6 Diesel)',
+    torqueNm: 2500,
+    euroNorm: 'Euro 6e',
+    gearbox: 'Hi-Tronix 12-bieg. (automatyczna)',
+    axleConfig: '4x2',
+    drivetrainLabel: 'Napęd 4x2',
+    fuelTankLiters: 1320,
+    fuelConsumptionLPer100Km: 26.1,
+    curbWeightKg: 7960,
+    cabType: 'AS Active Space',
+    defaultMileageKm: 305000,
+    defaultConditionPct: 92,
+    monthlyInsurance: 1690,
+    exteriorImage: '/assets/aistudio/1797781138397_2b174012.jpg',
+    accentHex: '#f8fafc',
+    highlights: 'Najmłodszy rocznik w komisie (2025) z normą Euro 6e, aerodynamiczną kabiną AS i przekładnią Hi-Tronix ZF.',
+  },
+  {
+    id: 'used_tractor_scania_s500',
+    brand: 'Scania',
+    model: 'S500',
+    defaultYear: 2019,
+    basePriceNet: 219000,
+    brandFactor: 1.1,
+    horsepower: 500,
+    displacementL: 12.7,
+    engineLabel: '12,7 l Scania DC13 (R6 Diesel)',
+    torqueNm: 2550,
+    euroNorm: 'Euro 6',
+    gearbox: 'Opticruise 12+2 (automatyczna)',
+    axleConfig: '4x2',
+    drivetrainLabel: 'Napęd 4x2',
+    fuelTankLiters: 1400,
+    fuelConsumptionLPer100Km: 26.7,
+    curbWeightKg: 8190,
+    cabType: 'S Highline (płaska podłoga)',
+    defaultMileageKm: 610000,
+    defaultConditionPct: 82,
+    monthlyInsurance: 1680,
+    exteriorImage: '/assets/aistudio/1797781139669_86493247.jpg',
+    accentHex: '#f8fafc',
+    highlights: 'Flagowa kabina serii S z całkowicie płaską podłogą i potężnymi zbiornikami 1400 L na dalekie trasy europejskie.',
+  },
+  {
+    id: 'used_tractor_daf_xf_460',
+    brand: 'DAF',
+    model: 'XF 460',
+    defaultYear: 2017,
+    basePriceNet: 110000,
+    brandFactor: 0.97,
+    horsepower: 460,
+    displacementL: 12.9,
+    engineLabel: '12,9 l PACCAR MX-13 (R6 Diesel)',
+    torqueNm: 2300,
+    euroNorm: 'Euro 6',
+    gearbox: 'AS-Tronic 12-bieg. (automatyczna)',
+    axleConfig: '4x2',
+    drivetrainLabel: 'Napęd 4x2',
+    fuelTankLiters: 1275,
+    fuelConsumptionLPer100Km: 28.2,
+    curbWeightKg: 7880,
+    cabType: 'Space Cab',
+    defaultMileageKm: 985000,
+    defaultConditionPct: 66,
+    monthlyInsurance: 1240,
+    exteriorImage: '/assets/aistudio/1797781141427_102532ae.jpg',
+    accentHex: '#f1f5f9',
+    highlights: 'Klasyczny, prosty w serwisowaniu DAF XF 460 z dużym przebiegiem autostradowym i niskimi kosztami części zamiennych.',
+  },
+  {
+    id: 'used_tractor_man_tgs_18500',
+    brand: 'MAN',
+    model: 'TGS 18.500',
+    defaultYear: 2019,
+    basePriceNet: 118000,
+    brandFactor: 0.96,
+    horsepower: 500,
+    displacementL: 12.4,
+    engineLabel: '12,4 l MAN D2676 (R6 Diesel)',
+    torqueNm: 2500,
+    euroNorm: 'Euro 6',
+    gearbox: 'TipMatic 12.26 DD (automatyczna)',
+    axleConfig: '4x2',
+    drivetrainLabel: 'Napęd 4x2',
+    fuelTankLiters: 1000,
+    fuelConsumptionLPer100Km: 27.9,
+    curbWeightKg: 7740,
+    cabType: 'L / LX Komfort',
+    defaultMileageKm: 790000,
+    defaultConditionPct: 72,
+    monthlyInsurance: 1360,
+    exteriorImage: '/assets/aistudio/1797781142576_6bc224aa.jpg',
+    accentHex: '#e2e8f0',
+    highlights: 'Lekka, zwrotna konstrukcja TGS 18.500 — niższa masa własna daje większą ładowność użytkową z naczepą.',
+  },
+];
+
+const TRACTOR_SERVICE_HISTORY_POOL = [
+  'Wymiana oleju silnikowego 10W-40 i kompletu filtrów',
+  'Serwis układu hamulcowego (tarcze + klocki osi napędowej)',
+  'Regeneracja i czyszczenie filtra DPF / wymiana czujnika NOx',
+  'Wymiana sprzęgła i kalibracja skrzyni zautomatyzowanej',
+  'Wymiana miechów zawieszenia tylnej osi i amortyzatorów kabiny',
+  'Przegląd legalizacyjny tachografu cyfrowego 2-letni',
+  'Wymiana opon osi prowadzącej (315/70 R22.5)',
+  'Serwis klimatyzacji postojowej i Webasto',
+  'Wymiana chłodnicy EGR oraz pompy cieczy chłodzącej',
+  'Geometria ramy i kontrola siodła JOST',
+];
+
+const TRACTOR_FAULTS_POOL: Array<{ desc: string; cost: number }> = [
+  { desc: 'Niewielkie zapocenie przy misce olejowej silnika', cost: 2400 },
+  { desc: 'Drżenie sprzęgła przy ruszaniu pod pełnym obciążeniem', cost: 5800 },
+  { desc: 'Nierównomierne zużycie opon na osi napędowej (bieżnik 3–4 mm)', cost: 6400 },
+  { desc: 'Poduszka powietrzna lewej strony tylnej osi powoli traci ciśnienie', cost: 2200 },
+  { desc: 'Sporadyczny błąd czujnika NOx za katalizatorem SCR', cost: 3600 },
+  { desc: 'Lekki luz na tulejach stabilizatora i drążku kierowniczym', cost: 2900 },
+  { desc: 'Słabsza wydajność sprężarki powietrza (dłuższe nabijanie)', cost: 3900 },
+  { desc: 'Zużyte klocki hamulcowe na przedniej osi (~20%)', cost: 2100 },
+  { desc: 'Drobne zarysowania owiewek kabiny i pęknięty plastik stopnia', cost: 1350 },
+];
+
+export function generateUsedTractorMarket(randomize = false): UsedTruckOffer[] {
+  const clampVal = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  return USED_TRACTOR_SPECS.map((spec, idx) => {
+    const seedOffset = randomize ? Math.floor(Math.random() * 1000) : idx * 37;
+    const yearDelta = randomize ? (spec.defaultYear >= 2024 ? (Math.random() < 0.35 ? -1 : 0) : Math.floor(Math.random() * 3) - 1) : 0;
+    const year = clampVal(spec.defaultYear + yearDelta, 2016, 2025);
+
+    const mileageKm = randomize
+      ? Math.round((300000 + Math.random() * 1200000) / 5000) * 5000
+      : spec.defaultMileageKm;
+
+    const mileageNorm = clampVal((mileageKm - 300000) / 1200000, 0, 1);
+    const rawCond = randomize
+      ? Math.round(clampVal(94 - mileageNorm * 40 + (Math.random() * 24 - 12), 42, 95))
+      : spec.defaultConditionPct;
+    const trueConditionPct = rawCond;
+    const trueLabel = conditionPctToLabel(trueConditionPct);
+    const declaredLabel: UsedTruckOffer['declaredConditionLabel'] =
+      randomize && trueConditionPct < 58 && Math.random() < 0.5 ? 'Dobry' : trueLabel;
+
+    // Detailed component wear metrics correlated with mileage & condition
+    const engineWearPct = Math.round(
+      clampVal(100 - trueConditionPct + (randomize ? (Math.random() * 16 - 8) : (idx % 3 - 1) * 4), 6, 78)
+    );
+    const clutchGearboxWearPct = Math.round(
+      clampVal(100 - trueConditionPct + mileageNorm * 14 + (randomize ? (Math.random() * 18 - 9) : (idx % 4 - 1) * 3), 8, 82)
+    );
+    const tireConditionPct = Math.round(
+      clampVal(trueConditionPct + (randomize ? (Math.random() * 30 - 16) : ((idx % 2 === 0 ? 6 : -8))), 22, 98)
+    );
+    const suspensionConditionPct = Math.round(
+      clampVal(trueConditionPct + (randomize ? (Math.random() * 20 - 10) : ((idx % 3 === 0 ? -5 : 4))), 28, 97)
+    );
+
+    // Build realistic service history entries
+    const histCount = trueConditionPct >= 82 ? 4 : trueConditionPct >= 66 ? 3 : 2;
+    const serviceHistory: string[] = [];
+    for (let h = 0; h < histCount; h += 1) {
+      const entryYear = clampVal(year + Math.min(2026 - year, Math.floor((h + 1) * 1.4)), year, 2026);
+      const entryKm = Math.max(85000, Math.round((mileageKm * (0.35 + h * 0.2)) / 5000) * 5000);
+      const item = TRACTOR_SERVICE_HISTORY_POOL[(seedOffset + h * 3 + idx) % TRACTOR_SERVICE_HISTORY_POOL.length];
+      serviceHistory.push(`${entryYear} (${entryKm.toLocaleString('pl-PL')} km): ${item}`);
+    }
+
+    // Build minor faults
+    const faultCount = trueConditionPct >= 87 ? 0 : trueConditionPct >= 75 ? 1 : trueConditionPct >= 58 ? 2 : 3;
+    const faults: string[] = [];
+    let estimatedRepairCost = 0;
+    for (let f = 0; f < faultCount; f += 1) {
+      const fault = TRACTOR_FAULTS_POOL[(seedOffset + f * 2 + idx) % TRACTOR_FAULTS_POOL.length];
+      faults.push(`${fault.desc} (~${fault.cost.toLocaleString('pl-PL')} zł)`);
+      estimatedRepairCost += fault.cost;
+    }
+
+    // Dynamic pricing based on year, mileage, HP, brand factor and technical condition
+    let priceNet = spec.basePriceNet;
+    if (randomize) {
+      const yearMult = 1 + (year - spec.defaultYear) * 0.055;
+      const condMult = 0.72 + (trueConditionPct / 100) * 0.36;
+      const mileMult = clampVal(1 - (mileageKm - spec.defaultMileageKm) / 2400000, 0.68, 1.24);
+      const hpBonus = (spec.horsepower - 450) * 160;
+      const brandJitter = 0.96 + Math.random() * 0.08;
+      priceNet = Math.max(
+        52000,
+        Math.round(((spec.basePriceNet * yearMult * condMult * mileMult * spec.brandFactor * brandJitter + hpBonus) / 500)) * 500
+      );
+    }
+    const priceGross = Math.round(priceNet * 1.23);
+
+    return {
+      id: `utrac_${spec.id}_${idx}_${randomize ? Date.now().toString(36) : 'init'}`,
+      baseSpecId: spec.id,
+      brand: spec.brand,
+      model: spec.model,
+      year,
+      price: priceNet, // bazowa cena transakcyjna netto (B2B)
+      priceNet,
+      priceGross,
+      baseMarketPrice: spec.basePriceNet,
+      horsepower: spec.horsepower,
+      displacementL: spec.displacementL,
+      engineLabel: spec.engineLabel,
+      torqueNm: spec.torqueNm,
+      euroNorm: spec.euroNorm,
+      gearbox: spec.gearbox,
+      axleConfig: spec.axleConfig,
+      drivetrainLabel: spec.drivetrainLabel,
+      gvwTons: 40,
+      dmcLabel: '40 000 kg (ciągnik siodłowy 4x2 · kat. C+E)',
+      fuelTankLiters: spec.fuelTankLiters,
+      fuelConsumptionLPer100Km: spec.fuelConsumptionLPer100Km,
+      curbWeightKg: spec.curbWeightKg,
+      cabType: spec.cabType,
+      mileageKm,
+      declaredConditionLabel: declaredLabel,
+      trueConditionPct,
+      trueConditionLabel: trueLabel,
+      engineWearPct,
+      clutchGearboxWearPct,
+      tireConditionPct,
+      suspensionConditionPct,
+      serviceHistory,
+      requiredLicenseCategory: 'CE',
+      isSoloRigidTruck: false,
+      isTractorUnit: true,
+      hasTrailer: false,
+      city: KOMIS_CITIES[(idx + (randomize ? seedOffset : 0)) % KOMIS_CITIES.length],
+      sellerName: KOMIS_SELLERS[(idx + (randomize ? seedOffset : 1)) % KOMIS_SELLERS.length],
+      exteriorImage: spec.exteriorImage,
+      interiorImage: TRUCK_MEDIA.interiorModern,
+      faults,
+      estimatedRepairCost,
+      inspected: false,
+      inspectionFeePln: 550,
+      highlights: spec.highlights,
+    };
+  });
+}
+
+// ============================================================================
 // FREIGHT EXCHANGE DYNAMIC ROUTE GENERATOR
 // ============================================================================
 const ROUTE_PAIRS: Array<{
@@ -2689,6 +3127,43 @@ export function getTruckSpecById(specId: string): TruckCatalogSpec {
       interiorImage: TRUCK_MEDIA.interiorModern,
       accentHex: '#475569',
       highlights: used.highlights,
+    };
+  }
+  const tractor = USED_TRACTOR_SPECS.find((u) => u.id === specId);
+  if (tractor) {
+    return {
+      id: tractor.id,
+      brand: tractor.brand,
+      model: tractor.model,
+      year: tractor.defaultYear,
+      price: tractor.basePriceNet,
+      horsepower: tractor.horsepower,
+      displacementL: tractor.displacementL,
+      engineLabel: tractor.engineLabel,
+      torqueNm: tractor.torqueNm,
+      initialMileageKm: tractor.defaultMileageKm,
+      gearbox: tractor.gearbox,
+      axleConfig: tractor.axleConfig,
+      drivetrainLabel: tractor.drivetrainLabel,
+      gvwTons: 40,
+      dmcLabel: '40 000 kg (ciągnik siodłowy 4x2 · kat. C+E)',
+      isNewModel: false,
+      requiredLicenseCategory: 'CE',
+      isSoloRigidTruck: false,
+      hasTrailer: false,
+      fuelConsumptionLPer100Km: tractor.fuelConsumptionLPer100Km,
+      fuelTankLiters: tractor.fuelTankLiters,
+      monthlyInsurance: tractor.monthlyInsurance,
+      leaseDownPaymentPct: 0.15,
+      leaseMonths: 48,
+      leaseMonthlyRate: Math.round(tractor.basePriceNet * 0.0245),
+      creditDownPaymentPct: 0.2,
+      creditDefaultMonths: 48,
+      creditAprPct: 9.2,
+      exteriorImage: tractor.exteriorImage,
+      interiorImage: TRUCK_MEDIA.interiorModern,
+      accentHex: tractor.accentHex,
+      highlights: tractor.highlights,
     };
   }
   return TRUCK_DEALERSHIP_CATALOG[0];

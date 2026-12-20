@@ -46,12 +46,14 @@ import {
   buyCompanyTrailer,
   buyOrLeaseTruck,
   buyUsedCatCTruck,
+  buyUsedTractor,
   calculateCompanyTruckRentalQuote,
   calculateOwnedTruckRepairCost,
   calculateOwnedTruckResaleValue,
   calculateTrailerRepairCost,
   calculateTruckCreditQuote,
   calculateTruckLeasingQuote,
+  calculateTruckTireReplacementCost,
   canFoundTransportCompany,
   dispatchCompanyOrderToDriver,
   fireAiDriver,
@@ -60,6 +62,7 @@ import {
   hasPlayerCatCLicense,
   hireAiDriver,
   inspectUsedCatCTruck,
+  inspectUsedTractor,
   markAllSettlementReportsRead,
   payoffTruckFinancing,
   payUnpaidTruckingFine,
@@ -67,7 +70,9 @@ import {
   refuelOwnedTruck,
   refreshCompanyFreightBoard,
   refreshUsedCatCTruckMarket,
+  refreshUsedTractorMarket,
   rentCompanyTruck,
+  replaceTruckTires,
   resolveRoadsideInspection,
   sellCompanyTrailer,
   sellOwnedTruck,
@@ -158,7 +163,11 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
   const t = getTruckingState(save);
   const hasCatC = hasPlayerCatCLicense(save);
   const usedMarket = t.usedTruckMarket || [];
+  const usedTractorMarket = t.usedTractorMarket || [];
   const [brandFilter, setBrandFilter] = useState<TruckBrand | 'Wszystkie' | 'CAT_C'>('Wszystkie');
+  const [tractorBrandFilter, setTractorBrandFilter] = useState<TruckBrand | 'Wszystkie'>('Wszystkie');
+  const [tractorBuyGross, setTractorBuyGross] = useState<boolean>(false);
+  const [expandedHistoryByTruck, setExpandedHistoryByTruck] = useState<Record<string, boolean>>({});
   const [viewModeBySpec, setViewModeBySpec] = useState<Record<string, 'exterior' | 'interior'>>({});
   const [selectedVariantBySpec, setSelectedVariantBySpec] = useState<Record<string, string>>({});
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
@@ -251,6 +260,40 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
     onNotify(res.ok ? 'ok' : 'err', res.message);
   };
 
+  const handleReplaceTires = (uid: string) => {
+    const res = replaceTruckTires(save, uid, payMethod);
+    onUpdateSave(res.nextState);
+    onNotify(res.ok ? 'ok' : 'err', res.message);
+  };
+
+  const handleRefreshUsedTractorMarket = () => {
+    onUpdateSave(refreshUsedTractorMarket(save));
+    onNotify('ok', 'Wylosowano nowe egzemplarze używanych ciągników siodłowych w komisie.');
+  };
+
+  const handleInspectUsedTractor = (offerId: string) => {
+    const res = inspectUsedTractor(save, offerId, payMethod);
+    onUpdateSave(res.nextState);
+    onNotify(res.ok ? 'ok' : 'err', res.message);
+  };
+
+  const handleBuyUsedTractor = (
+    offerId: string,
+    mode: 'buy' | 'credit' | 'lease',
+    explicitMethod?: 'bank' | 'cash'
+  ) => {
+    const usedMethod = explicitMethod ?? (mode === 'buy' ? cashSource : payMethod);
+    const options =
+      mode === 'credit'
+        ? { downPaymentPct: creditDownPct, termMonths: creditMonths, useGrossPrice: tractorBuyGross }
+        : mode === 'lease'
+          ? { downPaymentPct: leaseInitPct, termMonths: leaseMonths, useGrossPrice: tractorBuyGross }
+          : { useGrossPrice: tractorBuyGross };
+    const res = buyUsedTractor(save, offerId, mode, usedMethod, options);
+    onUpdateSave(res.nextState);
+    onNotify(res.ok ? 'ok' : 'err', res.message);
+  };
+
   const handlePayoff = (uid: string) => {
     const res = payoffTruckFinancing(save, uid, payMethod);
     onUpdateSave(res.nextState);
@@ -262,6 +305,11 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
     onUpdateSave(res.nextState);
     onNotify(res.ok ? 'ok' : 'err', res.message);
   };
+
+  const visibleUsedTractors =
+    tractorBrandFilter === 'Wszystkie'
+      ? usedTractorMarket
+      : usedTractorMarket.filter((o) => o.brand === tractorBrandFilter);
 
   return (
     <div className="space-y-6">
@@ -305,7 +353,9 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
               );
               const garageImgKey = `garage_${tr.uid}`;
               const repairEstimate = calculateOwnedTruckRepairCost(save, tr);
+              const tireReplaceEstimate = calculateTruckTireReplacementCost(tr);
               const resaleEstimate = calculateOwnedTruckResaleValue(tr);
+              const historyOpen = Boolean(expandedHistoryByTruck[tr.uid]);
               const liveStatus = liveDispatch
                 ? liveDispatch.phase === 'loading'
                   ? 'zaladunek'
@@ -342,17 +392,17 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
                   }`}
                 >
                   <div className="flex items-start gap-3">
-                    <div className="w-24 h-16 rounded-lg overflow-hidden bg-slate-900 shrink-0 border border-slate-200 dark:border-slate-700">
+                    <div className="w-24 h-16 rounded-lg overflow-hidden bg-white dark:bg-slate-900 shrink-0 border border-slate-200 dark:border-slate-700">
                       {!imgErrors[garageImgKey] ? (
                         <img
                           src={tr.exteriorImage || spec.exteriorImage}
                           alt={`${getBrandLabel(tr.brand)} ${tr.model}`}
                           referrerPolicy="no-referrer"
                           onError={() => setImgErrors((prev) => ({ ...prev, [garageImgKey]: true }))}
-                          className="w-full h-full object-cover"
+                          className={`w-full h-full ${tr.isTractorUnit || tr.isUsedPurchase ? 'object-contain p-0.5' : 'object-cover'}`}
                         />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center text-white/80">
+                        <div className="w-full h-full flex items-center justify-center text-slate-400">
                           <Truck className="w-6 h-6" />
                         </div>
                       )}
@@ -410,7 +460,14 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                        {tr.horsepower ?? spec.horsepower} KM · {(tr.displacementL ?? spec.displacementL).toFixed(1)} L · {tr.gearbox ?? spec.gearbox} · {tr.axleConfig ?? spec.axleConfig} · DMC {tr.dmcLabel ?? spec.dmcLabel}
+                        {tr.horsepower ?? spec.horsepower} KM
+                        {tr.torqueNm ? ` · ${tr.torqueNm} Nm` : ''}
+                        {' · '}{(tr.displacementL ?? spec.displacementL).toFixed(1)} L
+                        {tr.euroNorm ? ` · ${tr.euroNorm}` : ''}
+                        {' · '}{tr.gearbox ?? spec.gearbox}
+                        {' · '}{tr.axleConfig ?? spec.axleConfig}
+                        {tr.fuelConsumptionLPer100Km ? ` · ${tr.fuelConsumptionLPer100Km} L/100 km` : ''}
+                        {tr.curbWeightKg ? ` · Masa ${(tr.curbWeightKg / 1000).toFixed(2).replace('.', ',')} t` : ''}
                       </p>
                     </div>
                   </div>
@@ -523,6 +580,105 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
                       </span>
                     </div>
                   </div>
+
+                  {/* Detailed Wear Metrics & Inline Driver Assignment */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-lg border border-slate-200/70 dark:border-slate-700/70 bg-white/80 dark:bg-slate-900/60 p-2.5 text-[10px]">
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">Zużycie silnika</span>
+                      <span className={`font-mono font-bold ${(tr.engineWearPct ?? 0) > 45 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-slate-200'}`}>
+                        {Math.round(tr.engineWearPct ?? 0)}%
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">Sprzęgło / skrzynia</span>
+                      <span className={`font-mono font-bold ${(tr.clutchGearboxWearPct ?? 0) > 45 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-slate-200'}`}>
+                        {Math.round(tr.clutchGearboxWearPct ?? 0)}%
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">Stan opon</span>
+                      <span className={`font-mono font-bold ${(tr.tireConditionPct ?? 100) < 45 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                        {Math.round(tr.tireConditionPct ?? 100)}%
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">Zawieszenie</span>
+                      <span className={`font-mono font-bold ${(tr.suspensionConditionPct ?? 100) < 55 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                        {Math.round(tr.suspensionConditionPct ?? 100)}%
+                      </span>
+                    </div>
+                  </div>
+
+                  {t.company.founded && t.company.drivers.length > 0 && (
+                    <div className="rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-white/80 dark:bg-slate-900/60 px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                        <UserCheck className="w-3.5 h-3.5 text-blue-600" />
+                        Kierowca pojazdu: <strong>{assignedAi ? assignedAi.fullName : 'Brak (pojazd własny / wolny)'}</strong>
+                      </span>
+                      <select
+                        value={tr.assignedDriverId || ''}
+                        onChange={(e) => {
+                          const driverId = e.target.value;
+                          if (driverId) {
+                            const res = assignAiDriverToTruck(save, driverId, tr.uid);
+                            onUpdateSave(res.nextState);
+                            onNotify(res.ok ? 'ok' : 'err', res.message);
+                          } else if (tr.assignedDriverId) {
+                            const res = assignAiDriverToTruck(save, tr.assignedDriverId, null);
+                            onUpdateSave(res.nextState);
+                            onNotify(res.ok ? 'ok' : 'err', res.message);
+                          }
+                        }}
+                        className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-[11px]"
+                      >
+                        <option value="">Brak (Ty / wolny)</option>
+                        {t.company.drivers.map((d) => (
+                          <option
+                            key={d.id}
+                            value={d.id}
+                            disabled={Boolean(d.assignedTruckUid && d.assignedTruckUid !== tr.uid)}
+                          >
+                            {d.fullName} {d.hasCatCE ? '(C+E)' : '(C)'}
+                            {d.assignedTruckUid && d.assignedTruckUid !== tr.uid ? ' [inne auto]' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {((tr.serviceHistory && tr.serviceHistory.length > 0) || (tr.minorFaults && tr.minorFaults.length > 0)) && (
+                    <div className="space-y-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedHistoryByTruck((prev) => ({ ...prev, [tr.uid]: !prev[tr.uid] }))
+                        }
+                        className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        {historyOpen ? 'Ukryj historię serwisową i usterki' : `Pokaż historię serwisową (${tr.serviceHistory?.length ?? 0}) i usterki (${tr.minorFaults?.length ?? 0})`}
+                      </button>
+                      {historyOpen && (
+                        <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2.5 text-[10px] space-y-1.5">
+                          {tr.minorFaults && tr.minorFaults.length > 0 && (
+                            <div>
+                              <p className="font-bold text-rose-600 dark:text-rose-400">Aktywne drobne usterki:</p>
+                              <ul className="list-disc pl-4 text-slate-700 dark:text-slate-300 space-y-0.5">
+                                {tr.minorFaults.map((f, i) => <li key={i}>{f}</li>)}
+                              </ul>
+                            </div>
+                          )}
+                          {tr.serviceHistory && tr.serviceHistory.length > 0 && (
+                            <div>
+                              <p className="font-bold text-slate-700 dark:text-slate-300">Historia serwisowa:</p>
+                              <ul className="list-disc pl-4 text-slate-600 dark:text-slate-400 space-y-0.5">
+                                {tr.serviceHistory.map((h, i) => <li key={i}>{h}</li>)}
+                              </ul>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Truck Paint & Company Livery */}
                   <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -638,6 +794,15 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
                       <Wrench className="w-3.5 h-3.5 text-sky-500" />
                       Serwis ASO {repairEstimate > 0 ? `(${formatPLN(repairEstimate)})` : ''}
                     </button>
+                    {tireReplaceEstimate > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleReplaceTires(tr.uid)}
+                        className="min-h-[40px] inline-flex items-center gap-1 rounded-lg border border-amber-400/80 dark:border-amber-700 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-1.5 text-xs font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 cursor-pointer"
+                      >
+                        Wymień opony ({formatPLN(tireReplaceEstimate)})
+                      </button>
+                    )}
                     {(tr.purchaseType === 'credit' || tr.purchaseType === 'leased') && (
                       <button
                         type="button"
@@ -662,6 +827,340 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
             })}
           </div>
         )}
+      </div>
+
+      {/* Komis Używanych Ciągników Siodłowych (10 modeli · Kat. C+E · 4x2) */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                Komis używanych ciągników siodłowych ({usedTractorMarket.length})
+              </h2>
+              <span className="rounded bg-indigo-600/15 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 text-[10px] font-bold">
+                Kat. C+E · Napęd 4x2 · Bez naczepy
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+              10 modeli europejskich ciągników siodłowych z rynku wtórnego (300 000 – 1 500 000 km). Każde ogłoszenie ma własną cenę netto/brutto, zużycie podzespołów, historię serwisową i możliwość zakupu za gotówkę, na kredyt lub w leasingu.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setTractorBuyGross(false)}
+                className={`rounded-md px-2.5 py-1 cursor-pointer transition ${
+                  !tractorBuyGross ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900' : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Netto (B2B)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTractorBuyGross(true)}
+                className={`rounded-md px-2.5 py-1 cursor-pointer transition ${
+                  tractorBuyGross ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900' : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Brutto (+23%)
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={handleRefreshUsedTractorMarket}
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Losuj nowe egzemplarze
+            </button>
+          </div>
+        </div>
+
+        {/* Tractor Brand Filters + Quick Financing Controls */}
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            {BRAND_FILTERS.map((b) => {
+              const count =
+                b === 'Wszystkie'
+                  ? usedTractorMarket.length
+                  : usedTractorMarket.filter((o) => o.brand === b).length;
+              return (
+                <button
+                  key={`tr_filter_${b}`}
+                  type="button"
+                  onClick={() => setTractorBrandFilter(b)}
+                  className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                    tractorBrandFilter === b
+                      ? 'border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {getBrandLabel(b)} ({count})
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+            <label className="inline-flex items-center gap-1">
+              <span>Wkład kredyt:</span>
+              <select
+                value={creditDownPct}
+                onChange={(e) => setCreditDownPct(Number(e.target.value))}
+                className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 text-[11px]"
+              >
+                <option value={10}>10%</option>
+                <option value={20}>20%</option>
+                <option value={30}>30%</option>
+              </select>
+            </label>
+            <label className="inline-flex items-center gap-1">
+              <span>Okres kredyt:</span>
+              <select
+                value={creditMonths}
+                onChange={(e) => setCreditMonths(Number(e.target.value) as 24 | 36 | 48 | 60)}
+                className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 text-[11px]"
+              >
+                <option value={24}>24 m.</option>
+                <option value={36}>36 m.</option>
+                <option value={48}>48 m.</option>
+                <option value={60}>60 m.</option>
+              </select>
+            </label>
+            <label className="inline-flex items-center gap-1">
+              <span>Leasing:</span>
+              <select
+                value={leaseMonths}
+                onChange={(e) => setLeaseMonths(Number(e.target.value) as 24 | 36 | 48)}
+                className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 text-[11px]"
+              >
+                <option value={24}>24 m.</option>
+                <option value={36}>36 m.</option>
+                <option value={48}>48 m.</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {visibleUsedTractors.map((offer) => {
+            const baseSpec = getTruckSpecById(offer.baseSpecId);
+            const priceNet = offer.priceNet ?? offer.price;
+            const priceGross = offer.priceGross ?? Math.round(priceNet * 1.23);
+            const txPrice = tractorBuyGross ? priceGross : priceNet;
+            const creditQuote = calculateTruckCreditQuote(baseSpec, creditDownPct, creditMonths, txPrice);
+            const leaseQuote = calculateTruckLeasingQuote(baseSpec, leaseInitPct, leaseMonths, txPrice);
+            const imgKey = `komis_tractor_${offer.id}`;
+            const histOpen = Boolean(expandedHistoryByTruck[offer.id]);
+
+            return (
+              <div
+                key={offer.id}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 overflow-hidden flex flex-col justify-between"
+              >
+                <div>
+                  <div className="relative h-48 w-full bg-white overflow-hidden border-b border-slate-200 dark:border-slate-700">
+                    {!imgErrors[imgKey] ? (
+                      <img
+                        src={offer.exteriorImage}
+                        alt={`${getBrandLabel(offer.brand)} ${offer.model}`}
+                        onError={() => setImgErrors((prev) => ({ ...prev, [imgKey]: true }))}
+                        className="h-full w-full object-contain p-1"
+                      />
+                    ) : (
+                      <div className="h-full w-full flex flex-col items-center justify-center text-slate-400 p-4 text-center">
+                        <Truck className="w-10 h-10 mb-1.5 opacity-80" />
+                        <p className="text-xs font-bold">{getBrandLabel(offer.brand)} {offer.model}</p>
+                      </div>
+                    )}
+                    <span className="absolute top-2.5 left-2.5 rounded-md bg-slate-900/85 text-white px-2 py-0.5 text-[10px] font-bold backdrop-blur">
+                      {offer.euroNorm || 'Euro 6'} · {offer.axleConfig}
+                    </span>
+                    <span
+                      className={`absolute top-2.5 right-2.5 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                        offer.trueConditionPct >= 82
+                          ? 'bg-emerald-600 text-white'
+                          : offer.trueConditionPct >= 66
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-rose-600 text-white'
+                      }`}
+                    >
+                      Stan: {offer.declaredConditionLabel}
+                    </span>
+                  </div>
+
+                  <div className="p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                          {getBrandLabel(offer.brand)} · {offer.year} · {offer.city}
+                        </p>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {offer.model}
+                        </h3>
+                        {offer.cabType && (
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                            Kabina: {offer.cabType}
+                          </p>
+                        )}
+                      </div>
+                      <div className="text-right shrink-0 font-mono tabular-nums">
+                        <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
+                          {formatPLN(priceNet)} <span className="text-[9px] font-sans font-semibold text-slate-500">netto</span>
+                        </p>
+                        <p className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                          {formatPLN(priceGross)} <span className="font-sans">brutto</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Full Technical Specification Grid */}
+                    <div className="grid grid-cols-2 gap-x-2.5 gap-y-1.5 rounded-lg border border-slate-200/70 dark:border-slate-700/70 bg-white dark:bg-slate-900 p-2.5 text-[10px] font-mono tabular-nums">
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block font-sans">Przebieg</span>
+                        <span className="font-bold text-slate-900 dark:text-slate-100">{offer.mileageKm.toLocaleString('pl-PL')} km</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block font-sans">Moc / Moment</span>
+                        <span className="font-bold text-slate-900 dark:text-slate-100">{offer.horsepower} KM · {offer.torqueNm ?? 2400} Nm</span>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="text-slate-500 dark:text-slate-400 block font-sans">Silnik</span>
+                        <span className="font-bold font-sans text-slate-800 dark:text-slate-200">{offer.engineLabel}</span>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="text-slate-500 dark:text-slate-400 block font-sans">Skrzynia / Napęd</span>
+                        <span className="font-bold font-sans text-slate-800 dark:text-slate-200">{offer.gearbox} · {offer.axleConfig}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block font-sans">Zbiorniki paliwa</span>
+                        <span className="font-bold text-slate-900 dark:text-slate-100">{offer.fuelTankLiters ?? baseSpec.fuelTankLiters} L</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block font-sans">Spalanie śr.</span>
+                        <span className="font-bold text-slate-900 dark:text-slate-100">{offer.fuelConsumptionLPer100Km ?? baseSpec.fuelConsumptionLPer100Km} L/100 km</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block font-sans">Masa własna</span>
+                        <span className="font-bold text-slate-900 dark:text-slate-100">{((offer.curbWeightKg ?? 8000) / 1000).toFixed(2).replace('.', ',')} t ({(offer.curbWeightKg ?? 8000).toLocaleString('pl-PL')} kg)</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block font-sans">Norma emisji</span>
+                        <span className="font-bold text-slate-900 dark:text-slate-100">{offer.euroNorm || 'Euro 6'}</span>
+                      </div>
+                    </div>
+
+                    {/* Component Wear Overview */}
+                    <div className="grid grid-cols-4 gap-1.5 text-center text-[9px]">
+                      <div className="rounded border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 py-1 px-1">
+                        <span className="block text-slate-500 dark:text-slate-400">Silnik zuż.</span>
+                        <span className={`font-mono font-bold ${(offer.engineWearPct ?? 0) > 45 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-slate-200'}`}>
+                          {offer.engineWearPct ?? 0}%
+                        </span>
+                      </div>
+                      <div className="rounded border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 py-1 px-1">
+                        <span className="block text-slate-500 dark:text-slate-400">Sprzęgło</span>
+                        <span className={`font-mono font-bold ${(offer.clutchGearboxWearPct ?? 0) > 45 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-slate-200'}`}>
+                          {offer.clutchGearboxWearPct ?? 0}%
+                        </span>
+                      </div>
+                      <div className="rounded border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 py-1 px-1">
+                        <span className="block text-slate-500 dark:text-slate-400">Opony</span>
+                        <span className={`font-mono font-bold ${(offer.tireConditionPct ?? 100) < 45 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                          {offer.tireConditionPct ?? 100}%
+                        </span>
+                      </div>
+                      <div className="rounded border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 py-1 px-1">
+                        <span className="block text-slate-500 dark:text-slate-400">Zawiesz.</span>
+                        <span className={`font-mono font-bold ${(offer.suspensionConditionPct ?? 100) < 55 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                          {offer.suspensionConditionPct ?? 100}%
+                        </span>
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
+                      {offer.highlights}
+                    </p>
+
+                    {offer.serviceHistory && offer.serviceHistory.length > 0 && (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedHistoryByTruck((prev) => ({ ...prev, [offer.id]: !prev[offer.id] }))
+                          }
+                          className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          {histOpen ? 'Ukryj historię serwisową' : `Historia serwisowa (${offer.serviceHistory.length} wpisów)`}
+                        </button>
+                        {histOpen && (
+                          <ul className="mt-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-[10px] text-slate-600 dark:text-slate-400 space-y-0.5 list-disc pl-4">
+                            {offer.serviceHistory.map((h, i) => <li key={i}>{h}</li>)}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+
+                    {!offer.inspected ? (
+                      <button
+                        type="button"
+                        onClick={() => handleInspectUsedTractor(offer.id)}
+                        className="w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/70 bg-amber-50 dark:bg-amber-950/30 px-3 py-1.5 text-[11px] font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/60 cursor-pointer"
+                      >
+                        <FileSearch className="w-3.5 h-3.5" />
+                        Diagnostyka przed zakupem ({formatPLN(offer.inspectionFeePln)})
+                      </button>
+                    ) : (
+                      <div className="rounded-lg border border-amber-300/70 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 p-2.5 text-[10px] space-y-1">
+                        <div className="flex items-center justify-between font-bold text-amber-900 dark:text-amber-200">
+                          <span>Raport: {offer.trueConditionPct}% ({offer.trueConditionLabel})</span>
+                          <span className="font-mono">Szac. naprawa: {formatPLN(offer.estimatedRepairCost)}</span>
+                        </div>
+                        {offer.faults.length > 0 ? (
+                          <ul className="text-slate-700 dark:text-slate-300 space-y-0.5">
+                            {offer.faults.map((f, idx) => (
+                              <li key={idx}>• {f}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                            ✓ Brak wykrytych usterek — gotowy w trasę.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="px-4 pb-4 pt-1 space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleBuyUsedTractor(offer.id, 'buy', cashSource)}
+                    className="w-full min-h-[38px] rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-3 py-1.5 text-xs font-bold hover:opacity-90 cursor-pointer font-mono tabular-nums"
+                  >
+                    {cashSource === 'cash' ? 'Kup za gotówkę' : 'Kup przelewem'} ({formatPLN(txPrice)} {tractorBuyGross ? 'brutto' : 'netto'})
+                  </button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleBuyUsedTractor(offer.id, 'credit')}
+                      className="min-h-[36px] rounded-lg border border-emerald-600/70 bg-emerald-50 dark:bg-emerald-950/30 px-2 py-1 text-[10px] font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer font-mono tabular-nums"
+                    >
+                      Kredyt: {formatPLN(creditQuote.downPaymentPln)} + {formatPLN(creditQuote.monthlyInstallment)}/m.
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleBuyUsedTractor(offer.id, 'lease')}
+                      className="min-h-[36px] rounded-lg border border-blue-600/70 bg-blue-50 dark:bg-blue-950/30 px-2 py-1 text-[10px] font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-100 cursor-pointer font-mono tabular-nums"
+                    >
+                      Leasing: {formatPLN(leaseQuote.initialFeePln)} + {formatPLN(leaseQuote.monthlyLeasePln)}/m.
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Komis Ciężarówek Używanych — Kategoria C (Solówki bez naczepy) */}
@@ -757,16 +1256,18 @@ export const TruckingDealershipTab: React.FC<FullTabProps> = ({
                       </div>
                       <div>
                         <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-sans">Zabudowa</span>
-                        <span className="font-bold">{bv.bodyTypeLabel}</span>
+                        <span className="font-bold">{bv?.bodyTypeLabel || 'Kontener'}</span>
                       </div>
-                      <div className="col-span-2">
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-sans">
-                          Paka ({bv.wheelbaseLabel}) / Ładowność
-                        </span>
-                        <span className="font-bold">
-                          {bv.cargoLengthM.toFixed(2).replace('.', ',')}×{bv.cargoWidthM.toFixed(2).replace('.', ',')}×{bv.cargoHeightM.toFixed(2).replace('.', ',')} m ({bv.cargoVolumeM3.toFixed(1).replace('.', ',')} m³) · {bv.payloadKg.toLocaleString('pl-PL')} kg
-                        </span>
-                      </div>
+                      {bv && (
+                        <div className="col-span-2">
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-sans">
+                            Paka ({bv.wheelbaseLabel}) / Ładowność
+                          </span>
+                          <span className="font-bold">
+                            {bv.cargoLengthM.toFixed(2).replace('.', ',')}×{bv.cargoWidthM.toFixed(2).replace('.', ',')}×{bv.cargoHeightM.toFixed(2).replace('.', ',')} m ({bv.cargoVolumeM3.toFixed(1).replace('.', ',')} m³) · {bv.payloadKg.toLocaleString('pl-PL')} kg
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug">

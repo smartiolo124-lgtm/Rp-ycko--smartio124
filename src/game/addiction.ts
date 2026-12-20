@@ -222,6 +222,7 @@ export function applyAddictionTrigger(
     isOverdose?: boolean;
     isHardSubstance?: boolean;
     multiplier?: number;
+    minJumpLevel?: number;
   }
 ): { nextState: SaveGame; levelDelta: number; crossedThreshold: number | null } {
   const prev = getAddictionState(state);
@@ -267,7 +268,15 @@ export function applyAddictionTrigger(
     categoryDelta = round1(levelDelta * 1.35);
   }
 
-  const nextLevel = clampNum(round1(prev.level + levelDelta), 0, 100);
+  const rawNextLevel = clampNum(round1(prev.level + levelDelta), 0, 100);
+  const jumpFloor =
+    typeof options?.minJumpLevel === 'number' && Number.isFinite(options.minJumpLevel)
+      ? clampNum(round1(options.minJumpLevel), 0, 100)
+      : 0;
+  const nextLevel = Math.max(rawNextLevel, jumpFloor);
+  const actualLevelDelta = round1(nextLevel - prev.level);
+  const minCategoryFloor = source === 'substances' && jumpFloor > 0 ? clampNum(round1(jumpFloor + 6), 0, 100) : 0;
+
   const nextAddiction: AddictionState = {
     level: nextLevel,
     casinoPoints:
@@ -284,7 +293,7 @@ export function applyAddictionTrigger(
         : prev.nicotinePoints,
     substancesPoints:
       source === 'substances'
-        ? clampNum(round1(prev.substancesPoints + categoryDelta), 0, 100)
+        ? Math.max(clampNum(round1(prev.substancesPoints + categoryDelta), 0, 100), minCategoryFloor)
         : prev.substancesPoints,
     recentCasinoRoundsWindow: casinoWin,
     recentAlcoholDrinksWindow: alcoholWin,
@@ -307,7 +316,7 @@ export function applyAddictionTrigger(
       addictionLevel: nextLevel,
       addiction: nextAddiction,
     },
-    levelDelta,
+    levelDelta: actualLevelDelta,
     crossedThreshold,
   };
 }

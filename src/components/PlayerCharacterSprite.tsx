@@ -22,6 +22,7 @@ export interface PlayerCharacterSpriteProps {
   happiness?: number;
   isSyntheticEuphoria?: boolean;
   variant?: 'full' | 'portrait';
+  transparent?: boolean;
   className?: string;
 }
 
@@ -833,6 +834,7 @@ export const PlayerCharacterSprite: React.FC<PlayerCharacterSpriteProps> = ({
   happiness = 65,
   isSyntheticEuphoria = false,
   variant = 'full',
+  transparent = false,
   className = '',
 }) => {
   const uid = useId().replace(/:/g, '');
@@ -884,7 +886,12 @@ export const PlayerCharacterSprite: React.FC<PlayerCharacterSpriteProps> = ({
           ? 0.12
           : 0.1;
 
-  const viewBox = variant === 'portrait' ? '74 42 212 212' : '0 0 360 640';
+  const viewBox =
+    variant === 'portrait'
+      ? '74 42 212 212'
+      : transparent
+        ? '68 48 224 576'
+        : '0 0 360 640';
 
   return (
     <svg
@@ -893,18 +900,22 @@ export const PlayerCharacterSprite: React.FC<PlayerCharacterSpriteProps> = ({
       preserveAspectRatio="xMidYMid meet"
       aria-label="Wizualizacja postaci"
     >
-      <defs>
-        <radialGradient id={`aura_${uid}`} cx="50%" cy="38%" r="52%">
-          <stop offset="0%" stopColor={auraColor} stopOpacity={auraOpacity} />
-          <stop offset="100%" stopColor={auraColor} stopOpacity="0" />
-        </radialGradient>
-      </defs>
+      {!transparent && (
+        <>
+          <defs>
+            <radialGradient id={`aura_${uid}`} cx="50%" cy="38%" r="52%">
+              <stop offset="0%" stopColor={auraColor} stopOpacity={auraOpacity} />
+              <stop offset="100%" stopColor={auraColor} stopOpacity="0" />
+            </radialGradient>
+          </defs>
 
-      {/* Ambient Aura reflecting Mood & Energy */}
-      <circle cx="180" cy="240" r="165" fill={`url(#aura_${uid})`} />
+          {/* Ambient Aura reflecting Mood & Energy */}
+          <circle cx="180" cy="240" r="165" fill={`url(#aura_${uid})`} />
+        </>
+      )}
 
-      {/* Ground shadow (only in full body mode) */}
-      {variant === 'full' && (
+      {/* Ground shadow (only in full body mode with background) */}
+      {variant === 'full' && !transparent && (
         <ellipse
           cx="180"
           cy="616"
@@ -1221,7 +1232,14 @@ export const SaveCharacterAvatar: React.FC<{
   variant?: 'portrait' | 'full';
   className?: string;
   hideGear?: boolean;
-}> = ({ save, variant = 'portrait', className = 'w-12 h-12', hideGear = false }) => {
+  transparent?: boolean;
+}> = ({
+  save,
+  variant = 'portrait',
+  className = 'w-12 h-12',
+  hideGear = false,
+  transparent = false,
+}) => {
   const appearance = getPlayerAppearance(save);
   const combo = getEquippedClothingCombo(save);
   const equippedGear = getEquippedGear(save);
@@ -1230,7 +1248,9 @@ export const SaveCharacterAvatar: React.FC<{
 
   return (
     <div
-      className={`relative overflow-hidden bg-[#223747] select-none shrink-0 ${className}`}
+      className={`relative select-none shrink-0 ${
+        transparent ? 'overflow-visible bg-transparent' : 'overflow-hidden bg-[#223747]'
+      } ${className}`}
       aria-label={`Postać ${save.playerName}`}
     >
       <PlayerCharacterSprite
@@ -1245,6 +1265,7 @@ export const SaveCharacterAvatar: React.FC<{
         happiness={moodInfo.value}
         isSyntheticEuphoria={moodInfo.isSyntheticEuphoria}
         variant={variant}
+        transparent={transparent}
         className="w-full h-full"
       />
     </div>

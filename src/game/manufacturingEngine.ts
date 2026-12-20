@@ -28,7 +28,13 @@ import {
   SupplierTierId,
 } from './manufacturingTypes';
 import { awardSkillExperience, getSkillDomainSpec, getSkillScoresMap } from './skillsExperience';
-import { LifeEventItem, PlayerNewsArticle, SaveGame } from './types';
+import {
+  computeMfgServiceMonthlyCost,
+  computeTotalMfgServicesMonthlyCost,
+  getBusinessServiceById,
+  normalizeHiredServices,
+} from './businessServices';
+import { BusinessServiceId, LifeEventItem, PlayerNewsArticle, SaveGame } from './types';
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -1708,24 +1714,35 @@ function rollManufacturingCrisis(
   date: string
 ): ManufacturingCrisis | null {
   if (mfg.activeCrisis) return mfg.activeCrisis;
+  const hired = normalizeHiredServices(mfg.hiredServices);
   const supRisk = getSupplierSpec(mfg.supplierTier).defectRiskDelta;
   const qcMitigation = Math.min(0.6, mfg.staff.qc_specialists * 0.14 + (mfg.qcLabLevel - 1) * 0.08);
   const managerMitigation = mfg.staff.plant_managers > 0 ? 0.28 : -0.3;
+  let serviceRiskFactor = 1;
+  if (hired.includes('accountant')) serviceRiskFactor -= 0.16;
+  if (hired.includes('cleaning_company')) serviceRiskFactor -= 0.22;
+  if (hired.includes('bhp_fire_service')) serviceRiskFactor -= 0.22;
+  if (hired.includes('eco_legal_service')) serviceRiskFactor -= 0.25;
+  serviceRiskFactor = Math.max(0.28, serviceRiskFactor);
+
   const baseChance =
     (0.011 + Math.max(0, 75 - mfg.qualityScore) * 0.0007 + Math.max(0, supRisk) * 0.004 + (mfg.auditRiskLaunched ? 0.008 : 0)) *
-    Math.max(0.28, 1 - qcMitigation - managerMitigation);
+    Math.max(0.28, 1 - qcMitigation - managerMitigation) *
+    serviceRiskFactor;
 
   if (Math.random() >= baseChance) return null;
 
   const pick: ManufacturingCrisisId = (() => {
     const r = Math.random();
     if (mfg.supplierTier === 'budget' && r < 0.42) return 'supplier_fraud';
-    if (mfg.complianceScore < 65 && r < 0.6) return 'sanepid_audit_hit';
+    if (mfg.complianceScore < 65 && !hired.includes('cleaning_company') && !hired.includes('eco_legal_service') && r < 0.6) {
+      return 'sanepid_audit_hit';
+    }
     if (r < 0.24) return 'defective_batch';
-    if (r < 0.46) return 'line_breakdown';
+    if (r < 0.46) return hired.includes('bhp_fire_service') ? 'raw_material_spike' : 'line_breakdown';
     if (r < 0.64) return 'raw_material_spike';
-    if (r < 0.8) return 'chain_payment_delay';
-    return 'pr_scandal';
+    if (r < 0.8) return hired.includes('accountant') ? 'raw_material_spike' : 'chain_payment_delay';
+    return hired.includes('eco_legal_service') ? 'raw_material_spike' : 'pr_scandal';
   })();
 
   const scale = Math.max(1, mfg.lineLevel * 0.85);
@@ -1839,20 +1856,46 @@ export function tickManufacturingDay(
   let compliance = mfg.complianceScore;
   let mistakeCount = mfg.mistakeCount;
 
-  // Morale & quality drift based on management quality
-  morale = clamp(morale + (sal.moraleTarget - morale) * 0.08 + (mfg.staff.plant_managers > 0 ? 0.35 : -0.7), 10, 100);
+  const hiredServices = normalizeHiredServices(mfg.hiredServices);
+  const hasAccountant = hiredServices.includes('accountant');
+  const hasCleaning = hiredServices.includes('cleaning_company');
+  const hasBhp = hiredServices.includes('bhp_fire_service');
+  const hasEcoLegal = hiredServices.includes('eco_legal_service');
+
+  // Morale & quality drift based on management quality & preventive services
+  morale = clamp(
+    morale +
+      (sal.moraleTarget - morale) * 0.08 +
+      (mfg.staff.plant_managers > 0 ? 0.35 : -0.7) +
+      (hasBhp ? 0.25 : 0),
+    10,
+    100
+  );
   const certQualityBonus = mfg.ownedCerts.reduce((s, id) => s + getCertSpec(id).qualityBonus * 0.15, 0);
   const qcFactor = mfg.staff.qc_specialists * 2.4 + (mfg.qcLabLevel - 1) * 3.5;
   const targetQuality = clamp(
-    60 + sup.qualityBonus + sal.qualityDelta + certQualityBonus + qcFactor + (mfg.staff.plant_managers > 0 ? 5 : -10),
+    60 +
+      sup.qualityBonus +
+      sal.qualityDelta +
+      certQualityBonus +
+      qcFactor +
+      (mfg.staff.plant_managers > 0 ? 5 : -10) +
+      (hasCleaning ? 3 : 0),
     20,
     99
   );
   quality = clamp(quality + (targetQuality - quality) * 0.12, 10, 100);
 
   const missingMandatory = sector.mandatoryCertIds.filter((c) => !mfg.ownedCerts.includes(c)).length;
+  const serviceComplianceDaily =
+    (hasCleaning ? 1.4 : 0) +
+    (hasBhp ? 0.8 : 0) +
+    (hasEcoLegal ? 0.8 : 0) +
+    (hasAccountant ? 0.6 : 0);
   compliance = clamp(
-    compliance + (missingMandatory > 0 ? -2.2 : mfg.staff.qc_specialists > 0 ? 0.25 : -0.65),
+    compliance +
+      (missingMandatory > 0 ? -2.2 : mfg.staff.qc_specialists > 0 ? 0.25 : -0.65) +
+      serviceComplianceDaily,
     10,
     100
   );
@@ -2086,15 +2129,21 @@ export function tickManufacturingDay(
   if (isFirstOfMonth) {
     const monthlyPayroll = computeMonthlyPayroll(sector, mfg.staff, mfg.salaryTier);
     const monthlyCerts = mfg.ownedCerts.reduce((s, id) => s + getCertSpec(id).monthlyMaintenance, 0);
+    const monthlyServices = computeTotalMfgServicesMonthlyCost(hiredServices, mfg.lineLevel);
+    const baseAccounting = hasAccountant
+      ? Math.round(sector.monthlyAccountingAndInsurance * 0.5)
+      : sector.monthlyAccountingAndInsurance;
     const monthlyOverhead =
       sector.monthlyFacilityRent +
-      sector.monthlyAccountingAndInsurance +
+      baseAccounting +
       sector.monthlyUtilitiesBase +
       monthlyCerts +
+      monthlyServices +
       mfg.marketingBudgetMonthly +
       monthlyPayroll;
     const profitBeforeTax = Math.max(0, monthlyRev - monthlyCosts - monthlyOverhead);
-    const citTax = round2(profitBeforeTax * 0.19);
+    const rawCit = profitBeforeTax * 0.19;
+    const citTax = round2(hasAccountant ? rawCit * 0.88 : rawCit);
 
     balance = round2(balance - monthlyOverhead - citTax);
     totalTaxes = round2(totalTaxes + citTax);
@@ -2103,13 +2152,20 @@ export function tickManufacturingDay(
     ledger = appendLedger(
       ledger,
       nextDate,
-      `Rozliczenie miesięczne (płace, hala, media, certyfikaty, marketing)`,
+      `Rozliczenie miesięczne (płace, hala, media, certyfikaty, marketing${monthlyServices > 0 ? ', usługi prewencyjne' : ''})`,
       -monthlyOverhead,
       round2(balance + citTax),
       'payroll'
     );
     if (citTax > 0) {
-      ledger = appendLedger(ledger, nextDate, 'Podatek dochodowy CIT (19%)', -citTax, balance, 'tax');
+      ledger = appendLedger(
+        ledger,
+        nextDate,
+        `Podatek dochodowy CIT (19%${hasAccountant ? ' · -12% opt. księgowej' : ''})`,
+        -citTax,
+        balance,
+        'tax'
+      );
     }
     notes.push(
       `Rozliczono miesiąc: koszty stałe i płace -${monthlyOverhead.toLocaleString('pl-PL')} zł${citTax > 0 ? `, CIT -${citTax.toLocaleString('pl-PL')} zł` : ''}.`
@@ -2817,5 +2873,78 @@ export function liquidateCompany(
       ].slice(0, 80),
     },
     message: `Zamknięto „${mfg.companyName}”. Na konto osobiste wróciło ${recovery.toLocaleString('pl-PL')} zł.`,
+  };
+}
+
+export function toggleManufacturingService(
+  save: SaveGame,
+  serviceId: BusinessServiceId
+): { ok: boolean; nextSave: SaveGame; message: string } {
+  const mfg = save.manufacturing;
+  if (!mfg || mfg.status !== 'active') {
+    return { ok: false, nextSave: save, message: 'Brak aktywnej firmy produkcyjnej.' };
+  }
+
+  const spec = getBusinessServiceById(serviceId);
+  const current = normalizeHiredServices(mfg.hiredServices);
+
+  if (current.includes(serviceId)) {
+    return {
+      ok: true,
+      nextSave: {
+        ...save,
+        manufacturing: {
+          ...mfg,
+          hiredServices: current.filter((id) => id !== serviceId),
+        },
+      },
+      message: `${spec.emoji} Wypowiedziano umowę: ${spec.shortName}.`,
+    };
+  }
+
+  const monthlyFee = computeMfgServiceMonthlyCost(serviceId, mfg.lineLevel);
+  if (mfg.companyBalance < monthlyFee) {
+    return {
+      ok: false,
+      nextSave: save,
+      message: `Brakuje środków na koncie firmy (${monthlyFee.toLocaleString('pl-PL')} zł), aby wynająć: ${spec.shortName}.`,
+    };
+  }
+
+  const nextComp = round2(mfg.companyBalance - monthlyFee);
+  const nextCompliance = clamp(mfg.complianceScore + 10, 10, 100);
+  const nextServices = [...current, serviceId];
+
+  return {
+    ok: true,
+    nextSave: {
+      ...save,
+      manufacturing: {
+        ...mfg,
+        companyBalance: nextComp,
+        totalExpensesAllTime: round2(mfg.totalExpensesAllTime + monthlyFee),
+        complianceScore: round2(nextCompliance),
+        hiredServices: nextServices,
+        ledger: appendLedger(
+          mfg.ledger,
+          save.currentDate,
+          `Wynajęcie usługi: ${spec.shortName} (1. mies.)`,
+          -monthlyFee,
+          nextComp,
+          'fixed_cost'
+        ),
+      },
+      events: [
+        makeEvent(
+          save.currentDate,
+          `${spec.emoji} Wynajęto usługę: ${spec.shortName}`,
+          `Firma „${mfg.companyName}” aktywowała stałą obsługę (${monthlyFee.toLocaleString('pl-PL')} zł/mies.). Ochrona: ${spec.preventsLabels.join(', ')}.`,
+          'positive',
+          -monthlyFee
+        ),
+        ...(save.events || []),
+      ].slice(0, 80),
+    },
+    message: `${spec.emoji} Wynajęto „${spec.shortName}” (${monthlyFee.toLocaleString('pl-PL')} zł/mies.)! Zgodność i ochrona przed karami wzrosły.`,
   };
 }

@@ -1,4 +1,10 @@
-export type VehiclePhotoSlot = 'cockpit' | 'top_down' | 'extra';
+export type VehiclePhotoSlot =
+  | 'cockpit'
+  | 'top_down'
+  | 'mirror_left'
+  | 'mirror_right'
+  | 'mirror_center'
+  | 'extra';
 
 export interface VehiclePhotoRecord {
   id: string;
@@ -22,6 +28,9 @@ export interface CachedVehicleSceneryMedia {
   cockpitDataUrl?: string;
   topDownDataUrl?: string;
   topDownImg?: HTMLImageElement;
+  mirrorLeftDataUrl?: string;
+  mirrorRightDataUrl?: string;
+  mirrorCenterDataUrl?: string;
 }
 
 export const VEHICLE_PHOTOS_CHANGED_EVENT = 'zyciowy:vehicle-photos-changed';
@@ -113,6 +122,30 @@ function updateSceneryMediaCacheFromRecord(record: VehiclePhotoRecord): void {
     sceneryMediaCache.set(record.vehicleId, {
       ...current,
       cockpitDataUrl: record.dataUrl,
+    });
+    return;
+  }
+
+  if (record.slot === 'mirror_left') {
+    sceneryMediaCache.set(record.vehicleId, {
+      ...current,
+      mirrorLeftDataUrl: record.dataUrl,
+    });
+    return;
+  }
+
+  if (record.slot === 'mirror_right') {
+    sceneryMediaCache.set(record.vehicleId, {
+      ...current,
+      mirrorRightDataUrl: record.dataUrl,
+    });
+    return;
+  }
+
+  if (record.slot === 'mirror_center') {
+    sceneryMediaCache.set(record.vehicleId, {
+      ...current,
+      mirrorCenterDataUrl: record.dataUrl,
     });
     return;
   }
@@ -418,16 +451,40 @@ export async function deleteVehiclePhoto(photoId: string): Promise<void> {
     } else if (photoId.endsWith('__top_down')) {
       targetVehicleId = photoId.slice(0, -'__top_down'.length);
       targetSlot = 'top_down';
+    } else if (photoId.endsWith('__mirror_left')) {
+      targetVehicleId = photoId.slice(0, -'__mirror_left'.length);
+      targetSlot = 'mirror_left';
+    } else if (photoId.endsWith('__mirror_right')) {
+      targetVehicleId = photoId.slice(0, -'__mirror_right'.length);
+      targetSlot = 'mirror_right';
+    } else if (photoId.endsWith('__mirror_center')) {
+      targetVehicleId = photoId.slice(0, -'__mirror_center'.length);
+      targetSlot = 'mirror_center';
     }
   }
 
-  if (targetVehicleId && (targetSlot === 'cockpit' || targetSlot === 'top_down')) {
+  if (targetVehicleId && targetSlot && targetSlot !== 'extra') {
     const prev = sceneryMediaCache.get(targetVehicleId);
     if (prev) {
       if (targetSlot === 'cockpit') {
         sceneryMediaCache.set(targetVehicleId, {
           ...prev,
           cockpitDataUrl: undefined,
+        });
+      } else if (targetSlot === 'mirror_left') {
+        sceneryMediaCache.set(targetVehicleId, {
+          ...prev,
+          mirrorLeftDataUrl: undefined,
+        });
+      } else if (targetSlot === 'mirror_right') {
+        sceneryMediaCache.set(targetVehicleId, {
+          ...prev,
+          mirrorRightDataUrl: undefined,
+        });
+      } else if (targetSlot === 'mirror_center') {
+        sceneryMediaCache.set(targetVehicleId, {
+          ...prev,
+          mirrorCenterDataUrl: undefined,
         });
       } else {
         sceneryMediaCache.set(targetVehicleId, {

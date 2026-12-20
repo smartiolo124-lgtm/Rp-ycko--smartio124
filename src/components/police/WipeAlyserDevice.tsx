@@ -15,11 +15,17 @@ interface WipeAlyserDeviceProps {
 
 const SUBSTANCES: Array<{ code: PoliceDrugSubstanceCode; label: string }> = [
   { code: 'AMP', label: 'Amfetamina' },
-  { code: 'MET', label: 'Metamfetamina' },
-  { code: 'THC', label: 'Konopie / THC' },
-  { code: 'COC', label: 'Kokaina' },
-  { code: 'OPI', label: 'Opiaty' },
+  { code: 'MET', label: 'Crystal Meth' },
+  { code: 'THC', label: 'Marihuana / Haszysz' },
+  { code: 'COC', label: 'Kokaina / Crack' },
+  { code: 'OPI', label: 'Opioidy' },
+  { code: 'FYL', label: 'Fentanyl' },
   { code: 'BZO', label: 'Benzodiazepiny' },
+  { code: 'MDMA', label: 'MDMA' },
+  { code: 'KET', label: 'Ketamina' },
+  { code: 'GHB', label: 'GHB' },
+  { code: 'LSD', label: 'LSD / Grzyby' },
+  { code: 'DMT', label: 'DMT / Salvia' },
 ];
 
 export const WipeAlyserDevice: React.FC<WipeAlyserDeviceProps> = ({ save, onComplete }) => {
@@ -92,7 +98,7 @@ export const WipeAlyserDevice: React.FC<WipeAlyserDeviceProps> = ({ save, onComp
             Narkotester Ślinowy · WipeAlyser® Drug Test
           </p>
           <h4 className="text-sm font-bold text-white">
-            6-panelowe badanie obecności środków odurzających
+            12-panelowe badanie obecności środków odurzających
           </h4>
         </div>
         {record && stage === 'result' && renderBadge(record.overallOutcome)}
@@ -155,7 +161,8 @@ export const WipeAlyserDevice: React.FC<WipeAlyserDeviceProps> = ({ save, onComp
             <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/90 p-3 text-xs text-slate-200">
               <p>
                 Funkcjonariusz otwiera sterylny próbnik śliny <strong>WipeAlyser®</strong> i prosi o
-                przeprowadzenie wymazu z jamy ustnej (AMP, MET, THC, COC, OPI, BZO).
+                przeprowadzenie wymazu z jamy ustnej (AMP, MET, THC, COC, OPI, FYL, BZO, MDMA, KET,
+                GHB, LSD, DMT).
               </p>
               <button
                 type="button"
@@ -193,7 +200,7 @@ export const WipeAlyserDevice: React.FC<WipeAlyserDeviceProps> = ({ save, onComp
                     <div className="text-[10px] text-slate-400">{s.label}</div>
                   </div>
                   {stage === 'result' ? (
-                    renderBadge(record.results[s.code])
+                    renderBadge(record.results[s.code] ?? 'NEG')
                   ) : (
                     <span className="font-mono text-[10px] text-slate-500">...</span>
                   )}

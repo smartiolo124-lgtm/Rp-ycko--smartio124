@@ -56,6 +56,7 @@ import type {
   OnlineOrderItemKind,
   SaveGame,
 } from '../../game/types';
+import { PhoneAnonMarketSite } from './PhoneAnonMarketSite';
 
 export type NewBrowserSiteKey =
   | '__electronet__'
@@ -67,7 +68,8 @@ export type NewBrowserSiteKey =
   | '__finanseplus__'
   | '__miastoforum__'
   | '__testlab__'
-  | '__darkguns__';
+  | '__darkguns__'
+  | '__szaryrynek__';
 
 export const NEW_BROWSER_SITE_URLS: Record<NewBrowserSiteKey, string> = {
   __electronet__: 'https://electronet.pl/sklep',
@@ -80,6 +82,7 @@ export const NEW_BROWSER_SITE_URLS: Record<NewBrowserSiteKey, string> = {
   __miastoforum__: 'https://miastoforum.pl/watki',
   __testlab__: 'https://testlab.pl/recenzje',
   __darkguns__: 'http://arsenal7x.onion/czarny-rynek-broni',
+  __szaryrynek__: 'http://cichy-rynek.local',
 };
 
 export function isNewBrowserSiteKey(val: string | null): val is NewBrowserSiteKey {
@@ -333,6 +336,17 @@ export const PhoneBrowserWebsites: React.FC<PhoneBrowserWebsitesProps> = ({
   // =========================================================================
   // 0. ARSENAL.ONION — ANONYMOUS DARKNET FIREARMS MARKET
   // =========================================================================
+  if (siteKey === '__szaryrynek__') {
+    return (
+      <div className="flex-1 overflow-hidden">
+        <PhoneAnonMarketSite
+          save={save}
+          onUpdateSave={(next) => onUpdateSave?.(next)}
+        />
+      </div>
+    );
+  }
+
   if (siteKey === '__darkguns__') {
     const cryptoState = getCryptoCardState(save);
     const backpack = getPlayerBackpack(save);

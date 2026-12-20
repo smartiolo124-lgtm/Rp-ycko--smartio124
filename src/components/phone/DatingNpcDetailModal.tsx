@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import {
+  Baby,
   CalendarHeart,
+  Camera,
   Car,
+  CheckCircle2,
   Coffee,
   Eye,
   Heart,
@@ -11,31 +14,48 @@ import {
   ShieldAlert,
   Sparkles,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { formatPLN } from '../../game/catalog';
 import {
+  askPartnerForAssetSaleConsent,
   canInviteHome,
   DATING_DATE_SPECS,
   DATING_PLAYER_FEELINGS,
+  DATING_ROMANTIC_ACTION_SPECS,
+  DATING_WEDDING_SPECS,
+  dismissDatingCompanion,
+  getCustomNpcPhotos,
+  getEffectiveNpcPhotos,
   getGoalLabel,
   getIntentionLabel,
   getNpcCurrentScheduleSlot,
+  getPartnerAssetsSpec,
+  getPartnerRoleLabel,
   getRelationshipStageLabel,
   getTraitLabel,
   goOnDatingDate,
   likeDatingProfile,
   passDatingProfile,
+  performRomanticAction,
+  proposeMarriageWedding,
   proposeRelationshipStage,
   startHomeVisit,
+  summonDatingCompanion,
+  tryForBaby,
   updatePlayerPerspectiveOnNpc,
   type DatingDateTypeId,
   type DatingMatchRecord,
   type DatingPlayerFeelingId,
   type DatingProfile,
+  type DatingRomanticActionId,
+  type DatingWeddingTypeId,
 } from '../../game/datingPortal';
 import type { SaveGame } from '../../game/types';
 import { DatingNpcGalleryCarousel } from './DatingAvatar';
+import { DatingFamilyPanel } from './DatingFamilyPanel';
+import { DatingNpcPhotoManagerModal } from './DatingNpcPhotoManagerModal';
 
 interface DatingNpcDetailModalProps {
   save: SaveGame;
@@ -72,8 +92,24 @@ export const DatingNpcDetailModal: React.FC<DatingNpcDetailModalProps> = ({
 }) => {
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
+  const [showPhotoManager, setShowPhotoManager] = useState(false);
+  const [showWeddingPicker, setShowWeddingPicker] = useState(false);
+  const [showFamilyPanel, setShowFamilyPanel] = useState(false);
 
   const dp = save.datingPortal;
+  const partnerAssets = getPartnerAssetsSpec(profile);
+  const partnerCarOwned = (save.ownedCars || []).find(
+    (c) => c.sharedPartnerProfileId === profile.id
+  );
+  const partnerPropMeta = partnerAssets.housing
+    ? save.realEstate?.partnerOwnedProperties?.[partnerAssets.housing.propertyId]
+    : undefined;
+  const effectivePhotos = getEffectiveNpcPhotos(dp, profile);
+  const customPhotoCount = getCustomNpcPhotos(dp, profile.id).length;
+  const isActiveCompanion = Boolean(
+    dp?.activeCompanion?.active && dp.activeCompanion.profileId === profile.id
+  );
+  const partnerRole = getPartnerRoleLabel(profile, match?.stage);
   const isLiked = dp?.likedIds.includes(profile.id);
   const isRealMatch = Boolean(match && match.stage !== 'none');
   const scheduleSlot = getNpcCurrentScheduleSlot(profile, save.currentTimeMinutes);
@@ -131,6 +167,37 @@ export const DatingNpcDetailModal: React.FC<DatingNpcDetailModalProps> = ({
     onUpdateSave(res.nextState);
   };
 
+  const handleSummonCompanion = () => {
+    if (isActiveCompanion) {
+      onUpdateSave(dismissDatingCompanion(save));
+      setFeedback({ ok: true, text: `Pożegnałeś się z ${profile.name}.` });
+      return;
+    }
+    const res = summonDatingCompanion(save, profile.id, 'walking');
+    onUpdateSave(res.nextState);
+    setFeedback({ ok: res.started, text: res.feedback });
+  };
+
+  const handleRomanticAction = (actionId: DatingRomanticActionId) => {
+    const res = performRomanticAction(save, profile.id, actionId);
+    onUpdateSave(res.nextState);
+    setFeedback({ ok: res.accepted, text: res.reactionText });
+  };
+
+  const handleWedding = (weddingType: DatingWeddingTypeId) => {
+    const res = proposeMarriageWedding(save, profile, weddingType);
+    onUpdateSave(res.nextState);
+    setFeedback({ ok: res.accepted, text: res.feedback });
+    if (res.accepted) setShowWeddingPicker(false);
+  };
+
+  const handleTryForBaby = () => {
+    const res = tryForBaby(save, profile);
+    onUpdateSave(res.nextState);
+    setFeedback({ ok: res.started, text: res.feedback });
+    if (res.started) setShowFamilyPanel(true);
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-2.5">
       <div className="w-full max-w-md max-h-[90vh] rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-slate-100">
@@ -155,13 +222,41 @@ export const DatingNpcDetailModal: React.FC<DatingNpcDetailModalProps> = ({
 
         <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5 text-xs">
           {/* Swipeable Gallery */}
-          <DatingNpcGalleryCarousel
-            photos={profile.photos}
-            palette={profile.avatarPalette}
-            isMale={profile.gender === 'man'}
-            name={profile.name}
-            heightClass="h-60"
-          />
+          <div className="space-y-2">
+            <DatingNpcGalleryCarousel
+              photos={effectivePhotos}
+              palette={profile.avatarPalette}
+              isMale={profile.gender === 'man'}
+              name={profile.name}
+              heightClass="h-60"
+            />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPhotoManager(true)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 hover:bg-rose-100/70 dark:hover:bg-rose-900/40 py-2 text-[11px] font-bold text-rose-700 dark:text-rose-200 cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                {customPhotoCount > 0
+                  ? `Prywatne zdjęcia (${customPhotoCount})`
+                  : 'Wybierz prywatne zdjęcia'}
+              </button>
+              <button
+                type="button"
+                onClick={handleSummonCompanion}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-[11px] font-bold cursor-pointer ${
+                  isActiveCompanion
+                    ? 'border border-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-200'
+                    : 'bg-rose-600 hover:bg-rose-500 text-white'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                {isActiveCompanion
+                  ? `${partnerRole} obok ✓`
+                  : `Zawołaj: ${partnerRole}`}
+              </button>
+            </div>
+          </div>
 
           {feedback && (
             <div
@@ -195,6 +290,86 @@ export const DatingNpcDetailModal: React.FC<DatingNpcDetailModalProps> = ({
                 {profile.traits.map((t) => getTraitLabel(t)).join(' · ')}
               </p>
             </div>
+            {(partnerAssets.housing || partnerAssets.car) && (
+              <div className="pt-2 mt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  Majątek tej osoby (wspólny po zamieszkaniu lub ślubie)
+                </p>
+                {partnerAssets.housing && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-[11px]">
+                    <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                      <Home className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                      <span className="truncate">
+                        {partnerAssets.housing.ownershipType === 'owned' ? 'Własne: ' : 'Wynajem: '}
+                        {partnerAssets.housing.label}
+                      </span>
+                    </span>
+                    {partnerPropMeta ? (
+                      partnerPropMeta.saleApproved ? (
+                        <span className="text-[10px] font-bold text-emerald-600 inline-flex items-center gap-0.5 shrink-0">
+                          <CheckCircle2 className="w-3 h-3" /> Zgoda ✓
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = askPartnerForAssetSaleConsent(
+                              save,
+                              profile.id,
+                              'property',
+                              partnerAssets.housing!.propertyId
+                            );
+                            onUpdateSave(res.nextState);
+                            setFeedback({ ok: res.approved, text: res.feedback });
+                          }}
+                          className="rounded-md bg-amber-600 hover:bg-amber-500 px-2 py-0.5 text-[9px] font-bold text-white shrink-0 cursor-pointer"
+                        >
+                          Poproś o zgodę
+                        </button>
+                      )
+                    ) : (
+                      <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+                    )}
+                  </div>
+                )}
+                {partnerAssets.car && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-[11px]">
+                    <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                      <Car className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                      <span className="truncate">
+                        {partnerAssets.car.brand} {partnerAssets.car.modelName} ({partnerAssets.car.year})
+                      </span>
+                    </span>
+                    {partnerCarOwned ? (
+                      partnerCarOwned.partnerSaleApproved ? (
+                        <span className="text-[10px] font-bold text-emerald-600 inline-flex items-center gap-0.5 shrink-0">
+                          <CheckCircle2 className="w-3 h-3" /> Zgoda ✓
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = askPartnerForAssetSaleConsent(
+                              save,
+                              profile.id,
+                              'car',
+                              partnerCarOwned.id
+                            );
+                            onUpdateSave(res.nextState);
+                            setFeedback({ ok: res.approved, text: res.feedback });
+                          }}
+                          className="rounded-md bg-amber-600 hover:bg-amber-500 px-2 py-0.5 text-[9px] font-bold text-white shrink-0 cursor-pointer"
+                        >
+                          Poproś o zgodę
+                        </button>
+                      )
+                    ) : (
+                      <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* SECTION A: PLAYER SUBJECTIVE PERSPECTIVE */}
@@ -375,17 +550,57 @@ export const DatingNpcDetailModal: React.FC<DatingNpcDetailModalProps> = ({
                 </div>
               )}
 
+              {/* Quick Romantic Gestures */}
+              <div className="rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/35 dark:bg-rose-950/20 p-2.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                    Bliskość i gesty ({partnerRole})
+                  </span>
+                  {isActiveCompanion && dp?.activeCompanion?.mode === 'holding_hands' && (
+                    <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                      Trzymacie się za rękę 🤝
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {DATING_ROMANTIC_ACTION_SPECS.filter((act) => {
+                    if (act.id === 'end_meetup') return isActiveCompanion;
+                    if (act.id === 'release_hands') {
+                      return isActiveCompanion && dp?.activeCompanion?.mode === 'holding_hands';
+                    }
+                    return true;
+                  }).map((act) => (
+                    <button
+                      key={act.id}
+                      type="button"
+                      onClick={() => handleRomanticAction(act.id)}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[10px] font-semibold cursor-pointer ${
+                        act.id === 'hold_hands'
+                          ? 'border-rose-400 bg-rose-600 text-white hover:bg-rose-500'
+                          : 'border-rose-200 dark:border-rose-800/70 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:border-rose-400'
+                      }`}
+                    >
+                      <span>{act.emoji}</span>
+                      <span>{act.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Relationship Milestone Proposals */}
               <div className="flex flex-wrap gap-1.5 pt-1">
-                {match!.stage !== 'relationship' && match!.stage !== 'engaged' && match!.stage !== 'cohabiting' && (
-                  <button
-                    type="button"
-                    onClick={() => handleStage('relationship')}
-                    className="rounded-lg border border-rose-300 dark:border-rose-800 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300 cursor-pointer"
-                  >
-                    Zaproponuj związek ❤️
-                  </button>
-                )}
+                {match!.stage !== 'relationship' &&
+                  match!.stage !== 'engaged' &&
+                  match!.stage !== 'cohabiting' &&
+                  match!.stage !== 'married' && (
+                    <button
+                      type="button"
+                      onClick={() => handleStage('relationship')}
+                      className="rounded-lg border border-rose-300 dark:border-rose-800 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300 cursor-pointer"
+                    >
+                      Zaproponuj związek ❤️
+                    </button>
+                  )}
                 {(match!.stage === 'relationship' || match!.stage === 'cohabiting') && (
                   <button
                     type="button"
@@ -401,7 +616,39 @@ export const DatingNpcDetailModal: React.FC<DatingNpcDetailModalProps> = ({
                     onClick={() => handleStage('cohabiting')}
                     className="rounded-lg border border-emerald-300 dark:border-emerald-700 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
                   >
-                    Zamieszkajcie razem 🏠
+                    Zamieszkajcie na stałe 🏠
+                  </button>
+                )}
+                {(match!.stage === 'relationship' ||
+                  match!.stage === 'engaged' ||
+                  match!.stage === 'cohabiting') && (
+                  <button
+                    type="button"
+                    onClick={() => setShowWeddingPicker((v) => !v)}
+                    className="rounded-lg bg-amber-600 hover:bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+                  >
+                    Weź ślub 💒
+                  </button>
+                )}
+                {(match!.stage === 'relationship' ||
+                  match!.stage === 'engaged' ||
+                  match!.stage === 'cohabiting' ||
+                  match!.stage === 'married') && (
+                  <button
+                    type="button"
+                    onClick={handleTryForBaby}
+                    className="rounded-lg bg-pink-600 hover:bg-pink-500 px-2.5 py-1.5 text-[11px] font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Baby className="w-3.5 h-3.5" /> Postarajcie się o dziecko
+                  </button>
+                )}
+                {(dp?.pregnancy?.active || (dp?.children?.length ?? 0) > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowFamilyPanel(true)}
+                    className="rounded-lg border border-pink-300 dark:border-pink-700 px-2.5 py-1.5 text-[11px] font-semibold text-pink-700 dark:text-pink-300 cursor-pointer"
+                  >
+                    👶 Rodzina i dzieci ({dp?.children?.length ?? 0})
                   </button>
                 )}
                 {match!.stage !== 'broken_up' && (
@@ -414,6 +661,39 @@ export const DatingNpcDetailModal: React.FC<DatingNpcDetailModalProps> = ({
                   </button>
                 )}
               </div>
+
+              {showWeddingPicker && match!.stage !== 'married' && (
+                <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/25 p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-amber-800 dark:text-amber-200">
+                      Wybierz rodzaj ślubu z {profile.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowWeddingPicker(false)}
+                      className="text-[10px] text-slate-500 underline cursor-pointer"
+                    >
+                      Zamknij
+                    </button>
+                  </div>
+                  {DATING_WEDDING_SPECS.map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => handleWedding(w.id)}
+                      className="w-full text-left rounded-lg border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 hover:border-amber-500 px-2.5 py-2 cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span>💒 {w.label}</span>
+                        <span className="font-mono text-amber-700 dark:text-amber-300">
+                          {formatPLN(w.costPln)}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-500 mt-0.5">{w.description}</p>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -464,6 +744,21 @@ export const DatingNpcDetailModal: React.FC<DatingNpcDetailModalProps> = ({
           )}
         </div>
       </div>
+      {showPhotoManager && (
+        <DatingNpcPhotoManagerModal
+          save={save}
+          profile={profile}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setShowPhotoManager(false)}
+        />
+      )}
+      {showFamilyPanel && (
+        <DatingFamilyPanel
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onClose={() => setShowFamilyPanel(false)}
+        />
+      )}
     </div>
   );
 };

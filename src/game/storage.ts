@@ -6,8 +6,10 @@ import {
   pickRandomParentsVehicle,
 } from './catalog';
 import { hydrateFamilyProfileForSave } from './familySystem';
+import { isCharacterLockedDead } from './deathArchive';
 import { normalizePlayerAppearance } from './characterAppearance';
 import { normalizeDatingPortalState } from './datingPortal';
+import { normalizeHiredServices } from './businessServices';
 import { calculateMonthlyAcPremium, generateOlxListings, OwnedCar } from './cars';
 import { ensureCarKeyProfile, normalizeCarKeySettings } from './carKeys';
 import { generateMissingCommercialVanListings } from './usedCars';
@@ -1516,6 +1518,14 @@ export function normalizeSaveGame(
     typeof raw.casinoBalance === 'number' && Number.isFinite(raw.casinoBalance)
       ? Math.max(0, Math.round(raw.casinoBalance * 100) / 100)
       : 0;
+  const normalizedCasinoCashWagerRequired =
+    typeof raw.casinoCashWagerRequired === 'number' && Number.isFinite(raw.casinoCashWagerRequired)
+      ? Math.max(0, Math.round(raw.casinoCashWagerRequired * 100) / 100)
+      : 0;
+  const normalizedCasinoCashWagerProgress =
+    typeof raw.casinoCashWagerProgress === 'number' && Number.isFinite(raw.casinoCashWagerProgress)
+      ? Math.max(0, Math.round(raw.casinoCashWagerProgress * 100) / 100)
+      : 0;
 
   const normalizedCasinoHistory = Array.isArray(raw.casinoHistory)
     ? raw.casinoHistory
@@ -2169,6 +2179,8 @@ export function normalizeSaveGame(
     market: cleanedMarket,
     holdings: cleanedHoldings,
     casinoBalance: normalizedCasinoBalance,
+    casinoCashWagerRequired: normalizedCasinoCashWagerRequired,
+    casinoCashWagerProgress: Math.min(normalizedCasinoCashWagerRequired, normalizedCasinoCashWagerProgress),
     casinoHistory: normalizedCasinoHistory,
     underBedCash: normalizedUnderBedCash,
     tableCash: normalizedTableCash,
@@ -2247,6 +2259,7 @@ export function normalizeSaveGame(
       if (!rb || typeof rb !== 'object') return rb;
       return {
         ...rb,
+        hiredServices: normalizeHiredServices((rb as { hiredServices?: unknown }).hiredServices),
         primaryReadinessOutcome:
           rb.primaryReadinessOutcome === 'prepared' ||
           rb.primaryReadinessOutcome === 'stumbling' ||
@@ -2600,6 +2613,15 @@ export function normalizeSaveGame(
       typeof raw.phoneWallpaper === 'string' && raw.phoneWallpaper.trim().length > 0
         ? raw.phoneWallpaper
         : 'preset:blue_violet',
+    installedPhoneApps: Array.isArray(raw.installedPhoneApps)
+      ? Array.from(
+          new Set(
+            raw.installedPhoneApps.filter(
+              (id): id is string => typeof id === 'string' && id.trim().length > 0
+            )
+          )
+        )
+      : [],
     ...(() => {
       const normalizedOwnedIds =
         Array.isArray(raw.ownedPhoneIds) && raw.ownedPhoneIds.length > 0
@@ -2903,7 +2925,12 @@ export function normalizeSaveGame(
         : { ownedSafeId: null, storedCash: 0 },
     manufacturing:
       raw.manufacturing && typeof raw.manufacturing === 'object'
-        ? (raw.manufacturing as SaveGame['manufacturing'])
+        ? {
+            ...(raw.manufacturing as NonNullable<SaveGame['manufacturing']>),
+            hiredServices: normalizeHiredServices(
+              (raw.manufacturing as { hiredServices?: unknown }).hiredServices
+            ),
+          }
         : null,
     jobCareer:
       raw.jobCareer && typeof raw.jobCareer === 'object' && !Array.isArray(raw.jobCareer)
@@ -2923,11 +2950,16 @@ export function normalizeSaveGame(
           (r) => r && typeof r.id === 'string' && typeof r.date === 'string'
         ).slice(0, 20)
       : [],
+    psychoactive:
+      raw.psychoactive && typeof raw.psychoactive === 'object'
+        ? (raw.psychoactive as SaveGame['psychoactive'])
+        : undefined,
     careerEnded:
       raw.careerEnded &&
       typeof raw.careerEnded === 'object' &&
-      ((raw.careerEnded as { reason?: string }).reason === 'fatal_car_crash' ||
-        (raw.careerEnded as { reason?: string }).reason === 'murdered_in_robbery')
+      ['fatal_car_crash', 'murdered_in_robbery', 'substance_overdose', 'organ_failure', 'medical_complication'].includes(
+        String((raw.careerEnded as { reason?: string }).reason)
+      )
         ? (raw.careerEnded as SaveGame['careerEnded'])
         : null,
     happiness:
@@ -3349,6 +3381,13 @@ export function parseImportedSlotJson(rawJson: string, targetSlotId: SlotId): { 
       !Array.isArray(data.market)
     ) {
       return { error: 'Plik JSON nie ma poprawnego formatu zapisu gry MY LIFE LAB.' };
+    }
+
+    const deadLock = isCharacterLockedDead(data.pesel, data.playerName, data.createdAt);
+    if (deadLock) {
+      return {
+        error: `ZGON jest trwały: postać ${deadLock.playerName} zmarła dnia ${deadLock.deathDate} (${deadLock.causeLabel}). Nie można przywrócić kopii zapasowej.`,
+      };
     }
 
     const otherSlotPesels = new Set<string>();

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Award,
   Briefcase,
@@ -34,6 +34,8 @@ import { VanFreightTab } from './trucking/VanFreightTab';
 interface TruckingCareerViewProps {
   save: SaveGame;
   onUpdateSave: (next: SaveGame) => void;
+  requestedSubTab?: TruckingSubTab | null;
+  requestedSubTabNonce?: number;
 }
 
 const SUB_TABS: Array<{
@@ -57,10 +59,18 @@ const SUB_TABS: Array<{
 export const TruckingCareerView: React.FC<TruckingCareerViewProps> = ({
   save,
   onUpdateSave,
+  requestedSubTab,
+  requestedSubTabNonce,
 }) => {
-  const [subTab, setSubTab] = useState<TruckingSubTab>('credentials');
+  const [subTab, setSubTab] = useState<TruckingSubTab>(requestedSubTab || 'credentials');
   const [payMethod, setPayMethod] = useState<'bank' | 'cash'>('bank');
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (requestedSubTab) {
+      setSubTab(requestedSubTab);
+    }
+  }, [requestedSubTab, requestedSubTabNonce]);
 
   const t = getTruckingState(save);
   const bankBal = typeof save.bankBalance === 'number' ? save.bankBalance : save.balance;

@@ -35,6 +35,7 @@ import { getNetWorth, getTotalBankDebt, getTotalFamilyDebt } from '../game/engin
 import { STARTING_MOOD_OPTIONS } from '../game/happiness';
 import { MODULAR_BOTTOMS, MODULAR_SHOES, MODULAR_TOPS } from '../game/mallAndWardrobe';
 import { exportSlotToJson, parseImportedSlotJson } from '../game/storage';
+import { getDeathReasonLabelPL, loadDeathArchive } from '../game/deathArchive';
 import { THEME_OPTIONS, ThemeId } from '../game/theme';
 import {
   CharacterStartPreferences,
@@ -508,9 +509,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                       <span className="text-slate-500 dark:text-slate-400 shrink-0">Status</span>
                       {save.careerEnded ? (
                         <span className="text-right font-bold text-rose-600 dark:text-rose-400 truncate">
-                          {save.careerEnded.reason === 'murdered_in_robbery'
-                            ? '☠️ Zginął w napadzie (Koniec kariery)'
-                            : '☠️ Zginął w wypadku (Koniec kariery)'}
+                          ☠️ ZGON — {save.careerEnded.causeLabel || getDeathReasonLabelPL(save.careerEnded.reason)}
                         </span>
                       ) : (
                         <span className="text-right text-slate-800 dark:text-slate-200 truncate">{statusText}</span>
@@ -522,9 +521,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                 <div className="mt-6 space-y-2.5">
                   {save.careerEnded ? (
                     <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-center text-xs font-bold text-rose-700 dark:text-rose-300">
-                      {save.careerEnded.reason === 'murdered_in_robbery'
-                        ? `Kariera zakończona na stałe (${save.careerEnded.date} · napad rabunkowy). Usuń zapis, aby zacząć od nowa.`
-                        : `Kariera zakończona na stałe (${save.careerEnded.date} · ${save.careerEnded.speedKmh} km/h). Usuń zapis, aby zacząć od nowa.`}
+                      ZGON ({save.careerEnded.date}) — śmierć jest trwała. Kontynuacja i przywracanie zablokowane. Usuń slot, aby rozpocząć nową postać.
                     </div>
                   ) : (
                     <button
@@ -598,6 +595,36 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
             );
           })}
         </div>
+
+        {/* Permanent Death Archive */}
+        {(() => {
+          const archive = loadDeathArchive();
+          if (archive.length === 0) return null;
+          return (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                Archiwum zmarłych postaci ({archive.length})
+              </h3>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {archive.slice(0, 9).map((rec) => (
+                  <div
+                    key={rec.id}
+                    className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2 font-bold">
+                      <span className="truncate">{rec.playerName}</span>
+                      <span className="font-mono text-[10px] text-rose-600 dark:text-rose-400">ZGON</span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">{rec.causeLabel}</p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {rec.deathDate} • {rec.ageYears} lat • {rec.netWorthAtDeath.toLocaleString('pl-PL')} zł
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Custom Character Preferences Creator */}
         {creatingSlot && (

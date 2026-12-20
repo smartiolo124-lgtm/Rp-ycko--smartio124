@@ -33,7 +33,13 @@ import {
   PLINKO_RISK_BUCKETS,
   PlinkoRiskLevel,
 } from '../game/casinoGamesMath';
-import { depositToCasino, recordCasinoRound, withdrawFromCasino } from '../game/engine';
+import {
+  depositCashToCasino,
+  depositToCasino,
+  getCasinoCashTurnoverStatus,
+  recordCasinoRound,
+  withdrawFromCasino,
+} from '../game/engine';
 import { ActiveTab, SaveGame } from '../game/types';
 import {
   CasinoDiceGame,
@@ -59,6 +65,7 @@ interface CasinoViewProps {
   save: SaveGame;
   onUpdateSave: (next: SaveGame) => void;
   onNavigate: (tab: ActiveTab) => void;
+  inCasinoBuilding?: boolean;
 }
 
 type CasinoGameTab =
@@ -861,12 +868,15 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
   save,
   onUpdateSave,
   onNavigate,
+  inCasinoBuilding = false,
 }) => {
   const ageYears = getExactAge(save.birthDate, save.currentDate).years;
   const isAdult = ageYears >= 18;
 
   const casinoBalance = typeof save.casinoBalance === 'number' ? save.casinoBalance : 0;
   const bankBalance = typeof save.bankBalance === 'number' ? save.bankBalance : save.balance;
+  const cashBalance = typeof save.cashBalance === 'number' ? save.cashBalance : 0;
+  const cashTurnover = getCasinoCashTurnoverStatus(save);
 
   const [activeGame, setActiveGame] = useState<CasinoGameTab>('dice');
   const [stake, setStake] = useState<number>(25);
@@ -935,6 +945,22 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
     onUpdateSave(res.nextState);
     setCashierMsg({
       text: res.message || `Wpłacono ${formatPLN(amount)} do kasyna.`,
+      isError: false,
+    });
+    playCasinoSfx('click', muted);
+  };
+
+  const handleDepositCash = (amount: number) => {
+    const res = depositCashToCasino(saveRef.current, amount, {
+      insideCasinoBuilding: inCasinoBuilding,
+    });
+    if (res.error) {
+      setCashierMsg({ text: res.error, isError: true });
+      return;
+    }
+    onUpdateSave(res.nextState);
+    setCashierMsg({
+      text: res.message || `Wpłacono ${formatPLN(amount)} gotówki do kasyna.`,
       isError: false,
     });
     playCasinoSfx('click', muted);
@@ -1065,7 +1091,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
         </div>
 
         {/* Clean Balance Bar */}
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <div className="rounded-xl bg-[#101A2C] border border-slate-800/90 px-3.5 py-2.5">
             <div className="text-[11px] uppercase tracking-wider text-slate-400">
               Żetony w kasynie
@@ -1087,13 +1113,61 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
             <div className="text-lg sm:text-xl font-extrabold font-mono tabular-nums text-white mt-0.5">
               {formatPLN(bankBalance)}
             </div>
-            <div className="text-[11px] text-slate-500">Natychmiastowy przelew 0%</div>
+            <div className="text-[11px] text-slate-500">
+              {cashTurnover.hasActiveRequirement
+                ? 'Wypłata po obrocie gotówki'
+                : 'Natychmiastowy przelew 0%'}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[#101A2C] border border-slate-800/90 px-3.5 py-2.5">
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">
+              Gotówka w portfelu
+            </div>
+            <div className="text-lg sm:text-xl font-extrabold font-mono tabular-nums text-emerald-300 mt-0.5">
+              {formatPLN(cashBalance)}
+            </div>
+            <div className="text-[11px] text-slate-500">
+              {inCasinoBuilding
+                ? 'Możesz wpłacić w budynku'
+                : 'Wpłata tylko w budynku kasyna'}
+            </div>
           </div>
         </div>
 
         {/* Collapsible Cashier Drawer */}
         {cashierOpen && (
           <div className="rounded-xl bg-[#10192A] border border-slate-700/80 p-3.5 space-y-3">
+            {/* Turnover requirement status */}
+            {cashTurnover.hasActiveRequirement && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-amber-200 flex-wrap">
+                  <span className="flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+                    Wymagany obrót gotówki przed wypłatą na mBank
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {formatPLN(cashTurnover.progress)} / {formatPLN(cashTurnover.required)} ({cashTurnover.pct}%)
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-slate-900 overflow-hidden">
+                  <div
+                    className="h-full bg-amber-400 transition-all duration-300"
+                    style={{ width: `${cashTurnover.pct}%` }}
+                  />
+                </div>
+                <div className="text-[11px] text-amber-100/80">
+                  Pozostało do obrotu: <strong className="font-mono">{formatPLN(cashTurnover.remaining)}</strong>. Po obróceniu całej kwoty z gotówki odblokujesz przelew na konto bankowe.
+                </div>
+              </div>
+            )}
+
+            {cashTurnover.hasCompletedRequirement && (
+              <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-2 text-[11px] font-semibold text-emerald-200">
+                Obrót gotówki ukończony ({formatPLN(cashTurnover.required)}) — wypłata wygranej przelewem na konto mBank jest odblokowana.
+              </div>
+            )}
+
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
                 Kasa kasyna (mBank ↔ Żetony)
@@ -1131,11 +1205,11 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
                 className="h-10 px-3.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-colors"
               >
                 <ArrowDownToLine className="w-4 h-4" />
-                Wpłać
+                Wpłać z mBanku
               </button>
               <button
                 type="button"
-                disabled={lockedStake > 0 || casinoBalance <= 0}
+                disabled={lockedStake > 0 || casinoBalance <= 0 || !cashTurnover.unlocked}
                 onClick={() => {
                   const val = parseFloat(transferInput.replace(',', '.'));
                   if (Number.isFinite(val) && val > 0) handleWithdraw(val);
@@ -1143,16 +1217,72 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
                 className="h-10 px-3.5 rounded-lg bg-[#1A2740] hover:bg-[#233557] disabled:opacity-45 text-white border border-slate-700 font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-colors"
               >
                 <ArrowUpFromLine className="w-4 h-4" />
-                Wypłać
+                Wypłać na mBank
               </button>
               <button
                 type="button"
-                disabled={lockedStake > 0 || casinoBalance <= 0}
+                disabled={lockedStake > 0 || casinoBalance <= 0 || !cashTurnover.unlocked}
                 onClick={() => handleWithdraw(casinoBalance)}
                 className="h-10 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-45 text-amber-300 border border-slate-700 font-semibold text-xs transition-colors"
               >
                 Wypłać wszystko
               </button>
+            </div>
+
+            {/* Cash Deposit Section (Only directly inside Casino Royal building) */}
+            <div className="pt-2.5 border-t border-slate-800/80 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                  Wpłata gotówki w budynku kasyna
+                </span>
+                <span className="text-[11px] font-mono text-slate-400">
+                  Portfel: <strong className="text-emerald-300">{formatPLN(cashBalance)}</strong>
+                </span>
+              </div>
+
+              {inCasinoBuilding ? (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {[50, 200, 1000, 5000].map((amt) => (
+                    <button
+                      key={`cash-${amt}`}
+                      type="button"
+                      disabled={cashBalance < amt}
+                      onClick={() => handleDepositCash(amt)}
+                      className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 text-amber-200 text-xs font-bold font-mono tabular-nums border border-amber-500/40 transition-colors cursor-pointer"
+                    >
+                      +{amt} zł gotówki
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={cashBalance < 10}
+                    onClick={() => {
+                      const val = parseFloat(transferInput.replace(',', '.'));
+                      if (Number.isFinite(val) && val >= 10) handleDepositCash(val);
+                      else handleDepositCash(Math.floor(cashBalance));
+                    }}
+                    className="h-8 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <ArrowDownToLine className="w-3.5 h-3.5" />
+                    Wpłać gotówkę
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cashBalance < 10}
+                    onClick={() => handleDepositCash(cashBalance)}
+                    className="h-8 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-emerald-300 border border-slate-700 font-semibold text-xs transition-colors cursor-pointer"
+                  >
+                    Cała gotówka
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-slate-700/80 bg-slate-900/70 px-2.5 py-2 text-[11px] text-slate-300 flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                  <span>
+                    Wpłata fizycznej gotówki jest dostępna wyłącznie bezpośrednio w budynku <strong className="text-white">Kasyno Royal</strong> na mapie.
+                  </span>
+                </div>
+              )}
             </div>
 
             {cashierMsg && (

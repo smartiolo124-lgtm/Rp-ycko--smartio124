@@ -62,11 +62,18 @@ import {
   SALARY_TIER_META,
   setMarketingBudget,
   signB2BContract,
+  toggleManufacturingService,
   transferCompanyFunds,
   updateProductSku,
   updateStaffCount,
   upgradeFacility,
 } from '../game/manufacturingEngine';
+import {
+  BUSINESS_SERVICE_CATALOG,
+  computeMfgServiceMonthlyCost,
+  computeTotalMfgServicesMonthlyCost,
+  normalizeHiredServices,
+} from '../game/businessServices';
 import {
   DistributionChannelId,
   ManufacturingCertId,
@@ -858,11 +865,17 @@ export const ManufacturingCompanyView: React.FC<ManufacturingCompanyViewProps> =
   const legal = getLegalFormSpec(mfg.legalForm);
   const monthlyPayroll = computeMonthlyPayroll(sector, mfg.staff, mfg.salaryTier);
   const monthlyCerts = mfg.ownedCerts.reduce((s, id) => s + getCertSpec(id).monthlyMaintenance, 0);
+  const hiredServices = normalizeHiredServices(mfg.hiredServices);
+  const monthlyServices = computeTotalMfgServicesMonthlyCost(hiredServices, mfg.lineLevel);
+  const baseAccountingCost = hiredServices.includes('accountant')
+    ? Math.round(sector.monthlyAccountingAndInsurance * 0.5)
+    : sector.monthlyAccountingAndInsurance;
   const monthlyTotalFixed =
     sector.monthlyFacilityRent +
-    sector.monthlyAccountingAndInsurance +
+    baseAccountingCost +
     sector.monthlyUtilitiesBase +
     monthlyCerts +
+    monthlyServices +
     mfg.marketingBudgetMonthly +
     monthlyPayroll;
   const lineCapacity = computeProductionCapacityPerDay(sector, mfg.lineLevel, mfg.staff);
@@ -1222,6 +1235,61 @@ export const ManufacturingCompanyView: React.FC<ManufacturingCompanyViewProps> =
               <div className="flex justify-between py-1">
                 <span>Dostawca</span>
                 <strong>{supSpec.name}</strong>
+              </div>
+            </div>
+
+            {/* Księgowa i Usługi Prewencyjne (Ochrona przed karami) */}
+            <div className="rounded-2xl border border-sky-500/35 bg-white dark:bg-slate-900 p-5 shadow-sm space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-sky-500" />
+                  Księgowa i Usługi Bez Kar
+                </h2>
+                <span className="font-mono text-[11px] font-bold text-sky-600 dark:text-sky-400">
+                  {hiredServices.length}/4 · {formatPLN(monthlyServices)}/m-c
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Stała obsługa chroni przed kontrolami Sanepidu, optymalizuje podatek CIT (-12%) i zmniejsza ryzyko kryzysów w zakładzie.
+              </p>
+              <div className="space-y-2">
+                {BUSINESS_SERVICE_CATALOG.map((svc) => {
+                  const active = hiredServices.includes(svc.id);
+                  const cost = computeMfgServiceMonthlyCost(svc.id, mfg.lineLevel);
+                  return (
+                    <div
+                      key={svc.id}
+                      className={`rounded-xl border p-2.5 flex items-center justify-between gap-2.5 ${
+                        active
+                          ? 'border-emerald-500/45 bg-emerald-500/5'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 dark:text-white">
+                          {svc.emoji} {svc.shortName}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                          {svc.preventsLabels.join(' · ')}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 flex flex-col items-end gap-1">
+                        <span className="font-mono text-[11px] font-bold">{formatPLN(cost)}/m-c</span>
+                        <button
+                          type="button"
+                          onClick={() => notify(toggleManufacturingService(save, svc.id))}
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                            active
+                              ? 'bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300 border border-rose-500/35'
+                              : 'bg-sky-600 hover:bg-sky-500 text-white'
+                          }`}
+                        >
+                          {active ? 'Rezygnuj' : 'Wynajmij'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -1767,6 +1835,48 @@ export const ManufacturingCompanyView: React.FC<ManufacturingCompanyViewProps> =
                   onChange={(e) => notify(setMarketingBudget(save, Number(e.target.value)))}
                   className="w-full accent-sky-600"
                 />
+              </div>
+
+              <div className="rounded-2xl border border-sky-500/35 bg-white dark:bg-slate-900 p-5 space-y-2.5 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-extrabold text-sm flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-sky-500" />
+                    Usługi zewnętrzne (Księgowa, Sprzątanie, BHP, BDO)
+                  </h3>
+                  <span className="font-mono text-xs font-bold text-sky-600 dark:text-sky-400">
+                    {hiredServices.length}/4 aktywne
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {BUSINESS_SERVICE_CATALOG.map((svc) => {
+                    const active = hiredServices.includes(svc.id);
+                    const cost = computeMfgServiceMonthlyCost(svc.id, mfg.lineLevel);
+                    return (
+                      <div
+                        key={svc.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 p-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 dark:text-white">
+                            {svc.emoji} {svc.shortName}
+                          </div>
+                          <div className="text-[10.5px] text-slate-500">{svc.perks[0]}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => notify(toggleManufacturingService(save, svc.id))}
+                          className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                            active
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40'
+                              : 'bg-sky-600 hover:bg-sky-500 text-white'
+                          }`}
+                        >
+                          {active ? 'Aktywna ✓' : formatPLN(cost)}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>

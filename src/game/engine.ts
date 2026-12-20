@@ -259,6 +259,12 @@ import {
   maybeRollNewBusinessCrisis,
   tickActiveBusinessCrisis,
 } from './businessCrises';
+import {
+  computeMBiznesServiceMonthlyCost,
+  computeTotalMBiznesServicesMonthlyCost,
+  getBusinessServiceById,
+  normalizeHiredServices,
+} from './businessServices';
 import { getJobRankInfo, isJobBlockedByFiring } from './jobCareerSystem';
 import { tickManufacturingDay } from './manufacturingEngine';
 import {
@@ -281,7 +287,9 @@ import {
   BusinessDocumentId,
   BusinessIndustryId,
   BusinessLegalForm,
+  BusinessObligationItem,
   BusinessPlotId,
+  BusinessServiceId,
   BusinessTaxForm,
   BusTransitState,
   CarLoanApplication,
@@ -404,6 +412,11 @@ import {
   tickAddictionDailyRecovery,
   applyDetoxToAddiction,
 } from './addiction';
+import {
+  tickPsychoactiveDaily,
+  tickPsychoactiveMinutes,
+} from './psychoactiveEngine';
+import { PSYCHOACTIVE_CATALOG } from './psychoactiveCatalog';
 import {
   calculateDealerPrice,
   computeSubstanceVisuals,
@@ -627,6 +640,8 @@ export function createNewSaveGame(
     bankBalance: startingCash,
     cashBalance: 0,
     casinoBalance: 0,
+    casinoCashWagerRequired: 0,
+    casinoCashWagerProgress: 0,
     underBedCash: 0,
     tableCash: 0,
     suspiciousBankDepositCount: 0,
@@ -741,6 +756,7 @@ export function createNewSaveGame(
     ],
     phoneScale: 'normal',
     phoneWallpaper: 'preset:blue_violet',
+    installedPhoneApps: [],
     phoneBatteryPct: 100,
     phoneCharging: false,
     phoneChargeSource: 'brak',
@@ -1203,6 +1219,7 @@ export function advanceDays(
     schoolAttendingSkip?: boolean;
   }
 ): SaveGame {
+  if (initialState.careerEnded) return initialState;
   const safeDays = clamp(Math.round(days), 1, 5500);
   const marketTickStride = safeDays > 90 ? Math.max(1, Math.floor(safeDays / 60)) : 1;
   const prisonSimStride = safeDays > 30 ? Math.max(1, Math.floor(safeDays / 20)) : 1;
@@ -1327,6 +1344,8 @@ export function advanceDays(
         : {}),
     };
     state = tickAddictionDailyRecovery(state, prevDate);
+    state = tickPsychoactiveDaily(state, prevDate);
+    if (state.careerEnded) break;
 
     state = tickHealthAndWelfareDaily(state, nextDate);
     state = tickDatingSimulation(state, 1440);
@@ -2858,6 +2877,7 @@ export function advanceGameMinutes(
     liveTruckLocationLabel?: string;
   }
 ): SaveGame {
+  if (state.careerEnded) return state;
   const safeAdd = Math.max(0, Math.floor(minutesToAdd));
   if (safeAdd === 0) return state;
 
@@ -2992,7 +3012,8 @@ export function advanceGameMinutes(
     const afterPrisonCheck = applyPrisonFatigueBehaviorCheck(afterMoto);
     const afterThefts = tickParkedVehicleThefts(afterPrisonCheck, safeAdd);
     const afterDating = tickDatingSimulation(afterThefts, safeAdd);
-    return tickPoliceUnitOperations(afterDating, safeAdd);
+    const afterPolice = tickPoliceUnitOperations(afterDating, safeAdd);
+    return tickPsychoactiveMinutes(afterPolice, safeAdd);
   }
 
   const advanced = advanceDays(
@@ -3034,7 +3055,8 @@ export function advanceGameMinutes(
   });
   const afterPrison = applyPrisonFatigueBehaviorCheck(afterTrucking);
   const afterDating = tickDatingSimulation(afterPrison, safeAdd);
-  return tickPoliceUnitOperations(afterDating, safeAdd);
+  const afterPolice = tickPoliceUnitOperations(afterDating, safeAdd);
+  return tickPsychoactiveMinutes(afterPolice, safeAdd);
 }
 
 export interface Work2DBonusOptions {
@@ -4866,6 +4888,86 @@ export function depositToCasino(
   };
 }
 
+export function getCasinoCashTurnoverStatus(state: SaveGame): {
+  required: number;
+  progress: number;
+  remaining: number;
+  pct: number;
+  hasActiveRequirement: boolean;
+  hasCompletedRequirement: boolean;
+  unlocked: boolean;
+} {
+  const required =
+    typeof state.casinoCashWagerRequired === 'number' && Number.isFinite(state.casinoCashWagerRequired)
+      ? Math.max(0, round2(state.casinoCashWagerRequired))
+      : 0;
+  const rawProgress =
+    typeof state.casinoCashWagerProgress === 'number' && Number.isFinite(state.casinoCashWagerProgress)
+      ? Math.max(0, round2(state.casinoCashWagerProgress))
+      : 0;
+  const progress = required > 0 ? Math.min(required, rawProgress) : 0;
+  const remaining = Math.max(0, round2(required - progress));
+  const hasActiveRequirement = required > 0 && remaining > 0.009;
+  const hasCompletedRequirement = required > 0 && remaining <= 0.009;
+  const pct = required > 0 ? Math.min(100, Math.round((progress / required) * 100)) : 100;
+  return {
+    required,
+    progress,
+    remaining,
+    pct,
+    hasActiveRequirement,
+    hasCompletedRequirement,
+    unlocked: !hasActiveRequirement,
+  };
+}
+
+export function depositCashToCasino(
+  state: SaveGame,
+  rawAmount: number,
+  options?: { insideCasinoBuilding?: boolean }
+): { nextState: SaveGame; error?: string; message?: string } {
+  const age = getExactAge(state.birthDate, state.currentDate).years;
+  if (age < 18) {
+    return { nextState: state, error: 'Kasyno Royal jest dostępne wyłącznie dla osób pełnoletnich (18+).' };
+  }
+  if (!options?.insideCasinoBuilding) {
+    return {
+      nextState: state,
+      error: 'Wpłata gotówki jest możliwa wyłącznie bezpośrednio w budynku Kasyno Royal.',
+    };
+  }
+  const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? round2(rawAmount) : 0;
+  if (amount < 10) {
+    return { nextState: state, error: 'Minimalna wpłata gotówki w kasynie to 10,00 zł.' };
+  }
+  const currentCash = round2(typeof state.cashBalance === 'number' ? state.cashBalance : 0);
+  if (amount > currentCash + 0.001) {
+    return {
+      nextState: state,
+      error: `Brak wystarczającej gotówki w portfelu (masz ${formatPLN(currentCash)}).`,
+    };
+  }
+
+  const prevStatus = getCasinoCashTurnoverStatus(state);
+  const nextRequired = prevStatus.hasActiveRequirement
+    ? round2(prevStatus.required + amount)
+    : amount;
+  const nextProgress = prevStatus.hasActiveRequirement ? prevStatus.progress : 0;
+
+  const next: SaveGame = {
+    ...state,
+    cashBalance: Math.max(0, round2(currentCash - amount)),
+    casinoBalance: round2((state.casinoBalance || 0) + amount),
+    casinoCashWagerRequired: nextRequired,
+    casinoCashWagerProgress: nextProgress,
+  };
+
+  return {
+    nextState: next,
+    message: `Wpłacono ${formatPLN(amount)} gotówki na żetony w Kasynie Royal. Aby wypłacić środki przelewem na konto mBank, musisz obrócić całą kwotę (${formatPLN(round2(nextRequired - nextProgress))} do obrotu).`,
+  };
+}
+
 export function withdrawFromCasino(
   state: SaveGame,
   rawAmount: number
@@ -4881,6 +4983,13 @@ export function withdrawFromCasino(
       error: `Brak wystarczających środków na Saldzie Total Casino (masz ${formatPLN(currentCasino)}).`,
     };
   }
+  const turnover = getCasinoCashTurnoverStatus(state);
+  if (!turnover.unlocked) {
+    return {
+      nextState: state,
+      error: `Wypłata przelewem na mBank zablokowana: musisz najpierw obrócić całą wpłaconą gotówkę (obrócono ${formatPLN(turnover.progress)} z ${formatPLN(turnover.required)} — pozostało ${formatPLN(turnover.remaining)}).`,
+    };
+  }
 
   let next = appendTransaction(state, {
     title: 'Wypłata wygranej z Total Casino',
@@ -4889,9 +4998,12 @@ export function withdrawFromCasino(
     amount,
   });
 
+  const nextCasinoBalance = Math.max(0, round2(currentCasino - amount));
   next = {
     ...next,
-    casinoBalance: Math.max(0, round2(currentCasino - amount)),
+    casinoBalance: nextCasinoBalance,
+    casinoCashWagerRequired: nextCasinoBalance <= 0.009 ? 0 : next.casinoCashWagerRequired,
+    casinoCashWagerProgress: nextCasinoBalance <= 0.009 ? 0 : next.casinoCashWagerProgress,
   };
 
   return {
@@ -4913,6 +5025,17 @@ export function recordCasinoRound(
   const currentCasino = round2(state.casinoBalance || 0);
   const nextCasinoBalance = Math.max(0, round2(currentCasino + net));
 
+  const turnover = getCasinoCashTurnoverStatus(state);
+  let nextWagerRequired = turnover.required;
+  let nextWagerProgress = turnover.progress;
+  if (nextCasinoBalance <= 0.009) {
+    // Player lost the entire balance — clear old cash turnover lock so future bank deposits are unaffected.
+    nextWagerRequired = 0;
+    nextWagerProgress = 0;
+  } else if (turnover.hasActiveRequirement) {
+    nextWagerProgress = round2(Math.min(turnover.required, turnover.progress + cleanStake));
+  }
+
   const betEntry: import('./types').CasinoBetRecord = {
     id: `cbet_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
     gameTitle: gameName?.trim() || 'Kasyno',
@@ -4929,6 +5052,8 @@ export function recordCasinoRound(
   let next: SaveGame = {
     ...state,
     casinoBalance: nextCasinoBalance,
+    casinoCashWagerRequired: nextWagerRequired,
+    casinoCashWagerProgress: nextWagerProgress,
     casinoWagered: round2(state.casinoWagered + cleanStake),
     casinoWon: round2(state.casinoWon + cleanPayout),
     casinoRounds: state.casinoRounds + 1,
@@ -6431,6 +6556,8 @@ export function repairOwnedCar(
             faults: [],
             estimatedRepairCost: 0,
             techPct: 100,
+            hasTrackUninsuredDamage: false,
+            trackUninsuredDamageCostPln: 0,
             currentValue: newValue,
           }
         : c
@@ -6594,6 +6721,12 @@ export function sellOwnedCarOnOlx(
     return {
       nextState: state,
       error: '🚗 To samochód pożyczony od rodziców! Nie możesz go sprzedać — oddaj kluczyki w Wiadomościach.',
+    };
+  }
+  if (car.sharedPartnerProfileId && !car.partnerSaleApproved) {
+    return {
+      nextState: state,
+      error: `🔒 To samochód partnera/partnerki (${car.sharedPartnerName || 'Blisko.pl'}). Najpierw poproś o zgodę na sprzedaż w aplikacji Blisko.pl!`,
     };
   }
   if (isOwnedCarRental(state, car)) {
@@ -6904,6 +7037,12 @@ export function sellOwnedCarInstant(
       error: '🚗 To samochód pożyczony od rodziców! Nie możesz go sprzedać — oddaj go rodzinie.',
     };
   }
+  if (car.sharedPartnerProfileId && !car.partnerSaleApproved) {
+    return {
+      nextState: state,
+      error: `🔒 To samochód partnera/partnerki (${car.sharedPartnerName || 'Blisko.pl'}). Najpierw poproś o zgodę na sprzedaż w aplikacji Blisko.pl!`,
+    };
+  }
   if (isOwnedCarRental(state, car)) {
     return {
       nextState: state,
@@ -7005,6 +7144,12 @@ export function listOwnedCarOnOlx(
     return {
       nextState: state,
       error: '🚗 To samochód pożyczony od rodziców! Nie możesz go wystawić na OLX.',
+    };
+  }
+  if (car.sharedPartnerProfileId && !car.partnerSaleApproved) {
+    return {
+      nextState: state,
+      error: `🔒 To samochód partnera/partnerki (${car.sharedPartnerName || 'Blisko.pl'}). Najpierw poproś o zgodę na sprzedaż w aplikacji Blisko.pl!`,
     };
   }
   if (isOwnedCarRental(state, car)) {
@@ -16295,6 +16440,9 @@ export function useHospitalService(
   serviceId: HospitalServiceId,
   method: 'bank' | 'cash' = 'bank'
 ): { nextState: SaveGame; error?: string; message?: string } {
+  if (state.careerEnded) {
+    return { nextState: state, error: 'Postać nie żyje (ZGON) — nie można skorzystać ze szpitala.' };
+  }
   if (isPlayerInPrison(state)) {
     return { nextState: state, error: 'Jesteś obecnie w zakładzie karnym.' };
   }
@@ -27017,10 +27165,21 @@ export function triggerDrugDrivingPoliceStop(
   const measuredSpeed = Math.round(meta?.speedKmh ?? 68);
   const locationText = meta?.locationLabel || 'Trasa Miejska / S8';
   const sub = getSubstancesState(state);
+  const activePsychoNames = Array.from(
+    new Set(
+      (state.psychoactive?.activeSessions || [])
+        .filter((s) => s.currentPhase !== 'recovery')
+        .map((s) => PSYCHOACTIVE_CATALOG[s.substanceId]?.name)
+        .filter((n): n is string => Boolean(n))
+    )
+  );
   const isPowder = sub.powderPhaseMinutesLeft > 0;
-  const detectedLabel = isPowder
-    ? 'stymulanty (biały proszek)'
-    : 'THC (susz konopny)';
+  const detectedLabel =
+    activePsychoNames.length > 0
+      ? activePsychoNames.join(', ')
+      : isPowder
+        ? 'stymulanty (biały proszek)'
+        : 'THC (susz konopny)';
 
   const ageYears = getExactAge(state.birthDate, state.currentDate).years;
   const legal = getLegalState(state);
@@ -28776,8 +28935,12 @@ function tickMBiznesDay(
       monthlyAccruedPayroll: round2((plot.monthlyAccruedPayroll || 0) + payrollToday),
     };
 
-    // Compliance decay + random inspections
-    const inspRes = tickPlotComplianceAndInspection(updatedPlot, nextDate);
+    // Compliance decay + random inspections (mitigated by hired preventive services)
+    const inspRes = tickPlotComplianceAndInspection(
+      updatedPlot,
+      nextDate,
+      normalizeHiredServices(biz.hiredServices)
+    );
     updatedPlot = inspRes.updatedPlot;
     if (inspRes.inspectionLog) {
       nextInspectionHistory = [inspRes.inspectionLog, ...nextInspectionHistory].slice(0, 40);
@@ -29011,6 +29174,53 @@ function tickMBiznesDay(
         highlightList.push(
           `🏛️ Podatki firmowe (${biz.companyName}): wystawiono rachunki na ${formatPLN(totalTaxesDue)} — opłać w mBiznes!`
         );
+      }
+    }
+
+    // C. Monthly preventive services subscription (Księgowa, Firma Sprzątająca, BHP/PPOŻ, Kancelaria BDO)
+    const activeServices = normalizeHiredServices(biz.hiredServices);
+    if (activeServices.length > 0) {
+      const openPlotsCount = nextPlots.filter((p) => p.industryId && p.isOpen).length;
+      const servicesFee = computeTotalMBiznesServicesMonthlyCost(activeServices, openPlotsCount);
+      if (servicesFee > 0) {
+        const svcLabels = activeServices.map((id) => getBusinessServiceById(id).shortName).join(', ');
+        if (nextBalance >= servicesFee) {
+          nextBalance = round2(nextBalance - servicesFee);
+          nextAllTimeProfit = round2(nextAllTimeProfit - servicesFee);
+          nextLedger = appendMBiznesLedger(
+            { ...biz, ledger: nextLedger },
+            {
+              date: nextDate,
+              title: `Abonament usług firmowych (${svcLabels})`,
+              amount: -servicesFee,
+              kind: 'cost',
+            },
+            nextBalance
+          );
+          highlightList.push(
+            `🛡️ mBiznes (${biz.companyName}): opłacono miesięczne usługi (${svcLabels}) -${formatPLN(servicesFee)}.`
+          );
+        } else {
+          const serviceBill: BusinessObligationItem = {
+            id: uid('obl_svc'),
+            category: 'tax',
+            authorityId: 'b2b_services',
+            authorityName: 'Księgowa, Sprzątanie i Obsługa Prewencyjna',
+            authorityShort: 'Usługi B2B',
+            emoji: '🛡️',
+            title: `Abonament usług firmowych (${svcLabels})`,
+            description: `Miesięczna faktura za wynajęte usługi prewencyjne (${svcLabels}) w firmie „${biz.companyName}”.`,
+            issuedDate: nextDate,
+            dueDate: addDaysISO(nextDate, 10),
+            amount: servicesFee,
+            interestAccrued: 0,
+            status: 'unpaid',
+          };
+          nextObligations = [serviceBill, ...nextObligations].slice(0, 60);
+          highlightList.push(
+            `🛡️ Usługi firmowe (${svcLabels}): faktura ${formatPLN(servicesFee)} do opłaty w mBiznes!`
+          );
+        }
       }
     }
 
@@ -30172,8 +30382,16 @@ export function appealBusinessFine(
   const snap = plot ? getPlotComplianceSnapshot(plot) : null;
   const rep = plot?.reputation ?? 60;
 
-  // Higher compliance & reputation increase appeal success chance (35% .. 78%)
-  const successChance = clamp(0.32 + ((snap?.overall ?? 60) / 100) * 0.28 + (rep / 100) * 0.18, 0.25, 0.8);
+  const hired = normalizeHiredServices(biz.hiredServices);
+  const accountantBoost = hired.includes('accountant') ? 0.18 : 0;
+  const legalBoost = hired.includes('eco_legal_service') ? 0.30 : 0;
+
+  // Higher compliance, reputation & hired accountant/legal boost appeal success chance (32% .. 96%)
+  const successChance = clamp(
+    0.32 + ((snap?.overall ?? 60) / 100) * 0.28 + (rep / 100) * 0.18 + accountantBoost + legalBoost,
+    0.25,
+    0.96
+  );
   const succeeded = Math.random() < successChance;
 
   if (succeeded) {
@@ -30405,6 +30623,127 @@ export function toggleBusinessAutoPaySalaries(
       business: {
         ...biz,
         autoPaySalaries: nextVal,
+      },
+    },
+  };
+}
+
+export function toggleHireMBiznesService(
+  state: SaveGame,
+  serviceId: BusinessServiceId
+): { ok: boolean; message: string; nextState: SaveGame } {
+  const biz = state.business;
+  if (!biz || biz.status !== 'active') {
+    return { ok: false, message: 'Brak aktywnej firmy mBiznes.', nextState: state };
+  }
+
+  const spec = getBusinessServiceById(serviceId);
+  const current = normalizeHiredServices(biz.hiredServices);
+  const isAlreadyHired = current.includes(serviceId);
+
+  if (isAlreadyHired) {
+    const updated = current.filter((id) => id !== serviceId);
+    return {
+      ok: true,
+      message: `${spec.emoji} Zakończono współpracę z usługą „${spec.shortName}”. Kolejne rozliczenie miesięczne nie zostanie naliczone.`,
+      nextState: {
+        ...state,
+        business: {
+          ...biz,
+          hiredServices: updated,
+        },
+      },
+    };
+  }
+
+  const openPlotsCount = (biz.ownedPlots || []).filter((p) => p.industryId && p.isOpen).length;
+  const activationCost = computeMBiznesServiceMonthlyCost(serviceId, openPlotsCount);
+  const bizBal = round2(biz.businessBalance || 0);
+  const personalBank = typeof state.bankBalance === 'number' ? state.bankBalance : state.balance;
+
+  let next = state;
+  let nextBizBal = bizBal;
+  let nextLedger = [...(biz.ledger || [])];
+
+  if (bizBal >= activationCost) {
+    nextBizBal = round2(bizBal - activationCost);
+    nextLedger = appendMBiznesLedger(
+      { ...biz, ledger: nextLedger },
+      {
+        date: state.currentDate,
+        title: `Wynajęcie usługi: ${spec.shortName} (1. mies.)`,
+        amount: -activationCost,
+        kind: 'cost',
+      },
+      nextBizBal
+    );
+  } else if (personalBank >= activationCost) {
+    next = appendTransaction(next, {
+      date: state.currentDate,
+      title: `Wynajęcie usługi firmowej: ${spec.shortName}`,
+      counterparty: spec.name,
+      category: 'business',
+      amount: -activationCost,
+    });
+  } else {
+    return {
+      ok: false,
+      message: `Brakuje ${formatPLN(activationCost)} (na koncie firmowym lub prywatnym), aby wynająć: ${spec.shortName}.`,
+      nextState: state,
+    };
+  }
+
+  const updatedPlots = (biz.ownedPlots || []).map((p) => {
+    const liftsSanepid =
+      serviceId === 'cleaning_company' &&
+      (p.closedByAuthorityId === 'sanepid' || p.closedByAuthorityId === 'itd_vet');
+    const liftsBhp =
+      serviceId === 'bhp_fire_service' &&
+      (p.closedByAuthorityId === 'pip' || p.closedByAuthorityId === 'psp_fire');
+    const liftsEco = serviceId === 'eco_legal_service' && p.closedByAuthorityId === 'wios_eco';
+    const liftsSeal = liftsSanepid || liftsBhp || liftsEco;
+
+    return {
+      ...p,
+      hygieneScore:
+        serviceId === 'cleaning_company'
+          ? Math.max(95, p.hygieneScore ?? 88)
+          : p.hygieneScore ?? 88,
+      bhpFireScore:
+        serviceId === 'bhp_fire_service'
+          ? Math.max(95, p.bhpFireScore ?? 88)
+          : p.bhpFireScore ?? 88,
+      taxDocsScore:
+        serviceId === 'accountant' || serviceId === 'eco_legal_service'
+          ? Math.max(95, p.taxDocsScore ?? 88)
+          : p.taxDocsScore ?? 88,
+      closedByAuthorityReason: liftsSeal ? null : p.closedByAuthorityReason,
+      closedByAuthorityId: liftsSeal ? null : p.closedByAuthorityId,
+      isOpen: liftsSeal && p.industryId ? true : p.isOpen,
+    };
+  });
+
+  const nextServices = [...current, serviceId];
+  next = addEvent(next, {
+    date: state.currentDate,
+    title: `${spec.emoji} Wynajęto dla firmy: ${spec.shortName}`,
+    description: `${spec.tagline}. Koszt miesięczny: ${formatPLN(activationCost)}. Chroni przed: ${spec.preventsLabels.join(', ')}.`,
+    tone: 'positive',
+    amount: -activationCost,
+  });
+
+  return {
+    ok: true,
+    message: `${spec.emoji} Wynajęto „${spec.shortName}” (${formatPLN(activationCost)}/mies.)! Lokale zostały zabezpieczone i chronione przed karami: ${spec.preventsLabels.join(', ')}.`,
+    nextState: {
+      ...next,
+      business: {
+        ...biz,
+        businessBalance: nextBizBal,
+        totalNetProfitAllTime: round2((biz.totalNetProfitAllTime || 0) - activationCost),
+        hiredServices: nextServices,
+        ownedPlots: updatedPlots,
+        ledger: nextLedger,
       },
     },
   };
@@ -32233,6 +32572,7 @@ export function enrollInSecondarySchool(
         : 'liceum';
 
   const nextPrefs: CharacterStartPreferences = {
+    ...(state.startPreferences ?? {}),
     education: mappedEducation,
     familyRelation: state.startPreferences?.familyRelation ?? 'normalne',
     parentsWealth: state.startPreferences?.parentsWealth ?? 'sredni',
@@ -32286,6 +32626,59 @@ export function enrollInSecondarySchool(
   return {
     nextState: next,
     message: `Zapisano do ${trackTitle}: ${program.name} (${program.durationYears} lata, 1. klasa).${promiseNote}`,
+  };
+}
+
+/**
+ * Allows the player to skip secondary school and finish with primary school only.
+ * The player can still re-enroll later from the toolbar or School Secretariat.
+ */
+export function choosePrimaryOnlyEducation(
+  state: SaveGame
+): { nextState: SaveGame; message: string; error?: string } {
+  const nextPrefs: CharacterStartPreferences = {
+    ...(state.startPreferences ?? {}),
+    education: 'podstawowe',
+    familyRelation: state.startPreferences?.familyRelation ?? 'normalne',
+    parentsWealth: state.startPreferences?.parentsWealth ?? 'sredni',
+    friendsRelation: state.startPreferences?.friendsRelation ?? 'wspierajacy',
+    parentsVehicle: state.parentsVehicle ?? state.startPreferences?.parentsVehicle,
+  };
+
+  const sched = getNormalizedSchoolSchedule(state);
+  let next: SaveGame = {
+    ...state,
+    startPreferences: nextPrefs,
+    hasCompletedPrimarySchool: true,
+    schoolEnrollmentPending: false,
+    schoolRecruitmentFirstPromptDone: true,
+    secondarySchoolTrack: null,
+    secondarySchoolProgramId: null,
+    secondarySchoolProgramName: null,
+    secondarySchoolDurationYears: undefined,
+    inSchool: false,
+    schoolYear: 0,
+    schoolAttendanceDaysLeftInYear: 0,
+    graduatedHighSchool: false,
+    schoolSchedule: {
+      ...sched,
+      continuingAfter18: false,
+    },
+    trust: clamp(state.trust - 3, 0, 100),
+  };
+
+  next = addEvent(next, {
+    date: state.currentDate,
+    title: 'Zakończenie edukacji na szkole podstawowej',
+    description:
+      'Zdecydowałeś, że nie idziesz do szkoły średniej i pozostajesz przy wykształceniu podstawowym (8 klas). W każdej chwili możesz jednak wybrać szkołę z paska narzędzi lub w Sekretariacie.',
+    tone: 'neutral',
+  });
+
+  return {
+    nextState: next,
+    message:
+      'Wybrano zakończenie edukacji na szkole podstawowej (brak uczęszczania do szkoły średniej). W każdej chwili możesz zmienić decyzję w pasku narzędzi.',
   };
 }
 

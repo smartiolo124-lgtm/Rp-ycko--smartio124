@@ -1,5 +1,14 @@
 import { getAdulthoodHousingState } from './adulthoodHousing';
-import { addDaysISO, formatPLN } from './catalog';
+import { addDaysISO, diffDaysISO, formatPLN } from './catalog';
+import {
+  PSYCHOACTIVE_CATALOG,
+  type PsychoactiveId,
+} from './psychoactiveCatalog';
+import {
+  computeLiveHealthVitals,
+  ensurePsychoactiveState,
+  type ExtendedPsychoactiveState,
+} from './psychoactiveEngine';
 import {
   computeAmphetamineDynamicIntensity,
   computeCannabisDynamicIntensity,
@@ -580,11 +589,122 @@ export function computeRetestAlcoSensorReading(
 }
 
 // ============================================================================
-// 3. WIPEALYSER 6-PANEL DRUG TESTER (AMP, MET, THC, COC, OPI, BZO)
+// 3. WIPEALYSER 12-PANEL DRUG TESTER (ALL 22 PSYCHOACTIVE SUBSTANCES)
 // ============================================================================
+
+const PSYCHOACTIVE_DRUG_TEST_PANELS: Record<
+  PsychoactiveId,
+  { panel: PoliceDrugSubstanceCode; windowMinutes: number; label: string }
+> = {
+  // Opioidy
+  fentanyl: { panel: 'FYL', windowMinutes: 1440, label: 'Fentanyl' },
+  heroina: { panel: 'OPI', windowMinutes: 720, label: 'Heroina' },
+  morfina: { panel: 'OPI', windowMinutes: 1440, label: 'Morfina' },
+  oksykodon: { panel: 'OPI', windowMinutes: 1440, label: 'Oksykodon' },
+  metadon: { panel: 'OPI', windowMinutes: 2160, label: 'Metadon' },
+  // Psychodeliki
+  dmt: { panel: 'DMT', windowMinutes: 120, label: 'DMT' },
+  lsd: { panel: 'LSD', windowMinutes: 480, label: 'LSD' },
+  psylocybina: { panel: 'LSD', windowMinutes: 480, label: 'Grzyby psylocybinowe' },
+  meskalina: { panel: 'LSD', windowMinutes: 720, label: 'Meskalina' },
+  // Stymulanty
+  amfetamina: { panel: 'AMP', windowMinutes: 1440, label: 'Amfetamina' },
+  crystal_meth: { panel: 'MET', windowMinutes: 2160, label: 'Crystal Meth' },
+  kokaina: { panel: 'COC', windowMinutes: 720, label: 'Kokaina' },
+  crack: { panel: 'COC', windowMinutes: 720, label: 'Crack' },
+  // Benzodiazepiny i depresanty
+  xanax: { panel: 'BZO', windowMinutes: 1440, label: 'Xanax (alprazolam)' },
+  diazepam: { panel: 'BZO', windowMinutes: 2880, label: 'Diazepam' },
+  klonazepam: { panel: 'BZO', windowMinutes: 2160, label: 'Klonazepam' },
+  ghb: { panel: 'GHB', windowMinutes: 360, label: 'GHB' },
+  ketamina: { panel: 'KET', windowMinutes: 720, label: 'Ketamina' },
+  // Pozostałe
+  mdma: { panel: 'MDMA', windowMinutes: 1440, label: 'MDMA' },
+  marihuana: { panel: 'THC', windowMinutes: 720, label: 'Marihuana' },
+  haszysz: { panel: 'THC', windowMinutes: 960, label: 'Haszysz' },
+  salvia: { panel: 'DMT', windowMinutes: 90, label: 'Salvia divinorum' },
+};
+
+const ALL_DRUG_PANEL_CODES: PoliceDrugSubstanceCode[] = [
+  'AMP',
+  'MET',
+  'THC',
+  'COC',
+  'OPI',
+  'FYL',
+  'BZO',
+  'MDMA',
+  'KET',
+  'GHB',
+  'LSD',
+  'DMT',
+];
+
+function computeMinutesBetween(
+  fromDate: string,
+  fromMinutes: number,
+  toDate: string,
+  toMinutes: number
+): number {
+  const days = diffDaysISO(fromDate, toDate);
+  return days * 1440 + Math.floor(toMinutes - fromMinutes);
+}
+
+function getLatestPsychoactiveUseMinutesAgo(
+  save: SaveGame,
+  psycho: ExtendedPsychoactiveState,
+  substanceId: PsychoactiveId
+): { minutesAgo: number | null; activeNow: boolean } {
+  const sessions = (psycho.activeSessions || []).filter((s) => s.substanceId === substanceId);
+  if (sessions.length > 0) {
+    const nonRecovery = sessions.some((s) => s.currentPhase !== 'recovery');
+    if (nonRecovery) {
+      return { minutesAgo: 0, activeNow: true };
+    }
+    const minElapsed = Math.min(...sessions.map((s) => Math.max(0, s.elapsedMinutes)));
+    return { minutesAgo: Math.floor(minElapsed), activeNow: true };
+  }
+
+  let bestMinutesAgo: number | null = null;
+  for (const entry of psycho.usageHistory || []) {
+    if (entry.substanceId !== substanceId) continue;
+    const diff = computeMinutesBetween(
+      entry.date,
+      entry.timeMinutes,
+      save.currentDate,
+      save.currentTimeMinutes
+    );
+    if (diff >= 0 && (bestMinutesAgo === null || diff < bestMinutesAgo)) {
+      bestMinutesAgo = diff;
+    }
+  }
+
+  const stat = psycho.stats?.[substanceId];
+  if (stat?.lastUsedDate) {
+    const diff = computeMinutesBetween(
+      stat.lastUsedDate,
+      stat.lastUsedTimeMinutes || 0,
+      save.currentDate,
+      save.currentTimeMinutes
+    );
+    if (diff >= 0 && (bestMinutesAgo === null || diff < bestMinutesAgo)) {
+      bestMinutesAgo = diff;
+    }
+  }
+
+  return { minutesAgo: bestMinutesAgo, activeNow: false };
+}
+
+function formatAgoShortPL(minutesAgo: number): string {
+  if (minutesAgo < 60) return `${Math.max(1, Math.round(minutesAgo))} min temu`;
+  const h = Math.floor(minutesAgo / 60);
+  const m = Math.round(minutesAgo % 60);
+  return m > 0 ? `${h}h ${m}m temu` : `${h}h temu`;
+}
 
 export function evaluateWipeAlyserDrugTest(save: SaveGame): PoliceDrugTestRecord {
   const sub = save.substances ?? createInitialSubstanceState();
+  const psycho = ensurePsychoactiveState(save);
   const hw = save.healthAndWelfare;
   const timeLabel = formatTimeMinutesClock(save.currentTimeMinutes);
 
@@ -594,17 +714,40 @@ export function evaluateWipeAlyserDrugTest(save: SaveGame): PoliceDrugTestRecord
     THC: 'NEG',
     COC: 'NEG',
     OPI: 'NEG',
+    FYL: 'NEG',
     BZO: 'NEG',
+    MDMA: 'NEG',
+    KET: 'NEG',
+    GHB: 'NEG',
+    LSD: 'NEG',
+    DMT: 'NEG',
   };
   const notes: string[] = [];
 
-  // Cannabis -> THC (active or recent within 7h)
-  if (sub.cannabisPhaseMinutesLeft > 0 || (sub.cannabisLastDoseMinutesAgo ?? 999999) <= 420) {
+  // 1. Check all 22 new psychoactive substances (active sessions + per-substance detection windows)
+  for (const id of Object.keys(PSYCHOACTIVE_DRUG_TEST_PANELS) as PsychoactiveId[]) {
+    const spec = PSYCHOACTIVE_DRUG_TEST_PANELS[id];
+    const check = getLatestPsychoactiveUseMinutesAgo(save, psycho, id);
+    if (check.minutesAgo === null) continue;
+    if (check.activeNow || check.minutesAgo <= spec.windowMinutes) {
+      results[spec.panel] = 'POS';
+      const detail = check.activeNow
+        ? 'aktywna faza w organizmie'
+        : `ślady (${formatAgoShortPL(check.minutesAgo)})`;
+      notes.push(`Wykryto ${spec.label} [${spec.panel}] — ${detail}.`);
+    }
+  }
+
+  // 2. Legacy cannabis -> THC (active or recent within 7h)
+  if (
+    results.THC !== 'POS' &&
+    (sub.cannabisPhaseMinutesLeft > 0 || (sub.cannabisLastDoseMinutesAgo ?? 999999) <= 420)
+  ) {
     results.THC = 'POS';
     notes.push('Wykryto obecność metabolitów THC (susz konopny).');
   }
 
-  // White powder -> Stimulant panel (COC / AMP / MET based on active phase or recent usage)
+  // 3. Legacy white powder -> Stimulant panel (COC / AMP / MET based on active phase or recent usage)
   if (
     sub.powderPhaseMinutesLeft > 0 ||
     sub.powderComedownMinutesLeft > 0 ||
@@ -620,7 +763,7 @@ export function evaluateWipeAlyserDrugTest(save: SaveGame): PoliceDrugTestRecord
     notes.push('Wykryto obecność stymulantów z grupy kokainy / amfetaminy.');
   }
 
-  // Prescription / pharmacy medications cross-reactivity
+  // 4. Prescription / pharmacy medications cross-reactivity
   const usedToday = new Set<string>(
     hw?.dailyMedicationDoses?.date === save.currentDate
       ? Object.entries(hw.dailyMedicationDoses.counts || {})
@@ -652,7 +795,7 @@ export function evaluateWipeAlyserDrugTest(save: SaveGame): PoliceDrugTestRecord
     notes.push('Błąd odczytu paska OPI (wymagane powtórzenie lub badanie krwi).');
   }
 
-  // Rare test strip invalid noise if all negative (~6%)
+  // 5. Rare test strip invalid noise if all negative (~6%)
   const values = Object.values(results);
   if (!values.includes('POS') && !values.includes('INVALID') && Math.random() < 0.06) {
     results.THC = 'INVALID';
@@ -667,7 +810,9 @@ export function evaluateWipeAlyserDrugTest(save: SaveGame): PoliceDrugTestRecord
       : 'NEG';
 
   if (overallOutcome === 'NEG') {
-    notes.push('Wszystkie 6 paneli (AMP, MET, THC, COC, OPI, BZO) z czytelną kreską kontrolną C — wynik ujemny.');
+    notes.push(
+      `Wszystkie 12 paneli (${ALL_DRUG_PANEL_CODES.join(', ')}) z czytelną kreską kontrolną C — wynik ujemny.`
+    );
   }
 
   return {
@@ -739,14 +884,60 @@ export function evaluateDrugTestGrounds(
     reasons.push('Prowadzenie pojazdu w kominiarce — wysoce podejrzane zachowanie');
   }
 
-  const amphDyn = computeAmphetamineDynamicIntensity(sub);
-  const cannDyn = computeCannabisDynamicIntensity(sub);
-  if (sub.powderOverdoseActive || amphDyn.intensity >= 0.55) {
-    reasons.push('Widoczne silne pobudzenie ruchowe, rozszerzone źrenice i słowotok');
-  } else if (amphDyn.intensity <= -0.35) {
-    reasons.push('Nienaturalne rozbicie, zjazd psychofizyczny i dziwne reakcje');
-  } else if (cannDyn.intensity >= 0.58) {
-    reasons.push('Wyraźnie przekrwione spojówki oraz nienaturalnie spowolnione reakcje');
+  // Active new psychoactive substances & live vitals impairment symptoms
+  const psycho = save.psychoactive;
+  const activeSessions = (psycho?.activeSessions || []).filter((s) => s.currentPhase !== 'recovery');
+  if (activeSessions.length > 0) {
+    const hasOpioid = activeSessions.some((s) => PSYCHOACTIVE_CATALOG[s.substanceId]?.isOpioid);
+    const hasPsychedelic = activeSessions.some(
+      (s) =>
+        PSYCHOACTIVE_CATALOG[s.substanceId]?.isPsychedelic ||
+        s.substanceId === 'salvia'
+    );
+    const hasStimulant = activeSessions.some((s) => PSYCHOACTIVE_CATALOG[s.substanceId]?.isStimulant);
+    const hasDepressant = activeSessions.some(
+      (s) =>
+        PSYCHOACTIVE_CATALOG[s.substanceId]?.isBenzo ||
+        PSYCHOACTIVE_CATALOG[s.substanceId]?.isDepressant
+    );
+    const hasCannabinoid = activeSessions.some(
+      (s) => s.substanceId === 'marihuana' || s.substanceId === 'haszysz'
+    );
+    const hasComedown = activeSessions.some((s) => s.currentPhase === 'comedown');
+
+    if (hasOpioid) {
+      reasons.push('Zwężone (szpilkowate) źrenice, silna senność i wyraźnie spowolnione reakcje');
+    }
+    if (hasPsychedelic) {
+      reasons.push('Dezorientacja, rozszerzone źrenice i zaburzenia kontaktu z rzeczywistością');
+    }
+    if (hasStimulant) {
+      reasons.push('Widoczne silne pobudzenie ruchowe, rozszerzone źrenice, potliwość i słowotok');
+    }
+    if (hasDepressant) {
+      reasons.push('Niewyraźna mowa, zaburzenia koordynacji, senność i spowolniony refleks');
+    }
+    if (hasCannabinoid) {
+      reasons.push('Wyraźnie przekrwione spojówki oraz nienaturalnie spowolnione reakcje');
+    }
+    if (hasComedown && reasons.length === 0) {
+      reasons.push('Nienaturalne rozbicie, zjazd psychofizyczny i dziwne reakcje');
+    }
+
+    const vitals = computeLiveHealthVitals(save);
+    if (vitals.drivingImpairmentPct >= 35 && !reasons.some((r) => r.includes('koordynacji'))) {
+      reasons.push(`Wyraźne upośledzenie psychofizyczne i reakcji (wskaźnik zaburzeń ${vitals.drivingImpairmentPct}%)`);
+    }
+  } else {
+    const amphDyn = computeAmphetamineDynamicIntensity(sub);
+    const cannDyn = computeCannabisDynamicIntensity(sub);
+    if (sub.powderOverdoseActive || amphDyn.intensity >= 0.55) {
+      reasons.push('Widoczne silne pobudzenie ruchowe, rozszerzone źrenice i słowotok');
+    } else if (amphDyn.intensity <= -0.35) {
+      reasons.push('Nienaturalne rozbicie, zjazd psychofizyczny i dziwne reakcje');
+    } else if (cannDyn.intensity >= 0.58) {
+      reasons.push('Wyraźnie przekrwione spojówki oraz nienaturalnie spowolnione reakcje');
+    }
   }
 
   return {

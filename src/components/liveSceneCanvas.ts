@@ -14,6 +14,19 @@ import {
 } from '../game/trafficSignals';
 import { getBorderQueueVisualVehicles } from '../game/borderAndWholesale';
 import {
+  RACE_TRACK_ACCESS_ROAD_RECT,
+  RACE_TRACK_ASPHALT_HALF_W,
+  RACE_TRACK_GARAGE_RECT,
+  RACE_TRACK_GRAVEL_HALF_W,
+  RACE_TRACK_KERB_HALF_W,
+  RACE_TRACK_OFFICE_RECT,
+  RACE_TRACK_PADDOCK_RECT,
+  RACE_TRACK_PIT_APRON_RECT,
+  RACE_TRACK_SAMPLES,
+  RACE_TRACK_ZONE_BOUNDS,
+  type RaceTrackAiRacer,
+} from '../game/raceTrack';
+import {
   A2_COASTAL_EXTENSION_RECT,
   A2_EB_LANES,
   A2_TOLL_EAST_RECT,
@@ -562,6 +575,8 @@ export interface DrawablePlayerVehicle {
   bodyTypeLabel?: string;
   companyLiveryLabel?: string;
   truckBrand?: TruckBrand;
+  engineRunning?: boolean;
+  isElectric?: boolean;
 }
 
 export function drawRoundedRect(
@@ -9277,18 +9292,70 @@ export interface RenderLiveWorldArgs {
     isFinish: boolean;
     countdownSec: number;
   } | null;
+  /** Off-city Race Track live AI opponents & active session visual info */
+  raceTrackVisual?: {
+    aiRacers: RaceTrackAiRacer[];
+    activeSessionMode: 'solo' | 'race' | null;
+    countdownSec: number;
+  } | null;
   /** Persistent fading drift & burnout tire skid marks */
   skidMarks?: Array<{ x1: number; y1: number; x2: number; y2: number; alpha: number }>;
-  /** Visiting Blisko.pl dating partner rendered inside player's apartment/home */
+  /** Visiting or resident Blisko.pl dating partner rendered inside player's apartment/home */
   datingHomeGuest?: {
     profileId: string;
     name: string;
+    roleLabel?: string;
+    isResident?: boolean;
+    isMarried?: boolean;
+    pregnancyWeek?: number | null;
     shirtHex: string;
     headHex: string;
     hairHex: string;
     x: number;
     y: number;
     activityLabel: string;
+  } | null;
+  /** Player's children rendered inside the shared home */
+  datingHomeChildren?: Array<{
+    id: string;
+    name: string;
+    gender: 'boy' | 'girl';
+    ageYears: number;
+    ageMonths: number;
+    ageLabel: string;
+    moodEmoji: string;
+    shirtHex: string;
+    headHex: string;
+    hairHex: string;
+    accentHex: string;
+    mode: 'crib' | 'stroller' | 'home_play' | 'walk';
+    x: number;
+    y: number;
+    phase: number;
+  }>;
+  /** Player's children rendered on outdoor family walks */
+  datingWalkChildren?: Array<{
+    id: string;
+    name: string;
+    gender: 'boy' | 'girl';
+    ageYears: number;
+    ageMonths: number;
+    ageLabel: string;
+    moodEmoji: string;
+    shirtHex: string;
+    headHex: string;
+    hairHex: string;
+    accentHex: string;
+    mode: 'crib' | 'stroller' | 'home_play' | 'walk';
+    x: number;
+    y: number;
+    phase: number;
+  }>;
+  /** Active outdoor Blisko.pl companion link (holding hands / hugging aura) */
+  datingCompanionLink?: {
+    x: number;
+    y: number;
+    mode: 'standing' | 'walking' | 'holding_hands' | 'hugging';
   } | null;
   /** Player's & company's trucks operating in the live world (parked at base or executing AI dispatches) */
   companyLiveTrucks?: CompanyLiveTruckDrawable[];
@@ -11744,7 +11811,11 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     worldParticles = [],
     carMeetPhase = 'daytime',
     streetRaceVisual = null,
+    raceTrackVisual = null,
     datingHomeGuest = null,
+    datingHomeChildren = [],
+    datingWalkChildren = [],
+    datingCompanionLink = null,
     companyLiveTrucks = [],
   } = args;
 
@@ -12335,6 +12406,192 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         ctx.arc(fp.x, fp.y, 3.5, 0, Math.PI * 2);
         ctx.fill();
       }
+    }
+  }
+
+  // Off-City Race Track („Bursztyn Ring”) — South-West Rural Plains
+  {
+    const rtz = RACE_TRACK_ZONE_BOUNDS;
+    if (
+      rtz.x + rtz.w + 250 >= railVisMinX &&
+      rtz.x - 250 <= railVisMaxX &&
+      rtz.y + rtz.h + 250 >= railVisMinY &&
+      rtz.y - 250 <= railVisMaxY
+    ) {
+      // Access road from DW-400 to Paddock
+      const acc = RACE_TRACK_ACCESS_ROAD_RECT;
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(acc.x, acc.y, acc.w, acc.h + 12);
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([16, 14]);
+      ctx.beginPath();
+      ctx.moveTo(acc.x + acc.w / 2, acc.y + 8);
+      ctx.lineTo(acc.x + acc.w / 2, acc.y + acc.h);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Paddock & Pit Apron
+      const pad = RACE_TRACK_PADDOCK_RECT;
+      const apron = RACE_TRACK_PIT_APRON_RECT;
+      ctx.fillStyle = '#2d3748';
+      drawRoundedRect(ctx, pad.x, pad.y, pad.w, pad.h, 14);
+      ctx.fill();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.fillStyle = '#313b4b';
+      ctx.fillRect(apron.x, apron.y, apron.w, apron.h);
+
+      // Paddock parking bays & pit markings
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.42)';
+      ctx.lineWidth = 1.6;
+      for (let bx = pad.x + 110; bx <= pad.x + pad.w - 140; bx += 130) {
+        ctx.strokeRect(bx, pad.y + 115, 76, 48);
+      }
+      ctx.fillStyle = '#fde047';
+      ctx.font = '900 13px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        '🏁 PADDOCK · TOR WYŚCIGOWY „BURSZTYN RING” · JAZDA NA WŁASNE RYZYKO (BRAK AC)',
+        pad.x + pad.w / 2,
+        pad.y + 34
+      );
+
+      // Closed-loop racing circuit spline (tire wall, gravel trap, kerbs, racing asphalt)
+      const traceLoop = () => {
+        ctx.beginPath();
+        for (let i = 0; i < RACE_TRACK_SAMPLES.length; i++) {
+          const p = RACE_TRACK_SAMPLES[i];
+          if (i === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        }
+        ctx.closePath();
+      };
+
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      // Outer & inner red/white tire barrier lip
+      traceLoop();
+      ctx.strokeStyle = '#b91c1c';
+      ctx.lineWidth = RACE_TRACK_GRAVEL_HALF_W * 2 + 18;
+      ctx.stroke();
+      traceLoop();
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = RACE_TRACK_GRAVEL_HALF_W * 2 + 12;
+      ctx.setLineDash([28, 28]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Gravel runoff beds
+      traceLoop();
+      ctx.strokeStyle = '#a89f91';
+      ctx.lineWidth = RACE_TRACK_GRAVEL_HALF_W * 2;
+      ctx.stroke();
+
+      // Kerbs (red & white alternating)
+      traceLoop();
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = RACE_TRACK_KERB_HALF_W * 2;
+      ctx.stroke();
+      traceLoop();
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = RACE_TRACK_KERB_HALF_W * 2;
+      ctx.setLineDash([26, 26]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Racing tarmac
+      traceLoop();
+      ctx.strokeStyle = '#242c38';
+      ctx.lineWidth = RACE_TRACK_ASPHALT_HALF_W * 2;
+      ctx.stroke();
+
+      // Clean white track edges
+      traceLoop();
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+      ctx.lineWidth = RACE_TRACK_ASPHALT_HALF_W * 2 - 8;
+      ctx.stroke();
+      traceLoop();
+      ctx.strokeStyle = '#242c38';
+      ctx.lineWidth = RACE_TRACK_ASPHALT_HALF_W * 2 - 14;
+      ctx.stroke();
+
+      // Start / Finish checkered gantry & grid boxes
+      const sf = RACE_TRACK_SAMPLES[0];
+      if (sf) {
+        ctx.save();
+        ctx.translate(sf.x, sf.y);
+        ctx.rotate(sf.angle);
+        const sq = 12;
+        const rows = Math.floor((RACE_TRACK_ASPHALT_HALF_W * 2 - 12) / sq);
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < 2; c++) {
+            ctx.fillStyle = (r + c) % 2 === 0 ? '#ffffff' : '#090d16';
+            ctx.fillRect(
+              -sq + c * sq,
+              -RACE_TRACK_ASPHALT_HALF_W + 6 + r * sq,
+              sq,
+              sq
+            );
+          }
+        }
+        // Grid boxes behind start/finish line
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.78)';
+        ctx.lineWidth = 2;
+        for (let g = 0; g < 5; g++) {
+          const gx = -46 - g * 58;
+          const gy = g % 2 === 0 ? -28 : 18;
+          ctx.strokeRect(gx - 22, gy - 12, 44, 24);
+        }
+        // Overhead bridge gantry
+        ctx.fillStyle = '#0f172a';
+        drawRoundedRect(ctx, -14, -RACE_TRACK_ASPHALT_HALF_W - 14, 28, RACE_TRACK_ASPHALT_HALF_W * 2 + 28, 6);
+        ctx.fill();
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // Track Office & Rental Garages Buildings
+      const off = RACE_TRACK_OFFICE_RECT;
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      drawRoundedRect(ctx, off.x + 6, off.y + 6, off.w, off.h, 10);
+      ctx.fill();
+      ctx.fillStyle = '#1e293b';
+      drawRoundedRect(ctx, off.x, off.y, off.w, off.h, 10);
+      ctx.fill();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '900 13px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('🎟️ BIURO TORU & KASA OKRĄŻEŃ', off.x + off.w / 2, off.y + off.h / 2 - 4);
+      ctx.fillStyle = '#fde047';
+      ctx.font = '800 10px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('BILETY · WYŚCIGI · PIT-STOP BEZ AC', off.x + off.w / 2, off.y + off.h / 2 + 15);
+
+      const gar = RACE_TRACK_GARAGE_RECT;
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      drawRoundedRect(ctx, gar.x + 6, gar.y + 6, gar.w, gar.h, 10);
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      drawRoundedRect(ctx, gar.x, gar.y, gar.w, gar.h, 10);
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = '900 13px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('🏎️ BOKSY WYNAJMU AUT TOROWYCH', gar.x + gar.w / 2, gar.y + gar.h / 2 - 4);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = '800 10px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('BMW M3 DRIFT · RS 3 · A45 S · GT3 · PISTA', gar.x + gar.w / 2, gar.y + gar.h / 2 + 15);
     }
   }
 
@@ -13342,14 +13599,38 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       });
     }
 
+    // Idle exhaust wisps when car is left running while parked
+    if (!playerVehicle.occupied && playerVehicle.engineRunning && !playerVehicle.isElectric) {
+      const exhaustDist = playerVehicle.isTruckCatC ? 46 : playerVehicle.motoCategory ? 26 : 40;
+      const rearX = playerVehicle.x - Math.cos(playerVehicle.angle) * exhaustDist;
+      const rearY = playerVehicle.y - Math.sin(playerVehicle.angle) * exhaustDist;
+      const sideX = -Math.sin(playerVehicle.angle) * 10;
+      const sideY = Math.cos(playerVehicle.angle) * 10;
+      for (let i = 0; i < 3; i += 1) {
+        const phase = (nowSec * 1.35 + i * 0.33) % 1;
+        const px = rearX + sideX - Math.cos(playerVehicle.angle) * (phase * 18);
+        const py = rearY + sideY - Math.sin(playerVehicle.angle) * (phase * 18) - phase * 6;
+        const puffR = 2.6 + phase * 4.4;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, (1 - phase) * 0.34);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.beginPath();
+        ctx.arc(px, py, puffR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    const distOwnVeh = Math.hypot(playerVehicle.x - player.x, playerVehicle.y - player.y);
+    const pvHalfY = playerVehicle.isTruckCatC
+      ? 44
+      : playerVehicle.motoCategory
+        ? 24
+        : Math.abs(Math.sin(playerVehicle.angle)) * 39 +
+          Math.abs(Math.cos(playerVehicle.angle)) * 19;
+    const hasNameTagVisible = Boolean(playerVehicle.label && distOwnVeh < VEHICLE_NAME_MAX_DIST);
+
     if (playerVehicle.label) {
-      const distOwnVeh = Math.hypot(playerVehicle.x - player.x, playerVehicle.y - player.y);
-      const pvHalfY = playerVehicle.isTruckCatC
-        ? 44
-        : playerVehicle.motoCategory
-          ? 24
-          : Math.abs(Math.sin(playerVehicle.angle)) * 39 +
-            Math.abs(Math.cos(playerVehicle.angle)) * 19;
       drawVehicleBrandModelTag(
         playerVehicle.x,
         playerVehicle.y - pvHalfY - 8,
@@ -13358,6 +13639,42 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         playerVehicle.occupied ? 'rgba(56, 189, 248, 0.92)' : 'rgba(250, 204, 21, 0.85)',
         playerVehicle.highlight || playerVehicle.occupied
       );
+    }
+
+    // Small floating tag directly above parked vehicle when player left the engine running
+    if (!playerVehicle.occupied && playerVehicle.engineRunning && distOwnVeh < 920) {
+      const idleAlpha =
+        distOwnVeh <= 680 ? 1 : Math.max(0, 1 - (distOwnVeh - 680) / (920 - 680));
+      if (idleAlpha > 0.04) {
+        const badgeText = 'Auto odpalone';
+        const badgeYTop = playerVehicle.y - pvHalfY - (hasNameTagVisible ? 28 : 8);
+        ctx.save();
+        ctx.globalAlpha = idleAlpha;
+        ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const tw = ctx.measureText(badgeText).width;
+        const bw = tw + 22;
+        const bh = 16;
+        const bx = playerVehicle.x - bw / 2;
+        const by = badgeYTop - bh;
+        ctx.fillStyle = 'rgba(6, 28, 22, 0.9)';
+        drawRoundedRect(ctx, bx, by, bw, bh, 6);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.9)';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+
+        const dotPulse = 0.55 + 0.45 * Math.sin(nowSec * 5.2);
+        ctx.fillStyle = `rgba(52, 211, 153, ${dotPulse.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(bx + 8, by + bh / 2, 2.7, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#a7f3d0';
+        ctx.fillText(badgeText, playerVehicle.x + 5, by + bh / 2 + 0.5);
+        ctx.restore();
+      }
     }
   }
 
@@ -14337,19 +14654,221 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.closePath();
     ctx.fill();
 
-    const guestLabel = `❤️ ${datingHomeGuest.name} (${datingHomeGuest.activityLabel})`;
-    const gw = Math.max(118, Math.min(220, guestLabel.length * 5.6 + 18));
-    ctx.fillStyle = 'rgba(76, 5, 25, 0.94)';
+    const prefixIcon = datingHomeGuest.isMarried ? '💍' : datingHomeGuest.isResident ? '🏠❤️' : '❤️';
+    const rolePrefix = datingHomeGuest.isResident && datingHomeGuest.roleLabel ? `${datingHomeGuest.roleLabel}: ` : '';
+    const pregSuffix =
+      typeof datingHomeGuest.pregnancyWeek === 'number' && datingHomeGuest.pregnancyWeek > 0
+        ? ` · 🤰 ${datingHomeGuest.pregnancyWeek}t`
+        : '';
+    const guestLabel = `${prefixIcon} ${rolePrefix}${datingHomeGuest.name} (${datingHomeGuest.activityLabel})${pregSuffix}`;
+    const gw = Math.max(128, Math.min(280, guestLabel.length * 5.4 + 20));
+    ctx.fillStyle = datingHomeGuest.isResident ? 'rgba(69, 10, 48, 0.94)' : 'rgba(76, 5, 25, 0.94)';
     drawRoundedRect(ctx, -gw / 2, -34, gw, 17, 6);
     ctx.fill();
-    ctx.strokeStyle = '#fb7185';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = datingHomeGuest.isMarried ? '#fcd34d' : '#fb7185';
+    ctx.lineWidth = 1.25;
     ctx.stroke();
     ctx.fillStyle = '#ffe4e6';
     ctx.font = '800 8.5px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(guestLabel, 0, -23, gw - 10);
     ctx.restore();
+  }
+
+  // Helper to render family children indoors (crib / play) and outdoors (stroller / walk)
+  const renderFamilyChild = (
+    child: NonNullable<typeof datingHomeChildren>[number]
+  ) => {
+    ctx.save();
+    const bob =
+      child.mode === 'home_play'
+        ? Math.sin(nowSec * 3.1 + child.phase) * 2.2
+        : child.mode === 'walk'
+          ? Math.sin(nowSec * 4.5 + child.phase) * 1.4
+          : Math.sin(nowSec * 1.8 + child.phase) * 0.5;
+    const wanderX =
+      child.mode === 'home_play'
+        ? Math.cos(nowSec * 1.15 + child.phase) * 4.5
+        : 0;
+    ctx.translate(child.x + wanderX, child.y + bob);
+
+    if (child.mode === 'crib') {
+      // Cozy wooden baby crib
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      drawRoundedRect(ctx, -12, -8, 26, 18, 4);
+      ctx.fill();
+      ctx.fillStyle = '#92400e';
+      drawRoundedRect(ctx, -13, -10, 26, 18, 4);
+      ctx.fill();
+      ctx.fillStyle = '#fef3c7';
+      drawRoundedRect(ctx, -10.5, -7.5, 21, 13, 3);
+      ctx.fill();
+      // Blanket
+      ctx.fillStyle = child.accentHex;
+      drawRoundedRect(ctx, -10.5, -1, 21, 6.5, 2.5);
+      ctx.fill();
+      // Tiny baby head
+      ctx.fillStyle = child.headHex;
+      ctx.beginPath();
+      ctx.arc(0, -3.5, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = child.hairHex;
+      ctx.beginPath();
+      ctx.arc(0, -4.6, 3.2, Math.PI, Math.PI * 2);
+      ctx.fill();
+      // Crib bars highlight
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 1;
+      for (let bx = -9; bx <= 9; bx += 6) {
+        ctx.beginPath();
+        ctx.moveTo(bx, -9.5);
+        ctx.lineTo(bx, 7.5);
+        ctx.stroke();
+      }
+    } else if (child.mode === 'stroller') {
+      // Cute outdoor baby stroller (wózek dziecięcy)
+      ctx.fillStyle = 'rgba(0,0,0,0.32)';
+      ctx.beginPath();
+      ctx.ellipse(0, 5, 11, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Wheels
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(-8, 6, 3, 0, Math.PI * 2);
+      ctx.arc(8, 6, 3, 0, Math.PI * 2);
+      ctx.arc(-8, -4, 2.4, 0, Math.PI * 2);
+      ctx.arc(8, -4, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      // Basket & blanket
+      ctx.fillStyle = '#1e293b';
+      drawRoundedRect(ctx, -9, -8, 18, 16, 6);
+      ctx.fill();
+      ctx.fillStyle = child.accentHex;
+      drawRoundedRect(ctx, -7, -6, 14, 12, 4);
+      ctx.fill();
+      // Canopy hood
+      ctx.fillStyle = child.shirtHex;
+      ctx.beginPath();
+      ctx.arc(0, -5, 7, Math.PI, Math.PI * 2);
+      ctx.closePath();
+      ctx.fill();
+      // Baby peeking out
+      ctx.fillStyle = child.headHex;
+      ctx.beginPath();
+      ctx.arc(0, 0.5, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Age-scaled toddler / kid / teen
+      const sc =
+        child.ageYears <= 3 ? 0.62 : child.ageYears <= 7 ? 0.72 : child.ageYears <= 12 ? 0.82 : 0.92;
+      ctx.strokeStyle = `rgba(251, 191, 36, ${0.42 + Math.sin(nowSec * 3.2 + child.phase) * 0.16})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 14 * sc + 3, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.save();
+      ctx.scale(sc, sc);
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
+      ctx.beginPath();
+      ctx.ellipse(1, 3, 8.5, 9.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = child.shirtHex;
+      drawRoundedRect(ctx, -6.5, -8.5, 13, 17, 5);
+      ctx.fill();
+
+      ctx.fillStyle = child.headHex;
+      ctx.beginPath();
+      ctx.arc(0, 0, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = child.hairHex;
+      ctx.beginPath();
+      ctx.arc(-0.5, -1, 6, Math.PI * 0.45, Math.PI * 1.65);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const label = `${child.moodEmoji} ${child.name} (${child.ageLabel})`;
+    const lw = Math.max(76, Math.min(165, label.length * 5.2 + 14));
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    drawRoundedRect(ctx, -lw / 2, -28, lw, 14, 5);
+    ctx.fill();
+    ctx.strokeStyle = child.accentHex;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, 0, -18.5, lw - 8);
+    ctx.restore();
+  };
+
+  // Render children inside the shared home
+  if (isInsideHome && datingHomeChildren.length > 0) {
+    for (const child of datingHomeChildren) {
+      renderFamilyChild(child);
+    }
+  }
+
+  // Render children on outdoor family walks
+  if (!isInsideHome && datingWalkChildren.length > 0 && !player.hiddenInVehicle) {
+    for (const child of datingWalkChildren) {
+      renderFamilyChild(child);
+    }
+  }
+
+  // Romantic link between player and active Blisko.pl partner (holding hands / hugging)
+  if (!isInsideHome && datingCompanionLink && !player.hiddenInVehicle) {
+    const mx = (player.x + datingCompanionLink.x) / 2;
+    const my = (player.y + datingCompanionLink.y) / 2;
+    const dist = Math.hypot(datingCompanionLink.x - player.x, datingCompanionLink.y - player.y);
+    if (dist < 110) {
+      ctx.save();
+      if (datingCompanionLink.mode === 'holding_hands') {
+        // Warm joined hands line + hand clasp node
+        ctx.strokeStyle = 'rgba(251, 113, 133, 0.9)';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(player.x, player.y + 1);
+        ctx.lineTo(datingCompanionLink.x, datingCompanionLink.y + 1);
+        ctx.stroke();
+
+        ctx.fillStyle = '#fde2c8';
+        ctx.beginPath();
+        ctx.arc(mx, my + 1, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fb7185';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Gently bobbing heart between hands
+        const hy = my - 18 + Math.sin(nowSec * 3.8) * 3.2;
+        ctx.fillStyle = '#fb7185';
+        ctx.font = '11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('❤️', mx, hy);
+      } else if (datingCompanionLink.mode === 'hugging') {
+        const pulse = 0.55 + Math.sin(nowSec * 4.5) * 0.25;
+        ctx.strokeStyle = `rgba(244, 63, 94, ${pulse})`;
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.14)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(mx, my, 20 + Math.sin(nowSec * 4) * 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = '12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('❤️', mx, my - 20 - Math.abs(Math.sin(nowSec * 2.5)) * 6);
+        ctx.font = '9px sans-serif';
+        ctx.fillText('💕', mx + 12, my - 14 - Math.abs(Math.cos(nowSec * 2.1)) * 7);
+      }
+      ctx.restore();
+    }
   }
 
   // ========================
@@ -14417,6 +14936,37 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.textAlign = 'center';
     ctx.fillText(`🏎️ RYWAL · ${streetRaceVisual.rivalLabel}`, streetRaceVisual.rivalX, streetRaceVisual.rivalY - 32.5);
     ctx.restore();
+  }
+
+  // Off-City Race Track Live AI Participant Cars
+  if (raceTrackVisual && raceTrackVisual.aiRacers.length > 0) {
+    for (const ai of raceTrackVisual.aiRacers) {
+      drawTopDownCar(ctx, {
+        x: ai.x,
+        y: ai.y,
+        length: 58,
+        width: 29,
+        angle: ai.angle,
+        paintHex: ai.paintHex,
+        carClass: 'sport',
+        headlightsOn: true,
+        drlOn: true,
+        braking: false,
+        highlight: true,
+        highlightColor: 'rgba(250, 204, 21, 0.85)',
+      });
+      ctx.save();
+      ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      const lbl = `${ai.driverName} · Okr. ${ai.lapsCompleted + 1}`;
+      const lw = Math.max(96, ctx.measureText(lbl).width + 14);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      drawRoundedRect(ctx, ai.x - lw / 2, ai.y - 43, lw, 18, 5);
+      ctx.fill();
+      ctx.fillStyle = '#fde047';
+      ctx.fillText(lbl, ai.x, ai.y - 30.5);
+      ctx.restore();
+    }
   }
 
   drawTopDownCharacter(ctx, player, nowSec);

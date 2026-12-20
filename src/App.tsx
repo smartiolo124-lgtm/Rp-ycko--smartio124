@@ -5,8 +5,10 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   Backpack,
   Briefcase,
+  Building2,
   Calendar,
   CandlestickChart,
   Car,
@@ -16,6 +18,7 @@ import {
   Factory,
   FolderArchive,
   FolderKanban,
+  GraduationCap,
   LayoutDashboard,
   Lock,
   Menu,
@@ -59,8 +62,16 @@ import { AdulthoodHousingModals } from './components/AdulthoodHousingModals';
 import { RealEstatePanel } from './components/RealEstatePanel';
 import { SaveSlotsView } from './components/SaveSlotsView';
 import { PhoneAppId, SmartphoneOverlay } from './components/SmartphoneOverlay';
+import { MyHealthPanelModal } from './components/MyHealthPanelModal';
+import { OverdoseEmergencyModal } from './components/OverdoseEmergencyModal';
+import { DeathScreenModal } from './components/DeathScreenModal';
+import { SchoolInteriorModal } from './components/SchoolInteriorModal';
+import { computeLiveHealthVitals } from './game/psychoactiveEngine';
 import { evaluateParentsAutoEviction } from './game/adulthoodHousing';
-import { syncMordDocumentIssuanceTimer } from './game/mordSystem';
+import {
+  autoGrantDrivingLicenseIfEligible,
+  syncMordDocumentIssuanceTimer,
+} from './game/mordSystem';
 import { advanceBankAmlCasesOnClock } from './game/bankAmlSystem';
 import { syncIdlingTheftOwnerDiscoveryTimer } from './game/carjackingSystem';
 import { SmugglingRouteModal } from './components/SmugglingRouteModal';
@@ -92,9 +103,11 @@ import {
   advanceDays,
   advanceGameMinutes,
   calculateJobPayroll,
+  choosePrimaryOnlyEducation,
   createNewSaveGame,
   dismissLegalNotice,
   dismissParentCarPromiseNotice,
+  enrollInSecondarySchool,
   executeScheduledWorkShift,
   formatLegalRemainingTime,
   formatPrisonDurationDaysPL,
@@ -106,6 +119,8 @@ import {
   setPhoneChargingState,
   shouldTriggerScheduledWorkShift,
 } from './game/engine';
+import { getSecondaryProgramsByTrack, SECONDARY_SCHOOL_TRACKS } from './game/school';
+import type { TruckingSubTab } from './game/truckingTypes';
 import { getAddictionBadgeInfo } from './game/addiction';
 import { getHappinessStageInfo, HAPPINESS_STAGES } from './game/happiness';
 import { loadSlotsStore, persistSlotsStore } from './game/storage';
@@ -226,10 +241,21 @@ export default function App() {
   const [manualMoveOutModalOpen, setManualMoveOutModalOpen] = useState(false);
   const [realEstateOffersModalOpen, setRealEstateOffersModalOpen] = useState(false);
   const [exportProjectModalOpen, setExportProjectModalOpen] = useState(false);
+  const [myHealthModalOpen, setMyHealthModalOpen] = useState(false);
+  const [schoolPopoverOpen, setSchoolPopoverOpen] = useState(false);
+  const [schoolModalState, setSchoolModalState] = useState<{ open: boolean; picker: boolean }>({
+    open: false,
+    picker: false,
+  });
+  const [truckingSubTabReq, setTruckingSubTabReq] = useState<{
+    tab: TruckingSubTab;
+    nonce: number;
+  } | null>(null);
 
   const moodPopoverRef = useRef<HTMLDivElement | null>(null);
   const addictionPopoverRef = useRef<HTMLDivElement | null>(null);
   const dateSpeedPopoverRef = useRef<HTMLDivElement | null>(null);
+  const schoolPopoverRef = useRef<HTMLDivElement | null>(null);
   const lastToastSlotIdRef = useRef<SlotId | null>(null);
   const lastShownHappinessIdRef = useRef<string | null>(null);
   const happinessToastTimerRef = useRef<number | null>(null);
@@ -251,6 +277,7 @@ export default function App() {
     store.activeSlotId !== null ? store.slots[store.activeSlotId] : null;
   const activeSlotId = store.activeSlotId;
   const [isLiveSceneDriving, setIsLiveSceneDriving] = useState(false);
+  const [isInsideCasinoBuilding, setIsInsideCasinoBuilding] = useState(false);
   const [liveSceneVehicleTimeMode, setLiveSceneVehicleTimeMode] = useState<
     'none' | 'manual' | 'autopilot_or_passenger'
   >('none');
@@ -551,7 +578,7 @@ export default function App() {
       setStore((prev) => {
         if (prev.activeSlotId === null) return prev;
         const current = prev.slots[prev.activeSlotId];
-        if (!current) return prev;
+        if (!current || current.careerEnded) return prev;
         const wasInPrison = isPlayerInPrison(current);
         let ticked = advanceGameMinutes(current, minutesPerTick, {
           phoneOpen: phoneUiStateRef.current.isOpen,
@@ -664,6 +691,11 @@ export default function App() {
       working = sync.nextState;
       didChange = true;
     }
+    const autoLicenseSync = autoGrantDrivingLicenseIfEligible(working);
+    if (autoLicenseSync.changed) {
+      working = autoLicenseSync.nextState;
+      didChange = true;
+    }
     const amlSync = advanceBankAmlCasesOnClock(working);
     if (amlSync.changed) {
       working = amlSync.nextState;
@@ -688,7 +720,13 @@ export default function App() {
         [working.slotId]: working,
       },
     }));
-  }, [activeSave?.slotId, activeSave?.currentDate, activeSave?.currentTimeMinutes]);
+  }, [
+    activeSave?.slotId,
+    activeSave?.currentDate,
+    activeSave?.currentTimeMinutes,
+    activeSave?.startPreferences?.autoDrivingLicenseEnabled,
+    activeSave?.startPreferences?.autoDrivingLicenseCategory,
+  ]);
 
   // Close mood popover on click outside or Escape
   useEffect(() => {
@@ -752,6 +790,27 @@ export default function App() {
       document.removeEventListener('keydown', handleKey);
     };
   }, [dateSpeedPopoverOpen]);
+
+  // Close school popover on click outside or Escape
+  useEffect(() => {
+    if (!schoolPopoverOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (schoolPopoverRef.current && !schoolPopoverRef.current.contains(e.target as Node)) {
+        setSchoolPopoverOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSchoolPopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [schoolPopoverOpen]);
 
   // Show subtle floating toast whenever a new happiness event occurs in active save
   const activeNoticeId = activeSave?.lastHappinessNotice?.id ?? null;
@@ -1000,96 +1059,16 @@ export default function App() {
     );
   }
 
-  // Permanent Game Over screen when character died in a high-speed crash without seatbelts
+  // Permanent ZGON screen (no continue, hospital revive, or backup restore allowed)
   if (activeSave.careerEnded) {
-    const ended = activeSave.careerEnded;
     return (
-      <div className="min-h-screen w-full flex items-center justify-center bg-[#090406] text-slate-100 p-4 select-none">
-        <div className="max-w-lg w-full rounded-2xl border border-rose-500/45 bg-slate-950/95 p-6 sm:p-8 shadow-2xl space-y-5 text-center">
-          <div className="mx-auto w-16 h-16 rounded-full bg-rose-500/15 border border-rose-500/40 flex items-center justify-center text-3xl">
-            ☠️
-          </div>
-          <div className="space-y-1.5">
-            <p className="text-xs font-black uppercase tracking-[0.22em] text-rose-400">
-              Koniec Kariery
-            </p>
-            <h1 className="font-display text-2xl sm:text-3xl font-black text-white">
-              {ended.reason === 'murdered_in_robbery'
-                ? `${activeSave.playerName} zginął(ęła) podczas napadu`
-                : `${activeSave.playerName} zginął(ęła) w wypadku`}
-            </h1>
-            <p className="text-sm text-slate-300 leading-relaxed">
-              {ended.summary}
-            </p>
-          </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 text-left text-xs space-y-2">
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-400">Data zdarzenia</span>
-              <span className="font-mono font-bold text-slate-100">{ended.date}</span>
-            </div>
-            {ended.reason === 'murdered_in_robbery' ? (
-              <>
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-400">Przyczyna śmierci</span>
-                  <span className="font-bold text-rose-400">Nocny napad rabunkowy</span>
-                </div>
-                {ended.killerDesc && (
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-400">Sprawca / sprawcy</span>
-                    <span className="font-bold text-slate-100 text-right">{ended.killerDesc}</span>
-                  </div>
-                )}
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-400">Miejsce</span>
-                  <span className="font-medium text-slate-200 text-right">{ended.locationLabel}</span>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-400">Pojazd</span>
-                  <span className="font-bold text-slate-100 truncate">{ended.carLabel}</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-400">Prędkość zderzenia</span>
-                  <span className="font-mono font-bold text-rose-400">{ended.speedKmh} km/h</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-400">Miejsce</span>
-                  <span className="font-medium text-slate-200 truncate">{ended.locationLabel}</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-400">Pasy bezpieczeństwa</span>
-                  <span className="font-bold text-rose-400">
-                    {ended.hadSeatbelt ? 'Zapięte' : 'NIEZAPIĘTE'}
-                  </span>
-                </div>
-              </>
-            )}
-          </div>
-          <p className="text-xs text-slate-400">
-            Ta kariera została zakończona na stałe i nie można jej kontynuować.
-          </p>
-          <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setStore((prev) => ({ ...prev, activeSlotId: null }));
-              }}
-              className="flex-1 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-100 px-4 py-2.5 text-sm font-bold cursor-pointer transition"
-            >
-              Wybór slotów
-            </button>
-            <button
-              type="button"
-              onClick={() => handleResetSlot(activeSave.slotId)}
-              className="flex-1 rounded-xl bg-rose-600 hover:bg-rose-500 text-white px-4 py-2.5 text-sm font-black cursor-pointer transition"
-            >
-              Usuń zapis i nowa gra
-            </button>
-          </div>
-        </div>
-      </div>
+      <DeathScreenModal
+        save={activeSave}
+        onStartNewGame={() => handleResetSlot(activeSave.slotId)}
+        onOpenSlots={() => {
+          setStore((prev) => ({ ...prev, activeSlotId: null }));
+        }}
+      />
     );
   }
 
@@ -1182,23 +1161,61 @@ export default function App() {
     }
   }
 
+  const hasTransportCompany = Boolean(activeSave?.trucking?.company?.founded);
+  const hasManufacturingCompany = Boolean(activeSave?.manufacturing?.status === 'active');
+  const ownsAnyCompany = hasTransportCompany || hasManufacturingCompany;
+
   const navItems: Array<{
+    key: string;
     id: ActiveTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     adultOnly?: boolean;
+    onSelect?: () => void;
+    isActive?: boolean;
   }> = [
-    { id: 'me', label: 'JA', icon: User },
-    { id: 'live', label: 'Na żywo', icon: Video },
-    { id: 'overview', label: 'CZAS', icon: LayoutDashboard },
-    { id: 'inventory', label: `Ekwipunek (${backpackCount})`, icon: Backpack },
-    { id: 'garage', label: 'Garaż i Salony 3D', icon: Car },
-    { id: 'hideout', label: 'Dziupla poza miastem', icon: Warehouse },
-    { id: 'parents', label: 'Rodzice (AI)', icon: MessageSquareHeart },
-    { id: 'work', label: 'Praca', icon: Briefcase },
-    { id: 'trucking', label: 'Praca – Transport ciężarowy', icon: Truck },
-    { id: 'manufacturing', label: 'Własna firma (Produkcja)', icon: Factory },
-    { id: 'slots', label: 'Zapisy / 3 Sloty', icon: FolderKanban },
+    { key: 'me', id: 'me', label: 'JA', icon: User },
+    { key: 'live', id: 'live', label: 'Na żywo', icon: Video },
+    { key: 'overview', id: 'overview', label: 'CZAS', icon: LayoutDashboard },
+    { key: 'inventory', id: 'inventory', label: `Ekwipunek (${backpackCount})`, icon: Backpack },
+    { key: 'garage', id: 'garage', label: 'Garaż i Salony 3D', icon: Car },
+    { key: 'hideout', id: 'hideout', label: 'Dziupla poza miastem', icon: Warehouse },
+    { key: 'parents', id: 'parents', label: 'Rodzice (AI)', icon: MessageSquareHeart },
+    { key: 'work', id: 'work', label: 'Praca', icon: Briefcase },
+    {
+      key: 'trucking',
+      id: 'trucking',
+      label: 'Praca – Transport ciężarowy',
+      icon: Truck,
+      isActive: activeTab === 'trucking' && truckingSubTabReq?.tab !== 'company',
+      onSelect: () => {
+        setTruckingSubTabReq({ tab: 'credentials', nonce: Date.now() });
+        setActiveTab('trucking');
+      },
+    },
+    ...(ownsAnyCompany
+      ? [
+          {
+            key: 'my_company',
+            id: (hasTransportCompany ? 'trucking' : 'manufacturing') as ActiveTab,
+            label: 'Moja firma',
+            icon: Building2,
+            isActive: hasTransportCompany
+              ? activeTab === 'trucking' && truckingSubTabReq?.tab === 'company'
+              : activeTab === 'manufacturing',
+            onSelect: () => {
+              if (hasTransportCompany) {
+                setTruckingSubTabReq({ tab: 'company', nonce: Date.now() });
+                setActiveTab('trucking');
+              } else {
+                setActiveTab('manufacturing');
+              }
+            },
+          },
+        ]
+      : []),
+    { key: 'manufacturing', id: 'manufacturing', label: 'Własna firma (Produkcja)', icon: Factory },
+    { key: 'slots', id: 'slots', label: 'Zapisy / 3 Sloty', icon: FolderKanban },
   ];
 
   const renderSidebarContent = () => (
@@ -1240,14 +1257,18 @@ export default function App() {
         <nav className="p-3 space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
+            const active = item.isActive ?? activeTab === item.id;
             const locked = Boolean(item.adultOnly && !isAdult);
             return (
               <button
-                key={item.id}
+                key={item.key}
                 type="button"
                 onClick={() => {
-                  setActiveTab(item.id);
+                  if (item.onSelect) {
+                    item.onSelect();
+                  } else {
+                    setActiveTab(item.id);
+                  }
                   setMobileMenuOpen(false);
                 }}
                 className={`w-full flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
@@ -1487,15 +1508,16 @@ export default function App() {
                   aria-label={`Postać ${activeSave.playerName} — otwórz zakładkę Ja`}
                   className={`${
                     isLiveTab ? 'inline-flex' : 'inline-flex lg:hidden'
-                  } shrink-0 rounded-lg overflow-hidden border border-slate-300/80 dark:border-slate-600/80 shadow-sm hover:ring-2 hover:ring-sky-400/70 transition-all cursor-pointer`}
+                  } shrink-0 items-center justify-center bg-transparent border-0 shadow-none p-0 hover:scale-105 transition-transform cursor-pointer`}
                 >
                   <SaveCharacterAvatar
                     save={activeSave}
-                    variant="portrait"
+                    variant="full"
+                    transparent
                     className={
                       compactMobileDriveChrome
-                        ? 'h-8 w-8 sm:h-9 sm:w-9'
-                        : 'h-9 w-9 sm:h-10 sm:w-10'
+                        ? 'h-10 w-6 sm:h-11 sm:w-7'
+                        : 'h-12 w-7 sm:h-[52px] sm:w-8'
                     }
                   />
                 </button>
@@ -1511,6 +1533,7 @@ export default function App() {
                         setMoodPopoverOpen((o) => !o);
                         setAddictionPopoverOpen(false);
                         setDateSpeedPopoverOpen(false);
+                        setSchoolPopoverOpen(false);
                         gameAudio.playClick();
                       }}
                       title={`${headerMoodInfo.emoji} ${headerMoodInfo.displayLabel} (${headerMoodInfo.value}%) — ${headerMoodInfo.gameplayEffect}`}
@@ -1633,6 +1656,183 @@ export default function App() {
                       </div>
                     )}
                   </div>
+
+                  {(() => {
+                    const liveVitals = computeLiveHealthVitals(activeSave);
+                    const cls =
+                      liveVitals.currentThreatLevel === 'krytyczny'
+                        ? 'border-rose-500/70 bg-rose-500/15 text-rose-700 dark:text-rose-200'
+                        : liveVitals.currentThreatLevel === 'wysoki'
+                          ? 'border-amber-500/70 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                          : 'border-emerald-500/45 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200';
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMyHealthModalOpen(true);
+                          setMoodPopoverOpen(false);
+                          setAddictionPopoverOpen(false);
+                          setDateSpeedPopoverOpen(false);
+                          setSchoolPopoverOpen(false);
+                          gameAudio.playClick();
+                        }}
+                        title={`MOJE ZDROWIE: ${liveVitals.overallHealthPct}% — ${liveVitals.currentThreatLabel}`}
+                        aria-label={`Moje zdrowie: ${liveVitals.overallHealthPct}%`}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] sm:text-xs font-semibold leading-none whitespace-nowrap transition-all hover:brightness-95 dark:hover:brightness-110 cursor-pointer shrink-0 ${cls}`}
+                      >
+                        <Activity className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                        <span>MOJE ZDROWIE</span>
+                        <span className="hidden sm:inline font-mono tabular-nums opacity-85">
+                          {liveVitals.overallHealthPct}%
+                        </span>
+                      </button>
+                    );
+                  })()}
+
+                  {/* Quick School Selector in Toolbar */}
+                  {(() => {
+                    const trackShort = activeSave.schoolEnrollmentPending
+                      ? 'Wybierz szkołę'
+                      : activeSave.inSchool
+                        ? activeSave.secondarySchoolTrack === 'liceum'
+                          ? 'Liceum'
+                          : activeSave.secondarySchoolTrack === 'technikum'
+                            ? 'Technikum'
+                            : activeSave.secondarySchoolTrack === 'zawodowka'
+                              ? 'Zawodówka'
+                              : 'Szkoła'
+                        : activeSave.graduatedHighSchool
+                          ? 'Absolwent'
+                          : 'Tylko podstawówka';
+                    const toneCls = activeSave.schoolEnrollmentPending
+                      ? 'border-amber-500/70 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                      : activeSave.inSchool
+                        ? 'border-sky-500/50 bg-sky-500/10 text-sky-800 dark:text-sky-200'
+                        : 'border-slate-400/50 bg-slate-500/10 text-slate-700 dark:text-slate-200';
+                    return (
+                      <div ref={schoolPopoverRef} className="relative inline-flex items-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSchoolPopoverOpen((o) => !o);
+                            setMoodPopoverOpen(false);
+                            setAddictionPopoverOpen(false);
+                            setDateSpeedPopoverOpen(false);
+                            gameAudio.playClick();
+                          }}
+                          title="Wybór szkoły lub zakończenie edukacji na szkole podstawowej"
+                          aria-label={`Szkoła: ${trackShort}`}
+                          aria-expanded={schoolPopoverOpen}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] sm:text-xs font-semibold leading-none whitespace-nowrap transition-all hover:brightness-95 dark:hover:brightness-110 cursor-pointer shrink-0 ${toneCls}`}
+                        >
+                          <GraduationCap className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                          <span>{trackShort}</span>
+                        </button>
+
+                        {schoolPopoverOpen && (
+                          <div className="absolute left-0 top-full mt-2 z-50 w-72 rounded-2xl border border-[#E2E8F0] dark:border-[#2e3e50] bg-white dark:bg-[#18232e] p-3 shadow-2xl space-y-2.5 text-left">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                  Edukacja i wybór szkoły
+                                </p>
+                                <p className="text-xs font-bold text-slate-900 dark:text-white mt-0.5 truncate">
+                                  {activeSave.schoolEnrollmentPending
+                                    ? 'Po 8. klasie — wybierz dalszą drogę'
+                                    : activeSave.inSchool
+                                      ? `${activeSave.secondarySchoolProgramName || trackShort} (kl. ${activeSave.schoolYear})`
+                                      : activeSave.graduatedHighSchool
+                                        ? 'Ukończona szkoła średnia'
+                                        : 'Ukończona tylko szkoła podstawowa'}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setSchoolPopoverOpen(false)}
+                                className="rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                                aria-label="Zamknij wybór szkoły"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              {SECONDARY_SCHOOL_TRACKS.map((track) => {
+                                const firstProg = getSecondaryProgramsByTrack(track.id)[0];
+                                const isCurrentTrack =
+                                  activeSave.inSchool && activeSave.secondarySchoolTrack === track.id;
+                                return (
+                                  <button
+                                    key={track.id}
+                                    type="button"
+                                    onClick={() => {
+                                      if (!firstProg) return;
+                                      const res = enrollInSecondarySchool(activeSave, firstProg.id);
+                                      if (!res.error) handleUpdateActiveSave(res.nextState);
+                                      setSchoolPopoverOpen(false);
+                                      gameAudio.playClick();
+                                    }}
+                                    className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                                      isCurrentTrack
+                                        ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/50 text-sky-900 dark:text-sky-100 font-bold'
+                                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                    }`}
+                                  >
+                                    <span className="truncate">{track.shortLabel}</span>
+                                    <span className="font-mono text-[10px] opacity-75 shrink-0">
+                                      {track.durationYears} l.
+                                    </span>
+                                  </button>
+                                );
+                              })}
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = choosePrimaryOnlyEducation(activeSave);
+                                  if (!res.error) handleUpdateActiveSave(res.nextState);
+                                  setSchoolPopoverOpen(false);
+                                  gameAudio.playClick();
+                                }}
+                                className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+                                  !activeSave.inSchool && !activeSave.schoolEnrollmentPending && !activeSave.graduatedHighSchool
+                                    ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-100 font-bold'
+                                    : 'border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-950/60'
+                                }`}
+                              >
+                                Nie chodzę do szkoły (tylko podstawówka)
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-200 dark:border-slate-700">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSchoolPopoverOpen(false);
+                                  setSchoolModalState({ open: true, picker: true });
+                                  gameAudio.playClick();
+                                }}
+                                className="rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                              >
+                                Wszystkie kierunki
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSchoolPopoverOpen(false);
+                                  setSchoolModalState({ open: true, picker: false });
+                                  gameAudio.playClick();
+                                }}
+                                className="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Wejdź do szkoły
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] mt-0.5 min-w-0">
                   <span className="text-[#475569] dark:text-slate-400 font-medium whitespace-nowrap shrink-0">
@@ -1646,6 +1846,7 @@ export default function App() {
                         setAddictionPopoverOpen((o) => !o);
                         setMoodPopoverOpen(false);
                         setDateSpeedPopoverOpen(false);
+                        setSchoolPopoverOpen(false);
                         gameAudio.playClick();
                       }}
                       title={`Uzależnienie: ${headerAddictionInfo.label} (${headerAddictionInfo.level}%)${
@@ -1798,6 +1999,7 @@ export default function App() {
                     setDateSpeedPopoverOpen((o) => !o);
                     setMoodPopoverOpen(false);
                     setAddictionPopoverOpen(false);
+                    setSchoolPopoverOpen(false);
                     gameAudio.playClick();
                   }}
                   title={`Aktualna data: ${formatDatePL(activeSave.currentDate)} · Kliknij, aby zmienić przyspieszenie czasu (${formatTimeSpeedLabel(activeTimeSpeed)})`}
@@ -2029,6 +2231,7 @@ export default function App() {
             onExpandToLive={() => setActiveTab('live')}
             onOpenMSad={() => openPhoneTo('msad')}
             onOpenCasino={() => setActiveTab('casino')}
+            onInsideCasinoChange={setIsInsideCasinoBuilding}
             onOpenMordApp={() => openPhoneTo('mord')}
             onAutoWorkRunningChange={setAutoWorkRunning}
             onDrivingModeChange={setIsLiveSceneDriving}
@@ -2091,7 +2294,12 @@ export default function App() {
             <WorkView save={activeSave} onUpdateSave={handleUpdateActiveSave} />
           )}
           {activeTab === 'trucking' && (
-            <TruckingCareerView save={activeSave} onUpdateSave={handleUpdateActiveSave} />
+            <TruckingCareerView
+              save={activeSave}
+              onUpdateSave={handleUpdateActiveSave}
+              requestedSubTab={truckingSubTabReq?.tab ?? null}
+              requestedSubTabNonce={truckingSubTabReq?.nonce ?? 0}
+            />
           )}
           {activeTab === 'manufacturing' && (
             <ManufacturingCompanyView
@@ -2119,6 +2327,7 @@ export default function App() {
               save={activeSave}
               onUpdateSave={handleUpdateActiveSave}
               onNavigate={setActiveTab}
+              inCasinoBuilding={isInsideCasinoBuilding}
             />
           )}
           {activeTab === 'atm' && (
@@ -2165,7 +2374,28 @@ export default function App() {
           setShowroomFocusModelId(modelId);
           setActiveTab('garage');
         }}
+        onOpenHealthPanel={() => setMyHealthModalOpen(true)}
       />
+
+      {myHealthModalOpen && (
+        <MyHealthPanelModal
+          save={activeSave}
+          onUpdateSave={handleUpdateActiveSave}
+          onClose={() => setMyHealthModalOpen(false)}
+          onOpenSubstancesPhone={() => {
+            setRequestedPhoneApp('substances');
+            setPhoneOpen(true);
+            setPhoneMinimized(false);
+          }}
+        />
+      )}
+
+      {(activeSave.psychoactive?.activeOverdose || activeSave.psychoactive?.activeHospitalStay) && (
+        <OverdoseEmergencyModal
+          save={activeSave}
+          onUpdateSave={handleUpdateActiveSave}
+        />
+      )}
 
       {/* Court Home Search Warrant Modal (Policja z nakazem sądu) */}
       {activeSave.legal?.activeHomeSearchWarrant && (
@@ -2490,6 +2720,16 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* School Selector / Campus Modal opened from top toolbar */}
+      {schoolModalState.open && activeSave && (
+        <SchoolInteriorModal
+          save={activeSave}
+          onUpdateSave={handleUpdateActiveSave}
+          initialOpenPicker={schoolModalState.picker}
+          onClose={() => setSchoolModalState({ open: false, picker: false })}
+        />
       )}
     </div>
   );

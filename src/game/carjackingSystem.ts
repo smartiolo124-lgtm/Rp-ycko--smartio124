@@ -2515,6 +2515,12 @@ export function sellCarAtDziuplaFence(
   if (!car) {
     return { nextState: state, error: 'Nie znaleziono pojazdu do sprzedaży w Dziupli.' };
   }
+  if (car.sharedPartnerProfileId && !car.partnerSaleApproved) {
+    return {
+      nextState: state,
+      error: `🔒 To samochód partnera/partnerki (${car.sharedPartnerName || 'Blisko.pl'}). Najpierw poproś o zgodę na sprzedaż w Blisko.pl.`,
+    };
+  }
 
   const kosaBonus = Boolean(state.prison?.kosaContactUnlocked);
   const quotes = getDziuplaSaleQuotes(car, kosaBonus);

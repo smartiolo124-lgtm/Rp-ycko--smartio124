@@ -5,12 +5,14 @@ import {
   getTaxFormSpec,
 } from './business';
 import { formatPLN } from './catalog';
+import { getProtectingServiceForAuthority } from './businessServices';
 import {
   BusinessAuthorityId,
   BusinessIndustryId,
   BusinessInspectionLogItem,
   BusinessObligationItem,
   BusinessPlotId,
+  BusinessServiceId,
   MBiznesLedgerItem,
   MBiznesState,
   OwnedBusinessPlot,
@@ -28,6 +30,7 @@ export interface MonthlyTaxBreakdown {
   bdoWasteAmount: number;
   licensesZaiksAmount: number;
   totalMonthlyTaxes: number;
+  accountantSavingsAmount?: number;
 }
 
 export interface PlotComplianceSnapshot {
@@ -465,7 +468,7 @@ export function calculateMonthlyBusinessTaxBreakdown(
   );
   const vatRatePct = hasReducedVatIndustry && activePlots.length > 0 ? 8 : 23;
   const valueAdded = Math.max(0, rev - costs * 0.68);
-  const vatNetAmount = rev > 0 ? Math.round(valueAdded * (vatRatePct === 8 ? 0.055 : 0.115)) : 0;
+  let vatNetAmount = rev > 0 ? Math.round(valueAdded * (vatRatePct === 8 ? 0.055 : 0.115)) : 0;
 
   // 4. Podatek od nieruchomości komercyjnej (Urząd Gminy / Miasta)
   const propertyTaxAmount = ownedPlots.reduce((acc, p) => {
@@ -478,7 +481,8 @@ export function calculateMonthlyBusinessTaxBreakdown(
   const bdoWasteAmount = ownedPlots.length > 0 ? ownedPlots.length * 320 + activePlots.length * 220 : 0;
 
   // 6. Koncesje, ZAiKS, serwis kas fiskalnych, księgowość biura rachunkowego
-  let licensesZaiksAmount = 320; // Biuro rachunkowe (księgowość)
+  const hasHiredAccountant = (biz.hiredServices || []).includes('accountant');
+  let licensesZaiksAmount = hasHiredAccountant ? 0 : 320; // Biuro rachunkowe (księgowość) — zniesione przy własnej księgowej VIP
   for (const p of activePlots) {
     if (
       p.industryId === 'restaurant_bistro' ||
@@ -496,6 +500,16 @@ export function calculateMonthlyBusinessTaxBreakdown(
     } else {
       licensesZaiksAmount += 180;
     }
+  }
+
+  // Optimalizacja podatkowa (PIT/CIT + VAT) dzięki dedykowanej księgowej (-12%)
+  let accountantSavingsAmount = 0;
+  if (hasHiredAccountant) {
+    const pitSaved = Math.round(pitCitAmount * 0.12);
+    const vatSaved = Math.round(vatNetAmount * 0.12);
+    pitCitAmount = Math.max(0, pitCitAmount - pitSaved);
+    vatNetAmount = Math.max(0, vatNetAmount - vatSaved);
+    accountantSavingsAmount = round2(pitSaved + vatSaved + 320);
   }
 
   const totalMonthlyTaxes = round2(
@@ -521,6 +535,7 @@ export function calculateMonthlyBusinessTaxBreakdown(
     bdoWasteAmount,
     licensesZaiksAmount,
     totalMonthlyTaxes,
+    accountantSavingsAmount,
   };
 }
 
@@ -703,7 +718,8 @@ export function buildMonthlyPayrollObligations(
  */
 export function tickPlotComplianceAndInspection(
   plot: OwnedBusinessPlot,
-  nextDate: string
+  nextDate: string,
+  hiredServices?: BusinessServiceId[]
 ): {
   updatedPlot: OwnedBusinessPlot;
   newFine: BusinessObligationItem | null;
@@ -717,6 +733,12 @@ export function tickPlotComplianceAndInspection(
   const ind = getBusinessIndustryById(plot.industryId);
   const plotSpec = getBusinessPlotById(plot.plotId);
   const unitName = plot.customUnitName || plotSpec.shortName;
+
+  const services = hiredServices || [];
+  const hasCleaning = services.includes('cleaning_company');
+  const hasBhp = services.includes('bhp_fire_service');
+  const hasAccountant = services.includes('accountant');
+  const hasEcoLegal = services.includes('eco_legal_service');
 
   // Daily natural decay rates tailored to industry!
   const isFoodOrSanitary =
@@ -737,9 +759,28 @@ export function tickPlotComplianceAndInspection(
   const bhpDecay = 1.0 + Math.max(0, plot.employees) * 0.35 + Math.random() * 0.8;
   const taxDocsDecay = (isHeavyEco ? 1.9 : 1.3) + Math.random() * 0.9;
 
-  let nextHygiene = clampNum(round2((plot.hygieneScore ?? 88) - hygieneDecay), 5, 100);
-  let nextBhp = clampNum(round2((plot.bhpFireScore ?? 88) - bhpDecay), 5, 100);
-  let nextTaxDocs = clampNum(round2((plot.taxDocsScore ?? 88) - taxDocsDecay), 5, 100);
+  const curHygiene = plot.hygieneScore ?? 88;
+  const curBhp = plot.bhpFireScore ?? 88;
+  const curTaxDocs = plot.taxDocsScore ?? 88;
+
+  let nextHygiene = hasCleaning
+    ? curHygiene >= 96
+      ? clampNum(round2(96 + Math.random() * 3), 95, 99)
+      : clampNum(round2(curHygiene + 8.5), 5, 99)
+    : clampNum(round2(curHygiene - hygieneDecay), 5, 100);
+
+  let nextBhp = hasBhp
+    ? curBhp >= 96
+      ? clampNum(round2(96 + Math.random() * 3), 95, 99)
+      : clampNum(round2(curBhp + 8.5), 5, 99)
+    : clampNum(round2(curBhp - bhpDecay), 5, 100);
+
+  let nextTaxDocs =
+    hasAccountant || hasEcoLegal
+      ? curTaxDocs >= 96
+        ? clampNum(round2(96 + Math.random() * 3), 95, 99)
+        : clampNum(round2(curTaxDocs + (hasAccountant && hasEcoLegal ? 10 : 6.5)), 5, 99)
+      : clampNum(round2(curTaxDocs - taxDocsDecay), 5, 100);
 
   // Cooldown: max 1 inspection per plot every 4 days
   const daysSinceLast = plot.lastInspectionDate ? diffDaysIso(plot.lastInspectionDate, nextDate) : 99;
@@ -787,6 +828,40 @@ export function tickPlotComplianceAndInspection(
       picked = w.tpl;
       break;
     }
+  }
+
+  // If the player hired the preventive service covering this exact authority, block ALL fines & closures!
+  const protectingService = getProtectingServiceForAuthority(
+    services,
+    picked.authorityId,
+    picked.meter
+  );
+  if (protectingService) {
+    const log: BusinessInspectionLogItem = {
+      id: makeOblUid('insp'),
+      date: nextDate,
+      authorityId: picked.authorityId,
+      authorityName: picked.authorityShort,
+      emoji: picked.emoji,
+      plotId: plot.plotId,
+      plotName: unitName,
+      outcome: 'passed',
+      summary: `${protectingService.emoji} Kontrola ${picked.authorityShort} w „${unitName}” obsłużona przez ${protectingService.shortName} — wzorowa dokumentacja i zero kar (+3 reputacji).`,
+      fineAmount: 0,
+    };
+    return {
+      updatedPlot: {
+        ...plot,
+        hygieneScore: nextHygiene,
+        bhpFireScore: nextBhp,
+        taxDocsScore: nextTaxDocs,
+        reputation: clampNum(round2((plot.reputation ?? 55) + 3), 0, 100),
+        lastInspectionDate: nextDate,
+      },
+      newFine: null,
+      inspectionLog: log,
+      highlight: `${protectingService.emoji} ${picked.authorityShort} skontrolował „${unitName}” — ${protectingService.shortName} uchroniła firmę przed mandatem (+3 rep)!`,
+    };
   }
 
   const relevantScore =

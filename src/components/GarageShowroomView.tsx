@@ -92,6 +92,7 @@ import {
   getBrandWarrantySpec,
   getCarWarrantyStatus,
   isCarInWorkshopQueue,
+  quoteRepairForCar,
 } from '../game/carService';
 import { AutoCentrumModal } from './AutoCentrumModal';
 import { CarPerspectiveImportModal } from './CarPerspectiveImportModal';
@@ -1857,15 +1858,14 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                       (activeOwnedCar.visualCondition &&
                         activeOwnedCar.visualCondition !== 'Idealny' &&
                         activeOwnedCar.visualCondition !== 'Bardzo dobry')) && (() => {
-                      const rawRepairCost = Math.max(
-                        550,
-                        activeOwnedCar.estimatedRepairCost && activeOwnedCar.estimatedRepairCost > 0
-                          ? activeOwnedCar.estimatedRepairCost
-                          : Math.round(activeOwnedCar.currentValue * 0.14)
+                      const repairQuote = quoteRepairForCar(
+                        activeOwnedCar,
+                        activeOwnedCar.faults || [],
+                        'independent_mechanic',
+                        save.currentDate,
+                        true
                       );
-                      const finalRepairCost = activeOwnedCar.acPolicyActive
-                        ? Math.max(150, Math.round(rawRepairCost * 0.2))
-                        : rawRepairCost;
+                      const finalRepairCost = repairQuote.finalCost;
                       return (
                       <div className="rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50/70 dark:bg-amber-950/30 p-3.5 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
@@ -1875,13 +1875,18 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                           </span>
                           <span className="font-mono text-xs font-bold text-amber-900 dark:text-amber-200 tabular-nums">
                             {formatPLN(finalRepairCost)}
-                            {activeOwnedCar.acPolicyActive && (
+                            {repairQuote.coveredByAcTier && (
                               <span className="ml-1 text-[10px] text-emerald-700 dark:text-emerald-400">
-                                (-80% AC)
+                                (-AC)
                               </span>
                             )}
                           </span>
                         </div>
+                        {activeOwnedCar.hasTrackUninsuredDamage && (
+                          <p className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                            Szkoda z toru wyścigowego — ubezpieczenie AC i gwarancja nie obowiązują (100% koszt własny).
+                          </p>
+                        )}
                         {activeOwnedCar.faults && activeOwnedCar.faults.length > 0 ? (
                           <div className="space-y-1">
                             {activeOwnedCar.faults.map((f) => (

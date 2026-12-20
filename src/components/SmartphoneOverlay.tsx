@@ -27,6 +27,7 @@ import {
   Newspaper,
   NotebookPen,
   Phone,
+  Pill,
   Plug,
   Radio,
   Scale,
@@ -80,6 +81,7 @@ import { PhoneEncryptedChatApp } from './phone/PhoneEncryptedChatApp';
 import { PhoneInstagramApp } from './phone/PhoneInstagramApp';
 import { PhoneMObywatelApp } from './phone/PhoneMObywatelApp';
 import { PhoneHealthApp } from './phone/PhoneHealthApp';
+import { PhoneSubstancesApp } from './phone/PhoneSubstancesApp';
 import { getHealthAndWelfareState } from '../game/healthWelfare';
 import { MORD_APP_ICON_SRC, PhoneMordApp } from './phone/PhoneMordApp';
 import { PhoneMSadApp } from './phone/PhoneMSadApp';
@@ -105,6 +107,10 @@ import { PhoneDatingPortalApp } from './phone/PhoneDatingPortalApp';
 import { getUnreadDatingMatchesCount } from '../game/datingPortal';
 import { CarRentalHostModal } from './CarRentalHostModal';
 import { ensureP2PRentalState } from '../game/p2pCarRentalEngine';
+import { PhonePlayStoreApp, PlayStoreAppEntry } from './phone/PhonePlayStoreApp';
+import { computePsychoactiveSceneFx } from '../game/psychoactiveVisuals';
+import { PsychoactiveSceneFxLayer } from './PsychoactiveSceneFxLayer';
+import { VISION_CAPTION_BY_STYLE } from './psychoactiveVisionsRenderer';
 
 export type PhoneAppId =
   | 'home'
@@ -113,6 +119,7 @@ export type PhoneAppId =
   | 'mord'
   | 'msad'
   | 'health'
+  | 'substances'
   | 'trading'
   | 'casino'
   | 'phone'
@@ -133,7 +140,8 @@ export type PhoneAppId =
   | 'uber'
   | 'uberfood'
   | 'news'
-  | 'settings';
+  | 'settings'
+  | 'playstore';
 
 interface SmartphoneOverlayProps {
   save: SaveGame;
@@ -150,6 +158,7 @@ interface SmartphoneOverlayProps {
   onAdvanceTime?: (days: number, label: string) => void;
   onInspectOlxIn3D: (listing: OlxCarListing) => void;
   onOpenShowroomConfigurator: (modelId: string) => void;
+  onOpenHealthPanel?: () => void;
 }
 
 const APP_GRID: Array<{
@@ -167,6 +176,12 @@ const APP_GRID: Array<{
     label: 'Zdrowie',
     icon: HeartPulse,
     tileBg: 'bg-gradient-to-br from-teal-600 to-emerald-700 text-white border border-emerald-400/40',
+  },
+  {
+    id: 'substances',
+    label: 'Substancje',
+    icon: Pill,
+    tileBg: 'bg-gradient-to-br from-slate-800 to-rose-900 text-rose-200 border border-rose-500/40',
   },
   {
     id: 'trading',
@@ -234,6 +249,260 @@ const APP_GRID: Array<{
   },
   { id: 'news', label: 'Newsy', icon: Newspaper, tileBg: 'bg-slate-900 text-white' },
   { id: 'settings', label: 'Ustawienia', icon: Settings, tileBg: 'bg-slate-600 text-white' },
+  {
+    id: 'playstore',
+    label: 'Sklep Play',
+    icon: ShoppingBag,
+    tileBg: 'bg-white text-emerald-600 border border-slate-200',
+  },
+];
+
+const CORE_SYSTEM_APP_IDS = new Set<PhoneAppId>([
+  'phone',
+  'messages',
+  'bank',
+  'mobywatel',
+  'health',
+  'browser',
+  'gallery',
+  'settings',
+  'notes',
+  'calculator',
+  'weather',
+  'playstore',
+]);
+
+const APP_GRID_BY_ID = Object.fromEntries(APP_GRID.map((a) => [a.id, a])) as Record<
+  PhoneAppId,
+  (typeof APP_GRID)[number]
+>;
+
+const PLAY_STORE_CATALOG: PlayStoreAppEntry[] = [
+  {
+    id: 'encrypted_chat',
+    label: 'Szyfrowany',
+    developer: 'CipherNet Labs',
+    category: 'komunikacja',
+    categoryLabel: 'Komunikacja',
+    description: 'Szyfrowany czat E2E i anonimowe zlecenia międzynarodowe od baronów.',
+    sizeMb: '19 MB',
+    rating: '4.6',
+    downloads: '500 tys.+',
+    ageRating: '18+',
+    icon: APP_GRID_BY_ID.encrypted_chat.icon,
+    tileBg: APP_GRID_BY_ID.encrypted_chat.tileBg,
+  },
+  {
+    id: 'dating',
+    label: 'Blisko.pl',
+    developer: 'Blisko Media Sp. z o.o.',
+    category: 'komunikacja',
+    categoryLabel: 'Randki i czat',
+    description: 'Portal randkowy: przeglądaj profile, dopasowania i rozmawiaj lokalnie.',
+    sizeMb: '54 MB',
+    rating: '4.4',
+    downloads: '5 mln+',
+    ageRating: '18+',
+    icon: APP_GRID_BY_ID.dating.icon,
+    tileBg: APP_GRID_BY_ID.dating.tileBg,
+  },
+  {
+    id: 'instagram',
+    label: 'Instagram',
+    developer: 'SocialPixel Inc.',
+    category: 'komunikacja',
+    categoryLabel: 'Społeczność',
+    description: 'Zdjęcia, relacje, komentarze i budowanie zasięgów w sieci.',
+    sizeMb: '68 MB',
+    rating: '4.5',
+    downloads: '1 mld+',
+    ageRating: '13+',
+    icon: APP_GRID_BY_ID.instagram.icon,
+    tileBg: APP_GRID_BY_ID.instagram.tileBg,
+  },
+  {
+    id: 'substances',
+    label: 'Substancje',
+    developer: 'HarmCheck Studio',
+    category: 'rozrywka',
+    categoryLabel: 'Zdrowie i dziennik',
+    description: 'Dziennik substancji psychoaktywnych, fazy działania, tolerancja i statystyki.',
+    sizeMb: '14 MB',
+    rating: '4.1',
+    downloads: '100 tys.+',
+    ageRating: '18+',
+    icon: APP_GRID_BY_ID.substances.icon,
+    tileBg: APP_GRID_BY_ID.substances.tileBg,
+  },
+  {
+    id: 'trading',
+    label: 'Trading',
+    developer: 'FinMarket Group',
+    category: 'finanse',
+    categoryLabel: 'Finanse',
+    description: 'Inwestowanie w akcje, kryptowaluty i wykresy giełdowe na żywo.',
+    sizeMb: '46 MB',
+    rating: '4.3',
+    downloads: '10 mln+',
+    ageRating: '18+',
+    icon: APP_GRID_BY_ID.trading.icon,
+    tileBg: APP_GRID_BY_ID.trading.tileBg,
+  },
+  {
+    id: 'casino',
+    label: 'Kasyno',
+    developer: 'RoyalBet Interactive',
+    category: 'rozrywka',
+    categoryLabel: 'Rozrywka',
+    description: 'Ruletka, gry losowe i zakłady w telefonie.',
+    sizeMb: '72 MB',
+    rating: '3.9',
+    downloads: '1 mln+',
+    ageRating: '18+',
+    icon: APP_GRID_BY_ID.casino.icon,
+    tileBg: APP_GRID_BY_ID.casino.tileBg,
+  },
+  {
+    id: 'mord',
+    label: 'MORD',
+    developer: 'Małopolski Ośrodek Ruchu',
+    category: 'moto_urzedy',
+    categoryLabel: 'Auto i urzędy',
+    description: 'Zapisy na egzaminy na prawo jazdy, teoria i wyniki jazd.',
+    sizeMb: '24 MB',
+    rating: '4.0',
+    downloads: '500 tys.+',
+    ageRating: '12+',
+    icon: APP_GRID_BY_ID.mord.icon,
+    tileBg: APP_GRID_BY_ID.mord.tileBg,
+    imageIconSrc: MORD_APP_ICON_SRC,
+  },
+  {
+    id: 'msad',
+    label: 'mSĄD',
+    developer: 'Ministerstwo Sprawiedliwości',
+    category: 'moto_urzedy',
+    categoryLabel: 'Auto i urzędy',
+    description: 'Podgląd spraw sądowych, wezwań, wyroków i terminów rozpraw.',
+    sizeMb: '21 MB',
+    rating: '3.8',
+    downloads: '1 mln+',
+    ageRating: '16+',
+    icon: APP_GRID_BY_ID.msad.icon,
+    tileBg: APP_GRID_BY_ID.msad.tileBg,
+  },
+  {
+    id: 'olx',
+    label: 'OLX',
+    developer: 'OLX Polska',
+    category: 'moto_urzedy',
+    categoryLabel: 'Ogłoszenia',
+    description: 'Kupuj i sprzedawaj używane samochody oraz lokalne ogłoszenia.',
+    sizeMb: '39 MB',
+    rating: '4.6',
+    downloads: '10 mln+',
+    ageRating: '12+',
+    icon: APP_GRID_BY_ID.olx.icon,
+    tileBg: APP_GRID_BY_ID.olx.tileBg,
+  },
+  {
+    id: 'my_vehicles',
+    label: 'Moje Pojazdy',
+    developer: 'AutoLog Poland',
+    category: 'moto_urzedy',
+    categoryLabel: 'Motoryzacja',
+    description: 'Szybki dostęp do garażu, przebiegu, przeglądów i stanu pojazdów.',
+    sizeMb: '27 MB',
+    rating: '4.7',
+    downloads: '2 mln+',
+    ageRating: '3+',
+    icon: APP_GRID_BY_ID.my_vehicles.icon,
+    tileBg: APP_GRID_BY_ID.my_vehicles.tileBg,
+  },
+  {
+    id: 'autoshare',
+    label: 'AutoShare',
+    developer: 'AutoShare Fleet',
+    category: 'moto_urzedy',
+    categoryLabel: 'Motoryzacja',
+    description: 'Wystawiaj swoje samochody na wynajem i zarządzaj zapytaniami klientów.',
+    sizeMb: '33 MB',
+    rating: '4.4',
+    downloads: '500 tys.+',
+    ageRating: '18+',
+    icon: APP_GRID_BY_ID.autoshare.icon,
+    tileBg: APP_GRID_BY_ID.autoshare.tileBg,
+  },
+  {
+    id: 'uber',
+    label: 'Uber',
+    developer: 'Uber Technologies',
+    category: 'moto_urzedy',
+    categoryLabel: 'Transport',
+    description: 'Przyjmuj zlecenia przewozu pasażerów i zarabiaj jako kierowca.',
+    sizeMb: '61 MB',
+    rating: '4.5',
+    downloads: '500 mln+',
+    ageRating: '18+',
+    icon: APP_GRID_BY_ID.uber.icon,
+    tileBg: APP_GRID_BY_ID.uber.tileBg,
+  },
+  {
+    id: 'uberfood',
+    label: 'UberFood',
+    developer: 'Uber Eats Polska',
+    category: 'rozrywka',
+    categoryLabel: 'Jedzenie',
+    description: 'Zamawiaj posiłki z dowozem prosto do mieszkania lub biura.',
+    sizeMb: '49 MB',
+    rating: '4.6',
+    downloads: '100 mln+',
+    ageRating: '3+',
+    icon: APP_GRID_BY_ID.uberfood.icon,
+    tileBg: APP_GRID_BY_ID.uberfood.tileBg,
+  },
+  {
+    id: 'store',
+    label: 'Sklep GSM',
+    developer: 'MobileTech PL',
+    category: 'finanse',
+    categoryLabel: 'Zakupy',
+    description: 'Kupuj nowe smartfony, akcesoria oraz korzystaj z serwisu GSM.',
+    sizeMb: '28 MB',
+    rating: '4.5',
+    downloads: '1 mln+',
+    ageRating: '3+',
+    icon: APP_GRID_BY_ID.store.icon,
+    tileBg: APP_GRID_BY_ID.store.tileBg,
+  },
+  {
+    id: 'radio',
+    label: 'Radio',
+    developer: 'WaveFM Studio',
+    category: 'rozrywka',
+    categoryLabel: 'Muzyka i audio',
+    description: 'Polskie stacje radiowe online bez reklam w tle.',
+    sizeMb: '17 MB',
+    rating: '4.7',
+    downloads: '5 mln+',
+    ageRating: '3+',
+    icon: APP_GRID_BY_ID.radio.icon,
+    tileBg: APP_GRID_BY_ID.radio.tileBg,
+  },
+  {
+    id: 'news',
+    label: 'Newsy',
+    developer: 'Fakty24 Media',
+    category: 'rozrywka',
+    categoryLabel: 'Wiadomości',
+    description: 'Najważniejsze informacje z kraju, gospodarki i Twojego miasta.',
+    sizeMb: '22 MB',
+    rating: '4.2',
+    downloads: '5 mln+',
+    ageRating: '12+',
+    icon: APP_GRID_BY_ID.news.icon,
+    tileBg: APP_GRID_BY_ID.news.tileBg,
+  },
 ];
 
 const MINI_WIDTH = 220;
@@ -267,6 +536,7 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
   onAdvanceTime,
   onInspectOlxIn3D,
   onOpenShowroomConfigurator,
+  onOpenHealthPanel,
 }) => {
   const [appHistory, setAppHistory] = useState<PhoneAppId[]>(['home']);
   const activeApp = appHistory[appHistory.length - 1] ?? 'home';
@@ -275,6 +545,7 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
   const [pendingTarget, setPendingTarget] = useState<ActiveContactTarget | null>(null);
   const [storeInitialTab, setStoreInitialTab] = useState<'shop' | 'service'>('shop');
   const [browserInitialSite, setBrowserInitialSite] = useState<string | null>(null);
+  const [playStoreHighlightApp, setPlayStoreHighlightApp] = useState<string | null>(null);
   const [openVictimPhoneOverlay, setOpenVictimPhoneOverlay] = useState(false);
 
   // Minimized live floating window drag position
@@ -287,6 +558,8 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
 
   const lagTimerRef = useRef<number | null>(null);
   const phoneScreenFxRef = useRef<HTMLDivElement | null>(null);
+  const saveRef = useRef<SaveGame>(save);
+  saveRef.current = save;
   const [phaseBannerExpanded, setPhaseBannerExpanded] = useState(false);
   const [phaseBannerMinimized, setPhaseBannerMinimized] = useState(false);
 
@@ -311,20 +584,24 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
   const hasAmphFx = Math.abs(subVis.amphetamineIntensity) > 0.01;
   const hasAlcoholFx = intoxLevel >= 10;
   const hasGrayFx = subVis.grayscalePct > 0;
-  const hasAnyPhonePhase = Boolean(
-    hasCannabisFx || hasAmphFx || hasAlcoholFx || hasGrayFx || activeSubstanceBadge
+  const psyFxNow = computePsychoactiveSceneFx(save, 0, false);
+  const hasPsychoFx = Boolean(
+    psyFxNow.hasActive && psyFxNow.dominantSession && psyFxNow.dominantProfile
   );
-  const phonePhaseSignature = `${activeSubstanceBadge?.label ?? ''}|${intoxBadge.status}|${subVis.cannabisStage}|${subVis.amphetamineStage}`;
+  const hasAnyPhonePhase = Boolean(
+    hasPsychoFx || hasCannabisFx || hasAmphFx || hasAlcoholFx || hasGrayFx || activeSubstanceBadge
+  );
+  const phonePhaseSignature = `${psyFxNow.dominantSession?.substanceId ?? ''}:${psyFxNow.dominantSession?.currentPhase ?? ''}|${activeSubstanceBadge?.label ?? ''}|${intoxBadge.status}|${subVis.cannabisStage}|${subVis.amphetamineStage}`;
 
   useEffect(() => {
     setPhaseBannerMinimized(false);
     setPhaseBannerExpanded(false);
   }, [phonePhaseSignature]);
 
-  // Animate smartphone screen optical blur & subtle motion (without color discoloration) while under the influence
+  // Animate smartphone screen optical filters, blur, sway & tremor while under ANY substance or alcohol
   useEffect(() => {
     const el = phoneScreenFxRef.current;
-    const activeFx = isOpen && (hasCannabisFx || hasAmphFx || hasAlcoholFx);
+    const activeFx = isOpen && (hasPsychoFx || hasCannabisFx || hasAmphFx || hasAlcoholFx);
     if (!activeFx) {
       if (el) {
         el.style.filter = '';
@@ -418,11 +695,18 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
         }
       }
 
-      target.style.filter = filterParts.join(' ');
-      target.style.transform =
+      const livePsy = hasPsychoFx
+        ? computePsychoactiveSceneFx(saveRef.current, nowSec, reducedMotion)
+        : null;
+      const combinedFilter = [livePsy?.cssFilter, ...filterParts].filter(Boolean).join(' ');
+      const legacyTransform =
         tx !== 0 || ty !== 0 || rot !== 0 || scale !== 1
           ? `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) rotate(${rot.toFixed(3)}deg) scale(${scale.toFixed(4)})`
           : '';
+      const combinedTransform = [livePsy?.cssTransform, legacyTransform].filter(Boolean).join(' ');
+
+      target.style.filter = combinedFilter;
+      target.style.transform = combinedTransform;
     };
 
     rafId = window.requestAnimationFrame(applyFrame);
@@ -437,6 +721,7 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
   }, [
     isOpen,
     isMinimized,
+    hasPsychoFx,
     hasCannabisFx,
     hasAmphFx,
     hasAlcoholFx,
@@ -587,10 +872,26 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
     navigateAppWithHardwarePerf(prevApp, 'back');
   };
 
+  const installedOptionalApps = new Set(
+    Array.isArray(save.installedPhoneApps) ? save.installedPhoneApps : []
+  );
+
+  const isPhoneAppInstalled = (appId: PhoneAppId): boolean =>
+    CORE_SYSTEM_APP_IDS.has(appId) || installedOptionalApps.has(appId);
+
+  const openAppOrPlayStore = (appId: PhoneAppId, mode: 'push' | 'home' | 'back' = appId === 'home' ? 'home' : 'push') => {
+    if (appId !== 'home' && !isPhoneAppInstalled(appId)) {
+      setPlayStoreHighlightApp(appId);
+      navigateAppWithHardwarePerf('playstore', 'push');
+      return;
+    }
+    navigateAppWithHardwarePerf(appId, mode);
+  };
+
   useEffect(() => {
     if (requestedApp) {
       onToggleMinimized(false);
-      navigateAppWithHardwarePerf(requestedApp, requestedApp === 'home' ? 'home' : 'push');
+      openAppOrPlayStore(requestedApp, requestedApp === 'home' ? 'home' : 'push');
       onClearRequestedApp();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -742,33 +1043,50 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                 ? Math.ceil(subState?.powderComedownMinutesLeft || 0)
                 : 0;
 
-          const stripToneClass = isOverdose
-            ? 'bg-rose-950/92 border-rose-500/60 text-rose-100'
-            : isStim
-              ? 'bg-sky-950/92 border-cyan-400/55 text-cyan-100'
-              : isCannabis
-                ? 'bg-emerald-950/92 border-emerald-400/55 text-emerald-100'
-                : isComedown
-                  ? 'bg-amber-950/92 border-amber-500/50 text-amber-100'
-                  : intoxLevel >= 55
-                    ? 'bg-rose-950/90 border-rose-400/55 text-rose-100'
-                    : hasAlcoholFx
-                      ? 'bg-amber-950/90 border-amber-400/50 text-amber-100'
-                      : 'bg-slate-900/95 border-slate-600/60 text-slate-200';
+          const psyDomSession = psyFxNow.dominantSession;
+          const psyDomProfile = psyFxNow.dominantProfile;
+          const psyActiveLead = psyFxNow.activeList[0];
+          const psyShowVision =
+            psyDomProfile &&
+            psyDomSession &&
+            (psyDomSession.currentPhase === 'onset' ||
+              psyDomSession.currentPhase === 'peak' ||
+              psyDomSession.currentPhase === 'offset');
 
-          const primaryText = activeSubstanceBadge
-            ? `${activeSubstanceBadge.label}${minsLeft > 0 ? ` · ${minsLeft} min` : ''}`
-            : hasGrayFx
-              ? `🌫️ Zszarzenie barw · ${subVis.grayscalePct}%`
-              : `${intoxBadge.label}${promileInfo ? ` (${promileInfo.formatted})` : ''}`;
+          const stripToneClass = hasPsychoFx
+            ? 'bg-slate-950/92 text-slate-100'
+            : isOverdose
+              ? 'bg-rose-950/92 border-rose-500/60 text-rose-100'
+              : isStim
+                ? 'bg-sky-950/92 border-cyan-400/55 text-cyan-100'
+                : isCannabis
+                  ? 'bg-emerald-950/92 border-emerald-400/55 text-emerald-100'
+                  : isComedown
+                    ? 'bg-amber-950/92 border-amber-500/50 text-amber-100'
+                    : intoxLevel >= 55
+                      ? 'bg-rose-950/90 border-rose-400/55 text-rose-100'
+                      : hasAlcoholFx
+                        ? 'bg-amber-950/90 border-amber-400/50 text-amber-100'
+                        : 'bg-slate-900/95 border-slate-600/60 text-slate-200';
+
+          const primaryText =
+            hasPsychoFx && psyActiveLead && psyDomSession
+              ? `${psyActiveLead.icon} ${psyActiveLead.name}${psyFxNow.activeList.length > 1 ? ` +${psyFxNow.activeList.length - 1}` : ''} • ${psyFxNow.dominantPhaseLabel}`
+              : activeSubstanceBadge
+                ? `${activeSubstanceBadge.label}${minsLeft > 0 ? ` · ${minsLeft} min` : ''}`
+                : hasGrayFx
+                  ? `🌫️ Zszarzenie barw · ${subVis.grayscalePct}%`
+                  : `${intoxBadge.label}${promileInfo ? ` (${promileInfo.formatted})` : ''}`;
 
           const secondaryAlcohol =
-            activeSubstanceBadge && hasAlcoholFx
+            (hasPsychoFx || activeSubstanceBadge) && hasAlcoholFx
               ? `${intoxBadge.label}${promileInfo ? ` (${promileInfo.formatted})` : ''}`
               : null;
 
           const detailText = [
-            subVis.statusDescription || activeSubstanceBadge?.detail || null,
+            hasPsychoFx ? psyFxNow.dominantCaption : null,
+            psyShowVision && psyDomProfile ? VISION_CAPTION_BY_STYLE[psyDomProfile.style] : null,
+            !hasPsychoFx ? subVis.statusDescription || activeSubstanceBadge?.detail || null : null,
             hasAlcoholFx
               ? `Alkohol we krwi: ${Math.round(intoxLevel)}%${promileInfo ? ` (~${promileInfo.formatted})` : ''} — obraz na ekranie faluje i rozmywa się.`
               : null,
@@ -779,6 +1097,11 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
           return (
             <div
               className={`relative z-[35] shrink-0 border-b px-2.5 py-1.5 text-[10px] backdrop-blur-md transition-colors ${stripToneClass}`}
+              style={
+                hasPsychoFx && psyDomProfile
+                  ? { borderBottomColor: `${psyDomProfile.accentHex}99` }
+                  : undefined
+              }
             >
               <div className="flex items-center justify-between gap-1.5">
                 <button
@@ -787,7 +1110,16 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                   className="min-w-0 flex-1 text-left flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-extrabold cursor-pointer"
                   title="Kliknij, aby zobaczyć szczegóły aktywnej fazy"
                 >
-                  <span className="truncate">{primaryText}</span>
+                  <span
+                    className="truncate"
+                    style={
+                      hasPsychoFx && psyDomProfile
+                        ? { color: psyDomProfile.accentHex }
+                        : undefined
+                    }
+                  >
+                    {primaryText}
+                  </span>
                   {secondaryAlcohol && (
                     <span className="text-[9px] font-bold opacity-85 truncate">
                       + {secondaryAlcohol}
@@ -795,12 +1127,17 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                   )}
                 </button>
                 <div className="flex items-center gap-1 shrink-0">
-                  {hasCannabisFx && (
+                  {hasPsychoFx && psyDomSession && (
+                    <span className="font-mono text-[9px] font-bold px-1 py-0.5 rounded bg-white/10 border border-white/20 tabular-nums">
+                      {psyDomSession.phaseProgressPct}%
+                    </span>
+                  )}
+                  {!hasPsychoFx && hasCannabisFx && (
                     <span className="font-mono text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/35 tabular-nums">
                       {Math.round(subVis.cannabisIntensity * 100)}%
                     </span>
                   )}
-                  {hasAmphFx && (
+                  {!hasPsychoFx && hasAmphFx && (
                     <span className="font-mono text-[9px] font-bold px-1 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/35 tabular-nums">
                       {subVis.amphetamineIntensity > 0 ? '+' : ''}
                       {Math.round(subVis.amphetamineIntensity * 100)}%
@@ -818,6 +1155,17 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                   )}
                 </div>
               </div>
+              {hasPsychoFx && psyDomSession && psyDomProfile && (
+                <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full transition-all duration-300"
+                    style={{
+                      width: `${Math.max(4, psyDomSession.phaseProgressPct)}%`,
+                      backgroundColor: psyDomProfile.accentHex,
+                    }}
+                  />
+                </div>
+              )}
               {phaseBannerExpanded && detailText && (
                 <p className="mt-1 text-[9.5px] leading-snug font-medium opacity-90">
                   {detailText}
@@ -833,15 +1181,28 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
             type="button"
             onClick={() => setPhaseBannerMinimized(false)}
             className="absolute top-1.5 right-1.5 z-[35] rounded-full bg-slate-950/85 border border-white/20 px-2 py-0.5 text-[9px] font-extrabold text-amber-300 shadow cursor-pointer hover:bg-slate-900"
+            style={
+              hasPsychoFx && psyFxNow.dominantProfile
+                ? {
+                    borderColor: `${psyFxNow.dominantProfile.accentHex}aa`,
+                    color: psyFxNow.dominantProfile.accentHex,
+                  }
+                : undefined
+            }
             title="Pokaż informacje o aktywnej fazie"
           >
-            {activeSubstanceBadge
-              ? activeSubstanceBadge.label.split(' ').slice(0, 2).join(' ')
-              : intoxBadge.label}
+            {hasPsychoFx && psyFxNow.activeList[0]
+              ? `${psyFxNow.activeList[0].icon} ${psyFxNow.activeList[0].name}`
+              : activeSubstanceBadge
+                ? activeSubstanceBadge.label.split(' ').slice(0, 2).join(' ')
+                : intoxBadge.label}
           </button>
         )}
 
         <div ref={phoneScreenFxRef} className="relative flex-1 min-h-0 overflow-hidden">
+          {hasPsychoFx && !isBatteryDead && (
+            <PsychoactiveSceneFxLayer save={save} compact showPhaseBanner={false} />
+          )}
           {activePhoneRecord.screenBurnIn && !isBatteryDead && (
             <div
               className="pointer-events-none absolute inset-0 z-30"
@@ -1065,7 +1426,7 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                   phone.foldable && unfolded ? 'grid-cols-6' : 'grid-cols-4'
                 }`}
               >
-                {APP_GRID.map((app) => {
+                {APP_GRID.filter((app) => isPhoneAppInstalled(app.id)).map((app) => {
                   const Icon = app.icon;
                   const isMBank = app.id === 'bank';
                   const isMObywatel = app.id === 'mobywatel';
@@ -1075,6 +1436,14 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                   const isEncryptedChat = app.id === 'encrypted_chat';
                   const isAutoShare = app.id === 'autoshare';
                   const isDating = app.id === 'dating';
+                  const isPlayStore = app.id === 'playstore';
+                  const uninstalledPlayAlerts = isPlayStore
+                    ? (!installedOptionalApps.has('encrypted_chat') ? getUnreadSmugglingOffersCount(save) : 0) +
+                      (!installedOptionalApps.has('dating') ? getUnreadDatingMatchesCount(save) : 0) +
+                      (!installedOptionalApps.has('mord') ? getUnreadMordNotificationsCount(save) : 0) +
+                      (!installedOptionalApps.has('msad') ? getPendingCourtCases(save).length : 0) +
+                      (!installedOptionalApps.has('autoshare') ? ensureP2PRentalState(save).inquiries.length : 0)
+                    : 0;
                   const unpaidFineCount = isMObywatel ? getUnpaidCourtFines(save).length : 0;
                   const unreadMordCount = isMord ? getUnreadMordNotificationsCount(save) : 0;
                   const unreadBankAmlCount = isMBank ? getUnreadBankAmlCount(save) : 0;
@@ -1160,6 +1529,22 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                             </span>
                           )}
                         </div>
+                      ) : isPlayStore ? (
+                        <div className="relative h-12 w-12">
+                          <div className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-white shadow-md transition-transform group-hover:scale-105 border border-slate-200">
+                            <svg viewBox="0 0 24 24" className="w-7 h-7" aria-hidden="true">
+                              <path fill="#00d2ff" d="M4.8 3.2c-.3.2-.5.6-.5 1.1v15.4c0 .5.2.9.5 1.1l8.6-8.8L4.8 3.2z" />
+                              <path fill="#00f076" d="M13.4 12 4.8 3.2c.4-.2 1-.2 1.6.2l9.9 5.7L13.4 12z" />
+                              <path fill="#ff3a44" d="M13.4 12l2.9 2.9-9.9 5.7c-.6.4-1.2.4-1.6.2L13.4 12z" />
+                              <path fill="#ffce00" d="M16.3 9.1 19.6 11c.8.5.8 1.5 0 2l-3.3 1.9L13.4 12l2.9-2.9z" />
+                            </svg>
+                          </div>
+                          {uninstalledPlayAlerts > 0 && (
+                            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-500 text-[10px] font-extrabold text-slate-950 flex items-center justify-center shadow ring-2 ring-slate-900">
+                              {uninstalledPlayAlerts > 9 ? '9+' : uninstalledPlayAlerts}
+                            </span>
+                          )}
+                        </div>
                       ) : (
                         <div
                           className={`relative flex h-12 w-12 items-center justify-center rounded-2xl shadow-md transition-transform group-hover:scale-105 ${app.tileBg}`}
@@ -1223,12 +1608,12 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
               </span>
               <button
                 type="button"
-                onClick={() => navigateAppWithHardwarePerf('store')}
+                onClick={() => openAppOrPlayStore('store')}
                 className={`hover:underline cursor-pointer shrink-0 font-semibold ${
                   wallpaper.isLight ? 'text-emerald-700' : 'text-emerald-400'
                 }`}
               >
-                Sklep GSM
+                {isPhoneAppInstalled('store') ? 'Sklep GSM' : 'Sklep Play'}
               </button>
             </div>
           </div>
@@ -1240,7 +1625,7 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
           <PhoneMObywatelApp
             save={save}
             onUpdateSave={onUpdateSave}
-            onOpenMordApp={() => navigateAppWithHardwarePerf('mord')}
+            onOpenMordApp={() => openAppOrPlayStore('mord')}
           />
         )}
 
@@ -1262,6 +1647,19 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
 
         {activeApp === 'health' && (
           <PhoneHealthApp save={save} onUpdateSave={onUpdateSave} />
+        )}
+
+        {activeApp === 'substances' && (
+          <PhoneSubstancesApp
+            save={save}
+            onUpdateSave={onUpdateSave}
+            onBack={() => navigateAppWithHardwarePerf('home', 'back')}
+            onOpenAnonMarket={() => {
+              setBrowserInitialSite('__szaryrynek__');
+              navigateAppWithHardwarePerf('browser', 'push');
+            }}
+            onOpenHealthPanel={onOpenHealthPanel}
+          />
         )}
 
         {activeApp === 'trading' && (
@@ -1342,7 +1740,7 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
             }}
             onOpenUberApp={() => {
               setBrowserInitialSite(null);
-              navigateAppWithHardwarePerf('uber', 'push');
+              openAppOrPlayStore('uber', 'push');
             }}
           />
         )}
@@ -1405,7 +1803,30 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
             onUpdateSave={onUpdateSave}
             onOpenGsmService={() => {
               setStoreInitialTab('service');
-              navigateAppWithHardwarePerf('store', 'push');
+              openAppOrPlayStore('store', 'push');
+            }}
+          />
+        )}
+        {activeApp === 'playstore' && (
+          <PhonePlayStoreApp
+            save={save}
+            catalog={PLAY_STORE_CATALOG}
+            highlightAppId={playStoreHighlightApp}
+            unreadCountsByApp={{
+              encrypted_chat: getUnreadSmugglingOffersCount(save),
+              dating: getUnreadDatingMatchesCount(save),
+              mord: getUnreadMordNotificationsCount(save),
+              msad: getPendingCourtCases(save).length,
+              autoshare: ensureP2PRentalState(save).inquiries.length,
+            }}
+            onClearHighlight={() => setPlayStoreHighlightApp(null)}
+            onUpdateSave={onUpdateSave}
+            onOpenApp={(appId) => {
+              const target = appId as PhoneAppId;
+              if (target === 'store') setStoreInitialTab('shop');
+              if (target === 'browser') setBrowserInitialSite(null);
+              setPlayStoreHighlightApp(null);
+              navigateAppWithHardwarePerf(target, 'push');
             }}
           />
         )}
@@ -1548,15 +1969,26 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
             {hasAnyPhonePhase && (
               <span
                 className={`absolute -bottom-1 -right-1 h-2.5 w-2.5 rounded-full ring-1 ring-slate-950 animate-pulse ${
-                  subVis.amphetamineIntensity > 0.01
-                    ? 'bg-cyan-400'
-                    : hasCannabisFx
-                      ? 'bg-emerald-400'
-                      : intoxLevel >= 55
-                        ? 'bg-rose-500'
-                        : 'bg-amber-400'
+                  !hasPsychoFx
+                    ? subVis.amphetamineIntensity > 0.01
+                      ? 'bg-cyan-400'
+                      : hasCannabisFx
+                        ? 'bg-emerald-400'
+                        : intoxLevel >= 55
+                          ? 'bg-rose-500'
+                          : 'bg-amber-400'
+                    : ''
                 }`}
-                title={activeSubstanceBadge?.label || intoxBadge.label}
+                style={
+                  hasPsychoFx && psyFxNow.dominantProfile
+                    ? { backgroundColor: psyFxNow.dominantProfile.accentHex }
+                    : undefined
+                }
+                title={
+                  hasPsychoFx && psyFxNow.activeList[0]
+                    ? `${psyFxNow.activeList[0].name} • ${psyFxNow.dominantPhaseLabel}`
+                    : activeSubstanceBadge?.label || intoxBadge.label
+                }
               />
             )}
           </div>

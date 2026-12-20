@@ -10,6 +10,17 @@ import { BIKE_SHOP_CATALOG, getPropertyById } from './realEstate';
 import { AtmMachineId, BikeModelId, CarMeetPrestigeTier, PropertyId } from './types';
 import { USED_CAR_MODELS, UsedCarModelDef } from './usedCars';
 import {
+  RACE_TRACK_ACCESS_ROAD_RECT,
+  RACE_TRACK_GARAGE_RECT,
+  RACE_TRACK_NAME,
+  RACE_TRACK_OFFICE_RECT,
+  RACE_TRACK_PADDOCK_INTERACT_POS,
+  RACE_TRACK_PARK_SPOT,
+  RACE_TRACK_SHORT_NAME,
+  isPointInRaceTrackZone,
+  isPointOnRaceTrackDrivableSurface,
+} from './raceTrack';
+import {
   WORLD_W_45,
   WORLD_H_45,
   MC_DX,
@@ -381,7 +392,8 @@ export type LiveLocationId =
   | 'dealer_toyota'
   | 'dealer_rolls_royce'
   | 'moto_center'
-  | 'car_meet_lot';
+  | 'car_meet_lot'
+  | 'race_track';
 
 export interface CityResidentialBuilding {
   id: string;
@@ -724,6 +736,8 @@ export interface LivePedestrianNpc {
   // Blisko.pl dating NPC map presence
   isDatingNpc?: boolean;
   datingProfileId?: string;
+  isActiveCompanion?: boolean;
+  companionMode?: 'standing' | 'walking' | 'holding_hands' | 'hugging';
 }
 
 export interface FriendHangoutSpotSpec {
@@ -1920,6 +1934,15 @@ export function getRoadZoneInfoAtPoint(x: number, y: number): RoadZoneInfo {
       inBuiltUpArea: false,
     };
   }
+  if (isPointInRaceTrackZone(x, y, 25)) {
+    return {
+      zoneId: 'countryside',
+      roadName: `${RACE_TRACK_NAME} · Poza miastem (Brak AC)`,
+      badge: 'TOR',
+      speedLimitKmh: 360,
+      inBuiltUpArea: false,
+    };
+  }
   if (isPointInCarMeetLot(x, y, 16) || (x >= CAR_MEET_ACCESS_ROAD_RECT.x - 10 && x <= CAR_MEET_ACCESS_ROAD_RECT.x + CAR_MEET_ACCESS_ROAD_RECT.w + 10 && y >= CAR_MEET_ACCESS_ROAD_RECT.y - 10 && y <= CAR_MEET_ACCESS_ROAD_RECT.y + CAR_MEET_ACCESS_ROAD_RECT.h + 10)) {
     return {
       zoneId: 'expressway_s8',
@@ -2515,6 +2538,7 @@ export const CITY_ROAD_RECTS: Rect[] = [
   PRISON_ACCESS_ROAD_RECT,
   CAR_MEET_ACCESS_ROAD_RECT,
   CAR_MEET_PARKING_RECT,
+  RACE_TRACK_ACCESS_ROAD_RECT,
   ...RAILWAY_STATIONS.map((s) => s.accessRoadRect),
 ];
 
@@ -2726,6 +2750,9 @@ export function isPointOnDrivableRoadOrLot(x: number, y: number, shoulderAllowan
     return true;
   }
   if (isPointInCarMeetLot(x, y, 16)) {
+    return true;
+  }
+  if (isPointOnRaceTrackDrivableSurface(x, y, shoulderAllowancePx)) {
     return true;
   }
   // MORD Centrum Nowego Miasta Bursztynowego: customer/exam parking + giant maneuvering yard
@@ -4588,6 +4615,18 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     curbPoint: { x: MC_DX + 8600, y: MC_DY + 985 },
     carParkSpot: { x: MC_DX + 8610, y: MC_DY + 555, angle: -Math.PI / 2 },
     icon: '🏁',
+  },
+  {
+    id: 'race_track',
+    name: `${RACE_TRACK_NAME} · Wynajem, Wyścigi & Drift (Poza miastem · Brak AC)`,
+    shortName: RACE_TRACK_SHORT_NAME,
+    category: 'service',
+    side: 'south',
+    buildingRect: RACE_TRACK_OFFICE_RECT,
+    walkPoint: RACE_TRACK_PADDOCK_INTERACT_POS,
+    curbPoint: { x: 4610, y: 32510 },
+    carParkSpot: RACE_TRACK_PARK_SPOT,
+    icon: '🏎️',
   },
   {
     id: 'village_shop',
@@ -7021,6 +7060,8 @@ const VEHICLE_BUILDING_FOOTPRINTS: Rect[] = [
   MARINA_PROMENADE_RECT,
   INDUSTRIAL_FACTORY_1_RECT,
   INDUSTRIAL_FACTORY_2_RECT,
+  RACE_TRACK_OFFICE_RECT,
+  RACE_TRACK_GARAGE_RECT,
   ...STATIC_COLLIDERS,
   ...ENTERABLE_BUILDINGS.map((b) => b.rect),
   ...CITY_RESIDENTIAL_BUILDINGS.map((b) => b.rect),
@@ -7594,9 +7635,11 @@ const REGIONAL_45K_ROAD_GRAPH_NODES: RoadGraphNode[] = [
   { id: 'dk15_s17', x: 36500, y: 25800, neighbors: ['a2_s17', 'dk15_katowice', 'dk15_dk58', 'dw400_s17'] },
   { id: 'dk15_dk58', x: 41800, y: 25800, neighbors: ['a2_dk58', 'dk15_s17', 'dw400_dk58'] },
 
-  // FOREST CORRIDOR DW-400 (y = 31800: Wieś Sosnowa)
-  { id: 'dw400_dk11', x: 2800, y: 31800, neighbors: ['dk15_dk11', 'dw400_s11', 'coast214_dk11'] },
-  { id: 'dw400_s11', x: 6840, y: 31800, neighbors: ['dk15_s11', 'dw400_dk11', 'dw400_dw305', 'coast214_s11'] },
+  // FOREST CORRIDOR DW-400 (y = 31800: Wieś Sosnowa + Off-City Race Track junction)
+  { id: 'dw400_dk11', x: 2800, y: 31800, neighbors: ['dk15_dk11', 'dw400_racetrack', 'coast214_dk11'] },
+  { id: 'dw400_racetrack', x: 4610, y: 31800, neighbors: ['dw400_dk11', 'dw400_s11', 'racetrack_paddock'] },
+  { id: 'racetrack_paddock', x: 4610, y: 32510, neighbors: ['dw400_racetrack'] },
+  { id: 'dw400_s11', x: 6840, y: 31800, neighbors: ['dk15_s11', 'dw400_racetrack', 'dw400_dw305', 'coast214_s11'] },
   { id: 'dw400_dw305', x: 14200, y: 31800, neighbors: ['dw305_dk15', 'dw400_s11', 'dw400_a1', 'coast214_dw305'] },
   { id: 'dw400_a1', x: 22500, y: 31800, neighbors: ['a1_dk15', 'dw400_dw305', 'dw400_sosnowa', 'coast214_a1'] },
   { id: 'dw400_sosnowa', x: 29200, y: 31800, neighbors: ['dw400_a1', 'dw400_s17'] },

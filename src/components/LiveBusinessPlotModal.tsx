@@ -29,6 +29,11 @@ import {
 } from '../game/business';
 import { evaluateBusinessIndustryReadiness } from '../game/skillsExperience';
 import { getPlotComplianceSnapshot } from '../game/businessCompliance';
+import {
+  BUSINESS_SERVICE_CATALOG,
+  computeMBiznesServiceMonthlyCost,
+  normalizeHiredServices,
+} from '../game/businessServices';
 import { calculateMonthlyInstallment, formatPLN } from '../game/catalog';
 import {
   appealBusinessFine,
@@ -42,6 +47,7 @@ import {
   performBusinessOwnerShift,
   resolveBusinessCrisisAction,
   toggleBusinessPlotOpen,
+  toggleHireMBiznesService,
   upgradeBusinessPlotLevel,
 } from '../game/engine';
 import { BusinessIndustryId, SaveGame } from '../game/types';
@@ -755,6 +761,60 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
                       </div>
                     </button>
                   </div>
+
+                  {/* Permanent Preventive Company Services (Accountant, Cleaning, BHP, Legal/BDO) */}
+                  {biz && (() => {
+                    const hiredServices = normalizeHiredServices(biz.hiredServices);
+                    const openPlotsCount = (biz.ownedPlots || []).filter((p) => p.industryId && p.isOpen).length;
+                    return (
+                      <div className="pt-2.5 border-t border-slate-800 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                          <span className="font-bold text-slate-200">
+                            🛡️ Stałe usługi dla firmy (księgowa, sprzątanie, BHP, BDO — blokują mandaty)
+                          </span>
+                          <span className="font-mono text-[10px] text-sky-300">
+                            Aktywne: {hiredServices.length}/4
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {BUSINESS_SERVICE_CATALOG.map((svc) => {
+                            const active = hiredServices.includes(svc.id);
+                            const monthlyCost = computeMBiznesServiceMonthlyCost(svc.id, openPlotsCount);
+                            return (
+                              <div
+                                key={svc.id}
+                                className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 text-[11px] ${
+                                  active
+                                    ? 'border-emerald-500/50 bg-emerald-950/35 text-emerald-100'
+                                    : 'border-slate-800 bg-slate-950/65 text-slate-200'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-bold truncate">
+                                    {svc.emoji} {svc.shortName}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400 truncate">
+                                    {svc.preventsLabels[0]}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAction(toggleHireMBiznesService(save, svc.id))}
+                                  className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[10px] font-bold cursor-pointer ${
+                                    active
+                                      ? 'bg-emerald-500/20 hover:bg-rose-600/80 text-emerald-200 hover:text-white border border-emerald-500/40'
+                                      : 'bg-sky-600 hover:bg-sky-500 text-white'
+                                  }`}
+                                >
+                                  {active ? 'Chroni ✓ (Zakończ)' : `Wynajmij ${formatPLN(monthlyCost)}/m-c`}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 

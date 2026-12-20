@@ -245,7 +245,9 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
   const hasValidLicense = Boolean(save.hasDrivingLicense && !activeBan && !hasSuspendedLicense);
   const hasAlcohol = (save.intoxicationLevel || 0) >= 10;
   const hasDrugs =
-    substances.cannabisPhaseMinutesLeft > 0 || substances.powderPhaseMinutesLeft > 0;
+    substances.cannabisPhaseMinutesLeft > 0 ||
+    substances.powderPhaseMinutesLeft > 0 ||
+    (save.psychoactive?.activeSessions || []).some((s) => s.currentPhase !== 'recovery');
 
   const drugGrounds = useMemo(
     () =>
