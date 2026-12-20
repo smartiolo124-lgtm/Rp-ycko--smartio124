@@ -589,40 +589,35 @@ export function computeRetestAlcoSensorReading(
 }
 
 // ============================================================================
-// 3. WIPEALYSER 12-PANEL DRUG TESTER (ALL 22 PSYCHOACTIVE SUBSTANCES)
+// 3. WIPEALYSER 8-PANEL DRUG TESTER (ONLY SPECIFIED SUBSTANCES)
 // ============================================================================
 
-const PSYCHOACTIVE_DRUG_TEST_PANELS: Record<
-  PsychoactiveId,
-  { panel: PoliceDrugSubstanceCode; windowMinutes: number; label: string }
+const PSYCHOACTIVE_DRUG_TEST_PANELS: Partial<
+  Record<PsychoactiveId, { panel: PoliceDrugSubstanceCode; windowMinutes: number; label: string }>
 > = {
-  // Opioidy
-  fentanyl: { panel: 'FYL', windowMinutes: 1440, label: 'Fentanyl' },
-  heroina: { panel: 'OPI', windowMinutes: 720, label: 'Heroina' },
-  morfina: { panel: 'OPI', windowMinutes: 1440, label: 'Morfina' },
-  oksykodon: { panel: 'OPI', windowMinutes: 1440, label: 'Oksykodon' },
-  metadon: { panel: 'OPI', windowMinutes: 2160, label: 'Metadon' },
-  // Psychodeliki
-  dmt: { panel: 'DMT', windowMinutes: 120, label: 'DMT' },
-  lsd: { panel: 'LSD', windowMinutes: 480, label: 'LSD' },
-  psylocybina: { panel: 'LSD', windowMinutes: 480, label: 'Grzyby psylocybinowe' },
-  meskalina: { panel: 'LSD', windowMinutes: 720, label: 'Meskalina' },
-  // Stymulanty
+  // Amfetaminy (Amfetamina, MDMA)
   amfetamina: { panel: 'AMP', windowMinutes: 1440, label: 'Amfetamina' },
-  crystal_meth: { panel: 'MET', windowMinutes: 2160, label: 'Crystal Meth' },
-  kokaina: { panel: 'COC', windowMinutes: 720, label: 'Kokaina' },
-  crack: { panel: 'COC', windowMinutes: 720, label: 'Crack' },
-  // Benzodiazepiny i depresanty
-  xanax: { panel: 'BZO', windowMinutes: 1440, label: 'Xanax (alprazolam)' },
-  diazepam: { panel: 'BZO', windowMinutes: 2880, label: 'Diazepam' },
-  klonazepam: { panel: 'BZO', windowMinutes: 2160, label: 'Klonazepam' },
-  ghb: { panel: 'GHB', windowMinutes: 360, label: 'GHB' },
-  ketamina: { panel: 'KET', windowMinutes: 720, label: 'Ketamina' },
-  // Pozostałe
-  mdma: { panel: 'MDMA', windowMinutes: 1440, label: 'MDMA' },
+  mdma: { panel: 'AMP', windowMinutes: 1440, label: 'MDMA' },
+  // Metamfetaminy (Metamfetamina)
+  crystal_meth: { panel: 'MET', windowMinutes: 2160, label: 'Metamfetamina' },
+  // THC (Marihuana, haszysz)
   marihuana: { panel: 'THC', windowMinutes: 720, label: 'Marihuana' },
   haszysz: { panel: 'THC', windowMinutes: 960, label: 'Haszysz' },
-  salvia: { panel: 'DMT', windowMinutes: 90, label: 'Salvia divinorum' },
+  // Kokaina (Kokaina i jej metabolity)
+  kokaina: { panel: 'COC', windowMinutes: 720, label: 'Kokaina' },
+  crack: { panel: 'COC', windowMinutes: 720, label: 'Kokaina (metabolity / crack)' },
+  // Opiaty (Morfina i pochodne opium)
+  morfina: { panel: 'OPI', windowMinutes: 1440, label: 'Morfina' },
+  heroina: { panel: 'OPI', windowMinutes: 720, label: 'Heroina (pochodna opium)' },
+  oksykodon: { panel: 'OPI', windowMinutes: 1440, label: 'Oksykodon (pochodna opium)' },
+  // Benzodiazepiny (np. alprazolam)
+  xanax: { panel: 'BZO', windowMinutes: 1440, label: 'Alprazolam (Xanax)' },
+  diazepam: { panel: 'BZO', windowMinutes: 2880, label: 'Diazepam' },
+  klonazepam: { panel: 'BZO', windowMinutes: 2160, label: 'Klonazepam' },
+  // Ketamina
+  ketamina: { panel: 'KET', windowMinutes: 720, label: 'Ketamina' },
+  // Metadon
+  metadon: { panel: 'MTD', windowMinutes: 2160, label: 'Metadon' },
 };
 
 const ALL_DRUG_PANEL_CODES: PoliceDrugSubstanceCode[] = [
@@ -631,13 +626,9 @@ const ALL_DRUG_PANEL_CODES: PoliceDrugSubstanceCode[] = [
   'THC',
   'COC',
   'OPI',
-  'FYL',
   'BZO',
-  'MDMA',
   'KET',
-  'GHB',
-  'LSD',
-  'DMT',
+  'MTD',
 ];
 
 function computeMinutesBetween(
@@ -714,19 +705,16 @@ export function evaluateWipeAlyserDrugTest(save: SaveGame): PoliceDrugTestRecord
     THC: 'NEG',
     COC: 'NEG',
     OPI: 'NEG',
-    FYL: 'NEG',
     BZO: 'NEG',
-    MDMA: 'NEG',
     KET: 'NEG',
-    GHB: 'NEG',
-    LSD: 'NEG',
-    DMT: 'NEG',
+    MTD: 'NEG',
   };
   const notes: string[] = [];
 
-  // 1. Check all 22 new psychoactive substances (active sessions + per-substance detection windows)
+  // 1. Check ONLY the 8 police-detectable drug groups (active sessions + per-substance windows)
   for (const id of Object.keys(PSYCHOACTIVE_DRUG_TEST_PANELS) as PsychoactiveId[]) {
     const spec = PSYCHOACTIVE_DRUG_TEST_PANELS[id];
+    if (!spec) continue;
     const check = getLatestPsychoactiveUseMinutesAgo(save, psycho, id);
     if (check.minutesAgo === null) continue;
     if (check.activeNow || check.minutesAgo <= spec.windowMinutes) {
@@ -811,7 +799,7 @@ export function evaluateWipeAlyserDrugTest(save: SaveGame): PoliceDrugTestRecord
 
   if (overallOutcome === 'NEG') {
     notes.push(
-      `Wszystkie 12 paneli (${ALL_DRUG_PANEL_CODES.join(', ')}) z czytelną kreską kontrolną C — wynik ujemny.`
+      `Wszystkie 8 paneli (${ALL_DRUG_PANEL_CODES.join(', ')}) z czytelną kreską kontrolną C — wynik ujemny.`
     );
   }
 

@@ -99,6 +99,11 @@ export interface DriverCockpitOverlayProps {
     avatarUrl?: string;
     excited?: boolean;
   } | null;
+  crashAlert?: {
+    title: string;
+    subtitle: string;
+    immobilized: boolean;
+  } | null;
 }
 
 interface BrandCockpitProfile {
@@ -737,6 +742,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   seatbeltProgressPct = 0,
   onToggleSeatbelt,
   passengerCompanion = null,
+  crashAlert = null,
 }) => {
   const resolvedHasDriveModes = hasDriveModes ?? carHasFactoryDriveModes(car);
   const ambientCaps = getCarAmbientLightingCapabilities(car);
@@ -1368,37 +1374,57 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
               left: `${customMmi.xPct}%`,
               top: `${customMmi.yPct}%`,
               transform: `translate(-50%, -50%) scale(${(customMmi.scalePct || 100) / 100})`,
-              borderColor: profile.ambientHex,
-              boxShadow: `0 0 16px ${profile.ambientHex}40, 0 10px 26px rgba(0,0,0,0.82)`,
+              borderColor: crashAlert ? '#ef4444' : profile.ambientHex,
+              boxShadow: crashAlert
+                ? '0 0 24px rgba(239,68,68,0.85), 0 10px 26px rgba(0,0,0,0.88)'
+                : `0 0 16px ${profile.ambientHex}40, 0 10px 26px rgba(0,0,0,0.82)`,
             }}
           >
-            <div className="flex items-center justify-between text-[6.5px] font-mono text-slate-400 mb-0.5">
-              <span className="truncate font-bold" style={{ color: profile.ambientHex }}>
-                {car.config.brand}
-              </span>
-              <span className="text-cyan-300 font-bold shrink-0">{mmiHeaderLabel}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <div className="w-6 h-6 rounded-md bg-slate-900 border border-slate-700 relative overflow-hidden shrink-0">
-                <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-1.5 bg-slate-700" />
-                <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-0.5 border-l border-dashed border-emerald-400" />
-                <div
-                  className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full"
-                  style={{ backgroundColor: profile.ambientHex }}
-                />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-[8px] font-semibold text-white truncate">
-                  {destinationLabel || roadLabel}
+            {crashAlert ? (
+              <div className="rounded-lg bg-rose-950/95 border border-rose-500/80 px-1.5 py-1 text-center animate-pulse">
+                <p className="text-[10px] font-black tracking-widest text-rose-100 leading-none">
+                  {crashAlert.title}
                 </p>
-                <p className="font-mono text-[7.5px] font-semibold text-emerald-400 tabular-nums">
-                  {remainingKm !== null
-                    ? `${remainingKm.toFixed(1)} km`
-                    : `${distanceKm.toFixed(1)} km`}
-                  {modeDisplayLabel ? ` · ${modeDisplayLabel.split(':')[0]}` : ''}
+                <p className="text-[6.5px] font-semibold text-rose-200 mt-0.5 truncate">
+                  {crashAlert.subtitle}
                 </p>
+                {crashAlert.immobilized && (
+                  <p className="text-[6px] font-mono font-bold text-amber-300 mt-0.5 uppercase">
+                    Jazda zablokowana
+                  </p>
+                )}
               </div>
-            </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between text-[6.5px] font-mono text-slate-400 mb-0.5">
+                  <span className="truncate font-bold" style={{ color: profile.ambientHex }}>
+                    {car.config.brand}
+                  </span>
+                  <span className="text-cyan-300 font-bold shrink-0">{mmiHeaderLabel}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-6 h-6 rounded-md bg-slate-900 border border-slate-700 relative overflow-hidden shrink-0">
+                    <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-1.5 bg-slate-700" />
+                    <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-0.5 border-l border-dashed border-emerald-400" />
+                    <div
+                      className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full"
+                      style={{ backgroundColor: profile.ambientHex }}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[8px] font-semibold text-white truncate">
+                      {destinationLabel || roadLabel}
+                    </p>
+                    <p className="font-mono text-[7.5px] font-semibold text-emerald-400 tabular-nums">
+                      {remainingKm !== null
+                        ? `${remainingKm.toFixed(1)} km`
+                        : `${distanceKm.toFixed(1)} km`}
+                      {modeDisplayLabel ? ` · ${modeDisplayLabel.split(':')[0]}` : ''}
+                    </p>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         )}
 
@@ -3066,32 +3092,50 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                     className="pointer-events-auto cursor-pointer flex-1 min-w-0 flex flex-col justify-between hover:brightness-110"
                     title="Kliknij, aby otworzyć ekran systemu multimedialnego"
                   >
-                    <div className="flex items-center justify-between text-[6px] font-mono text-slate-400 mb-0.5">
-                      <span className="truncate font-bold" style={{ color: profile.ambientHex }}>
-                        {car.config.brand}
-                      </span>
-                      <span className="text-cyan-300 shrink-0">MMI</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-slate-900 border border-slate-700 relative overflow-hidden shrink-0">
-                        <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-1.5 bg-slate-700" />
-                        <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-0.5 border-l border-dashed border-emerald-400" />
-                        <div
-                          className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full"
-                          style={{ backgroundColor: profile.ambientHex }}
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[7.5px] sm:text-[9.5px] font-semibold text-white truncate">
-                          {destinationLabel || roadLabel}
+                    {crashAlert ? (
+                      <div className="rounded-lg bg-rose-950/95 border border-rose-500/80 px-1.5 py-1.5 text-center animate-pulse my-auto">
+                        <p className="text-[10px] sm:text-xs font-black tracking-widest text-rose-100 leading-none">
+                          {crashAlert.title}
                         </p>
-                        <p className="font-mono text-[7.5px] font-semibold text-emerald-400 tabular-nums">
-                          {remainingKm !== null
-                            ? `${remainingKm.toFixed(1)} km`
-                            : `${distanceKm.toFixed(1)} km`}
+                        <p className="text-[6.5px] sm:text-[7.5px] font-semibold text-rose-200 mt-0.5 truncate">
+                          {crashAlert.subtitle}
                         </p>
+                        {crashAlert.immobilized && (
+                          <p className="text-[6px] font-mono font-bold text-amber-300 mt-0.5 uppercase">
+                            Jazda zablokowana
+                          </p>
+                        )}
                       </div>
-                    </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between text-[6px] font-mono text-slate-400 mb-0.5">
+                          <span className="truncate font-bold" style={{ color: profile.ambientHex }}>
+                            {car.config.brand}
+                          </span>
+                          <span className="text-cyan-300 shrink-0">MMI</span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-slate-900 border border-slate-700 relative overflow-hidden shrink-0">
+                            <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-1.5 bg-slate-700" />
+                            <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-0.5 border-l border-dashed border-emerald-400" />
+                            <div
+                              className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full"
+                              style={{ backgroundColor: profile.ambientHex }}
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[7.5px] sm:text-[9.5px] font-semibold text-white truncate">
+                              {destinationLabel || roadLabel}
+                            </p>
+                            <p className="font-mono text-[7.5px] font-semibold text-emerald-400 tabular-nums">
+                              {remainingKm !== null
+                                ? `${remainingKm.toFixed(1)} km`
+                                : `${distanceKm.toFixed(1)} km`}
+                            </p>
+                          </div>
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   {/* Sleek P/R/N/D/S Vertical Strip inside Infotainment Frame */}

@@ -1469,6 +1469,37 @@ export interface CarLoanApplication {
   parkSpot?: LiveVehiclePosition;
 }
 
+export type PendingVehicleOrderStatus =
+  | 'in_production'
+  | 'ready_for_pickup'
+  | 'delivered'
+  | 'cancelled';
+
+export interface PendingVehicleOrder {
+  id: string;
+  dealershipId: string;
+  brand: string;
+  modelId: string;
+  modelName: string;
+  orderedDate: string;
+  leadTimeDays: number; // 7..180 days (1 week to 6 months)
+  deliveryDate: string;
+  status: PendingVehicleOrderStatus;
+  paymentMode: 'bank' | 'cash' | 'mixed_card_cash' | 'salon_finance' | 'leasing';
+  totalPricePln: number;
+  amountPaidPln: number;
+  financedPrincipalPln?: number;
+  loanTermMonths?: number;
+  monthlyPaymentPln?: number;
+  linkedLoanId?: string;
+  linkedLeasingId?: string;
+  draft: import('./cars').SavedModelDraftConfig;
+  configOverride?: import('./cars').CarConfiguration;
+  parkSpot?: LiveVehiclePosition;
+  deliveredDate?: string;
+  deliveredCarId?: string;
+}
+
 export type SmugglingBaronId = 'el_toro' | 'korsarz' | 'waz' | 'szejk';
 
 export type SmugglingCarTier = 'small' | 'medium' | 'van';
@@ -2020,13 +2051,9 @@ export type PoliceDrugSubstanceCode =
   | 'THC'
   | 'COC'
   | 'OPI'
-  | 'FYL'
   | 'BZO'
-  | 'MDMA'
   | 'KET'
-  | 'GHB'
-  | 'LSD'
-  | 'DMT';
+  | 'MTD';
 export type PoliceDrugStripOutcome = 'POS' | 'NEG' | 'INVALID';
 
 export interface PoliceRadarPhoto {
@@ -2507,6 +2534,13 @@ export interface GalleryPhoto {
   spotterRewardPln?: number;
   carLabel?: string;
   carHp?: number;
+  mediaType?: 'photo' | 'video';
+  videoDataUrl?: string;
+  durationSec?: number;
+  speedKmh?: number;
+  carAngleLabel?: string;
+  locationLabel?: string;
+  isDrivingCapture?: boolean;
 }
 
 export interface PhoneNote {
@@ -2780,6 +2814,8 @@ export interface SaveGame {
   banking?: BankingSystemState;
   blikRequests?: BlikRequestRecord[];
   carLoanApplications?: CarLoanApplication[];
+  pendingVehicleOrders?: PendingVehicleOrder[];
+  usedCarMarket?: import('./usedCarMarketSystem').UsedCarMarketState;
   familyLoansRepaidOnTime: number;
 
   // Trading
@@ -2813,6 +2849,8 @@ export interface SaveGame {
   isRidingBikeInLive?: boolean;
   olxListings: import('./cars').OlxCarListing[];
   savedModelConfigs?: Record<string, import('./cars').SavedModelDraftConfig>;
+  favoriteCarModelIds?: string[];
+  comparedCarModelIds?: string[];
   callHistory: PhoneCallRecord[];
   aiThreads: Record<string, AiContactThread>;
   phoneNotes: PhoneNote[];
@@ -2921,6 +2959,9 @@ export interface SaveGame {
   // mBank mBiznes — player's own registered company & purchasable commercial plots on the map
   business?: MBiznesState;
 
+  // Player-owned Land Plots, Custom Top-Down Construction, Autokomis, Warehouses & Parkings
+  customProperties?: import('./customPropertiesEngine').CustomPropertySystemState;
+
   // Modular 3-slot wardrobe (tops/hoodies, bottoms/pants, shoes — replaces legacy preset outfits)
   modularWardrobe?: ModularWardrobeState;
 
@@ -3003,6 +3044,13 @@ export interface SaveGame {
     overdoseCount?: number;
     hospitalizationsCount?: number;
   } | null;
+
+  // Road accident reports & hospitalization / recovery tracking
+  accidentReports?: import('./roadAccidentSystem').AccidentReportRecord[];
+  hospitalization?: import('./roadAccidentSystem').HospitalizationState | null;
+
+  // Garages, safe vehicle storage, workshop equipment & tuning parts store
+  garageWorkshop?: import('./garageWorkshopSystem').GarageWorkshopState;
 
   // Events & Last Skip Summary
   events: LifeEventItem[];

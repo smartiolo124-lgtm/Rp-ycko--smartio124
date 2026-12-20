@@ -6,6 +6,11 @@ import { InPostParcelItem } from '../game/interactiveJobs';
 import type { TrailerTypeId, TruckBodyTypeId, TruckBrand, TruckLiveStatus } from '../game/truckingTypes';
 import { ParentsVehicleSpec, PoliceOfficerUnit } from '../game/types';
 import { ActiveUberDriverRide } from '../game/uberDriverSystem';
+import {
+  AUTO_LOTS,
+  type AutoLotId,
+  type UsedCarMarketState,
+} from '../game/usedCarMarketSystem';
 import { LiveWeatherState } from '../game/weatherSeasons';
 import {
   CITY_TRAFFIC_INTERSECTIONS,
@@ -317,6 +322,13 @@ import {
   CarMeetPhaseId,
 } from '../game/carMeetSystem';
 import { BUSINESS_PLOTS_CATALOG, getBusinessIndustryById } from '../game/business';
+import {
+  BUILDING_BLUEPRINTS,
+  CustomPropertySystemState,
+  getAutokomisDisplayCarSlots,
+  getParkingBayVehicleSlots,
+  getWarehouseRampTruckVisual,
+} from '../game/customPropertiesEngine';
 import { darkenHex } from '../game/characterAppearance';
 import { getPropertyById } from '../game/realEstate';
 import {
@@ -9267,6 +9279,8 @@ export interface RenderLiveWorldArgs {
   isCasinoVipNight?: boolean;
   businessState?: MBiznesState;
   nearbyBusinessPlotId?: BusinessPlotId | null;
+  customPropertiesState?: CustomPropertySystemState;
+  nearbyCustomPlotId?: string | null;
   nearbyTrafficCarId?: string | null;
   carjackingScene?: ActiveCarjackingScene | null;
   forcedRideCarId?: string | null;
@@ -9398,6 +9412,10 @@ export interface RenderLiveWorldArgs {
   } | null;
   /** Player's & company's trucks operating in the live world (parked at base or executing AI dispatches) */
   companyLiveTrucks?: CompanyLiveTruckDrawable[];
+  /** Live Komisy & Big Car Parking vehicle market */
+  usedCarMarket?: UsedCarMarketState;
+  nearbyLotVehicleId?: string | null;
+  nearbyAutoLotId?: AutoLotId | null;
 }
 
 export interface WorldParticle {
@@ -9599,6 +9617,333 @@ function drawBusinessPlotsLayer(
         : 'WEJDŹ I WYBIERZ BRANŻĘ FIRMY'
       : `${plot.price.toLocaleString('pl-PL')} PLN · ${plot.areaSqm.toLocaleString('pl-PL')} m²`;
     ctx.fillText(subText, labelX, labelY + 13);
+
+    ctx.restore();
+  }
+}
+
+function drawCustomPropertiesLayer(
+  ctx: CanvasRenderingContext2D,
+  lighting: DayNightLighting,
+  nowSec: number,
+  customPropertiesState?: CustomPropertySystemState,
+  nearbyCustomPlotId?: string | null
+): void {
+  const plots = customPropertiesState?.plots;
+  if (!plots || plots.length === 0) return;
+
+  for (const plot of plots) {
+    const r = plot.rect;
+    const b = plot.building;
+    const isNear = nearbyCustomPlotId === plot.id;
+    const surface = b?.config.surface ?? (plot.hasDemolitionRuin ? 'beton' : 'zwir');
+
+    ctx.save();
+
+    // 1. Parcel base surface
+    const surfaceColor =
+      surface === 'asfalt'
+        ? '#2d3748'
+        : surface === 'beton'
+          ? '#64748b'
+          : surface === 'kostka'
+            ? '#57534e'
+            : b
+              ? '#78716c'
+              : '#4d6b3c';
+    drawRoundedRect(ctx, r.x, r.y, r.w, r.h, 10);
+    ctx.fillStyle = surfaceColor;
+    ctx.fill();
+
+    // Paved cobble / grid pattern accent for kostka
+    if (surface === 'kostka') {
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 1;
+      for (let gx = r.x + 16; gx < r.x + r.w - 10; gx += 22) {
+        ctx.beginPath();
+        ctx.moveTo(gx, r.y + 6);
+        ctx.lineTo(gx, r.y + r.h - 6);
+        ctx.stroke();
+      }
+    }
+
+    // Perimeter fence & gate
+    const hasFence = b ? b.config.hasFence : true;
+    if (hasFence) {
+      ctx.strokeStyle = isNear ? '#38bdf8' : b ? '#cbd5e1' : '#a3e635';
+      ctx.lineWidth = isNear ? 4 : b ? 2.8 : 2.2;
+      if (!b) ctx.setLineDash([10, 6]);
+      drawRoundedRect(ctx, r.x + 2, r.y + 2, r.w - 4, r.h - 4, 8);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // South entry gate (animated open/closed gap)
+    const gateW = 54;
+    const gateX = r.x + r.w / 2 - gateW / 2;
+    const gateY = r.y + r.h - 3;
+    const isGateOpen = b?.gateOpen ?? true;
+    ctx.fillStyle = surfaceColor;
+    ctx.fillRect(gateX, gateY - 4, gateW, 9);
+    if (!isGateOpen) {
+      ctx.strokeStyle = b?.config.hasAutoGate ? '#fbbf24' : '#f87171';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(gateX, gateY);
+      ctx.lineTo(gateX + gateW, gateY);
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(gateX, gateY);
+      ctx.lineTo(gateX + 10, gateY - 18);
+      ctx.moveTo(gateX + gateW, gateY);
+      ctx.lineTo(gateX + gateW - 10, gateY - 18);
+      ctx.stroke();
+    }
+
+    // Optional demolition ruin pile on unbuilt plot
+    if (!b && plot.hasDemolitionRuin) {
+      ctx.fillStyle = '#44403c';
+      drawRoundedRect(ctx, r.x + 32, r.y + 28, r.w * 0.52, r.h * 0.48, 6);
+      ctx.fill();
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 2. Building footprint (under construction or finished)
+    if (b) {
+      const bp = BUILDING_BLUEPRINTS.find((x) => x.id === b.blueprintId);
+      const isParkingLot = Boolean(bp?.supportsParking && !bp?.supportsAutokomis && !bp?.supportsWarehouse);
+      const bw = isParkingLot ? Math.min(96, Math.round(r.w * 0.28)) : Math.round(r.w * 0.58);
+      const bh = isParkingLot ? Math.min(64, Math.round(r.h * 0.34)) : Math.round(r.h * 0.54);
+      const bx = r.x + 18;
+      const by = r.y + 18;
+
+      if (b.status === 'under_construction' || b.status === 'paused_funds') {
+        // Construction foundation + rebar/scaffolding
+        ctx.fillStyle = '#475569';
+        drawRoundedRect(ctx, bx, by, bw, bh, 6);
+        ctx.fill();
+        ctx.strokeStyle = b.status === 'paused_funds' ? '#ef4444' : '#facc15';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([12, 8]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Scaffolding cross-beams
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx + 8, by + 8);
+        ctx.lineTo(bx + bw - 8, by + bh - 8);
+        ctx.moveTo(bx + bw - 8, by + 8);
+        ctx.lineTo(bx + 8, by + bh - 8);
+        ctx.stroke();
+
+        // Crane dot
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(bx + bw - 14, by + 14, 7, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Drop shadow proportional to floor count
+        const shOff = 5 + (b.config.floors - 1) * 3;
+        ctx.fillStyle = 'rgba(0,0,0,0.36)';
+        drawRoundedRect(ctx, bx + shOff, by + shOff, bw, bh, 8);
+        ctx.fill();
+
+        // Facade trim & Roof
+        ctx.fillStyle = b.config.roofHex || '#334155';
+        drawRoundedRect(ctx, bx, by, bw, bh, 8);
+        ctx.fill();
+        ctx.strokeStyle = b.config.facadeHex || '#e2e8f0';
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+
+        // Roof vents / skylight details
+        ctx.fillStyle = lighting.lampIntensity > 0.25 ? 'rgba(253,224,71,0.52)' : 'rgba(186,230,253,0.42)';
+        drawRoundedRect(ctx, bx + 14, by + 14, Math.max(18, bw - 28), Math.max(12, bh - 28), 4);
+        ctx.fill();
+
+        // Optional customer office booth
+        if (b.config.hasCustomerOffice && !isParkingLot) {
+          ctx.fillStyle = b.config.facadeHex || '#f8fafc';
+          drawRoundedRect(ctx, bx + bw + 8, by + 4, 42, 34, 5);
+          ctx.fill();
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+
+        // Covered parking canopy overlay if configured
+        if (b.config.coveredParking) {
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+          ctx.lineWidth = 1.5;
+          drawRoundedRect(ctx, r.x + 16, r.y + r.h - 68, r.w - 32, 50, 6);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+
+      // Lighting poles glow at night
+      if (b.config.hasLighting && lighting.lampIntensity > 0.15) {
+        const corners = [
+          [r.x + 16, r.y + 16],
+          [r.x + r.w - 16, r.y + 16],
+          [r.x + 16, r.y + r.h - 16],
+          [r.x + r.w - 16, r.y + r.h - 16],
+        ];
+        for (const [lx, ly] of corners) {
+          const grad = ctx.createRadialGradient(lx, ly, 3, lx, ly, 70);
+          grad.addColorStop(0, `rgba(253, 224, 71, ${0.32 * lighting.lampIntensity})`);
+          grad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(lx, ly, 70, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // CCTV dots on corners
+      if (b.config.hasCctv) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(r.x + 12, r.y + 12, 3.5, 0, Math.PI * 2);
+        ctx.arc(r.x + r.w - 12, r.y + 12, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 3. Real cars parked on Autokomis lots + visiting buyers
+      if (b.autokomis && b.status === 'active') {
+        const slots = getAutokomisDisplayCarSlots(plot);
+        slots.forEach((slot, idx) => {
+          drawTopDownCar(ctx, {
+            x: slot.x,
+            y: slot.y,
+            length: 42,
+            width: 21,
+            angle: slot.angle,
+            paintHex: slot.listing.colorHex,
+            carClass: slot.listing.mileageKm < 45000 ? 'sport' : 'sedan',
+            headlightsOn: lighting.isNight && idx < 2,
+            braking: false,
+            plateNumber: slot.listing.source === 'consignment' ? 'KOMIS' : 'SPRZEDAŻ',
+          });
+          if (idx < b.autokomis!.pendingClientOffers.length) {
+            const px = slot.x + 14;
+            const py = slot.y + Math.sin(nowSec * 1.4 + idx) * 3;
+            ctx.fillStyle = '#fbbf24';
+            ctx.beginPath();
+            ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        });
+      }
+
+      // 4. Parked vehicles in Commercial Parking bays
+      if (b.parking && b.status === 'active') {
+        const bays = getParkingBayVehicleSlots(plot);
+        for (const bay of bays) {
+          if (bay.isTruck) {
+            drawTopDownTruckRig(ctx, {
+              x: bay.x,
+              y: bay.y,
+              angle: bay.angle,
+              scale: 0.72,
+              paintHex: bay.colorHex,
+              isSoloRigid: true,
+              hasTrailer: false,
+              trailerAngle: bay.angle,
+              trailerHex: '#e2e8f0',
+              headlightsOn: false,
+              braking: false,
+            });
+          } else {
+            drawTopDownCar(ctx, {
+              x: bay.x,
+              y: bay.y,
+              length: 40,
+              width: 20,
+              angle: bay.angle,
+              paintHex: bay.colorHex,
+              carClass: 'sedan',
+              headlightsOn: false,
+              braking: false,
+            });
+          }
+        }
+        // Entry barrier arm
+        if (b.config.hasBarrier) {
+          ctx.fillStyle = '#f97316';
+          ctx.fillRect(gateX - 10, gateY - 12, 8, 8);
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(gateX - 6, gateY - 8);
+          ctx.lineTo(isGateOpen ? gateX + 6 : gateX + 36, isGateOpen ? gateY - 30 : gateY - 8);
+          ctx.stroke();
+        }
+      }
+
+      // 5. Arriving delivery truck at Warehouse / Logistics Ramp
+      const truck = getWarehouseRampTruckVisual(plot, nowSec);
+      if (truck) {
+        drawTopDownTruckRig(ctx, {
+          x: truck.x,
+          y: truck.y,
+          angle: truck.angle,
+          scale: 0.85,
+          paintHex: '#0284c7',
+          isSoloRigid: true,
+          hasTrailer: false,
+          trailerAngle: truck.angle,
+          trailerHex: '#f8fafc',
+          headlightsOn: lighting.isNight,
+          braking: true,
+          hazardBlink: Math.floor(nowSec * 2) % 2 === 0,
+          blinkerOn: true,
+        });
+      }
+    }
+
+    // 6. Clean Property Banner Label
+    const cx = r.x + r.w / 2;
+    const cy = r.y + (b ? 14 : r.h / 2);
+    const labelW = Math.min(r.w - 16, 260);
+    ctx.fillStyle = isNear ? 'rgba(14, 116, 144, 0.94)' : 'rgba(15, 23, 42, 0.88)';
+    drawRoundedRect(ctx, cx - labelW / 2, cy - 16, labelW, 32, 7);
+    ctx.fill();
+    ctx.strokeStyle = isNear ? '#38bdf8' : b?.status === 'active' ? '#34d399' : '#f59e0b';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 10.5px "Plus Jakarta Sans", sans-serif';
+    const bp = b ? BUILDING_BLUEPRINTS.find((x) => x.id === b.blueprintId) : null;
+    const title = b
+      ? `${bp?.emoji ?? '🏢'} ${b.name}`
+      : plot.hasDemolitionRuin
+        ? `🏚️ ${plot.name}`
+        : `📐 ${plot.name}`;
+    ctx.fillText(title.slice(0, 30), cx, cy - 2);
+
+    ctx.font = '700 9px "JetBrains Mono", monospace';
+    ctx.fillStyle = b?.status === 'active' ? '#6ee7b7' : '#fcd34d';
+    const sub = b
+      ? b.status === 'active'
+        ? `POZ.${b.level} · +${b.lastRevenueDayPln} PLN/D`
+        : b.status === 'paused_funds'
+          ? 'BUDOWA WSTRZYMANA (BRAK ŚRODKÓW)'
+          : `BUDOWA ${Math.round((b.buildProgressDays / Math.max(1, b.buildTotalDays)) * 100)}%`
+      : `${plot.areaM2} m² · GOTOWA POD BUDOWĘ`;
+    ctx.fillText(sub, cx, cy + 10);
 
     ctx.restore();
   }
@@ -10695,6 +11040,56 @@ function drawEnterableBuildingInterior(
     ctx.font = '900 8.5px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('RECEPCJA & BIURO SPRZEDAŻY MOTO CENTER', counterX + counterW / 2, counterY - 6);
+  } else if (b.theme === 'dealership') {
+    const dealer = LIVE_DEALERSHIPS.find((d) => d.id === b.id);
+    const accent = dealer?.accentHex || '#38bdf8';
+    const colors = dealer?.displayCarColors || ['#cbd5e1', '#1e293b', '#dc2626'];
+    // Polished showroom display floor & illuminated pedestals
+    ctx.fillStyle = '#334155';
+    drawRoundedRect(ctx, r.x + 12, r.y + 12, r.w - 24, r.h - 24, 8);
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    const podXs = [r.x + 62, r.x + r.w / 2, r.x + r.w - 62];
+    const podY = r.y + 92;
+    podXs.forEach((px, idx) => {
+      ctx.fillStyle = 'rgba(255,255,255,0.10)';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(px, podY, 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      drawTopDownCar(ctx, {
+        x: px,
+        y: podY,
+        length: 64,
+        width: 30,
+        angle: -Math.PI / 2 + (idx === 0 ? 0.18 : idx === 2 ? -0.18 : 0),
+        paintHex: colors[idx % colors.length],
+        carClass: dealer?.brand === 'Porsche' || dealer?.brand === 'Ferrari' ? 'sport' : 'sedan',
+        headlightsOn: true,
+        braking: false,
+      });
+    });
+
+    if (dealer) {
+      drawBrandEmblem(ctx, dealer.brand, r.x + r.w / 2, r.y + r.h - 26);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`SALON ${dealer.brand.toUpperCase()} · AUTA OD RĘKI & KONFIGURACJA`, r.x + r.w / 2, r.y + 28);
+    }
+
+    // Reception / advisor desk near south zone
+    ctx.fillStyle = dealer?.facadeHex || '#1e293b';
+    drawRoundedRect(ctx, counterX - 18, counterY, counterW + 36, 20, 5);
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
   } else {
     // General boutique / tech / club / hotel interior counter & display tables
     ctx.fillStyle = b.theme === 'club' ? '#db2777' : b.theme === 'shop_luxury' ? '#b45309' : '#334155';
@@ -11828,6 +12223,8 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     isCasinoVipNight = false,
     businessState,
     nearbyBusinessPlotId = null,
+    customPropertiesState,
+    nearbyCustomPlotId = null,
     nearbyTrafficCarId = null,
     carjackingScene = null,
     forcedRideCarId = null,
@@ -11856,6 +12253,9 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     datingWalkChildren = [],
     datingCompanionLink = null,
     companyLiveTrucks = [],
+    usedCarMarket,
+    nearbyLotVehicleId = null,
+    nearbyAutoLotId = null,
   } = args;
 
   const railVisHalfW = (cw / Math.max(0.12, scale)) * 0.65 + 420;
@@ -12730,6 +13130,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
   drawMegaGymBuilding(ctx, lighting, nowSec);
   drawSchoolCampusBuilding(ctx, lighting, nowSec);
   drawBusinessPlotsLayer(ctx, lighting, nowSec, businessState, nearbyBusinessPlotId);
+  drawCustomPropertiesLayer(ctx, lighting, nowSec, customPropertiesState, nearbyCustomPlotId);
   drawExtraZabkaStores(ctx, lighting);
   drawCityResidentialBuildings(
     ctx,
@@ -12820,7 +13221,130 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
   }
 
   for (const dealer of LIVE_DEALERSHIPS) {
+    if (activeInteriorBuilding?.id === dealer.id) {
+      // Player is physically inside this dealership — draw only its exterior customer apron so roof doesn't cover interior
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(dealer.rect.x + 6, 636 + MC_DY, dealer.rect.w - 12, 74);
+      continue;
+    }
     drawDealershipBuilding(ctx, dealer, lighting, nearbyDealershipId === dealer.id);
+  }
+
+  // Draw the 3 Auto Komisy & 1 Large Car Parking Lot with display vehicles
+  for (const lot of AUTO_LOTS) {
+    const r = lot.rect;
+    if (
+      r.x + r.w < camX - cw / Math.max(0.15, scale) - 240 ||
+      r.x > camX + cw / Math.max(0.15, scale) + 240 ||
+      r.y + r.h < camY - chH / Math.max(0.15, scale) - 240 ||
+      r.y > camY + chH / Math.max(0.15, scale) + 240
+    ) {
+      continue;
+    }
+    const isNearLot = nearbyAutoLotId === lot.id;
+
+    // Paved lot surface & border
+    ctx.save();
+    ctx.fillStyle = '#1e293b';
+    drawRoundedRect(ctx, r.x, r.y, r.w, r.h, 12);
+    ctx.fill();
+    ctx.strokeStyle = isNearLot ? '#34d399' : lot.accentHex;
+    ctx.lineWidth = isNearLot ? 3.5 : 2.2;
+    ctx.stroke();
+
+    // Parking bay markings
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.25)';
+    ctx.lineWidth = 1.4;
+    for (const slot of lot.carSlots) {
+      ctx.strokeRect(slot.x - 24, slot.y - 36, 48, 72);
+    }
+
+    // Center aisle / driveway guide strip
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.fillRect(r.x + 18, r.y + r.h / 2 - 28, r.w - 36, 56);
+
+    // Header banner on the lot
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.88)';
+    drawRoundedRect(ctx, r.x + r.w / 2 - 190, r.y + r.h / 2 - 16, 380, 32, 8);
+    ctx.fill();
+    ctx.strokeStyle = lot.accentHex;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 11px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      lot.isPublicParkingLot
+        ? `🅿️ ${lot.shortName.toUpperCase()} · OGLĄDANIE I WSIADANIE`
+        : `🏬 ${lot.name.toUpperCase()} · GOTÓWKA / RATY ONLINE`,
+      r.x + r.w / 2,
+      r.y + r.h / 2 + 4
+    );
+
+    // Sales Booth / Caretaker Cabin
+    const off = lot.officeRect;
+    ctx.fillStyle = '#0f172a';
+    drawRoundedRect(ctx, off.x, off.y, off.w, off.h, 8);
+    ctx.fill();
+    ctx.strokeStyle = lot.accentHex;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '800 8.5px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(lot.isPublicParkingLot ? 'OCHRONA PLACU' : 'BIURO KOMISU', off.x + off.w / 2, off.y + off.h / 2 + 3);
+
+    // Owner / Caretaker NPC standing near office
+    const ox = lot.walkPoint.x;
+    const oy = lot.walkPoint.y;
+    ctx.fillStyle = '#0f172a';
+    drawRoundedRect(ctx, ox - 9, oy - 6, 18, 12, 5);
+    ctx.fill();
+    ctx.fillStyle = '#f1c27d';
+    ctx.beginPath();
+    ctx.arc(ox, oy, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Render all unsold vehicles parked on this lot
+    const lotVehicles = usedCarMarket?.lots?.[lot.id] || [];
+    for (const lv of lotVehicles) {
+      if (lv.sold) continue;
+      const isTarget = nearbyLotVehicleId === lv.id;
+      if (isTarget) {
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(lv.x, lv.y, 40, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      drawTopDownCar(ctx, {
+        x: lv.x,
+        y: lv.y,
+        length: 64,
+        width: 30,
+        angle: lv.angle,
+        paintHex: lv.config.paintHex,
+        carClass: lv.config.bodyType === 'suv' || lv.config.bodyType === 'boxy_suv' || Boolean(lv.config.isDeliveryVan) ? 'suv' : 'sedan',
+        headlightsOn: isTarget,
+        braking: false,
+      });
+      if (isTarget) {
+        ctx.fillStyle = 'rgba(9, 13, 22, 0.92)';
+        drawRoundedRect(ctx, lv.x - 76, lv.y - 54, 152, 22, 6);
+        ctx.fill();
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '800 9px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          `${lv.brand} ${lv.modelName} (${lv.year}) · ${Math.round(lv.cashPricePln / 1000)} tys.`,
+          lv.x,
+          lv.y - 40
+        );
+      }
+    }
+    ctx.restore();
   }
 
   // ========================
@@ -14552,6 +15076,64 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
 
     ctx.save();
     ctx.translate(ped.x, ped.y);
+
+    // Downed pedestrian injured in a road accident — stays stationary on asphalt until EMS arrives
+    if (ped.injuredState) {
+      const inj = ped.injuredState;
+      const isFatalOrCrit = inj.outcome === 'fatal' || inj.outcome === 'critical';
+      const isSerious = inj.outcome === 'serious' || inj.outcome === 'unconscious';
+      const ringColor = isFatalOrCrit
+        ? `rgba(239, 68, 68, ${0.55 + Math.sin(nowSec * 7) * 0.3})`
+        : isSerious
+          ? `rgba(245, 158, 11, ${0.5 + Math.sin(nowSec * 5) * 0.25})`
+          : 'rgba(250, 204, 21, 0.55)';
+      ctx.strokeStyle = ringColor;
+      ctx.lineWidth = isFatalOrCrit ? 2.8 : 2.1;
+      ctx.beginPath();
+      ctx.arc(0, 0, inj.aidDispatched ? 22 + Math.sin(nowSec * 8) * 3 : 20, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (inj.outcome === 'fatal' || inj.outcome === 'critical') {
+        ctx.fillStyle = 'rgba(127, 29, 29, 0.42)';
+        ctx.beginPath();
+        ctx.ellipse(-2, 3, 14, 9, inj.lieAngleRad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.save();
+      ctx.rotate(inj.lieAngleRad);
+      // Lying silhouette on ground (no walking stride)
+      ctx.fillStyle = 'rgba(0,0,0,0.38)';
+      ctx.beginPath();
+      ctx.ellipse(0, 2, 16, 7.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Legs
+      ctx.fillStyle = '#1e293b';
+      drawRoundedRect(ctx, -16, -4.5, 10, 9, 3);
+      ctx.fill();
+      // Torso
+      ctx.fillStyle = ped.shirtHex;
+      drawRoundedRect(ctx, -6, -6, 13, 12, 4);
+      ctx.fill();
+      // Head
+      ctx.fillStyle = '#f1c27d';
+      ctx.beginPath();
+      ctx.arc(10.5, 0, 4.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.font = 'bold 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = isFatalOrCrit ? '#fecaca' : '#fde68a';
+      ctx.fillText(
+        inj.aidDispatched ? '🚑 POMOC W DRODZE' : isFatalOrCrit ? '⚠ POSZKODOWANY' : '⚠ LEŻY',
+        0,
+        -24
+      );
+      ctx.restore();
+      continue;
+    }
 
     const isLookingAtCar =
       !isSpotter &&

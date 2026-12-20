@@ -13,19 +13,15 @@ interface WipeAlyserDeviceProps {
   onComplete: (record: PoliceDrugTestRecord) => void;
 }
 
-const SUBSTANCES: Array<{ code: PoliceDrugSubstanceCode; label: string }> = [
-  { code: 'AMP', label: 'Amfetamina' },
-  { code: 'MET', label: 'Crystal Meth' },
-  { code: 'THC', label: 'Marihuana / Haszysz' },
-  { code: 'COC', label: 'Kokaina / Crack' },
-  { code: 'OPI', label: 'Opioidy' },
-  { code: 'FYL', label: 'Fentanyl' },
-  { code: 'BZO', label: 'Benzodiazepiny' },
-  { code: 'MDMA', label: 'MDMA' },
-  { code: 'KET', label: 'Ketamina' },
-  { code: 'GHB', label: 'GHB' },
-  { code: 'LSD', label: 'LSD / Grzyby' },
-  { code: 'DMT', label: 'DMT / Salvia' },
+const SUBSTANCES: Array<{ code: PoliceDrugSubstanceCode; label: string; detail: string }> = [
+  { code: 'AMP', label: 'Amfetaminy', detail: 'Amfetamina, MDMA' },
+  { code: 'MET', label: 'Metamfetaminy', detail: 'Metamfetamina' },
+  { code: 'THC', label: 'THC', detail: 'Marihuana, haszysz' },
+  { code: 'COC', label: 'Kokaina', detail: 'Kokaina i jej metabolity' },
+  { code: 'OPI', label: 'Opiaty', detail: 'Morfina i pochodne opium' },
+  { code: 'BZO', label: 'Benzodiazepiny', detail: 'np. alprazolam' },
+  { code: 'KET', label: 'Ketamina', detail: 'Ketamina' },
+  { code: 'MTD', label: 'Metadon', detail: 'Metadon' },
 ];
 
 export const WipeAlyserDevice: React.FC<WipeAlyserDeviceProps> = ({ save, onComplete }) => {
@@ -98,7 +94,7 @@ export const WipeAlyserDevice: React.FC<WipeAlyserDeviceProps> = ({ save, onComp
             Narkotester Ślinowy · WipeAlyser® Drug Test
           </p>
           <h4 className="text-sm font-bold text-white">
-            12-panelowe badanie obecności środków odurzających
+            8-panelowe badanie obecności środków odurzających
           </h4>
         </div>
         {record && stage === 'result' && renderBadge(record.overallOutcome)}
@@ -161,8 +157,7 @@ export const WipeAlyserDevice: React.FC<WipeAlyserDeviceProps> = ({ save, onComp
             <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/90 p-3 text-xs text-slate-200">
               <p>
                 Funkcjonariusz otwiera sterylny próbnik śliny <strong>WipeAlyser®</strong> i prosi o
-                przeprowadzenie wymazu z jamy ustnej (AMP, MET, THC, COC, OPI, FYL, BZO, MDMA, KET,
-                GHB, LSD, DMT).
+                przeprowadzenie wymazu z jamy ustnej (AMP, MET, THC, COC, OPI, BZO, KET, MTD).
               </p>
               <button
                 type="button"
@@ -189,15 +184,18 @@ export const WipeAlyserDevice: React.FC<WipeAlyserDeviceProps> = ({ save, onComp
           )}
 
           {record && (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {SUBSTANCES.map((s) => (
                 <div
                   key={s.code}
-                  className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-2"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-2"
                 >
-                  <div>
-                    <div className="font-mono text-xs font-extrabold text-white">{s.code}</div>
-                    <div className="text-[10px] text-slate-400">{s.label}</div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-xs font-extrabold text-white">{s.code}</span>
+                      <span className="text-[11px] font-semibold text-slate-200 truncate">{s.label}</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 truncate">{s.detail}</div>
                   </div>
                   {stage === 'result' ? (
                     renderBadge(record.results[s.code] ?? 'NEG')

@@ -353,7 +353,13 @@ export interface CarPriceBreakdown {
 
 export type AcInsuranceTier = 'standard' | 'comfort_plus' | 'vip_all_risk';
 export type CarSpoilerStyle = 'none' | 'lip' | 'sport' | 'gt_wing';
-export type CarExhaustStyle = 'stock' | 'sport' | 'titanium_quad';
+export type CarExhaustStyle =
+  | 'stock'
+  | 'sport_muffler'
+  | 'tips'
+  | 'sport'
+  | 'performance'
+  | 'titanium_quad';
 export type CarWindowTintPct = 0 | 35 | 65 | 90;
 
 export interface CarWarrantyState {
@@ -451,6 +457,9 @@ export interface CarConfiguration {
   colorHue?: number;
   wheelType?: string;
   package?: 'standard' | 'sport' | 'performance';
+  customPaintFinish?: 'standard' | 'metallic' | 'pearl' | 'matte';
+  driveDisplay?: 'FWD' | 'RWD' | 'AWD' | '4x4';
+  exhaustLabel?: string;
 }
 
 export interface IdlingShopTheftOrigin {
@@ -497,7 +506,7 @@ export interface OwnedCar {
   currentValue: number;
   monthlyUpkeep: number;
   acquiredDate: string;
-  source: 'showroom' | 'olx';
+  source: 'showroom' | 'olx' | 'komis';
   scenery: CarScenery;
   plateNumber: string;
   purchasedPaymentMethod?: 'cash' | 'bank';
@@ -613,6 +622,9 @@ export interface OwnedCar {
   linkedTruckUid?: string;
   motoSpec?: import('./types').OwnedMotoMetadata;
   keyProfile?: import('./carKeys').CarKeyProfile;
+  damageState?: import('./roadAccidentSystem').VehicleDamageState;
+  parkedInGarageId?: string | null;
+  garageTuning?: import('./garageWorkshopSystem').VehicleGarageTuningSummary;
   // Theft status, trunk item storage, alarm & parking security metadata
   vehicleStatus?: 'active' | 'skradziony';
   stolenDate?: string;
@@ -648,6 +660,35 @@ export interface OwnedCar {
   registrationDetainedReason?: string;
   registrationDetainedDate?: string;
   drivingProhibited?: boolean;
+  // Universal Configurator persistent per-vehicle records
+  factorySystemIds?: string[];
+  installedSystemIds?: string[];
+  driveDisplay?: 'FWD' | 'RWD' | 'AWD' | '4x4';
+  insuranceAddons?: {
+    oc?: { active: boolean; insurer: string; paidUntilDate: string; annualPrice: number; periodMonths: 1 | 12 };
+    assistance?: { active: boolean; insurer: string; paidUntilDate: string; annualPrice: number; periodMonths: 1 | 12 };
+    nnw?: { active: boolean; insurer: string; paidUntilDate: string; annualPrice: number; periodMonths: 1 | 12 };
+    extended?: { active: boolean; insurer: string; paidUntilDate: string; annualPrice: number; periodMonths: 1 | 12 };
+  };
+  pendingRetrofits?: Array<{
+    id: string;
+    label: string;
+    category: 'paint' | 'wheels' | 'engine' | 'drive' | 'exhaust' | 'system' | 'interior';
+    costPln: number;
+    laborCostPln: number;
+    remainingMinutes: number;
+    totalMinutes: number;
+    startedDate: string;
+    patch: Partial<CarConfiguration> & {
+      installedSystemIdsAdd?: string[];
+      fuelType?: FuelType;
+      gearbox?: string;
+      displacementCc?: number;
+      driveDisplay?: 'FWD' | 'RWD' | 'AWD' | '4x4';
+      monthlyUpkeepDelta?: number;
+      valueDelta?: number;
+    };
+  }>;
   drivingProhibitedReason?: string;
 }
 

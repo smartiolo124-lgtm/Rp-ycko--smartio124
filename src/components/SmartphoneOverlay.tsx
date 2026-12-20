@@ -5,6 +5,7 @@ import {
   BatteryLow,
   BatteryMedium,
   BatteryWarning,
+  Building2,
   Calculator,
   Camera,
   CandlestickChart,
@@ -79,6 +80,7 @@ import { PhoneBrowserShowroomApp, PhoneOlxApp } from './phone/PhoneCarsApps';
 import { PhoneCommsApp, ActiveContactTarget } from './phone/PhoneCommsApp';
 import { PhoneEncryptedChatApp } from './phone/PhoneEncryptedChatApp';
 import { PhoneInstagramApp } from './phone/PhoneInstagramApp';
+import { PhoneCameraApp } from './phone/PhoneCameraApp';
 import { PhoneMObywatelApp } from './phone/PhoneMObywatelApp';
 import { PhoneHealthApp } from './phone/PhoneHealthApp';
 import { PhoneSubstancesApp } from './phone/PhoneSubstancesApp';
@@ -108,6 +110,7 @@ import { getUnreadDatingMatchesCount } from '../game/datingPortal';
 import { CarRentalHostModal } from './CarRentalHostModal';
 import { ensureP2PRentalState } from '../game/p2pCarRentalEngine';
 import { PhonePlayStoreApp, PlayStoreAppEntry } from './phone/PhonePlayStoreApp';
+import { PhonePropertiesApp } from './phone/PhonePropertiesApp';
 import { computePsychoactiveSceneFx } from '../game/psychoactiveVisuals';
 import { PsychoactiveSceneFxLayer } from './PsychoactiveSceneFxLayer';
 import { VISION_CAPTION_BY_STYLE } from './psychoactiveVisionsRenderer';
@@ -129,12 +132,14 @@ export type PhoneAppId =
   | 'olx'
   | 'my_vehicles'
   | 'autoshare'
+  | 'properties'
   | 'store'
   | 'weather'
   | 'calculator'
   | 'radio'
   | 'notes'
   | 'gallery'
+  | 'camera'
   | 'instagram'
   | 'dating'
   | 'uber'
@@ -217,6 +222,12 @@ const APP_GRID: Array<{
     tileBg: 'bg-gradient-to-br from-emerald-600 to-teal-800 text-white border border-emerald-400/40',
   },
   {
+    id: 'properties',
+    label: 'Nieruchomości',
+    icon: Building2,
+    tileBg: 'bg-gradient-to-br from-amber-500 to-orange-600 text-slate-950 border border-amber-300/60',
+  },
+  {
     id: 'uber',
     label: 'Uber',
     icon: Car,
@@ -235,6 +246,12 @@ const APP_GRID: Array<{
   { id: 'radio', label: 'Radio', icon: Radio, tileBg: 'bg-rose-600 text-white' },
   { id: 'notes', label: 'Notatki', icon: NotebookPen, tileBg: 'bg-yellow-500 text-slate-950' },
   { id: 'gallery', label: 'Galeria', icon: Image, tileBg: 'bg-violet-600 text-white' },
+  {
+    id: 'camera',
+    label: 'Aparat',
+    icon: Camera,
+    tileBg: 'bg-gradient-to-br from-slate-800 to-slate-950 text-amber-300 border border-amber-400/45',
+  },
   {
     id: 'instagram',
     label: 'Instagram',
@@ -265,10 +282,12 @@ const CORE_SYSTEM_APP_IDS = new Set<PhoneAppId>([
   'health',
   'browser',
   'gallery',
+  'camera',
   'settings',
   'notes',
   'calculator',
   'weather',
+  'properties',
   'playstore',
 ]);
 
@@ -1727,6 +1746,14 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
           </div>
         )}
 
+        {activeApp === 'properties' && (
+          <PhonePropertiesApp
+            save={save}
+            onUpdateSave={onUpdateSave}
+            playerPos={save.parkedVehiclePos ?? { x: 20400, y: 19780 }}
+          />
+        )}
+
         {activeApp === 'browser' && (
           <PhoneBrowserShowroomApp
             save={save}
@@ -1756,7 +1783,21 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
         {activeApp === 'calculator' && <PhoneCalculatorApp />}
         {activeApp === 'radio' && <PhoneRadioApp />}
         {activeApp === 'notes' && <PhoneNotesApp save={save} onUpdateSave={onUpdateSave} />}
-        {activeApp === 'gallery' && <PhoneGalleryApp save={save} onUpdateSave={onUpdateSave} />}
+        {activeApp === 'gallery' && (
+          <PhoneGalleryApp
+            save={save}
+            onUpdateSave={onUpdateSave}
+            onOpenInstagram={() => navigateAppWithHardwarePerf('instagram', 'push')}
+          />
+        )}
+        {activeApp === 'camera' && (
+          <PhoneCameraApp
+            save={save}
+            onUpdateSave={onUpdateSave}
+            onOpenInstagram={() => navigateAppWithHardwarePerf('instagram', 'push')}
+            onOpenGallery={() => navigateAppWithHardwarePerf('gallery', 'push')}
+          />
+        )}
         {activeApp === 'instagram' && (
           <PhoneInstagramApp save={save} onUpdateSave={onUpdateSave} />
         )}

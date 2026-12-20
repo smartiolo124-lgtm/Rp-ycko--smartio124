@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
@@ -44,6 +44,7 @@ import {
   INSTAGRAM_LOCATION_TAGS,
   INSTAGRAM_MOTIFS,
 } from '../../game/instagram';
+import { consumePendingInstagramShare } from '../../game/phoneCameraBridge';
 import { getHappinessStageInfo } from '../../game/happiness';
 import {
   InstagramDetailId,
@@ -134,6 +135,24 @@ export const PhoneInstagramApp: React.FC<PhoneInstagramAppProps> = ({
 
   const builtInSnapshots = useMemo(() => getBuiltInSnapshotTemplates(save), [save]);
   const galleryPhotos = save.galleryPhotos || [];
+
+  // Auto-load a photo/video just sent from Aparat or Galeria
+  useEffect(() => {
+    const incoming = consumePendingInstagramShare();
+    if (!incoming) return;
+    setDraftImage(incoming.photo.dataUrl);
+    setDraftSource('game_gallery');
+    setDraftMotifs(incoming.suggestedMotifs);
+    setDraftDetails(incoming.suggestedDetails);
+    setDraftLocation(incoming.location || 'Centrum');
+    setDraftCaption(incoming.suggestedCaption);
+    setDraftTimeOfDay(
+      incoming.photo.scenery.toLowerCase().includes('noc') ? 'night' : 'day'
+    );
+    setComposerError(null);
+    setComposerOpen(true);
+    setWizardStep(3);
+  }, []);
 
   const surveillancePct = Math.max(0, Math.min(100, ig.policeSurveillanceLevel || 0));
   const surveillanceLabel =
@@ -481,16 +500,36 @@ export const PhoneInstagramApp: React.FC<PhoneInstagramAppProps> = ({
                         onClick={() => {
                           setDraftImage(gp.dataUrl);
                           setDraftSource('game_gallery');
-                          setDraftMotifs(['fast_cars']);
+                          setDraftMotifs(
+                            gp.carLabel || gp.isSportsCar || gp.isDrivingCapture
+                              ? ['fast_cars']
+                              : ['fitness_chill']
+                          );
+                          setDraftDetails(
+                            (gp.speedKmh ?? 0) >= 140 ? ['speed_200'] : []
+                          );
+                          setDraftLocation(gp.locationLabel || 'Centrum');
                           setWizardStep(1);
                         }}
                         className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-left cursor-pointer hover:border-fuchsia-500 transition-colors"
                       >
-                        <SafePostImage
-                          src={gp.dataUrl}
-                          alt={gp.title}
-                          className="w-full h-24 object-cover"
-                        />
+                        <div className="relative">
+                          <SafePostImage
+                            src={gp.dataUrl}
+                            alt={gp.title}
+                            className="w-full h-24 object-cover"
+                          />
+                          {gp.mediaType === 'video' && (
+                            <span className="absolute top-1 left-1 rounded bg-rose-600/95 px-1.5 py-0.5 text-[8px] font-black text-white">
+                              FILM {gp.durationSec ?? 1}s
+                            </span>
+                          )}
+                          {typeof gp.speedKmh === 'number' && gp.speedKmh > 0 && (
+                            <span className="absolute bottom-1 right-1 rounded bg-slate-950/85 px-1 py-0.5 text-[8px] font-mono font-bold text-amber-300">
+                              {gp.speedKmh} km/h
+                            </span>
+                          )}
+                        </div>
                         <p className="p-2 text-[11px] font-semibold truncate">{gp.title}</p>
                       </button>
                     ))}

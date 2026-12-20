@@ -1,3 +1,8 @@
+import { tickUniversalRetrofitsInState } from './universalConfiguratorCatalog';
+import { tickHospitalizationDaily } from './roadAccidentSystem';
+import { tickGaragesAndPartsDaily } from './garageWorkshopSystem';
+import { tickCustomPropertiesDaily } from './customPropertiesEngine';
+import { processPendingVehicleOrdersForDate } from './showroomOrdersSystem';
 import {
   addDaysISO,
   addMonthsISO,
@@ -2546,6 +2551,15 @@ export function advanceDays(
       }
     }
 
+    // 4b-2. Process showroom factory production & delivery orders (1 week to 6 months)
+    if ((state.pendingVehicleOrders || []).some((o) => o.status === 'in_production' && nextDate >= o.deliveryDate)) {
+      const orderStep = processPendingVehicleOrdersForDate(state, nextDate);
+      state = orderStep.nextState;
+      for (const h of orderStep.highlights) {
+        highlights.push(h);
+      }
+    }
+
     // 4c. Occasional encrypted drug smuggling offer from unblocked international barons (18+, free)
     if (!isPlayerInPrison(state) && nextAge >= 18 && step % prisonSimStride === 0) {
       const sm = getSmugglingState(state);
@@ -2700,6 +2714,16 @@ export function advanceDays(
           highlights.push(h);
         }
       }
+      state = tickUniversalRetrofitsInState(state, 1440);
+      const hospTick = tickHospitalizationDaily(state);
+      state = hospTick.nextState;
+      if (hospTick.highlight) highlights.push(hospTick.highlight);
+      const garageTick = tickGaragesAndPartsDaily(state);
+      state = garageTick.nextState;
+      for (const h of garageTick.highlights) highlights.push(h);
+      const customPropTick = tickCustomPropertiesDaily(state);
+      state = customPropTick.nextState;
+      for (const h of customPropTick.highlights) highlights.push(h);
     }
 
     // 5. Occasional realistic life event (~3.2% per day, skipped while in prison)
@@ -3178,7 +3202,10 @@ export function advanceGameMinutes(
       chargeSource: effectiveChargeSource,
       hitZeroDrain: prevBattery > 1 && batteryResult.nextPct <= 0.05,
     });
-    const afterMechanic = tickMechanicOrdersInternal(ticked, safeAdd, ticked.currentDate).nextState;
+    const afterMechanic = tickUniversalRetrofitsInState(
+      tickMechanicOrdersInternal(ticked, safeAdd, ticked.currentDate).nextState,
+      safeAdd
+    );
     const afterLegal = advanceLegalTimers(afterMechanic, safeAdd).nextState;
     const afterTrucking = tickTruckingMinutes(afterLegal, safeAdd, {
       speedOverrideKmh: options?.truckingSpeedOverrideKmh,
@@ -6160,7 +6187,7 @@ export function buyShowroomCar(
   monthlyUpkeep: number,
   financingMonths = 0, // 0 = cash, >0 = auto loan (20% down payment)
   paymentMethod: 'bank' | 'cash' = 'cash'
-): { nextState: SaveGame; error?: string; message?: string } {
+): { nextState: SaveGame; error?: string; message?: string; createdCarId?: string } {
   const age = getExactAge(state.birthDate, state.currentDate).years;
   if (age < 18) {
     return { nextState: state, error: 'Zakup i rejestracja samochodu wymagają ukończenia 18 lat.' };
@@ -6341,6 +6368,7 @@ export function buyShowroomCar(
 
   return {
     nextState: next,
+    createdCarId: newCarWithKey.id,
     message:
       financingMonths > 0
         ? `Zamówiono ${config.brand} ${config.modelName} na raty (${financingMonths} mies.)! Auto czeka w Garażu 3D.`
@@ -27460,21 +27488,45 @@ export function triggerDrugDrivingPoliceStop(
   const measuredSpeed = Math.round(meta?.speedKmh ?? 68);
   const locationText = meta?.locationLabel || 'Trasa Miejska / S8';
   const sub = getSubstancesState(state);
+  const POLICE_DETECTABLE_IDS = new Set<string>([
+    'amfetamina',
+    'mdma',
+    'crystal_meth',
+    'marihuana',
+    'haszysz',
+    'kokaina',
+    'crack',
+    'morfina',
+    'heroina',
+    'oksykodon',
+    'xanax',
+    'diazepam',
+    'klonazepam',
+    'ketamina',
+    'metadon',
+  ]);
   const activePsychoNames = Array.from(
     new Set(
       (state.psychoactive?.activeSessions || [])
-        .filter((s) => s.currentPhase !== 'recovery')
+        .filter((s) => s.currentPhase !== 'recovery' && POLICE_DETECTABLE_IDS.has(s.substanceId))
         .map((s) => PSYCHOACTIVE_CATALOG[s.substanceId]?.name)
         .filter((n): n is string => Boolean(n))
     )
   );
   const isPowder = sub.powderPhaseMinutesLeft > 0;
+  const isCannabis = sub.cannabisPhaseMinutesLeft > 0;
+  if (activePsychoNames.length === 0 && !isPowder && !isCannabis) {
+    return {
+      nextState: state,
+      message: 'Narkotest policyjny (8 paneli) nie wykrył żadnej z badanych substancji.',
+    };
+  }
   const detectedLabel =
     activePsychoNames.length > 0
       ? activePsychoNames.join(', ')
       : isPowder
-        ? 'stymulanty (biały proszek)'
-        : 'THC (susz konopny)';
+        ? 'stymulanty (kokaina / amfetamina)'
+        : 'THC (marihuana / haszysz)';
 
   const ageYears = getExactAge(state.birthDate, state.currentDate).years;
   const legal = getLegalState(state);
@@ -32115,7 +32167,7 @@ export function startCarLeasingPurchase(
     buyoutPct?: number;
     parkPos?: LiveVehiclePosition;
   }
-): { nextState: SaveGame; error?: string; message?: string } {
+): { nextState: SaveGame; error?: string; message?: string; createdCarId?: string } {
   const age = getExactAge(state.birthDate, state.currentDate).years;
   if (age < 18) {
     return { nextState: state, error: 'Leasing samochodu wymaga ukończenia 18 lat.' };
@@ -32237,6 +32289,7 @@ export function startCarLeasingPurchase(
 
   return {
     nextState: next,
+    createdCarId: leasedCarWithKey.id,
     message: `Leasing uruchomiony! Odebrałeś ${config.brand} ${config.modelName} (${leasedCar.plateNumber}) z pełną gwarancją fabryczną (rata ${formatPLN(quote.monthlyLeasePln)}/mies.).`,
   };
 }
@@ -32623,6 +32676,12 @@ export function buyCarSafetyPackage(
   if (!car) return { nextState: state, error: 'Nie znaleziono wybranego pojazdu w garażu.' };
   if (isOwnedCarRental(state, car)) {
     return { nextState: state, error: '🔑 Pojazd wynajęty — doposażanie i konfiguracja ASO są zablokowane.' };
+  }
+  if (car.source === 'olx' || (car.config?.modelId || '').startsWith('used_')) {
+    return {
+      nextState: state,
+      error: 'W pojazdach używanych nie można dokupić dodatkowych systemów bezpieczeństwa.',
+    };
   }
 
   const pkg = OPTIONAL_SAFETY_PACKAGES.find((p) => p.id === packageId);

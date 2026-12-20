@@ -82,6 +82,16 @@ import {
   OptionalPurchaseTheftInsuranceBox,
 } from './VehicleTheftInsurancePanel';
 import { purchaseVehicleTheftPolicy } from '../game/vehicleInsuranceSystem';
+import {
+  calculateFactoryOrderLeadTimeDays,
+  cancelPendingVehicleOrder,
+  doesDraftMatchInStockUnit,
+  formatLeadTimeLabel,
+  getActivePendingVehicleOrders,
+  getDealershipStockStatus,
+  pickupReadyVehicleOrder,
+  placeFactoryVehicleOrder,
+} from '../game/showroomOrdersSystem';
 
 interface LiveDealershipModalProps {
   dealership: LiveDealershipSpec;
@@ -414,9 +424,33 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
     return { state: polRes.nextState, note: ` + ${polRes.message}` };
   };
 
-  const handleDirectBuy = (model: CarModelSpec, customDraft?: SavedModelDraftConfig) => {
+  const handleDirectBuy = (
+    model: CarModelSpec,
+    customDraft?: SavedModelDraftConfig,
+    isImmediateStock = true
+  ) => {
     const method: LiveDealershipDirectMethod =
       paymentTab === 'mixed_card_cash' ? 'mixed_card_cash' : 'bank_full';
+    if (!isImmediateStock) {
+      const orderRes = placeFactoryVehicleOrder(save, {
+        dealershipId: dealership.id,
+        model,
+        draft: customDraft ?? save.savedModelConfigs?.[model.id] ?? getDefaultDraftForModel(model),
+        paymentMode: method === 'mixed_card_cash' ? 'mixed_card_cash' : 'bank',
+        cashSharePct: mixedCashPct,
+        parkSpot,
+      });
+      if (orderRes.error) {
+        setFeedback({ type: 'err', text: orderRes.error });
+        return;
+      }
+      onUpdateSave(orderRes.nextState);
+      const msg = orderRes.message || `Zamówiono ${model.brand} ${model.model} do produkcji!`;
+      setFeedback({ type: 'ok', text: msg });
+      onCarPurchased?.(msg);
+      return;
+    }
+
     const res = buyDealershipCarInLive(save, model, method, {
       cashSharePct: mixedCashPct,
       parkPos: parkSpot,
@@ -430,17 +464,41 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
     const withPol = enrollOptionalDealershipTheft(res.nextState, newCarId);
     onUpdateSave(withPol.state);
     setPurchaseTheftAddon(DEFAULT_OPTIONAL_THEFT_ADDON);
-    const msg = (res.message || `Kupiono ${model.brand} ${model.model}!`) + (withPol.note || '');
+    const msg = (res.message || `Kupiono od ręki ${model.brand} ${model.model}!`) + (withPol.note || '');
     setFeedback({ type: 'ok', text: msg });
     onCarPurchased?.(msg);
   };
 
-  const handleInstantSalonFinance = (model: CarModelSpec, customDraft?: SavedModelDraftConfig) => {
+  const handleInstantSalonFinance = (
+    model: CarModelSpec,
+    customDraft?: SavedModelDraftConfig,
+    isImmediateStock = true
+  ) => {
     if (bankBlock.blocked) {
       setFeedback({
         type: 'err',
         text: `Konto mBank jest zablokowane do ${formatShortDatePL(bankBlock.untilDate || '')}. Finansowanie wymaga aktywnego konta.`,
       });
+      return;
+    }
+    const resolvedDraft = customDraft ?? save.savedModelConfigs?.[model.id] ?? getDefaultDraftForModel(model);
+    if (!isImmediateStock) {
+      const orderRes = placeFactoryVehicleOrder(save, {
+        dealershipId: dealership.id,
+        model,
+        draft: resolvedDraft,
+        paymentMode: 'salon_finance',
+        loanTermMonths: salonLoanTerm,
+        parkSpot,
+      });
+      if (orderRes.error) {
+        setFeedback({ type: 'err', text: orderRes.error });
+        return;
+      }
+      onUpdateSave(orderRes.nextState);
+      const msg = orderRes.message || `Zamówiono ${model.brand} ${model.model} na raty do produkcji!`;
+      setFeedback({ type: 'ok', text: msg });
+      onCarPurchased?.(msg);
       return;
     }
     if (!hasGarageSpace) {
@@ -450,7 +508,6 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
       });
       return;
     }
-    const resolvedDraft = customDraft ?? save.savedModelConfigs?.[model.id] ?? getDefaultDraftForModel(model);
     const calc = calculateModelConfiguration(model, resolvedDraft);
     const res = buyShowroomCar(save, calc.config, calc.totalPrice, calc.monthlyUpkeep, salonLoanTerm);
     if (res.error) {
@@ -466,15 +523,40 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
     setPurchaseTheftAddon(DEFAULT_OPTIONAL_THEFT_ADDON);
     const msg =
       (res.message ||
-        `Odebrano ${model.brand} ${model.model} w finansowaniu salonowym (${salonLoanTerm} mies.)! Auto czeka przed salonem.`) +
+        `Odebrano od ręki ${model.brand} ${model.model} w finansowaniu salonowym (${salonLoanTerm} mies.)! Auto czeka przed salonem.`) +
       (withPol.note || '');
     setFeedback({ type: 'ok', text: msg });
     onCarPurchased?.(msg);
   };
 
-  const handleStartLeasing = (model: CarModelSpec, customDraft?: SavedModelDraftConfig) => {
+  const handleStartLeasing = (
+    model: CarModelSpec,
+    customDraft?: SavedModelDraftConfig,
+    isImmediateStock = true
+  ) => {
     if (!isAdult) {
       setFeedback({ type: 'err', text: 'Leasing samochodu dostępny jest od 18 roku życia.' });
+      return;
+    }
+    const resolvedDraft = customDraft ?? save.savedModelConfigs?.[model.id] ?? getDefaultDraftForModel(model);
+    if (!isImmediateStock) {
+      const orderRes = placeFactoryVehicleOrder(save, {
+        dealershipId: dealership.id,
+        model,
+        draft: resolvedDraft,
+        paymentMode: 'leasing',
+        leasingInitialPct,
+        leasingTermMonths: leasingTerm,
+        parkSpot,
+      });
+      if (orderRes.error) {
+        setFeedback({ type: 'err', text: orderRes.error });
+        return;
+      }
+      onUpdateSave(orderRes.nextState);
+      const msg = orderRes.message || `Zamówiono ${model.brand} ${model.model} w leasingu do produkcji!`;
+      setFeedback({ type: 'ok', text: msg });
+      onCarPurchased?.(msg);
       return;
     }
     if (!hasGarageSpace) {
@@ -484,7 +566,6 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
       });
       return;
     }
-    const resolvedDraft = customDraft ?? save.savedModelConfigs?.[model.id] ?? getDefaultDraftForModel(model);
     const calc = calculateModelConfiguration(model, resolvedDraft);
     const res = startCarLeasingPurchase(save, calc.config, calc.totalPrice, calc.monthlyUpkeep, {
       initialFeePct: leasingInitialPct,
@@ -502,6 +583,30 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
       `Podpisano leasing ${model.brand} ${model.model} (${leasingTerm} mies.)! Auto czeka przed salonem.`;
     setFeedback({ type: 'ok', text: msg });
     onCarPurchased?.(msg);
+  };
+
+  const handlePickupFactoryOrder = (orderId: string) => {
+    const res = pickupReadyVehicleOrder(save, orderId, parkSpot);
+    if (res.error) {
+      setFeedback({ type: 'err', text: res.error });
+      return;
+    }
+    const withPol = enrollOptionalDealershipTheft(res.nextState, res.carId);
+    onUpdateSave(withPol.state);
+    setPurchaseTheftAddon(DEFAULT_OPTIONAL_THEFT_ADDON);
+    const msg = (res.message || 'Odebrano zamówione auto!') + (withPol.note || '');
+    setFeedback({ type: 'ok', text: msg });
+    onCarPurchased?.(msg);
+  };
+
+  const handleCancelFactoryOrder = (orderId: string) => {
+    const res = cancelPendingVehicleOrder(save, orderId);
+    if (res.error) {
+      setFeedback({ type: 'err', text: res.error });
+      return;
+    }
+    onUpdateSave(res.nextState);
+    setFeedback({ type: 'ok', text: res.message || 'Anulowano zamówienie.' });
   };
 
   const handleSubmitLoanApp = (model: CarModelSpec, customDraft?: SavedModelDraftConfig) => {
@@ -1027,6 +1132,94 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
             </div>
           )}
 
+          {/* ACTIVE FACTORY VEHICLE ORDERS FOR THIS BRAND */}
+          {(() => {
+            const brandOrders = getActivePendingVehicleOrders(save).filter(
+              (o) => o.brand === dealership.brand || o.dealershipId === dealership.id
+            );
+            if (brandOrders.length === 0) return null;
+            return (
+              <div className="rounded-2xl border border-sky-500/40 bg-slate-900/95 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-300">
+                    <Clock className="w-4 h-4 shrink-0" />
+                    <span>Zamówienia fabryczne {dealership.brand} ({brandOrders.length})</span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    Czas produkcji nowych aut: 1 tydzień – 6 miesięcy
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {brandOrders.map((ord) => {
+                    const isReady = ord.status === 'ready_for_pickup';
+                    const daysLeft = Math.max(0, diffDaysISO(save.currentDate, ord.deliveryDate));
+                    const elapsed = Math.max(0, ord.leadTimeDays - daysLeft);
+                    const pct = Math.min(100, Math.round((elapsed / Math.max(1, ord.leadTimeDays)) * 100));
+                    return (
+                      <div
+                        key={ord.id}
+                        className={`rounded-xl border p-3 flex flex-col justify-between gap-2.5 ${
+                          isReady
+                            ? 'border-emerald-400/60 bg-emerald-950/35'
+                            : 'border-slate-800 bg-slate-950/80'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-white truncate">
+                              {ord.brand} {ord.modelName}
+                            </p>
+                            <p className="text-[11px] text-slate-400 font-mono tabular-nums">
+                              {isReady
+                                ? 'Gotowy na placu salonu do odbioru!'
+                                : `W produkcji · pozostało ${daysLeft} dni (odbiór: ${formatShortDatePL(ord.deliveryDate)})`}
+                            </p>
+                          </div>
+                          <span className="font-mono text-xs font-bold text-emerald-300 tabular-nums shrink-0">
+                            {formatPLN(ord.totalPricePln)}
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className={`h-full transition-all ${isReady ? 'bg-emerald-400' : 'bg-sky-500'}`}
+                            style={{ width: `${isReady ? 100 : pct}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          {isReady ? (
+                            <button
+                              type="button"
+                              disabled={!hasGarageSpace}
+                              onClick={() => handlePickupFactoryOrder(ord.id)}
+                              className={`flex-1 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                                hasGarageSpace
+                                  ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
+                                  : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                              }`}
+                            >
+                              {hasGarageSpace ? 'Odbierz auto teraz' : 'Brak miejsca w garażu'}
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">
+                              Czas realizacji: {formatLeadTimeLabel(ord.leadTimeDays)}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleCancelFactoryOrder(ord.id)}
+                            className="rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 cursor-pointer shrink-0"
+                          >
+                            Anuluj (zwrot 95%)
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* APPROVED / PENDING / REJECTED mBANK APPLICATIONS */}
           {!activeModel &&
             approvedApps.map((app) => {
@@ -1422,8 +1615,21 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredBrandModels.map((model) => {
                   const savedDraft = save.savedModelConfigs?.[model.id];
-                  const previewRes = calculateModelConfiguration(model, savedDraft);
+                  const stockInfo = getDealershipStockStatus(model, save, dealership.id);
+                  const previewDraft =
+                    savedDraft ??
+                    (stockInfo.inStockUnits[0]?.draft ?? getDefaultDraftForModel(model));
+                  const previewRes = calculateModelConfiguration(model, previewDraft);
                   const price = previewRes.totalPrice;
+                  const matchingFloorUnit =
+                    stockInfo.inStockUnits.find((u) =>
+                      doesDraftMatchInStockUnit(model, previewDraft, u)
+                    ) ?? null;
+                  const effectiveImmediateUnit =
+                    matchingFloorUnit ?? (stockInfo.inStockUnits[0] ?? null);
+                  const isAvailableOnSpot = Boolean(effectiveImmediateUnit);
+                  const cardLeadDays = calculateFactoryOrderLeadTimeDays(model, previewDraft);
+                  const cardLeadLabel = formatLeadTimeLabel(cardLeadDays);
                   const cardPhys = resolveVehiclePhysicsSpec({ model, config: previewRes.config });
                   const estAccel = estimateZeroToHundred(
                     previewRes.totalHp,
@@ -1444,7 +1650,7 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                   const hasCashForDirect = cashBal >= cashPart;
                   const canBuyDirect =
                     isAdult &&
-                    hasGarageSpace &&
+                    (!isAvailableOnSpot || hasGarageSpace) &&
                     !bankBlock.blocked &&
                     hasBankForDirect &&
                     hasCashForDirect;
@@ -1458,7 +1664,7 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                   );
                   const canSalonFinance =
                     isAdult &&
-                    hasGarageSpace &&
+                    (!isAvailableOnSpot || hasGarageSpace) &&
                     !bankBlock.blocked &&
                     bankBal >= salonDownPayment &&
                     save.creditScore >= minSalonBik &&
@@ -1522,6 +1728,22 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                           <h3 className="font-display font-bold text-base text-white mt-0.5">
                             {model.brand} {model.model}
                           </h3>
+
+                          {/* Availability status: In Stock vs Factory Lead Time */}
+                          <p
+                            className={`mt-1 text-[11px] font-semibold flex items-center gap-1.5 ${
+                              isAvailableOnSpot ? 'text-emerald-400' : 'text-amber-300'
+                            }`}
+                          >
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 ${
+                                isAvailableOnSpot ? 'bg-emerald-400' : 'bg-amber-400'
+                              }`}
+                            />
+                            {isAvailableOnSpot
+                              ? `Dostępny od ręki na placu (${stockInfo.inStockUnits.length} szt.)`
+                              : `Na zamówienie z fabryki · ${cardLeadLabel}`}
+                          </p>
 
                           <div className="mt-2 flex flex-wrap items-center gap-1 text-[10px] text-slate-300 font-mono tabular-nums">
                             <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5">
@@ -1621,10 +1843,14 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                           <div className="flex items-baseline justify-between gap-2">
                             <div>
                               <span className="text-[10px] text-slate-400 block">
-                                {savedDraft && price !== model.basePrice ? 'Cena skonfigurowana' : 'Cena salonowa'}
+                                {isAvailableOnSpot
+                                  ? 'Cena egzemplarza od ręki'
+                                  : savedDraft && price !== model.basePrice
+                                    ? 'Cena skonfigurowana'
+                                    : 'Cena bazowa do produkcji'}
                               </span>
                               <span className="font-mono text-sm font-bold tabular-nums text-white">
-                                {savedDraft && price !== model.basePrice
+                                {isAvailableOnSpot || (savedDraft && price !== model.basePrice)
                                   ? formatPLN(price)
                                   : formatShowroomModelBasePrice(model, formatPLN, false)}
                               </span>
@@ -1634,7 +1860,7 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                               <button
                                 type="button"
                                 disabled={!canApplyLoan}
-                                onClick={() => handleSubmitLoanApp(model, savedDraft)}
+                                onClick={() => handleSubmitLoanApp(model, previewDraft)}
                                 className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                                   canApplyLoan
                                     ? 'bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer'
@@ -1651,26 +1877,48 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                               </button>
                             ) : paymentTab === 'leasing' ? (() => {
                               const lQuote = calculateLeasingQuote(price, leasingInitialPct, leasingTerm, 20);
-                              const canLease = isAdult && hasGarageSpace && !bankBlock.blocked && bankBal >= lQuote.initialFeePln;
+                              const canLease =
+                                isAdult &&
+                                (!isAvailableOnSpot || hasGarageSpace) &&
+                                !bankBlock.blocked &&
+                                bankBal >= lQuote.initialFeePln;
                               return (
                                 <button
                                   type="button"
                                   disabled={!canLease}
-                                  onClick={() => handleStartLeasing(model, savedDraft)}
+                                  onClick={() =>
+                                    handleStartLeasing(
+                                      model,
+                                      effectiveImmediateUnit ? effectiveImmediateUnit.draft : previewDraft,
+                                      isAvailableOnSpot
+                                    )
+                                  }
                                   className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                                     canLease
                                       ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
                                       : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                                   }`}
                                 >
-                                  {!isAdult ? 'Od 18 lat' : !hasGarageSpace ? 'Brak miejsc' : 'Weź leasing'}
+                                  {!isAdult
+                                    ? 'Od 18 lat'
+                                    : isAvailableOnSpot && !hasGarageSpace
+                                      ? 'Brak miejsc'
+                                      : isAvailableOnSpot
+                                        ? 'Leasing od ręki'
+                                        : 'Zamów w leasingu'}
                                 </button>
                               );
                             })() : paymentTab === 'salon_finance' ? (
                               <button
                                 type="button"
                                 disabled={!canSalonFinance}
-                                onClick={() => handleInstantSalonFinance(model, savedDraft)}
+                                onClick={() =>
+                                  handleInstantSalonFinance(
+                                    model,
+                                    effectiveImmediateUnit ? effectiveImmediateUnit.draft : previewDraft,
+                                    isAvailableOnSpot
+                                  )
+                                }
                                 className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                                   canSalonFinance
                                     ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
@@ -1683,17 +1931,27 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                                     ? `BIK ${minSalonBik}+`
                                     : salonFinanced > loanCapacity.remainingCapacity
                                       ? 'Brak zdoln.'
-                                      : 'Weź na raty'}
+                                      : isAvailableOnSpot
+                                        ? 'Raty od ręki'
+                                        : 'Zamów na raty'}
                               </button>
                             ) : (
                               <button
                                 type="button"
                                 disabled={!canBuyDirect}
-                                onClick={() => handleDirectBuy(model, savedDraft)}
+                                onClick={() =>
+                                  handleDirectBuy(
+                                    model,
+                                    effectiveImmediateUnit ? effectiveImmediateUnit.draft : previewDraft,
+                                    isAvailableOnSpot
+                                  )
+                                }
                                 className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                                   canBuyDirect
-                                    ? paymentTab === 'mixed_card_cash'
-                                      ? 'bg-amber-600 hover:bg-amber-500 text-white cursor-pointer'
+                                    ? isAvailableOnSpot
+                                      ? paymentTab === 'mixed_card_cash'
+                                        ? 'bg-amber-600 hover:bg-amber-500 text-white cursor-pointer'
+                                        : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
                                       : 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'
                                     : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                                 }`}
@@ -1702,11 +1960,11 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                                   ? 'Od 18 lat'
                                   : bankBlock.blocked
                                     ? 'Zablok.'
-                                    : !hasGarageSpace
+                                    : isAvailableOnSpot && !hasGarageSpace
                                       ? 'Brak miejsc'
-                                      : paymentTab === 'mixed_card_cash'
-                                        ? 'Kup (Miesz.)'
-                                        : 'Kup teraz'}
+                                      : isAvailableOnSpot
+                                        ? 'Kup od ręki'
+                                        : 'Zamów z fabryki'}
                               </button>
                             )}
                           </div>
@@ -1719,7 +1977,9 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                             }}
                             className="w-full rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-100 transition-colors cursor-pointer"
                           >
-                            Zdjęcia, konfigurator i warunki płatności
+                            {isAvailableOnSpot
+                              ? 'Plac salonu / Konfigurator'
+                              : 'Konfigurator i czas produkcji'}
                           </button>
                         </div>
                       </div>
@@ -1731,6 +1991,15 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
           ) : (
             /* STAGE B: FULL PHOTO GALLERY, CONFIGURATOR & COMPLETE PAYMENT TERMS (PARITY WITH GARAŻ I SALONY) */
             (() => {
+              const activeStockInfo = getDealershipStockStatus(activeModel, save, dealership.id);
+              const activeMatchingUnit =
+                activeStockInfo.inStockUnits.find((u) =>
+                  doesDraftMatchInStockUnit(activeModel, activeDraft, u)
+                ) ?? null;
+              const isImmediateMatch = Boolean(activeMatchingUnit);
+              const activeLeadDays = calculateFactoryOrderLeadTimeDays(activeModel, activeDraft);
+              const activeLeadLabel = formatLeadTimeLabel(activeLeadDays);
+
               const price = configured.totalPrice;
               const estAc = calculateMonthlyAcPremium(
                 price,
@@ -1744,7 +2013,7 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
               const hasCashForDirect = cashBal >= cashPart;
               const canBuyDirect =
                 isAdult &&
-                hasGarageSpace &&
+                (!isImmediateMatch || hasGarageSpace) &&
                 !bankBlock.blocked &&
                 hasBankForDirect &&
                 hasCashForDirect;
@@ -1758,7 +2027,7 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
               );
               const canSalonFinance =
                 isAdult &&
-                hasGarageSpace &&
+                (!isImmediateMatch || hasGarageSpace) &&
                 !bankBlock.blocked &&
                 bankBal >= salonDownPayment &&
                 save.creditScore >= minSalonBik &&
@@ -1920,6 +2189,67 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
 
                     {/* Right Column: Configurator + Full Checkout & Payment Terms */}
                     <div className="xl:col-span-5 space-y-5 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+                      {/* In-Stock Floor Units vs Factory Lead Time Box */}
+                      <div
+                        className={`rounded-xl border p-3 space-y-2 ${
+                          isImmediateMatch
+                            ? 'border-emerald-500/45 bg-emerald-950/30'
+                            : 'border-amber-500/45 bg-amber-950/25'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p
+                              className={`text-xs font-bold ${
+                                isImmediateMatch ? 'text-emerald-300' : 'text-amber-300'
+                              }`}
+                            >
+                              {isImmediateMatch
+                                ? '✓ Egzemplarz gotowy na placu — odbiór OD RĘKI'
+                                : activeStockInfo.hasInStockUnits
+                                  ? `Konfiguracja własna · Zamówienie z fabryki (${activeLeadLabel})`
+                                  : `Brak egzemplarza od ręki · Zamówienie (${activeLeadLabel})`}
+                            </p>
+                            <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">
+                              {isImmediateMatch
+                                ? 'Wybrana specyfikacja stoi już na placu salonu — po zakupie wyjeżdżasz natychmiast.'
+                                : activeStockInfo.hasInStockUnits
+                                  ? 'Możesz też wybrać poniżej gotowe auto z placu salonu, aby odebrać je bez czekania.'
+                                  : 'Ten model produkowany jest na indywidualne zamówienie (czas oczekiwania: 1 tydzień – 6 miesięcy).'}
+                            </p>
+                          </div>
+                        </div>
+                        {activeStockInfo.inStockUnits.length > 0 && (
+                          <div className="space-y-1.5 pt-1">
+                            {activeStockInfo.inStockUnits.map((unit) => {
+                              const selected = activeMatchingUnit?.unitId === unit.unitId;
+                              return (
+                                <button
+                                  key={unit.unitId}
+                                  type="button"
+                                  onClick={() => updateModelDraft(activeModel, unit.draft)}
+                                  className={`w-full rounded-lg border px-2.5 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                    selected
+                                      ? 'border-emerald-400 bg-emerald-500/20 text-white'
+                                      : 'border-slate-700 bg-slate-950/75 hover:border-emerald-500/50 text-slate-200'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-[11px] font-semibold truncate">{unit.label}</p>
+                                    <p className="text-[10px] text-emerald-300">
+                                      {selected ? 'Wybrano — odbiór od ręki' : 'Kliknij, aby wybrać auto od ręki'}
+                                    </p>
+                                  </div>
+                                  <span className="font-mono text-xs font-bold text-emerald-300 tabular-nums shrink-0">
+                                    {formatPLN(unit.totalPricePln)}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
                       {activeModel.cargoBodyVariants && activeModel.cargoBodyVariants.length > 0 && (
                         <div className="space-y-2.5 border-b border-slate-800 pb-4">
                           <div className="flex items-baseline justify-between gap-2">
@@ -2551,15 +2881,17 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                           ownerAgeYears={age}
                         />
 
-                        {/* Direct Buy CTA (Przelew / Karta+Gotówka) */}
+                        {/* Direct Buy / Factory Order CTA (Przelew / Karta+Gotówka) */}
                         <button
                           type="button"
                           disabled={!canBuyDirect}
-                          onClick={() => handleDirectBuy(activeModel, activeDraft)}
+                          onClick={() => handleDirectBuy(activeModel, activeDraft, isImmediateMatch)}
                           className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold transition-colors ${
                             canBuyDirect
-                              ? paymentTab === 'mixed_card_cash'
-                                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                              ? isImmediateMatch
+                                ? paymentTab === 'mixed_card_cash'
+                                  ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                                  : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
                                 : 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'
                               : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                           }`}
@@ -2568,17 +2900,19 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                           <span>
                             {!isAdult
                               ? 'Zakup dostępny od 18 lat'
-                              : paymentTab === 'mixed_card_cash'
-                                ? `Kup (Karta ${formatPLN(bankPart)} + Gotówka ${formatPLN(cashPart)})`
-                                : `Kup przelewem mBank (${formatPLN(price)})`}
+                              : isImmediateMatch
+                                ? paymentTab === 'mixed_card_cash'
+                                  ? `Kup od ręki (Karta ${formatPLN(bankPart)} + Gotówka ${formatPLN(cashPart)})`
+                                  : `Kup od ręki przelewem mBank (${formatPLN(price)})`
+                                : `Zamów z fabryki (${activeLeadLabel} · ${formatPLN(price)})`}
                           </span>
                         </button>
 
-                        {/* Instant Salon Financing Box (exact parity with Garaż i Salony) */}
+                        {/* Instant Salon Financing Box */}
                         <div className="rounded-xl border border-emerald-500/35 bg-slate-950 p-3.5 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <span className="font-semibold text-emerald-300">
-                              Finansowanie salonowe od ręki (wpłata 20%)
+                              Finansowanie salonowe (wpłata 20%)
                             </span>
                             <div className="flex gap-1">
                               {[24, 36, 48].map((m) => (
@@ -2609,7 +2943,7 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                           <button
                             type="button"
                             disabled={!canSalonFinance}
-                            onClick={() => handleInstantSalonFinance(activeModel, activeDraft)}
+                            onClick={() => handleInstantSalonFinance(activeModel, activeDraft, isImmediateMatch)}
                             className={`inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
                               canSalonFinance
                                 ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
@@ -2618,7 +2952,9 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                           >
                             <CreditCard className="w-3.5 h-3.5 shrink-0" />
                             <span>
-                              Zamów na raty od ręki (wpłata {formatPLN(salonDownPayment)})
+                              {isImmediateMatch
+                                ? `Kup na raty od ręki (wpłata ${formatPLN(salonDownPayment)})`
+                                : `Zamów na raty (${activeLeadLabel} · wpłata ${formatPLN(salonDownPayment)})`}
                             </span>
                           </button>
                         </div>
@@ -2662,7 +2998,11 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                         {/* Leasing Box */}
                         {(() => {
                           const lQuote = calculateLeasingQuote(price, leasingInitialPct, leasingTerm, 20);
-                          const canLease = isAdult && hasGarageSpace && !bankBlock.blocked && bankBal >= lQuote.initialFeePln;
+                          const canLease =
+                            isAdult &&
+                            (!isImmediateMatch || hasGarageSpace) &&
+                            !bankBlock.blocked &&
+                            bankBal >= lQuote.initialFeePln;
                           return (
                             <div className="rounded-xl border border-amber-500/35 bg-amber-950/15 p-3.5 space-y-2">
                               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -2696,7 +3036,7 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                               <button
                                 type="button"
                                 disabled={!canLease}
-                                onClick={() => handleStartLeasing(activeModel, activeDraft)}
+                                onClick={() => handleStartLeasing(activeModel, activeDraft, isImmediateMatch)}
                                 className={`inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
                                   canLease
                                     ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
@@ -2707,7 +3047,9 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                                 <span>
                                   {!isAdult
                                     ? 'Leasing od 18 lat'
-                                    : `Weź w leasing (wpłata ${formatPLN(lQuote.initialFeePln)})`}
+                                    : isImmediateMatch
+                                      ? `Odbierz w leasingu od ręki (${formatPLN(lQuote.initialFeePln)})`
+                                      : `Zamów w leasingu (${activeLeadLabel} · ${formatPLN(lQuote.initialFeePln)})`}
                                 </span>
                               </button>
                             </div>

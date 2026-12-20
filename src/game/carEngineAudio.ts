@@ -187,9 +187,15 @@ export function resolveVehicleAcousticProfile(car: OwnedCar): VehicleAcousticPro
   const exhaustBoost =
     exhaustStyle === 'titanium_quad'
       ? 1.28
-      : exhaustStyle === 'sport'
-        ? 1.15
-        : 1.0;
+      : exhaustStyle === 'performance'
+        ? 1.24
+        : exhaustStyle === 'sport'
+          ? 1.15
+          : exhaustStyle === 'sport_muffler'
+            ? 1.1
+            : exhaustStyle === 'tips'
+              ? 1.04
+              : 1.0;
   const chipBoost = 1 + chipStage * 0.08;
   const eraRefinement = isOldGen ? 1.14 : isMidGen ? 1.02 : 0.92;
   const closedCabinMult = brand.includes('rolls')

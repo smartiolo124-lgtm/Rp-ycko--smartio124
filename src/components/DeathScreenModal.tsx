@@ -39,7 +39,8 @@ export const DeathScreenModal: React.FC<DeathScreenModalProps> = ({
           <div className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-full border border-rose-500/60 bg-rose-500/15 text-rose-400">
             <Skull className="h-8 w-8" />
           </div>
-          <h1 className="text-3xl font-black tracking-widest text-rose-400">ZGON</h1>
+          <h1 className="text-3xl font-black tracking-widest text-rose-400">KONIEC KARIERY</h1>
+          <p className="mt-0.5 text-xs font-bold uppercase tracking-wider text-rose-300/90">Zgon postaci</p>
           <p className="mt-1 text-sm font-semibold text-slate-200">{save.playerName}</p>
           <p className="text-xs text-slate-400">
             Data zgonu: {dead.date} • godz. {fmtTime(dead.timeMinutes)}
@@ -53,6 +54,11 @@ export const DeathScreenModal: React.FC<DeathScreenModalProps> = ({
             <div className="text-[11px] font-bold uppercase tracking-wider text-rose-300">Przyczyna zgonu</div>
             <div className="mt-1 text-sm font-extrabold text-white">{causeLabel}</div>
             <p className="mt-1 text-xs text-slate-300">{dead.summary}</p>
+            {dead.reason === 'fatal_car_crash' && (
+              <p className="mt-1.5 font-mono text-[11px] text-rose-200/90 tabular-nums">
+                Pojazd: {dead.carLabel} · Prędkość: {dead.speedKmh} km/h · Miejsce: {dead.locationLabel} · Pasy: {dead.hadSeatbelt ? 'Zapięte' : 'Niezapięte'}
+              </p>
+            )}
           </div>
 
           <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">

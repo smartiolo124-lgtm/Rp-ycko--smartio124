@@ -1546,6 +1546,7 @@ export function resolveVehiclePhysicsSpec(input: VehiclePhysicsInput): VehiclePh
   const explicitTopSpeed = input.topSpeedKmh ?? cfg?.topSpeedKmh ?? model?.topSpeedKmh;
   const explicitRedline = cfg?.redlineRpm ?? model?.redlineRpm;
 
+  const garageTuning = input.car?.garageTuning;
   const cacheKey = [
     brand,
     modelName,
@@ -1569,6 +1570,7 @@ export function resolveVehiclePhysicsSpec(input: VehiclePhysicsInput): VehiclePh
     extraIds.join(','),
     installedModIds.join(','),
     gvwKg ?? '',
+    garageTuning ? `${garageTuning.gripBonus}:${garageTuning.suspensionHandlingBonus}:${garageTuning.vmaxUnlocked ? 1 : 0}` : '',
   ].join('|');
 
   const cached = SPEC_CACHE.get(cacheKey);
@@ -1705,7 +1707,10 @@ export function resolveVehiclePhysicsSpec(input: VehiclePhysicsInput): VehiclePh
       ? 0.88
       : 0.96;
   const tireHealthFactor = clamp(0.62 + (tireHealthPct / 100) * 0.38, 0.62, 1.0);
-  const tireGripCoeff = Number((baseTireGrip * tireHealthFactor).toFixed(2));
+  const garageGripBonus = garageTuning
+    ? clamp((garageTuning.gripBonus || 0) + (garageTuning.suspensionHandlingBonus || 0) * 0.65, -0.08, 0.35)
+    : 0;
+  const tireGripCoeff = Number(((baseTireGrip + garageGripBonus) * tireHealthFactor).toFixed(2));
 
   const { gearRatios, shiftDelaySec, drivetrainEfficiency } = buildGearRatios(
     gearboxCategory,
@@ -1727,7 +1732,7 @@ export function resolveVehiclePhysicsSpec(input: VehiclePhysicsInput): VehiclePh
     aspiration,
   });
 
-  const speedLimiterKmh = inferSpeedLimiterKmh({
+  const rawSpeedLimiterKmh = inferSpeedLimiterKmh({
     explicitTopSpeedKmh: explicitTopSpeed,
     brand,
     modelName,
@@ -1741,6 +1746,7 @@ export function resolveVehiclePhysicsSpec(input: VehiclePhysicsInput): VehiclePh
     extraIds,
     installedModIds,
   });
+  const speedLimiterKmh = garageTuning?.vmaxUnlocked ? null : rawSpeedLimiterKmh;
 
   const staticDrivenAxleWeightRatio =
     drive === 'AWD'

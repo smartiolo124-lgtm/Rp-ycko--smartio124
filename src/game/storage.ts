@@ -16,6 +16,11 @@ import { generateMissingCommercialVanListings } from './usedCars';
 import { getDefaultStockMap } from './motoCatalog';
 import { generateMotoUsedListings } from './motoEngine';
 import {
+  AUTO_LOTS,
+  generateUsedCarMarketForDate,
+  type UsedCarMarketState,
+} from './usedCarMarketSystem';
+import {
   calculatePhoneMaxChargeCap,
   DEFAULT_PHONE_COLOR_ID,
   DEFAULT_PHONE_ID,
@@ -77,6 +82,8 @@ import {
   LiveVehiclePosition,
   OutfitId,
   OwnedPhoneRecord,
+  PendingVehicleOrder,
+  PendingVehicleOrderStatus,
   PhoneChargeSource,
   PlayerLocationState,
   PlayerLocationZone,
@@ -1718,6 +1725,44 @@ export function normalizeSaveGame(
         .slice(0, 30)
     : [];
 
+  const validOrderStatuses = new Set<PendingVehicleOrderStatus>([
+    'in_production',
+    'ready_for_pickup',
+    'delivered',
+    'cancelled',
+  ]);
+  const normalizedPendingOrders: PendingVehicleOrder[] = Array.isArray(raw.pendingVehicleOrders)
+    ? raw.pendingVehicleOrders
+        .filter(
+          (o): o is PendingVehicleOrder =>
+            Boolean(o && typeof o.id === 'string' && typeof o.modelId === 'string' && o.draft)
+        )
+        .map((o) => ({
+          ...o,
+          leadTimeDays:
+            typeof o.leadTimeDays === 'number' && Number.isFinite(o.leadTimeDays)
+              ? Math.max(7, Math.min(180, Math.round(o.leadTimeDays)))
+              : 30,
+          status: validOrderStatuses.has(o.status) ? o.status : 'in_production',
+        }))
+        .slice(0, 30)
+    : [];
+
+  const rawUsedMarket = raw.usedCarMarket as UsedCarMarketState | undefined;
+  const normalizedUsedMarket: UsedCarMarketState =
+    rawUsedMarket &&
+    typeof rawUsedMarket === 'object' &&
+    rawUsedMarket.lots &&
+    AUTO_LOTS.every((l) => Array.isArray(rawUsedMarket.lots[l.id]))
+      ? {
+          lastRefreshDate:
+            typeof rawUsedMarket.lastRefreshDate === 'string'
+              ? rawUsedMarket.lastRefreshDate
+              : safeDate,
+          lots: rawUsedMarket.lots,
+        }
+      : generateUsedCarMarketForDate(safeDate);
+
   const validBaronIds = new Set<SmugglingBaronId>(['el_toro', 'korsarz', 'waz', 'szejk']);
   const rawSmug = raw.smuggling as Partial<SmugglingState> | undefined;
   const normalizedSmuggling: SmugglingState = {
@@ -2170,6 +2215,8 @@ export function normalizeSaveGame(
       };
     })(),
     carLoanApplications: normalizedCarLoanApps,
+    pendingVehicleOrders: normalizedPendingOrders,
+    usedCarMarket: normalizedUsedMarket,
     smuggling: normalizedSmuggling,
     impoundedCars: normalizedImpoundedCars,
     criminalStressExperience: normalizedCriminalStressExp,

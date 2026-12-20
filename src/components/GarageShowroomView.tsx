@@ -3,15 +3,18 @@ import {
   AlertTriangle,
   ArrowDownToLine,
   ArrowLeft,
+  ArrowUpDown,
   Banknote,
   Briefcase,
   Building2,
+  Camera,
   Car,
   Check,
   Compass,
   CreditCard,
   Dices,
   Eye,
+  Heart,
   KeyRound,
   Landmark,
   Layers,
@@ -20,13 +23,16 @@ import {
   Palette,
   PhoneCall,
   RotateCcw,
+  Scale,
   Search,
   ShieldCheck,
   ShoppingBag,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Store,
   Tag,
+  Trash2,
   Truck,
   Wrench,
   X,
@@ -99,6 +105,7 @@ import { CarPerspectiveImportModal } from './CarPerspectiveImportModal';
 import { CarPerspectiveGalleryModal } from './CarPerspectiveGalleryModal';
 import { ActiveTab, SaveGame } from '../game/types';
 import { Car2DThumbnail, Car2DViewer, Wheel2DPreview } from './Car2DViewer';
+import { GarageWorkshopPanel } from './GarageWorkshopPanel';
 import { PolishRoadType } from './DriverCockpitOverlay';
 import {
   DriveDestinationId,
@@ -115,12 +122,33 @@ import {
   VehicleTheftInsurancePanel,
 } from './VehicleTheftInsurancePanel';
 import { purchaseVehicleTheftPolicy } from '../game/vehicleInsuranceSystem';
+import { UniversalVehicleConfigurator } from './UniversalVehicleConfigurator';
+import {
+  cancelPendingVehicleOrder,
+  formatLeadTimeLabel,
+  getActivePendingVehicleOrders,
+  getDealershipStockStatus,
+  pickupReadyVehicleOrder,
+} from '../game/showroomOrdersSystem';
+import {
+  getAllVehiclePhotoSummaries,
+  VEHICLE_PHOTOS_CHANGED_EVENT,
+  VehiclePhotoSummary,
+} from '../game/vehiclePhotosDb';
+import {
+  formatInstallTimePL,
+  isInsuranceAddonActive,
+} from '../game/universalConfiguratorCatalog';
 
 interface GarageShowroomViewProps {
   save: SaveGame;
   onUpdateSave: (next: SaveGame) => void;
   onSetTimeSpeed?: (speed: number) => void;
   initialShowroomModelId?: string | null;
+  initialModeRequest?: {
+    mode: 'garage' | 'showroom' | 'favorites' | 'compare';
+    nonce: number;
+  } | null;
   inspectedOlxListing?: OlxCarListing | null;
   onClearExternalFocus?: () => void;
   onOpenPhoneApp?: (app: 'olx' | 'gallery' | 'bank') => void;
@@ -205,6 +233,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
   onUpdateSave,
   onSetTimeSpeed,
   initialShowroomModelId,
+  initialModeRequest,
   inspectedOlxListing,
   onClearExternalFocus,
   onOpenPhoneApp,
@@ -213,11 +242,13 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
 }) => {
   const saveRef = useRef(save);
   saveRef.current = save;
-  const [mode, setMode] = useState<'garage' | 'showroom' | 'olx'>(
+  const [mode, setMode] = useState<'garage' | 'showroom' | 'favorites' | 'compare' | 'olx'>(
     inspectedOlxListing
       ? 'olx'
       : initialShowroomModelId
       ? 'showroom'
+      : initialModeRequest
+      ? initialModeRequest.mode
       : (save.ownedCars || []).length > 0
       ? 'garage'
       : 'showroom'
@@ -225,6 +256,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
   const [selectedOwnedCarId, setSelectedOwnedCarId] = useState<string>(
     save.ownedCars?.[0]?.id ?? ''
   );
+  const [garageViewMode, setGarageViewMode] = useState<'workshop' | 'classic'>('workshop');
   const [salonPaymentMethod, setSalonPaymentMethod] = useState<'cash' | 'bank'>('cash');
 
   // Interactive Garage Modals: Action Menu ("Co chcesz zrobić?"), Destination Picker, Driving Scene, Shop
@@ -253,15 +285,21 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
 
   const [shopModalOpen, setShopModalOpen] = useState(false);
 
-  // Showroom Brand Catalog & Dedicated Per-Model Configurator State
+  // Showroom Brand Catalog & Universal Configurator State
   const [selectedBrand, setSelectedBrand] = useState<ShowroomBrandName>(
     SHOWROOM_BRANDS[0] ?? 'Audi'
   );
   const [seriesFilter, setSeriesFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchAllBrands, setSearchAllBrands] = useState<boolean>(false);
+  const [bodyFilter, setBodyFilter] = useState<string>('ALL');
+  const [fuelFilter, setFuelFilter] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<'default' | 'price_asc' | 'price_desc' | 'hp_desc' | 'name_asc'>('default');
   const [activeConfigModelId, setActiveConfigModelId] = useState<string | null>(
     initialShowroomModelId ?? null
   );
+  const [retrofitCarId, setRetrofitCarId] = useState<string | null>(null);
+  const [photoSummaries, setPhotoSummaries] = useState<Record<string, VehiclePhotoSummary>>({});
   const [olxScenery, setOlxScenery] = useState<CarScenery>('parking');
   const [loanTerm, setLoanTerm] = useState<number>(36);
   const [leasingTerm, setLeasingTerm] = useState<24 | 36 | 48>(36);
@@ -297,12 +335,37 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
       if (found) {
         setSelectedBrand(found.brand);
         setActiveConfigModelId(found.id);
+        setRetrofitCarId(null);
         setSeriesFilter('ALL');
         setMode('showroom');
       }
       onClearExternalFocus?.();
     }
   }, [initialShowroomModelId, onClearExternalFocus]);
+
+  useEffect(() => {
+    if (!initialModeRequest) return;
+    setMode(initialModeRequest.mode);
+    setRetrofitCarId(null);
+    if (initialModeRequest.mode === 'showroom') {
+      setActiveConfigModelId(null);
+    }
+  }, [initialModeRequest?.nonce]);
+
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => {
+      void getAllVehiclePhotoSummaries().then((map) => {
+        if (alive) setPhotoSummaries(map);
+      });
+    };
+    refresh();
+    window.addEventListener(VEHICLE_PHOTOS_CHANGED_EVENT, refresh);
+    return () => {
+      alive = false;
+      window.removeEventListener(VEHICLE_PHOTOS_CHANGED_EVENT, refresh);
+    };
+  }, []);
 
   const ownedCars = save.ownedCars || [];
   useEffect(() => {
@@ -314,7 +377,63 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
   const activeOwnedCar =
     ownedCars.find((c) => c.id === selectedOwnedCarId) ?? ownedCars[0] ?? null;
 
-  // Brand-scoped model list
+  const retrofitCar = useMemo(
+    () => (retrofitCarId ? ownedCars.find((c) => c.id === retrofitCarId) ?? null : null),
+    [retrofitCarId, ownedCars]
+  );
+
+  // Favorites & Comparison (persistent inside SaveGame)
+  const favoriteModelIds = save.favoriteCarModelIds || [];
+  const comparedModelIds = save.comparedCarModelIds || [];
+
+  const handleToggleFavoriteModel = (modelId: string) => {
+    const exists = favoriteModelIds.includes(modelId);
+    const nextIds = exists
+      ? favoriteModelIds.filter((id) => id !== modelId)
+      : [...favoriteModelIds, modelId];
+    onUpdateSave({ ...save, favoriteCarModelIds: nextIds });
+    setNotice({
+      ok: true,
+      text: exists ? 'Usunięto model z ulubionych.' : 'Dodano model do ulubionych.',
+    });
+  };
+
+  const handleToggleCompareModel = (modelId: string) => {
+    const exists = comparedModelIds.includes(modelId);
+    if (!exists && comparedModelIds.length >= 3) {
+      setNotice({
+        ok: false,
+        text: 'Możesz porównywać maksymalnie 3 modele jednocześnie. Usuń jeden z porównywarki, aby dodać kolejny.',
+      });
+      return;
+    }
+    const nextIds = exists
+      ? comparedModelIds.filter((id) => id !== modelId)
+      : [...comparedModelIds, modelId];
+    onUpdateSave({ ...save, comparedCarModelIds: nextIds });
+    setNotice({
+      ok: true,
+      text: exists ? 'Usunięto model z porównywarki.' : 'Dodano model do porównywarki.',
+    });
+  };
+
+  const favoriteModels = useMemo(
+    () =>
+      favoriteModelIds
+        .map((id) => SHOWROOM_MODELS.find((m) => m.id === id))
+        .filter((m): m is CarModelSpec => Boolean(m)),
+    [favoriteModelIds]
+  );
+
+  const comparedModels = useMemo(
+    () =>
+      comparedModelIds
+        .map((id) => SHOWROOM_MODELS.find((m) => m.id === id))
+        .filter((m): m is CarModelSpec => Boolean(m)),
+    [comparedModelIds]
+  );
+
+  // Brand-scoped & cross-brand model list
   const brandModels = useMemo(
     () => SHOWROOM_MODELS.filter((m) => m.brand === selectedBrand),
     [selectedBrand]
@@ -328,16 +447,41 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
     return unique;
   }, [brandModels]);
 
+  const bodyTypeOptions = useMemo(() => {
+    const source = searchAllBrands ? SHOWROOM_MODELS : brandModels;
+    const set = new Set<string>();
+    for (const m of source) {
+      if (m.bodyType) set.add(m.bodyType);
+    }
+    return Array.from(set).sort();
+  }, [searchAllBrands, brandModels]);
+
   const filteredBrandModels = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return brandModels.filter((m) => {
-      if (seriesFilter !== 'ALL' && m.seriesLabel !== seriesFilter) return false;
+    const baseList = searchAllBrands ? SHOWROOM_MODELS : brandModels;
+    const filtered = baseList.filter((m) => {
+      if (!searchAllBrands && seriesFilter !== 'ALL' && m.seriesLabel !== seriesFilter) return false;
+      if (bodyFilter !== 'ALL' && m.bodyType !== bodyFilter) return false;
+      if (fuelFilter !== 'ALL') {
+        const txt = `${m.fuelType ?? ''} ${m.powertrain}`.toLowerCase();
+        if (fuelFilter === 'ev' && !txt.includes('elektr') && !txt.includes('ev') && !txt.includes('e-tech')) return false;
+        if (fuelFilter === 'hybrid' && !txt.includes('hybryd') && !txt.includes('hybrid') && !txt.includes('phev')) return false;
+        if (fuelFilter === 'diesel' && !txt.includes('diesel') && !txt.includes('tdi') && !txt.includes('cdi') && !txt.includes('dci')) return false;
+        if (fuelFilter === 'petrol' && (txt.includes('elektr') || txt.includes('diesel') || txt.includes('tdi') || txt.includes('cdi') || txt.includes('dci'))) return false;
+      }
       if (!q) return true;
-      return `${m.brand} ${m.model} ${m.segment} ${m.powertrain} ${m.seriesLabel}`
+      return `${m.brand} ${m.model} ${m.segment} ${m.powertrain} ${m.seriesLabel} ${m.bodyType}`
         .toLowerCase()
         .includes(q);
     });
-  }, [brandModels, seriesFilter, searchQuery]);
+    if (sortBy === 'price_asc') return [...filtered].sort((a, b) => a.basePrice - b.basePrice);
+    if (sortBy === 'price_desc') return [...filtered].sort((a, b) => b.basePrice - a.basePrice);
+    if (sortBy === 'hp_desc') return [...filtered].sort((a, b) => b.baseHp - a.baseHp);
+    if (sortBy === 'name_asc') {
+      return [...filtered].sort((a, b) => `${a.brand} ${a.model}`.localeCompare(`${b.brand} ${b.model}`, 'pl'));
+    }
+    return filtered;
+  }, [brandModels, searchAllBrands, seriesFilter, bodyFilter, fuelFilter, sortBy, searchQuery]);
 
   // Active model being configured in Stage B
   const activeModel: CarModelSpec | null = useMemo(
@@ -868,16 +1012,46 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
     );
   };
 
+  // When user is actively configuring/retrofitting a vehicle, render the ONE Universal Configurator cleanly
+  if (retrofitCar) {
+    return (
+      <div className="space-y-4">
+        <UniversalVehicleConfigurator
+          key={`retrofit-${retrofitCar.id}`}
+          mode="retrofit"
+          ownedCar={retrofitCar}
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onBackToShowroom={() => {
+            setRetrofitCarId(null);
+            setActiveConfigModelId(null);
+            setMode('showroom');
+          }}
+          onClose={() => {
+            setRetrofitCarId(null);
+            setMode('garage');
+          }}
+          isFavorite={
+            retrofitCar.config.modelId
+              ? favoriteModelIds.includes(retrofitCar.config.modelId)
+              : false
+          }
+          onToggleFavorite={handleToggleFavoriteModel}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6">
-      {/* Top Mode Header */}
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
-        <div>
-          <h2 className="font-display text-2xl font-semibold text-slate-900 dark:text-slate-100">
-            Salony Samochodowe i Konfigurator
+    <div className="space-y-5 overflow-x-clip">
+      {/* Modernized Top Mode Header */}
+      <div className="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
+        <div className="min-w-0">
+          <h2 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+            Salon Samochodowy i Uniwersalny Konfigurator
           </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            {SHOWROOM_BRANDS.length} marek · {SHOWROOM_MODELS.length} modeli z dedykowanymi konfiguratorami lakieru, felg, wnętrza i wyposażenia.
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+            {SHOWROOM_BRANDS.length} marek · {SHOWROOM_MODELS.length} modeli · jeden konfigurator do zakupu i doposażania aut z garażu.
           </p>
         </div>
 
@@ -885,24 +1059,53 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
           <button
             type="button"
             onClick={() => setMode('garage')}
-            className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               mode === 'garage'
                 ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
             }`}
           >
-            Mój Garaż ({ownedCars.length})
+            <Car className="w-4 h-4 shrink-0" />
+            <span>Mój Garaż ({ownedCars.length})</span>
           </button>
           <button
             type="button"
-            onClick={() => setMode('showroom')}
-            className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            onClick={() => {
+              setMode('showroom');
+              setActiveConfigModelId(null);
+            }}
+            className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               mode === 'showroom'
                 ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
             }`}
           >
-            Salony i Konfigurator
+            <SlidersHorizontal className="w-4 h-4 shrink-0" />
+            <span>Salon i Konfigurator</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('favorites')}
+            className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              mode === 'favorites'
+                ? 'bg-rose-600 text-white'
+                : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Heart className="w-4 h-4 shrink-0" />
+            <span>Ulubione ({favoriteModels.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('compare')}
+            className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              mode === 'compare'
+                ? 'bg-sky-600 text-white'
+                : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Scale className="w-4 h-4 shrink-0" />
+            <span>Porównywarka ({comparedModels.length}/3)</span>
           </button>
           <button
             type="button"
@@ -998,7 +1201,48 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
 
       {/* MODE 1: PLAYER'S GARAGE */}
       {mode === 'garage' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
+          {/* Switcher between new Garage & Workshop System and Classic Vehicle Manager */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setGarageViewMode('workshop')}
+              className={`min-h-[46px] rounded-xl border px-3.5 py-2 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition cursor-pointer ${
+                garageViewMode === 'workshop'
+                  ? 'border-sky-600 bg-sky-600 text-white shadow-sm'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Wrench className="w-4 h-4 shrink-0" />
+              Garaż, Przechowywanie i Warsztat
+            </button>
+            <button
+              type="button"
+              onClick={() => setGarageViewMode('classic')}
+              className={`min-h-[46px] rounded-xl border px-3.5 py-2 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition cursor-pointer ${
+                garageViewMode === 'classic'
+                  ? 'border-sky-600 bg-sky-600 text-white shadow-sm'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Car className="w-4 h-4 shrink-0" />
+              Szczegóły Pojazdów, OC/AC i Konfigurator
+            </button>
+          </div>
+
+          {garageViewMode === 'workshop' && (
+            <GarageWorkshopPanel
+              save={save}
+              onUpdateSave={(updater) => onUpdateSave(updater(saveRef.current))}
+              onManageCar={(carId) => {
+                setSelectedOwnedCarId(carId);
+                setGarageViewMode('classic');
+              }}
+            />
+          )}
+
+          {garageViewMode === 'classic' && (
+            <div className="space-y-6">
           {/* POLICE IMPOUND LOT (Parking Policyjny) — Recovery after Prison */}
           {(save.impoundedCars || []).length > 0 && (
             <div className="rounded-2xl border border-rose-300 dark:border-rose-500/45 bg-rose-50/80 dark:bg-rose-950/35 p-4 space-y-3">
@@ -1270,6 +1514,14 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                           </div>
                           <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                             {c.year} · {c.plateNumber} · {c.mileageKm.toLocaleString('pl-PL')} km
+                            {(() => {
+                              const ps = photoSummaries[c.id];
+                              const count = (ps?.hasTopDown ? 1 : 0) + (ps?.hasCockpit ? 1 : 0);
+                              return ` · Zdjęcia ${count}/2`;
+                            })()}
+                            {(c.pendingRetrofits || []).length > 0
+                              ? ` · Montaż (${(c.pendingRetrofits || []).length})`
+                              : ''}
                             {isConfiscated ? ' · PRZEPADEK' : listedOnOlx ? ' · Na OLX' : ''}
                           </p>
                         </div>
@@ -1302,7 +1554,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                       <p className="text-xs text-slate-500 dark:text-slate-400">
                         {activeOwnedCar.motoSpec
                           ? `${activeOwnedCar.motoSpec.storeSource === 'emobility' ? 'Sklep E-MOBILITY' : activeOwnedCar.source === 'olx' ? 'MOTO CENTER Używane' : 'Salon MOTO CENTER'} · ${activeOwnedCar.motoSpec.hasHomologation ? `Rejestracja ${activeOwnedCar.plateNumber}` : 'Bez tablic (OFF-ROAD)'}`
-                          : `${activeOwnedCar.source === 'showroom' ? 'Zakup salonowy' : 'Zakup OLX'} · Rejestracja ${activeOwnedCar.plateNumber}`}
+                          : `${activeOwnedCar.source === 'komis' ? 'Zakup w Komisie' : activeOwnedCar.source === 'showroom' ? 'Zakup salonowy' : 'Zakup OLX'} · Rejestracja ${activeOwnedCar.plateNumber}`}
                       </p>
                       <h3 className="font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
                         {activeOwnedCar.config.brand} {activeOwnedCar.config.modelName}
@@ -1499,6 +1751,66 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                       </div>
                     ) : (
                       <>
+                    {/* PRIMARY UNIVERSAL CONFIGURATOR / RETROFIT ENTRY */}
+                    {(() => {
+                      const ps = photoSummaries[activeOwnedCar.id];
+                      const photoCount = (ps?.hasTopDown ? 1 : 0) + (ps?.hasCockpit ? 1 : 0);
+                      const pendingList = activeOwnedCar.pendingRetrofits || [];
+                      const activeInsCodes: string[] = [];
+                      if (isInsuranceAddonActive(activeOwnedCar, 'oc', save.currentDate)) activeInsCodes.push('OC');
+                      if (isInsuranceAddonActive(activeOwnedCar, 'ac', save.currentDate)) activeInsCodes.push('AC');
+                      if (isInsuranceAddonActive(activeOwnedCar, 'assistance', save.currentDate)) activeInsCodes.push('ASS');
+                      if (isInsuranceAddonActive(activeOwnedCar, 'nnw', save.currentDate)) activeInsCodes.push('NNW');
+                      if (isInsuranceAddonActive(activeOwnedCar, 'extended', save.currentDate)) activeInsCodes.push('VIP');
+                      const installedCount = (activeOwnedCar.installedSystemIds || []).length;
+                      const factoryCount = (activeOwnedCar.factorySystemIds || []).length;
+
+                      return (
+                        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 p-3.5 space-y-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setRetrofitCarId(activeOwnedCar.id)}
+                            className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-3 text-xs font-bold tracking-wide uppercase hover:opacity-90 transition-opacity cursor-pointer"
+                          >
+                            <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                            <span>KONFIGURUJ / DOPOSAŻ POJAZD</span>
+                          </button>
+
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-mono text-slate-600 dark:text-slate-400 tabular-nums">
+                            <span>Napęd: <strong className="text-slate-900 dark:text-slate-100">{activeOwnedCar.driveDisplay || activeOwnedCar.config.drive}</strong></span>
+                            <span>·</span>
+                            <span>Wydech: <strong className="text-slate-900 dark:text-slate-100">{activeOwnedCar.config.exhaustLabel || activeOwnedCar.config.exhaustStyle || 'Fabryczny'}</strong></span>
+                            <span>·</span>
+                            <span>Systemy: <strong className="text-slate-900 dark:text-slate-100">{factoryCount + installedCount}</strong></span>
+                            <span>·</span>
+                            <span className={photoCount < 2 ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-emerald-700 dark:text-emerald-400 font-semibold'}>
+                              <Camera className="w-3 h-3 inline mr-0.5 -mt-0.5" />
+                              Zdjęcia {photoCount}/2
+                            </span>
+                          </div>
+
+                          {activeInsCodes.length > 0 && (
+                            <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                              Aktywne polisy: {activeInsCodes.join(' · ')}
+                            </p>
+                          )}
+
+                          {pendingList.length > 0 && (
+                            <div className="rounded-lg border border-amber-400/50 bg-amber-50 dark:bg-amber-950/30 p-2 space-y-1">
+                              <p className="text-[10px] font-bold uppercase tracking-wide text-amber-800 dark:text-amber-300">
+                                Realizacja doposażeń ({pendingList.length})
+                              </p>
+                              {pendingList.map((item) => (
+                                <p key={item.id} className="text-[11px] font-mono text-amber-900 dark:text-amber-200 tabular-nums">
+                                  {item.label} — pozostało {formatInstallTimePL(item.remainingMinutes)}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     {/* Financing / Leasing + Warranty + Workshop Queue + Tuning Summary */}
                     {(() => {
                       const wStatus = getCarWarrantyStatus(activeOwnedCar, save.currentDate);
@@ -1803,8 +2115,11 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                               </div>
                             )}
 
-                            {/* Możliwość dokupienia brakujących pakietów bezpieczeństwa w garażu / ASO */}
-                            {adasCaps.missingSafetyPackages.length > 0 && !activeOwnedCar.isStolenUnregistered && (
+                            {/* Możliwość dokupienia brakujących pakietów bezpieczeństwa wyłącznie dla nowych aut z salonu (brak dla używanych) */}
+                            {adasCaps.missingSafetyPackages.length > 0 &&
+                              !activeOwnedCar.isStolenUnregistered &&
+                              activeOwnedCar.source !== 'olx' &&
+                              !(activeOwnedCar.config.modelId || '').startsWith('used_') && (
                               <div className="space-y-1.5 pt-1.5 border-t border-emerald-500/25">
                                 <p className="text-[10px] font-bold uppercase tracking-wide text-slate-700 dark:text-slate-300">
                                   Doposażenie ASO — dokup opcjonalne pakiety bezpieczeństwa:
@@ -2108,96 +2423,286 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
               </div>
             </div>
           )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* MODE 2: BRAND DEALERSHIP SHOWROOM & PER-MODEL CONFIGURATOR */}
+      {/* MODE 2: MODERNIZED DEALERSHIP SHOWROOM & UNIVERSAL CONFIGURATOR */}
       {mode === 'showroom' && (
-        <div className="space-y-6">
-          {/* Brand Selector Strip with Official Logos */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
-            {SHOWROOM_BRANDS.map((b) => {
-              const asset = getBrandAsset(b);
-              const count = SHOWROOM_MODELS.filter((m) => m.brand === b).length;
-              const isSelected = selectedBrand === b;
-              return (
-                <button
-                  key={b}
-                  type="button"
-                  onClick={() => handleSelectBrand(b)}
-                  className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer ${
-                    isSelected
-                      ? 'border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-sm'
-                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:border-slate-400 dark:hover:border-slate-600'
-                  }`}
-                >
-                  <div className="h-9 w-11 rounded-lg bg-white border border-slate-200 flex items-center justify-center p-1 shrink-0">
-                    <img
-                      src={asset.logoUrl}
-                      alt={b}
-                      className="max-h-full max-w-full object-contain"
-                    />
+        <div className="space-y-5">
+          {/* STAGE B: ONE UNIVERSAL CONFIGURATOR FOR ALL BRANDS */}
+          {activeModel ? (
+            <UniversalVehicleConfigurator
+              key={`new-${activeModel.id}`}
+              mode="new"
+              model={activeModel}
+              save={save}
+              onUpdateSave={onUpdateSave}
+              onBackToShowroom={() => setActiveConfigModelId(null)}
+              onClose={() => {
+                setActiveConfigModelId(null);
+                setMode('garage');
+              }}
+              isFavorite={favoriteModelIds.includes(activeModel.id)}
+              onToggleFavorite={handleToggleFavoriteModel}
+              onCompletedPurchase={(newCarId, msg) => {
+                setActiveConfigModelId(null);
+                setNotice({ ok: true, text: msg });
+                if (newCarId) {
+                  setSelectedOwnedCarId(newCarId);
+                  setMode('garage');
+                }
+              }}
+            />
+          ) : (
+            /* STAGE A: BRAND SELECTOR + FILTERS + MODEL CARDS */
+            <div className="space-y-5">
+              {/* Active Factory Vehicle Orders Tracking & Pickup */}
+              {(() => {
+                const activeOrders = getActivePendingVehicleOrders(save);
+                if (activeOrders.length === 0) return null;
+                return (
+                  <div className="rounded-2xl border border-sky-200 dark:border-sky-800 bg-sky-50/60 dark:bg-sky-950/25 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Aktywne zamówienia do produkcji ({activeOrders.length})
+                      </h3>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        Czas oczekiwania zależny od modelu (1 tydzień – 6 miesięcy)
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {activeOrders.map((ord) => {
+                        const isReady = ord.status === 'ready_for_pickup';
+                        return (
+                          <div
+                            key={ord.id}
+                            className={`rounded-xl border p-3.5 flex flex-col justify-between gap-2.5 bg-white dark:bg-slate-900 ${
+                              isReady
+                                ? 'border-emerald-400 dark:border-emerald-600'
+                                : 'border-slate-200 dark:border-slate-800'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {ord.brand} {ord.modelName}
+                                </p>
+                                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                                  {isReady
+                                    ? 'Gotowe w salonie do odbioru!'
+                                    : `Planowany odbiór: ${formatShortDatePL(ord.deliveryDate)} (${formatLeadTimeLabel(ord.leadTimeDays)})`}
+                                </p>
+                              </div>
+                              <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0">
+                                {formatPLN(ord.totalPricePln)}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {isReady && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const res = pickupReadyVehicleOrder(save, ord.id);
+                                    if (res.error) {
+                                      setNotice({ ok: false, text: res.error });
+                                    } else {
+                                      onUpdateSave(res.nextState);
+                                      setNotice({ ok: true, text: res.message || 'Odebrano zamówione auto!' });
+                                      if (res.carId) {
+                                        setSelectedOwnedCarId(res.carId);
+                                        setMode('garage');
+                                      }
+                                    }
+                                  }}
+                                  className="flex-1 min-h-[38px] rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-semibold text-white cursor-pointer"
+                                >
+                                  Odbierz auto do garażu
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = cancelPendingVehicleOrder(save, ord.id);
+                                  if (res.error) setNotice({ ok: false, text: res.error });
+                                  else {
+                                    onUpdateSave(res.nextState);
+                                    setNotice({ ok: true, text: res.message || 'Anulowano zamówienie.' });
+                                  }
+                                }}
+                                className="min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-700 px-3 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                              >
+                                Anuluj (zwrot 95%)
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold truncate">{b}</p>
-                    <p
-                      className={`text-[11px] font-mono tabular-nums ${
+                );
+              })()}
+
+              {/* Brand Selector Grid — Responsive, Zero Horizontal Scroll */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                {SHOWROOM_BRANDS.map((b) => {
+                  const asset = getBrandAsset(b);
+                  const count = SHOWROOM_MODELS.filter((m) => m.brand === b).length;
+                  const isSelected = !searchAllBrands && selectedBrand === b;
+                  return (
+                    <button
+                      key={b}
+                      type="button"
+                      onClick={() => {
+                        setSearchAllBrands(false);
+                        handleSelectBrand(b);
+                      }}
+                      className={`min-h-[52px] flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all cursor-pointer ${
                         isSelected
-                          ? 'text-slate-300 dark:text-slate-600'
-                          : 'text-slate-500 dark:text-slate-400'
+                          ? 'border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-sm'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:border-slate-400 dark:hover:border-slate-600'
                       }`}
                     >
-                      {count} modeli
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+                      <div className="h-8 w-10 rounded-lg bg-white border border-slate-200 flex items-center justify-center p-1 shrink-0">
+                        <img
+                          src={asset.logoUrl}
+                          alt={b}
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold truncate leading-tight">{b}</p>
+                        <p
+                          className={`text-[10px] font-mono tabular-nums ${
+                            isSelected
+                              ? 'text-slate-300 dark:text-slate-600'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {count} modeli
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
 
-          {/* STAGE A: BRAND MODEL CATALOG GRID */}
-          {!activeModel || !configured || !activeDraft ? (
-            <div className="space-y-5">
-              {/* Brand Showcase Header + Series Filters + Search */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-                <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-                  <div className="flex items-center gap-3.5">
-                    <div className="h-12 w-16 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-2 shrink-0">
-                      <img
-                        src={selectedBrandAsset.logoUrl}
-                        alt={selectedBrand}
-                        className="max-h-full max-w-full object-contain"
-                      />
-                    </div>
-                    <div>
-                      <h3 className="font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
-                        Salon {selectedBrand}
+              {/* Showroom Toolbar: Search, Cross-Brand Toggle, Body, Fuel, Sort */}
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
+                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {!searchAllBrands ? (
+                      <div className="h-11 w-14 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-1.5 shrink-0">
+                        <img
+                          src={selectedBrandAsset.logoUrl}
+                          alt={selectedBrand}
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                    ) : (
+                      <div className="h-11 w-11 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
+                        <Store className="w-5 h-5 text-slate-700 dark:text-slate-200" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <h3 className="font-display text-lg sm:text-xl font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {searchAllBrands ? 'Wszystkie marki' : `Salon ${selectedBrand}`}
                       </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {selectedBrandAsset.tagline} · {brandModels.length} dostępnych modeli
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {searchAllBrands
+                          ? `${filteredBrandModels.length} z ${SHOWROOM_MODELS.length} modeli w bazie`
+                          : `${selectedBrandAsset.tagline} · ${filteredBrandModels.length} z ${brandModels.length} modeli`}
                       </p>
                     </div>
                   </div>
 
-                  <div className="relative w-full md:w-64">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder={`Szukaj w gamie ${selectedBrand}...`}
-                      className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-8 pr-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-slate-400"
-                    />
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">
+                    <div className="relative flex-1 sm:w-64">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder={searchAllBrands ? 'Szukaj modelu lub marki...' : `Szukaj w gamie ${selectedBrand}...`}
+                        className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-9 pr-3 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-slate-400"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchAllBrands((v) => !v);
+                        setSeriesFilter('ALL');
+                      }}
+                      className={`min-h-[44px] rounded-xl border px-3.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        searchAllBrands
+                          ? 'border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {searchAllBrands ? 'Wszystkie marki' : 'Szukaj wszędzie'}
+                    </button>
                   </div>
                 </div>
 
+                {/* Filters Row */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Nadwozie
+                    </span>
+                    <select
+                      value={bodyFilter}
+                      onChange={(e) => setBodyFilter(e.target.value)}
+                      className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="ALL">Wszystkie nadwozia</option>
+                      {bodyTypeOptions.map((bt) => (
+                        <option key={bt} value={bt}>{bt.toUpperCase()}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Napęd / Paliwo
+                    </span>
+                    <select
+                      value={fuelFilter}
+                      onChange={(e) => setFuelFilter(e.target.value)}
+                      className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="ALL">Wszystkie napędy</option>
+                      <option value="petrol">Benzyna</option>
+                      <option value="diesel">Diesel</option>
+                      <option value="hybrid">Hybryda / PHEV</option>
+                      <option value="ev">Elektryczny</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                      <ArrowUpDown className="w-3 h-3" /> Sortowanie
+                    </span>
+                    <select
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                      className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="default">Domyślna kolejność</option>
+                      <option value="price_asc">Cena: od najniższej</option>
+                      <option value="price_desc">Cena: od najwyższej</option>
+                      <option value="hp_desc">Moc: od najwyższej</option>
+                      <option value="name_asc">Nazwa: A–Z</option>
+                    </select>
+                  </label>
+                </div>
+
                 {/* Series Filter Tabs */}
-                {brandSeriesOptions.length > 1 && (
+                {!searchAllBrands && brandSeriesOptions.length > 1 && (
                   <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 dark:border-slate-800 pt-3">
                     <button
                       type="button"
                       onClick={() => setSeriesFilter('ALL')}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                      className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                         seriesFilter === 'ALL'
                           ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
                           : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -2212,7 +2717,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                           key={series}
                           type="button"
                           onClick={() => setSeriesFilter(series)}
-                          className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                          className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                             seriesFilter === series
                               ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
                               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -2226,18 +2731,18 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                 )}
               </div>
 
-              {/* Clean 3-Column Automotive Retail Model Cards */}
+              {/* Clean Responsive Automotive Retail Model Cards */}
               {filteredBrandModels.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
                   <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                    Brak pasujących modeli {selectedBrand}
+                    Brak pasujących modeli
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Wyczyść frazę wyszukiwania lub wybierz filtr „Wszystkie”.
+                    Wyczyść frazę wyszukiwania lub zmień filtry nadwozia i paliwa.
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
                   {filteredBrandModels.map((m) => {
                     const savedDraft = save.savedModelConfigs?.[m.id];
                     const previewRes = calculateModelConfiguration(m, savedDraft);
@@ -2247,47 +2752,87 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                       model: m,
                       config: previewRes.config,
                     });
+                    const isFav = favoriteModelIds.includes(m.id);
+                    const isCmp = comparedModelIds.includes(m.id);
+                    const draftPhotos = photoSummaries[`draft_${m.id}`];
+                    const hasDraftTopDown = Boolean(draftPhotos?.hasTopDown && draftPhotos?.previewDataUrl);
+                    const stockInfo = getDealershipStockStatus(m, save, 'showroom');
 
                     return (
                       <div
                         key={m.id}
                         className="group rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col justify-between transition-all hover:border-slate-400 dark:hover:border-slate-600 hover:shadow-md"
                       >
-                        {/* Pure White Studio Photo Stage */}
-                        <button
-                          type="button"
-                          onClick={() => setActiveConfigModelId(m.id)}
-                          className="w-full h-48 sm:h-52 bg-white border-b border-slate-100 dark:border-slate-800 flex items-center justify-center p-3 cursor-pointer overflow-hidden"
-                        >
-                          <Car2DThumbnail
-                            config={previewRes.config}
-                            className="w-full h-full transition-transform duration-300 group-hover:scale-[1.03]"
-                          />
-                        </button>
+                        {/* Studio Photo Stage */}
+                        <div className="relative bg-white border-b border-slate-100 dark:border-slate-800">
+                          <button
+                            type="button"
+                            onClick={() => setActiveConfigModelId(m.id)}
+                            className="w-full h-44 sm:h-48 flex items-center justify-center p-3 cursor-pointer overflow-hidden"
+                          >
+                            {hasDraftTopDown ? (
+                              <img
+                                src={draftPhotos!.previewDataUrl}
+                                alt={`${m.brand} ${m.model}`}
+                                className="max-h-full max-w-full object-contain transition-transform duration-300 group-hover:scale-[1.03]"
+                              />
+                            ) : (
+                              <Car2DThumbnail
+                                config={previewRes.config}
+                                className="w-full h-full transition-transform duration-300 group-hover:scale-[1.03]"
+                              />
+                            )}
+                          </button>
+
+                          {/* Top-Right Quick Actions: Favorite & Compare */}
+                          <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleFavoriteModel(m.id)}
+                              title={isFav ? 'Usuń z ulubionych' : 'Dodaj do ulubionych'}
+                              className={`h-9 w-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                                isFav
+                                  ? 'border-rose-500 bg-rose-600 text-white'
+                                  : 'border-slate-200 bg-white/95 text-slate-600 hover:text-rose-600'
+                              }`}
+                            >
+                              <Heart className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleCompareModel(m.id)}
+                              title={isCmp ? 'Usuń z porównywarki' : 'Dodaj do porównywarki'}
+                              className={`h-9 w-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                                isCmp
+                                  ? 'border-sky-500 bg-sky-600 text-white'
+                                  : 'border-slate-200 bg-white/95 text-slate-600 hover:text-sky-600'
+                              }`}
+                            >
+                              <Scale className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
 
                         {/* Clean Unboxed Specs & Price Footer */}
-                        <div className="p-4 flex-1 flex flex-col justify-between gap-3.5">
+                        <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                           <div className="space-y-1">
-                            <div className="flex flex-wrap items-center justify-between gap-1">
-                              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                                {m.seriesLabel} · {m.segment} · {m.baseHp} KM · {cardPhys.torqueNm} Nm · {m.drive}
-                              </p>
-                              <div className="flex items-center gap-1 shrink-0">
-                                {(m.fuelType === 'Elektryczny' || previewRes.config.fuelType === 'Elektryczny') && (
-                                  <span className="rounded bg-emerald-500/15 border border-emerald-500/35 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-300">
-                                    ⚡ Elektryczny
-                                  </span>
-                                )}
-                                {m.isPassengerVariant && (
-                                  <span className="rounded bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[9px] font-bold text-amber-700 dark:text-amber-300">
-                                    Wersja osobowa
-                                  </span>
-                                )}
-                              </div>
-                            </div>
+                            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                              {m.seriesLabel} · {m.segment} · {m.baseHp} KM · {cardPhys.torqueNm} Nm · {m.drive}
+                            </p>
                             <h4 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100 leading-snug">
                               {m.brand} {m.model}
                             </h4>
+                            <p
+                              className={`text-[11px] font-semibold ${
+                                stockInfo.hasInStockUnits
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-amber-700 dark:text-amber-400'
+                              }`}
+                            >
+                              {stockInfo.hasInStockUnits
+                                ? `● Dostępny od ręki (${stockInfo.inStockUnits.length} szt. na placu)`
+                                : `○ Na zamówienie z fabryki · ${stockInfo.factoryLeadTimeLabel}`}
+                            </p>
                             <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                               {m.powertrain} · 0–100: {estAccel} · Vmax {cardPhys.computedTopSpeedKmh} km/h
                             </p>
@@ -2296,16 +2841,11 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                                 Paka{previewRes.config.cargoVariant ? ` (${previewRes.config.cargoVariant})` : ''}:{' '}
                                 {previewRes.config.cargoSpecsApproximate ? 'ok. ' : ''}
                                 {previewRes.config.cargoVolumeM3.toFixed(2).replace('.', ',')} m³
-                                {typeof previewRes.config.cargoLengthM === 'number' &&
-                                typeof previewRes.config.cargoWidthM === 'number' &&
-                                typeof previewRes.config.cargoHeightM === 'number'
-                                  ? ` · ${previewRes.config.cargoLengthM.toFixed(2).replace('.', ',')}×${previewRes.config.cargoWidthM.toFixed(2).replace('.', ',')}×${previewRes.config.cargoHeightM.toFixed(2).replace('.', ',')} m`
-                                  : ' · wymiary orientacyjne'}
                               </p>
                             )}
                           </div>
 
-                          <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                          <div className="space-y-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
                             <div className="flex items-baseline justify-between gap-2">
                               <div>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -2318,7 +2858,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                               {hasCustomSave && previewRes.totalPrice !== m.basePrice && (
                                 <div className="text-right">
                                   <p className="text-[10px] text-emerald-700 dark:text-emerald-400 font-medium">
-                                    Zapisana konfiguracja
+                                    Zapisano
                                   </p>
                                   <p className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
                                     {formatPLN(previewRes.totalPrice)}
@@ -2330,8 +2870,9 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setActiveConfigModelId(m.id)}
-                              className="w-full rounded-lg bg-slate-900 dark:bg-slate-100 px-3.5 py-2.5 text-xs font-semibold text-white dark:text-slate-900 hover:opacity-90 transition-opacity cursor-pointer"
+                              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 dark:bg-slate-100 px-3.5 py-2.5 text-xs font-semibold text-white dark:text-slate-900 hover:opacity-90 transition-opacity cursor-pointer"
                             >
+                              <SlidersHorizontal className="w-3.5 h-3.5" />
                               Konfiguruj model
                             </button>
                           </div>
@@ -2342,1083 +2883,233 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                 </div>
               )}
             </div>
+          )}
+        </div>
+      )}
+
+      {/* MODE: FAVORITES */}
+      {mode === 'favorites' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+                Ulubione modele ({favoriteModels.length})
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Zapisane pojazdy gotowe do otwarcia w uniwersalnym konfiguratorze lub porównania.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMode('showroom')}
+              className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+            >
+              Wróć do salonu
+            </button>
+          </div>
+
+          {favoriteModels.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
+              <Heart className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                Lista ulubionych jest pusta
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Kliknij ikonę serca przy dowolnym modelu w salonie, aby zapisać go tutaj.
+              </p>
+            </div>
           ) : (
-            /* STAGE B: DEDICATED PER-MODEL CONFIGURATOR */
-            <div className="space-y-5">
-              {/* Top Configurator Bar */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3.5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                <div className="flex items-center gap-3 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => setActiveConfigModelId(null)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {favoriteModels.map((m) => {
+                const previewRes = calculateModelConfiguration(m, save.savedModelConfigs?.[m.id]);
+                const isCmp = comparedModelIds.includes(m.id);
+                return (
+                  <div
+                    key={m.id}
+                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col justify-between"
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    Katalog {activeModel.brand}
-                  </button>
-                  <div className="h-9 w-12 rounded-lg bg-white border border-slate-200 flex items-center justify-center p-1 shrink-0">
-                    <img
-                      src={getBrandAsset(activeModel.brand).logoUrl}
-                      alt={activeModel.brand}
-                      className="max-h-full max-w-full object-contain"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      {activeModel.brand} {activeModel.model}
-                    </h3>
-                    <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate tabular-nums">
-                      {activeModel.seriesLabel} · {activeModel.powertrain} · {configured.totalHp} KM{configuredPhysics ? ` · ${configuredPhysics.torqueNm} Nm · ${configuredPhysics.massKg} kg · Vmax ${configuredPhysics.computedTopSpeedKmh} km/h` : ''} · 0–100: {configuredZeroToHundred} · {activeModel.drive}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between md:justify-end gap-3 shrink-0">
-                  <div className="text-right">
-                    <p className="text-[10px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                      Cena skonfigurowana
-                    </p>
-                    <p className="font-mono text-lg font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      {formatPLN(configured.totalPrice)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleResetModelConfig(activeModel)}
-                    title="Przywróć ustawienia fabryczne dla tego modelu"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Reset
-                  </button>
-                </div>
-              </div>
-
-              {/* 2-Column Sticky Studio Stage + Dedicated Model Configurator */}
-              <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 items-start">
-                {/* Left Sticky Column: Pure White Studio Viewer + Cockpit Switcher + Live Spec Strip */}
-                <div className="xl:col-span-7 xl:sticky xl:top-20 space-y-4">
-                  <Car2DViewer
-                    config={configured.config}
-                    scenery="showroom"
-                    year={Number(save.currentDate.slice(0, 4)) || 2026}
-                    plateNumber="SALON PL"
-                    onCapturePhoto={(dataUrl, title) =>
-                      handleCapturePhoto(title, 'showroom', dataUrl)
-                    }
-                  />
-
-                  {/* Live Spec Summary Under Viewer */}
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
-                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {activeModel.description}
-                    </p>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-                      {/* Paint Summary */}
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className="h-9 w-9 rounded-lg border border-slate-300 dark:border-slate-700 shrink-0"
-                          style={{
-                            backgroundColor:
-                              typeof configured.config.colorHue === 'number'
-                                ? `hsl(${configured.config.colorHue}, 70%, 42%)`
-                                : configured.config.paintHex,
-                          }}
-                        />
-                        <div className="min-w-0">
-                          <p className="text-[10px] uppercase tracking-wide text-slate-400">
-                            Lakier
-                          </p>
-                          <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
-                            {configured.config.paintName}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Wheel Summary with Live Wheel2DPreview */}
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Wheel2DPreview
-                          sizeInch={configured.config.wheelSizeInch ?? 19}
-                          wheelStyle={configured.config.wheelStyle}
-                          wheelHex={configured.config.wheelHex}
-                          caliperHex={configured.config.caliperHex}
-                          sizePx={38}
-                        />
-                        <div className="min-w-0">
-                          <p className="text-[10px] uppercase tracking-wide text-slate-400">
-                            Felgi
-                          </p>
-                          <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
-                            {configured.config.wheelSizeInch}" · {configured.config.wheelFinishName}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Upholstery Summary */}
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className="h-9 w-9 rounded-lg border border-slate-300 dark:border-slate-700 shrink-0"
-                          style={{ backgroundColor: configured.config.interiorHex }}
-                        />
-                        <div className="min-w-0">
-                          <p className="text-[10px] uppercase tracking-wide text-slate-400">
-                            Tapicerka
-                          </p>
-                          <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
-                            {configured.config.interiorName}
-                          </p>
-                        </div>
-                      </div>
+                    <div className="h-44 bg-white border-b border-slate-100 dark:border-slate-800 flex items-center justify-center p-3">
+                      <Car2DThumbnail config={previewRes.config} className="w-full h-full" />
                     </div>
-                  </div>
-
-                  <VehicleSpecsSummaryCard
-                    brand={activeModel.brand}
-                    modelName={activeModel.model}
-                    year={Number(save.currentDate.slice(0, 4)) || 2026}
-                    pricePln={configured.totalPrice}
-                    mileageKm={0}
-                    isNewShowroom
-                    fuelType={configured.config.fuelType ?? activeModel.fuelType ?? activeModel.powertrain}
-                    cargoVariant={configured.config.cargoVariant}
-                    isDeliveryVan={configured.config.isDeliveryVan}
-                    isPassengerVariant={configured.config.isPassengerVariant}
-                    cargoLengthM={configured.config.cargoLengthM}
-                    cargoWidthM={configured.config.cargoWidthM}
-                    cargoHeightM={configured.config.cargoHeightM}
-                    cargoVolumeM3={configured.config.cargoVolumeM3}
-                    cargoSpecsApproximate={configured.config.cargoSpecsApproximate}
-                    cargoCatalogVolumeNote={configured.config.cargoCatalogVolumeNote}
-                    gvwKg={configured.config.gvwKg}
-                    payloadKg={configured.config.payloadKg}
-                  />
-                </div>
-
-                {/* Right Column: Contiguous Brand-Specific & Model-Filtered Configurator + Checkout */}
-                <div className="xl:col-span-5">
-                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-6">
-                    {activeModel.cargoBodyVariants && activeModel.cargoBodyVariants.length > 0 && (
-                      <div className="space-y-2.5 border-b border-slate-100 dark:border-slate-800 pb-5">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <h4 className="text-xs font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-300">
-                            0. Wersja nadwozia i przestrzeni ładunkowej
-                          </h4>
-                          <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
-                            {configured.config.cargoVariant || 'Standard'}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-1 gap-1.5">
-                          {activeModel.cargoBodyVariants.map((variant, vIdx) => {
-                            const active = (activeDraft.cargoVariantIndex ?? 0) === vIdx;
-                            return (
-                              <button
-                                key={variant.id}
-                                type="button"
-                                onClick={() => updateModelDraft(activeModel, { cargoVariantIndex: vIdx })}
-                                className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
-                                  active
-                                    ? 'border-sky-600 dark:border-sky-400 bg-sky-50 dark:bg-sky-500/15'
-                                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                                }`}
-                              >
-                                <div className="min-w-0">
-                                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                    {variant.label}
-                                  </p>
-                                  <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                                    {typeof variant.cargoLengthM === 'number' &&
-                                    typeof variant.cargoWidthM === 'number' &&
-                                    typeof variant.cargoHeightM === 'number'
-                                      ? `${variant.approximate ? 'ok. ' : ''}${variant.cargoLengthM.toFixed(2).replace('.', ',')} × ${variant.cargoWidthM.toFixed(2).replace('.', ',')} × ${variant.cargoHeightM.toFixed(2).replace('.', ',')} m`
-                                      : 'Wymiary orientacyjne (brak dokładnych D × S × W)'}
-                                  </p>
-                                </div>
-                                <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap shrink-0">
-                                  {variant.priceDelta > 0 ? `+${formatPLN(variant.priceDelta)}` : 'w cenie'}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* 1. LAKIER NADWOZIA */}
-                    <div className="space-y-2.5">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
-                          1. Lakier nadwozia
-                        </h4>
-                        <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
-                          {configured.breakdown.paintPrice > 0
-                            ? `+${formatPLN(configured.breakdown.paintPrice)}`
-                            : '0 zł'}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-1.5">
-                        {activeCatalog.paints.map((p) => {
-                          const active = activeDraft.paintId === p.id;
-                          return (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() =>
-                                updateModelDraft(activeModel, {
-                                  paintId: p.id,
-                                  customPaintHue: p.allowCustomHue
-                                    ? activeDraft.customPaintHue ?? 210
-                                    : undefined,
-                                })
-                              }
-                              className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
-                                active
-                                  ? 'border-slate-900 dark:border-slate-100 bg-slate-900/[0.04] dark:bg-white/[0.07]'
-                                  : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span
-                                  className="h-5 w-5 rounded-full border border-slate-300 dark:border-slate-600 shrink-0 flex items-center justify-center"
-                                  style={{ backgroundColor: p.hex }}
-                                >
-                                  {active && (
-                                    <Check
-                                      className={`w-3 h-3 ${
-                                        p.hex.toLowerCase() === '#f4f5f7' ||
-                                        p.hex.toLowerCase() === '#f5f6f8' ||
-                                        p.hex.toLowerCase() === '#f8fafc' ||
-                                        p.hex.toLowerCase() === '#eef0f3'
-                                          ? 'text-slate-900'
-                                          : 'text-white'
-                                      }`}
-                                    />
-                                  )}
-                                </span>
-                                <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                                  {p.name}
-                                </span>
-                              </div>
-                              <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums whitespace-nowrap shrink-0">
-                                {p.price > 0 ? `+${formatPLN(p.price)}` : '0 zł'}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* Custom Hue Picker when Exclusive / PTS / MANUFAKTUR / Individual paint is selected */}
-                      {activeCatalog.paints.find((p) => p.id === activeDraft.paintId)
-                        ?.allowCustomHue && (
-                        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-2">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                              <Palette className="w-3.5 h-3.5 text-amber-500" />
-                              Indywidualny odcień lakieru ({activeDraft.customPaintHue ?? 210}°)
-                            </span>
-                            <span
-                              className="h-4 w-8 rounded border border-slate-300 dark:border-slate-700"
-                              style={{
-                                backgroundColor: `hsl(${activeDraft.customPaintHue ?? 210}, 70%, 42%)`,
-                              }}
-                            />
-                          </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={360}
-                            value={activeDraft.customPaintHue ?? 210}
-                            onChange={(e) =>
-                              updateModelDraft(activeModel, {
-                                customPaintHue: Number(e.target.value),
-                              })
-                            }
-                            className="w-full accent-slate-900 dark:accent-slate-100 cursor-pointer h-2"
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    {/* 2. FELGI ALUMINIOWE */}
-                    <div className="space-y-3 border-t border-slate-100 dark:border-slate-800 pt-5">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
-                          2. Felgi aluminiowe
-                        </h4>
-                        <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
-                          {configured.breakdown.wheelSizePrice +
-                            configured.breakdown.wheelPatternPrice +
-                            configured.breakdown.wheelFinishPrice >
-                          0
-                            ? `+${formatPLN(
-                                configured.breakdown.wheelSizePrice +
-                                  configured.breakdown.wheelPatternPrice +
-                                  configured.breakdown.wheelFinishPrice
-                              )}`
-                            : '0 zł'}
-                        </span>
-                      </div>
-
-                      {/* Wheel Sizes */}
-                      <div className="space-y-1.5">
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Rozmiar felg (dostępne dla {activeModel.model}):
+                    <div className="p-4 space-y-3">
+                      <div>
+                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                          {m.brand} · {m.seriesLabel} · {m.baseHp} KM · {m.drive}
                         </p>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                          {allowedWheelSizes.map((ws) => {
-                            const active = activeDraft.wheelSizeInch === ws.sizeInch;
-                            return (
-                              <button
-                                key={ws.sizeInch}
-                                type="button"
-                                onClick={() =>
-                                  updateModelDraft(activeModel, { wheelSizeInch: ws.sizeInch })
-                                }
-                                className={`rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                                  active
-                                    ? 'border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                                    : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-400'
-                                }`}
-                              >
-                                <p className="text-xs font-semibold">{ws.label}</p>
-                                <p
-                                  className={`font-mono text-[11px] tabular-nums ${
-                                    active
-                                      ? 'text-slate-300 dark:text-slate-600'
-                                      : 'text-slate-500 dark:text-slate-400'
-                                  }`}
-                                >
-                                  {ws.price > 0 ? `+${formatPLN(ws.price)}` : '0 zł'}
-                                </p>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* Wheel Patterns with Visual Wheel2DPreview */}
-                      {allowedWheelPatterns.length > 0 && (
-                        <div className="space-y-1.5">
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Wzór obręczy:
-                          </p>
-                          <div className="grid grid-cols-1 gap-1.5">
-                            {allowedWheelPatterns.map((wp) => {
-                              const active = activeDraft.wheelPatternId === wp.id;
-                              return (
-                                <button
-                                  key={wp.id}
-                                  type="button"
-                                  onClick={() =>
-                                    updateModelDraft(activeModel, { wheelPatternId: wp.id })
-                                  }
-                                  className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
-                                    active
-                                      ? 'border-slate-900 dark:border-slate-100 bg-slate-900/[0.04] dark:bg-white/[0.07]'
-                                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <Wheel2DPreview
-                                      sizeInch={activeDraft.wheelSizeInch}
-                                      wheelStyle={wp.spokeStyle}
-                                      wheelHex={configured.config.wheelHex}
-                                      caliperHex={configured.config.caliperHex}
-                                      sizePx={34}
-                                    />
-                                    <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                                      {wp.name}
-                                    </span>
-                                  </div>
-                                  <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums shrink-0">
-                                    {wp.price > 0 ? `+${formatPLN(wp.price)}` : 'w cenie'}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Wheel Finishes */}
-                      {allowedWheelFinishes.length > 0 && (
-                        <div className="space-y-1.5">
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Wykończenie / pakiet felg:
-                          </p>
-                          <div className="grid grid-cols-1 gap-1.5">
-                            {allowedWheelFinishes.map((wf) => {
-                              const active = activeDraft.wheelFinishId === wf.id;
-                              return (
-                                <button
-                                  key={wf.id}
-                                  type="button"
-                                  onClick={() =>
-                                    updateModelDraft(activeModel, {
-                                      wheelFinishId: wf.id,
-                                      customWheelHex: undefined,
-                                    })
-                                  }
-                                  className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
-                                    active
-                                      ? 'border-slate-900 dark:border-slate-100 bg-slate-900/[0.04] dark:bg-white/[0.07]'
-                                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <span
-                                      className="h-4 w-4 rounded-full border border-slate-300 dark:border-slate-600 shrink-0"
-                                      style={{ backgroundColor: wf.hex }}
-                                    />
-                                    <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                                      {wf.name}
-                                    </span>
-                                  </div>
-                                  <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums shrink-0">
-                                    {wf.price > 0 ? `+${formatPLN(wf.price)}` : '0 zł'}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Live Wheel Color & Brake Caliper Color Swatches (ALL 11 Brands!) */}
-                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-3">
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <p className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
-                              Kolor felg (widoczny m.in. w ujęciu Bok i Tył 3/4):
-                            </p>
-                            {activeDraft.customWheelHex && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateModelDraft(activeModel, { customWheelHex: undefined })
-                                }
-                                className="text-[10px] font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                              >
-                                Fabryczny
-                              </button>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {CUSTOM_WHEEL_COLOR_SWATCHES.map((sw) => {
-                              const picked =
-                                (activeDraft.customWheelHex || configured.config.wheelHex).toLowerCase() ===
-                                sw.hex.toLowerCase();
-                              return (
-                                <button
-                                  key={sw.hex}
-                                  type="button"
-                                  title={sw.name}
-                                  onClick={() =>
-                                    updateModelDraft(activeModel, { customWheelHex: sw.hex })
-                                  }
-                                  className={`h-6 w-6 rounded-full border-2 cursor-pointer transition-transform ${
-                                    picked
-                                      ? 'border-slate-900 dark:border-white scale-110 ring-2 ring-slate-400/40'
-                                      : 'border-slate-300 dark:border-slate-700'
-                                  }`}
-                                  style={{ backgroundColor: sw.hex }}
-                                />
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <div className="space-y-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-800">
-                          <div className="flex items-center justify-between">
-                            <p className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
-                              Kolor zacisków hamulcowych:
-                            </p>
-                            {activeDraft.customCaliperHex && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateModelDraft(activeModel, { customCaliperHex: undefined })
-                                }
-                                className="text-[10px] font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                              >
-                                Fabryczny
-                              </button>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {CUSTOM_CALIPER_SWATCHES.map((sw) => {
-                              const picked =
-                                (activeDraft.customCaliperHex || configured.config.caliperHex).toLowerCase() ===
-                                sw.hex.toLowerCase();
-                              return (
-                                <button
-                                  key={sw.hex}
-                                  type="button"
-                                  title={sw.name}
-                                  onClick={() =>
-                                    updateModelDraft(activeModel, { customCaliperHex: sw.hex })
-                                  }
-                                  className={`h-6 w-6 rounded-full border-2 cursor-pointer transition-transform ${
-                                    picked
-                                      ? 'border-slate-900 dark:border-white scale-110 ring-2 ring-slate-400/40'
-                                      : 'border-slate-300 dark:border-slate-700'
-                                  }`}
-                                  style={{ backgroundColor: sw.hex }}
-                                />
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 3. WNĘTRZE I TAPICERKA */}
-                    <div className="space-y-2.5 border-t border-slate-100 dark:border-slate-800 pt-5">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
-                          3. Wnętrze i tapicerka
+                        <h4 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                          {m.brand} {m.model}
                         </h4>
-                        <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
-                          {configured.breakdown.upholsteryPrice > 0
-                            ? `+${formatPLN(configured.breakdown.upholsteryPrice)}`
-                            : '0 zł'}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-1.5">
-                        {allowedUpholsteries.map((u) => {
-                          const active = activeDraft.upholsteryId === u.id;
-                          return (
-                            <button
-                              key={u.id}
-                              type="button"
-                              onClick={() =>
-                                updateModelDraft(activeModel, {
-                                  upholsteryId: u.id,
-                                  customUpholsteryHex: u.allowCustomColor
-                                    ? activeDraft.customUpholsteryHex ?? u.hex
-                                    : undefined,
-                                })
-                              }
-                              className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
-                                active
-                                  ? 'border-slate-900 dark:border-slate-100 bg-slate-900/[0.04] dark:bg-white/[0.07]'
-                                  : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span
-                                  className="h-5 w-5 rounded-md border border-slate-300 dark:border-slate-600 shrink-0"
-                                  style={{ backgroundColor: u.hex }}
-                                />
-                                <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                                  {u.name}
-                                </span>
-                              </div>
-                              <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums whitespace-nowrap shrink-0">
-                                {u.price > 0 ? `+${formatPLN(u.price)}` : '0 zł'}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* Universal Interior Leather & Ambient/Stitching Color Swatches (ALL 11 Brands!) */}
-                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-3">
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <p className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
-                              Kolor wnętrza / tapicerki (podgląd na żywo w zakładce Wnętrze):
-                            </p>
-                            {activeDraft.customUpholsteryHex && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateModelDraft(activeModel, { customUpholsteryHex: undefined })
-                                }
-                                className="text-[10px] font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                              >
-                                Domyślny
-                              </button>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {CUSTOM_UPHOLSTERY_SWATCHES.map((sw) => {
-                              const picked =
-                                (activeDraft.customUpholsteryHex || configured.config.interiorHex).toLowerCase() ===
-                                sw.hex.toLowerCase();
-                              return (
-                                <button
-                                  key={sw.hex}
-                                  type="button"
-                                  title={sw.name}
-                                  onClick={() =>
-                                    updateModelDraft(activeModel, {
-                                      customUpholsteryHex: sw.hex,
-                                    })
-                                  }
-                                  className={`h-6 w-6 rounded-md border-2 cursor-pointer transition-transform ${
-                                    picked
-                                      ? 'border-slate-900 dark:border-white scale-110 ring-2 ring-slate-400/40'
-                                      : 'border-slate-300 dark:border-slate-700'
-                                  }`}
-                                  style={{ backgroundColor: sw.hex }}
-                                />
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <div className="space-y-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-800">
-                          <div className="flex items-center justify-between">
-                            <p className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
-                              Kolor przeszyć i podświetlenia Ambient:
-                            </p>
-                            {activeDraft.customInteriorAccentHex && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateModelDraft(activeModel, {
-                                    customInteriorAccentHex: undefined,
-                                  })
-                                }
-                                className="text-[10px] font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                              >
-                                Domyślny
-                              </button>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {CUSTOM_INTERIOR_ACCENT_SWATCHES.map((sw) => {
-                              const picked =
-                                (
-                                  activeDraft.customInteriorAccentHex ||
-                                  configured.config.interiorAccentHex
-                                ).toLowerCase() === sw.hex.toLowerCase();
-                              return (
-                                <button
-                                  key={sw.hex}
-                                  type="button"
-                                  title={sw.name}
-                                  onClick={() =>
-                                    updateModelDraft(activeModel, {
-                                      customInteriorAccentHex: sw.hex,
-                                    })
-                                  }
-                                  className={`h-6 w-6 rounded-full border-2 cursor-pointer transition-transform ${
-                                    picked
-                                      ? 'border-slate-900 dark:border-white scale-110 ring-2 ring-slate-400/40'
-                                      : 'border-slate-300 dark:border-slate-700'
-                                  }`}
-                                  style={{ backgroundColor: sw.hex }}
-                                />
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 4. WYPOSAŻENIE DODATKOWE, EV, PRAKTYCZNE I USŁUGI SALONU */}
-                    <div className="space-y-5 border-t border-slate-100 dark:border-slate-800 pt-5">
-                      {renderExtrasSection(
-                        activeCatalog.extrasSectionTitle,
-                        categorizedExtras.main,
-                        activeModel,
-                        activeDraft
-                      )}
-                      {renderExtrasSection(
-                        activeCatalog.evSectionTitle || 'Wyposażenie elektryczne',
-                        categorizedExtras.ev,
-                        activeModel,
-                        activeDraft
-                      )}
-                      {renderExtrasSection(
-                        activeCatalog.utilitySectionTitle || 'Opcje praktyczne',
-                        categorizedExtras.utility,
-                        activeModel,
-                        activeDraft
-                      )}
-                      {renderExtrasSection(
-                        activeCatalog.serviceSectionTitle || 'Dodatkowe usługi salonu',
-                        categorizedExtras.service,
-                        activeModel,
-                        activeDraft
-                      )}
-                    </div>
-
-                    {/* 5. SYSTEMY BEZPIECZEŃSTWA (STANDARD GSR2 + 3 PAKIETY OPCJONALNE) */}
-                    <div className="space-y-3.5 border-t border-slate-200 dark:border-slate-800 pt-5">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <h4 className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
-                          <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                          5. Systemy bezpieczeństwa
-                        </h4>
-                        <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                          {configured.breakdown.safetyPackagesPrice > 0
-                            ? `+${formatPLN(configured.breakdown.safetyPackagesPrice)}`
-                            : 'GSR2 w cenie (0 zł)'}
-                        </span>
-                      </div>
-
-                      {/* 11 systemów standardowych GSR2 */}
-                      <div className="rounded-xl border border-emerald-500/35 bg-emerald-50/60 dark:bg-emerald-950/20 p-3 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
-                            11 systemów standardowych (UE GSR2)
-                          </span>
-                          <span className="rounded bg-emerald-600/20 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-mono font-bold text-emerald-800 dark:text-emerald-300">
-                            W cenie pojazdu · 0 zł
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                          {STANDARD_GSR2_SAFETY_SYSTEMS.map((sys) => (
-                            <div
-                              key={sys.code}
-                              className="flex items-start gap-1.5 rounded-lg bg-white/85 dark:bg-slate-950/80 border border-slate-200/80 dark:border-slate-800 px-2 py-1.5 text-[11px]"
-                            >
-                              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                              <div className="min-w-0 leading-tight">
-                                <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
-                                  {sys.code}
-                                </span>{' '}
-                                <span className="text-slate-700 dark:text-slate-300">{sys.name}</span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* 3 opcjonalne pakiety bezpieczeństwa */}
-                      <div className="space-y-2">
-                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
-                          Opcjonalne pakiety bezpieczeństwa (aktywne podczas jazdy i w kamerze 2.5D):
+                        <p className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
+                          {formatShowroomModelBasePrice(m, formatPLN, true)}
                         </p>
-                        <div className="grid grid-cols-1 gap-2">
-                          {OPTIONAL_SAFETY_PACKAGES.map((pkg) => {
-                            const isSelected = (activeDraft.safetyPackageIds ?? []).includes(pkg.id);
-                            return (
-                              <button
-                                key={pkg.id}
-                                type="button"
-                                onClick={() => handleToggleSafetyPackage(activeModel, pkg.id)}
-                                className={`w-full rounded-xl border p-3 text-left transition-all cursor-pointer ${
-                                  isSelected
-                                    ? 'border-emerald-500 bg-emerald-500/15 text-slate-900 dark:text-white shadow-sm'
-                                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/80 text-slate-800 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <span
-                                      className={`h-4 w-4 rounded flex items-center justify-center border shrink-0 ${
-                                        isSelected
-                                          ? 'border-emerald-500 bg-emerald-600 text-white'
-                                          : 'border-slate-400 dark:border-slate-600 bg-transparent'
-                                      }`}
-                                    >
-                                      {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                                    </span>
-                                    <span className="text-xs font-bold truncate">{pkg.name}</span>
-                                  </div>
-                                  <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
-                                    +{formatPLN(pkg.price)}
-                                  </span>
-                                </div>
-                                <div className="mt-2 grid grid-cols-1 gap-1 pl-6">
-                                  {pkg.systems.map((sys) => (
-                                    <div
-                                      key={sys.code}
-                                      className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug"
-                                    >
-                                      <span className="font-mono font-semibold text-sky-700 dark:text-sky-300">
-                                        {sys.code}:
-                                      </span>{' '}
-                                      {sys.name}
-                                    </div>
-                                  ))}
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
                       </div>
-                    </div>
-
-                    {/* 6. PEŁNE PODSUMOWANIE CENY I ZAKUP */}
-                    <div className="border-t border-slate-200 dark:border-slate-800 pt-5 space-y-4">
-                      <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
-                        Podsumowanie konfiguracji
-                      </h4>
-
-                      <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                        <div className="flex justify-between py-1.5">
-                          <span className="text-slate-500 dark:text-slate-400">
-                            Cena bazowa ({activeModel.model})
-                          </span>
-                          <span className="font-mono font-medium text-slate-900 dark:text-slate-100 tabular-nums">
-                            {formatShowroomModelBasePrice(activeModel, formatPLN, false)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between py-1.5">
-                          <span className="text-slate-500 dark:text-slate-400 truncate pr-2">
-                            Lakier: {configured.config.paintName}
-                          </span>
-                          <span className="font-mono font-medium text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
-                            {configured.breakdown.paintPrice > 0
-                              ? `+${formatPLN(configured.breakdown.paintPrice)}`
-                              : '0 zł'}
-                          </span>
-                        </div>
-                        <div className="flex justify-between py-1.5">
-                          <span className="text-slate-500 dark:text-slate-400 truncate pr-2">
-                            Felgi ({configured.config.wheelSizeInch}" · {configured.config.wheelFinishName})
-                          </span>
-                          <span className="font-mono font-medium text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
-                            {configured.breakdown.wheelSizePrice +
-                              configured.breakdown.wheelPatternPrice +
-                              configured.breakdown.wheelFinishPrice >
-                            0
-                              ? `+${formatPLN(
-                                  configured.breakdown.wheelSizePrice +
-                                    configured.breakdown.wheelPatternPrice +
-                                    configured.breakdown.wheelFinishPrice
-                                )}`
-                              : '0 zł'}
-                          </span>
-                        </div>
-                        <div className="flex justify-between py-1.5">
-                          <span className="text-slate-500 dark:text-slate-400 truncate pr-2">
-                            Tapicerka: {configured.config.interiorName}
-                          </span>
-                          <span className="font-mono font-medium text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
-                            {configured.breakdown.upholsteryPrice > 0
-                              ? `+${formatPLN(configured.breakdown.upholsteryPrice)}`
-                              : '0 zł'}
-                          </span>
-                        </div>
-                        <div className="flex justify-between py-1.5">
-                          <span className="text-slate-500 dark:text-slate-400">
-                            Wyposażenie i pakiety ({activeDraft.extraIds.length} poz.)
-                          </span>
-                          <span className="font-mono font-medium text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
-                            {configured.breakdown.extrasPrice > 0
-                              ? `+${formatPLN(configured.breakdown.extrasPrice)}`
-                              : '0 zł'}
-                          </span>
-                        </div>
-                        <div className="flex justify-between py-1.5">
-                          <span className="text-slate-500 dark:text-slate-400">
-                            Systemy bezpieczeństwa (GSR2 + {(activeDraft.safetyPackageIds ?? []).length} pak.)
-                          </span>
-                          <span className="font-mono font-medium text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
-                            {configured.breakdown.safetyPackagesPrice > 0
-                              ? `+${formatPLN(configured.breakdown.safetyPackagesPrice)}`
-                              : '0 zł (GSR2)'}
-                          </span>
-                        </div>
-                        <div className="flex justify-between items-baseline pt-2.5">
-                          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                            Cena końcowa brutto
-                          </span>
-                          <span className="font-mono text-xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                            {formatPLN(configured.totalPrice)}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                        <span>
-                          Utrzymanie ~{formatPLN(configured.monthlyUpkeep)} + AC {formatPLN(calculateMonthlyAcPremium(configured.totalPrice, 2026, activeModel.segment === 'Supersamochód' || activeModel.segment === 'Coupé'))} / mies.
-                        </span>
-                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                          Saldo: {formatPLN(save.balance)}
-                        </span>
-                      </div>
-
-                      <OptionalPurchaseTheftInsuranceBox
-                        value={purchaseTheftAddon}
-                        onChange={setPurchaseTheftAddon}
-                        vehicleValuePln={configured.totalPrice}
-                        vehicleKind={configured.config.isTruckCatC ? 'truck' : 'car'}
-                        hasAlarm
-                        hasImmobilizer
-                        isLuxuryOrSport={
-                          activeModel.segment === 'Supersamochód' ||
-                          activeModel.segment === 'Coupé' ||
-                          configured.totalPrice >= 220000
-                        }
-                        ownerAgeYears={ageYears}
-                      />
-
-                      {/* Payment Method Selector for Outright Purchase */}
-                      <div className="space-y-1.5">
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          Metoda płatności za gotówkę / przelew:
-                        </label>
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setSalonPaymentMethod('cash')}
-                            className={`px-3 py-2 rounded-lg text-xs font-bold border transition text-left cursor-pointer ${
-                              salonPaymentMethod === 'cash'
-                                ? 'bg-emerald-600 text-white border-emerald-600 shadow'
-                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between">
-                              <span>Gotówka (Portfel)</span>
-                              {salonPaymentMethod === 'cash' && <span>✓</span>}
-                            </div>
-                            <span className="text-[10px] font-normal opacity-80 block">
-                              Dostępne: {formatPLN(save.cashBalance ?? 0)}
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setSalonPaymentMethod('bank')}
-                            className={`px-3 py-2 rounded-lg text-xs font-bold border transition text-left cursor-pointer ${
-                              salonPaymentMethod === 'bank'
-                                ? 'bg-emerald-600 text-white border-emerald-600 shadow'
-                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between">
-                              <span>Przelew mBank</span>
-                              {salonPaymentMethod === 'bank' && <span>✓</span>}
-                            </div>
-                            <span className="text-[10px] font-normal opacity-80 block">
-                              Saldo: {formatPLN(save.bankBalance ?? save.balance)}
-                            </span>
-                          </button>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={
-                          !isAdult ||
-                          (salonPaymentMethod === 'cash' && (save.cashBalance ?? 0) < configured.totalPrice) ||
-                          (salonPaymentMethod === 'bank' && (save.bankBalance ?? save.balance) < configured.totalPrice)
-                        }
-                        onClick={() => handleBuyShowroom(0)}
-                        className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 dark:bg-slate-100 px-4 py-2.5 text-sm font-semibold text-white dark:text-slate-900 hover:opacity-90 disabled:opacity-40 cursor-pointer"
-                      >
-                        <ShoppingBag className="w-4 h-4" />
-                        {isAdult
-                          ? `Kup (${salonPaymentMethod === 'cash' ? 'gotówką' : 'przelewem'}) — ${formatPLN(configured.totalPrice)}`
-                          : 'Zakup dostępny od 18 lat'}
-                      </button>
-
-
-                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 space-y-2.5">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            Finansowanie salonowe (wpłata 20%)
-                          </span>
-                          <div className="flex gap-1">
-                            {[24, 36, 48].map((m) => (
-                              <button
-                                key={m}
-                                type="button"
-                                onClick={() => setLoanTerm(m)}
-                                className={`rounded px-2 py-0.5 text-[11px] font-mono cursor-pointer ${
-                                  loanTerm === m
-                                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700'
-                                }`}
-                              >
-                                {m}m
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                        <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400 tabular-nums">
-                          Wpłata własna: {formatPLN(downPayment)} · Rata: {formatPLN(estInstallment)}/mies. (RRSO 10,9%)
-                        </p>
+                      <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          disabled={!isAdult || save.balance < downPayment}
-                          onClick={() => handleBuyShowroom(loanTerm)}
-                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-40 cursor-pointer"
+                          onClick={() => {
+                            setSelectedBrand(m.brand);
+                            setActiveConfigModelId(m.id);
+                            setMode('showroom');
+                          }}
+                          className="flex-1 min-h-[42px] rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold cursor-pointer"
                         >
-                          <CreditCard className="w-3.5 h-3.5" />
-                          Zamów na raty (wpłata {formatPLN(downPayment)})
+                          Konfiguruj
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCompareModel(m.id)}
+                          className={`min-h-[42px] rounded-xl border px-3 text-xs font-semibold cursor-pointer ${
+                            isCmp
+                              ? 'border-sky-500 bg-sky-600 text-white'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {isCmp ? 'W porównaniu' : 'Porównaj'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleFavoriteModel(m.id)}
+                          className="min-h-[42px] w-[42px] rounded-xl border border-rose-200 dark:border-rose-900 text-rose-600 flex items-center justify-center cursor-pointer"
+                          title="Usuń z ulubionych"
+                        >
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
-
-                      {(() => {
-                        const brandSpec = getBrandWarrantySpec(activeModel.brand);
-                        const lQuote = calculateLeasingQuote(
-                          configured.totalPrice,
-                          leasingInitialPct,
-                          leasingTerm,
-                          20
-                        );
-                        return (
-                          <div className="rounded-xl border border-amber-500/40 bg-amber-50/70 dark:bg-amber-950/25 p-3.5 space-y-2.5">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="font-semibold text-slate-900 dark:text-slate-100">
-                                Leasing (wpłata {leasingInitialPct}% · wykup 20%)
-                              </span>
-                              <div className="flex gap-1">
-                                {([24, 36, 48] as const).map((m) => (
-                                  <button
-                                    key={m}
-                                    type="button"
-                                    onClick={() => setLeasingTerm(m)}
-                                    className={`rounded px-2 py-0.5 text-[11px] font-mono cursor-pointer ${
-                                      leasingTerm === m
-                                        ? 'bg-amber-500 text-slate-950 font-bold'
-                                        : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700'
-                                    }`}
-                                  >
-                                    {m}m
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 text-[11px]">
-                              <span className="text-slate-600 dark:text-slate-400">Wpłata:</span>
-                              {([10, 15, 20, 30] as const).map((pct) => (
-                                <button
-                                  key={pct}
-                                  type="button"
-                                  onClick={() => setLeasingInitialPct(pct)}
-                                  className={`rounded px-2 py-0.5 font-mono cursor-pointer ${
-                                    leasingInitialPct === pct
-                                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-bold'
-                                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700'
-                                  }`}
-                                >
-                                  {pct}%
-                                </button>
-                              ))}
-                            </div>
-                            <p className="text-[11px] font-mono text-slate-700 dark:text-slate-300 tabular-nums">
-                              Inicjalna: {formatPLN(lQuote.initialFeePln)} · Rata: {formatPLN(lQuote.monthlyLeasePln)}/m · Wykup: {formatPLN(lQuote.buyoutPln)}
-                            </p>
-                            <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
-                              🛡️ Gwarancja fabryczna {brandSpec.brand}: {brandSpec.standardNote} (0 PLN w cenie!)
-                            </p>
-                            <button
-                              type="button"
-                              disabled={!isAdult || save.balance < lQuote.initialFeePln}
-                              onClick={handleBuyShowroomLeasing}
-                              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-40 cursor-pointer"
-                            >
-                              <Briefcase className="w-3.5 h-3.5" />
-                              Weź w leasing (czynsz {formatPLN(lQuote.initialFeePln)})
-                            </button>
-                          </div>
-                        );
-                      })()}
                     </div>
                   </div>
-                </div>
-              </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MODE: COMPARISON (up to 3 models) */}
+      {mode === 'compare' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+                Porównywarka modeli ({comparedModels.length}/3)
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Zestawienie parametrów technicznych, cen bazowych i kosztów utrzymania.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              {comparedModels.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateSave({ ...save, comparedCarModelIds: [] })}
+                  className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                >
+                  Wyczyść
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMode('showroom')}
+                className="min-h-[42px] rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-3.5 text-xs font-semibold cursor-pointer"
+              >
+                Dodaj modele
+              </button>
+            </div>
+          </div>
+
+          {comparedModels.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
+              <Scale className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                Brak modeli do porównania
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Kliknij ikonę wagi na kartach w salonie, aby dodać maksymalnie 3 pojazdy.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+              <table className="w-full min-w-[600px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800">
+                    <th className="p-4 text-slate-500 dark:text-slate-400 font-semibold w-44">Parametr</th>
+                    {comparedModels.map((m) => {
+                      const previewRes = calculateModelConfiguration(m, save.savedModelConfigs?.[m.id]);
+                      return (
+                        <th key={m.id} className="p-4 align-top">
+                          <div className="space-y-2">
+                            <div className="h-28 rounded-xl bg-white border border-slate-100 dark:border-slate-800 flex items-center justify-center p-2">
+                              <Car2DThumbnail config={previewRes.config} className="w-full h-full" />
+                            </div>
+                            <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                              {m.brand} {m.model}
+                            </p>
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedBrand(m.brand);
+                                  setActiveConfigModelId(m.id);
+                                  setMode('showroom');
+                                }}
+                                className="flex-1 min-h-[36px] rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-2 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Konfiguruj
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleCompareModel(m.id)}
+                                className="min-h-[36px] w-[36px] rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 flex items-center justify-center cursor-pointer"
+                                title="Usuń"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono tabular-nums">
+                  {[
+                    {
+                      label: 'Cena bazowa',
+                      render: (m: CarModelSpec) => (
+                        <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                          {formatShowroomModelBasePrice(m, formatPLN, true)}
+                        </span>
+                      ),
+                    },
+                    { label: 'Moc', render: (m: CarModelSpec) => `${m.baseHp} KM` },
+                    {
+                      label: 'Moment obrotowy',
+                      render: (m: CarModelSpec) =>
+                        `${resolveVehiclePhysicsSpec({ model: m, config: calculateModelConfiguration(m).config }).torqueNm} Nm`,
+                    },
+                    {
+                      label: '0–100 km/h',
+                      render: (m: CarModelSpec) =>
+                        estimateZeroToHundred(m.baseHp, m.bodyType, m.drive, { model: m, config: calculateModelConfiguration(m).config }),
+                    },
+                    {
+                      label: 'Prędkość maks.',
+                      render: (m: CarModelSpec) =>
+                        `${resolveVehiclePhysicsSpec({ model: m, config: calculateModelConfiguration(m).config }).computedTopSpeedKmh} km/h`,
+                    },
+                    { label: 'Napęd', render: (m: CarModelSpec) => m.drive },
+                    { label: 'Paliwo / Silnik', render: (m: CarModelSpec) => m.powertrain },
+                    { label: 'Nadwozie / Segment', render: (m: CarModelSpec) => `${m.bodyType.toUpperCase()} · ${m.segment}` },
+                    { label: 'Utrzymanie / mies.', render: (m: CarModelSpec) => formatPLN(m.monthlyUpkeep) },
+                  ].map((row) => (
+                    <tr key={row.label}>
+                      <td className="p-3.5 font-sans font-medium text-slate-600 dark:text-slate-400">{row.label}</td>
+                      {comparedModels.map((m) => (
+                        <td key={m.id} className="p-3.5 text-slate-900 dark:text-slate-100">{row.render(m)}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
@@ -3664,6 +3355,26 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                     </p>
                   </div>
                   <Navigation className="w-5 h-5 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = actionMenuCar;
+                    setActionMenuCar(null);
+                    setRetrofitCarId(target.id);
+                  }}
+                  className="w-full min-h-[52px] flex items-center justify-between rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-3 text-left hover:opacity-90 transition-opacity cursor-pointer"
+                >
+                  <div>
+                    <p className="font-display text-sm font-semibold">
+                      KONFIGURUJ / DOPOSAŻ POJAZD
+                    </p>
+                    <p className="text-xs opacity-80">
+                      Lakier, felgi, silnik, napęd, wydech, systemy, polisy i zdjęcia prywatne
+                    </p>
+                  </div>
+                  <SlidersHorizontal className="w-5 h-5 shrink-0" />
                 </button>
 
                 <button

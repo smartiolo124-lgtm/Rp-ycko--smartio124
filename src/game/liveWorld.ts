@@ -10,6 +10,8 @@ import { ATM_CATALOG } from './catalog';
 import { BIKE_SHOP_CATALOG, getPropertyById } from './realEstate';
 import { AtmMachineId, BikeModelId, CarMeetPrestigeTier, PropertyId } from './types';
 import { USED_CAR_MODELS, UsedCarModelDef } from './usedCars';
+import { AUTO_LOTS, type AutoLotSpec } from './usedCarMarketSystem';
+export const KOMIS_AND_PARKING_LOTS: AutoLotSpec[] = AUTO_LOTS;
 import {
   RACE_TRACK_ACCESS_ROAD_RECT,
   RACE_TRACK_GARAGE_RECT,
@@ -392,6 +394,10 @@ export type LiveLocationId =
   | 'dealer_maserati'
   | 'dealer_toyota'
   | 'dealer_rolls_royce'
+  | 'komis_centrum'
+  | 'komis_przemyslowa'
+  | 'komis_amber'
+  | 'big_car_parking'
   | 'moto_center'
   | 'car_meet_lot'
   | 'race_track';
@@ -566,7 +572,8 @@ export type BuildingInteriorTheme =
   | 'workshop'
   | 'prison'
   | 'railway_station'
-  | 'moto_center';
+  | 'moto_center'
+  | 'dealership';
 
 export interface EnterableBuildingSpec {
   id: LiveLocationId;
@@ -744,6 +751,14 @@ export interface LivePedestrianNpc {
   datingProfileId?: string;
   isActiveCompanion?: boolean;
   companionMode?: 'standing' | 'walking' | 'holding_hands' | 'hugging' | 'in_car';
+  // Road accident pedestrian hit state (remains downed on asphalt until EMS arrives)
+  injuredState?: {
+    outcome: import('./roadAccidentSystem').PedestrianInjuryOutcome;
+    downedAtMs: number;
+    onCrosswalk: boolean;
+    aidDispatched: boolean;
+    lieAngleRad: number;
+  };
 }
 
 export interface FriendHangoutSpotSpec {
@@ -2686,6 +2701,12 @@ export function isPointInGarageOrServiceBay(x: number, y: number): boolean {
   return false;
 }
 
+let DYNAMIC_CUSTOM_PROPERTY_LOTS: Rect[] = [];
+
+export function syncCustomPropertyLotsToWorld(lots: Rect[]): void {
+  DYNAMIC_CUSTOM_PROPERTY_LOTS = lots;
+}
+
 export function isPointOnDrivableRoadOrLot(x: number, y: number, shoulderAllowancePx = 24): boolean {
   if (isPointInBlockedWater(x, y, 2, false)) return false;
 
@@ -2827,6 +2848,27 @@ export function isPointOnDrivableRoadOrLot(x: number, y: number, shoulderAllowan
   for (const st of RAILWAY_STATIONS) {
     const ar = st.accessRoadRect;
     if (x >= ar.x - 100 && x <= ar.x + ar.w + 100 && y >= ar.y - 30 && y <= ar.y + ar.h + 30) {
+      return true;
+    }
+  }
+  for (const lot of AUTO_LOTS) {
+    const r = lot.rect;
+    if (
+      x >= r.x - 16 &&
+      x <= r.x + r.w + 16 &&
+      y >= r.y - 68 &&
+      y <= r.y + r.h + 68
+    ) {
+      return true;
+    }
+  }
+  for (const lot of DYNAMIC_CUSTOM_PROPERTY_LOTS) {
+    if (
+      x >= lot.x - 18 &&
+      x <= lot.x + lot.w + 18 &&
+      y >= lot.y - 18 &&
+      y <= lot.y + lot.h + 18
+    ) {
       return true;
     }
   }
@@ -5346,6 +5388,18 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     brand: d.brand,
     icon: '🚗',
   })),
+  ...AUTO_LOTS.map((lot): LiveLocationSpec => ({
+    id: lot.id,
+    name: lot.name,
+    shortName: lot.shortName,
+    category: 'dealership',
+    side: lot.id === 'komis_przemyslowa' ? 'north' : 'south',
+    buildingRect: lot.rect,
+    walkPoint: lot.walkPoint,
+    curbPoint: lot.curbPoint,
+    carParkSpot: lot.customerParkSpot,
+    icon: lot.isPublicParkingLot ? '🅿️' : '🏬',
+  })),
 ];
 
 export function resolveHomeLocationSpec(
@@ -6163,8 +6217,8 @@ export const STATIC_COLLIDERS: Rect[] = [
   SKYLINE_TOWER_RECT,
   sRect(2044, 74, 306, 144),
 
-  // South side: Brand Dealership buildings, Port Dock & Marina water basin
-  ...LIVE_DEALERSHIPS.map((d) => d.rect),
+  // South side: Port Dock, Marina water basin & Komis / Parking Kiosks (Dealerships are enterable!)
+  ...AUTO_LOTS.map((lot) => lot.officeRect),
   CHOP_SHOP_DOCK_RECT,
   sRect(3585, 760, 755, 210),
 
@@ -6752,6 +6806,18 @@ export const ENTERABLE_BUILDINGS: EnterableBuildingSpec[] = [
     clerkLabel: 'Doradca Marek (MOTO CENTER)',
     actionLabel: '🏍️ Salon MOTO CENTER — Oferta, Negocjacje i Serwis',
   }),
+  ...LIVE_DEALERSHIPS.map((dealer) =>
+    makeEnterableSpec({
+      id: dealer.id,
+      name: dealer.title,
+      theme: 'dealership',
+      serviceKey: 'dealership',
+      rect: dealer.rect,
+      doorSide: 'north',
+      clerkLabel: `Doradca Salonu ${dealer.brand}`,
+      actionLabel: `🚘 Doradca ${dealer.brand} — Zakup od ręki i Zamówienia`,
+    })
+  ),
   // Regional Inns, Shops, Pharmacies & Auto Workshops across the 45x45 km map
   makeEnterableSpec({
     id: 'gryfow_inn',
@@ -7073,6 +7139,10 @@ const VEHICLE_BUILDING_FOOTPRINTS: Rect[] = [
   ...CITY_RESIDENTIAL_BUILDINGS.map((b) => b.rect),
 ];
 const VEHICLE_FOOTPRINT_GRID = new SpatialRectGrid(VEHICLE_BUILDING_FOOTPRINTS, 800);
+
+export function getWorldStaticObstacleRects(): readonly Rect[] {
+  return VEHICLE_BUILDING_FOOTPRINTS;
+}
 
 export function getEnterableBuildingAtPoint(x: number, y: number): EnterableBuildingSpec | null {
   for (const b of ENTERABLE_BUILDINGS) {
@@ -9883,7 +9953,7 @@ export function isLuxuryPlayerCarForSpotters(car: {
   purchasePrice?: number;
   currentValue?: number;
   year?: number;
-  source?: 'showroom' | 'olx' | 'stolen';
+  source?: 'showroom' | 'olx' | 'komis' | 'stolen';
   isRental?: boolean;
   rentalPortalName?: string;
   config: {

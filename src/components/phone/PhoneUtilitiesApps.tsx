@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   CloudRain,
   CloudSnow,
+  Instagram,
   Plus,
   Radio,
   Sun,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import { getAudioChannelGain, subscribeAudioVolumeSettings } from '../../game/audioSettings';
 import { formatDatePL, formatPLN, getExactAge } from '../../game/catalog';
+import { getSessionVideoUrl, queueInstagramShare } from '../../game/phoneCameraBridge';
 import { SaveGame } from '../../game/types';
 import { GsmShopPanel } from './GsmShopPanel';
 
@@ -403,7 +405,8 @@ export const PhoneNotesApp: React.FC<{
 export const PhoneGalleryApp: React.FC<{
   save: SaveGame;
   onUpdateSave?: (next: SaveGame) => void;
-}> = ({ save, onUpdateSave }) => {
+  onOpenInstagram?: () => void;
+}> = ({ save, onUpdateSave, onOpenInstagram }) => {
   const photos = save.galleryPhotos || [];
   const totalSpotted = save.electronics?.spottedPhotosCount ?? 0;
 
@@ -421,7 +424,7 @@ export const PhoneGalleryApp: React.FC<{
         <div>
           <p className="font-display text-sm font-semibold">Galeria ({photos.length})</p>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Zdjęcia z aparatu (klawisz P), Garażu 3D i Salonów.
+            Zdjęcia i filmy z aplikacji Aparat, Garażu 3D i Salonów.
           </p>
         </div>
         {totalSpotted > 0 && (
@@ -433,54 +436,76 @@ export const PhoneGalleryApp: React.FC<{
 
       {photos.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-xs text-slate-500">
-          Brak zapisanych zdjęć samochodów. Kup aparat w Galerii Amber Mall i wciśnij klawisz P w mieście lub użyj przycisku „Zdjęcie” w Garażu.
+          Brak zapisanych zdjęć i filmów. Otwórz aplikację Aparat w telefonie, aby zrobić zdjęcie lub nagrać jazdę i wysłać na Instagram.
         </div>
       ) : (
         <div className="space-y-3">
-          {photos.map((p) => (
-            <div
-              key={p.id}
-              className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
-            >
-              <div className="relative">
-                <img src={p.dataUrl} alt={p.title} className="w-full h-36 object-cover" />
-                <div className="absolute top-1.5 left-1.5 flex items-center gap-1 flex-wrap">
-                  {p.isSportsCar && (
-                    <span className="rounded bg-rose-600/90 px-1.5 py-0.5 text-[9px] font-black text-white shadow">
-                      SPORT
-                    </span>
+          {photos.map((p) => {
+            const videoUrl =
+              p.mediaType === 'video' ? getSessionVideoUrl(p.id, p.videoDataUrl) : undefined;
+            return (
+              <div
+                key={p.id}
+                className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+              >
+                <div className="relative bg-black">
+                  {videoUrl ? (
+                    <video
+                      src={videoUrl}
+                      poster={p.dataUrl}
+                      controls
+                      playsInline
+                      className="w-full h-36 object-contain bg-black"
+                    />
+                  ) : (
+                    <img src={p.dataUrl} alt={p.title} className="w-full h-36 object-cover" />
                   )}
-                  {p.usedFlash && (
-                    <span className="rounded bg-amber-400/95 px-1.5 py-0.5 text-[9px] font-black text-slate-950 shadow">
-                      FLASH
-                    </span>
-                  )}
-                  {typeof p.photoRating === 'number' && p.photoRating > 0 && (
-                    <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
-                      {'★'.repeat(Math.min(5, Math.max(1, p.photoRating)))}
-                    </span>
+                  <div className="absolute top-1.5 left-1.5 flex items-center gap-1 flex-wrap pointer-events-none">
+                    {p.mediaType === 'video' && (
+                      <span className="rounded bg-rose-600/95 px-1.5 py-0.5 text-[9px] font-black text-white shadow">
+                        FILM {p.durationSec ? `${p.durationSec}s` : ''}
+                      </span>
+                    )}
+                    {typeof p.speedKmh === 'number' && p.speedKmh > 0 && (
+                      <span className="rounded bg-slate-950/85 px-1.5 py-0.5 text-[9px] font-mono font-bold text-cyan-200 shadow">
+                        {p.speedKmh} km/h
+                      </span>
+                    )}
+                    {p.isSportsCar && (
+                      <span className="rounded bg-rose-600/90 px-1.5 py-0.5 text-[9px] font-black text-white shadow">
+                        SPORT
+                      </span>
+                    )}
+                    {p.usedFlash && (
+                      <span className="rounded bg-amber-400/95 px-1.5 py-0.5 text-[9px] font-black text-slate-950 shadow">
+                        FLASH
+                      </span>
+                    )}
+                    {typeof p.photoRating === 'number' && p.photoRating > 0 && (
+                      <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                        {'★'.repeat(Math.min(5, Math.max(1, p.photoRating)))}
+                      </span>
+                    )}
+                  </div>
+                  {onUpdateSave && (
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(p.id)}
+                      className="absolute top-1.5 right-1.5 rounded bg-slate-950/75 hover:bg-rose-600 px-1.5 py-0.5 text-[9px] font-bold text-white cursor-pointer transition"
+                      title="Usuń plik"
+                    >
+                      Usuń
+                    </button>
                   )}
                 </div>
-                {onUpdateSave && (
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(p.id)}
-                    className="absolute top-1.5 right-1.5 rounded bg-slate-950/75 hover:bg-rose-600 px-1.5 py-0.5 text-[9px] font-bold text-white cursor-pointer transition"
-                    title="Usuń zdjęcie"
-                  >
-                    Usuń
-                  </button>
-                )}
-              </div>
-              <div className="p-2.5 space-y-0.5 text-[11px]">
-                <div className="flex justify-between items-center gap-2">
-                  <span className="font-semibold truncate">{p.title}</span>
-                  <span className="font-mono text-[10px] text-slate-400 shrink-0">{p.date}</span>
-                </div>
-                {(p.cameraModel || (p.spotterRewardPln ?? 0) > 0) && (
-                  <div className="flex justify-between items-center text-[10px] text-slate-500 dark:text-slate-400">
+                <div className="p-2.5 space-y-1.5 text-[11px]">
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="font-semibold truncate">{p.title}</span>
+                    <span className="font-mono text-[10px] text-slate-400 shrink-0">{p.date}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-[10px] text-slate-500 dark:text-slate-400 gap-2">
                     <span className="truncate">
-                      {p.cameraModel ? p.cameraModel : p.scenery}
+                      {p.carAngleLabel || p.cameraModel || p.scenery}
                     </span>
                     {(p.spotterRewardPln ?? 0) > 0 && (
                       <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -488,10 +513,23 @@ export const PhoneGalleryApp: React.FC<{
                       </span>
                     )}
                   </div>
-                )}
+                  {onOpenInstagram && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        queueInstagramShare(p);
+                        onOpenInstagram();
+                      }}
+                      className="w-full rounded-lg bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] text-white py-1.5 text-[10px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-110 transition"
+                    >
+                      <Instagram className="w-3 h-3" />
+                      Wyślij na Instagram
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

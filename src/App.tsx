@@ -259,6 +259,10 @@ export default function App() {
     tab: TruckingSubTab;
     nonce: number;
   } | null>(null);
+  const [garageModeReq, setGarageModeReq] = useState<{
+    mode: 'garage' | 'showroom';
+    nonce: number;
+  } | null>(null);
 
   const moodPopoverRef = useRef<HTMLDivElement | null>(null);
   const addictionPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -1223,22 +1227,29 @@ export default function App() {
     { key: 'me', id: 'me', label: 'JA', icon: User },
     { key: 'live', id: 'live', label: 'Na żywo', icon: Video },
     { key: 'overview', id: 'overview', label: 'CZAS', icon: LayoutDashboard },
-    { key: 'inventory', id: 'inventory', label: `Ekwipunek (${backpackCount})`, icon: Backpack },
-    { key: 'garage', id: 'garage', label: 'Garaż i Salony 3D', icon: Car },
-    { key: 'hideout', id: 'hideout', label: 'Dziupla poza miastem', icon: Warehouse },
-    { key: 'parents', id: 'parents', label: 'Rodzice (AI)', icon: MessageSquareHeart },
-    { key: 'work', id: 'work', label: 'Praca', icon: Briefcase },
     {
-      key: 'trucking',
-      id: 'trucking',
-      label: 'Praca – Transport ciężarowy',
-      icon: Truck,
-      isActive: activeTab === 'trucking' && truckingSubTabReq?.tab !== 'company',
+      key: 'garage',
+      id: 'garage',
+      label: (activeSave.ownedCars || []).length > 0 ? `Mój Garaż (${(activeSave.ownedCars || []).length})` : 'Mój Garaż',
+      icon: Car,
+      isActive: activeTab === 'garage' && garageModeReq?.mode !== 'showroom',
       onSelect: () => {
-        setTruckingSubTabReq({ tab: 'credentials', nonce: Date.now() });
-        setActiveTab('trucking');
+        setGarageModeReq({ mode: 'garage', nonce: Date.now() });
+        setActiveTab('garage');
       },
     },
+    {
+      key: 'showroom',
+      id: 'garage',
+      label: 'Salon i Konfigurator',
+      icon: SlidersHorizontal,
+      isActive: activeTab === 'garage' && garageModeReq?.mode === 'showroom',
+      onSelect: () => {
+        setGarageModeReq({ mode: 'showroom', nonce: Date.now() });
+        setActiveTab('garage');
+      },
+    },
+    { key: 'hideout', id: 'hideout', label: 'Dziupla poza miastem', icon: Warehouse },
     ...(ownsAnyCompany
       ? [
           {
@@ -1317,10 +1328,12 @@ export default function App() {
                   }
                   setMobileMenuOpen(false);
                 }}
-                className={`w-full flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`w-full min-h-[44px] flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   active
-                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-sm'
+                    : item.key === 'showroom'
+                      ? 'border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/40 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 <span className="flex items-center gap-2.5 truncate">
@@ -2362,6 +2375,7 @@ export default function App() {
             onOpenCasino={() => setActiveTab('casino')}
             onInsideCasinoChange={setIsInsideCasinoBuilding}
             onOpenMordApp={() => openPhoneTo('mord')}
+            onOpenPropertiesApp={() => openPhoneTo('properties')}
             onAutoWorkRunningChange={setAutoWorkRunning}
             onDrivingModeChange={setIsLiveSceneDriving}
             onVehicleTimeModeChange={setLiveSceneVehicleTimeMode}
@@ -2407,6 +2421,7 @@ export default function App() {
               onUpdateSave={handleUpdateActiveSave}
               onSetTimeSpeed={handleSetTimeSpeed}
               initialShowroomModelId={showroomFocusModelId}
+              initialModeRequest={garageModeReq}
               inspectedOlxListing={inspectedOlxListing}
               onClearExternalFocus={() => setShowroomFocusModelId(null)}
               onOpenPhoneApp={(app) => openPhoneTo(app)}
@@ -2668,6 +2683,32 @@ export default function App() {
             }))
           }
         />
+      )}
+
+      {/* Global Hospitalization / Recovery Status Banner after serious road accident */}
+      {activeSave.hospitalization?.active && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 w-[94vw] max-w-md rounded-xl border border-rose-500/60 bg-slate-950/94 px-3.5 py-2 text-slate-100 shadow-2xl backdrop-blur">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-extrabold text-rose-300">
+              {activeSave.hospitalization.phase === 'hospital'
+                ? '🏥 HOSPITALIZACJA'
+                : '🩹 REKONWALESCENCJA'}
+            </span>
+            <span className="font-mono font-bold text-amber-300 tabular-nums">
+              {activeSave.hospitalization.hospitalDaysRemaining +
+                activeSave.hospitalization.recoveryDaysRemaining}{' '}
+              dni
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">
+            {activeSave.hospitalization.injuryLabel}
+            {activeSave.hospitalization.cannotDrive ? ' · Jazda wstrzymana' : ''}
+            {activeSave.hospitalization.cannotWork ? ' · Praca wstrzymana' : ''}
+            {activeSave.hospitalization.treatmentCostPln > 0
+              ? ` · Leczenie: ${activeSave.hospitalization.treatmentCostPln.toLocaleString('pl-PL')} zł`
+              : ''}
+          </p>
+        </div>
       )}
 
       {/* Global Floating Mood Change Notification Toast (positioned clear of top headers & phone widget outside Live tab) */}

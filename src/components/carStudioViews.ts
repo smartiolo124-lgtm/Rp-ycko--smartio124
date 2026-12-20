@@ -1309,8 +1309,20 @@ function drawRearView(
   if (!isEV || (config.exhaustStyle && config.exhaustStyle !== 'stock')) {
     const pipeY = diffY + diffH * 0.52;
     const isTitanium = config.exhaustStyle === 'titanium_quad';
-    const isSportPipe = config.exhaustStyle === 'sport' || isTitanium;
-    const pipeRing = isTitanium ? '#38bdf8' : darkTrim ? '#52525b' : '#cbd5e1';
+    const isPerformance = config.exhaustStyle === 'performance';
+    const isSportPipe =
+      config.exhaustStyle === 'sport' ||
+      config.exhaustStyle === 'sport_muffler' ||
+      config.exhaustStyle === 'tips' ||
+      isPerformance ||
+      isTitanium;
+    const pipeRing = isTitanium
+      ? '#38bdf8'
+      : isPerformance
+        ? '#f59e0b'
+        : darkTrim
+          ? '#52525b'
+          : '#cbd5e1';
     const isCenterExhaust =
       brandKey === 'lamborghini' ||
       (brandKey === 'ferrari' && config.bodyType === 'supercar') ||
@@ -1318,7 +1330,7 @@ function drawRearView(
 
     ctx.strokeStyle = pipeRing;
     ctx.fillStyle = '#020617';
-    ctx.lineWidth = isTitanium ? 3.5 : 3;
+    ctx.lineWidth = isTitanium || isPerformance ? 3.5 : 3;
 
     if (isCenterExhaust) {
       for (const ox of [-22, 22]) {
@@ -1328,10 +1340,20 @@ function drawRearView(
         ctx.stroke();
       }
     } else if (isSportPipe || config.trimLevel >= 2 || config.hp >= 350) {
+      const quadPipes = isTitanium || isPerformance || config.exhaustStyle === 'sport' || config.trimLevel >= 2 || config.hp >= 350;
       for (const dir of [-1, 1]) {
-        for (const off of [0.56, 0.70]) {
+        const offs = quadPipes ? [0.56, 0.70] : [0.62];
+        for (const off of offs) {
           ctx.beginPath();
-          ctx.ellipse(cx + dir * halfW * off, pipeY, isTitanium ? 12 : 11, isTitanium ? 9 : 8, 0, 0, Math.PI * 2);
+          ctx.ellipse(
+            cx + dir * halfW * off,
+            pipeY,
+            isTitanium || isPerformance ? 12 : config.exhaustStyle === 'sport_muffler' ? 11.5 : 10.5,
+            isTitanium || isPerformance ? 9 : 8,
+            0,
+            0,
+            Math.PI * 2
+          );
           ctx.fill();
           ctx.stroke();
         }

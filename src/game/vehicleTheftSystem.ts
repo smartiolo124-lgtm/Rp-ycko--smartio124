@@ -175,6 +175,28 @@ export function evaluateParkedVehicleTheftRisk(
       : currentTotalMinutes;
   const unattendedHours = Math.max(0.25, (currentTotalMinutes - parkedSince) / 60);
 
+  // Vehicles safely parked inside a garage have strictly 0% theft risk
+  if (car.parkedInGarageId) {
+    return {
+      valueTier: 'low',
+      isLuxuryOrSport: isLux,
+      isLocked: true,
+      trunkOpen: false,
+      hasAlarm,
+      hasImmobilizer,
+      unattendedHours,
+      wholeVehicleRiskPerHour: 0,
+      contentsRiskPerHour: 0,
+      zoneContext: {
+        ...zoneContext,
+        zoneLabel: 'Zamknięty garaż (0% ryzyka)',
+        wellLit: true,
+        hasCctv: true,
+        isPrivateDriveway: true,
+      },
+    };
+  }
+
   // Only vehicles strictly worth MORE than 400 000 PLN can be stolen
   if (val <= PLAYER_VEHICLE_THEFT_MIN_VALUE_PLN) {
     return {
@@ -321,6 +343,7 @@ export function tickParkedVehicleThefts(
   }
   const usable = (state.ownedCars || []).filter(
     (c) =>
+      !c.parkedInGarageId &&
       !c.confiscatedByPolice &&
       c.vehicleStatus !== 'skradziony' &&
       !c.isRental &&

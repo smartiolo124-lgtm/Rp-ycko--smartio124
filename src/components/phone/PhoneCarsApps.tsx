@@ -3,12 +3,14 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  Banknote,
   Briefcase,
   Calculator,
   Car,
   CheckCircle2,
   Clock,
   CreditCard,
+  DoorOpen,
   Dumbbell,
   Eye,
   FileSearch,
@@ -18,6 +20,7 @@ import {
   Heart,
   Home,
   Info,
+  KeyRound,
   Landmark,
   Laptop,
   Lock,
@@ -36,12 +39,13 @@ import {
   Star,
   Tag,
   Truck,
+  UserCheck,
   Wrench,
   X,
   Zap,
 } from 'lucide-react';
 import { getBrandAsset } from '../../assets/cars/carAssetsRegistry';
-import { formatPLN, getExactAge } from '../../game/catalog';
+import { calculateMonthlyInstallment, formatPLN, getExactAge } from '../../game/catalog';
 import {
   calculateModelConfiguration,
   formatShowroomModelBasePrice,
@@ -93,6 +97,22 @@ import {
   UsedCarTier,
   VehicleConditionGrade,
 } from '../../game/usedCars';
+import {
+  askOwnerPermissionToSitInside,
+  AUTO_LOTS,
+  type AutoLotId,
+  buyKomisVehicleCash,
+  ensureUsedCarMarketState,
+  type KomisLotVehicle,
+  refreshUsedCarMarket,
+  submitKomisOnlineInstallments,
+} from '../../game/usedCarMarketSystem';
+import {
+  cancelPendingVehicleOrder,
+  getActivePendingVehicleOrders,
+  getDealershipStockStatus,
+  pickupReadyVehicleOrder,
+} from '../../game/showroomOrdersSystem';
 import { hasPlayerCatCLicense } from '../../game/truckingEngine';
 import { askPartnerForAssetSaleConsent } from '../../game/datingPortal';
 import { ActiveContactTarget } from './PhoneCommsApp';
@@ -1548,6 +1568,53 @@ const DEALERSHIP_SUGGESTIONS: SavedDealershipSuggestion[] = [
     kind: 'portal',
   },
   {
+    label: 'Komisy-Auto.pl — 3 Komisy Samochodowe i Duży Parking (Gotówka i Raty)',
+    brand: '__komisy_online__',
+    slug: 'komisy-auto',
+    keywords: [
+      'komis',
+      'komisy',
+      'autokomis',
+      'uzywane',
+      'raty przez strone',
+      'raty online',
+      'duzy parking',
+      'aleja motoplac',
+      'autocentrum',
+      'przemyslowa',
+      'amber select',
+    ],
+    kind: 'portal',
+  },
+  {
+    label: 'autocentrum-komis.pl — AutoCentrum Komis Południe (Raty online)',
+    brand: '__komis_centrum__',
+    slug: 'autocentrum-komis',
+    keywords: ['autocentrum', 'komis poludnie', 'autocentrum-komis.pl', 'komis centrum', 'raty'],
+    kind: 'portal',
+  },
+  {
+    label: 'przemyslowa-auto.pl — Komis Przemysłowa & Flota (Raty online)',
+    brand: '__komis_przemyslowa__',
+    slug: 'przemyslowa-auto',
+    keywords: ['przemyslowa', 'przemyslowa-auto.pl', 'komis flota', 'komis przemyslowa'],
+    kind: 'portal',
+  },
+  {
+    label: 'amber-select.pl — Amber Select Autokomis (Raty online)',
+    brand: '__komis_amber__',
+    slug: 'amber-select',
+    keywords: ['amber select', 'amber-select.pl', 'komis amber', 'premium uzywane'],
+    kind: 'portal',
+  },
+  {
+    label: 'aleja-motoplac.pl — Duży Parking Miejski (Oględziny i Właściciele)',
+    brand: '__komis_parking__',
+    slug: 'aleja-motoplac',
+    keywords: ['duzy parking', 'aleja motoplac', 'parking miejski', 'ogloszenia prywatne'],
+    kind: 'portal',
+  },
+  {
     label: 'AutoLokale.pl — Wynajem samochodów osobowych i dostawczych',
     brand: '__autolokale__',
     slug: 'autolokale',
@@ -1885,6 +1952,536 @@ const DEALERSHIP_SUGGESTIONS: SavedDealershipSuggestion[] = [
   },
 ];
 
+const KOMIS_SITE_TO_LOT_ID: Record<string, AutoLotId> = {
+  __komis_centrum__: 'komis_centrum',
+  __komis_przemyslowa__: 'komis_przemyslowa',
+  __komis_amber__: 'komis_amber',
+  __komis_parking__: 'big_car_parking',
+};
+
+function isKomisSiteKey(key: string | null): boolean {
+  return Boolean(key && (key === '__komisy_online__' || key in KOMIS_SITE_TO_LOT_ID));
+}
+
+const PhoneKomisyOnlineView: React.FC<{
+  save: SaveGame;
+  initialLotId?: AutoLotId;
+  onUpdateSave?: (next: SaveGame) => void;
+}> = ({ save, initialLotId, onUpdateSave }) => {
+  const [activeLotId, setActiveLotId] = useState<AutoLotId>(initialLotId ?? 'komis_centrum');
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
+  const [tab, setTab] = useState<'exterior' | 'interior' | 'installments'>('exterior');
+  const [downPct, setDownPct] = useState<number>(20);
+  const [termMonths, setTermMonths] = useState<12 | 24 | 36 | 48>(36);
+  const [downMethod, setDownMethod] = useState<'cash' | 'bank'>('bank');
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (initialLotId) {
+      setActiveLotId(initialLotId);
+      setSelectedVehicleId(null);
+      setTab('exterior');
+      setFeedback(null);
+    }
+  }, [initialLotId]);
+
+  const market = useMemo(() => ensureUsedCarMarketState(save), [save]);
+  const lot = useMemo(
+    () => AUTO_LOTS.find((l) => l.id === activeLotId) ?? AUTO_LOTS[0],
+    [activeLotId]
+  );
+  const lotVehicles = useMemo(
+    () => (market.lots[activeLotId] || []).filter((v) => !v.sold),
+    [market, activeLotId]
+  );
+  const selectedVehicle: KomisLotVehicle | null = useMemo(
+    () => lotVehicles.find((v) => v.id === selectedVehicleId) ?? null,
+    [lotVehicles, selectedVehicleId]
+  );
+
+  const cashBal = Math.round((save.cashBalance || 0) * 100) / 100;
+  const bankBal =
+    Math.round((typeof save.bankBalance === 'number' ? save.bankBalance : save.balance) * 100) / 100;
+  const bikScore = save.creditScore || 0;
+  const estApr = bikScore >= 680 ? 9.9 : bikScore >= 540 ? 11.9 : 13.9;
+
+  return (
+    <div className="flex-1 overflow-y-auto bg-slate-50 dark:bg-slate-950 p-3 space-y-3 text-slate-900 dark:text-slate-100">
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+              {lot.websiteDomain} · {lot.districtLabel}
+            </p>
+            <h3 className="font-display text-sm font-bold truncate">{lot.name}</h3>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400">
+              Wszystkie auta używane pochodzą z modeli salonowych (&gt;1 rok, wyższy przebieg).
+            </p>
+          </div>
+          {onUpdateSave && (
+            <button
+              type="button"
+              onClick={() => {
+                const res = refreshUsedCarMarket(save);
+                onUpdateSave(res.nextState);
+                setFeedback({ ok: true, text: res.message });
+              }}
+              className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[10px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0 inline-flex items-center gap-1"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Odśwież
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono tabular-nums pt-1 border-t border-slate-100 dark:border-slate-800">
+          <div>
+            <span className="text-slate-500 block">Gotówka</span>
+            <span className="font-bold text-emerald-700 dark:text-emerald-400">{formatPLN(cashBal)}</span>
+          </div>
+          <div>
+            <span className="text-slate-500 block">Konto mBank</span>
+            <span className="font-bold">{formatPLN(bankBal)}</span>
+          </div>
+          <div>
+            <span className="text-slate-500 block">Scoring BIK</span>
+            <span className="font-bold">{bikScore} pkt</span>
+          </div>
+        </div>
+
+        {/* 4 Lots Switcher */}
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+          {AUTO_LOTS.map((item) => {
+            const count = (market.lots[item.id] || []).filter((v) => !v.sold).length;
+            const active = item.id === activeLotId;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveLotId(item.id);
+                  setSelectedVehicleId(null);
+                  setTab('exterior');
+                  setFeedback(null);
+                }}
+                className={`rounded-lg px-2 py-1.5 text-[10px] font-semibold whitespace-nowrap border cursor-pointer shrink-0 ${
+                  active
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {item.shortName} ({count})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {feedback && (
+        <div
+          className={`rounded-xl border px-3 py-2 text-[11px] font-medium ${
+            feedback.ok
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+              : 'border-red-500/40 bg-red-500/10 text-red-800 dark:text-red-300'
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
+      {selectedVehicle ? (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedVehicleId(null);
+                setTab('exterior');
+              }}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Lista aut ({lot.shortName})
+            </button>
+            <span className="text-[10px] font-mono text-slate-500">
+              {selectedVehicle.plateNumber}
+            </span>
+          </div>
+
+          <div className="h-28 w-full bg-white border-b border-slate-100 dark:border-slate-800 flex items-center justify-center px-3 py-1.5">
+            <Car2DThumbnail config={selectedVehicle.config} className="w-full h-full" />
+          </div>
+
+          <div className="p-3 space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h4 className="text-sm font-bold truncate">
+                  {selectedVehicle.brand} {selectedVehicle.modelName}
+                </h4>
+                <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                  Rocznik {selectedVehicle.year} ({selectedVehicle.monthsOld} mies.) ·{' '}
+                  {selectedVehicle.mileageKm.toLocaleString('pl-PL')} km
+                </p>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Opiekun / właściciel: <strong className="text-slate-700 dark:text-slate-200">{selectedVehicle.ownerName}</strong>
+                </p>
+              </div>
+              <div className="text-right shrink-0">
+                {selectedVehicle.forSale ? (
+                  <>
+                    <div className="font-mono text-sm font-black text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {formatPLN(selectedVehicle.cashPricePln)}
+                    </div>
+                    {lot.hasFinancingWebsite && selectedVehicle.acceptsOnlineInstallments && (
+                      <div className="text-[9px] font-mono text-blue-600 dark:text-blue-400 tabular-nums">
+                        od {formatPLN(Math.round(selectedVehicle.cashPricePln * 0.022))}/mies.
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <span className="inline-block rounded bg-slate-200 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold">
+                    Nie na sprzedaż
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Inspection / Interior / Installments Tabs */}
+            <div className="grid grid-cols-3 gap-1 text-[10px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setTab('exterior')}
+                className={`rounded-lg py-1.5 border cursor-pointer ${
+                  tab === 'exterior'
+                    ? 'border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                    : 'border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                Oględziny
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('interior')}
+                className={`rounded-lg py-1.5 border cursor-pointer ${
+                  tab === 'interior'
+                    ? 'border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                    : 'border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                Wnętrze
+              </button>
+              <button
+                type="button"
+                disabled={!lot.hasFinancingWebsite || !selectedVehicle.acceptsOnlineInstallments}
+                onClick={() => setTab('installments')}
+                className={`rounded-lg py-1.5 border cursor-pointer disabled:opacity-40 ${
+                  tab === 'installments'
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                Raty online
+              </button>
+            </div>
+
+            {tab === 'exterior' && (
+              <div className="space-y-2 text-[11px]">
+                <div className="grid grid-cols-2 gap-1.5 text-[10px] bg-slate-50 dark:bg-slate-800/60 rounded-lg p-2">
+                  <div>
+                    <span className="text-slate-500">Stan tech.:</span>{' '}
+                    <span className="font-semibold">{selectedVehicle.technicalCondition}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Lakier:</span>{' '}
+                    <span className="font-semibold">{selectedVehicle.visualCondition}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Silnik:</span>{' '}
+                    <span className="font-semibold">{selectedVehicle.config.hp} KM · {selectedVehicle.config.fuelType}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Skrzynia:</span>{' '}
+                    <span className="font-semibold">{selectedVehicle.gearbox}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Właścicieli:</span>{' '}
+                    <span className="font-semibold">{selectedVehicle.ownersCount}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">VIN:</span>{' '}
+                    <span className="font-mono text-[9px]">{selectedVehicle.vin}</span>
+                  </div>
+                </div>
+                <p className="text-[10px] text-slate-600 dark:text-slate-300 leading-snug">
+                  {selectedVehicle.serviceNote}
+                </p>
+              </div>
+            )}
+
+            {tab === 'interior' && (
+              <div className="space-y-2 rounded-lg border border-slate-200 dark:border-slate-700 p-2.5">
+                {selectedVehicle.permissionToSitStatus === 'granted' ? (
+                  <div className="space-y-2 text-[11px]">
+                    <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-bold">
+                      <UserCheck className="w-4 h-4 shrink-0" />
+                      Właściciel wyraził zgodę — siedzisz we wnętrzu
+                    </div>
+                    {selectedVehicle.ownerReplyText && (
+                      <p className="text-[10px] italic text-slate-600 dark:text-slate-300">
+                        {selectedVehicle.ownerReplyText}
+                      </p>
+                    )}
+                    <div className="grid grid-cols-2 gap-1.5 text-[10px] bg-slate-50 dark:bg-slate-800/60 rounded-lg p-2">
+                      <div>
+                        <span className="text-slate-500">Tapicerka:</span>{' '}
+                        <span className="font-semibold">{selectedVehicle.interiorSummary}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">Licznik na żywo:</span>{' '}
+                        <span className="font-mono font-semibold tabular-nums">
+                          {selectedVehicle.mileageKm.toLocaleString('pl-PL')} km
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">Deska i multimedia:</span>{' '}
+                        <span className="font-semibold">{selectedVehicle.dashboardCondition}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">Stan kabiny:</span>{' '}
+                        <span className="font-semibold">{selectedVehicle.scentNote}</span>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2 text-center py-1">
+                    <DoorOpen className="w-5 h-5 mx-auto text-amber-500" />
+                    <p className="text-[11px] font-semibold">
+                      {selectedVehicle.permissionToSitStatus === 'denied'
+                        ? 'Właściciel odmówił wejścia do wnętrza tego pojazdu.'
+                        : 'Pojazd jest zamknięty — zapytaj właściciela o zgodę na wejście do środka.'}
+                    </p>
+                    {selectedVehicle.ownerReplyText && (
+                      <p className="text-[10px] italic text-red-600 dark:text-red-400">
+                        {selectedVehicle.ownerReplyText}
+                      </p>
+                    )}
+                    {selectedVehicle.permissionToSitStatus === 'unasked' && onUpdateSave && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = askOwnerPermissionToSitInside(save, activeLotId, selectedVehicle.id);
+                          onUpdateSave(res.nextState);
+                          setFeedback({ ok: res.allowed, text: res.reply });
+                        }}
+                        className="w-full rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 py-1.5 text-[11px] font-bold cursor-pointer inline-flex items-center justify-center gap-1.5"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        Zapytaj właściciela o pozwolenie
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === 'installments' && lot.hasFinancingWebsite && selectedVehicle.acceptsOnlineInstallments && (
+              <div className="space-y-2 rounded-lg border border-blue-500/30 bg-blue-500/5 p-2.5 text-[11px]">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-blue-700 dark:text-blue-300">
+                    Raty przez stronę {lot.websiteDomain}
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-500">RRSO ~{estApr.toFixed(1)}%</span>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[10px]">
+                    <span>Wpłata własna ({downPct}%)</span>
+                    <span className="font-mono font-bold tabular-nums">
+                      {formatPLN(Math.round((selectedVehicle.cashPricePln * downPct) / 100))}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={60}
+                    step={5}
+                    value={downPct}
+                    onChange={(e) => setDownPct(Number(e.target.value))}
+                    className="w-full accent-blue-600"
+                  />
+                </div>
+
+                <div className="grid grid-cols-4 gap-1 text-[10px]">
+                  {([12, 24, 36, 48] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setTermMonths(m)}
+                      className={`rounded py-1 font-semibold border cursor-pointer ${
+                        termMonths === m
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-300 dark:border-slate-700'
+                      }`}
+                    >
+                      {m} m.
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-1 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setDownMethod('cash')}
+                    className={`rounded py-1 font-semibold border cursor-pointer ${
+                      downMethod === 'cash'
+                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                        : 'border-slate-300 dark:border-slate-700'
+                    }`}
+                  >
+                    Wpłata gotówką
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDownMethod('bank')}
+                    className={`rounded py-1 font-semibold border cursor-pointer ${
+                      downMethod === 'bank'
+                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                        : 'border-slate-300 dark:border-slate-700'
+                    }`}
+                  >
+                    Wpłata mBank
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between pt-1 border-t border-blue-500/20 text-[10px] font-mono tabular-nums">
+                  <span>Szacowana rata:</span>
+                  <span className="text-xs font-black text-blue-700 dark:text-blue-300">
+                    {formatPLN(
+                      calculateMonthlyInstallment(
+                        Math.max(
+                          1000,
+                          selectedVehicle.cashPricePln -
+                            Math.round((selectedVehicle.cashPricePln * downPct) / 100)
+                        ),
+                        estApr,
+                        termMonths
+                      )
+                    )}
+                    /mies.
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!onUpdateSave}
+                  onClick={() => {
+                    if (!onUpdateSave) return;
+                    const res = submitKomisOnlineInstallments(save, activeLotId, selectedVehicle.id, {
+                      downPaymentPct: downPct,
+                      termMonths,
+                      downPaymentMethod: downMethod,
+                    });
+                    if (res.error) {
+                      setFeedback({ ok: false, text: res.error });
+                    } else {
+                      onUpdateSave(res.nextState);
+                      setFeedback({ ok: true, text: res.message || 'Złożono i sfinalizowano raty!' });
+                      setSelectedVehicleId(null);
+                    }
+                  }}
+                  className="w-full rounded-lg bg-blue-600 hover:bg-blue-500 text-white py-2 text-xs font-bold cursor-pointer"
+                >
+                  Zatwierdź zakup na raty przez stronę
+                </button>
+              </div>
+            )}
+
+            {/* Direct purchase CTA */}
+            {selectedVehicle.forSale && onUpdateSave && (
+              <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = buyKomisVehicleCash(save, activeLotId, selectedVehicle.id, 'cash');
+                    if (res.error) {
+                      setFeedback({ ok: false, text: res.error });
+                    } else {
+                      onUpdateSave(res.nextState);
+                      setFeedback({ ok: true, text: res.message || 'Kupiono gotówką!' });
+                      setSelectedVehicleId(null);
+                    }
+                  }}
+                  className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white py-2 px-2 text-[11px] font-bold cursor-pointer inline-flex items-center justify-center gap-1"
+                >
+                  <Banknote className="w-3.5 h-3.5" />
+                  Kup gotówką
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = buyKomisVehicleCash(save, activeLotId, selectedVehicle.id, 'bank');
+                    if (res.error) {
+                      setFeedback({ ok: false, text: res.error });
+                    } else {
+                      onUpdateSave(res.nextState);
+                      setFeedback({ ok: true, text: res.message || 'Kupiono przelewem!' });
+                      setSelectedVehicleId(null);
+                    }
+                  }}
+                  className="rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 py-2 px-2 text-[11px] font-bold cursor-pointer inline-flex items-center justify-center gap-1 hover:opacity-90"
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  Przelew mBank
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {lotVehicles.map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              onClick={() => {
+                setSelectedVehicleId(v.id);
+                setTab('exterior');
+              }}
+              className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-amber-400 p-2.5 text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+            >
+              <div className="w-20 h-12 rounded-lg bg-white border border-slate-100 flex items-center justify-center p-1 shrink-0">
+                <Car2DThumbnail config={v.config} className="w-full h-full" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold truncate">
+                    {v.brand} {v.modelName}
+                  </span>
+                  <span className="font-mono text-xs font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0">
+                    {v.forSale ? formatPLN(v.cashPricePln) : 'Zaparkowane'}
+                  </span>
+                </div>
+                <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                  {v.year} r. · {v.mileageKm.toLocaleString('pl-PL')} km · {v.config.hp} KM
+                </p>
+                <div className="flex items-center gap-2 text-[9px] text-slate-500 mt-0.5">
+                  <span>{v.technicalCondition}</span>
+                  {lot.hasFinancingWebsite && v.acceptsOnlineInstallments && (
+                    <span className="text-blue-600 dark:text-blue-400 font-semibold">• Raty przez stronę</span>
+                  )}
+                  {v.permissionToSitStatus === 'granted' && (
+                    <span className="text-emerald-600 dark:text-emerald-400 font-semibold">• Wnętrze otwarte</span>
+                  )}
+                </div>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = ({
   save,
   phone: phoneProp,
@@ -2030,23 +2627,27 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
           ? 'https://uberdrive.pl/rejestracja'
           : activeBrand === '__autolokale_uber__'
             ? 'https://autolokale.pl/wynajem-uber'
-            : isAutomotivePortalKey(activeBrand)
-              ? AUTOMOTIVE_PORTAL_URLS[activeBrand]
-              : isNewBrowserSiteKey(activeBrand)
-                ? NEW_BROWSER_SITE_URLS[activeBrand]
-                : activeBrand === '__bliskopl__'
-                  ? 'https://blisko.pl/randki'
-                  : activeBrand === '__dziupla__'
-                    ? 'https://dziupla.onion/kryjowki'
-                    : activeBrand === '__domy_buy__'
-                      ? 'https://domy.pl/kupno'
-                      : activeBrand === '__domy_rent__'
-                        ? 'https://domy.pl/wynajem'
-                        : activeBrand === '__kupgaraz__'
-                          ? 'https://kupgaraz.pl/serwis'
-                          : activeBrand
-                            ? `https://salon-${activeBrand.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pl/oferta`
-                            : 'https://szukaj.net.pl';
+            : activeBrand === '__komisy_online__'
+              ? 'https://komisy-auto.pl/place-i-komisy'
+              : activeBrand && activeBrand in KOMIS_SITE_TO_LOT_ID
+                ? `https://${AUTO_LOTS.find((l) => l.id === KOMIS_SITE_TO_LOT_ID[activeBrand])?.websiteDomain ?? 'komisy-auto.pl'}`
+                : isAutomotivePortalKey(activeBrand)
+                  ? AUTOMOTIVE_PORTAL_URLS[activeBrand]
+                  : isNewBrowserSiteKey(activeBrand)
+                    ? NEW_BROWSER_SITE_URLS[activeBrand]
+                    : activeBrand === '__bliskopl__'
+                      ? 'https://blisko.pl/randki'
+                      : activeBrand === '__dziupla__'
+                        ? 'https://dziupla.onion/kryjowki'
+                        : activeBrand === '__domy_buy__'
+                          ? 'https://domy.pl/kupno'
+                          : activeBrand === '__domy_rent__'
+                            ? 'https://domy.pl/wynajem'
+                            : activeBrand === '__kupgaraz__'
+                              ? 'https://kupgaraz.pl/serwis'
+                              : activeBrand
+                                ? `https://salon-${activeBrand.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pl/oferta`
+                                : 'https://szukaj.net.pl';
 
   return (
     <div className="flex flex-col h-full bg-[#F1F5F9] dark:bg-[#0d1117] text-[#0F172A] dark:text-slate-100">
@@ -2278,6 +2879,27 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('__komisy_online__')}
+                      className="col-span-2 rounded-xl border border-amber-400/70 bg-gradient-to-r from-amber-50 via-white to-amber-50 dark:from-amber-950/50 dark:via-[#161b22] dark:to-amber-950/40 hover:border-amber-500 px-3 py-2 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Car className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-extrabold text-amber-900 dark:text-amber-200 truncate">
+                            Komisy-Auto.pl — 3 Komisy i Duży Parking
+                          </div>
+                          <div className="text-[9px] text-amber-700/90 dark:text-amber-300/80 truncate">
+                            Auta używane (&gt;1 rok) · Wejście do wnętrza · Gotówka &amp; Raty przez stronę
+                          </div>
+                        </div>
+                      </div>
+                      <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[9px] font-black text-slate-950 shrink-0">
+                        3 KOMISY
+                      </span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => navigateTo('__autolokale__')}
@@ -2583,6 +3205,12 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
               </div>
             </div>
           </div>
+        ) : isKomisSiteKey(activeBrand) ? (
+          <PhoneKomisyOnlineView
+            save={save}
+            initialLotId={activeBrand ? KOMIS_SITE_TO_LOT_ID[activeBrand] : undefined}
+            onUpdateSave={onUpdateSave}
+          />
         ) : activeBrand === '__emobility__' ? (
           <div className="flex-1 min-h-0 overflow-hidden">
             <EMobilityStoreView
@@ -2817,6 +3445,77 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                 </span>
               </div>
 
+              {garageFeedback && (
+                <div
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                    garageFeedback.type === 'ok'
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300'
+                  }`}
+                >
+                  {garageFeedback.text}
+                </div>
+              )}
+
+              {getActivePendingVehicleOrders(save).length > 0 && (
+                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-2.5 space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                    Zamówienia w produkcji ({getActivePendingVehicleOrders(save).length})
+                  </p>
+                  {getActivePendingVehicleOrders(save).map((ord) => (
+                    <div
+                      key={ord.id}
+                      className="flex items-center justify-between gap-2 text-[10px] bg-white/80 dark:bg-slate-900/80 rounded-lg px-2 py-1.5 border border-amber-500/20"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold truncate">
+                          {ord.brand} {ord.modelName}
+                        </p>
+                        <p className="font-mono text-slate-500 dark:text-slate-400">
+                          {ord.status === 'ready_for_pickup'
+                            ? '● Gotowe do odbioru w salonie!'
+                            : `Odbiór ok. ${ord.deliveryDate}`}
+                        </p>
+                      </div>
+                      {onUpdateSave && ord.status === 'ready_for_pickup' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = pickupReadyVehicleOrder(save, ord.id);
+                            if (res.error) {
+                              setGarageFeedback({ type: 'err', text: res.error });
+                            } else {
+                              onUpdateSave(res.nextState);
+                              setGarageFeedback({ type: 'ok', text: res.message || 'Odebrano pojazd!' });
+                            }
+                          }}
+                          className="rounded bg-emerald-600 text-white px-2 py-1 font-bold shrink-0 cursor-pointer"
+                        >
+                          Odbierz
+                        </button>
+                      )}
+                      {onUpdateSave && ord.status === 'in_production' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = cancelPendingVehicleOrder(save, ord.id);
+                            if (res.error) {
+                              setGarageFeedback({ type: 'err', text: res.error });
+                            } else {
+                              onUpdateSave(res.nextState);
+                              setGarageFeedback({ type: 'ok', text: res.message || 'Anulowano zamówienie.' });
+                            }
+                          }}
+                          className="rounded border border-red-400/60 text-red-700 dark:text-red-300 px-2 py-1 font-semibold shrink-0 cursor-pointer"
+                        >
+                          Anuluj
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {models.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 text-center space-y-2">
                   <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500">
@@ -2830,6 +3529,7 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                 models.map((m) => {
                   const savedDraft = save.savedModelConfigs?.[m.id];
                   const previewRes = calculateModelConfiguration(m, savedDraft);
+                  const stockInfo = getDealershipStockStatus(m, save);
                   return (
                     <div
                       key={m.id}
@@ -2858,6 +3558,17 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                             </div>
                             <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
                               {m.seriesLabel} · {m.baseHp} KM · {m.drive} · {previewRes.config.fuelType || m.powertrain}
+                            </p>
+                            <p
+                              className={`text-[10px] font-semibold mt-0.5 ${
+                                stockInfo.hasInStockUnits
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-amber-700 dark:text-amber-400'
+                              }`}
+                            >
+                              {stockInfo.hasInStockUnits
+                                ? `● Od ręki (${stockInfo.inStockUnits.length} szt. na placu)`
+                                : `○ Na zamówienie z fabryki · ${stockInfo.factoryLeadTimeLabel}`}
                             </p>
                           </div>
                           <div className="text-right shrink-0">
