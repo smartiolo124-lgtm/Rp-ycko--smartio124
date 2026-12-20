@@ -2620,7 +2620,8 @@ export type HappinessStageId =
   | 'smiling'
   | 'joy'
   | 'fulfilled'
-  | 'euphoria';
+  | 'euphoria'
+  | 'excited';
 
 export type StartingHappinessMood =
   | 'random'
@@ -2723,6 +2724,7 @@ export interface SaveGame {
   startingHappinessMood?: StartingHappinessMood;
   happinessHistory?: HappinessHistoryEntry[];
   lastHappinessNotice?: HappinessNotice | null;
+  arousalLevel?: number; // 0-100 (🔥 Podniecony)
   idleDaysCount?: number;
   lastMeaningfulActivityDate?: string;
   instagramFollowerMilestonesClaimed?: number[];
@@ -3041,11 +3043,34 @@ export interface CustomAmbientLedZoneConfig {
   angleDeg: number;
 }
 
+export type CustomAmbientLedMode =
+  | 'static'
+  | 'breathe'
+  | 'pulse'
+  | 'wave'
+  | 'rainbow'
+  | 'rpm_sync';
+
+export type CustomAmbientLedColorMode = 'solid' | 'gradient';
+
 export interface CustomAmbientLedConfig {
   enabled: boolean;
   colorHex: string;
+  colorMode?: CustomAmbientLedColorMode;
+  secondaryColorHex?: string;
+  tertiaryColorHex?: string;
+  gradientPresetId?: string | null;
+  mode?: CustomAmbientLedMode;
+  pulseSpeedPct?: number; // 20..100 (default 55)
+  autoDayNight?: boolean; // auto-adapt brightness and pulsing mode to day/dawn/dusk/night
   brightnessPct: number;
   zones: CustomAmbientLedZoneConfig[];
+}
+
+export interface CustomCockpitTopClusterConfig {
+  xPct: number; // 12..88 (default 50)
+  yPct: number; // 4..82 (default 10)
+  scalePct: number; // 70..135 (default 100)
 }
 
 export interface CustomVehicleSceneryConfig {
@@ -3055,12 +3080,14 @@ export interface CustomVehicleSceneryConfig {
   cockpitPhotoSaved?: boolean;
   topDownPhotoSaved?: boolean;
   savedPermanentlyAt?: number;
+  pairSideMirrors?: boolean;
   mirrors?: {
     left?: CustomCockpitMirrorConfig;
     right?: CustomCockpitMirrorConfig;
     center?: CustomCockpitMirrorConfig;
   };
   mmiScreen?: CustomCockpitMmiConfig;
+  topCluster?: CustomCockpitTopClusterConfig;
   ambientLed?: CustomAmbientLedConfig;
 }
 
@@ -3757,6 +3784,10 @@ export interface CarMeetState {
   lastVisitDate: string | null;
   lastMeetRewardDate: string | null;
   metContacts: CarMeetContactRecord[];
+  appealScore?: number; // 0..100 aktualna Atrakcyjność Zlotowa gracza
+  totalSportDriveKm?: number; // łączny dystans przejechany sportowymi autami
+  popularityBonusFollowers?: number; // łączni obserwujący zdobyci dzięki Atrakcyjności Zlotowej
+  relationBonusAppliedCount?: number; // ile razy aktywowano premię relacji podczas jazdy sportowym autem
 }
 
 export interface RaceTrackRentalState {

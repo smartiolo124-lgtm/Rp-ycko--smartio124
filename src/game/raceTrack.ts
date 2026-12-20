@@ -60,7 +60,7 @@ export const RACE_TRACK_GARAGE_RECT: Rect = {
 
 export const RACE_TRACK_PADDOCK_INTERACT_POS: Vec2 = { x: 4250, y: 32395 };
 export const RACE_TRACK_PARK_SPOT = { x: 4380, y: 32510, angle: 0 };
-export const RACE_TRACK_GRID_START_POS = { x: 4560, y: 32960, angle: 0 };
+export const RACE_TRACK_GRID_START_POS = { x: 4322, y: 32944, angle: 0 };
 
 export const RACE_TRACK_ASPHALT_HALF_W = 84;
 export const RACE_TRACK_KERB_HALF_W = 100;
@@ -129,7 +129,7 @@ export const RACE_TRACK_SAMPLES: RaceTrackSamplePoint[] = (() => {
   const pts: Vec2[] = [];
   const cps = RACE_TRACK_CONTROL_POINTS;
   const n = cps.length;
-  const subSteps = 10;
+  const subSteps = 30;
   for (let i = 0; i < n; i++) {
     const p0 = cps[(i - 1 + n) % n];
     const p1 = cps[i];
@@ -211,23 +211,51 @@ export function isPointInRaceTrackPaddock(x: number, y: number, pad = 0): boolea
 }
 
 export function evaluatePointOnRaceTrack(x: number, y: number): RaceTrackPointEval {
-  let bestIdx = 0;
+  const n = RACE_TRACK_SAMPLES.length;
+  let bestSegIdx = 0;
+  let bestT = 0;
+  let bestX = RACE_TRACK_SAMPLES[0]?.x ?? x;
+  let bestY = RACE_TRACK_SAMPLES[0]?.y ?? y;
   let bestDistSq = Infinity;
-  for (let i = 0; i < RACE_TRACK_SAMPLES.length; i++) {
-    const s = RACE_TRACK_SAMPLES[i];
-    const dx = x - s.x;
-    const dy = y - s.y;
+
+  for (let i = 0; i < n; i++) {
+    const s0 = RACE_TRACK_SAMPLES[i];
+    const s1 = RACE_TRACK_SAMPLES[(i + 1) % n];
+    const vx = s1.x - s0.x;
+    const vy = s1.y - s0.y;
+    const lenSq = vx * vx + vy * vy;
+    const t = lenSq > 1e-4 ? Math.max(0, Math.min(1, ((x - s0.x) * vx + (y - s0.y) * vy) / lenSq)) : 0;
+    const px = s0.x + vx * t;
+    const py = s0.y + vy * t;
+    const dx = x - px;
+    const dy = y - py;
     const d2 = dx * dx + dy * dy;
     if (d2 < bestDistSq) {
       bestDistSq = d2;
-      bestIdx = i;
+      bestSegIdx = i;
+      bestT = t;
+      bestX = px;
+      bestY = py;
     }
   }
-  const s = RACE_TRACK_SAMPLES[bestIdx];
+
+  const s0 = RACE_TRACK_SAMPLES[bestSegIdx];
+  const s1 = RACE_TRACK_SAMPLES[(bestSegIdx + 1) % n];
   const dist = Math.sqrt(bestDistSq);
-  const nx = -Math.sin(s.angle);
-  const ny = Math.cos(s.angle);
-  const signedLateralPx = (x - s.x) * nx + (y - s.y) * ny;
+
+  let dAng = s1.angle - s0.angle;
+  while (dAng > Math.PI) dAng -= Math.PI * 2;
+  while (dAng < -Math.PI) dAng += Math.PI * 2;
+  const tangentAngle = s0.angle + dAng * bestT;
+
+  const p1Progress = bestSegIdx === n - 1 ? 1.0 : s1.progress;
+  const progress = (s0.progress + (p1Progress - s0.progress) * bestT) % 1;
+  const curvature = s0.curvature + (s1.curvature - s0.curvature) * bestT;
+  const sectorName = sectorLabelForProgress(progress);
+
+  const nx = -Math.sin(tangentAngle);
+  const ny = Math.cos(tangentAngle);
+  const signedLateralPx = (x - bestX) * nx + (y - bestY) * ny;
 
   let surface: RaceTrackPointEval['surface'] = 'outside';
   if (dist <= RACE_TRACK_ASPHALT_HALF_W) {
@@ -242,14 +270,14 @@ export function evaluatePointOnRaceTrack(x: number, y: number): RaceTrackPointEv
 
   return {
     closestDistPx: dist,
-    sampleIndex: bestIdx,
-    progress: s.progress,
-    tangentAngle: s.angle,
+    sampleIndex: bestSegIdx,
+    progress,
+    tangentAngle,
     signedLateralPx,
     surface,
-    curvature: s.curvature,
-    sectorName: s.sectorName,
-    closestPoint: { x: s.x, y: s.y },
+    curvature,
+    sectorName,
+    closestPoint: { x: bestX, y: bestY },
   };
 }
 
@@ -266,13 +294,30 @@ export function sampleRaceTrackAtProgress(progress: number, lateralOffsetPx = 0)
   angle: number;
   curvature: number;
 } {
+  const n = RACE_TRACK_SAMPLES.length;
   const norm = ((progress % 1) + 1) % 1;
-  const exactIdx = norm * RACE_TRACK_SAMPLES.length;
-  const i0 = Math.floor(exactIdx) % RACE_TRACK_SAMPLES.length;
-  const i1 = (i0 + 1) % RACE_TRACK_SAMPLES.length;
-  const frac = exactIdx - Math.floor(exactIdx);
+  const targetDist = norm * RACE_TRACK_TOTAL_LENGTH_PX;
+
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (RACE_TRACK_SAMPLES[mid].distFromStartPx <= targetDist) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  const i0 = lo;
+  const i1 = (i0 + 1) % n;
   const s0 = RACE_TRACK_SAMPLES[i0];
   const s1 = RACE_TRACK_SAMPLES[i1];
+  const d0 = s0.distFromStartPx;
+  const d1 = i0 === n - 1 ? RACE_TRACK_TOTAL_LENGTH_PX : s1.distFromStartPx;
+  const segLen = Math.max(0.001, d1 - d0);
+  const frac = Math.max(0, Math.min(1, (targetDist - d0) / segLen));
+
   const cx = s0.x + (s1.x - s0.x) * frac;
   const cy = s0.y + (s1.y - s0.y) * frac;
   let dAng = s1.angle - s0.angle;
@@ -532,9 +577,22 @@ export interface RaceTrackAiRacer {
   speedPx: number;
   progress: number; // 0..1 along current lap
   lapsCompleted: number;
+  crossedStart: boolean;
+  maxProgressInLap: number;
   laneOffsetPx: number; // lateral offset from center line (-46 .. +46)
   finished: boolean;
   finishSec: number | null;
+}
+
+export function computeRaceTrackScore(
+  lapsCompleted: number,
+  progress: number,
+  crossedStart: boolean
+): number {
+  if (!crossedStart && lapsCompleted === 0 && progress > 0.5) {
+    return progress - 1;
+  }
+  return lapsCompleted + progress;
 }
 
 const TRACK_AI_ROSTER: Array<{
@@ -575,7 +633,7 @@ const TRACK_AI_ROSTER: Array<{
     hp: 600,
     topSpeedKmh: 305,
     skillMult: 0.88,
-    laneOffsetPx: -30,
+    laneOffsetPx: -26,
   },
   {
     id: 'ai_marek',
@@ -585,7 +643,7 @@ const TRACK_AI_ROSTER: Array<{
     hp: 585,
     topSpeedKmh: 302,
     skillMult: 0.84,
-    laneOffsetPx: 28,
+    laneOffsetPx: 26,
   },
 ];
 
@@ -594,7 +652,8 @@ export function spawnRaceTrackAiRacers(count = 4, targetPacingHp = 420): RaceTra
   // Gentle balance scale so races stay fun & competitive whether player drives 150 HP or 700 HP
   const perfScale = Math.max(0.68, Math.min(1.08, 0.72 + Math.min(700, targetPacingHp) / 1450));
   return chosen.map((r, idx) => {
-    const startProg = (1 - (idx + 1) * 0.011 + 1) % 1;
+    const gridBackPx = 56 + idx * 58;
+    const startProg = ((1 - gridBackPx / RACE_TRACK_TOTAL_LENGTH_PX) % 1 + 1) % 1;
     const pose = sampleRaceTrackAtProgress(startProg, r.laneOffsetPx);
     return {
       id: r.id,
@@ -610,6 +669,8 @@ export function spawnRaceTrackAiRacers(count = 4, targetPacingHp = 420): RaceTra
       speedPx: 0,
       progress: startProg,
       lapsCompleted: 0,
+      crossedStart: false,
+      maxProgressInLap: 0,
       laneOffsetPx: r.laneOffsetPx,
       finished: false,
       finishSec: null,

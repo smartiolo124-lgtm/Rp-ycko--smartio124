@@ -2539,6 +2539,15 @@ export function performHomeInteraction(
     activityHistory: [spec.label, ...visit.activityHistory].slice(0, 8),
   };
 
+  const arousalBoost =
+    actionId === 'adult_intimacy'
+      ? 35
+      : actionId === 'massage_romance'
+        ? 18
+        : actionId === 'hug_kiss'
+          ? 12
+          : 0;
+
   return {
     nextState: {
       ...save,
@@ -2547,6 +2556,7 @@ export function performHomeInteraction(
       restLevel: clamp((save.restLevel ?? 80) + restDelta, 0, 100),
       stress: clamp((save.stress ?? 20) + stressDelta, 0, 100),
       happiness: clamp((save.happiness ?? 60) + happyDelta, 0, 100),
+      arousalLevel: clamp((save.arousalLevel ?? 0) + arousalBoost, 0, 100),
       datingPortal: {
         ...dp,
         activeHomeVisit: nextVisit,
@@ -3131,6 +3141,30 @@ export interface RomanticActionSpec {
 
 export const DATING_ROMANTIC_ACTION_SPECS: readonly RomanticActionSpec[] = [
   {
+    id: 'nice_talk',
+    label: 'Miła rozmowa',
+    shortLabel: 'Miła rozmowa',
+    emoji: '💬',
+    durationMinutes: 4,
+    description: 'Ciepła, szczera rozmowa poprawiająca bliskość i humor.',
+  },
+  {
+    id: 'compliment',
+    label: 'Powiedz komplement',
+    shortLabel: 'Komplementy',
+    emoji: '😊',
+    durationMinutes: 3,
+    description: 'Szczery, ciepły komplement poprawiający sympatię.',
+  },
+  {
+    id: 'pet_names',
+    label: 'Mów do niej zdrobniale',
+    shortLabel: 'Zdrobniale',
+    emoji: '🥰',
+    durationMinutes: 2,
+    description: 'Czułe słowa jak „kochanie”, „skarbie”, „słoneczko” czy „kotku”.',
+  },
+  {
     id: 'hold_hands',
     label: 'Złapmy się za rękę',
     shortLabel: 'Za rękę',
@@ -3145,6 +3179,30 @@ export const DATING_ROMANTIC_ACTION_SPECS: readonly RomanticActionSpec[] = [
     emoji: '🤗',
     durationMinutes: 5,
     description: 'Ciepłe, długie przytulenie na poprawę nastroju.',
+  },
+  {
+    id: 'touch_leg',
+    label: 'Złap za nogę',
+    shortLabel: 'Złap za nogę',
+    emoji: '🦵',
+    durationMinutes: 3,
+    description: 'Delikatne położenie dłoni na jej udzie lub kolanie.',
+  },
+  {
+    id: 'touch_her',
+    label: 'Dotykaj ją',
+    shortLabel: 'Dotykaj ją',
+    emoji: '✨',
+    durationMinutes: 4,
+    description: 'Czuły, zmysłowy dotyk dłoni, ramienia i talii.',
+  },
+  {
+    id: 'caress',
+    label: 'Pomiziaj',
+    shortLabel: 'Pomiziaj',
+    emoji: '💞',
+    durationMinutes: 4,
+    description: 'Delikatne głaskanie po policzku, włosach i karku.',
   },
   {
     id: 'kiss_cheek',
@@ -3169,14 +3227,6 @@ export const DATING_ROMANTIC_ACTION_SPECS: readonly RomanticActionSpec[] = [
     emoji: '🚶',
     durationMinutes: 15,
     description: 'Przespacerujcie się razem ramię w ramię po okolicy.',
-  },
-  {
-    id: 'compliment',
-    label: 'Powiedz komplement',
-    shortLabel: 'Komplement',
-    emoji: '😊',
-    durationMinutes: 3,
-    description: 'Szczery, ciepły komplement poprawiający sympatię.',
   },
   {
     id: 'couple_selfie',
@@ -3301,6 +3351,35 @@ export function dismissDatingCompanion(save: SaveGame): SaveGame {
   };
 }
 
+export function setDatingCompanionInVehicle(
+  save: SaveGame,
+  inVehicle: boolean,
+  vehicleCarId?: string | null
+): SaveGame {
+  const dp = ensureDatingPortalState(save);
+  const comp = dp.activeCompanion;
+  if (!comp || !comp.active) return save;
+  const profile = getDatingProfileById(comp.profileId, dp.extraSeed);
+  const nextComp: DatingCompanionState = {
+    ...comp,
+    inVehicle,
+    vehicleCarId: inVehicle ? (vehicleCarId ?? comp.vehicleCarId ?? null) : null,
+    mode: inVehicle ? 'in_car' : comp.mode === 'in_car' ? 'walking' : comp.mode,
+    lastActionLabel: inVehicle ? 'W pojeździe' : 'Obok Ciebie',
+    lastReactionText: inVehicle
+      ? `${profile?.name ?? 'Partnerka'} wsiadła na fotel pasażera i zapięła pasy: „Jedziemy! ❤️”`
+      : `${profile?.name ?? 'Partnerka'} wysiadła z samochodu i stanęła obok Ciebie.`,
+    animationToken: comp.animationToken + 1,
+  };
+  return {
+    ...save,
+    datingPortal: {
+      ...dp,
+      activeCompanion: nextComp,
+    },
+  };
+}
+
 export function performRomanticAction(
   save: SaveGame,
   profileId: string,
@@ -3361,41 +3440,140 @@ export function performRomanticAction(
   let stressDelta = 0;
   let warmthDelta = 0;
   let moodDelta = 0;
+  let arousalDelta = 0;
 
+  const isInCar = Boolean(prevComp.inVehicle);
   const isCommitted =
-    match.stage === 'relationship' || match.stage === 'engaged' || match.stage === 'cohabiting';
+    match.stage === 'relationship' ||
+    match.stage === 'engaged' ||
+    match.stage === 'cohabiting' ||
+    match.stage === 'married';
 
   switch (actionId) {
+    case 'nice_talk': {
+      const talkLines = isInCar
+        ? [
+            `Rozmawiacie swobodnie w trasie — ${profile.name} patrzy na Ciebie ciepło z fotela pasażera i śmieje się do łez. 💬❤️`,
+            `${profile.name} podkręca cicho radio i opowiada z uśmiechem o swoich planach: „Uwielbiam z Tobą tak rozmawiać.”`,
+            `Miła rozmowa podczas jazdy szybko skraca drogę — czujesz pełen luz i świetne porozumienie.`,
+          ]
+        : [
+            `${profile.name} słucha Cię z pełną uwagą i uśmiecha się ciepło: „Z Tobą można rozmawiać godzinami.” 💬❤️`,
+            `Rozmawiacie o życiu, muzyce i wspólnych planach — między Wami czuć naturalną bliskość.`,
+            `${profile.name} śmieje się serdecznie z Twojej historii i przysuwa się trochę bliżej.`,
+          ];
+      reactionText = talkLines[Math.floor(Math.random() * talkLines.length)];
+      statDelta = { sympathy: 7, trust: 6, interest: 6, attachment: 4 };
+      happyDelta = 6;
+      stressDelta = -8;
+      warmthDelta = 7;
+      moodDelta = 8;
+      arousalDelta = 3;
+      break;
+    }
+    case 'pet_names': {
+      const petLines = [
+        `Mówisz czule: „Kochanie, skarbie...” — ${profile.name} od razu mięknie i rumieni się z uśmiechem: „Powtórz to jeszcze raz 🥰”`,
+        `Szepczesz czule „słoneczko” i „kotku” — ${profile.name} patrzy Ci w oczy zachwycona takim ciepłem! 💕`,
+        `${profile.name} uśmiecha się figlarnie słysząc Twoje zdrobnienia: „Uwielbiam, jak tak do mnie mówisz, skarbie ❤️”`,
+      ];
+      reactionText = petLines[Math.floor(Math.random() * petLines.length)];
+      statDelta = { sympathy: 6, attraction: 7, attachment: 8, trust: 4 };
+      happyDelta = 6;
+      stressDelta = -7;
+      warmthDelta = 10;
+      moodDelta = 9;
+      arousalDelta = 9;
+      break;
+    }
     case 'hold_hands':
       if (!isCommitted && match.stats.sympathy < 35 && match.stats.trust < 30) {
         accepted = false;
         reactionText = `${profile.name} uśmiecha się lekko zawstydzony/a: „Może najpierw jeszcze trochę pogadajmy, dobrze?”`;
       } else {
-        nextMode = 'holding_hands';
-        reactionText = `${profile.name} z uśmiechem chwyta Twoją dłoń i splata palce z Twoimi — idziecie teraz za rękę! 🤝❤️`;
+        nextMode = isInCar ? 'in_car' : 'holding_hands';
+        reactionText = isInCar
+          ? `${profile.name} kładzie swoją dłoń na Twojej na konsoli środkowej i splata z Tobą palce! 🤝❤️`
+          : `${profile.name} z uśmiechem chwyta Twoją dłoń i splata palce z Twoimi — idziecie teraz za rękę! 🤝❤️`;
         statDelta = { sympathy: 5, trust: 4, attachment: 7, attraction: 4 };
         happyDelta = 6;
         stressDelta = -7;
         warmthDelta = 9;
         moodDelta = 7;
+        arousalDelta = 5;
       }
       break;
     case 'release_hands':
-      nextMode = 'walking';
-      reactionText = `Puszczacie ręce i idziecie dalej swobodnie obok siebie.`;
+      nextMode = isInCar ? 'in_car' : 'walking';
+      reactionText = isInCar
+        ? `Puszczacie dłonie w aucie z ciepłym uśmiechem.`
+        : `Puszczacie ręce i idziecie dalej swobodnie obok siebie.`;
       break;
     case 'hug':
       if (!isCommitted && match.stats.sympathy < 30) {
         accepted = false;
         reactionText = `${profile.name} cofa się o pół kroku: „Wolę jeszcze chwilę się poznać, zanim się przytulimy.”`;
       } else {
-        nextMode = 'hugging';
-        reactionText = `Mocno i ciepło się przytulacie — ${profile.name} opiera głowę o Twoje ramię. 🤗❤️`;
+        nextMode = isInCar ? 'in_car' : 'hugging';
+        reactionText = isInCar
+          ? `${profile.name} nachyla się z fotela pasażera i mocno Cię przytula. 🤗❤️`
+          : `Mocno i ciepło się przytulacie — ${profile.name} opiera głowę o Twoje ramię. 🤗❤️`;
         statDelta = { sympathy: 6, trust: 6, attachment: 8, attraction: 4 };
         happyDelta = 7;
         stressDelta = -9;
         warmthDelta = 10;
         moodDelta = 8;
+        arousalDelta = 7;
+      }
+      break;
+    case 'touch_leg':
+      if (!isCommitted && match.stats.attraction < 44 && match.stats.trust < 38) {
+        accepted = false;
+        reactionText = `${profile.name} delikatnie odsuwa Twoją dłoń: „Ej, spokojnie — jeszcze trochę za wcześnie na taki dotyk.”`;
+        statDelta = { trust: -2 };
+      } else {
+        nextMode = isInCar ? 'in_car' : prevComp.mode;
+        reactionText = isInCar
+          ? `Kładziesz dłoń na jej udzie podczas jazdy — ${profile.name} wstrzymuje oddech, uśmiecha się zadziornie i przysuwa się bliżej! 🔥🦵`
+          : `Delikatnie dotykasz jej nogi i kładziesz dłoń na udzie — ${profile.name} patrzy na Ciebie gorącym wzrokiem. 🔥🦵`;
+        statDelta = { attraction: 12, attachment: 8, sympathy: 3 };
+        happyDelta = 8;
+        stressDelta = -10;
+        warmthDelta = 12;
+        moodDelta = 10;
+        arousalDelta = 22;
+      }
+      break;
+    case 'touch_her':
+      if (!isCommitted && match.stats.attraction < 42 && match.stats.sympathy < 40) {
+        accepted = false;
+        reactionText = `${profile.name} uśmiecha się nieśmiało: „Najpierw złapmy trochę więcej bliskości rozmową.”`;
+      } else {
+        nextMode = isInCar ? 'in_car' : 'hugging';
+        reactionText = isInCar
+          ? `Gładzisz delikatnie jej dłoń, ramię i talię na fotelu obok — ${profile.name} aż zamyka na chwilę oczy z przyjemności! ✨🔥`
+          : `Czułym dotykiem przesuwasz dłonią po jej ramieniu i talii — ${profile.name} wtula się w Ciebie z przyspieszonym oddechem. ✨🔥`;
+        statDelta = { attraction: 11, attachment: 9, sympathy: 5 };
+        happyDelta = 8;
+        stressDelta = -11;
+        warmthDelta = 13;
+        moodDelta = 11;
+        arousalDelta = 19;
+      }
+      break;
+    case 'caress':
+      if (!isCommitted && match.stats.sympathy < 34) {
+        accepted = false;
+        reactionText = `${profile.name} lekko się peszy: „Jeszcze nie jestem gotowa na takie czułości.”`;
+      } else {
+        nextMode = isInCar ? 'in_car' : prevComp.mode;
+        reactionText = `Delikatnie miziasz ją po policzku, włosach i karku — ${profile.name} mruczy z zachwytu i opiera głowę o Twoją dłoń. 💞🔥`;
+        statDelta = { attraction: 10, attachment: 10, trust: 6, sympathy: 6 };
+        happyDelta = 9;
+        stressDelta = -12;
+        warmthDelta = 14;
+        moodDelta = 11;
+        arousalDelta = 17;
       }
       break;
     case 'kiss_cheek':
@@ -3403,13 +3581,14 @@ export function performRomanticAction(
         accepted = false;
         reactionText = `${profile.name} rumieni się i uśmiecha niepewnie: „Trochę za szybko, dajmy sobie chwilkę.”`;
       } else {
-        nextMode = prevComp.mode === 'holding_hands' ? 'holding_hands' : 'standing';
+        nextMode = isInCar ? 'in_car' : prevComp.mode === 'holding_hands' ? 'holding_hands' : 'standing';
         reactionText = `Dajesz ${profile.name} delikatnego buziaka w policzek — od razu się rumieni i szeroko uśmiecha! 😘`;
         statDelta = { attraction: 7, sympathy: 5, attachment: 6 };
         happyDelta = 7;
         stressDelta = -6;
         warmthDelta = 8;
         moodDelta = 8;
+        arousalDelta = 9;
       }
       break;
     case 'kiss':
@@ -3418,23 +3597,29 @@ export function performRomanticAction(
         reactionText = `${profile.name} szczerze się uśmiecha: „Zostańmy na razie przy trzymaniu za rękę i buziaku w policzek.”`;
         statDelta = { trust: -2 };
       } else {
-        nextMode = 'hugging';
-        reactionText = `${profile.name} patrzy Ci w oczy i odwzajemnia długi, romantyczny pocałunek! 💋❤️`;
+        nextMode = isInCar ? 'in_car' : 'hugging';
+        reactionText = isInCar
+          ? `${profile.name} nachyla się ku Tobie w kabinie auta i odwzajemnia długi, namiętny pocałunek! 💋🔥`
+          : `${profile.name} patrzy Ci w oczy i odwzajemnia długi, romantyczny pocałunek! 💋❤️`;
         statDelta = { attraction: 11, attachment: 11, sympathy: 5, commitment: 4 };
         happyDelta = 10;
         stressDelta = -12;
         warmthDelta = 14;
         moodDelta = 12;
+        arousalDelta = 18;
       }
       break;
     case 'walk_together':
-      nextMode = prevComp.mode === 'holding_hands' ? 'holding_hands' : 'walking';
-      reactionText = `Idziecie razem na spokojny spacer — rozmawiacie, śmiejecie się i łapiecie świetny rytm. 🚶`;
+      nextMode = isInCar ? 'in_car' : prevComp.mode === 'holding_hands' ? 'holding_hands' : 'walking';
+      reactionText = isInCar
+        ? `Przejażdżka razem w świetnym rytmie — rozmawiacie i śmiejecie się w drodze. 🚗`
+        : `Idziecie razem na spokojny spacer — rozmawiacie, śmiejecie się i łapiecie świetny rytm. 🚶`;
       statDelta = { sympathy: 6, trust: 5, interest: 5, attachment: 5 };
       happyDelta = 5;
       stressDelta = -8;
       warmthDelta = 6;
       moodDelta = 6;
+      arousalDelta = 2;
       break;
     case 'compliment': {
       const lines = [
@@ -3448,14 +3633,18 @@ export function performRomanticAction(
       stressDelta = -4;
       warmthDelta = 6;
       moodDelta = 7;
+      arousalDelta = 4;
       break;
     }
     case 'couple_selfie':
-      reactionText = `Robicie sobie razem świetne selfie! ${profile.name} przytula się do zdjęcia i śmieje z efektu. 🤳`;
+      reactionText = isInCar
+        ? `Robicie sobie razem świetne selfie w aucie! ${profile.name} przytula się do zdjęcia i śmieje z efektu. 🤳🚗`
+        : `Robicie sobie razem świetne selfie! ${profile.name} przytula się do zdjęcia i śmieje z efektu. 🤳`;
       statDelta = { attachment: 7, sympathy: 5, commitment: 3 };
       happyDelta = 6;
       warmthDelta = 7;
       moodDelta = 6;
+      arousalDelta = 2;
       break;
   }
 
@@ -3464,6 +3653,7 @@ export function performRomanticAction(
     ...prevComp,
     active: true,
     mode: nextMode,
+    inVehicle: isInCar,
     lastActionLabel: spec.label,
     lastReactionText: reactionText,
     lastReactionAccepted: accepted,
@@ -3478,6 +3668,7 @@ export function performRomanticAction(
       currentTimeMinutes: (save.currentTimeMinutes + spec.durationMinutes) % 1440,
       happiness: clamp((save.happiness ?? 60) + (accepted ? happyDelta : -2), 0, 100),
       stress: clamp((save.stress ?? 20) + (accepted ? stressDelta : 2), 0, 100),
+      arousalLevel: clamp((save.arousalLevel ?? 0) + (accepted ? arousalDelta : -5), 0, 100),
       datingPortal: {
         ...dp,
         activeCompanion: nextComp,

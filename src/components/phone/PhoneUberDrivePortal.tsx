@@ -265,6 +265,13 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
     setCloudLoading(true);
     setCloudError(null);
 
+    let settled = false;
+    const loadingFallbackTimer = window.setTimeout(() => {
+      if (!settled) {
+        setCloudLoading(false);
+      }
+    }, 12000);
+
     const unsubscribe = subscribeDriverOnboarding(
       uid,
       (appRecord) => {
@@ -274,9 +281,13 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
         setCloudDocs(docsMap);
       },
       () => {
+        settled = true;
+        window.clearTimeout(loadingFallbackTimer);
         setCloudLoading(false);
       },
       (err) => {
+        settled = true;
+        window.clearTimeout(loadingFallbackTimer);
         setCloudLoading(false);
         // Ignore Firestore permission errors silently if fallback local profile exists
         if (!localBundle.application) {
@@ -285,7 +296,10 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
       }
     );
 
-    return unsubscribe;
+    return () => {
+      window.clearTimeout(loadingFallbackTimer);
+      unsubscribe();
+    };
   }, [authReady, firebaseUser, localBundle.application]);
 
   // Mirror driver onboarding & full approval activation into game save

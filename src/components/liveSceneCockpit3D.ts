@@ -914,39 +914,85 @@ export function renderLiveWorldCockpit3D(
     };
 
     const nSamples = RACE_TRACK_SAMPLES.length;
+    const visibleSegs: Array<{
+      i: number;
+      p0: (typeof RACE_TRACK_SAMPLES)[number];
+      p1: (typeof RACE_TRACK_SAMPLES)[number];
+      n0x: number;
+      n0y: number;
+      n1x: number;
+      n1y: number;
+    }> = [];
     for (let i = 0; i < nSamples; i++) {
       const p0 = RACE_TRACK_SAMPLES[i];
-      if (Math.hypot(p0.x - camX, p0.y - camY) > MAX_VIEW_DIST + 240) continue;
       const p1 = RACE_TRACK_SAMPLES[(i + 1) % nSamples];
-      const n0x = -Math.sin(p0.angle);
-      const n0y = Math.cos(p0.angle);
-      const n1x = -Math.sin(p1.angle);
-      const n1y = Math.cos(p1.angle);
+      const d0 = Math.hypot(p0.x - camX, p0.y - camY);
+      const d1 = Math.hypot(p1.x - camX, p1.y - camY);
+      if (d0 > MAX_VIEW_DIST + 260 && d1 > MAX_VIEW_DIST + 260) continue;
+      visibleSegs.push({
+        i,
+        p0,
+        p1,
+        n0x: -Math.sin(p0.angle),
+        n0y: Math.cos(p0.angle),
+        n1x: -Math.sin(p1.angle),
+        n1y: Math.cos(p1.angle),
+      });
+    }
 
-      const drawStrip = (halfW: number, fill: string, stroke?: string) => {
-        drawQuadPts(
-          p0.x + n0x * halfW,
-          p0.y + n0y * halfW,
-          p0.x - n0x * halfW,
-          p0.y - n0y * halfW,
-          p1.x - n1x * halfW,
-          p1.y - n1y * halfW,
-          p1.x + n1x * halfW,
-          p1.y + n1y * halfW,
-          fill,
-          stroke
-        );
-      };
-
-      drawStrip(RACE_TRACK_GRAVEL_HALF_W, lighting.phase === 'night' ? '#4b463d' : '#a89f91');
-      drawStrip(
-        RACE_TRACK_KERB_HALF_W,
-        i % 2 === 0 ? '#dc2626' : '#f8fafc'
+    const drawSegStrip = (
+      seg: (typeof visibleSegs)[number],
+      halfW: number,
+      fill: string
+    ) => {
+      const { p0, p1, n0x, n0y, n1x, n1y } = seg;
+      drawQuadPts(
+        p0.x + n0x * halfW,
+        p0.y + n0y * halfW,
+        p0.x - n0x * halfW,
+        p0.y - n0y * halfW,
+        p1.x - n1x * halfW,
+        p1.y - n1y * halfW,
+        p1.x + n1x * halfW,
+        p1.y + n1y * halfW,
+        fill
       );
-      drawStrip(RACE_TRACK_ASPHALT_HALF_W, lighting.phase === 'night' ? '#181e29' : '#242c38', 'rgba(248,250,252,0.45)');
+    };
 
+    const gravelColor = lighting.phase === 'night' ? '#4b463d' : '#a89f91';
+    const trackAsphaltColor = lighting.phase === 'night' ? '#181e29' : '#242c38';
+    const edgeColor = lighting.phase === 'night' ? 'rgba(226,232,240,0.5)' : 'rgba(248,250,252,0.75)';
+
+    for (const seg of visibleSegs) {
+      drawSegStrip(seg, RACE_TRACK_GRAVEL_HALF_W, gravelColor);
+    }
+    for (const seg of visibleSegs) {
+      drawSegStrip(seg, RACE_TRACK_KERB_HALF_W, seg.i % 2 === 0 ? '#dc2626' : '#f8fafc');
+    }
+    for (const seg of visibleSegs) {
+      drawSegStrip(seg, RACE_TRACK_ASPHALT_HALF_W, trackAsphaltColor);
+    }
+    for (const seg of visibleSegs) {
+      const { i, p0, p1, n0x, n0y, n1x, n1y } = seg;
+      const edgeW = RACE_TRACK_ASPHALT_HALF_W - 2;
+      drawGroundLine(
+        p0.x + n0x * edgeW,
+        p0.y + n0y * edgeW,
+        p1.x + n1x * edgeW,
+        p1.y + n1y * edgeW,
+        edgeColor,
+        2
+      );
+      drawGroundLine(
+        p0.x - n0x * edgeW,
+        p0.y - n0y * edgeW,
+        p1.x - n1x * edgeW,
+        p1.y - n1y * edgeW,
+        edgeColor,
+        2
+      );
       if (i === 0) {
-        drawStrip(RACE_TRACK_ASPHALT_HALF_W - 6, '#f8fafc');
+        drawSegStrip(seg, RACE_TRACK_ASPHALT_HALF_W - 4, '#f8fafc');
       }
     }
   }

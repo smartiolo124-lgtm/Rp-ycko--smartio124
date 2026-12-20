@@ -1244,7 +1244,7 @@ export const SaveCharacterAvatar: React.FC<{
   const combo = getEquippedClothingCombo(save);
   const equippedGear = getEquippedGear(save);
   const equippedWatch = getEquippedWatch(save);
-  const moodInfo = getHappinessStageInfo(save.happiness, save.substances);
+  const moodInfo = getHappinessStageInfo(save.happiness, save.substances, save.arousalLevel);
 
   return (
     <div

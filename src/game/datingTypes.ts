@@ -498,16 +498,21 @@ export interface DatingHomeVisitState {
   activityHistory: string[];
 }
 
-export type DatingCompanionMode = 'standing' | 'walking' | 'holding_hands' | 'hugging';
+export type DatingCompanionMode = 'standing' | 'walking' | 'holding_hands' | 'hugging' | 'in_car';
 
 export type DatingRomanticActionId =
+  | 'nice_talk'
+  | 'compliment'
+  | 'pet_names'
   | 'hold_hands'
   | 'release_hands'
   | 'hug'
+  | 'touch_leg'
+  | 'touch_her'
+  | 'caress'
   | 'kiss_cheek'
   | 'kiss'
   | 'walk_together'
-  | 'compliment'
   | 'couple_selfie'
   | 'end_meetup';
 
@@ -515,6 +520,8 @@ export interface DatingCompanionState {
   active: boolean;
   profileId: string;
   mode: DatingCompanionMode;
+  inVehicle?: boolean;
+  vehicleCarId?: string | null;
   startedDate: string;
   lastActionLabel: string;
   lastReactionText: string;

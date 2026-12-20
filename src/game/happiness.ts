@@ -191,6 +191,25 @@ export const HAPPINESS_STAGES: HappinessStageSpec[] = [
   },
 ];
 
+export const EXCITED_EMOTION_STAGE: HappinessStageSpec = {
+  id: 'excited',
+  min: 0,
+  max: 100,
+  emoji: '🔥',
+  label: 'Podniecony',
+  sublabel: 'Zmysłowe pobudzenie',
+  description: 'Silne emocje, przyspieszone tętno i gorąca chemia podczas bliskiego kontaktu.',
+  gameplayEffect: 'Chód +5% · charyzma romantyczna i energia w relacjach',
+  tone: 'euphoria',
+  barClass: 'bg-rose-500',
+  badgeBorderClass: 'border-rose-400/85 dark:border-rose-500/80',
+  badgeBgClass: 'bg-rose-50 dark:bg-rose-950/75',
+  badgeTextClass: 'text-rose-700 dark:text-rose-200',
+  walkSpeedMultiplier: 1.05,
+  workMotivationPct: 4,
+  facialMoodText: 'Zarumieniony, podniecony wzrok',
+};
+
 export interface StartingMoodChoiceMeta {
   id: StartingHappinessMood;
   emoji: string;
@@ -275,6 +294,8 @@ export function resolveStartingHappiness(choice: StartingHappinessMood = 'random
 
 export interface ResolvedHappinessInfo extends HappinessStageSpec {
   value: number;
+  arousalLevel: number;
+  isExcited: boolean;
   isSyntheticEuphoria: boolean;
   displayLabel: string;
   displaySublabel: string;
@@ -285,13 +306,18 @@ export function getHappinessStageInfo(
   substances?: Pick<
     StreetSubstanceState,
     'cannabisPhaseMinutesLeft' | 'powderPhaseMinutesLeft' | 'monthsSinceFirstPowderUse'
-  > | null
+  > | null,
+  arousalLevelRaw?: number
 ): ResolvedHappinessInfo {
   const value = Math.max(
     0,
     Math.min(100, Math.round(typeof happinessRaw === 'number' && Number.isFinite(happinessRaw) ? happinessRaw : 35))
   );
-  const spec =
+  const arousalLevel = Math.max(
+    0,
+    Math.min(100, Math.round(typeof arousalLevelRaw === 'number' && Number.isFinite(arousalLevelRaw) ? arousalLevelRaw : 0))
+  );
+  const baseSpec =
     HAPPINESS_STAGES.find((s) => value >= s.min && value <= s.max) ||
     HAPPINESS_STAGES[HAPPINESS_STAGES.length - 1];
 
@@ -300,13 +326,23 @@ export function getHappinessStageInfo(
       ((substances.cannabisPhaseMinutesLeft || 0) > 0 || (substances.powderPhaseMinutesLeft || 0) > 0)
   );
   const isSyntheticEuphoria = activeSubstanceHigh && value >= 90;
+  const isExcited = !isSyntheticEuphoria && arousalLevel >= 35;
+  const spec = isExcited ? EXCITED_EMOTION_STAGE : baseSpec;
 
   return {
     ...spec,
     value,
+    arousalLevel,
+    isExcited,
     isSyntheticEuphoria,
     displayLabel: isSyntheticEuphoria ? 'Sztuczna euforia' : spec.label,
-    displaySublabel: isSyntheticEuphoria ? 'efekt używek' : spec.sublabel,
+    displaySublabel: isSyntheticEuphoria
+      ? 'efekt używek'
+      : isExcited
+        ? arousalLevel >= 75
+          ? 'Silne podniecenie'
+          : 'Pobudzenie romantyczne'
+        : spec.sublabel,
   };
 }
 

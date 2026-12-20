@@ -16,6 +16,7 @@ import {
   Dices,
   Download,
   Factory,
+  FastForward,
   FolderArchive,
   FolderKanban,
   GraduationCap,
@@ -26,6 +27,7 @@ import {
   Music,
   Palette,
   ReceiptText,
+  Rewind,
   SlidersHorizontal,
   Smartphone,
   Truck,
@@ -112,6 +114,7 @@ import {
   formatLegalRemainingTime,
   formatPrisonDurationDaysPL,
   getBackpackCount,
+  getMinRewindDate,
   getPlayerLocationZone,
   getUnreadSmugglingOffersCount,
   isPhoneConfiscatedInPrison,
@@ -119,10 +122,15 @@ import {
   setPhoneChargingState,
   shouldTriggerScheduledWorkShift,
 } from './game/engine';
+import {
+  clearSlotTimeCheckpoints,
+  recordTimeCheckpoint,
+  rewindWithSyncedHistory,
+} from './game/timeHistory';
 import { getSecondaryProgramsByTrack, SECONDARY_SCHOOL_TRACKS } from './game/school';
 import type { TruckingSubTab } from './game/truckingTypes';
 import { getAddictionBadgeInfo } from './game/addiction';
-import { getHappinessStageInfo, HAPPINESS_STAGES } from './game/happiness';
+import { EXCITED_EMOTION_STAGE, getHappinessStageInfo, HAPPINESS_STAGES } from './game/happiness';
 import { loadSlotsStore, persistSlotsStore } from './game/storage';
 import { applyThemeToDocument, loadSavedTheme, THEME_OPTIONS, ThemeId } from './game/theme';
 import {
@@ -947,6 +955,25 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
+  const prevActiveSaveRef = useRef<SaveGame | null>(null);
+  useEffect(() => {
+    if (!activeSave) {
+      prevActiveSaveRef.current = null;
+      return;
+    }
+    const prev = prevActiveSaveRef.current;
+    if (
+      prev &&
+      prev.slotId === activeSave.slotId &&
+      !prev.careerEnded &&
+      !activeSave.careerEnded &&
+      activeSave.currentDate > prev.currentDate
+    ) {
+      recordTimeCheckpoint(prev.slotId, prev);
+    }
+    prevActiveSaveRef.current = activeSave;
+  }, [activeSave]);
+
   const handleCreateSlot = (
     slotId: SlotId,
     name: string,
@@ -957,6 +984,7 @@ export default function App() {
     birthDay: number,
     startingMood: StartingHappinessMood = 'random'
   ) => {
+    clearSlotTimeCheckpoints(slotId);
     const fresh = createNewSaveGame(
       slotId,
       name,
@@ -978,6 +1006,7 @@ export default function App() {
   };
 
   const handleImportSlot = (slotId: SlotId, save: SaveGame) => {
+    clearSlotTimeCheckpoints(slotId);
     setStore((prev) => ({
       activeSlotId: slotId,
       slots: {
@@ -990,6 +1019,7 @@ export default function App() {
   };
 
   const handleResetSlot = (slotId: SlotId) => {
+    clearSlotTimeCheckpoints(slotId);
     setStore((prev) => ({
       activeSlotId: prev.activeSlotId === slotId ? null : prev.activeSlotId,
       slots: {
@@ -1006,8 +1036,20 @@ export default function App() {
 
   const handleAdvanceTime = (days: number, label: string) => {
     if (!activeSave) return;
+    recordTimeCheckpoint(activeSave.slotId, activeSave);
     const next = advanceDays(activeSave, days, label);
     handleUpdateActiveSave(next);
+  };
+
+  const handleRewindTime = (unit: 'day' | 'month', label?: string) => {
+    if (!activeSave) return;
+    const { nextSave } = rewindWithSyncedHistory(
+      activeSave.slotId,
+      activeSave,
+      unit,
+      label
+    );
+    handleUpdateActiveSave(nextSave);
   };
 
   // Full-screen 3-Slot Selector when no slot is active
@@ -1076,7 +1118,11 @@ export default function App() {
   const isAdult = age.years >= 18;
   const activeLegalNotice = activeSave.legal?.lastLegalNotice ?? null;
   const backpackCount = getBackpackCount(activeSave);
-  const headerMoodInfo = getHappinessStageInfo(activeSave.happiness, activeSave.substances);
+  const headerMoodInfo = getHappinessStageInfo(
+    activeSave.happiness,
+    activeSave.substances,
+    activeSave.arousalLevel
+  );
   const hasStimulantTolerance = (activeSave.substances?.monthsSinceFirstPowderUse || 0) >= 4;
   const headerAddictionInfo = getAddictionBadgeInfo(activeSave);
   const addictionPct = Math.max(0, Math.min(100, headerAddictionInfo.exactLevel));
@@ -1628,7 +1674,7 @@ export default function App() {
 
                         <div className="border-t border-slate-200 dark:border-[#2a3948] pt-2 space-y-1">
                           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                            9-stopniowa skala (0–100%)
+                            9-stopniowa skala (0–100%) + Emocje
                           </p>
                           <div className="grid grid-cols-3 gap-1">
                             {HAPPINESS_STAGES.map((st) => {
@@ -1651,6 +1697,22 @@ export default function App() {
                                 </div>
                               );
                             })}
+                          </div>
+                          <div
+                            className={`mt-1.5 flex items-center justify-between rounded-md px-2 py-1 text-[9.5px] border ${
+                              headerMoodInfo.id === 'excited'
+                                ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/60 font-bold text-rose-900 dark:text-rose-100'
+                                : (activeSave.arousalLevel || 0) > 0
+                                  ? 'border-rose-400/50 bg-rose-50/50 dark:bg-rose-950/25 text-rose-700 dark:text-rose-200'
+                                  : 'border-slate-200/80 dark:border-[#2a3948] text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            <span>
+                              {EXCITED_EMOTION_STAGE.emoji} {EXCITED_EMOTION_STAGE.label} (bliskość i chemia)
+                            </span>
+                            <span className="font-mono font-bold tabular-nums">
+                              {Math.round(activeSave.arousalLevel || 0)}%
+                            </span>
                           </div>
                         </div>
                       </div>
@@ -2114,6 +2176,73 @@ export default function App() {
                         </div>
                       </div>
                     )}
+
+                    <div className="pt-2 border-t border-slate-200 dark:border-[#2a3948] space-y-1.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Cofnij lub przesuń datę
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={
+                            Boolean(activeSave.careerEnded) ||
+                            activeSave.currentDate <= getMinRewindDate(activeSave)
+                          }
+                          onClick={() => {
+                            handleRewindTime('day', 'Cofnięcie czasu: -1 dzień');
+                            gameAudio.playClick();
+                          }}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/90 dark:bg-amber-950/40 py-2 px-2 text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/55 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                        >
+                          <Rewind className="w-3.5 h-3.5 shrink-0" />
+                          <span>-1 dzień</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            Boolean(activeSave.careerEnded) ||
+                            activeSave.currentDate <= getMinRewindDate(activeSave)
+                          }
+                          onClick={() => {
+                            handleRewindTime('month', 'Cofnięcie czasu: -1 miesiąc');
+                            gameAudio.playClick();
+                          }}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/90 dark:bg-amber-950/40 py-2 px-2 text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/55 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                        >
+                          <Rewind className="w-3.5 h-3.5 shrink-0" />
+                          <span>-1 miesiąc</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(activeSave.careerEnded)}
+                          onClick={() => {
+                            handleAdvanceTime(1, 'Przeskok czasu: +1 dzień');
+                            gameAudio.playClick();
+                          }}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-[#2a3948] bg-slate-100/80 dark:bg-[#101821] py-2 px-2 text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-[#1f2c3a] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                        >
+                          <FastForward className="w-3.5 h-3.5 shrink-0" />
+                          <span>+1 dzień</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(activeSave.careerEnded)}
+                          onClick={() => {
+                            handleAdvanceTime(30, 'Przeskok czasu: +1 miesiąc');
+                            gameAudio.playClick();
+                          }}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-[#2a3948] bg-slate-100/80 dark:bg-[#101821] py-2 px-2 text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-[#1f2c3a] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                        >
+                          <FastForward className="w-3.5 h-3.5 shrink-0" />
+                          <span>+1 miesiąc</span>
+                        </button>
+                      </div>
+                      {activeSave.lastSummary && activeSave.lastSummary.daysAdvanced < 0 && (
+                        <p className="text-[10.5px] leading-snug text-amber-800 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60 rounded-lg px-2 py-1.5">
+                          {activeSave.lastSummary.highlights[0]}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -2257,6 +2386,7 @@ export default function App() {
               save={activeSave}
               onUpdateSave={handleUpdateActiveSave}
               onAdvanceTime={handleAdvanceTime}
+              onRewindTime={handleRewindTime}
               onNavigate={setActiveTab}
               onOpenBank={() => openPhoneTo('bank')}
               onOpenRealEstate={() => setRealEstateOffersModalOpen(true)}

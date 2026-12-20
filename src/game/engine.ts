@@ -399,6 +399,11 @@ import {
   createInitialInstagramState,
 } from './instagram';
 import {
+  evaluatePlayerVehicleForCarMeet,
+  getCarMeetAppealSummary,
+  getOrCreateCarMeetState,
+} from './carMeetSystem';
+import {
   computeCriminalStressDelta,
   getCarSmugglingProfile,
   getSmugglingBaronById,
@@ -1404,6 +1409,13 @@ export function advanceDays(
           skipLog: true,
         });
       }
+    }
+
+    if ((state.arousalLevel || 0) > 0) {
+      state = {
+        ...state,
+        arousalLevel: Math.max(0, (state.arousalLevel || 0) - 25),
+      };
     }
 
     // Market tick (throttled on multi-year fast-forwards to keep execution < 10ms)
@@ -2860,6 +2872,172 @@ export function advanceDays(
   return {
     ...wornAfterDays,
     lastSummary: summary,
+    lastSavedAt: new Date().toISOString(),
+  };
+}
+
+export function getMinRewindDate(state: SaveGame): string {
+  return addYearsISO(state.birthDate || DEFAULT_BIRTH_DATE, 10);
+}
+
+export function rewindDays(
+  initialState: SaveGame,
+  unit: 'day' | 'month',
+  reasonLabel?: string
+): SaveGame {
+  if (initialState.careerEnded) return initialState;
+  const fromDate = initialState.currentDate;
+  const rawTarget =
+    unit === 'month' ? addMonthsISO(fromDate, -1) : addDaysISO(fromDate, -1);
+  const minAllowedDate = getMinRewindDate(initialState);
+  const targetDate = rawTarget < minAllowedDate ? minAllowedDate : rawTarget;
+
+  if (targetDate >= fromDate) return initialState;
+
+  const daysRewound = Math.max(1, diffDaysISO(targetDate, fromDate));
+  const syncedSub = syncSubstanceVisualFields(getSubstancesState(initialState), targetDate);
+  const targetMonth = targetDate.slice(0, 7);
+
+  // 1. Synchronize bank transactions & balance by reverting entries dated after targetDate
+  const allTx = Array.isArray(initialState.transactions) ? initialState.transactions : [];
+  const futureTx = allTx.filter((tx) => tx.date > targetDate);
+  const remainingTx = allTx.filter((tx) => tx.date <= targetDate);
+  const futureBankDelta = round2(
+    futureTx.reduce((sum, tx) => sum + (Number.isFinite(tx.amount) ? tx.amount : 0), 0)
+  );
+  const currentBank =
+    typeof initialState.bankBalance === 'number'
+      ? initialState.bankBalance
+      : initialState.balance;
+  const nextBankBalance =
+    futureTx.length > 0 && remainingTx.length > 0 && typeof remainingTx[0].balanceAfter === 'number'
+      ? round2(remainingTx[0].balanceAfter)
+      : round2(currentBank - futureBankDelta);
+  const netCashChange = round2(nextBankBalance - currentBank);
+
+  // 2. Synchronize stock market prices & history back to <= targetDate
+  const nextMarket = Array.isArray(initialState.market)
+    ? initialState.market.map((asset) => {
+        const hist = Array.isArray(asset.history)
+          ? asset.history.filter((h) => h.date <= targetDate)
+          : [];
+        if (hist.length === 0) return asset;
+        const latest = hist[hist.length - 1];
+        const prev = hist.length >= 2 ? hist[hist.length - 2] : latest;
+        return {
+          ...asset,
+          currentPrice: latest.price,
+          previousPrice: prev.price,
+          history: hist,
+        };
+      })
+    : initialState.market;
+
+  // 3. Synchronize events, happiness history, banking logs & casino logs <= targetDate
+  const nextEvents = Array.isArray(initialState.events)
+    ? initialState.events.filter((e) => e.date <= targetDate)
+    : initialState.events;
+  const nextHappinessHistory = Array.isArray(initialState.happinessHistory)
+    ? initialState.happinessHistory.filter((h) => h.date <= targetDate)
+    : initialState.happinessHistory;
+
+  const nextBanking = initialState.banking
+    ? {
+        ...initialState.banking,
+        repaymentHistory: Array.isArray(initialState.banking.repaymentHistory)
+          ? initialState.banking.repaymentHistory.filter((r) => r.date <= targetDate)
+          : [],
+        collectionNotices: Array.isArray(initialState.banking.collectionNotices)
+          ? initialState.banking.collectionNotices.filter((n) => n.date <= targetDate)
+          : [],
+        bikHistory: Array.isArray(initialState.banking.bikHistory)
+          ? initialState.banking.bikHistory.filter((b) => b.date <= targetDate)
+          : [],
+      }
+    : initialState.banking;
+
+  const nextCasinoHistory = Array.isArray(initialState.casinoHistory)
+    ? initialState.casinoHistory.filter((c) => c.date <= targetDate)
+    : initialState.casinoHistory;
+  const removedCasinoBets = Array.isArray(initialState.casinoHistory)
+    ? initialState.casinoHistory.filter((c) => c.date > targetDate)
+    : [];
+  const removedWagered = removedCasinoBets.reduce((s, b) => s + (b.stake || 0), 0);
+  const removedWon = removedCasinoBets.reduce((s, b) => s + (b.payout || 0), 0);
+
+  // 4. Synchronize work salary & shift tracking if rewound prior to last paid month/shift
+  const salaryMonthRewound =
+    Boolean(initialState.lastSalaryPaidMonth) &&
+    initialState.lastSalaryPaidMonth! > targetMonth;
+  const monthsDiff = unit === 'month' ? 1 : 0;
+
+  const label =
+    reasonLabel ||
+    (unit === 'month'
+      ? 'Cofnięcie czasu: -1 miesiąc'
+      : 'Cofnięcie czasu: -1 dzień');
+
+  const syncDetails: string[] = [
+    `Zsynchronizowano datę (${formatShortDatePL(fromDate)} → ${formatShortDatePL(targetDate)}), giełdę, wydarzenia oraz historię konta.`,
+  ];
+  if (futureTx.length > 0) {
+    syncDetails.push(
+      `Cofnięto ${futureTx.length} przyszłych operacji bankowych (korekta salda: ${formatPLN(netCashChange, true)}).`
+    );
+  }
+
+  return {
+    ...initialState,
+    currentDate: targetDate,
+    balance: nextBankBalance,
+    bankBalance: nextBankBalance,
+    transactions: remainingTx,
+    market: nextMarket,
+    events: nextEvents,
+    happinessHistory: nextHappinessHistory,
+    banking: nextBanking,
+    casinoHistory: nextCasinoHistory,
+    casinoWagered: Math.max(0, round2((initialState.casinoWagered || 0) - removedWagered)),
+    casinoWon: Math.max(0, round2((initialState.casinoWon || 0) - removedWon)),
+    casinoRounds: Math.max(0, (initialState.casinoRounds || 0) - removedCasinoBets.length),
+    atmDailyUsage: { date: targetDate, bank: 0, network: 0, express: 0 },
+    dailyEnergolUsage: { date: targetDate, count: 0 },
+    schoolActionCountToday: 0,
+    lastMeaningfulActivityDate:
+      initialState.lastMeaningfulActivityDate &&
+      initialState.lastMeaningfulActivityDate > targetDate
+        ? targetDate
+        : initialState.lastMeaningfulActivityDate,
+    lastWorkedShiftDate:
+      initialState.lastWorkedShiftDate &&
+      initialState.lastWorkedShiftDate > targetDate
+        ? undefined
+        : initialState.lastWorkedShiftDate,
+    lastSalaryPaidMonth: salaryMonthRewound
+      ? targetMonth
+      : initialState.lastSalaryPaidMonth,
+    monthsWorkedTotal:
+      salaryMonthRewound && monthsDiff > 0
+        ? Math.max(0, (initialState.monthsWorkedTotal || 0) - monthsDiff)
+        : initialState.monthsWorkedTotal,
+    monthsWorkedCurrentJob:
+      salaryMonthRewound && monthsDiff > 0
+        ? Math.max(0, (initialState.monthsWorkedCurrentJob || 0) - monthsDiff)
+        : initialState.monthsWorkedCurrentJob,
+    monthlyCashDepositsMonth: targetMonth,
+    monthlyCashDepositsTotal:
+      initialState.monthlyCashDepositsMonth === targetMonth
+        ? initialState.monthlyCashDepositsTotal
+        : 0,
+    substances: syncedSub,
+    lastSummary: {
+      fromDate,
+      toDate: targetDate,
+      daysAdvanced: -daysRewound,
+      reasonLabel: label,
+      netCashChange,
+      highlights: syncDetails,
+    },
     lastSavedAt: new Date().toISOString(),
   };
 }
@@ -16912,6 +17090,34 @@ export function consumeVehicleTripResources(
     ? Math.max(1.0, round2(kmAdded * 3.2 * styleCfg.policeAttentionMult))
     : round2(kmAdded * styleCfg.stressPerKm * 0.25);
 
+  const rawTargetCar = (state.ownedCars || []).find((c) => c.id === carId) ?? null;
+  const targetEval = rawTargetCar
+    ? evaluatePlayerVehicleForCarMeet(rawTargetCar, state)
+    : null;
+  const isSportDriveCar = Boolean(
+    rawTargetCar &&
+      targetEval &&
+      targetEval.isSportsOrExotic &&
+      targetEval.tier !== 'gruz' &&
+      targetEval.tier !== 'none'
+  );
+  const styleAppealMult =
+    driveStyle === 'aggressive' ? 1.35 : driveStyle === 'sport' ? 1.2 : 1.0;
+  const appealGainPerTrip = isSportDriveCar
+    ? round2(
+        Math.min(
+          4.5,
+          kmAdded *
+            (targetEval?.tier === 'showstopper'
+              ? 1.4
+              : targetEval?.tier === 'envy_admire'
+                ? 1.0
+                : 0.65) *
+            styleAppealMult
+        )
+      )
+    : 0;
+
   const updatedOwnedCars = (state.ownedCars || []).map((c) => {
     if (c.id !== carId) return c;
     const isPremium = c.fuelQuality === 'premium';
@@ -16920,15 +17126,100 @@ export function consumeVehicleTripResources(
     const techWear = Math.max(0.04, round2(baseTechWear * fuelSpec.techWearMult));
     const prevFuel = typeof c.fuelPct === 'number' ? c.fuelPct : 100;
     const prevTech = typeof c.techPct === 'number' ? c.techPct : 100;
+    const prevAppeal = typeof c.carMeetAppeal === 'number' ? c.carMeetAppeal : 0;
+    const nextAppeal = isSportDriveCar
+      ? clamp(round2(prevAppeal + appealGainPerTrip), 0, 35)
+      : prevAppeal;
     return {
       ...c,
       mileageKm: c.mileageKm + kmAdded,
       fuelPct: clamp(round2(prevFuel - fuelBurn), 0, 100),
       techPct: clamp(round2(prevTech - techWear), 10, 100),
+      carMeetAppeal: nextAppeal,
     };
   });
 
   const touchedCar = updatedOwnedCars.find((c) => c.id === carId);
+  let nextCarMeet = state.carMeet;
+  let nextInstagram = state.instagram;
+  let nextDatingPortal = state.datingPortal;
+  let nextHappiness = state.happiness ?? 65;
+
+  if (isSportDriveCar && touchedCar) {
+    const curMeet = getOrCreateCarMeetState(state);
+    const prevSportKm = curMeet.totalSportDriveKm ?? 0;
+    const nextSportKm = prevSportKm + kmAdded;
+    const appealAfter = getCarMeetAppealSummary(touchedCar, {
+      ...state,
+      ownedCars: updatedOwnedCars,
+      carMeet: curMeet,
+    });
+
+    // Popularity gain every 3 km driven in a sports car
+    const popMilestones = Math.floor(nextSportKm / 3) - Math.floor(prevSportKm / 3);
+    const followersGain =
+      popMilestones > 0
+        ? popMilestones * (appealAfter.score >= 80 ? 3 : appealAfter.score >= 55 ? 2 : 1)
+        : 0;
+
+    // Relationship & reputation boost every 5 km driven in a sports car
+    const relMilestones = Math.floor(nextSportKm / 5) - Math.floor(prevSportKm / 5);
+    const repGain = relMilestones > 0 ? relMilestones * (appealAfter.score >= 75 ? 2 : 1) : 0;
+
+    const updatedContacts =
+      relMilestones > 0 && curMeet.metContacts.length > 0
+        ? curMeet.metContacts.map((ct) => ({
+            ...ct,
+            trustLevel: clamp(
+              ct.trustLevel + relMilestones * (appealAfter.score >= 75 ? 2 : 1),
+              0,
+              100
+            ),
+          }))
+        : curMeet.metContacts;
+
+    if (followersGain > 0) {
+      const ig = state.instagram ?? createInitialInstagramState(state.playerName);
+      nextInstagram = {
+        ...ig,
+        followersCount: ig.followersCount + followersGain,
+      };
+    }
+
+    if (relMilestones > 0 && state.datingPortal?.matches?.length) {
+      const boost = relMilestones * (appealAfter.score >= 75 ? 2 : 1);
+      nextDatingPortal = {
+        ...state.datingPortal,
+        matches: state.datingPortal.matches.map((m) =>
+          m.blocked
+            ? m
+            : {
+                ...m,
+                stats: {
+                  ...m.stats,
+                  attraction: clamp(m.stats.attraction + boost, 0, 100),
+                  sympathy: clamp(m.stats.sympathy + Math.max(1, Math.floor(boost / 2)), 0, 100),
+                },
+              }
+        ),
+      };
+    }
+
+    if (relMilestones > 0) {
+      nextHappiness = clamp(nextHappiness + Math.min(2, relMilestones), 0, 100);
+    }
+
+    nextCarMeet = {
+      ...curMeet,
+      reputation: curMeet.reputation + repGain,
+      metContacts: updatedContacts,
+      appealScore: appealAfter.score,
+      totalSportDriveKm: nextSportKm,
+      popularityBonusFollowers: (curMeet.popularityBonusFollowers ?? 0) + followersGain,
+      relationBonusAppliedCount: (curMeet.relationBonusAppliedCount ?? 0) + relMilestones,
+    };
+  }
+
   const nextParentsVehicle =
     touchedCar?.isFamilyLoaner && state.parentsVehicle?.hasCar
       ? {
@@ -16980,7 +17271,11 @@ export function consumeVehicleTripResources(
   return {
     ...state,
     stress: clamp(round2(state.stress + unlicensedStressAdd), 0, 100),
+    happiness: nextHappiness,
     ownedCars: updatedOwnedCars,
+    carMeet: nextCarMeet,
+    instagram: nextInstagram,
+    datingPortal: nextDatingPortal,
     trucking: nextTrucking,
     parentsVehicle: nextParentsVehicle,
     startPreferences:

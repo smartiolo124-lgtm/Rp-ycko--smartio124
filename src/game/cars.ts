@@ -521,6 +521,7 @@ export interface OwnedCar {
   fuelQuality?: 'standard' | 'premium'; // Standard (EFECTA 95 / ON) vs Premium (VERVA 98 / Ultimate)
   techPct?: number; // 0..100
   cleanlinessPct?: number; // 0..100 (czystość nadwozia i wnętrza)
+  carMeetAppeal?: number; // 0..35 premia Atrakcyjności Zlotowej zdobyta podczas jazdy sportowym autem
   doorsCount?: number; // liczba drzwi (np. 2, 3, 4, 5)
   seatsCount?: number; // liczba miejsc siedzących (np. 2, 4, 5, 7, 9)
   isStolenUnregistered?: boolean;
@@ -3312,6 +3313,7 @@ export function resolveCustomVehicleSceneryConfig(
     cockpitPhotoSaved: raw?.cockpitPhotoSaved,
     topDownPhotoSaved: raw?.topDownPhotoSaved,
     savedPermanentlyAt: raw?.savedPermanentlyAt,
+    pairSideMirrors: raw?.pairSideMirrors ?? true,
     mirrors: {
       left: {
         enabled: raw?.mirrors?.left?.enabled ?? true,
@@ -3342,11 +3344,23 @@ export function resolveCustomVehicleSceneryConfig(
       scalePct: raw?.mmiScreen?.scalePct ?? 100,
       theme: raw?.mmiScreen?.theme ?? 'auto',
     },
+    topCluster: {
+      xPct: raw?.topCluster?.xPct ?? 50,
+      yPct: raw?.topCluster?.yPct ?? 10,
+      scalePct: raw?.topCluster?.scalePct ?? 100,
+    },
     ambientLed: {
       enabled:
         ambientCaps.hasAmbientLighting &&
         (raw?.ambientLed?.enabled ?? true),
       colorHex: raw?.ambientLed?.colorHex || ambientCaps.defaultColorHex,
+      colorMode: raw?.ambientLed?.colorMode === 'gradient' ? 'gradient' : 'solid',
+      secondaryColorHex: raw?.ambientLed?.secondaryColorHex || '#a855f7',
+      tertiaryColorHex: raw?.ambientLed?.tertiaryColorHex,
+      gradientPresetId: raw?.ambientLed?.gradientPresetId ?? null,
+      mode: raw?.ambientLed?.mode || 'static',
+      pulseSpeedPct: raw?.ambientLed?.pulseSpeedPct ?? 55,
+      autoDayNight: raw?.ambientLed?.autoDayNight ?? true,
       brightnessPct: raw?.ambientLed?.brightnessPct ?? 85,
       zones: mergedZones,
     },

@@ -18,6 +18,7 @@ import {
   StreetRaceRivalSpec,
   StreetRaceRouteSpec,
   evaluatePlayerVehicleForCarMeet,
+  getCarMeetAppealSummary,
   getOrCreateCarMeetState,
 } from '../game/carMeetSystem';
 import type { LivePedestrianNpc } from '../game/liveWorld';
@@ -60,7 +61,14 @@ export const CarMeetModal: React.FC<CarMeetModalProps> = ({
   const [stakePln, setStakePln] = useState<number>(2500);
 
   const carMeetState = getOrCreateCarMeetState(save);
-  const vehEval = useMemo(() => evaluatePlayerVehicleForCarMeet(activeOwnedCar), [activeOwnedCar]);
+  const vehEval = useMemo(
+    () => evaluatePlayerVehicleForCarMeet(activeOwnedCar, save),
+    [activeOwnedCar, save]
+  );
+  const appealSummary = useMemo(
+    () => getCarMeetAppealSummary(activeOwnedCar, save),
+    [activeOwnedCar, save]
+  );
   const spottersCount = meetNpcs.filter((n) => n.kind === 'spotter').length;
   const attendeesCount = meetNpcs.length;
   const cashAvail = save.cashBalance ?? save.cash ?? 0;
@@ -134,7 +142,7 @@ export const CarMeetModal: React.FC<CarMeetModalProps> = ({
         </div>
 
         {/* Live Telemetry & Stats Bar */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 border-b border-white/10 bg-slate-900/60 px-4 py-2.5 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 border-b border-white/10 bg-slate-900/60 px-4 py-2.5 text-xs">
           <div className="rounded-lg border border-white/10 bg-slate-950/70 px-2.5 py-1.5">
             <div className="text-[10px] text-slate-400">Aut na placu</div>
             <div className="font-mono font-black text-white">
@@ -145,6 +153,15 @@ export const CarMeetModal: React.FC<CarMeetModalProps> = ({
             <div className="text-[10px] text-slate-400">Spotterzy & Ludzie</div>
             <div className="font-mono font-black text-sky-300">
               {attendeesCount} ({spottersCount} 📸)
+            </div>
+          </div>
+          <div className="rounded-lg border border-amber-400/30 bg-amber-950/25 px-2.5 py-1.5">
+            <div className="text-[10px] text-amber-200/80">Atrakcyjność Zlotowa</div>
+            <div className="font-mono font-black text-amber-300 tabular-nums">
+              {appealSummary.score}/100
+              <span className="ml-1 text-[9px] font-semibold text-emerald-300">
+                +{appealSummary.relationshipBonusPct}% rel.
+              </span>
             </div>
           </div>
           <div className="rounded-lg border border-white/10 bg-slate-950/70 px-2.5 py-1.5">
@@ -177,20 +194,33 @@ export const CarMeetModal: React.FC<CarMeetModalProps> = ({
                   Twoje auto: {vehEval.carLabel} — {vehEval.headline}
                 </span>
               </div>
-              <span className="rounded-full bg-black/35 px-2.5 py-0.5 text-[10px] font-black tracking-wide">
-                {vehEval.badge}
-              </span>
+              <div className="flex items-center gap-1.5">
+                {vehEval.isRental && (
+                  <span className="rounded-full bg-rose-500/25 border border-rose-400/50 px-2 py-0.5 text-[10px] font-black tracking-wide text-rose-100">
+                    🔑 WYNAJEM{vehEval.rentalPortalName ? ` · ${vehEval.rentalPortalName}` : ''}
+                  </span>
+                )}
+                <span className="rounded-full bg-black/35 px-2.5 py-0.5 text-[10px] font-black tracking-wide">
+                  {vehEval.badge}
+                </span>
+              </div>
             </div>
             <p className="mt-1 text-[11px] opacity-90 leading-snug">
               {vehEval.crowdAttentionMode === 'shame'
                 ? 'Uwaga: ludzie ignorują słabe auta, odmawiają rozmowy i wyśmiewają Cię przy wyjeździe z placu!'
                 : vehEval.crowdAttentionMode === 'all_eyes'
-                  ? 'Flesze aparatów nie gasną — cała uwaga zlotu i spotterów skupia się na Tobie! Masz pełny szacunek oraz zazdrość konkurencji.'
+                  ? vehEval.isRental
+                    ? 'Flesze aparatów nie gasną, a cały plac schodzi się wokół Twojego auta! Mimo że jest wypożyczone, robi absolutny szał i wzbudza zazdrość.'
+                    : 'Flesze aparatów nie gasną — cała uwaga zlotu i spotterów skupia się na Tobie! Masz pełny szacunek oraz zazdrość konkurencji.'
                   : vehEval.crowdAttentionMode === 'admire_envy'
-                    ? 'Wzbudzasz podziw i zazdrość. Wszyscy chętnie rozmawiają, a spotterzy kręcą rolki z Twoją furą.'
+                    ? vehEval.isRental
+                      ? 'Ludzie odwracają głowy i podchodzą bliżej podziwiać wypożyczone sportowe auto. Spotterzy non stop robią zdjęcia!'
+                      : 'Wzbudzasz podziw i zazdrość. Wszyscy chętnie rozmawiają, a spotterzy kręcą rolki z Twoją furą.'
                     : vehEval.crowdAttentionMode === 'respect'
-                      ? 'Dobry odbiór na placu — możesz poznawać ludzi, rozmawiać z ekipą i wyzywać kierowców na wyścigi uliczne.'
-                      : 'Przyjedź własnym, mocniejszym autem wieczorem (18:00–01:00) lub w weekend (19:00–03:00), aby zdobyć szacunek.'}
+                      ? vehEval.isRental
+                        ? 'Wypożyczone auto robi dobre wrażenie — ludzie się oglądają, możesz poznawać ekipę i wyzywać kierowców na wyścigi.'
+                        : 'Dobry odbiór na placu — możesz poznawać ludzi, rozmawiać z ekipą i wyzywać kierowców na wyścigi uliczne.'
+                      : 'Przyjedź własnym lub wypożyczonym sportowym autem wieczorem (18:00–01:00) lub w weekend (19:00–03:00), aby zwrócić uwagę tłumu.'}
             </p>
           </div>
         </div>

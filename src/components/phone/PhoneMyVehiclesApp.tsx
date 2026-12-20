@@ -5,24 +5,37 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Gauge,
   ImagePlus,
   Lightbulb,
+  Link2,
   MapPin,
   Monitor,
   Move,
   Plus,
   RefreshCw,
+  RotateCcw,
   RotateCw,
   Save,
   Sparkles,
+  Star,
   Trash2,
   X,
   ZoomIn,
 } from 'lucide-react';
 import {
+  createDefaultCustomAmbientLedZones,
   getCarAmbientLightingCapabilities,
   resolveCustomVehicleSceneryConfig,
 } from '../../game/cars';
+import {
+  AmbientLightingPhase,
+  RealisticAmbientLedStrip,
+  resolveAmbientForTimeOfDay,
+} from '../AmbientLedEffects';
+import { AmbientLedStylePanel } from '../AmbientLedStylePanel';
+import { getCarMeetAppealSummary } from '../../game/carMeetSystem';
+import { getDayNightLighting } from '../../game/liveWorld';
 import { formatPLN } from '../../game/catalog';
 import {
   buildUnifiedMyVehiclesList,
@@ -157,9 +170,55 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
   } | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<VehiclePhotoRecord | null>(null);
 
-  const [cockpitStudioTab, setCockpitStudioTab] = useState<'mirrors' | 'mmi' | 'led'>('mirrors');
+  const [cockpitStudioTab, setCockpitStudioTab] = useState<'mirrors' | 'mmi' | 'led' | 'cluster'>('mirrors');
   const [activeMirrorKey, setActiveMirrorKey] = useState<'left' | 'right' | 'center'>('left');
   const [activeLedZoneId, setActiveLedZoneId] = useState<CustomAmbientLedZoneId>('dash_upper');
+  const [ledPreviewPhase, setLedPreviewPhase] = useState<AmbientLightingPhase | null>(null);
+  const currentLightingPhase: AmbientLightingPhase = useMemo(
+    () => getDayNightLighting(save.currentTimeMinutes).phase,
+    [save.currentTimeMinutes]
+  );
+
+  const previewBoxRef = useRef<HTMLDivElement | null>(null);
+  const cockpitImgBoxRef = useRef<HTMLDivElement | null>(null);
+  const clusterMiniBoxRef = useRef<HTMLDivElement | null>(null);
+  const movedDuringDragRef = useRef(false);
+  const dragRef = useRef<
+    | {
+        kind: 'mirror';
+        mirrorKey: 'left' | 'right' | 'center';
+        offsetX: number;
+        offsetY: number;
+        startClientX: number;
+        startClientY: number;
+      }
+    | {
+        kind: 'mmi' | 'cluster';
+        offsetX: number;
+        offsetY: number;
+        startClientX: number;
+        startClientY: number;
+        standalone?: boolean;
+      }
+    | {
+        kind: 'led_body';
+        zoneId: CustomAmbientLedZoneId;
+        offsetX: number;
+        offsetY: number;
+        startClientX: number;
+        startClientY: number;
+      }
+    | {
+        kind: 'led_handle';
+        zoneId: CustomAmbientLedZoneId;
+        end: 'start' | 'end';
+        anchorXpx: number;
+        anchorYpx: number;
+        startClientX: number;
+        startClientY: number;
+      }
+    | null
+  >(null);
 
   const cockpitInputRef = useRef<HTMLInputElement | null>(null);
   const topDownInputRef = useRef<HTMLInputElement | null>(null);
@@ -295,6 +354,50 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
         [vehicleId]: nextCfg,
       },
     });
+  };
+
+  const applyMirrorUpdate = (
+    prev: CustomVehicleSceneryConfig,
+    key: 'left' | 'right' | 'center',
+    patch: Partial<{
+      enabled: boolean;
+      xPct: number;
+      yPct: number;
+      scalePct: number;
+      useCustomPhoto: boolean;
+    }>
+  ): CustomVehicleSceneryConfig => {
+    const current = prev.mirrors![key]!;
+    const nextMirrors = {
+      ...prev.mirrors,
+      [key]: {
+        ...current,
+        ...patch,
+      },
+    };
+    const isPaired = prev.pairSideMirrors !== false && (key === 'left' || key === 'right');
+    if (isPaired) {
+      const otherKey: 'left' | 'right' = key === 'left' ? 'right' : 'left';
+      const otherCurrent = prev.mirrors![otherKey]!;
+      const mirroredPatch: typeof patch = {};
+      if (patch.xPct !== undefined) {
+        mirroredPatch.xPct = Math.round(Math.max(3, Math.min(97, 100 - patch.xPct)));
+      }
+      if (patch.yPct !== undefined) {
+        mirroredPatch.yPct = patch.yPct;
+      }
+      if (patch.scalePct !== undefined) {
+        mirroredPatch.scalePct = patch.scalePct;
+      }
+      nextMirrors[otherKey] = {
+        ...otherCurrent,
+        ...mirroredPatch,
+      };
+    }
+    return {
+      ...prev,
+      mirrors: nextMirrors,
+    };
   };
 
   const handleSummon = (entry: MyVehicleEntry) => {
@@ -663,6 +766,9 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                           </p>
                           <p className="text-[10.5px] text-slate-600 dark:text-slate-300 font-mono tabular-nums truncate">
                             Paliwo {entry.fuelPct}% · Stan {entry.techPct}% · {entry.hp} KM
+                            {entry.ownedCar
+                              ? ` · Zlot ${getCarMeetAppealSummary(entry.ownedCar, save).score}/100`
+                              : ''}
                             {summary && summary.total > 0 ? ` · Zdjęcia: ${summary.total}` : ''}
                             {(save.customVehicleScenery?.[entry.id]?.cockpitApplied ||
                               save.customVehicleScenery?.[entry.id]?.topDownApplied)
@@ -759,6 +865,79 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
               <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums text-center">
                 Moc: {selectedVehicle.hp} KM · Przebieg: {selectedVehicle.mileageKm.toLocaleString('pl-PL')} km
               </p>
+
+              {/* Atrakcyjność Zlotowa Indicator */}
+              {(() => {
+                const appeal = getCarMeetAppealSummary(selectedVehicle.ownedCar ?? null, save);
+                return (
+                  <div
+                    className={`rounded-xl border p-2.5 space-y-1.5 ${
+                      appeal.score >= 70
+                        ? 'border-amber-400/50 bg-amber-50/70 dark:bg-amber-950/30'
+                        : appeal.score >= 45
+                          ? 'border-sky-400/40 bg-sky-50/60 dark:bg-sky-950/25'
+                          : 'border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                        <Star
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            appeal.score >= 70
+                              ? 'text-amber-500 fill-amber-400'
+                              : appeal.score >= 45
+                                ? 'text-sky-500'
+                                : 'text-slate-400'
+                          }`}
+                        />
+                        <span>Atrakcyjność Zlotowa</span>
+                      </span>
+                      <span className="font-mono text-[11px] font-black tabular-nums text-slate-900 dark:text-white">
+                        {appeal.score}/100
+                        <span className="ml-1 text-[10px] font-semibold text-slate-500 dark:text-slate-300">
+                          · {appeal.levelLabel}
+                        </span>
+                      </span>
+                    </div>
+
+                    <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-950/70 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          appeal.score >= 85
+                            ? 'bg-gradient-to-r from-amber-500 via-yellow-400 to-rose-500'
+                            : appeal.score >= 65
+                              ? 'bg-gradient-to-r from-amber-500 to-orange-500'
+                              : appeal.score >= 40
+                                ? 'bg-gradient-to-r from-sky-500 to-emerald-500'
+                                : 'bg-slate-400 dark:bg-slate-500'
+                        }`}
+                        style={{ width: `${Math.max(4, appeal.score)}%` }}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-0.5 text-[10px]">
+                      <div className="rounded-lg bg-white/75 dark:bg-slate-900/60 px-2 py-1 border border-slate-200/70 dark:border-white/5">
+                        <span className="text-slate-500 dark:text-slate-400 block">Relacje (zlot i randki)</span>
+                        <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                          +{appeal.relationshipBonusPct}% · Rep ×{appeal.reputationMultiplier.toFixed(2).replace(/\.00$/, '')}
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-white/75 dark:bg-slate-900/60 px-2 py-1 border border-slate-200/70 dark:border-white/5">
+                        <span className="text-slate-500 dark:text-slate-400 block">Popularność ({appeal.popularityLabel})</span>
+                        <span className="font-mono font-bold text-sky-700 dark:text-sky-300 tabular-nums">
+                          +{appeal.popularityFollowersBonus} obs. · {appeal.totalFollowers} IG
+                        </span>
+                      </div>
+                    </div>
+
+                    <p className="text-[10px] leading-snug text-slate-600 dark:text-slate-300">
+                      {appeal.isSportsEligible
+                        ? `Rośnie podczas jazdy tym sportowym autem (premia z jazdy: +${appeal.drivingBonus.toFixed(1)} pkt · łącznie ${appeal.sportDriveKm} km sportowo).`
+                        : 'Wsiądź w sportowe lub wypożyczone mocne auto — jazda nim podnosi Atrakcyjność Zlotową, relacje i obserwujących.'}
+                    </p>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Hidden File Inputs for JPG / PNG / WebP Device Uploads */}
@@ -940,29 +1119,526 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                   </button>
                 )}
 
-                {/* CUSTOM COCKPIT STUDIO: MIRRORS, MMI & AMBIENT LED */}
+                {/* STANDALONE TOP DISPLAY POSITION EDITOR (WHEN NO COCKPIT PHOTO IS UPLOADED) */}
+                {!cockpitPhoto && (() => {
+                  const clusterCfg = selectedSceneryConfig.topCluster || {
+                    xPct: 50,
+                    yPct: 10,
+                    scalePct: 100,
+                  };
+                  const presets = [
+                    { label: 'Lewy górny', xPct: 24, yPct: 10 },
+                    { label: 'Środek góra', xPct: 50, yPct: 10 },
+                    { label: 'Prawy górny', xPct: 76, yPct: 10 },
+                    { label: 'Środek dół', xPct: 50, yPct: 78 },
+                  ];
+                  const updateClusterFromStandalone = (e: React.PointerEvent<HTMLDivElement>) => {
+                    const box = clusterMiniBoxRef.current?.getBoundingClientRect();
+                    if (!box || box.width <= 0 || box.height <= 0) return;
+                    const d = dragRef.current;
+                    const offX = d?.kind === 'cluster' ? d.offsetX : 0;
+                    const offY = d?.kind === 'cluster' ? d.offsetY : 0;
+                    const xPct = Math.round(
+                      Math.max(8, Math.min(92, ((e.clientX - box.left) / box.width) * 100 - offX))
+                    );
+                    const yPct = Math.round(
+                      Math.max(6, Math.min(88, ((e.clientY - box.top) / box.height) * 100 - offY))
+                    );
+                    updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                      ...prev,
+                      topCluster: {
+                        ...(prev.topCluster || { xPct: 50, yPct: 10, scalePct: 100 }),
+                        xPct,
+                        yPct,
+                      },
+                    }));
+                  };
+                  return (
+                    <div className="mt-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/80 p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-bold text-slate-900 dark:text-white inline-flex items-center gap-1">
+                            <Gauge className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            Pozycja wyświetlacza na górze
+                          </p>
+                          <p className="text-[9.5px] text-slate-500 dark:text-slate-400">
+                            Przeciągnij palcem wskaźnik km/h / bieg / silnik / paliwo
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                              ...prev,
+                              topCluster: { xPct: 50, yPct: 10, scalePct: 100 },
+                            }))
+                          }
+                          className="min-h-[28px] px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[9.5px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          Reset
+                        </button>
+                      </div>
+
+                      <div
+                        ref={clusterMiniBoxRef}
+                        onPointerDown={(e) => {
+                          const box = clusterMiniBoxRef.current?.getBoundingClientRect();
+                          if (!box || box.width <= 0 || box.height <= 0) return;
+                          dragRef.current = {
+                            kind: 'cluster',
+                            offsetX: 0,
+                            offsetY: 0,
+                            startClientX: e.clientX,
+                            startClientY: e.clientY,
+                            standalone: true,
+                          };
+                          try {
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                          } catch {}
+                          updateClusterFromStandalone(e);
+                        }}
+                        onPointerMove={(e) => {
+                          if (dragRef.current?.kind !== 'cluster' || !dragRef.current.standalone) {
+                            return;
+                          }
+                          updateClusterFromStandalone(e);
+                        }}
+                        onPointerUp={() => {
+                          if (dragRef.current?.kind === 'cluster' && dragRef.current.standalone) {
+                            dragRef.current = null;
+                          }
+                        }}
+                        onPointerCancel={() => {
+                          if (dragRef.current?.kind === 'cluster' && dragRef.current.standalone) {
+                            dragRef.current = null;
+                          }
+                        }}
+                        className="relative w-full h-24 rounded-xl overflow-hidden border border-slate-700 bg-gradient-to-b from-sky-900 via-slate-800 to-slate-950 touch-none select-none cursor-crosshair"
+                      >
+                        <div className="absolute inset-x-0 bottom-0 h-8 bg-slate-900/75 border-t border-slate-700/60 pointer-events-none" />
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            const box = clusterMiniBoxRef.current?.getBoundingClientRect();
+                            if (!box || box.width <= 0 || box.height <= 0) return;
+                            const px = ((e.clientX - box.left) / box.width) * 100;
+                            const py = ((e.clientY - box.top) / box.height) * 100;
+                            dragRef.current = {
+                              kind: 'cluster',
+                              offsetX: px - clusterCfg.xPct,
+                              offsetY: py - clusterCfg.yPct,
+                              startClientX: e.clientX,
+                              startClientY: e.clientY,
+                              standalone: true,
+                            };
+                            try {
+                              clusterMiniBoxRef.current?.setPointerCapture(e.pointerId);
+                            } catch {}
+                          }}
+                          style={{
+                            left: `${clusterCfg.xPct}%`,
+                            top: `${clusterCfg.yPct}%`,
+                            transform: `translate(-50%, -50%) scale(${(clusterCfg.scalePct || 100) / 100})`,
+                          }}
+                          className="absolute px-2 py-0.5 rounded-lg border border-emerald-400/90 bg-slate-950/90 text-[7px] font-mono text-white whitespace-nowrap shadow-md cursor-grab active:cursor-grabbing touch-none flex items-center gap-1.5"
+                        >
+                          <span className="font-bold text-white">72 km/h</span>
+                          <span className="text-sky-300">D3</span>
+                          <span className="text-amber-300">2.4k</span>
+                          <span className="text-emerald-300">78%</span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1">
+                        {presets.map((p) => (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() =>
+                              updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                ...prev,
+                                topCluster: {
+                                  ...(prev.topCluster || { xPct: 50, yPct: 10, scalePct: 100 }),
+                                  xPct: p.xPct,
+                                  yPct: p.yPct,
+                                },
+                              }))
+                            }
+                            className="px-1 py-1 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-sky-50 dark:hover:bg-sky-950/40 text-[9px] font-semibold truncate cursor-pointer"
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 text-[9.5px] font-mono">
+                        <label className="space-y-0.5">
+                          <span className="flex justify-between text-slate-500">
+                            <span>Pozycja X</span>
+                            <span>{clusterCfg.xPct}%</span>
+                          </span>
+                          <input
+                            type="range"
+                            min={8}
+                            max={92}
+                            value={clusterCfg.xPct}
+                            onChange={(e) =>
+                              updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                ...prev,
+                                topCluster: {
+                                  ...(prev.topCluster || { xPct: 50, yPct: 10, scalePct: 100 }),
+                                  xPct: Number(e.target.value),
+                                },
+                              }))
+                            }
+                            className="w-full"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="flex justify-between text-slate-500">
+                            <span>Pozycja Y</span>
+                            <span>{clusterCfg.yPct}%</span>
+                          </span>
+                          <input
+                            type="range"
+                            min={6}
+                            max={88}
+                            value={clusterCfg.yPct}
+                            onChange={(e) =>
+                              updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                ...prev,
+                                topCluster: {
+                                  ...(prev.topCluster || { xPct: 50, yPct: 10, scalePct: 100 }),
+                                  yPct: Number(e.target.value),
+                                },
+                              }))
+                            }
+                            className="w-full"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="flex justify-between text-slate-500">
+                            <span>Rozmiar</span>
+                            <span>{clusterCfg.scalePct}%</span>
+                          </span>
+                          <input
+                            type="range"
+                            min={65}
+                            max={135}
+                            value={clusterCfg.scalePct}
+                            onChange={(e) =>
+                              updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                ...prev,
+                                topCluster: {
+                                  ...(prev.topCluster || { xPct: 50, yPct: 10, scalePct: 100 }),
+                                  scalePct: Number(e.target.value),
+                                },
+                              }))
+                            }
+                            className="w-full"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* CUSTOM COCKPIT STUDIO: MIRRORS, MMI, AMBIENT LED & TOP CLUSTER */}
                 {cockpitPhoto && (() => {
                   const mirrorsCfg = selectedSceneryConfig.mirrors!;
                   const mmiCfg = selectedSceneryConfig.mmiScreen!;
                   const ledCfg = selectedSceneryConfig.ambientLed!;
+                  const clusterCfg = selectedSceneryConfig.topCluster || {
+                    xPct: 50,
+                    yPct: 10,
+                    scalePct: 100,
+                  };
                   const activeMirror = mirrorsCfg[activeMirrorKey]!;
                   const activeLedZone =
                     ledCfg.zones.find((z) => z.id === activeLedZoneId) || ledCfg.zones[0];
+                  const isSideMirrorsPaired = selectedSceneryConfig.pairSideMirrors !== false;
 
-                  const ledPresets = [
-                    '#38bdf8',
-                    '#2563eb',
-                    '#a855f7',
-                    '#ec4899',
-                    '#ef4444',
-                    '#f97316',
-                    '#eab308',
-                    '#22c55e',
-                    '#14b8a6',
-                    '#f8fafc',
+                  const clusterPresets = [
+                    { label: 'Lewy górny', xPct: 24, yPct: 10 },
+                    { label: 'Środek góra', xPct: 50, yPct: 10 },
+                    { label: 'Prawy górny', xPct: 76, yPct: 10 },
+                    { label: 'Środek dół', xPct: 50, yPct: 82 },
                   ];
 
+                  const beginMirrorDrag = (
+                    e: React.PointerEvent<HTMLDivElement>,
+                    key: 'left' | 'right' | 'center'
+                  ) => {
+                    e.stopPropagation();
+                    setActiveMirrorKey(key);
+                    setCockpitStudioTab('mirrors');
+                    const rect = previewBoxRef.current?.getBoundingClientRect();
+                    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+                    const px = ((e.clientX - rect.left) / rect.width) * 100;
+                    const py = ((e.clientY - rect.top) / rect.height) * 100;
+                    const m = mirrorsCfg[key]!;
+                    movedDuringDragRef.current = true;
+                    dragRef.current = {
+                      kind: 'mirror',
+                      mirrorKey: key,
+                      offsetX: px - m.xPct,
+                      offsetY: py - m.yPct,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                    };
+                    try {
+                      previewBoxRef.current?.setPointerCapture(e.pointerId);
+                    } catch {}
+                  };
+
+                  const beginMmiDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+                    e.stopPropagation();
+                    setCockpitStudioTab('mmi');
+                    const rect = previewBoxRef.current?.getBoundingClientRect();
+                    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+                    const px = ((e.clientX - rect.left) / rect.width) * 100;
+                    const py = ((e.clientY - rect.top) / rect.height) * 100;
+                    movedDuringDragRef.current = true;
+                    dragRef.current = {
+                      kind: 'mmi',
+                      offsetX: px - mmiCfg.xPct,
+                      offsetY: py - mmiCfg.yPct,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                    };
+                    try {
+                      previewBoxRef.current?.setPointerCapture(e.pointerId);
+                    } catch {}
+                  };
+
+                  const beginClusterDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+                    e.stopPropagation();
+                    setCockpitStudioTab('cluster');
+                    const rect = previewBoxRef.current?.getBoundingClientRect();
+                    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+                    const px = ((e.clientX - rect.left) / rect.width) * 100;
+                    const py = ((e.clientY - rect.top) / rect.height) * 100;
+                    movedDuringDragRef.current = true;
+                    dragRef.current = {
+                      kind: 'cluster',
+                      offsetX: px - clusterCfg.xPct,
+                      offsetY: py - clusterCfg.yPct,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                    };
+                    try {
+                      previewBoxRef.current?.setPointerCapture(e.pointerId);
+                    } catch {}
+                  };
+
+                  const beginLedBodyDrag = (
+                    e: React.PointerEvent<HTMLDivElement>,
+                    zoneId: CustomAmbientLedZoneId
+                  ) => {
+                    e.stopPropagation();
+                    setActiveLedZoneId(zoneId);
+                    setCockpitStudioTab('led');
+                    const cRect = cockpitImgBoxRef.current?.getBoundingClientRect();
+                    const zone = ledCfg.zones.find((z) => z.id === zoneId);
+                    if (!cRect || cRect.width <= 0 || cRect.height <= 0 || !zone) return;
+                    const px = ((e.clientX - cRect.left) / cRect.width) * 100;
+                    const py = ((e.clientY - cRect.top) / cRect.height) * 100;
+                    movedDuringDragRef.current = true;
+                    dragRef.current = {
+                      kind: 'led_body',
+                      zoneId,
+                      offsetX: px - zone.xPct,
+                      offsetY: py - zone.yPct,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                    };
+                    try {
+                      previewBoxRef.current?.setPointerCapture(e.pointerId);
+                    } catch {}
+                  };
+
+                  const beginLedHandleDrag = (
+                    e: React.PointerEvent<HTMLDivElement>,
+                    zoneId: CustomAmbientLedZoneId,
+                    end: 'start' | 'end'
+                  ) => {
+                    e.stopPropagation();
+                    setActiveLedZoneId(zoneId);
+                    setCockpitStudioTab('led');
+                    const cRect = cockpitImgBoxRef.current?.getBoundingClientRect();
+                    const zone = ledCfg.zones.find((z) => z.id === zoneId);
+                    if (!cRect || cRect.width <= 0 || cRect.height <= 0 || !zone) return;
+                    const cx = (zone.xPct / 100) * cRect.width;
+                    const cy = (zone.yPct / 100) * cRect.height;
+                    const halfLen = ((zone.widthPct / 100) * cRect.width) / 2;
+                    const rad = (zone.angleDeg * Math.PI) / 180;
+                    const dir = end === 'start' ? 1 : -1;
+                    const anchorXpx = cx + dir * halfLen * Math.cos(rad);
+                    const anchorYpx = cy + dir * halfLen * Math.sin(rad);
+                    movedDuringDragRef.current = true;
+                    dragRef.current = {
+                      kind: 'led_handle',
+                      zoneId,
+                      end,
+                      anchorXpx,
+                      anchorYpx,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                    };
+                    try {
+                      previewBoxRef.current?.setPointerCapture(e.pointerId);
+                    } catch {}
+                  };
+
+                  const handlePreviewPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+                    const drag = dragRef.current;
+                    if (!drag || (drag.kind === 'cluster' && drag.standalone)) return;
+                    if (
+                      Math.abs(e.clientX - drag.startClientX) > 3 ||
+                      Math.abs(e.clientY - drag.startClientY) > 3
+                    ) {
+                      movedDuringDragRef.current = true;
+                    }
+
+                    if (drag.kind === 'mirror') {
+                      const rect = previewBoxRef.current?.getBoundingClientRect();
+                      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+                      const xPct = Math.round(
+                        Math.max(
+                          3,
+                          Math.min(97, ((e.clientX - rect.left) / rect.width) * 100 - drag.offsetX)
+                        )
+                      );
+                      const yPct = Math.round(
+                        Math.max(
+                          5,
+                          Math.min(88, ((e.clientY - rect.top) / rect.height) * 100 - drag.offsetY)
+                        )
+                      );
+                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) =>
+                        applyMirrorUpdate(prev, drag.mirrorKey, { enabled: true, xPct, yPct })
+                      );
+                    } else if (drag.kind === 'mmi') {
+                      const rect = previewBoxRef.current?.getBoundingClientRect();
+                      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+                      const xPct = Math.round(
+                        Math.max(
+                          12,
+                          Math.min(88, ((e.clientX - rect.left) / rect.width) * 100 - drag.offsetX)
+                        )
+                      );
+                      const yPct = Math.round(
+                        Math.max(
+                          30,
+                          Math.min(88, ((e.clientY - rect.top) / rect.height) * 100 - drag.offsetY)
+                        )
+                      );
+                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                        ...prev,
+                        mmiScreen: { ...prev.mmiScreen!, enabled: true, xPct, yPct },
+                      }));
+                    } else if (drag.kind === 'cluster') {
+                      const rect = previewBoxRef.current?.getBoundingClientRect();
+                      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+                      const xPct = Math.round(
+                        Math.max(
+                          8,
+                          Math.min(92, ((e.clientX - rect.left) / rect.width) * 100 - drag.offsetX)
+                        )
+                      );
+                      const yPct = Math.round(
+                        Math.max(
+                          6,
+                          Math.min(88, ((e.clientY - rect.top) / rect.height) * 100 - drag.offsetY)
+                        )
+                      );
+                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                        ...prev,
+                        topCluster: {
+                          ...(prev.topCluster || { xPct: 50, yPct: 10, scalePct: 100 }),
+                          xPct,
+                          yPct,
+                        },
+                      }));
+                    } else if (drag.kind === 'led_body') {
+                      const cRect = cockpitImgBoxRef.current?.getBoundingClientRect();
+                      if (!cRect || cRect.width <= 0 || cRect.height <= 0) return;
+                      const xPct = Math.round(
+                        Math.max(
+                          4,
+                          Math.min(96, ((e.clientX - cRect.left) / cRect.width) * 100 - drag.offsetX)
+                        )
+                      );
+                      const yPct = Math.round(
+                        Math.max(
+                          4,
+                          Math.min(96, ((e.clientY - cRect.top) / cRect.height) * 100 - drag.offsetY)
+                        )
+                      );
+                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                        ...prev,
+                        ambientLed: {
+                          ...prev.ambientLed!,
+                          enabled: true,
+                          zones: prev.ambientLed!.zones.map((z) =>
+                            z.id === drag.zoneId ? { ...z, enabled: true, xPct, yPct } : z
+                          ),
+                        },
+                      }));
+                    } else if (drag.kind === 'led_handle') {
+                      const cRect = cockpitImgBoxRef.current?.getBoundingClientRect();
+                      if (!cRect || cRect.width <= 0 || cRect.height <= 0) return;
+                      const px = e.clientX - cRect.left;
+                      const py = e.clientY - cRect.top;
+                      const dx =
+                        drag.end === 'start' ? drag.anchorXpx - px : px - drag.anchorXpx;
+                      const dy =
+                        drag.end === 'start' ? drag.anchorYpx - py : py - drag.anchorYpx;
+                      const distPx = Math.hypot(dx, dy);
+                      const widthPct = Math.round(
+                        Math.max(10, Math.min(92, (distPx / cRect.width) * 100))
+                      );
+                      let angleDeg = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
+                      if (angleDeg > 90) angleDeg -= 180;
+                      if (angleDeg < -90) angleDeg += 180;
+                      angleDeg = Math.max(-65, Math.min(65, angleDeg));
+                      const midX = Math.round(
+                        Math.max(
+                          4,
+                          Math.min(96, (((drag.anchorXpx + px) / 2) / cRect.width) * 100)
+                        )
+                      );
+                      const midY = Math.round(
+                        Math.max(
+                          4,
+                          Math.min(96, (((drag.anchorYpx + py) / 2) / cRect.height) * 100)
+                        )
+                      );
+                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                        ...prev,
+                        ambientLed: {
+                          ...prev.ambientLed!,
+                          enabled: true,
+                          zones: prev.ambientLed!.zones.map((z) =>
+                            z.id === drag.zoneId
+                              ? { ...z, enabled: true, xPct: midX, yPct: midY, widthPct, angleDeg }
+                              : z
+                          ),
+                        },
+                      }));
+                    }
+                  };
+
+                  const handlePreviewPointerUp = () => {
+                    dragRef.current = null;
+                  };
+
                   const handlePreviewTap = (e: React.MouseEvent<HTMLDivElement>) => {
+                    if (movedDuringDragRef.current) {
+                      movedDuringDragRef.current = false;
+                      return;
+                    }
                     const rect = e.currentTarget.getBoundingClientRect();
                     if (rect.width <= 0 || rect.height <= 0) return;
                     const xPct = Math.round(
@@ -973,18 +1649,9 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                     );
 
                     if (cockpitStudioTab === 'mirrors') {
-                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
-                        ...prev,
-                        mirrors: {
-                          ...prev.mirrors,
-                          [activeMirrorKey]: {
-                            ...prev.mirrors![activeMirrorKey]!,
-                            enabled: true,
-                            xPct,
-                            yPct,
-                          },
-                        },
-                      }));
+                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) =>
+                        applyMirrorUpdate(prev, activeMirrorKey, { enabled: true, xPct, yPct })
+                      );
                     } else if (cockpitStudioTab === 'mmi') {
                       updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
                         ...prev,
@@ -995,11 +1662,23 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                           yPct,
                         },
                       }));
+                    } else if (cockpitStudioTab === 'cluster') {
+                      updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                        ...prev,
+                        topCluster: {
+                          ...(prev.topCluster || { xPct: 50, yPct: 10, scalePct: 100 }),
+                          xPct: Math.round(Math.max(8, Math.min(92, xPct))),
+                          yPct: Math.round(Math.max(6, Math.min(88, yPct))),
+                        },
+                      }));
                     } else if (cockpitStudioTab === 'led' && ambientCaps.hasAmbientLighting) {
-                      // Map viewport Y (bottom 56% holds the cockpit image) into cockpit-relative Y %
-                      const cockpitRelY = Math.round(
-                        Math.max(4, Math.min(96, ((yPct - 44) / 56) * 100))
-                      );
+                      const cRect = cockpitImgBoxRef.current?.getBoundingClientRect();
+                      const cockpitRelX = cRect && cRect.width > 0
+                        ? Math.round(Math.max(4, Math.min(96, ((e.clientX - cRect.left) / cRect.width) * 100)))
+                        : xPct;
+                      const cockpitRelY = cRect && cRect.height > 0
+                        ? Math.round(Math.max(4, Math.min(96, ((e.clientY - cRect.top) / cRect.height) * 100)))
+                        : Math.round(Math.max(4, Math.min(96, ((yPct - 44) / 56) * 100)));
                       updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
                         ...prev,
                         ambientLed: {
@@ -1007,7 +1686,7 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                           enabled: true,
                           zones: prev.ambientLed!.zones.map((z) =>
                             z.id === activeLedZone.id
-                              ? { ...z, enabled: true, xPct, yPct: cockpitRelY }
+                              ? { ...z, enabled: true, xPct: cockpitRelX, yPct: cockpitRelY }
                               : z
                           ),
                         },
@@ -1023,16 +1702,23 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                             Wyposażenie własnego kokpitu
                           </p>
                           <p className="text-[9.5px] text-slate-500 dark:text-slate-400">
-                            Lusterka (L/P/Góra), ekran MMI {ambientCaps.hasAmbientLighting ? 'oraz paski LED' : ''} — kliknij podgląd, aby ustawić miejsce
+                            Przesuwaj palcem lusterka, ekran MMI, licznik {ambientCaps.hasAmbientLighting ? 'oraz paski LED' : ''} bezpośrednio na podglądzie
                           </p>
                         </div>
                       </div>
 
                       {/* Interactive Live Mini-Cockpit Preview */}
                       <div
+                        ref={previewBoxRef}
+                        onPointerDown={() => {
+                          movedDuringDragRef.current = false;
+                        }}
                         onClick={handlePreviewTap}
-                        title="Kliknij w wybrane miejsce, aby przenieść aktywny element"
-                        className="relative w-full aspect-video rounded-xl overflow-hidden border border-slate-700 bg-gradient-to-b from-sky-900 via-slate-800 to-slate-950 cursor-crosshair select-none"
+                        onPointerMove={handlePreviewPointerMove}
+                        onPointerUp={handlePreviewPointerUp}
+                        onPointerCancel={handlePreviewPointerUp}
+                        title="Przeciągnij element palcem lub kliknij wybrane miejsce"
+                        className="relative w-full aspect-video rounded-xl overflow-hidden border border-slate-700 bg-gradient-to-b from-sky-900 via-slate-800 to-slate-950 cursor-crosshair select-none touch-none"
                       >
                         {/* Road horizon simulation in upper 44% */}
                         <div className="absolute inset-x-0 top-0 h-[44%] bg-gradient-to-b from-sky-700/60 via-slate-700/45 to-slate-800/85 pointer-events-none">
@@ -1041,7 +1727,8 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
 
                         {/* Uploaded cockpit anchored at bottom 56% with Ambient LED strips overlay */}
                         <div
-                          className="absolute inset-x-0 bottom-0 h-[56%] overflow-hidden pointer-events-none"
+                          ref={cockpitImgBoxRef}
+                          className="absolute inset-x-0 bottom-0 h-[56%] overflow-hidden"
                           style={{
                             WebkitMaskImage:
                               'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.65) 12%, #000 22%, #000 100%)',
@@ -1052,63 +1739,75 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                           <img
                             src={cockpitPhoto.dataUrl}
                             alt="Podgląd dopasowania kokpitu"
-                            className="w-full h-full object-cover object-bottom"
+                            draggable={false}
+                            className="w-full h-full object-cover object-bottom pointer-events-none"
                           />
                           {ambientCaps.hasAmbientLighting &&
                             ledCfg.enabled &&
                             ledCfg.zones
                               .filter((z) => z.enabled)
                               .map((zone) => {
-                                const opacity = Math.max(0.3, ledCfg.brightnessPct / 100);
                                 const isSel =
                                   cockpitStudioTab === 'led' && zone.id === activeLedZone.id;
-                                if (zone.id === 'footwell') {
-                                  return (
-                                    <div
-                                      key={zone.id}
-                                      style={{
-                                        left: `${zone.xPct}%`,
-                                        top: `${zone.yPct}%`,
-                                        width: `${zone.widthPct}%`,
-                                        height: '18%',
-                                        transform: `translate(-50%, -50%) rotate(${zone.angleDeg}deg)`,
-                                        background: `radial-gradient(ellipse at center, ${ledCfg.colorHex}cc 0%, transparent 72%)`,
-                                        opacity: opacity * 0.75,
-                                        outline: isSel ? '1px dashed rgba(255,255,255,0.75)' : undefined,
-                                      }}
-                                      className="absolute rounded-full"
-                                    />
-                                  );
-                                }
+                                const previewEff = resolveAmbientForTimeOfDay(
+                                  ledCfg,
+                                  ledPreviewPhase || currentLightingPhase
+                                );
                                 return (
-                                  <div
+                                  <RealisticAmbientLedStrip
                                     key={zone.id}
-                                    style={{
-                                      left: `${zone.xPct}%`,
-                                      top: `${zone.yPct}%`,
-                                      width: `${zone.widthPct}%`,
-                                      height: '3px',
-                                      transform: `translate(-50%, -50%) rotate(${zone.angleDeg}deg)`,
-                                      background: `linear-gradient(90deg, transparent 0%, ${ledCfg.colorHex} 14%, #ffffff 50%, ${ledCfg.colorHex} 86%, transparent 100%)`,
-                                      boxShadow: `0 0 8px ${ledCfg.colorHex}, 0 0 14px ${ledCfg.colorHex}`,
-                                      opacity,
-                                      outline: isSel ? '1px solid rgba(255,255,255,0.85)' : undefined,
-                                    }}
-                                    className="absolute rounded-full"
+                                    zone={zone}
+                                    colorHex={ledCfg.colorHex}
+                                    colorMode={ledCfg.colorMode}
+                                    secondaryColorHex={ledCfg.secondaryColorHex}
+                                    tertiaryColorHex={ledCfg.tertiaryColorHex}
+                                    mode={previewEff.mode}
+                                    pulseSpeedPct={previewEff.pulseSpeedPct}
+                                    brightnessPct={previewEff.brightnessPct}
+                                    isNight={(ledPreviewPhase || currentLightingPhase) !== 'day'}
+                                    isPreview
+                                    isSelected={isSel}
+                                    interactive={cockpitStudioTab === 'led'}
+                                    onBodyPointerDown={(e) => beginLedBodyDrag(e, zone.id)}
+                                    onHandlePointerDown={(e, end) =>
+                                      beginLedHandleDrag(e, zone.id, end)
+                                    }
                                   />
                                 );
                               })}
                         </div>
 
+                        {/* Top Digital Cluster Preview (km/h / bieg / silnik / paliwo) */}
+                        <div
+                          onPointerDown={beginClusterDrag}
+                          style={{
+                            left: `${clusterCfg.xPct}%`,
+                            top: `${clusterCfg.yPct}%`,
+                            transform: `translate(-50%, -50%) scale(${(clusterCfg.scalePct || 100) / 100})`,
+                          }}
+                          className={`absolute z-20 px-1.5 py-0.5 rounded-md border bg-slate-950/90 text-[6px] font-mono text-white whitespace-nowrap shadow-md flex items-center gap-1 touch-none cursor-grab active:cursor-grabbing ${
+                            cockpitStudioTab === 'cluster'
+                              ? 'border-emerald-400 ring-1 ring-emerald-400'
+                              : 'border-slate-500/80 opacity-85'
+                          }`}
+                        >
+                          <span className="font-bold">72</span>
+                          <span className="text-slate-400">km/h</span>
+                          <span className="text-sky-300 font-bold">D3</span>
+                          <span className="text-amber-300">2.4k</span>
+                          <span className="text-emerald-300">78%</span>
+                        </div>
+
                         {/* Top Mirror Preview */}
                         {mirrorsCfg.center?.enabled && (
                           <div
+                            onPointerDown={(e) => beginMirrorDrag(e, 'center')}
                             style={{
                               left: `${mirrorsCfg.center.xPct}%`,
                               top: `${mirrorsCfg.center.yPct}%`,
                               transform: `translate(-50%, -50%) scale(${(mirrorsCfg.center.scalePct || 100) / 100})`,
                             }}
-                            className={`absolute w-14 h-4.5 rounded-md border bg-slate-950/90 overflow-hidden flex items-center justify-center pointer-events-none ${
+                            className={`absolute z-10 w-14 h-4.5 rounded-md border bg-slate-950/90 overflow-hidden flex items-center justify-center touch-none cursor-grab active:cursor-grabbing ${
                               cockpitStudioTab === 'mirrors' && activeMirrorKey === 'center'
                                 ? 'border-amber-400 ring-1 ring-amber-400'
                                 : 'border-slate-500'
@@ -1118,10 +1817,11 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                               <img
                                 src={mirrorCenterPhoto.dataUrl}
                                 alt="Lusterko górne"
-                                className="w-full h-full object-cover"
+                                draggable={false}
+                                className="w-full h-full object-cover pointer-events-none"
                               />
                             ) : (
-                              <span className="text-[6px] font-mono text-sky-300">GÓRNE</span>
+                              <span className="text-[6px] font-mono text-sky-300 pointer-events-none">GÓRNE</span>
                             )}
                           </div>
                         )}
@@ -1129,13 +1829,16 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                         {/* Left Mirror Preview */}
                         {mirrorsCfg.left?.enabled && (
                           <div
+                            onPointerDown={(e) => beginMirrorDrag(e, 'left')}
                             style={{
                               left: `${mirrorsCfg.left.xPct}%`,
                               top: `${mirrorsCfg.left.yPct}%`,
                               transform: `translate(-50%, -50%) scale(${(mirrorsCfg.left.scalePct || 100) / 100})`,
                             }}
-                            className={`absolute w-9 h-6 rounded-l-lg rounded-r-sm border bg-slate-950/90 overflow-hidden flex items-center justify-center pointer-events-none ${
-                              cockpitStudioTab === 'mirrors' && activeMirrorKey === 'left'
+                            className={`absolute z-10 w-9 h-6 rounded-l-lg rounded-r-sm border bg-slate-950/90 overflow-hidden flex items-center justify-center touch-none cursor-grab active:cursor-grabbing ${
+                              cockpitStudioTab === 'mirrors' &&
+                              (activeMirrorKey === 'left' ||
+                                (isSideMirrorsPaired && activeMirrorKey === 'right'))
                                 ? 'border-amber-400 ring-1 ring-amber-400'
                                 : 'border-slate-500'
                             }`}
@@ -1144,10 +1847,11 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                               <img
                                 src={mirrorLeftPhoto.dataUrl}
                                 alt="Lusterko lewe"
-                                className="w-full h-full object-cover"
+                                draggable={false}
+                                className="w-full h-full object-cover pointer-events-none"
                               />
                             ) : (
-                              <span className="text-[6px] font-mono text-sky-300">L</span>
+                              <span className="text-[6px] font-mono text-sky-300 pointer-events-none">L</span>
                             )}
                           </div>
                         )}
@@ -1155,13 +1859,16 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                         {/* Right Mirror Preview */}
                         {mirrorsCfg.right?.enabled && (
                           <div
+                            onPointerDown={(e) => beginMirrorDrag(e, 'right')}
                             style={{
                               left: `${mirrorsCfg.right.xPct}%`,
                               top: `${mirrorsCfg.right.yPct}%`,
                               transform: `translate(-50%, -50%) scale(${(mirrorsCfg.right.scalePct || 100) / 100})`,
                             }}
-                            className={`absolute w-9 h-6 rounded-r-lg rounded-l-sm border bg-slate-950/90 overflow-hidden flex items-center justify-center pointer-events-none ${
-                              cockpitStudioTab === 'mirrors' && activeMirrorKey === 'right'
+                            className={`absolute z-10 w-9 h-6 rounded-r-lg rounded-l-sm border bg-slate-950/90 overflow-hidden flex items-center justify-center touch-none cursor-grab active:cursor-grabbing ${
+                              cockpitStudioTab === 'mirrors' &&
+                              (activeMirrorKey === 'right' ||
+                                (isSideMirrorsPaired && activeMirrorKey === 'left'))
                                 ? 'border-amber-400 ring-1 ring-amber-400'
                                 : 'border-slate-500'
                             }`}
@@ -1170,10 +1877,11 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                               <img
                                 src={mirrorRightPhoto.dataUrl}
                                 alt="Lusterko prawe"
-                                className="w-full h-full object-cover"
+                                draggable={false}
+                                className="w-full h-full object-cover pointer-events-none"
                               />
                             ) : (
-                              <span className="text-[6px] font-mono text-sky-300">P</span>
+                              <span className="text-[6px] font-mono text-sky-300 pointer-events-none">P</span>
                             )}
                           </div>
                         )}
@@ -1181,6 +1889,7 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                         {/* MMI Screen Preview */}
                         {mmiCfg.enabled && (
                           <div
+                            onPointerDown={beginMmiDrag}
                             style={{
                               left: `${mmiCfg.xPct}%`,
                               top: `${mmiCfg.yPct}%`,
@@ -1188,14 +1897,14 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                               borderColor:
                                 cockpitStudioTab === 'mmi' ? '#f59e0b' : ledCfg.colorHex,
                             }}
-                            className="absolute w-16 h-9 rounded-md border bg-slate-950/95 px-1 py-0.5 flex flex-col justify-between pointer-events-none shadow-md"
+                            className="absolute z-10 w-16 h-9 rounded-md border bg-slate-950/95 px-1 py-0.5 flex flex-col justify-between shadow-md touch-none cursor-grab active:cursor-grabbing"
                           >
-                            <div className="flex items-center justify-between text-[5px] font-mono text-cyan-300">
+                            <div className="flex items-center justify-between text-[5px] font-mono text-cyan-300 pointer-events-none">
                               <span>MMI</span>
                               <span>GPS</span>
                             </div>
-                            <div className="h-1 rounded bg-emerald-400/70 w-3/4" />
-                            <span className="text-[5px] font-mono text-slate-300 truncate">
+                            <div className="h-1 rounded bg-emerald-400/70 w-3/4 pointer-events-none" />
+                            <span className="text-[5px] font-mono text-slate-300 truncate pointer-events-none">
                               {selectedVehicle.brand}
                             </span>
                           </div>
@@ -1203,48 +1912,102 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                       </div>
 
                       {/* Configurator Section Tabs */}
-                      <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-200/80 dark:bg-slate-900 p-0.5">
+                      <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-200/80 dark:bg-slate-900 p-0.5">
                         <button
                           type="button"
                           onClick={() => setCockpitStudioTab('mirrors')}
-                          className={`min-h-[32px] rounded-md text-[10.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                          className={`min-h-[32px] rounded-md text-[10px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
                             cockpitStudioTab === 'mirrors'
                               ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
                               : 'text-slate-600 dark:text-slate-400'
                           }`}
                         >
-                          <Move className="w-3 h-3" />
-                          Lusterka
+                          <Move className="w-3 h-3 shrink-0" />
+                          <span className="truncate">Lusterka</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => setCockpitStudioTab('mmi')}
-                          className={`min-h-[32px] rounded-md text-[10.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                          className={`min-h-[32px] rounded-md text-[10px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
                             cockpitStudioTab === 'mmi'
                               ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
                               : 'text-slate-600 dark:text-slate-400'
                           }`}
                         >
-                          <Monitor className="w-3 h-3" />
-                          Ekran MMI
+                          <Monitor className="w-3 h-3 shrink-0" />
+                          <span className="truncate">MMI</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => setCockpitStudioTab('led')}
-                          className={`min-h-[32px] rounded-md text-[10.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                          className={`min-h-[32px] rounded-md text-[10px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
                             cockpitStudioTab === 'led'
                               ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
                               : 'text-slate-600 dark:text-slate-400'
                           }`}
                         >
-                          <Lightbulb className="w-3 h-3" />
-                          Paski LED
+                          <Lightbulb className="w-3 h-3 shrink-0" />
+                          <span className="truncate">LED</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCockpitStudioTab('cluster')}
+                          className={`min-h-[32px] rounded-md text-[10px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                            cockpitStudioTab === 'cluster'
+                              ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          <Gauge className="w-3 h-3 shrink-0" />
+                          <span className="truncate">Licznik</span>
                         </button>
                       </div>
 
                       {/* TAB 1: MIRRORS (LEFT, RIGHT, CENTER) */}
                       {cockpitStudioTab === 'mirrors' && (
                         <div className="space-y-2">
+                          <label className="flex items-center justify-between gap-2 rounded-lg border border-sky-200 dark:border-sky-900/70 bg-sky-50/70 dark:bg-sky-950/35 px-2 py-1.5 text-[10px] font-semibold text-sky-900 dark:text-sky-200 cursor-pointer">
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <Link2 className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                              <span className="truncate">
+                                Sparuj lusterka boczne (L ↔ P symetrycznie)
+                              </span>
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={isSideMirrorsPaired}
+                              onChange={(e) => {
+                                const enabled = e.target.checked;
+                                updateSelectedSceneryConfig(selectedVehicle.id, (prev) => {
+                                  const refKey: 'left' | 'right' =
+                                    activeMirrorKey === 'right' ? 'right' : 'left';
+                                  const otherKey: 'left' | 'right' =
+                                    refKey === 'left' ? 'right' : 'left';
+                                  const refMirror = prev.mirrors![refKey]!;
+                                  if (!enabled) {
+                                    return { ...prev, pairSideMirrors: false };
+                                  }
+                                  return {
+                                    ...prev,
+                                    pairSideMirrors: true,
+                                    mirrors: {
+                                      ...prev.mirrors,
+                                      [otherKey]: {
+                                        ...prev.mirrors![otherKey]!,
+                                        xPct: Math.round(
+                                          Math.max(3, Math.min(97, 100 - refMirror.xPct))
+                                        ),
+                                        yPct: refMirror.yPct,
+                                        scalePct: refMirror.scalePct,
+                                      },
+                                    },
+                                  };
+                                });
+                              }}
+                              className="rounded shrink-0"
+                            />
+                          </label>
+
                           <div className="grid grid-cols-3 gap-1">
                             {(
                               [
@@ -1254,7 +2017,11 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                               ] as const
                             ).map((item) => {
                               const cfg = mirrorsCfg[item.k]!;
-                              const isActive = activeMirrorKey === item.k;
+                              const isActive =
+                                activeMirrorKey === item.k ||
+                                (isSideMirrorsPaired &&
+                                  (item.k === 'left' || item.k === 'right') &&
+                                  (activeMirrorKey === 'left' || activeMirrorKey === 'right'));
                               return (
                                 <button
                                   key={item.k}
@@ -1376,16 +2143,11 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                                       max={97}
                                       value={activeMirror.xPct}
                                       onChange={(e) =>
-                                        updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
-                                          ...prev,
-                                          mirrors: {
-                                            ...prev.mirrors,
-                                            [activeMirrorKey]: {
-                                              ...prev.mirrors![activeMirrorKey]!,
-                                              xPct: Number(e.target.value),
-                                            },
-                                          },
-                                        }))
+                                        updateSelectedSceneryConfig(selectedVehicle.id, (prev) =>
+                                          applyMirrorUpdate(prev, activeMirrorKey, {
+                                            xPct: Number(e.target.value),
+                                          })
+                                        )
                                       }
                                       className="w-full"
                                     />
@@ -1401,16 +2163,11 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                                       max={88}
                                       value={activeMirror.yPct}
                                       onChange={(e) =>
-                                        updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
-                                          ...prev,
-                                          mirrors: {
-                                            ...prev.mirrors,
-                                            [activeMirrorKey]: {
-                                              ...prev.mirrors![activeMirrorKey]!,
-                                              yPct: Number(e.target.value),
-                                            },
-                                          },
-                                        }))
+                                        updateSelectedSceneryConfig(selectedVehicle.id, (prev) =>
+                                          applyMirrorUpdate(prev, activeMirrorKey, {
+                                            yPct: Number(e.target.value),
+                                          })
+                                        )
                                       }
                                       className="w-full"
                                     />
@@ -1426,16 +2183,11 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                                       max={145}
                                       value={activeMirror.scalePct}
                                       onChange={(e) =>
-                                        updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
-                                          ...prev,
-                                          mirrors: {
-                                            ...prev.mirrors,
-                                            [activeMirrorKey]: {
-                                              ...prev.mirrors![activeMirrorKey]!,
-                                              scalePct: Number(e.target.value),
-                                            },
-                                          },
-                                        }))
+                                        updateSelectedSceneryConfig(selectedVehicle.id, (prev) =>
+                                          applyMirrorUpdate(prev, activeMirrorKey, {
+                                            scalePct: Number(e.target.value),
+                                          })
+                                        )
                                       }
                                       className="w-full"
                                     />
@@ -1492,8 +2244,8 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                               </span>
                               <input
                                 type="range"
-                                min={15}
-                                max={85}
+                                min={12}
+                                max={88}
                                 value={mmiCfg.xPct}
                                 onChange={(e) =>
                                   updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
@@ -1511,8 +2263,8 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                               </span>
                               <input
                                 type="range"
-                                min={35}
-                                max={86}
+                                min={30}
+                                max={88}
                                 value={mmiCfg.yPct}
                                 onChange={(e) =>
                                   updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
@@ -1593,64 +2345,56 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                                 </div>
                               </div>
 
-                              {/* Preset Color Swatches */}
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {ledPresets.map((hex) => {
-                                  const selected =
-                                    ledCfg.colorHex.toLowerCase() === hex.toLowerCase();
-                                  return (
-                                    <button
-                                      key={hex}
-                                      type="button"
-                                      onClick={() =>
-                                        updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
-                                          ...prev,
-                                          ambientLed: {
-                                            ...prev.ambientLed!,
-                                            enabled: true,
-                                            colorHex: hex,
-                                          },
-                                        }))
-                                      }
-                                      aria-label={`Kolor LED ${hex}`}
-                                      className={`w-5 h-5 rounded-full border cursor-pointer transition-transform ${
-                                        selected
-                                          ? 'scale-115 border-slate-900 dark:border-white ring-2 ring-sky-500/60'
-                                          : 'border-white/40'
-                                      }`}
-                                      style={{
-                                        backgroundColor: hex,
-                                        boxShadow: `0 0 6px ${hex}99`,
-                                      }}
-                                    />
-                                  );
-                                })}
-                                <label className="ml-auto flex items-center gap-1.5 text-[9.5px] font-mono text-slate-500">
-                                  <span>Moc {ledCfg.brightnessPct}%</span>
-                                  <input
-                                    type="range"
-                                    min={25}
-                                    max={100}
-                                    value={ledCfg.brightnessPct}
-                                    onChange={(e) =>
+                              <p className="text-[9.5px] text-sky-700 dark:text-sky-300 bg-sky-50/80 dark:bg-sky-950/40 rounded-md px-2 py-1">
+                                Przesuwaj pasek palcem na podglądzie — kółka na końcach zmieniają długość i kąt.
+                              </p>
+
+                              {/* Advanced Color, Gradient Palette, Time-of-Day & Pulsing Modes */}
+                              <AmbientLedStylePanel
+                                ledCfg={ledCfg}
+                                variant="phone"
+                                currentPhase={currentLightingPhase}
+                                previewPhase={ledPreviewPhase}
+                                onPreviewPhaseChange={setLedPreviewPhase}
+                                onPatchLed={(patch) =>
+                                  updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                    ...prev,
+                                    ambientLed: {
+                                      ...prev.ambientLed!,
+                                      ...patch,
+                                    },
+                                  }))
+                                }
+                              />
+
+                              {/* Interior LED Zone Selectors */}
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="text-[10px] font-semibold text-slate-700 dark:text-slate-300">
+                                    Strefy LED w kokpicie:
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const defaults = createDefaultCustomAmbientLedZones();
+                                      const def = defaults.find((d) => d.id === activeLedZone.id);
+                                      if (!def) return;
                                       updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
                                         ...prev,
                                         ambientLed: {
                                           ...prev.ambientLed!,
-                                          brightnessPct: Number(e.target.value),
+                                          zones: prev.ambientLed!.zones.map((z) =>
+                                            z.id === activeLedZone.id ? { ...def, enabled: z.enabled } : z
+                                          ),
                                         },
-                                      }))
-                                    }
-                                    className="w-16"
-                                  />
-                                </label>
-                              </div>
-
-                              {/* Interior LED Zone Selectors */}
-                              <div className="space-y-1">
-                                <p className="text-[10px] font-semibold text-slate-700 dark:text-slate-300">
-                                  Gdzie mają świecić paski LED (kliknij strefę, aby dopasować):
-                                </p>
+                                      }));
+                                    }}
+                                    className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-[9px] font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  >
+                                    <RotateCcw className="w-2.5 h-2.5" />
+                                    Resetuj strefę
+                                  </button>
+                                </div>
                                 <div className="grid grid-cols-2 gap-1">
                                   {ledCfg.zones.map((zone) => {
                                     const isActiveZone = activeLedZone.id === zone.id;
@@ -1712,8 +2456,8 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                                   </span>
                                   <input
                                     type="range"
-                                    min={5}
-                                    max={95}
+                                    min={4}
+                                    max={96}
                                     value={activeLedZone.xPct}
                                     onChange={(e) =>
                                       updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
@@ -1738,8 +2482,8 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                                   </span>
                                   <input
                                     type="range"
-                                    min={5}
-                                    max={95}
+                                    min={4}
+                                    max={96}
                                     value={activeLedZone.yPct}
                                     onChange={(e) =>
                                       updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
@@ -1765,7 +2509,7 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                                   <input
                                     type="range"
                                     min={10}
-                                    max={85}
+                                    max={92}
                                     value={activeLedZone.widthPct}
                                     onChange={(e) =>
                                       updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
@@ -1790,8 +2534,8 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                                   </span>
                                   <input
                                     type="range"
-                                    min={-45}
-                                    max={45}
+                                    min={-65}
+                                    max={65}
                                     value={activeLedZone.angleDeg}
                                     onChange={(e) =>
                                       updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
@@ -1812,6 +2556,121 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                               </div>
                             </>
                           )}
+                        </div>
+                      )}
+
+                      {/* TAB 4: TOP DIGITAL CLUSTER (KM/H / GEAR / ENGINE / FUEL) */}
+                      {cockpitStudioTab === 'cluster' && (
+                        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[10.5px] font-semibold text-slate-800 dark:text-slate-200">
+                              Wyświetlacz na górze (km/h · bieg · silnik · paliwo)
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                  ...prev,
+                                  topCluster: { xPct: 50, yPct: 10, scalePct: 100 },
+                                }))
+                              }
+                              className="min-h-[26px] px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 text-[9.5px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Resetuj
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-4 gap-1">
+                            {clusterPresets.map((p) => (
+                              <button
+                                key={p.label}
+                                type="button"
+                                onClick={() =>
+                                  updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                    ...prev,
+                                    topCluster: {
+                                      ...(prev.topCluster || { xPct: 50, yPct: 10, scalePct: 100 }),
+                                      xPct: p.xPct,
+                                      yPct: p.yPct,
+                                    },
+                                  }))
+                                }
+                                className="px-1 py-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-[9px] font-semibold truncate cursor-pointer"
+                              >
+                                {p.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2 text-[9.5px] font-mono">
+                            <label className="space-y-0.5">
+                              <span className="flex justify-between text-slate-500">
+                                <span>Pozycja X</span>
+                                <span>{clusterCfg.xPct}%</span>
+                              </span>
+                              <input
+                                type="range"
+                                min={8}
+                                max={92}
+                                value={clusterCfg.xPct}
+                                onChange={(e) =>
+                                  updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                    ...prev,
+                                    topCluster: {
+                                      ...(prev.topCluster || { xPct: 50, yPct: 10, scalePct: 100 }),
+                                      xPct: Number(e.target.value),
+                                    },
+                                  }))
+                                }
+                                className="w-full"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="flex justify-between text-slate-500">
+                                <span>Pozycja Y</span>
+                                <span>{clusterCfg.yPct}%</span>
+                              </span>
+                              <input
+                                type="range"
+                                min={6}
+                                max={88}
+                                value={clusterCfg.yPct}
+                                onChange={(e) =>
+                                  updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                    ...prev,
+                                    topCluster: {
+                                      ...(prev.topCluster || { xPct: 50, yPct: 10, scalePct: 100 }),
+                                      yPct: Number(e.target.value),
+                                    },
+                                  }))
+                                }
+                                className="w-full"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="flex justify-between text-slate-500">
+                                <span>Rozmiar</span>
+                                <span>{clusterCfg.scalePct}%</span>
+                              </span>
+                              <input
+                                type="range"
+                                min={65}
+                                max={135}
+                                value={clusterCfg.scalePct}
+                                onChange={(e) =>
+                                  updateSelectedSceneryConfig(selectedVehicle.id, (prev) => ({
+                                    ...prev,
+                                    topCluster: {
+                                      ...(prev.topCluster || { xPct: 50, yPct: 10, scalePct: 100 }),
+                                      scalePct: Number(e.target.value),
+                                    },
+                                  }))
+                                }
+                                className="w-full"
+                              />
+                            </label>
+                          </div>
                         </div>
                       )}
                     </div>

@@ -11,6 +11,7 @@ import {
   Home,
   LogOut,
   MapPin,
+  Rewind,
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ import {
 import {
   getGarageCapacity,
   getHideoutStoredCash,
+  getMinRewindDate,
   getNetWorth,
   getPortfolioValue,
   getPropertyValue,
@@ -39,6 +41,7 @@ import {
   getTotalCarStashedCash,
   getTotalFamilyDebt,
   performSchoolOrLifeAction,
+  rewindDays,
   toggleContinueSchoolAfter18,
 } from '../game/engine';
 import {
@@ -57,6 +60,7 @@ interface OverviewViewProps {
   save: SaveGame;
   onUpdateSave: (next: SaveGame) => void;
   onAdvanceTime: (days: number, label: string) => void;
+  onRewindTime?: (unit: 'day' | 'month', label: string) => void;
   onNavigate: (tab: ActiveTab) => void;
   onOpenBank?: () => void;
   onOpenRealEstate?: () => void;
@@ -67,12 +71,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   save,
   onUpdateSave,
   onAdvanceTime,
+  onRewindTime,
   onNavigate,
   onOpenBank,
   onOpenRealEstate,
   onOpenMoveOutModal,
 }) => {
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const canRewindTime = !save.careerEnded && save.currentDate > getMinRewindDate(save);
+  const handleRewind = (unit: 'day' | 'month', label: string) => {
+    if (!canRewindTime) return;
+    if (onRewindTime) {
+      onRewindTime(unit, label);
+    } else {
+      onUpdateSave(rewindDays(save, unit, label));
+    }
+  };
 
   const age = getExactAge(save.birthDate, save.currentDate);
   const isAdult = age.years >= 18;
@@ -129,7 +143,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   const schoolSched = getNormalizedSchoolSchedule(save);
 
-  const moodInfo = getHappinessStageInfo(save.happiness, save.substances);
+  const moodInfo = getHappinessStageInfo(save.happiness, save.substances, save.arousalLevel);
   const anxietyVal = Math.round(typeof save.anxietyLevel === 'number' ? save.anxietyLevel : 0);
   const statRows = [
     { label: 'Energia', value: save.energy, max: 100, color: save.energy < 25 ? 'bg-red-600' : 'bg-emerald-600', unit: '/ 100' },
@@ -262,7 +276,27 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!canRewindTime}
+              onClick={() => handleRewind('month', 'Cofnięcie czasu: -1 miesiąc')}
+              title="Cofnij datę w grze o 1 miesiąc"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/90 dark:bg-amber-950/40 px-3.5 py-2.5 text-sm font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Rewind className="w-4 h-4" />
+              -1 miesiąc
+            </button>
+            <button
+              type="button"
+              disabled={!canRewindTime}
+              onClick={() => handleRewind('day', 'Cofnięcie czasu: -1 dzień')}
+              title="Cofnij datę w grze o 1 dzień"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/90 dark:bg-amber-950/40 px-3.5 py-2.5 text-sm font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Rewind className="w-4 h-4" />
+              -1 dzień
+            </button>
             <button
               type="button"
               onClick={() => onAdvanceTime(1, 'Przeskok czasu: +1 dzień')}

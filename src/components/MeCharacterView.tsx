@@ -182,8 +182,8 @@ export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
   };
 
   const moodInfo = useMemo(
-    () => getHappinessStageInfo(save.happiness, save.substances),
-    [save.happiness, save.substances]
+    () => getHappinessStageInfo(save.happiness, save.substances, save.arousalLevel),
+    [save.happiness, save.substances, save.arousalLevel]
   );
   const appearance = useMemo(() => getPlayerAppearance(save), [save]);
   const energyVisual = useMemo(

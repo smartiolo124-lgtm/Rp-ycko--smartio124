@@ -8,6 +8,11 @@ import {
   resolveCustomVehicleSceneryConfig,
 } from '../game/cars';
 import { CustomVehicleSceneryConfig } from '../game/types';
+import {
+  AmbientLightingPhase,
+  RealisticAmbientLedStrip,
+  resolveAmbientForTimeOfDay,
+} from './AmbientLedEffects';
 
 export type PolishRoadType = 'city' | 'national' | 'village' | 'highway';
 export type DriveStyle = 'eco' | 'normal' | 'sport';
@@ -37,6 +42,7 @@ export interface DriverCockpitOverlayProps {
   gasPressed: boolean;
   speedLimitKmh?: number;
   isNight?: boolean;
+  lightingPhase?: AmbientLightingPhase;
   bsmLeft?: boolean;
   bsmRight?: boolean;
   fcwWarning?: boolean;
@@ -85,6 +91,14 @@ export interface DriverCockpitOverlayProps {
   } | null;
   seatbeltProgressPct?: number;
   onToggleSeatbelt?: () => void;
+  passengerCompanion?: {
+    name: string;
+    roleLabel?: string;
+    shirtHex: string;
+    headHex: string;
+    avatarUrl?: string;
+    excited?: boolean;
+  } | null;
 }
 
 interface BrandCockpitProfile {
@@ -677,6 +691,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   gasPressed,
   speedLimitKmh,
   isNight = false,
+  lightingPhase,
   bsmLeft = false,
   bsmRight = false,
   fcwWarning = false,
@@ -721,11 +736,17 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   seatbeltAction = null,
   seatbeltProgressPct = 0,
   onToggleSeatbelt,
+  passengerCompanion = null,
 }) => {
   const resolvedHasDriveModes = hasDriveModes ?? carHasFactoryDriveModes(car);
   const ambientCaps = getCarAmbientLightingCapabilities(car);
   const resolvedScenery = resolveCustomVehicleSceneryConfig(customSceneryConfig ?? undefined, car);
   const activeAmbientConfig = ambientCaps.hasAmbientLighting ? resolvedScenery.ambientLed : null;
+  const resolvedLightingPhase: AmbientLightingPhase =
+    lightingPhase ?? (isNight ? 'night' : 'day');
+  const effectiveAmbientTime = activeAmbientConfig
+    ? resolveAmbientForTimeOfDay(activeAmbientConfig, resolvedLightingPhase)
+    : null;
   const effectiveAmbientHex =
     (activeAmbientConfig?.enabled ? activeAmbientConfig.colorHex : null) ||
     ambientHexOverride ||
@@ -829,8 +850,27 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   const renderTopDigitalCluster = (showAlerts: boolean) => {
     if (!cockpit3DLayout) return null;
     const absSpd = Math.round(Math.abs(speedKmh));
+    const tc = resolvedScenery.topCluster ?? { xPct: 50, yPct: 10, scalePct: 100 };
+    const isDefaultTopCluster =
+      Math.abs((tc.xPct ?? 50) - 50) < 0.5 &&
+      Math.abs((tc.yPct ?? 10) - 10) < 0.5 &&
+      Math.abs((tc.scalePct ?? 100) - 100) < 0.5;
     return (
-      <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[54px] sm:top-[62px] z-26 flex flex-col items-center gap-1 max-w-[94vw]">
+      <div
+        className={`pointer-events-none absolute z-26 flex flex-col items-center gap-1 max-w-[94vw] transition-all duration-150 ${
+          isDefaultTopCluster ? 'left-1/2 -translate-x-1/2 top-[54px] sm:top-[62px]' : ''
+        }`}
+        style={
+          isDefaultTopCluster
+            ? undefined
+            : {
+                left: `${Math.max(10, Math.min(90, tc.xPct))}%`,
+                top: `${Math.max(4, Math.min(82, tc.yPct))}%`,
+                transform: `translate(-50%, -50%) scale(${Math.max(0.7, Math.min(1.35, (tc.scalePct || 100) / 100))})`,
+                transformOrigin: 'center center',
+              }
+        }
+      >
         <div
           className={`pointer-events-auto flex items-center gap-2 sm:gap-3 rounded-2xl border px-2.5 sm:px-3.5 py-1 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.68)] ${
             isFuelEmpty
@@ -854,6 +894,23 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
               km/h{speedKmh < -0.5 ? ' R' : ''}
             </span>
           </div>
+
+          {passengerCompanion && (
+            <>
+              <div className="h-5 w-px bg-white/15 shrink-0" />
+              <div
+                className={`flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[9px] font-bold shrink-0 ${
+                  passengerCompanion.excited
+                    ? 'border-rose-400/80 bg-rose-950/90 text-rose-100'
+                    : 'border-pink-400/60 bg-pink-950/80 text-pink-100'
+                }`}
+                title={`${passengerCompanion.roleLabel ?? 'Partnerka'}: ${passengerCompanion.name} — w pojeździe`}
+              >
+                <span>{passengerCompanion.excited ? '🔥' : '❤️'}</span>
+                <span className="truncate max-w-[115px]">W pojeździe: {passengerCompanion.name}</span>
+              </div>
+            </>
+          )}
 
           <div className="h-5 w-px bg-white/15 shrink-0" />
 
@@ -1276,49 +1333,25 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
             }}
           />
 
-          {/* Interior Ambient LED Strips (only if vehicle possesses ambient lighting) */}
+          {/* Interior Ambient LED Strips (realistic OEM recessed fiber-optic glow, gradients & pulse modes synced with vehicle settings) */}
           {customLed?.enabled &&
             customLed.zones
               .filter((z) => z.enabled)
-              .map((zone) => {
-                const intensity = Math.max(
-                  0.25,
-                  Math.min(1, (customLed.brightnessPct / 100) * (isNight ? 1.0 : 0.72))
-                );
-                if (zone.id === 'footwell') {
-                  return (
-                    <div
-                      key={zone.id}
-                      className="absolute pointer-events-none rounded-full transition-all duration-300"
-                      style={{
-                        left: `${zone.xPct}%`,
-                        top: `${zone.yPct}%`,
-                        width: `${zone.widthPct}%`,
-                        height: '22%',
-                        transform: `translate(-50%, -50%) rotate(${zone.angleDeg}deg)`,
-                        background: `radial-gradient(ellipse at center, ${customLed.colorHex}b8 0%, ${customLed.colorHex}33 45%, transparent 76%)`,
-                        opacity: intensity * 0.85,
-                      }}
-                    />
-                  );
-                }
-                return (
-                  <div
-                    key={zone.id}
-                    className="absolute pointer-events-none rounded-full transition-all duration-300"
-                    style={{
-                      left: `${zone.xPct}%`,
-                      top: `${zone.yPct}%`,
-                      width: `${zone.widthPct}%`,
-                      height: isNight ? '4px' : '3px',
-                      transform: `translate(-50%, -50%) rotate(${zone.angleDeg}deg)`,
-                      background: `linear-gradient(90deg, transparent 0%, ${customLed.colorHex} 14%, #ffffff 50%, ${customLed.colorHex} 86%, transparent 100%)`,
-                      boxShadow: `0 0 10px ${customLed.colorHex}, 0 0 22px ${customLed.colorHex}`,
-                      opacity: intensity,
-                    }}
-                  />
-                );
-              })}
+              .map((zone) => (
+                <RealisticAmbientLedStrip
+                  key={zone.id}
+                  zone={zone}
+                  colorHex={customLed.colorHex}
+                  colorMode={customLed.colorMode}
+                  secondaryColorHex={customLed.secondaryColorHex}
+                  tertiaryColorHex={customLed.tertiaryColorHex}
+                  mode={effectiveAmbientTime?.mode ?? customLed.mode}
+                  pulseSpeedPct={effectiveAmbientTime?.pulseSpeedPct ?? customLed.pulseSpeedPct}
+                  rpmRatio={rpmRatio}
+                  brightnessPct={effectiveAmbientTime?.brightnessPct ?? customLed.brightnessPct}
+                  isNight={resolvedLightingPhase !== 'day'}
+                />
+              ))}
 
           <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/95 via-slate-950/55 to-transparent" />
         </div>
@@ -2573,7 +2606,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
           }}
         />
 
-        {/* Ambient Interior Light Strip(s) (Built-in 3D Cockpit synced with vehicle ambient capabilities & selected zones) */}
+        {/* Ambient Interior Light Strip(s) (Built-in 3D Cockpit — realistic OEM recessed fiber-optic glow, gradients & pulse modes synced with user zones) */}
         {(ambientCaps.hasAmbientLighting
           ? activeAmbientConfig?.enabled !== false
           : profile.isDigital ||
@@ -2582,60 +2615,46 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
             profile.isGolfR ||
             effectiveAmbientHex) && (
           <>
-            {(!activeAmbientConfig ||
-              activeAmbientConfig.zones.some((z) => z.id === 'dash_upper' && z.enabled)) && (
-              <div
-                className="absolute inset-x-8 top-2.5 h-[2px] rounded-full opacity-90 transition-colors duration-300"
-                style={{
-                  background: `linear-gradient(90deg, transparent 0%, ${profile.ambientHex} 18%, ${profile.ambientHex} 82%, transparent 100%)`,
-                  boxShadow: `0 0 10px ${profile.ambientHex}`,
-                }}
-              />
-            )}
-            {activeAmbientConfig?.zones.some((z) => z.id === 'dash_lower' && z.enabled) && (
-              <div
-                className="absolute inset-x-14 top-12 h-[2px] rounded-full opacity-80 transition-colors duration-300"
-                style={{
-                  background: `linear-gradient(90deg, transparent 0%, ${profile.ambientHex} 20%, ${profile.ambientHex} 80%, transparent 100%)`,
-                  boxShadow: `0 0 9px ${profile.ambientHex}`,
-                }}
-              />
-            )}
-            {activeAmbientConfig?.zones.some((z) => z.id === 'door_left' && z.enabled) && (
-              <div
-                className="absolute left-1.5 top-5 bottom-8 w-[2.5px] rounded-full opacity-85"
-                style={{
-                  background: `linear-gradient(180deg, transparent 0%, ${profile.ambientHex} 20%, ${profile.ambientHex} 80%, transparent 100%)`,
-                  boxShadow: `0 0 10px ${profile.ambientHex}`,
-                }}
-              />
-            )}
-            {activeAmbientConfig?.zones.some((z) => z.id === 'door_right' && z.enabled) && (
-              <div
-                className="absolute right-1.5 top-5 bottom-8 w-[2.5px] rounded-full opacity-85"
-                style={{
-                  background: `linear-gradient(180deg, transparent 0%, ${profile.ambientHex} 20%, ${profile.ambientHex} 80%, transparent 100%)`,
-                  boxShadow: `0 0 10px ${profile.ambientHex}`,
-                }}
-              />
-            )}
-            {activeAmbientConfig?.zones.some((z) => z.id === 'center_console' && z.enabled) && (
-              <div
-                className="hidden sm:block absolute left-1/2 -translate-x-1/2 bottom-2 w-40 h-[2px] rounded-full opacity-80"
-                style={{
-                  background: `linear-gradient(90deg, transparent 0%, ${profile.ambientHex} 25%, ${profile.ambientHex} 75%, transparent 100%)`,
-                  boxShadow: `0 0 10px ${profile.ambientHex}`,
-                }}
-              />
-            )}
-            {activeAmbientConfig?.zones.some((z) => z.id === 'footwell' && z.enabled) && (
-              <div
-                className="absolute left-[18%] bottom-0 w-44 h-10 rounded-full pointer-events-none opacity-55"
-                style={{
-                  background: `radial-gradient(ellipse at bottom, ${profile.ambientHex}aa 0%, transparent 72%)`,
-                }}
-              />
-            )}
+            {activeAmbientConfig
+              ? activeAmbientConfig.zones
+                  .filter((z) => z.enabled)
+                  .map((zone) => (
+                    <RealisticAmbientLedStrip
+                      key={zone.id}
+                      zone={zone}
+                      colorHex={activeAmbientConfig.colorHex || profile.ambientHex}
+                      colorMode={activeAmbientConfig.colorMode}
+                      secondaryColorHex={activeAmbientConfig.secondaryColorHex}
+                      tertiaryColorHex={activeAmbientConfig.tertiaryColorHex}
+                      mode={effectiveAmbientTime?.mode ?? activeAmbientConfig.mode}
+                      pulseSpeedPct={
+                        effectiveAmbientTime?.pulseSpeedPct ?? activeAmbientConfig.pulseSpeedPct
+                      }
+                      rpmRatio={rpmRatio}
+                      brightnessPct={
+                        effectiveAmbientTime?.brightnessPct ??
+                        activeAmbientConfig.brightnessPct ??
+                        85
+                      }
+                      isNight={resolvedLightingPhase !== 'day'}
+                    />
+                  ))
+              : (
+                  <RealisticAmbientLedStrip
+                    zone={{
+                      id: 'dash_upper',
+                      label: 'Deska górna',
+                      enabled: true,
+                      xPct: 50,
+                      yPct: 12,
+                      widthPct: 76,
+                      angleDeg: 0,
+                    }}
+                    colorHex={profile.ambientHex}
+                    brightnessPct={isNight ? 80 : 55}
+                    isNight={isNight}
+                  />
+                )}
           </>
         )}
 
@@ -3128,33 +3147,62 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
             )}
           </div>
 
-          {/* RIGHT ZONE (Passenger Air Vent & Dash Trim): 6% subtle edge on portrait mobile, 17% full on sm+ */}
-          <div className="w-[6%] sm:w-[17%] h-full flex flex-col justify-between pb-10 sm:pb-6 pt-1 overflow-hidden">
+          {/* RIGHT ZONE (Passenger Seat Companion / Air Vent & Dash Trim): 6% subtle edge on portrait mobile, 17% full on sm+ */}
+          <div className="relative w-[6%] sm:w-[17%] h-full flex flex-col justify-between pb-10 sm:pb-6 pt-1 overflow-hidden">
             <div className="h-3.5 rounded border border-slate-700/80 bg-[#080b11] flex flex-col justify-evenly px-1">
               <div className="h-[1px] bg-slate-600" />
               <div className="h-[1px] bg-slate-600" />
             </div>
-            <div className="hidden sm:block rounded-lg border border-slate-700/70 bg-[#0d111a] p-2 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="text-[9px] font-semibold text-slate-200 truncate">
-                  {car.config.trimName}
-                </span>
-                <span
-                  className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0"
-                  style={{ backgroundColor: car.config.paintHex }}
-                />
+            {passengerCompanion ? (
+              <div className="hidden sm:flex flex-col justify-between rounded-lg border border-rose-400/60 bg-rose-950/75 p-2 space-y-1 shadow-lg">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {passengerCompanion.avatarUrl ? (
+                    <img
+                      src={passengerCompanion.avatarUrl}
+                      alt={passengerCompanion.name}
+                      className="w-6 h-6 rounded-md object-cover border border-rose-300/70 shrink-0"
+                    />
+                  ) : (
+                    <div
+                      className="w-6 h-6 rounded-md border border-rose-300/70 flex items-center justify-center text-[10px] shrink-0"
+                      style={{ backgroundColor: passengerCompanion.shirtHex }}
+                    >
+                      ❤️
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-[8.5px] font-extrabold text-rose-100 truncate">
+                      {passengerCompanion.name}
+                    </p>
+                    <p className="text-[7px] font-bold text-rose-300 truncate">
+                      {passengerCompanion.excited ? '🔥 Podniecona · W aucie' : '🚗 W pojeździe'}
+                    </p>
+                  </div>
+                </div>
               </div>
-              <p className="font-mono text-[8px] text-slate-400">
-                {car.year} · {car.config.hp} KM
-              </p>
-              <div className="flex items-center gap-1.5 text-[8px] font-mono">
-                <span className={gasPressed ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
-                  GAZ
-                </span>
-                <span className="text-slate-600">/</span>
-                <span className={braking ? 'text-red-400 font-bold' : 'text-slate-500'}>HAM</span>
+            ) : (
+              <div className="hidden sm:block rounded-lg border border-slate-700/70 bg-[#0d111a] p-2 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[9px] font-semibold text-slate-200 truncate">
+                    {car.config.trimName}
+                  </span>
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0"
+                    style={{ backgroundColor: car.config.paintHex }}
+                  />
+                </div>
+                <p className="font-mono text-[8px] text-slate-400">
+                  {car.year} · {car.config.hp} KM
+                </p>
+                <div className="flex items-center gap-1.5 text-[8px] font-mono">
+                  <span className={gasPressed ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                    GAZ
+                  </span>
+                  <span className="text-slate-600">/</span>
+                  <span className={braking ? 'text-red-400 font-bold' : 'text-slate-500'}>HAM</span>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </div>

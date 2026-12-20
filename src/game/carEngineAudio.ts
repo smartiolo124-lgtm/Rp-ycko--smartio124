@@ -118,6 +118,8 @@ export interface EngineAudioFrameInput {
   engineTempC?: number; // 10..105 °C
   rainIntensity?: number; // 0..1
   radioActive?: boolean;
+  externalVolumeMult?: number; // 0..1 attenuation when listening from outside the car
+  skipStarterCrank?: boolean; // true when seamlessly transitioning from driving to parked idle
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -1999,7 +2001,9 @@ class CarEngineAudioEngine {
 
     if (!this.lastEngineRunning) {
       this.lastEngineRunning = true;
-      this.triggerStarterCrank(input.car, engineTempC);
+      if (!input.skipStarterCrank) {
+        this.triggerStarterCrank(input.car, engineTempC);
+      }
     }
 
     const effectiveMode: 'eco' | 'normal' | 'sport' =
@@ -2143,6 +2147,7 @@ class CarEngineAudioEngine {
     const wearNoiseBoost = techCondition < 62 ? 1 + (62 - techCondition) / 90 : 1;
 
     // Cabin damping & exterior presence
+    const externalVolumeMult = clamp(input.externalVolumeMult ?? 1, 0, 1);
     const viewPresence = isInterior ? (windowsOpen ? 1.06 : 0.92) : viewMode === 'hood' ? 1.02 : 0.88;
     const coldRoughness = 1 + coldness * (profile.category === 'diesel' ? 0.24 : 0.14);
 
@@ -2390,7 +2395,9 @@ class CarEngineAudioEngine {
         0.08
       );
       this.roadNoiseGain.gain.setTargetAtTime(
-        Math.min(0.28, speedFactor * 0.21 * openWindowWindBoost * wetRoadBoost) * ambientSubMult,
+        Math.min(0.28, speedFactor * 0.21 * openWindowWindBoost * wetRoadBoost) *
+          ambientSubMult *
+          externalVolumeMult,
         now,
         0.08
       );
@@ -2412,11 +2419,12 @@ class CarEngineAudioEngine {
       } else if (viewMode === 'hood') {
         cabinCutoffHz = 3400 + rpmRatio * 2400;
       } else {
-        // Exterior camera: full realistic exhaust projection
-        cabinCutoffHz = 4200 + rpmRatio * 2800;
+        // Exterior camera: full realistic exhaust projection (softly muffled when listening from afar)
+        const distMuffle = 0.28 + 0.72 * Math.pow(externalVolumeMult, 0.55);
+        cabinCutoffHz = (4200 + rpmRatio * 2800) * distMuffle;
       }
       this.cabinFilter.frequency.setTargetAtTime(
-        clamp(cabinCutoffHz, 340, 7200),
+        clamp(cabinCutoffHz, 280, 7200),
         now,
         0.055
       );
@@ -2479,9 +2487,9 @@ class CarEngineAudioEngine {
       }
 
       this.masterGain.gain.setTargetAtTime(
-        clamp(targetMaster * masterGainMult, 0, 0.45),
+        clamp(targetMaster * masterGainMult * externalVolumeMult, 0, 0.45),
         now,
-        0.045
+        externalVolumeMult < 0.99 ? 0.09 : 0.045
       );
     }
 

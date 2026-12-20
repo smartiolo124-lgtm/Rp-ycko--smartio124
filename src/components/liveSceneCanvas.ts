@@ -577,6 +577,18 @@ export interface DrawablePlayerVehicle {
   truckBrand?: TruckBrand;
   engineRunning?: boolean;
   isElectric?: boolean;
+  speedKmh?: number;
+  throttlePct?: number;
+  exhaustPipeCount?: 1 | 2 | 4;
+  isSportsExhaust?: boolean;
+  passengerCompanion?: {
+    name: string;
+    roleLabel?: string;
+    shirtHex: string;
+    headHex: string;
+    hairHex: string;
+    excited?: boolean;
+  } | null;
 }
 
 export function drawRoundedRect(
@@ -1010,6 +1022,11 @@ export function drawTopDownCar(
     spoilerStyle?: 'none' | 'lip' | 'sport' | 'gt_wing';
     customTopDownImg?: HTMLImageElement | null;
     customTopDownRotationDeg?: 0 | 90 | 180 | 270;
+    passengerCompanion?: {
+      shirtHex: string;
+      headHex: string;
+      hairHex: string;
+    } | null;
   }
 ) {
   const {
@@ -1039,6 +1056,7 @@ export function drawTopDownCar(
     spoilerStyle = 'none',
     customTopDownImg = null,
     customTopDownRotationDeg = 0,
+    passengerCompanion = null,
   } = params;
   const hl = length / 2;
   const hw = width / 2;
@@ -1239,6 +1257,27 @@ export function drawTopDownCar(
     ctx.fillStyle = windowTintPct >= 90 ? '#030712' : windowTintPct >= 65 ? '#090d16' : windowTintPct >= 35 ? '#0f172a' : '#1e293b';
     drawRoundedRect(ctx, cabinBack, -hw + 4.5, cabinFront - cabinBack, width - 9, 4);
     ctx.fill();
+
+    // Front passenger companion silhouette visible inside front windshield right seat
+    if (passengerCompanion) {
+      const seatX = cabinFront - 5.5;
+      const seatY = hw * 0.34;
+      ctx.save();
+      ctx.globalAlpha = windowTintPct >= 85 ? 0.55 : 0.9;
+      ctx.fillStyle = passengerCompanion.shirtHex || '#fb7185';
+      drawRoundedRect(ctx, seatX - 4, seatY - 5, 7, 10, 3);
+      ctx.fill();
+      ctx.fillStyle = passengerCompanion.headHex || '#f1c27d';
+      ctx.beginPath();
+      ctx.arc(seatX, seatY, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = passengerCompanion.hairHex || '#3b2416';
+      ctx.beginPath();
+      ctx.arc(seatX - 1.1, seatY, 3.7, Math.PI * 0.45, Math.PI * 1.65);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
 
     // Roof panel
     const roofFront = carClass === 'sport' ? hl * 0.02 : hl * 0.1;
@@ -9355,7 +9394,7 @@ export interface RenderLiveWorldArgs {
   datingCompanionLink?: {
     x: number;
     y: number;
-    mode: 'standing' | 'walking' | 'holding_hands' | 'hugging';
+    mode: 'standing' | 'walking' | 'holding_hands' | 'hugging' | 'in_car';
   } | null;
   /** Player's & company's trucks operating in the live world (parked at base or executing AI dispatches) */
   companyLiveTrucks?: CompanyLiveTruckDrawable[];
@@ -13596,29 +13635,93 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         spoilerStyle: playerVehicle.spoilerStyle,
         customTopDownImg: playerVehicle.customTopDownImg,
         customTopDownRotationDeg: playerVehicle.customTopDownRotationDeg,
+        passengerCompanion: playerVehicle.passengerCompanion ?? null,
       });
     }
 
-    // Idle exhaust wisps when car is left running while parked
-    if (!playerVehicle.occupied && playerVehicle.engineRunning && !playerVehicle.isElectric) {
-      const exhaustDist = playerVehicle.isTruckCatC ? 46 : playerVehicle.motoCategory ? 26 : 40;
-      const rearX = playerVehicle.x - Math.cos(playerVehicle.angle) * exhaustDist;
-      const rearY = playerVehicle.y - Math.sin(playerVehicle.angle) * exhaustDist;
-      const sideX = -Math.sin(playerVehicle.angle) * 10;
-      const sideY = Math.cos(playerVehicle.angle) * 10;
-      for (let i = 0; i < 3; i += 1) {
-        const phase = (nowSec * 1.35 + i * 0.33) % 1;
-        const px = rearX + sideX - Math.cos(playerVehicle.angle) * (phase * 18);
-        const py = rearY + sideY - Math.sin(playerVehicle.angle) * (phase * 18) - phase * 6;
-        const puffR = 2.6 + phase * 4.4;
+    // Realistic exhaust pipes & dynamic smoke simulation (1 / 2 / 4 pipes — quad tips for sports cars)
+    if (playerVehicle.engineRunning && !playerVehicle.isElectric) {
+      const exhaustAngle = playerVehicle.angle + (playerVehicle.driftSlipAngle ?? 0);
+      const cosA = Math.cos(exhaustAngle);
+      const sinA = Math.sin(exhaustAngle);
+      const sideCos = -sinA;
+      const sideSin = cosA;
+      const isMoto = Boolean(playerVehicle.motoCategory);
+      const isTruck = Boolean(playerVehicle.isTruckCatC);
+      const pipeCount: 1 | 2 | 4 =
+        playerVehicle.exhaustPipeCount ??
+        (playerVehicle.carClass === 'sport' ? 4 : isTruck ? 2 : 1);
+      const lateralOffsets = isMoto
+        ? pipeCount >= 2
+          ? [-6, 6]
+          : [5]
+        : isTruck
+          ? [-14, 14]
+          : pipeCount === 4
+            ? [-12.5, -8.5, 8.5, 12.5]
+            : pipeCount === 2
+              ? [-10.5, 10.5]
+              : [-9.5];
+      const exhaustDist = isTruck ? 46 : isMoto ? 25 : 40;
+      const rearX = playerVehicle.x - cosA * exhaustDist;
+      const rearY = playerVehicle.y - sinA * exhaustDist;
+      const absSpeedKmh = Math.abs(playerVehicle.speedKmh ?? 0);
+      const throttleAmt = Math.max(0, Math.min(1, playerVehicle.throttlePct ?? 0));
+      const isSports = Boolean(playerVehicle.isSportsExhaust || pipeCount === 4);
+
+      // Draw crisp metallic exhaust tips on the rear bumper for non-custom top-down passenger cars
+      if (!playerVehicle.customTopDownImg && !isMoto && !isTruck) {
         ctx.save();
-        ctx.globalAlpha = Math.max(0, (1 - phase) * 0.34);
-        ctx.fillStyle = '#e2e8f0';
-        ctx.beginPath();
-        ctx.arc(px, py, puffR, 0, Math.PI * 2);
-        ctx.fill();
+        for (const offset of lateralOffsets) {
+          const tx = rearX + sideCos * offset;
+          const ty = rearY + sideSin * offset;
+          ctx.save();
+          ctx.translate(tx, ty);
+          ctx.rotate(exhaustAngle);
+          ctx.fillStyle = isSports ? '#cbd5e1' : '#94a3b8';
+          ctx.fillRect(-2.6, -1.6, 3.6, 3.2);
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(-2.8, -1.0, 2.2, 2.0);
+          ctx.restore();
+        }
         ctx.restore();
       }
+
+      const puffsPerPipe = playerVehicle.occupied ? (throttleAmt > 0.35 ? 4 : 3) : 3;
+      const speedTrailBoost = Math.min(34, absSpeedKmh * 0.24);
+      const trailDist = 17 + throttleAmt * 22 + speedTrailBoost;
+      const rateHz = 1.35 + throttleAmt * 1.9 + Math.min(2.4, absSpeedKmh / 65);
+      const baseAlpha = playerVehicle.occupied
+        ? 0.2 + throttleAmt * 0.26 + Math.min(0.12, absSpeedKmh / 240)
+        : 0.32;
+      const smokeTint = throttleAmt > 0.55 ? '#cbd5e1' : isSports ? '#e2e8f0' : '#f1f5f9';
+
+      ctx.save();
+      for (let pIdx = 0; pIdx < lateralOffsets.length; pIdx += 1) {
+        const offset = lateralOffsets[pIdx];
+        const tipX = rearX + sideCos * offset;
+        const tipY = rearY + sideSin * offset;
+        const phaseOffset = pIdx * 0.19;
+        for (let i = 0; i < puffsPerPipe; i += 1) {
+          const phase = (nowSec * rateHz + i / puffsPerPipe + phaseOffset) % 1;
+          const driftSide =
+            Math.sin(nowSec * 3.1 + pIdx * 1.7 + i * 2.3) * (1.8 + phase * (isSports ? 5.2 : 3.6));
+          const px =
+            tipX - cosA * (phase * trailDist + 2) + sideCos * driftSide;
+          const py =
+            tipY - sinA * (phase * trailDist + 2) + sideSin * driftSide - (playerVehicle.occupied ? 0 : phase * 5);
+          const puffR =
+            (isSports ? 2.8 : 2.3) +
+            phase * (isSports ? 5.8 : 4.6) +
+            throttleAmt * phase * 2.8;
+          ctx.globalAlpha = Math.max(0, (1 - phase) * (1 - phase * 0.45) * baseAlpha);
+          ctx.fillStyle = smokeTint;
+          ctx.beginPath();
+          ctx.arc(px, py, puffR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
     }
 
     const distOwnVeh = Math.hypot(playerVehicle.x - player.x, playerVehicle.y - player.y);
@@ -13675,6 +13778,34 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         ctx.fillText(badgeText, playerVehicle.x + 5, by + bh / 2 + 0.5);
         ctx.restore();
       }
+    }
+
+    // Companion passenger badge ("W pojeździe: ...")
+    if (playerVehicle.passengerCompanion && distOwnVeh < 1100) {
+      const pc = playerVehicle.passengerCompanion;
+      const compText = `${pc.excited ? '🔥 ' : '❤️ '}W pojeździe: ${pc.name}`;
+      const stackedOffset =
+        (!playerVehicle.occupied && playerVehicle.engineRunning ? 20 : 0) +
+        (hasNameTagVisible ? 20 : 0);
+      const badgeYTop = playerVehicle.y - pvHalfY - 8 - stackedOffset;
+      ctx.save();
+      ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const tw = ctx.measureText(compText).width;
+      const bw = tw + 18;
+      const bh = 16;
+      const bx = playerVehicle.x - bw / 2;
+      const by = badgeYTop - bh;
+      ctx.fillStyle = pc.excited ? 'rgba(76, 5, 25, 0.94)' : 'rgba(15, 23, 42, 0.92)';
+      drawRoundedRect(ctx, bx, by, bw, bh, 6);
+      ctx.fill();
+      ctx.strokeStyle = pc.excited ? 'rgba(251, 113, 133, 0.95)' : 'rgba(244, 114, 182, 0.85)';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      ctx.fillStyle = pc.excited ? '#ffe4e6' : '#fbcfe8';
+      ctx.fillText(compText, playerVehicle.x, by + bh / 2 + 0.5);
+      ctx.restore();
     }
   }
 
@@ -14369,6 +14500,9 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
   // 5B. LIVING PEDESTRIANS, CAR SPOTTERS & NIGHT "DZIWNI LUDZIE"
   // ========================
   for (const ped of pedestrians) {
+    if (ped.isDatingNpc && ped.isActiveCompanion && ped.companionMode === 'in_car') {
+      continue;
+    }
     const isNearPed = nearbyPedestrianId === ped.id;
     const isWeirdo = ped.kind === 'weirdo';
     const isSpotter = ped.kind === 'spotter';
@@ -14419,6 +14553,14 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.save();
     ctx.translate(ped.x, ped.y);
 
+    const isLookingAtCar =
+      !isSpotter &&
+      Boolean(ped.isCarMeetNpc) &&
+      (ped.attentionTimerSec ?? 0) > 0 &&
+      typeof ped.attentionTargetX === 'number' &&
+      typeof ped.attentionTargetY === 'number';
+    const attMode = ped.attentionMode;
+
     if (isWeirdo || isSpotter || isNearPed || ped.isCarMeetNpc || ped.isDatingNpc) {
       ctx.strokeStyle = isNearPed
         ? '#f43f5e'
@@ -14426,18 +14568,26 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
           ? `rgba(244, 63, 94, ${0.58 + Math.sin(nowSec * 3.5) * 0.2})`
           : isSpotter
             ? isTakingPhoto
-              ? `rgba(250, 204, 21, ${0.7 + Math.sin(nowSec * 10) * 0.25})`
+              ? `rgba(250, 204, 21, ${0.75 + Math.sin(nowSec * 10) * 0.22})`
               : 'rgba(56, 189, 248, 0.55)'
-            : ped.isCarMeetNpc
-              ? ped.meetRole === 'vip_owner'
-                ? 'rgba(167, 139, 250, 0.72)'
-                : ped.meetRole === 'street_racer'
-                  ? 'rgba(248, 113, 113, 0.75)'
-                  : 'rgba(251, 191, 36, 0.65)'
-              : `rgba(192, 132, 252, ${0.45 + Math.sin(nowSec * 5) * 0.25})`;
-      ctx.lineWidth = isNearPed || isTakingPhoto || ped.isDatingNpc ? 2.6 : 1.8;
+            : isLookingAtCar
+              ? attMode === 'admire'
+                ? `rgba(250, 204, 21, ${0.72 + Math.sin(nowSec * 7 + ped.erraticPhase) * 0.24})`
+                : attMode === 'envy'
+                  ? `rgba(192, 132, 252, ${0.7 + Math.sin(nowSec * 6 + ped.erraticPhase) * 0.24})`
+                  : attMode === 'respect'
+                    ? `rgba(52, 211, 153, ${0.66 + Math.sin(nowSec * 5 + ped.erraticPhase) * 0.2})`
+                    : `rgba(244, 63, 94, ${0.65 + Math.sin(nowSec * 6) * 0.2})`
+              : ped.isCarMeetNpc
+                ? ped.meetRole === 'vip_owner'
+                  ? 'rgba(167, 139, 250, 0.72)'
+                  : ped.meetRole === 'street_racer'
+                    ? 'rgba(248, 113, 113, 0.75)'
+                    : 'rgba(251, 191, 36, 0.65)'
+                : `rgba(192, 132, 252, ${0.45 + Math.sin(nowSec * 5) * 0.25})`;
+      ctx.lineWidth = isNearPed || isTakingPhoto || isLookingAtCar || ped.isDatingNpc ? 2.6 : 1.8;
       ctx.beginPath();
-      ctx.arc(0, 0, 18, 0, Math.PI * 2);
+      ctx.arc(0, 0, isLookingAtCar ? 19 + Math.sin(nowSec * 5 + ped.erraticPhase) * 1.6 : 18, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -14450,7 +14600,11 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       typeof ped.photoTargetX === 'number' &&
       typeof ped.photoTargetY === 'number'
         ? Math.atan2(ped.photoTargetY - ped.y, ped.photoTargetX - ped.x)
-        : (ped.direction === 1 ? 0 : Math.PI) + walkSway;
+        : isLookingAtCar &&
+            typeof ped.attentionTargetX === 'number' &&
+            typeof ped.attentionTargetY === 'number'
+          ? Math.atan2(ped.attentionTargetY - ped.y, ped.attentionTargetX - ped.x)
+          : (ped.direction === 1 ? 0 : Math.PI) + walkSway;
     ctx.rotate(facingAngle);
 
     // Shadow
@@ -14563,6 +14717,88 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         ctx.fillStyle = '#fde047';
         ctx.font = '700 8.5px "Plus Jakarta Sans", sans-serif';
         ctx.fillText(ped.currentSpeech, 0, -44.5, 224);
+      }
+    }
+
+    // Car Meet attendee (VIP / Tuner / Racer / Spectator) badge & live reaction bubble
+    if (ped.isCarMeetNpc && !isSpotter) {
+      const roleEmoji =
+        ped.meetRole === 'vip_owner'
+          ? '👑'
+          : ped.meetRole === 'street_racer'
+            ? '🏁'
+            : ped.meetRole === 'tuner'
+              ? '🔧'
+              : '👀';
+      const shortName = ped.name.split('·')[0].trim();
+      const badgeLabel = isLookingAtCar
+        ? attMode === 'admire'
+          ? `🔥 ${shortName}`
+          : attMode === 'envy'
+            ? `👀 ${shortName}`
+            : attMode === 'shame'
+              ? `😂 ${shortName}`
+              : `${roleEmoji} ${shortName}`
+        : `${roleEmoji} ${shortName}`;
+      const badgeW = Math.max(92, Math.min(180, badgeLabel.length * 5.8 + 16));
+      ctx.fillStyle =
+        isLookingAtCar && attMode === 'admire'
+          ? 'rgba(120, 53, 15, 0.94)'
+          : isLookingAtCar && attMode === 'envy'
+            ? 'rgba(59, 7, 100, 0.94)'
+            : isLookingAtCar && attMode === 'shame'
+              ? 'rgba(136, 19, 55, 0.94)'
+              : 'rgba(15, 23, 42, 0.88)';
+      drawRoundedRect(ctx, -badgeW / 2, -36, badgeW, 17, 6);
+      ctx.fill();
+      ctx.strokeStyle =
+        isLookingAtCar && attMode === 'admire'
+          ? '#facc15'
+          : isLookingAtCar && attMode === 'envy'
+            ? '#c084fc'
+            : isLookingAtCar && attMode === 'shame'
+              ? '#fb7185'
+              : '#38bdf8';
+      ctx.lineWidth = isLookingAtCar ? 1.5 : 1.1;
+      ctx.stroke();
+      ctx.fillStyle =
+        isLookingAtCar && attMode === 'admire'
+          ? '#fef08a'
+          : isLookingAtCar && attMode === 'envy'
+            ? '#f3e8ff'
+            : '#f8fafc';
+      ctx.font = '800 8.8px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(badgeLabel, 0, -24.5, badgeW - 10);
+
+      const showBubble =
+        Boolean(ped.currentSpeech) &&
+        (isNearPed || (ped.speechTimerSec ?? 0) > 0 || isLookingAtCar);
+      if (showBubble && ped.currentSpeech) {
+        const bw = Math.max(150, Math.min(248, ped.currentSpeech.length * 5.1 + 18));
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
+        drawRoundedRect(ctx, -bw / 2, -56, bw, 17, 6);
+        ctx.fill();
+        ctx.strokeStyle =
+          attMode === 'admire'
+            ? 'rgba(250, 204, 21, 0.72)'
+            : attMode === 'envy'
+              ? 'rgba(192, 132, 252, 0.72)'
+              : attMode === 'shame'
+                ? 'rgba(251, 113, 133, 0.75)'
+                : 'rgba(56, 189, 248, 0.65)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        ctx.fillStyle =
+          attMode === 'admire'
+            ? '#fef08a'
+            : attMode === 'envy'
+              ? '#e9d5ff'
+              : attMode === 'shame'
+                ? '#fecdd3'
+                : '#bae6fd';
+        ctx.font = '700 8.4px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText(ped.currentSpeech, 0, -44.5, bw - 12);
       }
     }
 

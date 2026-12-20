@@ -597,9 +597,12 @@ export function getHappinessBadge(
   substances?: Pick<
     StreetSubstanceState,
     'cannabisPhaseMinutesLeft' | 'powderPhaseMinutesLeft' | 'monthsSinceFirstPowderUse'
-  > | null
+  > | null,
+  arousalLevelRaw?: number
 ): {
   value: number;
+  arousalLevel: number;
+  isExcited: boolean;
   emoji: string;
   label: string;
   sublabel: string;
@@ -610,9 +613,11 @@ export function getHappinessBadge(
   badgeTextClass: string;
   isSyntheticEuphoria: boolean;
 } {
-  const info = getHappinessStageInfo(happinessRaw, substances);
+  const info = getHappinessStageInfo(happinessRaw, substances, arousalLevelRaw);
   return {
     value: info.value,
+    arousalLevel: info.arousalLevel,
+    isExcited: info.isExcited,
     emoji: info.emoji,
     label: info.displayLabel,
     sublabel: info.displaySublabel,

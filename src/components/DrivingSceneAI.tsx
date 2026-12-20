@@ -1826,10 +1826,15 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
       // When reversing in R (speedMs < 0), turning naturally steers in the opposite direction.
       if (absSpeedKmh >= 0.5) {
         const speedTurnFactor = Math.min(1.25, absSpeedKmh / 34);
+        const highSpeedDamp =
+          absSpeedKmh <= 45
+            ? 1.0
+            : clampVal(1 / (1 + Math.pow((absSpeedKmh - 45) / 95, 1.35)), 0.3, 1.0);
         const reverseSign = speedMs < 0 ? -1 : 1;
         if (Math.abs(wheelSteer) > 0.015) {
           carHeadingRad = clampVal(
-            carHeadingRad + wheelSteer * reverseSign * 1.45 * speedTurnFactor * steerSensitivity * dt,
+            carHeadingRad +
+              wheelSteer * reverseSign * 1.45 * speedTurnFactor * highSpeedDamp * steerSensitivity * dt,
             -0.58,
             0.58
           );
@@ -1842,7 +1847,7 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
         // Lateral motion across the 2-lane road driven by carHeadingRad and speed
         const lateralDelta =
           (Math.sin(carHeadingRad) * Math.abs(speedMs) * 0.24 +
-            wheelSteer * reverseSign * 1.35 * speedTurnFactor) *
+            wheelSteer * reverseSign * 1.35 * speedTurnFactor * highSpeedDamp) *
           dt;
         playerLaneX = clampVal(playerLaneX + lateralDelta, -1.32, 1.32);
 
@@ -2518,6 +2523,7 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
             gasPressed={keysUi.up}
             speedLimitKmh={telemetry.speedLimitKmh}
             isNight={telemetry.isNight}
+            lightingPhase={telemetry.isNight ? 'night' : 'day'}
             bsmLeft={telemetry.bsmLeft}
             bsmRight={telemetry.bsmRight}
             fcwWarning={telemetry.fcwWarning}
@@ -2538,45 +2544,48 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
             onOpenInfotainment={() => setInfotainmentOpen(true)}
           />
         )}
+        {/* 3. BOTTOM INSTRUMENT CLUSTER & MULTI-TOUCH COCKPIT DOCK */}
+        <div className="pointer-events-none absolute inset-x-0 sm:inset-x-3 bottom-0 z-30 flex justify-center">
+          <div className="pointer-events-none w-full max-w-[920px]">
+            <DrivingBottomCockpitDock
+              car={car}
+              speedKmh={telemetry.speedKmh}
+              rpm={telemetry.rpm}
+              maxRpm={telemetry.maxRpm}
+              fuelPct={fuelPct}
+              engineTempC={telemetry.engineTempC}
+              gearbox={gearbox}
+              displayGearLabel={telemetry.gear}
+              onSelectGearbox={handleSelectGearbox}
+              engineRunning={engineRunning}
+              onToggleEngine={() => setEngineRunning((v) => !v)}
+              modeSystem={brandModeSystem}
+              activeMode={activeMode}
+              onSelectMode={handleSelectDriveMode}
+              sportResponseRemainingSec={sportResponseRemainingSec}
+              onTriggerSportResponse={() => {
+                sportResponseSecRef.current = 20;
+                setSportResponseRemainingSec(20);
+                if (brandModeSystem.hasExhaustFlaps) {
+                  setExhaustFlapsOpen(true);
+                }
+              }}
+              exhaustFlapsOpen={exhaustFlapsOpen}
+              onToggleExhaustFlaps={() => setExhaustFlapsOpen((v) => !v)}
+              popsBangsActive={telemetry.popsBangsActive}
+              onOpenInfotainment={() => setInfotainmentOpen(true)}
+              keysState={keysUi}
+              onTouchInput={setSteerKey}
+              cockpitCompactBar={cameraMode === 'cockpit_pov'}
+              cameraMode={cameraMode === 'cockpit_pov' ? 'cockpit_3d' : 'top_down'}
+              onToggleCameraMode={() =>
+                setCameraMode((m) => (m === 'cockpit_pov' ? 'exterior_2d' : 'cockpit_pov'))
+              }
+              onExitCar={() => handleComplete(false)}
+            />
+          </div>
+        </div>
       </div>
-
-      {/* 3. BOTTOM INSTRUMENT CLUSTER & MULTI-TOUCH COCKPIT DOCK */}
-      <DrivingBottomCockpitDock
-        car={car}
-        speedKmh={telemetry.speedKmh}
-        rpm={telemetry.rpm}
-        maxRpm={telemetry.maxRpm}
-        fuelPct={fuelPct}
-        engineTempC={telemetry.engineTempC}
-        gearbox={gearbox}
-        displayGearLabel={telemetry.gear}
-        onSelectGearbox={handleSelectGearbox}
-        engineRunning={engineRunning}
-        onToggleEngine={() => setEngineRunning((v) => !v)}
-        modeSystem={brandModeSystem}
-        activeMode={activeMode}
-        onSelectMode={handleSelectDriveMode}
-        sportResponseRemainingSec={sportResponseRemainingSec}
-        onTriggerSportResponse={() => {
-          sportResponseSecRef.current = 20;
-          setSportResponseRemainingSec(20);
-          if (brandModeSystem.hasExhaustFlaps) {
-            setExhaustFlapsOpen(true);
-          }
-        }}
-        exhaustFlapsOpen={exhaustFlapsOpen}
-        onToggleExhaustFlaps={() => setExhaustFlapsOpen((v) => !v)}
-        popsBangsActive={telemetry.popsBangsActive}
-        onOpenInfotainment={() => setInfotainmentOpen(true)}
-        keysState={keysUi}
-        onTouchInput={setSteerKey}
-        cockpitCompactBar={cameraMode === 'cockpit_pov'}
-        cameraMode={cameraMode === 'cockpit_pov' ? 'cockpit_3d' : 'top_down'}
-        onToggleCameraMode={() =>
-          setCameraMode((m) => (m === 'cockpit_pov' ? 'exterior_2d' : 'cockpit_pov'))
-        }
-        onExitCar={() => handleComplete(false)}
-      />
 
       {/* Interactive Infotainment Screen Modal */}
       {infotainmentOpen && (

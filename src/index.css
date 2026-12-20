@@ -212,13 +212,106 @@
   will-change: transform;
 }
 
+@keyframes ambient-led-breathe {
+  0%, 100% {
+    opacity: 0.36;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes ambient-led-pulse {
+  0%, 100% {
+    opacity: 0.25;
+  }
+  18% {
+    opacity: 1;
+  }
+  38% {
+    opacity: 0.52;
+  }
+  55% {
+    opacity: 0.94;
+  }
+  80% {
+    opacity: 0.32;
+  }
+}
+
+@keyframes ambient-led-wave {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes ambient-led-rainbow {
+  from {
+    filter: hue-rotate(0deg);
+  }
+  to {
+    filter: hue-rotate(360deg);
+  }
+}
+
+@keyframes ambient-led-rpm-preview {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  35% {
+    opacity: 0.72;
+  }
+  65% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 0.6;
+  }
+}
+
+.ambient-led-breathe {
+  animation: ambient-led-breathe var(--led-dur, 4.2s) ease-in-out infinite;
+  will-change: opacity;
+}
+
+.ambient-led-pulse {
+  animation: ambient-led-pulse var(--led-dur, 1.8s) cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: opacity;
+}
+
+.ambient-led-wave {
+  animation: ambient-led-wave var(--led-dur, 3.6s) ease-in-out infinite;
+  will-change: background-position;
+}
+
+.ambient-led-rainbow {
+  animation: ambient-led-rainbow var(--led-dur, 6s) linear infinite;
+  will-change: filter;
+}
+
+.ambient-led-rpm-preview {
+  animation: ambient-led-rpm-preview var(--led-dur, 2.4s) ease-in-out infinite;
+  will-change: opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pip-enter,
   .intox-wave-mild,
   .intox-wave-strong,
   .powder-overdose-sway,
   .cannabis-heavy-melt,
-  .cannabis-very-heavy-melt {
+  .cannabis-very-heavy-melt,
+  .ambient-led-breathe,
+  .ambient-led-pulse,
+  .ambient-led-wave,
+  .ambient-led-rainbow,
+  .ambient-led-rpm-preview {
     animation: none;
     filter: none;
     transform: none;

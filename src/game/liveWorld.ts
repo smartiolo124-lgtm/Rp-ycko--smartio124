@@ -5,6 +5,7 @@ import {
   updateAudioVolumeSettings,
 } from './audioSettings';
 import { CarBodyType, SHOWROOM_MODELS, ShowroomBrandName } from './cars';
+import { ALL_PORTAL_OFFERS } from './automotiveWebPortals';
 import { ATM_CATALOG } from './catalog';
 import { BIKE_SHOP_CATALOG, getPropertyById } from './realEstate';
 import { AtmMachineId, BikeModelId, CarMeetPrestigeTier, PropertyId } from './types';
@@ -733,11 +734,16 @@ export interface LivePedestrianNpc {
   meetCarLabel?: string;
   meetCarHp?: number;
   meetMinPrestige?: CarMeetPrestigeTier;
+  // Live car-meet crowd attention reaction state (turning, gathering, commenting)
+  attentionTargetX?: number;
+  attentionTargetY?: number;
+  attentionTimerSec?: number;
+  attentionMode?: 'admire' | 'envy' | 'respect' | 'shame';
   // Blisko.pl dating NPC map presence
   isDatingNpc?: boolean;
   datingProfileId?: string;
   isActiveCompanion?: boolean;
-  companionMode?: 'standing' | 'walking' | 'holding_hands' | 'hugging';
+  companionMode?: 'standing' | 'walking' | 'holding_hands' | 'hugging' | 'in_car';
 }
 
 export interface FriendHangoutSpotSpec {
@@ -9858,12 +9864,16 @@ export function isSportyCarSpec(params: {
     params.brand === 'Porsche' ||
     params.brand === 'Ferrari' ||
     params.brand === 'Lamborghini' ||
-    params.brand === 'Maserati'
+    params.brand === 'Maserati' ||
+    params.brand === 'McLaren' ||
+    params.brand === 'Aston Martin' ||
+    params.brand === 'Bugatti' ||
+    params.brand === 'Mercedes-AMG'
   ) {
     return true;
   }
   const fullLabel = `${params.modelName} ${params.trimName || ''}`;
-  return /\b(RS[3-8]?|AMG|GT[234RS\s-]*|GR\s|M[2-8]|XM|S[3-8]|SQ[5-8]|Trofeo|Folgore|Turbo|Black Badge|Spectre|Nightingale|Performance|Competition|Speciale|Stradale|Performante|V8|V10|V12)\b/i.test(
+  return /\b(RS[3-8]?|AMG|GT[234RS\s-]*|GR\s|M[2-8]|XM|S[3-8]|SQ[5-8]|Trofeo|Folgore|Turbo|Black Badge|Spectre|Nightingale|Performance|Competition|Speciale|Stradale|Performante|V8|V10|V12|Hurac[aá]n|Revuelto|911|750S|R8|SF90|296|GT-R|GTR|GTI|Clubsport|Nismo|Supra|Type\s*R|Mustang|STO|CSL|Weissach|VZ5|Cupra)\b/i.test(
     fullLabel
   );
 }
@@ -9874,6 +9884,8 @@ export function isLuxuryPlayerCarForSpotters(car: {
   currentValue?: number;
   year?: number;
   source?: 'showroom' | 'olx' | 'stolen';
+  isRental?: boolean;
+  rentalPortalName?: string;
   config: {
     brand: string;
     modelId?: string;
@@ -9886,32 +9898,47 @@ export function isLuxuryPlayerCarForSpotters(car: {
 }): boolean {
   const modelId = car.config.modelId ?? '';
   const modelSpec = modelId ? SHOWROOM_MODELS.find((m) => m.id === modelId) : undefined;
+  const portalOffer = modelId ? ALL_PORTAL_OFFERS.find((o) => o.id === modelId) : undefined;
+  const isRental = Boolean(car.isRental);
+  const cleanModelName = (car.config.modelName ?? modelSpec?.model ?? '').replace(/\s*\(Wynajem\)\s*/gi, '').trim();
 
-  // 1. Must be NEW (salonowy / nowy rocznik, nie używany z OLX)
+  // 1. Must be NEW (or a modern rented sports/supercar from a rental portal)
+  const effectiveYear = car.year ?? portalOffer?.year ?? 2026;
   const isNewCar =
-    car.source !== 'olx' &&
+    (car.source !== 'olx' || isRental) &&
     !modelId.startsWith('used_') &&
-    (car.source === 'showroom' || Boolean(modelSpec)) &&
-    (car.year ?? 2026) >= 2024;
+    (car.source === 'showroom' || Boolean(modelSpec) || Boolean(portalOffer) || isRental) &&
+    effectiveYear >= 2023;
   if (!isNewCar) return false;
 
-  // 2. Must have at least 300 HP (co najmniej 300 koni)
-  const effectiveHp = Math.max(car.config.hp ?? 0, modelSpec?.baseHp ?? 0);
-  if (effectiveHp < 300) return false;
+  // 2. Must have at least 300 HP (or 260 HP for rented sports cars from SportRent18/sport portals)
+  const effectiveHp = Math.max(car.config.hp ?? 0, modelSpec?.baseHp ?? 0, portalOffer?.powerHp ?? 0);
+  if (effectiveHp < (isRental ? 260 : 300)) return false;
 
-  // 3. Price must start from at least 300 000 PLN (od 300 000 zł)
+  // 3. Price must start from at least 300 000 PLN (for rentals, use portal offer value instead of 0)
+  const portalEstimatedValue = portalOffer
+    ? portalOffer.purchasePricePln || (portalOffer.rentalTerms ? portalOffer.rentalTerms.dailyRatePln * 380 : 0)
+    : 0;
+  const rentalFallbackValue =
+    isRental && (car.config.bodyType === 'supercar' || effectiveHp >= 450)
+      ? Math.max(650_000, effectiveHp * 1600)
+      : isRental && effectiveHp >= 260
+        ? Math.max(280_000, effectiveHp * 950)
+        : 0;
   const effectivePrice = Math.max(
     car.pricePaid ?? 0,
     car.purchasePrice ?? 0,
     car.currentValue ?? 0,
-    modelSpec?.basePrice ?? 0
+    modelSpec?.basePrice ?? 0,
+    portalEstimatedValue,
+    rentalFallbackValue
   );
-  if (effectivePrice < 300_000) return false;
+  if (effectivePrice < (isRental ? 260_000 : 300_000)) return false;
 
   // 4. Must be a sporty car (samochód sportowy)
   return isSportyCarSpec({
     brand: car.config.brand,
-    modelName: car.config.modelName ?? modelSpec?.model ?? '',
+    modelName: cleanModelName,
     trimName: car.config.trimName,
     bodyType: car.config.bodyType,
     series: modelSpec?.series,

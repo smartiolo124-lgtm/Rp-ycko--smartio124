@@ -136,6 +136,7 @@ export function syncDatingWorldNpcs(
     if (dp.activeHomeVisit?.active && dp.activeHomeVisit.profileId === profileId) return;
 
     const isCompanion = Boolean(activeComp && activeComp.profileId === profileId);
+    const isCompanionInCar = Boolean(isCompanion && activeComp?.inVehicle);
     const prev = existingById.get(profileId);
     const slot = getNpcCurrentScheduleSlot(profile, save.currentTimeMinutes);
     const basePos = ZONE_COORDS[profile.mapHangoutZone] || ZONE_COORDS.downtown;
@@ -148,12 +149,28 @@ export function syncDatingWorldNpcs(
         ? ` · 🤰 ${dp.pregnancy.week}t`
         : '';
     const displayName = isCompanion
-      ? `${roleLabel}: ${profile.name}${pregTag} ${activeComp?.mode === 'holding_hands' ? '🤝❤️' : activeComp?.mode === 'hugging' ? '🤗❤️' : '❤️'}`
+      ? `${roleLabel}: ${profile.name}${pregTag} ${
+          isCompanionInCar
+            ? '🚗❤️'
+            : activeComp?.mode === 'holding_hands'
+              ? '🤝❤️'
+              : activeComp?.mode === 'hugging'
+                ? '🤗❤️'
+                : '❤️'
+        }`
       : `${profile.name}${pregTag} ❤️`;
+
+    const resolvedCompanionMode = isCompanion
+      ? isCompanionInCar
+        ? 'in_car'
+        : activeComp?.mode
+      : undefined;
 
     const spawnX =
       isCompanion && playerPos
-        ? playerPos.x + (activeComp?.mode === 'holding_hands' ? 22 : activeComp?.mode === 'hugging' ? 14 : 32)
+        ? isCompanionInCar
+          ? playerPos.x
+          : playerPos.x + (activeComp?.mode === 'holding_hands' ? 22 : activeComp?.mode === 'hugging' ? 14 : 32)
         : basePos.x + offsetX;
     const spawnY = isCompanion && playerPos ? playerPos.y : basePos.y + offsetY;
 
@@ -161,16 +178,24 @@ export function syncDatingWorldNpcs(
       prev
         ? {
             ...prev,
-            x: isCompanion && playerPos && Math.hypot(prev.x - playerPos.x, prev.y - playerPos.y) > 220
-              ? spawnX
-              : prev.x,
-            y: isCompanion && playerPos && Math.hypot(prev.x - playerPos.x, prev.y - playerPos.y) > 220
-              ? spawnY
-              : prev.y,
+            x: isCompanionInCar && playerPos
+              ? playerPos.x
+              : isCompanion && playerPos && Math.hypot(prev.x - playerPos.x, prev.y - playerPos.y) > 220
+                ? spawnX
+                : prev.x,
+            y: isCompanionInCar && playerPos
+              ? playerPos.y
+              : isCompanion && playerPos && Math.hypot(prev.x - playerPos.x, prev.y - playerPos.y) > 220
+                ? spawnY
+                : prev.y,
             name: displayName,
-            subtitle: isCompanion ? `${stageStr} · Razem` : `${stageStr} · ${slot.activity}`,
+            subtitle: isCompanion
+              ? isCompanionInCar
+                ? `${stageStr} · W pojeździe`
+                : `${stageStr} · Razem`
+              : `${stageStr} · ${slot.activity}`,
             isActiveCompanion: isCompanion,
-            companionMode: isCompanion ? activeComp?.mode : undefined,
+            companionMode: resolvedCompanionMode,
             currentSpeech: isCompanion && activeComp?.lastReactionText ? activeComp.lastReactionText : prev.currentSpeech,
             speechLines: [
               `„${profile.lifeEventsPool[0]}”`,
@@ -184,7 +209,11 @@ export function syncDatingWorldNpcs(
             kind: 'citizen',
             archetypeId: 'citizen',
             name: displayName,
-            subtitle: isCompanion ? `${stageStr} · Razem` : `${stageStr} · ${slot.activity}`,
+            subtitle: isCompanion
+              ? isCompanionInCar
+                ? `${stageStr} · W pojeździe`
+                : `${stageStr} · Razem`
+              : `${stageStr} · ${slot.activity}`,
             x: spawnX,
             y: spawnY,
             baseY: spawnY,
@@ -206,7 +235,7 @@ export function syncDatingWorldNpcs(
             isDatingNpc: true,
             datingProfileId: profile.id,
             isActiveCompanion: isCompanion,
-            companionMode: isCompanion ? activeComp?.mode : undefined,
+            companionMode: resolvedCompanionMode,
           }
     );
   });

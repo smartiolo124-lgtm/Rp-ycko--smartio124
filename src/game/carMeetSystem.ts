@@ -1,4 +1,6 @@
 import { CarBodyType, OwnedCar, SHOWROOM_MODELS } from './cars';
+import { ALL_PORTAL_OFFERS } from './automotiveWebPortals';
+import { createInitialInstagramState } from './instagram';
 import {
   CAR_MEET_ACCESS_ROAD_RECT,
   CAR_MEET_PARKING_RECT,
@@ -8,6 +10,7 @@ import {
   MC_DX,
   MC_DY,
   isPointInCarMeetLot,
+  isSportyCarSpec,
 } from './liveWorld';
 import {
   CarMeetContactRecord,
@@ -739,6 +742,11 @@ export interface CarMeetVehicleEvaluation {
   exitBannerTitle: string;
   exitBannerText: string;
   crowdAttentionMode: 'ignored' | 'shame' | 'respect' | 'admire_envy' | 'all_eyes';
+  isRental: boolean;
+  isSportsOrExotic: boolean;
+  effectiveValuePln: number;
+  effectiveHp: number;
+  rentalPortalName?: string;
   entryHappinessDelta: number;
   entryStressDelta: number;
   entryRepDelta: number;
@@ -748,7 +756,8 @@ export interface CarMeetVehicleEvaluation {
 }
 
 export function evaluatePlayerVehicleForCarMeet(
-  car: OwnedCar | null
+  car: OwnedCar | null,
+  save?: SaveGame
 ): CarMeetVehicleEvaluation {
   if (!car) {
     return {
@@ -763,6 +772,10 @@ export function evaluatePlayerVehicleForCarMeet(
       exitBannerTitle: '🚶 Opuszczasz zlot pieszo',
       exitBannerText: 'Wróć tu swoim autem, żeby wzbudzić podziw lub stanąć na kresce.',
       crowdAttentionMode: 'ignored',
+      isRental: false,
+      isSportsOrExotic: false,
+      effectiveValuePln: 0,
+      effectiveHp: 0,
       entryHappinessDelta: 0,
       entryStressDelta: 0,
       entryRepDelta: 0,
@@ -772,41 +785,120 @@ export function evaluatePlayerVehicleForCarMeet(
     };
   }
 
-  const modelSpec = car.config.modelId
-    ? SHOWROOM_MODELS.find((m) => m.id === car.config.modelId)
+  const modelId = car.config.modelId ?? '';
+  const modelSpec = modelId
+    ? SHOWROOM_MODELS.find((m) => m.id === modelId)
     : undefined;
-  const carLabel = `${car.config.brand} ${car.config.modelName}`;
-  const value = Math.max(car.currentValue ?? 0, car.purchasePrice ?? 0, modelSpec?.basePrice ?? 0);
-  const hp = Math.max(car.config.hp ?? 0, modelSpec?.baseHp ?? 0);
-  const techPct = car.techPct ?? 100;
-  const cleanPct = car.cleanlinessPct ?? 100;
-  const isUsed = car.source === 'olx' || (car.config.modelId ?? '').startsWith('used_');
-  const hasVisualMods = Boolean(
-    car.config.spoilerStyle && car.config.spoilerStyle !== 'none' ||
-      car.config.aeroBodyKit ||
-      car.config.isLowered ||
-      (car.config.chipTuningStage ?? 0) > 0
+  const portalOffer = modelId
+    ? ALL_PORTAL_OFFERS.find((o) => o.id === modelId)
+    : undefined;
+  const isRental = Boolean(
+    car.isRental ||
+      car.isTrackRentalCar ||
+      car.rentalContractId ||
+      save?.automotivePortals?.activeRentals?.some(
+        (r) => r.carId === car.id && r.status === 'active'
+      )
   );
+  const rentalPortalName =
+    car.rentalPortalName ||
+    (portalOffer?.portalKey === '__sportrent__'
+      ? 'SportRent18.pl'
+      : portalOffer?.portalKey === '__premiummotors__'
+        ? 'Premium Motors'
+        : portalOffer?.portalKey === '__autolokale__'
+          ? 'AutoLokale.pl'
+          : undefined);
+
+  const cleanModelName = (car.config.modelName ?? modelSpec?.model ?? '')
+    .replace(/\s*\(Wynajem\)\s*/gi, '')
+    .trim();
+  const carLabel = `${car.config.brand} ${cleanModelName}${isRental ? ' (Wynajem)' : ''}`;
+
+  const hp = Math.max(
+    car.config.hp ?? 0,
+    modelSpec?.baseHp ?? 0,
+    portalOffer?.powerHp ?? 0
+  );
+
+  const portalEstimatedValue = portalOffer
+    ? portalOffer.purchasePricePln ||
+      (portalOffer.rentalTerms ? portalOffer.rentalTerms.dailyRatePln * 380 : 0)
+    : 0;
   const isLuxuryBrand =
     car.config.brand === 'Ferrari' ||
     car.config.brand === 'Lamborghini' ||
     car.config.brand === 'Porsche' ||
     car.config.brand === 'Rolls-Royce' ||
-    car.config.brand === 'Maserati';
+    car.config.brand === 'Maserati' ||
+    car.config.brand === 'McLaren' ||
+    car.config.brand === 'Aston Martin' ||
+    car.config.brand === 'Bugatti' ||
+    car.config.brand === 'Mercedes-AMG';
+
+  const isSporty = isSportyCarSpec({
+    brand: car.config.brand,
+    modelName: cleanModelName,
+    trimName: car.config.trimName,
+    bodyType: car.config.bodyType,
+    series: modelSpec?.series,
+    pkg: car.config.package,
+  });
+  const isSportsOrExotic =
+    isSporty ||
+    isLuxuryBrand ||
+    car.config.bodyType === 'supercar' ||
+    car.config.bodyType === 'coupe' ||
+    hp >= 260 ||
+    portalOffer?.portalKey === '__sportrent__' ||
+    portalOffer?.portalKey === '__premiummotors__';
+
+  // Rental cars store purchasePrice=0 / currentValue=0, so fall back to real portal value or HP/class estimate
+  const rentalFallbackValue = isRental
+    ? car.config.bodyType === 'supercar' || hp >= 500
+      ? Math.max(950_000, hp * 2100)
+      : isSportsOrExotic || hp >= 260
+        ? Math.max(320_000, hp * 1050)
+        : Math.max(95_000, hp * 750)
+    : 0;
+
+  const value = Math.max(
+    car.currentValue ?? 0,
+    car.purchasePrice ?? 0,
+    modelSpec?.basePrice ?? 0,
+    portalEstimatedValue,
+    rentalFallbackValue
+  );
+
+  const techPct = car.techPct ?? 100;
+  const cleanPct = car.cleanlinessPct ?? 100;
+  const isUsed =
+    !isRental &&
+    (car.source === 'olx' || modelId.startsWith('used_'));
+  const hasVisualMods = Boolean(
+    (car.config.spoilerStyle && car.config.spoilerStyle !== 'none') ||
+      car.config.aeroBodyKit ||
+      car.config.isLowered ||
+      (car.config.chipTuningStage ?? 0) > 0
+  );
 
   let score = Math.round(value / 10000) + Math.round(hp / 10);
   if (hasVisualMods) score += 22;
   if (isLuxuryBrand) score += 40;
-  if (!isUsed && car.year >= 2024) score += 14;
+  if (isSportsOrExotic) score += 18;
+  if (isRental && isSportsOrExotic) score += 12;
+  if (!isUsed && car.year >= 2023) score += 14;
   if (techPct < 55) score -= 22;
   if (cleanPct < 35) score -= 18;
 
-  // Tier 1: GRUZ / Cheap beater
+  // Tier 1: GRUZ / Cheap beater (never classify a modern rental or sports car as gruz!)
   if (
-    value < 26_000 ||
-    (hp < 120 && value < 45_000) ||
-    techPct < 45 ||
-    (cleanPct < 20 && value < 120_000)
+    !isRental &&
+    !isSportsOrExotic &&
+    (value < 26_000 ||
+      (hp < 120 && value < 45_000) ||
+      techPct < 45 ||
+      (cleanPct < 20 && value < 120_000))
   ) {
     return {
       tier: 'gruz',
@@ -821,6 +913,11 @@ export function evaluatePlayerVehicleForCarMeet(
       exitBannerText:
         'Gdy wyjeżdżasz tym tanim autem obok Porsche i M-ek, słyszysz śmiechy, gwizdy i docinki z placu. Czujesz spory wstyd!',
       crowdAttentionMode: 'shame',
+      isRental,
+      isSportsOrExotic,
+      effectiveValuePln: value,
+      effectiveHp: hp,
+      rentalPortalName,
       entryHappinessDelta: -2,
       entryStressDelta: 4,
       entryRepDelta: 0,
@@ -830,8 +927,80 @@ export function evaluatePlayerVehicleForCarMeet(
     };
   }
 
-  // Tier 2: Budget ordinary daily
-  if (value < 85_000 && hp < 190 && !hasVisualMods) {
+  // Tier 5: Showstopper (Exotic / Supercar / Ultra-luxury / >= 520 HP or >= 650k, including rented supercars!)
+  if (
+    value >= 650_000 ||
+    hp >= 520 ||
+    (isLuxuryBrand && value >= 400_000) ||
+    (isRental && portalOffer?.portalKey === '__sportrent__' && hp >= 480)
+  ) {
+    return {
+      tier: 'showstopper',
+      score,
+      carLabel,
+      headline: isRental
+        ? 'CAŁA UWAGA NA TOBIE! Wypożyczona bestia robi show'
+        : 'CAŁA UWAGA NA TOBIE! Król Zlotu',
+      badge: isRental ? '👑 WYNAJEM · SZAŁ NA PLACU' : '👑 CAŁA UWAGA NA MNIE',
+      entryBannerTitle: `👑 CAŁA UWAGA SKONCENTROWANA NA TOBIE! (${carLabel})`,
+      entryBannerText: isRental
+        ? `Plac zamiera, flesze aparatów błyskają bez przerwy! Tłum od razu się schodzi — nikomu nie przeszkadza, że to wypożyczone auto${rentalPortalName ? ` (${rentalPortalName})` : ''}, bo ${hp} KM robi absolutny szał!`
+        : 'Plac zamiera, flesze aparatów błyskają bez przerwy! Wszyscy spotterzy i kierowcy patrzą na Twoje auto — jedni z zachwytem, drudzy z czystą zazdrością!',
+      exitBannerTitle: `📸👑 Królewski wyjazd ze zlotu! (${carLabel})`,
+      exitBannerText: isRental
+        ? 'Tłum nagrywa telefonami każdy metr Twojego wyjazdu — wejście wypożyczonym supersamochodem zostawiło mocne wrażenie!'
+        : 'Tłum nagrywa telefonami każdy metr Twojego wyjazdu. Podziw, respekt i zazdrość rywali aż kipią na parkingu!',
+      crowdAttentionMode: 'all_eyes',
+      isRental,
+      isSportsOrExotic,
+      effectiveValuePln: value,
+      effectiveHp: hp,
+      rentalPortalName,
+      entryHappinessDelta: 7,
+      entryStressDelta: -6,
+      entryRepDelta: isRental ? 4 : 5,
+      exitHappinessDelta: 6,
+      exitStressDelta: -5,
+      exitRepDelta: isRental ? 2 : 3,
+    };
+  }
+
+  // Tier 4: Envy & Admiration (>= 260k, >= 300 HP, OR any rented sports car!)
+  if (value >= 260_000 || hp >= 300 || (isRental && isSportsOrExotic)) {
+    return {
+      tier: 'envy_admire',
+      score,
+      carLabel,
+      headline: isRental
+        ? 'Tłum się ogląda! Wypożyczone sportowe auto przyciąga wzrok'
+        : 'Podziw, szacunek i zazdrość na placu!',
+      badge: isRental ? '🔥 SPORT Z WYNAJMU' : '🔥 PODZIW I ZAZDROŚĆ',
+      entryBannerTitle: isRental
+        ? `🔥 Wszystkie głowy odwracają się za wypożyczonym ${cleanModelName}! (${hp} KM)`
+        : `🔥 Podziw i zazdrość! (${carLabel} · ${hp} KM)`,
+      entryBannerText: isRental
+        ? `Spotterzy natychmiast wyciągają aparaty, a ludzie podchodzą bliżej podziwiać ${car.config.brand} ${cleanModelName}${rentalPortalName ? ` z ${rentalPortalName}` : ''}. Zero nudy na placu!`
+        : 'Spotterzy od razu wycelowali obiektywy, a tunerzy podchodzą z uznaniem. Widać też zazdrosne spojrzenia rywali!',
+      exitBannerTitle: `🔥 Głośny wyjazd w blasku fleszy! (${carLabel})`,
+      exitBannerText:
+        'Ludzie odprowadzają Twój samochód wzrokiem pełnym podziwu i zazdrości. Świetny występ na zlocie!',
+      crowdAttentionMode: 'admire_envy',
+      isRental,
+      isSportsOrExotic,
+      effectiveValuePln: value,
+      effectiveHp: hp,
+      rentalPortalName,
+      entryHappinessDelta: 4,
+      entryStressDelta: -4,
+      entryRepDelta: isRental ? 2 : 3,
+      exitHappinessDelta: 4,
+      exitStressDelta: -3,
+      exitRepDelta: isRental ? 1 : 2,
+    };
+  }
+
+  // Tier 2: Budget ordinary daily (only if not sporty & low value/HP)
+  if (value < 85_000 && hp < 190 && !hasVisualMods && !isSportsOrExotic) {
     return {
       tier: 'budget',
       score,
@@ -845,6 +1014,11 @@ export function evaluatePlayerVehicleForCarMeet(
       exitBannerText:
         'Wyjazd budżetowym autem ze zlotu sportowych fur wzbudza politowanie i lekki wstyd wśród widzów.',
       crowdAttentionMode: 'shame',
+      isRental,
+      isSportsOrExotic,
+      effectiveValuePln: value,
+      effectiveHp: hp,
+      rentalPortalName,
       entryHappinessDelta: -1,
       entryStressDelta: 2,
       entryRepDelta: 0,
@@ -854,67 +1028,27 @@ export function evaluatePlayerVehicleForCarMeet(
     };
   }
 
-  // Tier 5: Showstopper (Exotic / Supercar / Ultra-luxury / >= 550 HP or >= 650k)
-  if (value >= 650_000 || hp >= 550 || (isLuxuryBrand && value >= 450_000)) {
-    return {
-      tier: 'showstopper',
-      score,
-      carLabel,
-      headline: 'CAŁA UWAGA NA TOBIE! Król Zlotu',
-      badge: '👑 CAŁA UWAGA NA MNIE',
-      entryBannerTitle: `👑 CAŁA UWAGA SKONCENTROWANA NA TOBIE! (${carLabel})`,
-      entryBannerText:
-        'Plac zamiera, flesze aparatów błyskają bez przerwy! Wszyscy spotterzy i kierowcy patrzą na Twoje auto — jedni z zachwytem, drudzy z czystą zazdrością!',
-      exitBannerTitle: `📸👑 Królewski wyjazd ze zlotu! (${carLabel})`,
-      exitBannerText:
-        'Tłum nagrywa telefonami każdy metr Twojego wyjazdu. Podziw, respekt i zazdrość rywali aż kipią na parkingu!',
-      crowdAttentionMode: 'all_eyes',
-      entryHappinessDelta: 7,
-      entryStressDelta: -6,
-      entryRepDelta: 5,
-      exitHappinessDelta: 6,
-      exitStressDelta: -5,
-      exitRepDelta: 3,
-    };
-  }
-
-  // Tier 4: Envy & Admiration (>= 260k or >= 320 HP)
-  if (value >= 260_000 || hp >= 320) {
-    return {
-      tier: 'envy_admire',
-      score,
-      carLabel,
-      headline: 'Podziw, szacunek i zazdrość na placu!',
-      badge: '🔥 PODZIW I ZAZDROŚĆ',
-      entryBannerTitle: `🔥 Podziw i zazdrość! (${carLabel} · ${hp} KM)`,
-      entryBannerText:
-        'Spotterzy od razu wycelowali obiektywy, a tunerzy podchodzą z uznaniem. Widać też zazdrosne spojrzenia rywali!',
-      exitBannerTitle: `🔥 Głośny wyjazd w blasku fleszy! (${carLabel})`,
-      exitBannerText:
-        'Ludzie odprowadzają Twój samochód wzrokiem pełnym podziwu i zazdrości. Świetny występ na zlocie!',
-      crowdAttentionMode: 'admire_envy',
-      entryHappinessDelta: 4,
-      entryStressDelta: -4,
-      entryRepDelta: 3,
-      exitHappinessDelta: 4,
-      exitStressDelta: -3,
-      exitRepDelta: 2,
-    };
-  }
-
-  // Tier 3: Respectable project / warm hatch / tuned build
+  // Tier 3: Respectable project / warm hatch / tuned build / nice rental
   return {
     tier: 'respect',
     score,
     carLabel,
-    headline: 'Fajne auto — ekipa chętnie gada i zaprasza na kreskę',
-    badge: '✅ RESPEKT EKIPY',
+    headline: isRental
+      ? 'Ładne wypożyczone auto — ludzie zwracają uwagę i chętnie zagadują'
+      : 'Fajne auto — ekipa chętnie gada i zaprasza na kreskę',
+    badge: isRental ? '✅ WYNAJEM · RESPEKT' : '✅ RESPEKT EKIPY',
     entryBannerTitle: `🏁 Dobry wjazd na zlot! (${carLabel} · ${hp} KM)`,
-    entryBannerText:
-      'Masz solidną furę — ekipa przybija piątkę, możesz normalnie poznawać ludzi i ustawiać wyścigi uliczne!',
+    entryBannerText: isRental
+      ? 'Ludzie oglądają się za Twoim autem z wypożyczalni — możesz swobodnie poznawać ekipę i ustawiać przejazdy!'
+      : 'Masz solidną furę — ekipa przybija piątkę, możesz normalnie poznawać ludzi i ustawiać wyścigi uliczne!',
     exitBannerTitle: `🏁 Udany wyjazd ze zlotu (${carLabel})`,
     exitBannerText: 'Zostawiasz po sobie dobre wrażenie na parkingu przy S8.',
     crowdAttentionMode: 'respect',
+    isRental,
+    isSportsOrExotic,
+    effectiveValuePln: value,
+    effectiveHp: hp,
+    rentalPortalName,
     entryHappinessDelta: 2,
     entryStressDelta: -2,
     entryRepDelta: 1,
@@ -922,6 +1056,176 @@ export function evaluatePlayerVehicleForCarMeet(
     exitStressDelta: -1,
     exitRepDelta: 1,
   };
+}
+
+export interface CarMeetAppealSummary {
+  score: number; // 0..100
+  rawScore: number; // 0..100
+  baseScore: number; // 0..85
+  drivingBonus: number; // 0..35 earned while driving sports cars
+  levelLabel: string;
+  tier: CarMeetPrestigeTier;
+  isSportsEligible: boolean;
+  isRental: boolean;
+  relationshipBonusPct: number; // 0..25%
+  popularityFollowersBonus: number; // total IG followers gained via appeal
+  totalFollowers: number;
+  popularityLabel: string;
+  reputationMultiplier: number; // 1.0..1.5
+  sportDriveKm: number;
+}
+
+export function getCarMeetAppealSummary(
+  car: OwnedCar | null,
+  save?: SaveGame
+): CarMeetAppealSummary {
+  const evalRes = evaluatePlayerVehicleForCarMeet(car, save);
+  const meet = save?.carMeet;
+  const totalFollowers = save?.instagram?.followersCount ?? 0;
+  const popularityFollowersBonus = Math.max(0, Math.round(meet?.popularityBonusFollowers ?? 0));
+  const sportDriveKm = Math.max(0, Math.round(meet?.totalSportDriveKm ?? 0));
+
+  let baseScore = 0;
+  if (evalRes.tier === 'showstopper') baseScore = 76;
+  else if (evalRes.tier === 'envy_admire') baseScore = 58;
+  else if (evalRes.tier === 'respect') baseScore = 38;
+  else if (evalRes.tier === 'budget') baseScore = 18;
+  else if (evalRes.tier === 'gruz') baseScore = 6;
+
+  if (car) {
+    const cleanPct = car.cleanlinessPct ?? 100;
+    const techPct = car.techPct ?? 100;
+    const hasVisualMods = Boolean(
+      (car.config.spoilerStyle && car.config.spoilerStyle !== 'none') ||
+        car.config.aeroBodyKit ||
+        car.config.isLowered ||
+        (car.config.chipTuningStage ?? 0) > 0
+    );
+    if (evalRes.tier !== 'gruz' && evalRes.tier !== 'none') {
+      if (hasVisualMods) baseScore += 6;
+      if (cleanPct >= 85) baseScore += 3;
+      else if (cleanPct < 35) baseScore -= 6;
+      if (techPct < 55) baseScore -= 6;
+      if (evalRes.isSportsOrExotic && evalRes.effectiveHp >= 450) baseScore += 4;
+    }
+  }
+  baseScore = Math.max(0, Math.min(82, Math.round(baseScore)));
+
+  const carDriveBonus = Math.max(0, Math.min(35, car?.carMeetAppeal ?? 0));
+  const carryOver =
+    car && evalRes.tier !== 'gruz' && evalRes.tier !== 'none'
+      ? Math.min(8, Math.round((meet?.reputation ?? 0) / 25))
+      : 0;
+  const drivingBonus = Number(Math.min(35, carDriveBonus).toFixed(1));
+  const rawScore = Math.max(0, Math.min(100, baseScore + carDriveBonus + carryOver));
+  const score = Math.round(rawScore);
+
+  const levelLabel =
+    score >= 88
+      ? 'Legenda zlotów'
+      : score >= 70
+        ? 'Gwiazda placu'
+        : score >= 50
+          ? 'Przyciąga wzrok'
+          : score >= 28
+            ? 'Zauważalny'
+            : 'Niewidoczny';
+
+  const relationshipBonusPct =
+    score >= 85 ? 25 : score >= 65 ? 18 : score >= 45 ? 10 : score >= 25 ? 4 : 0;
+  const reputationMultiplier =
+    score >= 85 ? 1.5 : score >= 65 ? 1.3 : score >= 45 ? 1.15 : 1.0;
+
+  const popularityLabel =
+    score >= 85 || totalFollowers >= 2500
+      ? 'Ikona zlotów'
+      : score >= 65 || totalFollowers >= 900
+        ? 'Lokalna gwiazda IG'
+        : score >= 45 || totalFollowers >= 350
+          ? 'Znany w mieście'
+          : 'Niska rozpoznawalność';
+
+  return {
+    score,
+    rawScore,
+    baseScore,
+    drivingBonus,
+    levelLabel,
+    tier: evalRes.tier,
+    isSportsEligible: evalRes.isSportsOrExotic,
+    isRental: evalRes.isRental,
+    relationshipBonusPct,
+    popularityFollowersBonus,
+    totalFollowers,
+    popularityLabel,
+    reputationMultiplier,
+    sportDriveKm,
+  };
+}
+
+export function getCarMeetCrowdReactionLine(
+  evalRes: CarMeetVehicleEvaluation,
+  role: LivePedestrianNpc['meetRole'],
+  isMoving: boolean
+): string {
+  const shortName = evalRes.carLabel.replace(/\s*\(Wynajem\)\s*/gi, '').trim();
+  const hpTag = evalRes.effectiveHp > 0 ? ` ${evalRes.effectiveHp} KM` : '';
+
+  if (evalRes.crowdAttentionMode === 'all_eyes') {
+    if (role === 'spotter') {
+      return isMoving
+        ? `„📸🔥 PRZELOT! WSZYSCY PATRZYMY NA ${shortName.toUpperCase()}!”`
+        : `„📸👑 ${shortName}${hpTag}! Złoty kadr na całą relację!”`;
+    }
+    if (role === 'vip_owner') {
+      return evalRes.isRental
+        ? `„😮 Nieważne że z wypożyczalni — ${shortName} robi miazgę na placu!”`
+        : `„👑 Szacunek! ${shortName} przyćmiło pół parkingu VIP!”`;
+    }
+    if (role === 'street_racer') {
+      return `„🔥 ${shortName}${hpTag}! Odważysz się stanąć z tym na kresce?”`;
+    }
+    if (role === 'tuner') {
+      return `„🤯 Ale dźwięk! Cały zlot odwrócił głowy jak wjechałeś!”`;
+    }
+    return evalRes.isRental
+      ? `„👀 Nagrywaj! Ktoś podjechał wypożyczonym ${shortName}! Ale szał!”`
+      : `„👀 Patrz na to ${shortName}! Zazdroszczę jak cholera!”`;
+  }
+
+  if (evalRes.crowdAttentionMode === 'admire_envy') {
+    if (role === 'spotter') {
+      return isMoving
+        ? `„📸 Ale wjazd! ${shortName} w obiektywie!”`
+        : `„📸 Super sztuka! ${shortName}${hpTag} idzie na stories!”`;
+    }
+    if (role === 'vip_owner') {
+      return evalRes.isRental
+        ? `„😏 Widzę rejestrację z wynajmu, ale ${shortName} i tak klasa!”`
+        : `„👌 Konkretny wybór, wyróżnia się nawet w tym towarzystwie.”`;
+    }
+    if (role === 'street_racer') {
+      return evalRes.isRental
+        ? `„🏁 Wypożyczone ${shortName}? Zróbmy rundkę na S8, tylko bez rysy! 😄”`
+        : `„🏁 Ładny sprzęt! Chcesz się sprawdzić na S8?”`;
+    }
+    if (role === 'tuner') {
+      return `„🔧 Ale siedzi! Z bliska ${shortName} wygląda jeszcze lepiej!”`;
+    }
+    return evalRes.isRental
+      ? `„👀 Ktoś wynajął ${shortName} na zlot! Robi robotę!”`
+      : `„👀 Ale sztos fura! Wszyscy się oglądają!”`;
+  }
+
+  if (evalRes.crowdAttentionMode === 'respect') {
+    if (role === 'spotter') return `„📸 Niezły wóz, ${shortName} dobrze wygląda w neonach.”`;
+    if (role === 'street_racer') return `„🏁 ${shortName} — solidny sprzęt, staniesz na starcie?”`;
+    return evalRes.isRental
+      ? `„👀 O, ${shortName} z wypożyczalni — fajnie się prezentuje!”`
+      : `„👍 Fajna fura, szanuję wjazd!”`;
+  }
+
+  return '„Haha, serio wjechał tu takim gruzem? 😂”';
 }
 
 const PRESTIGE_ORDER: Record<CarMeetPrestigeTier, number> = {
@@ -958,7 +1262,7 @@ export function interactWithCarMeetNpc(
   moodNote: string;
   repGained: number;
 } {
-  const evalRes = evaluatePlayerVehicleForCarMeet(playerCar);
+  const evalRes = evaluatePlayerVehicleForCarMeet(playerCar, save);
   const bp = CAR_MEET_ATTENDEE_BLUEPRINTS.find((b) => b.id === npc.meetAttendeeId);
   const minReq: CarMeetPrestigeTier = bp?.minPrestige ?? npc.meetMinPrestige ?? 'respect';
   const curState = getOrCreateCarMeetState(save);
@@ -991,9 +1295,24 @@ export function interactWithCarMeetNpc(
   }
 
   const highPool = bp?.linesHigh ?? ['„Świetna fura! Dobrze Cię poznać na zlocie!”'];
-  const replyLine = highPool[Math.floor(Math.random() * highPool.length)];
-  const repGained =
+  const replyLine =
+    evalRes.isRental && (evalRes.tier === 'showstopper' || evalRes.tier === 'envy_admire')
+      ? getCarMeetCrowdReactionLine(evalRes, bp?.role ?? npc.meetRole, false)
+      : highPool[Math.floor(Math.random() * highPool.length)];
+  const appeal = getCarMeetAppealSummary(playerCar, save);
+  const baseRepGained =
     evalRes.tier === 'showstopper' ? 5 : evalRes.tier === 'envy_admire' ? 3 : 2;
+  const repGained = Math.max(1, Math.round(baseRepGained * appeal.reputationMultiplier));
+
+  const trustFirstBonus =
+    (evalRes.tier === 'showstopper' ? 40 : 20) +
+    Math.round(appeal.relationshipBonusPct * 0.4);
+  const trustRepeatBonus =
+    (evalRes.tier === 'showstopper' ? 12 : 6) +
+    Math.round(appeal.relationshipBonusPct * 0.25);
+
+  const followersGain =
+    appeal.score >= 70 ? 4 : appeal.score >= 50 ? 2 : appeal.score >= 35 ? 1 : 0;
 
   const existingIdx = curState.metContacts.findIndex((c) => c.id === (bp?.id ?? npc.id));
   const updatedContacts: CarMeetContactRecord[] = [...curState.metContacts];
@@ -1006,22 +1325,35 @@ export function interactWithCarMeetNpc(
       roleLabel: bp?.roleLabel ?? npc.subtitle,
       carLabel: bp?.carLabel ?? npc.meetCarLabel ?? 'Uczestnik zlotu',
       carHp: bp?.carHp ?? npc.meetCarHp ?? 0,
-      trustLevel: evalRes.tier === 'showstopper' ? 40 : 20,
+      trustLevel: Math.min(100, trustFirstBonus),
       metDate: save.currentDate,
       lastTalkedDate: save.currentDate,
       notes:
         evalRes.tier === 'showstopper'
-          ? 'Pod ogromnym wrażeniem Twojego auta'
+          ? evalRes.isRental
+            ? 'Pod wrażeniem wypożyczonego supersamochodu'
+            : 'Pod ogromnym wrażeniem Twojego auta'
           : 'Znajomy ze zlotów podmiejskich S8',
     });
   } else {
     const prev = updatedContacts[existingIdx];
     updatedContacts[existingIdx] = {
       ...prev,
-      trustLevel: Math.min(100, prev.trustLevel + (evalRes.tier === 'showstopper' ? 12 : 6)),
+      trustLevel: Math.min(100, prev.trustLevel + trustRepeatBonus),
       lastTalkedDate: save.currentDate,
     };
   }
+
+  const nextInstagram =
+    followersGain > 0
+      ? (() => {
+          const ig = save.instagram ?? createInitialInstagramState(save.playerName);
+          return {
+            ...ig,
+            followersCount: ig.followersCount + followersGain,
+          };
+        })()
+      : save.instagram;
 
   const hapGain = evalRes.tier === 'showstopper' ? 4 : 2;
   return {
@@ -1029,15 +1361,19 @@ export function interactWithCarMeetNpc(
       ...save,
       happiness: Math.max(0, Math.min(100, (save.happiness ?? 65) + hapGain)),
       stress: Math.max(0, Math.min(100, (save.stress ?? 20) - 2)),
+      instagram: nextInstagram,
       carMeet: {
         ...curState,
         reputation: curState.reputation + repGained,
         metContacts: updatedContacts,
+        appealScore: Math.max(curState.appealScore ?? 0, appeal.score),
+        popularityBonusFollowers:
+          (curState.popularityBonusFollowers ?? 0) + followersGain,
       },
     },
     accepted: true,
     replyLine,
-    moodNote: `${isFirstMeet ? 'Nowa znajomość! ' : ''}+${repGained} Rep · +${hapGain} Humor`,
+    moodNote: `${isFirstMeet ? 'Nowa znajomość! ' : ''}+${repGained} Rep · +${hapGain} Humor${followersGain > 0 ? ` · +${followersGain} obs.` : ''}`,
     repGained,
   };
 }
@@ -1054,13 +1390,14 @@ export function recordCarMeetVisit(
   schedule: CarMeetScheduleInfo;
 } {
   const schedule = getCarMeetScheduleState(currentDate, currentTimeMinutes);
-  const evalResult = evaluatePlayerVehicleForCarMeet(playerCar);
+  const evalResult = evaluatePlayerVehicleForCarMeet(playerCar, save);
   const cur = getOrCreateCarMeetState(save);
 
   if (!schedule.isActiveMeet) {
     return { nextState: save, evalResult, schedule };
   }
 
+  const appeal = getCarMeetAppealSummary(playerCar, save);
   const hapDelta =
     eventKind === 'enter' ? evalResult.entryHappinessDelta : evalResult.exitHappinessDelta;
   const strDelta =
@@ -1070,8 +1407,31 @@ export function recordCarMeetVisit(
 
   // Throttle daily entry/exit reputation farming to once per date while keeping mood/shame feedback crisp
   const canRewardToday = cur.lastMeetRewardDate !== currentDate;
+  const scaledRawRep =
+    rawRepDelta > 0
+      ? Math.max(1, Math.round(rawRepDelta * appeal.reputationMultiplier))
+      : rawRepDelta;
   const repDelta =
-    rawRepDelta > 0 ? (canRewardToday ? rawRepDelta : 0) : rawRepDelta;
+    scaledRawRep > 0 ? (canRewardToday ? scaledRawRep : 0) : scaledRawRep;
+
+  const visitFollowersGain =
+    canRewardToday && eventKind === 'enter' && appeal.score >= 45
+      ? appeal.score >= 85
+        ? 10
+        : appeal.score >= 65
+          ? 6
+          : 3
+      : 0;
+  const nextInstagram =
+    visitFollowersGain > 0
+      ? (() => {
+          const ig = save.instagram ?? createInitialInstagramState(save.playerName);
+          return {
+            ...ig,
+            followersCount: ig.followersCount + visitFollowersGain,
+          };
+        })()
+      : save.instagram;
 
   const isNewDayVisit = cur.lastVisitDate !== currentDate;
 
@@ -1080,6 +1440,7 @@ export function recordCarMeetVisit(
       ...save,
       happiness: Math.max(0, Math.min(100, (save.happiness ?? 65) + hapDelta)),
       stress: Math.max(0, Math.min(100, (save.stress ?? 20) + strDelta)),
+      instagram: nextInstagram,
       carMeet: {
         ...cur,
         reputation: Math.max(0, cur.reputation + repDelta),
@@ -1089,6 +1450,9 @@ export function recordCarMeetVisit(
           eventKind === 'exit' && canRewardToday && rawRepDelta > 0
             ? currentDate
             : cur.lastMeetRewardDate,
+        appealScore: Math.max(cur.appealScore ?? 0, appeal.score),
+        popularityBonusFollowers:
+          (cur.popularityBonusFollowers ?? 0) + visitFollowersGain,
       },
     },
     evalResult,
