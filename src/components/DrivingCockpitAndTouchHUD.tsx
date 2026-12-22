@@ -2922,20 +2922,35 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
         <span>
           Bieg: <strong className="text-sky-300">{resolvedGearLabel}</strong>
         </span>
-        <button
-          type="button"
-          onClick={() => onOpenSpeedLimit?.()}
-          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] font-bold cursor-pointer ${
-            isSpeedingNow
-              ? 'border-rose-400/60 bg-rose-950/60 text-rose-200'
-              : 'border-white/[0.12] bg-white/[0.05] text-slate-200'
-          }`}
-        >
-          <span>{roadBadge}</span>
-          <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white border border-red-600 text-[8px] font-black text-slate-950">
-            {speedLimitKmh}
+        {onOpenSpeedLimit ? (
+          <button
+            type="button"
+            onClick={() => onOpenSpeedLimit()}
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] font-bold cursor-pointer ${
+              isSpeedingNow
+                ? 'border-rose-400/60 bg-rose-950/60 text-rose-200'
+                : 'border-white/[0.12] bg-white/[0.05] text-slate-200'
+            }`}
+          >
+            <span>{roadBadge}</span>
+            <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white border border-red-600 text-[8px] font-black text-slate-950">
+              {speedLimitKmh}
+            </span>
+          </button>
+        ) : (
+          <span
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] font-bold ${
+              isSpeedingNow
+                ? 'border-rose-400/60 bg-rose-950/60 text-rose-200'
+                : 'border-white/[0.12] bg-white/[0.05] text-slate-200'
+            }`}
+          >
+            <span>{roadBadge}</span>
+            <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white border border-red-600 text-[8px] font-black text-slate-950">
+              {speedLimitKmh}
+            </span>
           </span>
-        </button>
+        )}
       </div>
 
       {/* Atrakcyjność Zlotowa Indicator */}

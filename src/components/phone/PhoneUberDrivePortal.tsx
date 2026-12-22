@@ -29,7 +29,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { auth } from '../../firebase';
+import { auth, testFirestoreConnection } from '../../firebase';
 import {
   ensureUberDriverState,
   syncUberPortalApprovalToSave,
@@ -271,6 +271,8 @@ const PhoneUberDrivePortalInner: React.FC<PhoneUberDrivePortalProps> = ({
         setCloudLoading(false);
       }
     }, 12000);
+
+    void testFirestoreConnection();
 
     const unsubscribe = subscribeDriverOnboarding(
       uid,

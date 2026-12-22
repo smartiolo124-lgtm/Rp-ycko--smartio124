@@ -29,11 +29,13 @@ import {
 } from '../game/engine';
 import {
   BundledMandatOffenseInput,
+  deduplicateMandatOffenses,
   evaluateDrugTestGrounds,
   generateRadarEvidence,
   getPoliceSystemState,
   issueMultipleGraphicalMandaty,
   logControlWarningOrEvent,
+  normalizeMandatReason,
   PoliceAdministrativeSanctionsInput,
   refuseMultipleMandatyToCourt,
 } from '../game/policeSystem';
@@ -247,6 +249,7 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
     }>
   >([]);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const mandatActionSubmittedRef = useRef<boolean>(false);
 
   const [finalResult, setFinalResult] = useState<{
     nextState: SaveGame;
@@ -573,10 +576,18 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
       summaryText: opts.outcomeTitle,
     });
 
+    const afterRoadClear =
+      opts.outcome === 'escape_success'
+        ? logged
+        : clearPendingRoadOffenses(
+            logged,
+            (legal.pendingRoadOffenses || []).map((o) => o.id)
+          );
+
     setOfficerLine(opts.closingLine);
     setFinalResult({
       ...resolved,
-      nextState: logged,
+      nextState: afterRoadClear,
       outcomeTitle: opts.outcomeTitle,
       outcomeSubtitle: opts.outcomeSubtitle,
       offerTransport: opts.offerTransport,
@@ -976,10 +987,23 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
       });
     }
 
-    // Deduplicate against already issued tickets
-    const freshOffenses = offenses.filter(
-      (off) => !ps.issuedMandaty.some((m) => m.offenseKey === off.offenseKey)
-    );
+    // Deduplicate against same-reason offenses in this bundle and already issued tickets
+    const plateNum = car?.plateNumber || 'WA 00000';
+    const normMins = ((Math.floor(save.currentTimeMinutes || 0) % 1440) + 1440) % 1440;
+    const timeLabel = `${String(Math.floor(normMins / 60)).padStart(2, '0')}:${String(normMins % 60).padStart(2, '0')}`;
+    const dedupedOffenses = deduplicateMandatOffenses(offenses);
+    const freshOffenses = dedupedOffenses.filter((off) => {
+      const reasonNorm = normalizeMandatReason(off.offenseDescription);
+      return !ps.issuedMandaty.some(
+        (m) =>
+          m.offenseKey === off.offenseKey ||
+          (reasonNorm.length > 0 &&
+            m.issuedDate === save.currentDate &&
+            m.issuedTime === timeLabel &&
+            m.plateNumber === plateNum &&
+            normalizeMandatReason(m.offenseDescription) === reasonNorm)
+      );
+    });
 
     if (freshOffenses.length === 0) {
       finalizeStop({
@@ -1062,7 +1086,8 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
   };
 
   const handleAcceptMandat = () => {
-    if (pendingMandatOffers.length === 0) return;
+    if (mandatActionSubmittedRef.current || pendingMandatOffers.length === 0) return;
+    mandatActionSubmittedRef.current = true;
     const res = issueMultipleGraphicalMandaty(save, {
       baseOffenseKey: offenseKey,
       carId: car?.id || 'car_unknown',
@@ -1117,6 +1142,8 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
   };
 
   const handleRefuseMandatToCourt = () => {
+    if (mandatActionSubmittedRef.current) return;
+    mandatActionSubmittedRef.current = true;
     const offersToCourt: BundledMandatOffenseInput[] =
       pendingMandatOffers.length > 0
         ? pendingMandatOffers

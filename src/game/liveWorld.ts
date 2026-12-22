@@ -4,6 +4,7 @@ import {
   subscribeAudioVolumeSettings,
   updateAudioVolumeSettings,
 } from './audioSettings';
+import { createPsyFilterInsert } from './psychoactiveAudio';
 import { CarBodyType, SHOWROOM_MODELS, ShowroomBrandName } from './cars';
 import { ALL_PORTAL_OFFERS } from './automotiveWebPortals';
 import { ATM_CATALOG } from './catalog';
@@ -24,12 +25,22 @@ import {
   isPointOnRaceTrackDrivableSurface,
 } from './raceTrack';
 import {
+  WORLD_X_MIN,
+  WORLD_Y_MIN,
   WORLD_W_45,
   WORLD_H_45,
   MC_DX,
   MC_DY,
+  DE_DX,
+  NORTH_DY,
+  SK_DX,
+  SK_DY,
+  SK_D1_Y_TOP,
+  SK_D1_Y_BOTTOM,
+  SK_D1_CENTER_Y,
   MAIN_REGION_X_MIN,
   MAIN_REGION_X_MAX,
+  MAIN_REGION_Y_MAX,
   SEA_BEACH_Y_TOP,
   SEA_BEACH_Y_BOTTOM,
   SEA_WATER_Y_TOP,
@@ -56,7 +67,6 @@ import {
   A1_Y_BOTTOM,
   A1_SB_LANES,
   A1_NB_LANES,
-  A1_RECT,
   S11_X_LEFT,
   S11_X_RIGHT,
   S11_CENTER_X,
@@ -71,15 +81,14 @@ import {
   S17_RECT,
   A4_Y_TOP,
   A4_Y_BOTTOM,
-  A4_MAIN_RECT,
-  S7_NORTH_EXT_RECT,
-  S7_SOUTH_EXT_RECT,
   S8_WEST_VERT_RECT,
   S8_WEST_HORIZ_RECT,
   S8_WEST_APPROACH_RECT,
   S8_EAST_TO_CITY_RECT,
   S8_EAST_NORTH_SPUR_RECT,
-  DK92_WEST_GERMANY_RECT,
+  NEW_NORTH_LINK_RECTS,
+  GERMANY_ROAD_RECTS,
+  SLOVAKIA_ROAD_RECTS,
   WIES_ZIELONA_ROAD_RECT,
   DK11_WEST_RECT,
   DK11_CENTER_X,
@@ -95,8 +104,6 @@ import {
   DW721_CENTER_Y,
   DK15_MIDLAND_RECT,
   DK15_CENTER_Y,
-  A1_DK15_RAMP_EW_RECT,
-  A1_DK15_RAMP_NS_RECT,
   DW400_SOUTH_MID_RECT,
   DW400_CENTER_Y,
   TORUN_SOUTH_BLVD_RECT,
@@ -152,8 +159,6 @@ import {
   ZLOTOPOLICE_ISOLATED_COTTAGE_RECT,
   ZLOTOPOLICE_BARN_RECT,
   ZLOTOPOLICE_SILO_RECT,
-  A1_MOP_NORTH_RECT,
-  A1_MOP_SOUTH_RECT,
   SOSNOWA_SHOP_RECT,
   WORKSHOP_SOSNOWA_RECT,
   SOSNOWA_COTTAGE_PROP_RECT,
@@ -228,9 +233,21 @@ import {
   PRISON_CELLBLOCK_B_RECT,
   PRISON_CELLBLOCK_C_RECT,
   PRISON_YARD_RECT,
+  FOREIGN_BRAND_BUILDINGS,
+  type ForeignBrandBuildingSpec,
 } from './worldRegionData';
 
 export * from './worldRegionData';
+export * from './foreignLawSystem';
+export * from './dynamicTrafficSystem';
+import {
+  TRAFFIC_SPAWN_RADIUS_PX,
+  computeTrafficDensityForLocation,
+  getActiveCorridorsWithinRadius,
+  pickSpawnCoordOnCorridorWithinRadius,
+  type ActiveTrafficCorridor,
+  type ComputedTrafficDensity,
+} from './dynamicTrafficSystem';
 import { RAILWAY_STATIONS } from './railwaySystem';
 export * from './railwaySystem';
 
@@ -365,8 +382,6 @@ export type LiveLocationId =
   | 'workshop_torun'
   | 'gas_station_torun'
   | 'zlotopolice_shop'
-  | 'a1_mop_north'
-  | 'a1_mop_south'
   | 'sosnowa_shop'
   | 'workshop_sosnowa'
   | 'katowice_zabka'
@@ -415,7 +430,29 @@ export type LiveLocationId =
   | 'big_car_parking'
   | 'moto_center'
   | 'car_meet_lot'
-  | 'race_track';
+  | 'race_track'
+  | 'gas_station_de_aral'
+  | 'gas_station_de_shell'
+  | 'gas_station_de_total'
+  | 'de_aldi_berlin'
+  | 'de_rewe_berlin'
+  | 'de_lidl_berlin'
+  | 'de_edeka_lindendorf'
+  | 'de_netto_grunwald'
+  | 'pharmacy_de_berlin'
+  | 'workshop_de_berlin'
+  | 'de_currywurst_berlin'
+  | 'gas_station_sk_slovnaft'
+  | 'gas_station_sk_omv'
+  | 'gas_station_sk_benzina'
+  | 'sk_billa_bratyslawa'
+  | 'sk_kaufland_bratyslawa'
+  | 'sk_tesco_bratyslawa'
+  | 'sk_jednota_horna'
+  | 'sk_jednota_tatranska'
+  | 'pharmacy_sk_bratyslawa'
+  | 'workshop_sk_bratyslawa'
+  | 'sk_koliba_bratyslawa';
 
 export interface CityResidentialBuilding {
   id: string;
@@ -674,7 +711,32 @@ export type TrafficRoadId =
   | 'dk28_mtn'
   | 'dw721_foothill'
   | 'dk15_mid'
-  | 'dw400_mid';
+  | 'dw400_mid'
+  | 'dw544'
+  | 'de_karl_marx'
+  | 'de_kudamm'
+  | 'de_linden'
+  | 'de_kreuzberg'
+  | 'de_charlottenburg'
+  | 'de_friedrich'
+  | 'de_alex_ring'
+  | 'de_warschauer'
+  | 'de_north_ave'
+  | 'de_south_ave'
+  | 'de_lindendorf'
+  | 'de_grunwald'
+  | 'sk_racianska'
+  | 'sk_obchodna'
+  | 'sk_dunajske'
+  | 'sk_petrzalka'
+  | 'sk_devinska'
+  | 'sk_stefanikova'
+  | 'sk_mlynske'
+  | 'sk_ruzinovska'
+  | 'sk_north_ave'
+  | 'sk_south_ave'
+  | 'sk_horna'
+  | 'sk_tatranska';
 
 export type PoliceCruiserVariant = 'crafter' | 'man_tge' | 'passat' | 'classic';
 
@@ -715,6 +777,22 @@ export interface LiveTrafficCar {
   hasDriverInside?: boolean;
   driverGender?: 'male' | 'female';
   forcedRideActive?: boolean;
+  /** 0..1 smooth spawn fade-in & boundary fade-out opacity */
+  visualAlpha?: number;
+  /** True while fading out before removal near 20-22km cull perimeter or corridor end */
+  despawning?: boolean;
+  /** Smoothed chassis heading angle (radians) for lane pull-overs and transitions */
+  visualAngle?: number;
+  /** Cumulative wheel rotation phase for animated rolling/motion */
+  wheelPhase?: number;
+  /** Longitudinal suspension dive/squat (-1 = braking dive, +1 = acceleration squat) */
+  suspensionPitch?: number;
+  /** Active turn signal indicator (e.g. 'right' when pulling over for emergency sirens) */
+  blinkerDir?: 'left' | 'right' | null;
+  /** 0..1 per-vehicle seed for staggered dusk/dawn headlight activation */
+  headlightSeed?: number;
+  /** Halogen warm vs Xenon/LED cool headlamp color signature */
+  headlightStyle?: 'halogen' | 'xenon_led';
 }
 
 export type WeirdoArchetypeId =
@@ -1560,9 +1638,9 @@ export const FORMER_ROUNDABOUT_JUNCTIONS: WorldRoundaboutSpec[] = [
   { id: 'skrz_lesna', name: 'Skrzyżowanie Wieś Leśna (DK-15)', x: 47200, y: 15200, islandRadius: 0, outerRadius: 112 },
   { id: 'skrz_wschodnie_s17', name: 'Skrzyżowanie Miasto Wschodnie (S17 / DK-15)', x: 56200, y: 15200, islandRadius: 0, outerRadius: 128 },
   { id: 'skrz_dolna_a1', name: 'Skrzyżowanie Wieś Dolna (A1 / DW-400)', x: 41000, y: 31800, islandRadius: 0, outerRadius: 132 },
-  { id: 'skrz_polnocne_s11', name: 'Skrzyżowanie Nadmorskie Zachód (S11 / DW-214)', x: 15800, y: 6120, islandRadius: 0, outerRadius: 120 },
-  { id: 'skrz_polnocne_port', name: 'Skrzyżowanie Miasto Północne (A1 / DW-214)', x: 41000, y: 6120, islandRadius: 0, outerRadius: 132 },
-  { id: 'skrz_polnocne_east', name: 'Skrzyżowanie Bursztynowe (S17 / DW-214)', x: 56200, y: 6120, islandRadius: 0, outerRadius: 120 },
+  { id: 'skrz_polnocne_s11', name: 'Skrzyżowanie Nadmorskie Zachód (S11 / DW-214)', x: 15800, y: 6120 + NORTH_DY, islandRadius: 0, outerRadius: 120 },
+  { id: 'skrz_polnocne_port', name: 'Skrzyżowanie Miasto Północne (A1 / DW-214)', x: 41000, y: 6120 + NORTH_DY, islandRadius: 0, outerRadius: 132 },
+  { id: 'skrz_polnocne_east', name: 'Skrzyżowanie Bursztynowe (S17 / DW-214)', x: 56200, y: 6120 + NORTH_DY, islandRadius: 0, outerRadius: 120 },
 ];
 
 // All roundabouts removed per user request — replaced by signalized intersections
@@ -1605,7 +1683,7 @@ export interface SpeedCameraSpec {
   roadName: string;
   x: number;
   y: number;
-  limitKmh: 50 | 70 | 90 | 120;
+  limitKmh: 50 | 70 | 90 | 120 | 130;
   detectionRadiusPx: number;
   facingAngle: number;
 }
@@ -1623,15 +1701,22 @@ export const WORLD_SPEED_CAMERAS: SpeedCameraSpec[] = [
   { id: 'cam_s8_east', name: 'Fotoradar #10 · Trasa S8 Wschód', roadName: 'Droga Ekspresowa S8', x: MC_DX + 17850, y: MC_DY + 1260, limitKmh: 120, detectionRadiusPx: 135, facingAngle: Math.PI },
   { id: 'cam_vil_sloneczna', name: 'Fotoradar #11 · Wieś Słoneczna (Jezioro)', roadName: 'Wieś Słoneczna', x: MC_DX + 17120, y: MC_DY + 2300, limitKmh: 50, detectionRadiusPx: 95, facingAngle: 0 },
   { id: 'cam_east_city_1', name: 'Fotoradar #12 · Nowe Miasto (Amber Mall)', roadName: 'Nowe Miasto · Aleja Bursztynowa', x: MC_DX + 21450, y: MC_DY + 366, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
-  { id: 'cam_coast_dw214', name: 'Fotoradar #13 · Miasto Północne (DW-214)', roadName: 'Miasto Północne · Wybrzeże Bałtyku', x: 37400, y: 6040, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
+  { id: 'cam_coast_dw214', name: 'Fotoradar #13 · Miasto Północne (DW-214)', roadName: 'Miasto Północne · Wybrzeże Bałtyku', x: 37400, y: 6040 + NORTH_DY, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
   { id: 'cam_gryfow_town', name: 'Fotoradar #14 · Miasto Górskie (DW-721)', roadName: 'Miasto Górskie · Aleja Podgórska', x: 18600, y: 37900, limitKmh: 50, detectionRadiusPx: 95, facingAngle: 0 },
   { id: 'cam_zakopane_town', name: 'Fotoradar #15 · Przełęcz Wschodnia (DW-721)', roadName: 'Podnóże Gór · DW-721 Wschód', x: 56200, y: 37900, limitKmh: 50, detectionRadiusPx: 95, facingAngle: 0 },
   { id: 'cam_mtn_pass', name: 'Fotoradar #16 · Przełęcz Górska DK-28', roadName: 'Trasa Górska DK-28', x: 38400, y: 40640, limitKmh: 70, detectionRadiusPx: 105, facingAngle: 0 },
   { id: 'cam_torun_dk15', name: 'Fotoradar #17 · Miasto Zachodnie (DK-15)', roadName: 'Miasto Zachodnie · DK-15 / S11', x: 15800, y: 15140, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
   { id: 'cam_zlotopolice_dk15', name: 'Fotoradar #18 · Wieś Leśna (DK-15)', roadName: 'Wieś Leśna · Obszar zabudowany', x: 47200, y: 15140, limitKmh: 50, detectionRadiusPx: 95, facingAngle: 0 },
   { id: 'cam_katowice_dk15', name: 'Fotoradar #19 · Miasto Wschodnie (DK-15)', roadName: 'Miasto Wschodnie · Centrum', x: 56200, y: 15140, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
-  { id: 'cam_gdansk_dw214', name: 'Fotoradar #20 · Port Północny (A1 / DW-214)', roadName: 'Miasto Północne · Węzeł A1', x: 41000, y: 6040, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
-  { id: 'cam_a4_mid', name: 'Fotoradar #21 · Autostrada A4 (Południe)', roadName: 'Autostrada A4', x: 31000, y: 35500, limitKmh: 120, detectionRadiusPx: 135, facingAngle: 0 },
+  { id: 'cam_gdansk_dw214', name: 'Fotoradar #20 · Port Północny (DW-214)', roadName: 'Miasto Północne · Wybrzeże Wschodnie', x: 41000, y: 6040 + NORTH_DY, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
+  // German Blitzer (StVO Bußgeldkatalog)
+  { id: 'cam_de_berlin_kudamm', name: 'Blitzer Berlin · Kurfürstendamm (StVO)', roadName: 'Berlin · Kurfürstendamm', x: -4550 + DE_DX, y: 20690, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
+  { id: 'cam_de_berlin_linden', name: 'Blitzer Berlin · Unter den Linden (StVO)', roadName: 'Berlin · Unter den Linden', x: -2900 + DE_DX, y: 23510, limitKmh: 50, detectionRadiusPx: 105, facingAngle: Math.PI },
+  { id: 'cam_de_lindendorf', name: 'Blitzer Lindendorf · Brandenburg (StVO)', roadName: 'Lindendorf · Ortsmitte', x: -6150 + DE_DX, y: 16130, limitKmh: 50, detectionRadiusPx: 95, facingAngle: 0 },
+  // Slovak Radary (ZDP Polícia SR — SOUTH of Poland)
+  { id: 'cam_sk_brat_obchodna', name: 'Radar Bratislava · Obchodná (Polícia SR)', roadName: 'Bratislava · Obchodná ulica', x: 78700 + SK_DX, y: 20690 + SK_DY, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
+  { id: 'cam_sk_d1_e30', name: 'Radar D1 / E30 · eZnámka (Polícia SR)', roadName: 'Slovensko · Diaľnica D1', x: 76200 + SK_DX, y: SK_D1_Y_TOP - 10, limitKmh: 130, detectionRadiusPx: 135, facingAngle: 0 },
+  { id: 'cam_sk_horna', name: 'Radar Horná Dolina · Obec SK (Polícia SR)', roadName: 'Horná Dolina · Centrum', x: 81600 + SK_DX, y: 15730 + SK_DY, limitKmh: 50, detectionRadiusPx: 95, facingAngle: 0 },
 ];
 
 export function calculateSpeedCameraFinePLN(speedKmh: number, limitKmh: number): {
@@ -1902,36 +1987,76 @@ export interface RoadZoneInfo {
 }
 
 export function getRoadZoneInfoAtPoint(x: number, y: number): RoadZoneInfo {
-  // 0A. West Foreign Exit Corridor -> NIEMCY (outside Poland baseplate x < 8000)
+  // Check relocated race track in Germany BEFORE generic Germany country roads
+  if (isPointInRaceTrackZone(x, y, 25)) {
+    return {
+      zoneId: 'countryside',
+      roadName: `${RACE_TRACK_NAME} · Brak AC`,
+      badge: 'TOR',
+      speedLimitKmh: 360,
+      inBuiltUpArea: false,
+    };
+  }
+  // 0A. Expanded GERMANY (NIEMCY: x < 8000) — Berlin (Umweltzone), Lindendorf, Grünwald, Autobahn A2 (StVO)
   if (x < MAIN_REGION_X_MIN) {
-    if (y >= A4_Y_TOP - 80 && y <= A4_Y_BOTTOM + 80) {
+    if (x >= -7350 + DE_DX && x <= -450 + DE_DX && y >= 19250 && y <= 25000) {
+      const streetHint =
+        y < 20100
+          ? 'Karl-Marx-Allee'
+          : y < 21400
+            ? 'Kurfürstendamm'
+            : y < 22800
+              ? 'Alexanderplatz / A2'
+              : y < 24100
+                ? 'Unter den Linden'
+                : 'Kreuzberg Ring';
+      return {
+        zoneId: 'city',
+        roadName: `🇩🇪 Berlin · ${streetHint} (StVO · Umweltzone)`,
+        badge: 'D',
+        speedLimitKmh: 50,
+        inBuiltUpArea: true,
+      };
+    }
+    if (Math.hypot(x - (-7200 + DE_DX), y - 16200) <= 1050) {
+      return {
+        zoneId: 'village',
+        roadName: '🇩🇪 NIEMCY · Lindendorf (StVO · 0,5‰)',
+        badge: 'D',
+        speedLimitKmh: 50,
+        inBuiltUpArea: true,
+      };
+    }
+    if (Math.hypot(x - (-6800 + DE_DX), y - 28400) <= 1050) {
+      return {
+        zoneId: 'village',
+        roadName: '🇩🇪 NIEMCY · Grünwald (StVO · 0,5‰)',
+        badge: 'D',
+        speedLimitKmh: 50,
+        inBuiltUpArea: true,
+      };
+    }
+    if (y >= A2_Y_TOP - 80 && y <= A2_Y_BOTTOM + 80) {
       return {
         zoneId: 'highway_a2',
-        roadName: 'Terytorium Zagraniczne · A4 kierunek NIEMCY (Drezno)',
-        badge: 'D/A4',
+        roadName: '🇩🇪 Autobahn A2 · Berlin / Hannover (Richtg. 130 / ∞)',
+        badge: 'D/∞',
         speedLimitKmh: 130,
         inBuiltUpArea: false,
       };
     }
-    if (y >= 16050 && y <= 16350) {
-      return {
-        zoneId: 'dk92',
-        roadName: 'Terytorium Zagraniczne · DK-92 kierunek NIEMCY',
-        badge: 'D',
-        speedLimitKmh: 90,
-        inBuiltUpArea: false,
-      };
-    }
     return {
-      zoneId: 'highway_a2',
-      roadName: 'Terytorium Zagraniczne · A2 kierunek NIEMCY (Berlin)',
-      badge: 'D/A2',
-      speedLimitKmh: 130,
+      zoneId: 'countryside',
+      roadName: '🇩🇪 NIEMCY · Landstraße (StVO 100 km/h)',
+      badge: 'D',
+      speedLimitKmh: 100,
       inBuiltUpArea: false,
     };
   }
-  // 0B. East Foreign Exit Corridor -> SŁOWACJA & E30 Border Plaza (x >= 68000)
-  if (x >= BORDER_ROAD_START_X && x <= BORDER_ROAD_END_X + 200 && y >= A2_Y_TOP - 360 && y <= A2_Y_BOTTOM + 360) {
+  // 0B. Expanded SLOVAKIA (SŁOWACJA: y >= 46000, SOUTH of Poland) — Border Plaza, Bratysława, Horná Dolina, Tatranská Ves (ZDP)
+  if (y >= MAIN_REGION_Y_MAX) {
+    const localSkX = x - SK_DX;
+    const localSkY = y - SK_DY;
     if (
       x >= BORDER_PLAZA_RECT.x &&
       x <= BORDER_PLAZA_RECT.x + BORDER_PLAZA_RECT.w &&
@@ -1941,92 +2066,88 @@ export function getRoadZoneInfoAtPoint(x: number, y: number): RoadZoneInfo {
       return {
         zoneId: 'highway_a2',
         roadName:
-          y < A2_Y_TOP
-            ? 'Przejście Graniczne Wschód · Zatoka Kontroli Szczegółowej'
-            : 'Przejście Graniczne SŁOWACJA / E30 · Odprawa Dokumentów',
+          y < SK_D1_Y_TOP
+            ? 'Przejście Graniczne Południe · Zatoka Kontroli Szczegółowej'
+            : 'Przejście Graniczne SŁOWACJA / D1 (eZnámka · 0,0‰)',
         badge: 'PL/SK',
         speedLimitKmh: 30,
         inBuiltUpArea: true,
       };
     }
-    if (x > BORDER_FOREIGN_START_X) {
+    if (localSkX >= 76450 && localSkX <= 83350 && localSkY >= 19250 && localSkY <= 25000) {
+      const streetHint =
+        localSkY < 20100
+          ? 'Račianska ulica'
+          : localSkY < 21400
+            ? 'Obchodná ulica'
+            : localSkY < 22800
+              ? 'Staré Mesto / D1'
+              : localSkY < 24100
+                ? 'Dunajské nábrežie'
+                : 'Petržalka Ring';
+      return {
+        zoneId: 'city',
+        roadName: `🇸🇰 Bratislava · ${streetHint} (ZDP · 0,0‰)`,
+        badge: 'SK',
+        speedLimitKmh: 50,
+        inBuiltUpArea: true,
+      };
+    }
+    if (Math.hypot(localSkX - 83000, localSkY - 15800) <= 1050) {
+      return {
+        zoneId: 'village',
+        roadName: '🇸🇰 SŁOWACJA · Horná Dolina (ZDP · 0,0‰)',
+        badge: 'SK',
+        speedLimitKmh: 50,
+        inBuiltUpArea: true,
+      };
+    }
+    if (Math.hypot(localSkX - 82800, localSkY - 28800) <= 1050) {
+      return {
+        zoneId: 'village',
+        roadName: '🇸🇰 SŁOWACJA · Tatranská Ves (ZDP · 0,0‰)',
+        badge: 'SK',
+        speedLimitKmh: 50,
+        inBuiltUpArea: true,
+      };
+    }
+    if (y >= SK_D1_Y_TOP - 360 && y <= SK_D1_Y_BOTTOM + 360 && x >= BORDER_ROAD_START_X && x <= BORDER_ROAD_END_X) {
       return {
         zoneId: 'highway_a2',
         roadName:
           x >= BORDER_DROPOFF_COMPOUND_RECT.x && x <= BORDER_DROPOFF_COMPOUND_RECT.x + BORDER_DROPOFF_COMPOUND_RECT.w
-            ? 'SŁOWACJA · Magazyn Odbioru Towaru'
-            : 'SŁOWACJA · Trasa Międzynarodowa E30 / A2',
-        badge: 'SK',
-        speedLimitKmh: 110,
+            ? '🇸🇰 SŁOWACJA · Magazyn Odbioru Towaru'
+            : '🇸🇰 Diaľnica D1 / E30 · Bratislava (eZnámka · 130 km/h)',
+        badge: 'SK/D1',
+        speedLimitKmh: 130,
         inBuiltUpArea: false,
       };
     }
     return {
-      zoneId: 'highway_a2',
-      roadName: 'Dojazd Graniczny A2 / E30 → SŁOWACJA',
-      badge: 'SK/E30',
-      speedLimitKmh: 120,
-      inBuiltUpArea: false,
-    };
-  }
-  if (x >= MAIN_REGION_X_MAX && y >= A4_Y_TOP - 80 && y <= A4_Y_BOTTOM + 80) {
-    return {
-      zoneId: 'highway_a2',
-      roadName: 'Terytorium Zagraniczne · A4 kierunek SŁOWACJA (Koszyce)',
-      badge: 'SK/A4',
-      speedLimitKmh: 130,
-      inBuiltUpArea: false,
-    };
-  }
-  if (x >= MAIN_REGION_X_MAX && y >= 40560 && y <= 40840) {
-    return {
-      zoneId: 'mountains',
-      roadName: 'Przejście Górskie DK-28 → SŁOWACJA',
+      zoneId: 'countryside',
+      roadName: '🇸🇰 SŁOWACJA · Cesta mimo obce (ZDP 90 km/h)',
       badge: 'SK',
-      speedLimitKmh: 70,
+      speedLimitKmh: 90,
       inBuiltUpArea: false,
     };
   }
-  // 1. Paid Motorways A2, A4 & A1
+  // 1. Paid Motorway A2
   if (x >= A2_X_LEFT - 40 && x <= A2_X_RIGHT + 40 && y >= A2_Y_TOP - 25 && y <= A2_Y_BOTTOM + 25) {
     return {
       zoneId: 'highway_a2',
       roadName:
         x < MC_DX
-          ? 'Autostrada A2 (Odcinek Zachodni · kierunek NIEMCY)'
+          ? 'Autostrada A2 (Odcinek Zachodni · kierunek Berlin / NIEMCY)'
           : x > EAST_CITY_EAST_X
-            ? 'Autostrada A2 (Odcinek Wschodni · kierunek SŁOWACJA)'
+            ? 'Autostrada A2 (Odcinek Wschodni · kierunek Bratysława / SŁOWACJA)'
             : 'Autostrada A2 (Warszawa · Płatna)',
       badge: 'A2',
       speedLimitKmh: 140,
       inBuiltUpArea: false,
     };
   }
-  if (y >= A4_Y_TOP - 25 && y <= A4_Y_BOTTOM + 25) {
-    return {
-      zoneId: 'highway_a2',
-      roadName:
-        x < 22000
-          ? 'Autostrada A4 (NIEMCY ↔ Miasto Górskie)'
-          : x > 50000
-            ? 'Autostrada A4 (Podhale ↔ SŁOWACJA)'
-            : 'Autostrada A4 (Południowa · Płatna)',
-      badge: 'A4',
-      speedLimitKmh: 140,
-      inBuiltUpArea: false,
-    };
-  }
-  if (x >= A1_X_LEFT - 25 && x <= A1_X_RIGHT + 25 && y >= A1_Y_TOP - 25 && y <= A1_Y_BOTTOM + 25) {
-    return {
-      zoneId: 'highway_a2',
-      roadName: 'Autostrada A1 (Miasto Północne ↔ Warszawa ↔ Góry)',
-      badge: 'A1',
-      speedLimitKmh: 140,
-      inBuiltUpArea: false,
-    };
-  }
-  // 2. Free Expressways S11, S17, S7, S8, S5
-  if (x >= S11_X_LEFT - 20 && x <= S11_X_RIGHT + 20 && y >= 5400 && y <= 40760) {
+  // 2. Free Expressways S11, S17, inner Warszawa street S7, S8, S5 + NEW yellow DW-544
+  if (x >= S11_X_LEFT - 20 && x <= S11_X_RIGHT + 20 && y >= 5400 + NORTH_DY && y <= 40760) {
     return {
       zoneId: 'expressway_s7',
       roadName: 'Droga Ekspresowa S11 (Bałtyk ↔ Miasto Zachodnie ↔ Góry)',
@@ -2035,31 +2156,35 @@ export function getRoadZoneInfoAtPoint(x: number, y: number): RoadZoneInfo {
       inBuiltUpArea: false,
     };
   }
-  if (x >= S17_X_LEFT - 20 && x <= S17_X_RIGHT + 20 && y >= 5400 && y <= 40760) {
+  if (x >= S17_X_LEFT - 20 && x <= S17_X_RIGHT + 20 && y >= 5400 + NORTH_DY && y <= 40760) {
     return {
       zoneId: 'expressway_s7',
-      roadName: 'Droga Ekspresowa S17 (Bałtyk ↔ Miasto Wschodnie ↔ A4)',
+      roadName: 'Droga Ekspresowa S17 (Bałtyk ↔ Miasto Wschodnie ↔ Góry)',
       badge: 'S17',
       speedLimitKmh: 120,
       inBuiltUpArea: false,
     };
   }
-  if (x >= S7_X_LEFT - 20 && x <= S7_X_RIGHT + 20 && y >= 5400 && y <= 40760) {
+  if (
+    NEW_NORTH_LINK_RECTS.some(
+      (r) => x >= r.x - 20 && x <= r.x + r.w + 20 && y >= r.y - 20 && y <= r.y + r.h + 20
+    )
+  ) {
     return {
-      zoneId: 'expressway_s7',
-      roadName: 'Droga Ekspresowa S7 (Bałtyk ↔ Warszawa ↔ A4 / Góry)',
-      badge: 'S7',
-      speedLimitKmh: 120,
+      zoneId: 'dk92',
+      roadName: 'Droga Regionalna DW-544 (Nowa trasa: Wybrzeże ↔ DK-15 Warszawa)',
+      badge: 'DW544',
+      speedLimitKmh: 90,
       inBuiltUpArea: false,
     };
   }
-  if (isPointInRaceTrackZone(x, y, 25)) {
+  if (x >= S7_X_LEFT - 20 && x <= S7_X_RIGHT + 20 && y >= S7_Y_TOP && y <= S7_Y_BOTTOM) {
     return {
-      zoneId: 'countryside',
-      roadName: `${RACE_TRACK_NAME} · Poza miastem (Brak AC)`,
-      badge: 'TOR',
-      speedLimitKmh: 360,
-      inBuiltUpArea: false,
+      zoneId: 'city',
+      roadName: 'Warszawa · Trasa Wschodnia',
+      badge: 'MIASTO',
+      speedLimitKmh: 70,
+      inBuiltUpArea: true,
     };
   }
   if (isPointInCarMeetLot(x, y, 16) || (x >= CAR_MEET_ACCESS_ROAD_RECT.x - 10 && x <= CAR_MEET_ACCESS_ROAD_RECT.x + CAR_MEET_ACCESS_ROAD_RECT.w + 10 && y >= CAR_MEET_ACCESS_ROAD_RECT.y - 10 && y <= CAR_MEET_ACCESS_ROAD_RECT.y + CAR_MEET_ACCESS_ROAD_RECT.h + 10)) {
@@ -2579,26 +2704,24 @@ export const CITY_ROAD_RECTS: Rect[] = [
   EAST_SIDE_STREET_RECT,
   S5_RECT,
   { x: S7_X_LEFT, y: S7_Y_TOP, w: S7_X_RIGHT - S7_X_LEFT, h: S7_Y_BOTTOM - S7_Y_TOP },
-  S7_NORTH_EXT_RECT,
-  S7_SOUTH_EXT_RECT,
   { x: S8_X_LEFT, y: S8_Y_TOP, w: S8_X_RIGHT - S8_X_LEFT, h: S8_Y_BOTTOM - S8_Y_TOP },
   S8_WEST_VERT_RECT,
   S8_WEST_HORIZ_RECT,
   S8_WEST_APPROACH_RECT,
   S8_EAST_TO_CITY_RECT,
   S8_EAST_NORTH_SPUR_RECT,
-  // Full 200 km Autostrada A2 (NIEMCY x=0..68000), Border Straight (68000..75800), A4 & A1
+  // Full 200 km Autostrada A2 (NIEMCY x=-11600..68000), Border Straight (68000..87400)
   { x: A2_X_LEFT, y: A2_Y_TOP, w: A2_X_RIGHT - A2_X_LEFT, h: A2_Y_BOTTOM - A2_Y_TOP },
-  A4_MAIN_RECT,
   BORDER_HIGHWAY_RECT,
   BORDER_PLAZA_RECT,
   BORDER_INSPECTION_BAY_RECT,
   BORDER_SOUTH_PARKING_RECT,
   BORDER_DROPOFF_PAD_RECT,
   BORDER_TURNAROUND_RECT,
-  A1_RECT,
-  A1_DK15_RAMP_EW_RECT,
-  A1_DK15_RAMP_NS_RECT,
+  // NEW yellow northern link road DW-544 + Expanded Germany & Slovakia road networks
+  ...NEW_NORTH_LINK_RECTS,
+  ...GERMANY_ROAD_RECTS,
+  ...SLOVAKIA_ROAD_RECTS,
   // Free Expressways S11 & S17
   S11_RECT,
   S17_RECT,
@@ -2606,7 +2729,6 @@ export const CITY_ROAD_RECTS: Rect[] = [
   DK11_WEST_RECT,
   DW305_MID_RECT,
   DK58_EAST_RECT,
-  DK92_WEST_GERMANY_RECT,
   WIES_ZIELONA_ROAD_RECT,
   DK92_RECT,
   DK50_RECT,
@@ -2769,8 +2891,6 @@ const ALL_FORECOURT_RECTS: Rect[] = [
   GAS_STATION_GDANSK_RECT,
   HIGHWAY_MOP_RECT,
   HIGHWAY_MOP_EAST_RECT,
-  A1_MOP_NORTH_RECT,
-  A1_MOP_SOUTH_RECT,
   WORKSHOP_GRYFOW_RECT,
   WORKSHOP_ZAKOPANE_RECT,
   WORKSHOP_TORUN_RECT,
@@ -3056,15 +3176,21 @@ export function snapPointToNearestRoad(worldX: number, worldY: number): RoadSnap
   addVertical('Ulica Zachodnia (Wybrany punkt)', WEST_SIDE_STREET_RECT.x, WEST_SIDE_STREET_RECT.x + WEST_SIDE_STREET_RECT.w, WEST_SIDE_STREET_RECT.y, WEST_SIDE_STREET_RECT.y + WEST_SIDE_STREET_RECT.h, WEST_SIDE_STREET_RECT.x + 20, WEST_SIDE_STREET_RECT.x + 54);
   addVertical('Ulica Wschodnia (Wybrany punkt)', EAST_SIDE_STREET_RECT.x, EAST_SIDE_STREET_RECT.x + EAST_SIDE_STREET_RECT.w, EAST_SIDE_STREET_RECT.y, EAST_SIDE_STREET_RECT.y + EAST_SIDE_STREET_RECT.h, EAST_SIDE_STREET_RECT.x + 20, EAST_SIDE_STREET_RECT.x + 52);
 
-  // Expressways & Paid Highways (A2, A1, S11, S17, S7, S8, S5)
+  // Expressways & Paid Highways (A2, S11, S17, S8, S5, DW-544)
   addVertical('Łącznik Ekspresowy S5 (Wybrany punkt)', S5_RECT.x, S5_RECT.x + S5_RECT.w, S5_RECT.y, S5_RECT.y + S5_RECT.h, S5_SB_LANE_X, S5_NB_LANE_X);
-  addVertical('Droga Ekspresowa S7 (Wybrany punkt)', S7_X_LEFT, S7_X_RIGHT, 2300, S7_Y_BOTTOM, S7_SB_LANE_0, S7_NB_LANE_0);
+  addVertical('Warszawa · Trasa Wschodnia (Wybrany punkt)', S7_X_LEFT, S7_X_RIGHT, S7_Y_TOP, S7_Y_BOTTOM, S7_SB_LANE_0, S7_NB_LANE_0);
   addHorizontal('Droga Ekspresowa S8 (Wybrany punkt)', S8_X_LEFT, S8_X_RIGHT, S8_Y_TOP, S8_Y_BOTTOM, S8_WB_LANE_0, S8_EB_LANE_0);
-  addHorizontal('Autostrada A2 (Wybrany punkt)', A2_X_LEFT, A2_X_RIGHT, A2_Y_TOP, A2_Y_BOTTOM, A2_WB_LANES[0], A2_EB_LANES[2]);
-  addHorizontal('Prosta Graniczna E30 / Przejście Graniczne', BORDER_ROAD_START_X, BORDER_ROAD_END_X, A2_Y_TOP, A2_Y_BOTTOM, A2_WB_LANES[0], A2_EB_LANES[1]);
-  addVertical('Autostrada A1 (Wybrany punkt)', A1_X_LEFT, A1_X_RIGHT, A1_Y_TOP, A1_Y_BOTTOM, A1_SB_LANES[0], A1_NB_LANES[2]);
-  addVertical('Droga Ekspresowa S11 (Wybrany punkt)', S11_X_LEFT, S11_X_RIGHT, 2300, 38600, S11_SB_LANES[0], S11_NB_LANES[1]);
-  addVertical('Droga Ekspresowa S17 (Wybrany punkt)', S17_X_LEFT, S17_X_RIGHT, 2300, 38600, S17_SB_LANES[0], S17_NB_LANES[1]);
+  addHorizontal('Autostrada A2 · Niemcy (Berlin) ↔ Polska', A2_WEST_EXT_RECT.x, MAIN_REGION_X_MAX, A2_Y_TOP, A2_Y_BOTTOM, A2_WB_LANES[0], A2_EB_LANES[2]);
+  addHorizontal('Diaľnica D1 / E30 · Słowacja (Bratysława)', BORDER_ROAD_START_X, BORDER_ROAD_END_X, SK_D1_Y_TOP, SK_D1_Y_BOTTOM, SK_D1_Y_TOP + 36, SK_D1_Y_BOTTOM - 36);
+  addVertical('Droga Ekspresowa S11 (Wybrany punkt)', S11_X_LEFT, S11_X_RIGHT, 5400 + NORTH_DY, 38600, S11_SB_LANES[0], S11_NB_LANES[1]);
+  addVertical('Droga Ekspresowa S17 (Wybrany punkt)', S17_X_LEFT, S17_X_RIGHT, 5400 + NORTH_DY, 38600, S17_SB_LANES[0], S17_NB_LANES[1]);
+  for (const r of NEW_NORTH_LINK_RECTS) {
+    if (r.w >= r.h) {
+      addHorizontal('Droga Wojewódzka DW-544 (Wybrany punkt)', r.x, r.x + r.w, r.y, r.y + r.h, r.y + 44, r.y + 116);
+    } else {
+      addVertical('Droga Wojewódzka DW-544 (Wybrany punkt)', r.x, r.x + r.w, r.y, r.y + r.h, r.x + 44, r.x + 116);
+    }
+  }
 
   // Regional Corridors & Cities
   addVertical('Droga Krajowa DK-11 / DK-47 (Wybrany punkt)', DK11_WEST_RECT.x, DK11_WEST_RECT.x + DK11_WEST_RECT.w, DK11_WEST_RECT.y, DK11_WEST_RECT.y + DK11_WEST_RECT.h, DK11_WEST_RECT.x + 32, DK11_WEST_RECT.x + 88);
@@ -3187,13 +3313,11 @@ export function getLaneAssistTarget(
     const headingSign: 1 | -1 = headingSouth ? 1 : -1;
     let laneX: number | null = null;
 
-    if (x >= A1_X_LEFT - 15 && x <= A1_X_RIGHT + 15 && y >= A1_Y_TOP && y <= A1_Y_BOTTOM) {
-      laneX = pickNearest(x, headingSouth ? A1_SB_LANES : A1_NB_LANES);
-    } else if (x >= S11_X_LEFT - 15 && x <= S11_X_RIGHT + 15 && y >= 2300 && y <= 38600) {
+    if (x >= S11_X_LEFT - 15 && x <= S11_X_RIGHT + 15 && y >= 2300 && y <= 38600) {
       laneX = pickNearest(x, headingSouth ? S11_SB_LANES : S11_NB_LANES);
     } else if (x >= S17_X_LEFT - 15 && x <= S17_X_RIGHT + 15 && y >= 2300 && y <= 38600) {
       laneX = pickNearest(x, headingSouth ? S17_SB_LANES : S17_NB_LANES);
-    } else if (x >= S7_X_LEFT - 15 && x <= S7_X_RIGHT + 15 && y >= 2300 && y <= S7_Y_BOTTOM) {
+    } else if (x >= S7_X_LEFT - 15 && x <= S7_X_RIGHT + 15 && y >= S7_Y_TOP && y <= S7_Y_BOTTOM) {
       laneX = pickNearest(x, headingSouth ? [S7_SB_LANE_0, S7_SB_LANE_1] : [S7_NB_LANE_0, S7_NB_LANE_1]);
     } else if (x >= S5_RECT.x - 12 && x <= S5_RECT.x + S5_RECT.w + 12 && y >= S5_RECT.y && y <= S5_RECT.y + S5_RECT.h) {
       laneX = headingSouth ? S5_SB_LANE_X : S5_NB_LANE_X;
@@ -5211,30 +5335,6 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     icon: '🌾',
   },
   {
-    id: 'a1_mop_north',
-    name: 'MOP A1 Północ — ORLEN 24/7 & Zajazd Autostradowy (Autostrada A1)',
-    shortName: '🛣️ MOP A1 Północ (ORLEN)',
-    category: 'service',
-    side: 'north',
-    buildingRect: A1_MOP_NORTH_RECT,
-    walkPoint: { x: A1_MOP_NORTH_RECT.x - 40, y: A1_MOP_NORTH_RECT.y + 120 },
-    curbPoint: { x: A1_MOP_NORTH_RECT.x - 80, y: A1_MOP_NORTH_RECT.y + 120 },
-    carParkSpot: { x: A1_MOP_NORTH_RECT.x - 50, y: A1_MOP_NORTH_RECT.y + 120, angle: Math.PI / 2 },
-    icon: '🛣️',
-  },
-  {
-    id: 'a1_mop_south',
-    name: 'MOP A1 Południe „Bursztyn” — ORLEN 24/7 (Autostrada A1)',
-    shortName: '🛣️ MOP A1 Południe (ORLEN)',
-    category: 'service',
-    side: 'south',
-    buildingRect: A1_MOP_SOUTH_RECT,
-    walkPoint: { x: A1_MOP_SOUTH_RECT.x - 40, y: A1_MOP_SOUTH_RECT.y + 120 },
-    curbPoint: { x: A1_MOP_SOUTH_RECT.x - 80, y: A1_MOP_SOUTH_RECT.y + 120 },
-    carParkSpot: { x: A1_MOP_SOUTH_RECT.x - 50, y: A1_MOP_SOUTH_RECT.y + 120, angle: -Math.PI / 2 },
-    icon: '🛣️',
-  },
-  {
     id: 'sosnowa_shop',
     name: 'Sklep Wiejski „Dolna” (Wieś Dolna · DW-400)',
     shortName: '🌲 Sklep Wieś Dolna',
@@ -5326,9 +5426,9 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     category: 'service',
     side: 'north',
     buildingRect: COASTAL_PIER_RECT,
-    walkPoint: { x: COASTAL_PIER_RECT.x + 240, y: 5300 },
+    walkPoint: { x: COASTAL_PIER_RECT.x + 240, y: 5300 + NORTH_DY },
     curbPoint: { x: COASTAL_PIER_RECT.x + 240, y: DW216_PROMENADE_WB_Y },
-    carParkSpot: { x: COASTAL_PIER_RECT.x + 240, y: 5360, angle: 0 },
+    carParkSpot: { x: COASTAL_PIER_RECT.x + 240, y: 5360 + NORTH_DY, angle: 0 },
     icon: '🏖️',
   },
   {
@@ -5338,9 +5438,9 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     category: 'service',
     side: 'north',
     buildingRect: USTKA_PHARMACY_RECT,
-    walkPoint: { x: USTKA_PHARMACY_RECT.x + 88, y: 5495 },
+    walkPoint: { x: USTKA_PHARMACY_RECT.x + 88, y: 5495 + NORTH_DY },
     curbPoint: { x: USTKA_PHARMACY_RECT.x + 88, y: DW216_PROMENADE_EB_Y },
-    carParkSpot: { x: USTKA_PHARMACY_RECT.x + 88, y: 5485, angle: 0 },
+    carParkSpot: { x: USTKA_PHARMACY_RECT.x + 88, y: 5485 + NORTH_DY, angle: 0 },
     icon: '💊',
   },
   {
@@ -5350,9 +5450,9 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     category: 'service',
     side: 'north',
     buildingRect: USTKA_WORKSHOP_RECT,
-    walkPoint: { x: USTKA_WORKSHOP_RECT.x + 145, y: 6025 },
+    walkPoint: { x: USTKA_WORKSHOP_RECT.x + 145, y: 6025 + NORTH_DY },
     curbPoint: { x: USTKA_WORKSHOP_RECT.x + 145, y: DW214_COASTAL_WB_Y },
-    carParkSpot: { x: USTKA_WORKSHOP_RECT.x + 145, y: 6035, angle: 0 },
+    carParkSpot: { x: USTKA_WORKSHOP_RECT.x + 145, y: 6035 + NORTH_DY, angle: 0 },
     icon: '🔧',
   },
   {
@@ -5362,9 +5462,9 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     category: 'service',
     side: 'north',
     buildingRect: GAS_STATION_COAST_RECT,
-    walkPoint: { x: GAS_STATION_COAST_RECT.x + 165, y: 6025 },
+    walkPoint: { x: GAS_STATION_COAST_RECT.x + 165, y: 6025 + NORTH_DY },
     curbPoint: { x: GAS_STATION_COAST_RECT.x + 165, y: DW214_COASTAL_WB_Y },
-    carParkSpot: { x: GAS_STATION_COAST_RECT.x + 165, y: 6035, angle: 0 },
+    carParkSpot: { x: GAS_STATION_COAST_RECT.x + 165, y: 6035 + NORTH_DY, angle: 0 },
     icon: '⛽',
   },
   {
@@ -5374,9 +5474,9 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     category: 'service',
     side: 'north',
     buildingRect: GDANSK_PORT_CRANES_RECT,
-    walkPoint: { x: GDANSK_PORT_CRANES_RECT.x + 95, y: 6025 },
+    walkPoint: { x: GDANSK_PORT_CRANES_RECT.x + 95, y: 6025 + NORTH_DY },
     curbPoint: { x: GDANSK_PORT_CRANES_RECT.x + 95, y: DW214_COASTAL_WB_Y },
-    carParkSpot: { x: GDANSK_PORT_CRANES_RECT.x + 95, y: 6035, angle: 0 },
+    carParkSpot: { x: GDANSK_PORT_CRANES_RECT.x + 95, y: 6035 + NORTH_DY, angle: 0 },
     icon: '⚓',
   },
   {
@@ -5386,9 +5486,9 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     category: 'service',
     side: 'north',
     buildingRect: GDANSK_PHARMACY_RECT,
-    walkPoint: { x: GDANSK_PHARMACY_RECT.x + 88, y: 6025 },
+    walkPoint: { x: GDANSK_PHARMACY_RECT.x + 88, y: 6025 + NORTH_DY },
     curbPoint: { x: GDANSK_PHARMACY_RECT.x + 88, y: DW214_COASTAL_WB_Y },
-    carParkSpot: { x: GDANSK_PHARMACY_RECT.x + 88, y: 6035, angle: 0 },
+    carParkSpot: { x: GDANSK_PHARMACY_RECT.x + 88, y: 6035 + NORTH_DY, angle: 0 },
     icon: '💊',
   },
   {
@@ -5398,9 +5498,9 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     category: 'service',
     side: 'north',
     buildingRect: GDANSK_WORKSHOP_RECT,
-    walkPoint: { x: GDANSK_WORKSHOP_RECT.x + 145, y: 6025 },
+    walkPoint: { x: GDANSK_WORKSHOP_RECT.x + 145, y: 6025 + NORTH_DY },
     curbPoint: { x: GDANSK_WORKSHOP_RECT.x + 145, y: DW214_COASTAL_WB_Y },
-    carParkSpot: { x: GDANSK_WORKSHOP_RECT.x + 145, y: 6035, angle: 0 },
+    carParkSpot: { x: GDANSK_WORKSHOP_RECT.x + 145, y: 6035 + NORTH_DY, angle: 0 },
     icon: '🔧',
   },
   {
@@ -5410,9 +5510,9 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     category: 'service',
     side: 'north',
     buildingRect: GDANSK_GAS_RECT,
-    walkPoint: { x: GDANSK_GAS_RECT.x + 165, y: 6025 },
+    walkPoint: { x: GDANSK_GAS_RECT.x + 165, y: 6025 + NORTH_DY },
     curbPoint: { x: GDANSK_GAS_RECT.x + 165, y: DW214_COASTAL_WB_Y },
-    carParkSpot: { x: GDANSK_GAS_RECT.x + 165, y: 6035, angle: 0 },
+    carParkSpot: { x: GDANSK_GAS_RECT.x + 165, y: 6035 + NORTH_DY, angle: 0 },
     icon: '⛽',
   },
   {
@@ -5422,9 +5522,9 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     category: 'service',
     side: 'north',
     buildingRect: COASTAL_LIGHTHOUSE_RECT,
-    walkPoint: { x: COASTAL_LIGHTHOUSE_RECT.x + 115, y: 5340 },
+    walkPoint: { x: COASTAL_LIGHTHOUSE_RECT.x + 115, y: 5340 + NORTH_DY },
     curbPoint: { x: COASTAL_LIGHTHOUSE_RECT.x + 115, y: DW216_PROMENADE_WB_Y },
-    carParkSpot: { x: COASTAL_LIGHTHOUSE_RECT.x + 115, y: 5400, angle: 0 },
+    carParkSpot: { x: COASTAL_LIGHTHOUSE_RECT.x + 115, y: 5400 + NORTH_DY, angle: 0 },
     icon: '🚨',
   },
   {
@@ -5441,26 +5541,26 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
   },
   {
     id: 'border_crossing',
-    name: 'Przejście Graniczne Wschód (Kontrola Dokumentów & Rewizje Celne)',
-    shortName: '🛃 Przejście Graniczne Wschód (E30 / A2)',
+    name: 'Przejście Graniczne Południe (Kontrola Dokumentów & Rewizje Celne)',
+    shortName: '🛃 Przejście Graniczne Południe (D1 / E30)',
     category: 'service',
     side: 'north',
     buildingRect: BORDER_PLAZA_RECT,
-    walkPoint: { x: BORDER_CHECKPOINT_LINE_X - 180, y: A2_Y_BOTTOM - 90 },
-    curbPoint: { x: BORDER_CHECKPOINT_LINE_X - 180, y: A2_EB_LANES[0] },
-    carParkSpot: { x: BORDER_CHECKPOINT_LINE_X - 180, y: A2_EB_LANES[0], angle: 0 },
+    walkPoint: { x: BORDER_CHECKPOINT_LINE_X - 180, y: SK_D1_Y_BOTTOM - 90 },
+    curbPoint: { x: BORDER_CHECKPOINT_LINE_X - 180, y: SK_D1_Y_BOTTOM - 108 },
+    carParkSpot: { x: BORDER_CHECKPOINT_LINE_X - 180, y: SK_D1_Y_BOTTOM - 108, angle: 0 },
     icon: '🛃',
   },
   {
     id: 'border_dropoff',
     name: 'Magazyn Odbioru Za Granicą (Zbyt hurtowy .onion)',
-    shortName: '📦 Magazyn Odbioru Za Granicą (E30)',
+    shortName: '📦 Magazyn Odbioru Za Granicą (D1 / E30)',
     category: 'service',
     side: 'north',
     buildingRect: BORDER_DROPOFF_COMPOUND_RECT,
-    walkPoint: { x: BORDER_DROPOFF_COMPOUND_RECT.x + 420, y: A2_Y_TOP + 30 },
-    curbPoint: { x: BORDER_DROPOFF_COMPOUND_RECT.x + 420, y: A2_WB_LANES[0] },
-    carParkSpot: { x: BORDER_DROPOFF_COMPOUND_RECT.x + 420, y: A2_Y_TOP + 55, angle: 0 },
+    walkPoint: { x: BORDER_DROPOFF_COMPOUND_RECT.x + 420, y: SK_D1_Y_TOP + 30 },
+    curbPoint: { x: BORDER_DROPOFF_COMPOUND_RECT.x + 420, y: SK_D1_Y_TOP + 36 },
+    carParkSpot: { x: BORDER_DROPOFF_COMPOUND_RECT.x + 420, y: SK_D1_Y_TOP + 55, angle: 0 },
     icon: '📦',
   },
   ...RAILWAY_STATIONS.map((st): LiveLocationSpec => ({
@@ -5500,6 +5600,56 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     carParkSpot: lot.customerParkSpot,
     icon: lot.isPublicParkingLot ? '🅿️' : '🏬',
   })),
+  ...FOREIGN_BRAND_BUILDINGS.map((b: ForeignBrandBuildingSpec): LiveLocationSpec => {
+    const cx = b.rect.x + b.rect.w / 2;
+    const baseY = b.country === 'SK' ? b.rect.y - SK_DY : b.rect.y;
+    const yShift = b.country === 'SK' ? SK_DY : 0;
+    const isAboveA2OrNorth =
+      baseY < 19700 || (baseY >= 20300 && baseY < 20700) || (baseY >= 21400 && baseY < 21900) || (baseY >= 23500 && baseY < 24500) || baseY > 27500;
+    const localRoadY =
+      baseY < 17000
+        ? b.country === 'DE'
+          ? 16200
+          : 15800
+        : baseY > 27500
+          ? b.country === 'DE'
+            ? 28400
+            : 28800
+          : baseY < 20000
+            ? 19460
+            : baseY < 21400
+              ? 20760
+              : baseY < 22800
+                ? A2_Y_TOP + 60
+                : baseY < 24500
+                  ? 23440
+                  : 24760;
+    const roadY = localRoadY + yShift;
+    const walkY = b.rect.y > roadY ? b.rect.y - 26 : b.rect.y + b.rect.h + 26;
+    const icon =
+      b.kind === 'gas'
+        ? '⛽'
+        : b.kind === 'pharmacy'
+          ? '💊'
+          : b.kind === 'workshop'
+            ? '🔧'
+            : b.kind === 'restaurant'
+              ? '🍽️'
+              : '🛒';
+    const flag = b.country === 'DE' ? '🇩🇪' : '🇸🇰';
+    return {
+      id: b.id as LiveLocationId,
+      name: `${flag} ${b.brand} — ${b.subtitle}`,
+      shortName: `${icon} ${b.brand} (${b.country})`,
+      category: 'service',
+      side: isAboveA2OrNorth ? 'north' : 'south',
+      buildingRect: b.rect,
+      walkPoint: { x: cx, y: walkY },
+      curbPoint: { x: cx, y: roadY },
+      carParkSpot: { x: cx, y: roadY, angle: 0 },
+      icon,
+    };
+  }),
 ];
 
 export function resolveHomeLocationSpec(
@@ -5721,8 +5871,8 @@ export const STREETLAMPS: Vec2[] = [
   // Regional town & promenade lamps
   { x: 4860, y: 5235 },
   { x: 5400, y: 5235 },
-  { x: 37460, y: 5235 },
-  { x: 38200, y: 5235 },
+  { x: 37460, y: 5235 + NORTH_DY },
+  { x: 38200, y: 5235 + NORTH_DY },
   { x: 5800, y: 25775 },
   { x: 6400, y: 25775 },
   { x: 35100, y: 25775 },
@@ -5851,12 +6001,6 @@ export const ROAD_SPEED_SIGNS: RoadSpeedSignSpec[] = [
   { id: 'sign_zakopane_50', x: 56200, y: 37870, limitKmh: 50, zoneBadge: 'MIASTO' },
   { id: 'sign_a2_west', x: 12000, y: 22260, limitKmh: 140, zoneBadge: 'A2' },
   { id: 'sign_a2_east', x: 64000, y: 22260, limitKmh: 140, zoneBadge: 'A2' },
-  { id: 'sign_a4_west', x: 12000, y: 35840, limitKmh: 140, zoneBadge: 'A4' },
-  { id: 'sign_a4_mid', x: 38000, y: 35840, limitKmh: 140, zoneBadge: 'A4' },
-  { id: 'sign_a4_east', x: 64000, y: 35840, limitKmh: 140, zoneBadge: 'A4' },
-  { id: 'sign_a1_n', x: 41180, y: 9200, limitKmh: 140, zoneBadge: 'A1' },
-  { id: 'sign_a1_m', x: 41180, y: 24500, limitKmh: 140, zoneBadge: 'A1' },
-  { id: 'sign_a1_s', x: 41180, y: 34200, limitKmh: 140, zoneBadge: 'A1' },
   { id: 'sign_s11_m', x: 15940, y: 24000, limitKmh: 120, zoneBadge: 'S11' },
   { id: 'sign_s17_m', x: 56340, y: 24000, limitKmh: 120, zoneBadge: 'S17' },
   { id: 'sign_torun_50', x: 15800, y: 15110, limitKmh: 50, zoneBadge: 'MIASTO' },
@@ -6366,8 +6510,6 @@ export const STATIC_COLLIDERS: Rect[] = [
   { x: KATOWICE_GAS_RECT.x + 20, y: KATOWICE_GAS_RECT.y + 14, w: 240, h: 100 },
   { x: GAS_STATION_COAST_RECT.x + 20, y: GAS_STATION_COAST_RECT.y + 14, w: 240, h: 100 },
   { x: GDANSK_GAS_RECT.x + 20, y: GDANSK_GAS_RECT.y + 14, w: 240, h: 100 },
-  { x: A1_MOP_NORTH_RECT.x + 14, y: A1_MOP_NORTH_RECT.y + 20, w: 150, h: 240 },
-  { x: A1_MOP_SOUTH_RECT.x + 14, y: A1_MOP_SOUTH_RECT.y + 20, w: 150, h: 240 },
   // Zakład Karny „Czarny Bór” — outer walls & internal cellblocks (leaving Gatehouse door open on South)
   PRISON_CELLBLOCK_A_RECT,
   PRISON_CELLBLOCK_B_RECT,
@@ -6380,6 +6522,11 @@ export const STATIC_COLLIDERS: Rect[] = [
   // Border Foreign Drop-off Warehouse building shell (leaving road & pad wide open)
   { x: BORDER_DROPOFF_COMPOUND_RECT.x + 120, y: BORDER_DROPOFF_COMPOUND_RECT.y + 20, w: 680, h: 210 },
   ...WORLD_MOCKUP_BUILDINGS.map((m) => m.rect),
+  ...FOREIGN_BRAND_BUILDINGS.map((b) =>
+    b.kind === 'gas'
+      ? { x: b.rect.x + 20, y: b.rect.y + 14, w: b.rect.w - 40, h: 100 }
+      : b.rect
+  ),
 ];
 
 export function isShopOrZabkaBuilding(
@@ -6388,7 +6535,21 @@ export function isShopOrZabkaBuilding(
   serviceKey: string
 ): boolean {
   if (theme === 'zabka' || serviceKey === 'zabka') return true;
-  if (id.includes('zabka') || id.endsWith('_shop')) return true;
+  if (
+    id.includes('zabka') ||
+    id.endsWith('_shop') ||
+    id.startsWith('de_aldi') ||
+    id.startsWith('de_rewe') ||
+    id.startsWith('de_lidl') ||
+    id.startsWith('de_edeka') ||
+    id.startsWith('de_netto') ||
+    id.startsWith('sk_billa') ||
+    id.startsWith('sk_kaufland') ||
+    id.startsWith('sk_tesco') ||
+    id.startsWith('sk_jednota')
+  ) {
+    return true;
+  }
   if (
     id === 'clothing_shop' ||
     id === 'bike_shop' ||
@@ -7306,7 +7467,7 @@ export function isPositionBlocked(
   ignoreSofa = false,
   accessibleHomeBuildingIds?: Set<string>
 ): boolean {
-  if (x - radius < 4 || x + radius > WORLD_W - 16 || y - radius < 16 || y + radius > WORLD_H - 16) {
+  if (x - radius < WORLD_X_MIN + 4 || x + radius > WORLD_W - 16 || y - radius < WORLD_Y_MIN + 16 || y + radius > WORLD_H - 16) {
     return true;
   }
 
@@ -7389,7 +7550,7 @@ export function isPositionBlocked(
 }
 
 export function isVehiclePositionBlocked(x: number, y: number, radius = 24): boolean {
-  if (x - radius < 2 || x + radius > WORLD_W - 24 || y - radius < 36 || y + radius > WORLD_H - 24) {
+  if (x - radius < WORLD_X_MIN + 2 || x + radius > WORLD_W - 24 || y - radius < WORLD_Y_MIN + 36 || y + radius > WORLD_H - 24) {
     return true;
   }
 
@@ -7702,9 +7863,8 @@ const BASE_HEARTLAND_ROAD_GRAPH_NODES: RoadGraphNode[] = [
   { id: 's7_s8', x: 6600, y: 1120, neighbors: ['s7_main', 'blvd_e', 's7_park', 's8_car_meet'] },
   { id: 's8_car_meet', x: 8600, y: 1120, neighbors: ['s7_s8', 's8_mid'] },
   { id: 's8_mid', x: 9354, y: 1120, neighbors: ['s8_car_meet', 'vil_w', 'dirt_w', 's8_dk92'] },
-  { id: 's8_dk92', x: 11760, y: 1120, neighbors: ['s8_mid', 'dk92_vil', 'dk92_dirt', 's8_a1'] },
-  { id: 's8_a1', x: 13000, y: 1120, neighbors: ['s8_dk92', 's8_brzozowka', 'a1_foothill', 'a1_a2'] },
-  { id: 's8_brzozowka', x: 14504, y: 1120, neighbors: ['s8_a1', 'vil2_mid', 's8_dk50'] },
+  { id: 's8_dk92', x: 11760, y: 1120, neighbors: ['s8_mid', 'dk92_vil', 'dk92_dirt', 's8_brzozowka'] },
+  { id: 's8_brzozowka', x: 14504, y: 1120, neighbors: ['s8_dk92', 'vil2_mid', 's8_dk50'] },
   { id: 's8_dk50', x: 16160, y: 1120, neighbors: ['s8_brzozowka', 'dk50_vil2', 'vil3_dk50', 'ec_blvd_entry'] },
 
   // Aleja Parkowa & Willowa
@@ -7762,9 +7922,8 @@ const BASE_HEARTLAND_ROAD_GRAPH_NODES: RoadGraphNode[] = [
   { id: 'dw305_a2', x: 4700, y: 3580, neighbors: ['a2_s5', 'a2_s7', 'dw305_dk15'] },
   { id: 'a2_s7', x: 6600, y: 3580, neighbors: ['dw305_a2', 's7_park', 'a2_mop'] },
   { id: 'a2_mop', x: 9400, y: 3580, neighbors: ['a2_s7', 'a2_dk92'] },
-  { id: 'a2_dk92', x: 11760, y: 3580, neighbors: ['a2_mop', 'dk92_dirt', 'a1_a2'] },
-  { id: 'a1_a2', x: 13000, y: 3580, neighbors: ['a2_dk92', 's8_a1', 'a2_auto_centrum', 'a1_dk15'] },
-  { id: 'a2_auto_centrum', x: 14440, y: 3580, neighbors: ['a1_a2', 'a2_dk50'] },
+  { id: 'a2_dk92', x: 11760, y: 3580, neighbors: ['a2_mop', 'dk92_dirt', 'a2_auto_centrum'] },
+  { id: 'a2_auto_centrum', x: 14440, y: 3580, neighbors: ['a2_dk92', 'a2_dk50'] },
   { id: 'a2_dk50', x: 16160, y: 3580, neighbors: ['a2_auto_centrum', 'vil3_dk50', 'a2_mop_east'] },
   { id: 'a2_mop_east', x: 17620, y: 3580, neighbors: ['a2_dk50', 'a2_ec_w'] },
   { id: 'a2_ec_w', x: 20160, y: 3580, neighbors: ['a2_mop_east', 'ec_art1_vil3', 'a2_ec_e'] },
@@ -7773,35 +7932,38 @@ const BASE_HEARTLAND_ROAD_GRAPH_NODES: RoadGraphNode[] = [
 ];
 
 const REGIONAL_45K_ROAD_GRAPH_NODES: RoadGraphNode[] = [
-  // NORTH BALTIC COAST DW-214 (y = 6120) & PROMENADE DW-216 (y = 5410)
-  { id: 'coast214_dk11', x: 11200, y: 6120, neighbors: ['dk15_dk11', 'coast214_s11'] },
-  { id: 'coast214_s11', x: 15800, y: 6120, neighbors: ['coast214_dk11', 'coast214_dw305', 'dk15_s11', 'prom_s11'] },
-  { id: 'coast214_dw305', x: 22200, y: 6120, neighbors: ['coast214_s11', 'coast214_s7', 'dk15_dw305'] },
-  { id: 'coast214_s7', x: 34600, y: 6120, neighbors: ['coast214_dw305', 'coast214_ustka_w', 's7_main'] },
-  { id: 'coast214_ustka_w', x: 35155, y: 6120, neighbors: ['coast214_s7', 'coast214_polnocne', 'prom_ustka_w'] },
-  { id: 'coast214_polnocne', x: 36800, y: 6120, neighbors: ['coast214_ustka_w', 'coast214_ustka_e'] },
-  { id: 'coast214_ustka_e', x: 38655, y: 6120, neighbors: ['coast214_polnocne', 'coast214_gdansk_w', 'prom_ustka_e'] },
-  { id: 'coast214_gdansk_w', x: 40055, y: 6120, neighbors: ['coast214_ustka_e', 'coast214_a1', 'prom_gdansk_w'] },
-  { id: 'coast214_a1', x: 41000, y: 6120, neighbors: ['coast214_gdansk_w', 'coast214_gdansk_e', 'dk15_a1'] },
-  { id: 'coast214_gdansk_e', x: 42555, y: 6120, neighbors: ['coast214_a1', 'coast214_s17', 'prom_gdansk_e'] },
-  { id: 'coast214_s17', x: 56200, y: 6120, neighbors: ['coast214_gdansk_e', 'coast214_dk58', 'dk15_s17'] },
-  { id: 'coast214_dk58', x: 63200, y: 6120, neighbors: ['coast214_s17', 'dk15_dk58', 'prom_hel_e'] },
+  // NORTH BALTIC COAST DW-214 (y = 6120 + NORTH_DY) & PROMENADE DW-216 (y = 5410 + NORTH_DY)
+  { id: 'coast214_dk11', x: 11200, y: 6120 + NORTH_DY, neighbors: ['dk15_dk11', 'coast214_s11'] },
+  { id: 'coast214_s11', x: 15800, y: 6120 + NORTH_DY, neighbors: ['coast214_dk11', 'coast214_dw305', 'dk15_s11', 'prom_s11'] },
+  { id: 'coast214_dw305', x: 22200, y: 6120 + NORTH_DY, neighbors: ['coast214_s11', 'coast214_dw544', 'dk15_dw305'] },
+  { id: 'coast214_dw544', x: 32360, y: 6120 + NORTH_DY, neighbors: ['coast214_dw305', 'coast214_ustka_w', 'dw544_bend1'] },
+  { id: 'coast214_ustka_w', x: 35155, y: 6120 + NORTH_DY, neighbors: ['coast214_dw544', 'coast214_polnocne', 'prom_ustka_w'] },
+  { id: 'coast214_polnocne', x: 36800, y: 6120 + NORTH_DY, neighbors: ['coast214_ustka_w', 'coast214_ustka_e'] },
+  { id: 'coast214_ustka_e', x: 38655, y: 6120 + NORTH_DY, neighbors: ['coast214_polnocne', 'coast214_gdansk_w', 'prom_ustka_e'] },
+  { id: 'coast214_gdansk_w', x: 40055, y: 6120 + NORTH_DY, neighbors: ['coast214_ustka_e', 'coast214_gdansk_e', 'prom_gdansk_w'] },
+  { id: 'coast214_gdansk_e', x: 42555, y: 6120 + NORTH_DY, neighbors: ['coast214_gdansk_w', 'coast214_s17', 'prom_gdansk_e'] },
+  { id: 'coast214_s17', x: 56200, y: 6120 + NORTH_DY, neighbors: ['coast214_gdansk_e', 'coast214_dk58', 'dk15_s17'] },
+  { id: 'coast214_dk58', x: 63200, y: 6120 + NORTH_DY, neighbors: ['coast214_s17', 'dk15_dk58', 'prom_hel_e'] },
 
-  { id: 'prom_s11', x: 15800, y: 5410, neighbors: ['coast214_s11', 'prom_ustka_w'] },
-  { id: 'prom_ustka_w', x: 35155, y: 5410, neighbors: ['prom_s11', 'coast214_ustka_w', 'prom_ustka_e'] },
-  { id: 'prom_ustka_e', x: 38655, y: 5410, neighbors: ['prom_ustka_w', 'coast214_ustka_e', 'prom_gdansk_w'] },
-  { id: 'prom_gdansk_w', x: 40055, y: 5410, neighbors: ['prom_ustka_e', 'coast214_gdansk_w', 'prom_gdansk_e'] },
-  { id: 'prom_gdansk_e', x: 42555, y: 5410, neighbors: ['prom_gdansk_w', 'coast214_gdansk_e', 'prom_hel_e'] },
-  { id: 'prom_hel_e', x: 63200, y: 5410, neighbors: ['prom_gdansk_e', 'coast214_dk58'] },
+  { id: 'prom_s11', x: 15800, y: 5410 + NORTH_DY, neighbors: ['coast214_s11', 'prom_ustka_w'] },
+  { id: 'prom_ustka_w', x: 35155, y: 5410 + NORTH_DY, neighbors: ['prom_s11', 'coast214_ustka_w', 'prom_ustka_e'] },
+  { id: 'prom_ustka_e', x: 38655, y: 5410 + NORTH_DY, neighbors: ['prom_ustka_w', 'coast214_ustka_e', 'prom_gdansk_w'] },
+  { id: 'prom_gdansk_w', x: 40055, y: 5410 + NORTH_DY, neighbors: ['prom_ustka_e', 'coast214_gdansk_w', 'prom_gdansk_e'] },
+  { id: 'prom_gdansk_e', x: 42555, y: 5410 + NORTH_DY, neighbors: ['prom_gdansk_w', 'coast214_gdansk_e', 'prom_hel_e'] },
+  { id: 'prom_hel_e', x: 63200, y: 5410 + NORTH_DY, neighbors: ['prom_gdansk_e', 'coast214_dk58'] },
+
+  // NEW YELLOW NORTHERN LINK ROAD DW-544
+  { id: 'dw544_bend1', x: 32360, y: 8360, neighbors: ['coast214_dw544', 'dw544_bend2'] },
+  { id: 'dw544_bend2', x: 30560, y: 8360, neighbors: ['dw544_bend1', 'dw544_bend3'] },
+  { id: 'dw544_bend3', x: 30560, y: 12020, neighbors: ['dw544_bend2', 'dw544_bend4'] },
+  { id: 'dw544_bend4', x: 31600, y: 12020, neighbors: ['dw544_bend3', 'dk15_dw544'] },
 
   // MIDLANDS CORRIDOR DK-15 (y = 15200: Miasto Zachodnie, Wieś Leśna, Miasto Wschodnie)
   { id: 'dk15_dk11', x: 11200, y: 15200, neighbors: ['coast214_dk11', 'dk15_s11', 'a2_dk11'] },
-  { id: 'dk15_s11', x: 15800, y: 15200, neighbors: ['coast214_s11', 'dk15_dk11', 'dk15_dw305', 'dk92_germany', 'a2_s11'] },
-  { id: 'dk92_germany', x: 2000, y: 16200, neighbors: ['dk15_s11'] },
-  { id: 'dk15_dw305', x: 22200, y: 15200, neighbors: ['coast214_dw305', 'dk15_s11', 'dk15_s7', 'zielona_dw305'] },
-  { id: 'dk15_s7', x: 34600, y: 15200, neighbors: ['dk15_dw305', 'dk15_a1', 's7_main'] },
-  { id: 'dk15_a1', x: 41000, y: 15200, neighbors: ['coast214_a1', 'dk15_s7', 'dk15_lesna', 's8_a1'] },
-  { id: 'dk15_lesna', x: 47200, y: 15200, neighbors: ['dk15_a1', 'dk15_s17'] },
+  { id: 'dk15_s11', x: 15800, y: 15200, neighbors: ['coast214_s11', 'dk15_dk11', 'dk15_dw305', 'a2_s11'] },
+  { id: 'dk15_dw305', x: 22200, y: 15200, neighbors: ['coast214_dw305', 'dk15_s11', 'dk15_dw544', 'zielona_dw305'] },
+  { id: 'dk15_dw544', x: 31600, y: 15200, neighbors: ['dk15_dw305', 'dw544_bend4', 'dk15_lesna'] },
+  { id: 'dk15_lesna', x: 47200, y: 15200, neighbors: ['dk15_dw544', 'dk15_s17'] },
   { id: 'dk15_s17', x: 56200, y: 15200, neighbors: ['coast214_s17', 'dk15_lesna', 'dk15_dk58', 's8_east_spur'] },
   { id: 'dk15_dk58', x: 63200, y: 15200, neighbors: ['coast214_dk58', 'dk15_s17', 'a2_dk58'] },
   { id: 's8_east_spur', x: 56200, y: 19630, neighbors: ['dk15_s17', 'ec_blvd_far_e'] },
@@ -7810,61 +7972,74 @@ const REGIONAL_45K_ROAD_GRAPH_NODES: RoadGraphNode[] = [
   { id: 'zielona_dw305', x: 22200, y: 19400, neighbors: ['dk15_dw305', 'zielona_warszawa', 'a2_dw305'] },
   { id: 'zielona_warszawa', x: 28045, y: 19400, neighbors: ['zielona_dw305', 'main_w', 'blvd_ring_w'] },
 
-  // AUTOSTRADA A2 (y = 22080: NIEMCY -> Warszawa -> SŁOWACJA / E30)
-  { id: 'a2_germany', x: 600, y: 22080, neighbors: ['a2_dk11'] },
-  { id: 'a2_dk11', x: 11200, y: 22080, neighbors: ['a2_germany', 'dk15_dk11', 'a2_s11', 'dw400_dk11'] },
+  // AUTOSTRADA A2 (y = 22080: EXPANDED NIEMCY -> Warszawa -> EXPANDED SŁOWACJA / D1 E30)
+  { id: 'a2_de_far_w', x: -11200 + DE_DX, y: 22080, neighbors: ['a2_de_berlin', 'de_west_outer_a2'] },
+  { id: 'de_west_outer_a2', x: -7140 + DE_DX, y: 22080, neighbors: ['a2_de_far_w', 'a2_de_berlin', 'de_west_outer_n', 'de_west_outer_s'] },
+  { id: 'de_west_outer_n', x: -7140 + DE_DX, y: 19460, neighbors: ['de_west_outer_a2', 'de_north_outer_mid'] },
+  { id: 'de_west_outer_s', x: -7140 + DE_DX, y: 24760, neighbors: ['de_west_outer_a2', 'de_south_outer_mid'] },
+  { id: 'de_north_outer_mid', x: -3800 + DE_DX, y: 19460, neighbors: ['de_west_outer_n', 'de_east_outer_n', 'de_lindendorf_jct', 'a2_de_berlin'] },
+  { id: 'de_south_outer_mid', x: -3800 + DE_DX, y: 24760, neighbors: ['de_west_outer_s', 'de_east_outer_s', 'de_grunwald_jct', 'a2_de_berlin'] },
+  { id: 'de_east_outer_n', x: -660 + DE_DX, y: 19460, neighbors: ['de_north_outer_mid', 'de_east_outer_a2'] },
+  { id: 'de_east_outer_s', x: -660 + DE_DX, y: 24760, neighbors: ['de_south_outer_mid', 'de_east_outer_a2'] },
+  { id: 'de_east_outer_a2', x: -660 + DE_DX, y: 22080, neighbors: ['de_east_outer_n', 'de_east_outer_s', 'a2_de_berlin', 'a2_dk11'] },
+  { id: 'a2_de_berlin', x: -3800 + DE_DX, y: 22080, neighbors: ['a2_de_far_w', 'de_west_outer_a2', 'de_east_outer_a2', 'de_north_outer_mid', 'de_south_outer_mid', 'a2_dk11', 'de_lindendorf_jct', 'de_grunwald_jct'] },
+  { id: 'de_lindendorf_jct', x: -3800 + DE_DX, y: 16200, neighbors: ['a2_de_berlin', 'de_north_outer_mid', 'de_lindendorf'] },
+  { id: 'de_lindendorf', x: -7200 + DE_DX, y: 16200, neighbors: ['de_lindendorf_jct'] },
+  { id: 'de_grunwald_jct', x: -3800 + DE_DX, y: 28400, neighbors: ['a2_de_berlin', 'de_south_outer_mid', 'de_grunwald', 'de_track_jct'] },
+  { id: 'de_grunwald', x: -6800 + DE_DX, y: 28400, neighbors: ['de_grunwald_jct'] },
+  { id: 'de_track_jct', x: -3800 + DE_DX, y: 31860, neighbors: ['de_grunwald_jct', 'de_track_entry'] },
+  { id: 'de_track_entry', x: -4590 + DE_DX, y: 31860, neighbors: ['de_track_jct'] },
+
+  { id: 'a2_dk11', x: 11200, y: 22080, neighbors: ['a2_de_berlin', 'de_east_outer_a2', 'dk15_dk11', 'a2_s11', 'dw400_dk11'] },
   { id: 'a2_s11', x: 15800, y: 22080, neighbors: ['dk15_s11', 'a2_dk11', 'a2_dw305', 'dw400_s11'] },
   { id: 'a2_dw305', x: 22200, y: 22080, neighbors: ['zielona_dw305', 'a2_s11', 'a2_w', 'dw400_dw305'] },
   { id: 'a2_s17', x: 56200, y: 22080, neighbors: ['a2_far_e', 'a2_dk58', 'dw400_s17'] },
-  { id: 'a2_dk58', x: 63200, y: 22080, neighbors: ['dk15_dk58', 'a2_s17', 'dw400_dk58', 'a2_border_approach'] },
-  { id: 'a2_border_approach', x: 68800, y: 22080, neighbors: ['a2_dk58', 'a2_border_plaza'] },
-  { id: 'a2_border_plaza', x: 72000, y: 22080, neighbors: ['a2_border_approach', 'a2_border_dropoff'] },
-  { id: 'a2_border_dropoff', x: 74300, y: 22080, neighbors: ['a2_border_plaza', 'a2_border_end'] },
-  { id: 'a2_border_end', x: 75600, y: 22080, neighbors: ['a2_border_dropoff'] },
+  { id: 'a2_dk58', x: 63200, y: 22080, neighbors: ['dk15_dk58', 'a2_s17', 'dw400_dk58'] },
+  // SOUTHERN SLOVAKIA (D1/E30 y = 55000: S11 / Tatra Pass / S17 -> Border Plaza -> Bratysława)
+  { id: 'sk_d1_s11', x: 15800, y: SK_D1_CENTER_Y, neighbors: ['dk28_s11', 'a2_border_approach'] },
+  { id: 'a2_border_approach', x: 25600, y: SK_D1_CENTER_Y, neighbors: ['sk_d1_s11', 'a2_border_plaza'] },
+  { id: 'a2_border_plaza', x: BORDER_CHECKPOINT_LINE_X, y: SK_D1_CENTER_Y, neighbors: ['a2_border_approach', 'a2_border_dropoff'] },
+  { id: 'a2_border_dropoff', x: 32500, y: SK_D1_CENTER_Y, neighbors: ['a2_border_plaza', 'sk_west_outer_a2', 'a2_sk_bratyslawa'] },
+  { id: 'sk_west_outer_a2', x: 76660 + SK_DX, y: 22080 + SK_DY, neighbors: ['a2_border_dropoff', 'a2_sk_bratyslawa', 'sk_west_outer_n', 'sk_west_outer_s'] },
+  { id: 'sk_west_outer_n', x: 76660 + SK_DX, y: 19460 + SK_DY, neighbors: ['sk_west_outer_a2', 'sk_north_outer_mid'] },
+  { id: 'sk_west_outer_s', x: 76660 + SK_DX, y: 24760 + SK_DY, neighbors: ['sk_west_outer_a2', 'sk_south_outer_mid'] },
+  { id: 'sk_north_outer_mid', x: 79800 + SK_DX, y: 19460 + SK_DY, neighbors: ['sk_west_outer_n', 'sk_east_outer_n', 'sk_horna_jct', 'a2_sk_bratyslawa'] },
+  { id: 'sk_south_outer_mid', x: 79800 + SK_DX, y: 24760 + SK_DY, neighbors: ['sk_west_outer_s', 'sk_east_outer_s', 'sk_tatranska_jct', 'a2_sk_bratyslawa'] },
+  { id: 'sk_east_outer_n', x: 83140 + SK_DX, y: 19460 + SK_DY, neighbors: ['sk_north_outer_mid', 'sk_east_outer_a2'] },
+  { id: 'sk_east_outer_s', x: 83140 + SK_DX, y: 24760 + SK_DY, neighbors: ['sk_south_outer_mid', 'sk_east_outer_a2'] },
+  { id: 'sk_east_outer_a2', x: 83140 + SK_DX, y: 22080 + SK_DY, neighbors: ['sk_east_outer_n', 'sk_east_outer_s', 'a2_sk_bratyslawa', 'sk_d1_s17'] },
+  { id: 'a2_sk_bratyslawa', x: 79800 + SK_DX, y: 22080 + SK_DY, neighbors: ['a2_border_dropoff', 'sk_west_outer_a2', 'sk_east_outer_a2', 'sk_north_outer_mid', 'sk_south_outer_mid', 'sk_d1_s17', 'sk_horna_jct', 'sk_tatranska_jct'] },
+  { id: 'sk_d1_s17', x: 56200, y: SK_D1_CENTER_Y, neighbors: ['a2_sk_bratyslawa', 'sk_east_outer_a2', 'dk28_s17'] },
+  { id: 'sk_horna_jct', x: 79800 + SK_DX, y: 15800 + SK_DY, neighbors: ['a2_sk_bratyslawa', 'sk_north_outer_mid', 'sk_horna_dolina'] },
+  { id: 'sk_horna_dolina', x: 83000 + SK_DX, y: 15800 + SK_DY, neighbors: ['sk_horna_jct', 'dk28_tatra_pass'] },
+  { id: 'dk28_tatra_pass', x: 40980, y: 40700, neighbors: ['dk28_dw305', 'dk28_s17', 'sk_horna_dolina'] },
+  { id: 'sk_tatranska_jct', x: 79800 + SK_DX, y: 28800 + SK_DY, neighbors: ['a2_sk_bratyslawa', 'sk_south_outer_mid', 'sk_tatranska_ves'] },
+  { id: 'sk_tatranska_ves', x: 82800 + SK_DX, y: 28800 + SK_DY, neighbors: ['sk_tatranska_jct'] },
 
-  // S8 WEST CONNECTOR (Warszawa <-> Miasto Górskie)
+  // S8 WEST CONNECTOR (Warszawa <-> Miasto Górskie / DW-721)
   { id: 's8_west_top', x: 28045, y: 25060, neighbors: ['a2_w', 's8_west_corner'] },
-  { id: 's8_west_corner', x: 18580, y: 25060, neighbors: ['s8_west_top', 'a4_gorskie'] },
+  { id: 's8_west_corner', x: 18580, y: 25060, neighbors: ['s8_west_top', 'foothill_gorskie'] },
 
   // LOWER MIDLAND DW-400 (y = 31800: Wieś Dolna & Prison access)
-  { id: 'dw400_dk11', x: 11200, y: 31800, neighbors: ['a2_dk11', 'dw400_s11', 'a4_dk11'] },
-  { id: 'dw400_s11', x: 15800, y: 31800, neighbors: ['a2_s11', 'dw400_dk11', 'dw400_dw305', 'a4_s11'] },
-  { id: 'dw400_dw305', x: 22200, y: 31800, neighbors: ['a2_dw305', 'dw400_s11', 'dw400_s7', 'a4_dw305'] },
-  { id: 'dw400_s7', x: 34600, y: 31800, neighbors: ['a2_s7', 'dw400_dw305', 'dw400_a1', 'a4_s7'] },
-  { id: 'dw400_a1', x: 41000, y: 31800, neighbors: ['a1_a2', 'dw400_s7', 'dw400_s17', 'a4_a1'] },
-  { id: 'dw400_s17', x: 56200, y: 31800, neighbors: ['a2_s17', 'dw400_a1', 'dw400_dk58', 'a4_s17'] },
-  { id: 'dw400_dk58', x: 63200, y: 31800, neighbors: ['a2_dk58', 'dw400_s17', 'a4_dk58'] },
+  { id: 'dw400_dk11', x: 11200, y: 31800, neighbors: ['a2_dk11', 'dw400_s11', 'foothill_dk11'] },
+  { id: 'dw400_s11', x: 15800, y: 31800, neighbors: ['a2_s11', 'dw400_dk11', 'dw400_dw305', 'foothill_s11'] },
+  { id: 'dw400_dw305', x: 22200, y: 31800, neighbors: ['a2_dw305', 'dw400_s11', 'dw400_s17', 'foothill_dw305'] },
+  { id: 'dw400_s17', x: 56200, y: 31800, neighbors: ['a2_s17', 'dw400_dw305', 'dw400_dk58', 'foothill_s17'] },
+  { id: 'dw400_dk58', x: 63200, y: 31800, neighbors: ['a2_dk58', 'dw400_s17', 'foothill_dk58'] },
 
-  // AUTOSTRADA A4 (y = 35660: NIEMCY -> Miasto Górskie -> A1 -> SŁOWACJA)
-  { id: 'a4_germany', x: 600, y: 35660, neighbors: ['a4_dk11'] },
-  { id: 'a4_dk11', x: 11200, y: 35660, neighbors: ['a4_germany', 'dw400_dk11', 'a4_s11', 'foothill_dk11'] },
-  { id: 'a4_s11', x: 15800, y: 35660, neighbors: ['dw400_s11', 'a4_dk11', 'a4_gorskie', 'foothill_s11'] },
-  { id: 'a4_gorskie', x: 18580, y: 35660, neighbors: ['s8_west_corner', 'a4_s11', 'a4_dw305', 'foothill_gorskie'] },
-  { id: 'a4_dw305', x: 22200, y: 35660, neighbors: ['dw400_dw305', 'a4_gorskie', 'a4_s7', 'foothill_dw305'] },
-  { id: 'a4_s7', x: 34600, y: 35660, neighbors: ['dw400_s7', 'a4_dw305', 'a4_a1', 'foothill_s7'] },
-  { id: 'a4_a1', x: 41000, y: 35660, neighbors: ['dw400_a1', 'a4_s7', 'a4_s17', 'foothill_a1'] },
-  { id: 'a4_s17', x: 56200, y: 35660, neighbors: ['dw400_s17', 'a4_a1', 'a4_dk58', 'foothill_s17'] },
-  { id: 'a4_dk58', x: 63200, y: 35660, neighbors: ['dw400_dk58', 'a4_s17', 'a4_slovakia', 'foothill_dk58'] },
-  { id: 'a4_slovakia', x: 75400, y: 35660, neighbors: ['a4_dk58'] },
-
-  // SOUTHERN FOOTHILLS DW-721 (y = 37960) & MOUNTAIN PASS DK-28 (y = 40700 -> SŁOWACJA)
-  { id: 'foothill_dk11', x: 11200, y: 37960, neighbors: ['a4_dk11', 'foothill_s11', 'dk28_dk11'] },
-  { id: 'foothill_s11', x: 15800, y: 37960, neighbors: ['a4_s11', 'foothill_dk11', 'foothill_gorskie', 'dk28_s11'] },
-  { id: 'foothill_gorskie', x: 18580, y: 37960, neighbors: ['a4_gorskie', 'foothill_s11', 'foothill_dw305'] },
-  { id: 'foothill_dw305', x: 22200, y: 37960, neighbors: ['a4_dw305', 'foothill_gorskie', 'foothill_s7', 'dk28_dw305'] },
-  { id: 'foothill_s7', x: 34600, y: 37960, neighbors: ['a4_s7', 'foothill_dw305', 'foothill_a1', 'dk28_s7'] },
-  { id: 'foothill_a1', x: 41000, y: 37960, neighbors: ['a4_a1', 'foothill_s7', 'foothill_s17', 'dk28_a1'] },
-  { id: 'foothill_s17', x: 56200, y: 37960, neighbors: ['a4_s17', 'foothill_a1', 'foothill_dk58', 'dk28_s17'] },
-  { id: 'foothill_dk58', x: 63200, y: 37960, neighbors: ['a4_dk58', 'foothill_s17', 'dk28_dk58'] },
+  // SOUTHERN FOOTHILLS DW-721 (y = 37960) & MOUNTAIN PASS DK-28 (y = 40700, ends inside Poland at DK-58)
+  { id: 'foothill_dk11', x: 11200, y: 37960, neighbors: ['dw400_dk11', 'foothill_s11', 'dk28_dk11'] },
+  { id: 'foothill_s11', x: 15800, y: 37960, neighbors: ['dw400_s11', 'foothill_dk11', 'foothill_gorskie', 'dk28_s11'] },
+  { id: 'foothill_gorskie', x: 18580, y: 37960, neighbors: ['s8_west_corner', 'foothill_s11', 'foothill_dw305'] },
+  { id: 'foothill_dw305', x: 22200, y: 37960, neighbors: ['dw400_dw305', 'foothill_gorskie', 'foothill_s17', 'dk28_dw305'] },
+  { id: 'foothill_s17', x: 56200, y: 37960, neighbors: ['dw400_s17', 'foothill_dw305', 'foothill_dk58', 'dk28_s17'] },
+  { id: 'foothill_dk58', x: 63200, y: 37960, neighbors: ['dw400_dk58', 'foothill_s17', 'dk28_dk58'] },
 
   { id: 'dk28_dk11', x: 11200, y: 40700, neighbors: ['foothill_dk11', 'dk28_s11'] },
-  { id: 'dk28_s11', x: 15800, y: 40700, neighbors: ['foothill_s11', 'dk28_dk11', 'dk28_dw305'] },
-  { id: 'dk28_dw305', x: 22200, y: 40700, neighbors: ['foothill_dw305', 'dk28_s11', 'dk28_s7'] },
-  { id: 'dk28_s7', x: 34600, y: 40700, neighbors: ['foothill_s7', 'dk28_dw305', 'dk28_a1'] },
-  { id: 'dk28_a1', x: 41000, y: 40700, neighbors: ['foothill_a1', 'dk28_s7', 'dk28_s17'] },
-  { id: 'dk28_s17', x: 56200, y: 40700, neighbors: ['foothill_s17', 'dk28_a1', 'dk28_dk58'] },
-  { id: 'dk28_dk58', x: 63200, y: 40700, neighbors: ['foothill_dk58', 'dk28_s17', 'dk28_slovakia'] },
-  { id: 'dk28_slovakia', x: 74000, y: 40700, neighbors: ['dk28_dk58'] },
+  { id: 'dk28_s11', x: 15800, y: 40700, neighbors: ['foothill_s11', 'dk28_dk11', 'dk28_dw305', 'sk_d1_s11'] },
+  { id: 'dk28_dw305', x: 22200, y: 40700, neighbors: ['foothill_dw305', 'dk28_s11', 'dk28_tatra_pass', 'dk28_s17'] },
+  { id: 'dk28_s17', x: 56200, y: 40700, neighbors: ['foothill_s17', 'dk28_tatra_pass', 'dk28_dw305', 'dk28_dk58', 'sk_d1_s17'] },
+  { id: 'dk28_dk58', x: 63200, y: 40700, neighbors: ['foothill_dk58', 'dk28_s17'] },
 ];
 
 const ROAD_GRAPH_NODES: RoadGraphNode[] = [
@@ -7970,8 +8145,8 @@ export function clampVehicleStepToRoad(
   nextY: number,
   shoulderAllowancePx = 16
 ): Vec2 {
-  const cx = clamp(nextX, 24, WORLD_W - 44);
-  const cy = clamp(nextY, 48, WORLD_H - 44);
+  const cx = clamp(nextX, WORLD_X_MIN + 24, WORLD_W - 44);
+  const cy = clamp(nextY, WORLD_Y_MIN + 48, WORLD_H - 44);
   if (isPointOnDrivableRoadOrLot(cx, cy, shoulderAllowancePx)) {
     return { x: cx, y: cy };
   }
@@ -8021,8 +8196,7 @@ function getDirectionalRoadLaneOffset(a: Vec2, b: Vec2): { dx: number; dy: numbe
     else if (Math.abs(midY - (1960 + MC_DY)) < 45) laneOffset = 18; // Droga Polna w Lipowej
     else laneOffset = 28;
   } else {
-    if (Math.abs(midX - 22500) < 160) laneOffset = 88; // Autostrada A1 center lane
-    else if (Math.abs(midX - 6840) < 90 || Math.abs(midX - 36500) < 90 || Math.abs(midX - (6600 + MC_DX)) < 80) laneOffset = 48; // S11 / S17 / S7
+    if (Math.abs(midX - 6840) < 90 || Math.abs(midX - 36500) < 90 || Math.abs(midX - (6600 + MC_DX)) < 80) laneOffset = 48; // S11 / S17 / Trasa Wschodnia
     else if (Math.abs(midX - (45 + MC_DX)) < 40 || Math.abs(midX - (555 + MC_DX)) < 40 || Math.abs(midX - (5416 + MC_DX)) < 40) laneOffset = 18;
     else if (Math.abs(midX - (2340 + MC_DX)) < 40 || Math.abs(midX - (3513 + MC_DX)) < 40 || Math.abs(midX - (4488 + MC_DX)) < 40 || Math.abs(midX - (19648 + MC_DX)) < 40) laneOffset = 24;
     else laneOffset = 28;
@@ -8048,8 +8222,8 @@ function dedupeRouteWaypoints(pts: Vec2[]): Vec2[] {
 }
 
 export function buildRoadDrivePath(from: Vec2, to: Vec2): Vec2[] {
-  const exitP = { x: clamp(from.x, 30, WORLD_W - 70), y: clamp(from.y, 70, WORLD_H - 70) };
-  const arriveP = { x: clamp(to.x, 30, WORLD_W - 70), y: clamp(to.y, 70, WORLD_H - 70) };
+  const exitP = { x: clamp(from.x, WORLD_X_MIN + 30, WORLD_W - 70), y: clamp(from.y, WORLD_Y_MIN + 70, WORLD_H - 70) };
+  const arriveP = { x: clamp(to.x, WORLD_X_MIN + 30, WORLD_W - 70), y: clamp(to.y, WORLD_Y_MIN + 70, WORLD_H - 70) };
 
   // Fast direct lane routing when on the same east-west corridor (Main City OR Nowe Miasto)
   const sameMainCityCorridor =
@@ -8743,8 +8917,8 @@ export const SHOP_STANDING_CAR_SPOTS: ShopStandingCarSpot[] = [
   { id: 'shop_stand_zakopane', x: 56615, y: 37890, angle: 0, buildingName: 'Żabka Tatry Wschód', defaultKind: 'occupied_waiting' },
   { id: 'shop_stand_torun', x: 14545, y: 15130, angle: 0, buildingName: 'Żabka Miasto Zachodnie', defaultKind: 'idling_unattended' },
   { id: 'shop_stand_katowice', x: 54415, y: 15130, angle: 0, buildingName: 'Żabka Miasto Wschodnie', defaultKind: 'occupied_waiting' },
-  { id: 'shop_stand_ustka', x: 37355, y: 6035, angle: 0, buildingName: 'Żabka Miasto Północne', defaultKind: 'idling_unattended' },
-  { id: 'shop_stand_gdansk', x: 40295, y: 6035, angle: 0, buildingName: 'Żabka Port Północny', defaultKind: 'occupied_waiting' },
+  { id: 'shop_stand_ustka', x: 37355, y: 6035 + NORTH_DY, angle: 0, buildingName: 'Żabka Miasto Północne', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_gdansk', x: 40295, y: 6035 + NORTH_DY, angle: 0, buildingName: 'Żabka Port Północny', defaultKind: 'occupied_waiting' },
 ];
 
 export function getLiveTrafficCarAngle(car: Pick<LiveTrafficCar, 'customAngle' | 'axis' | 'lane'>): number {
@@ -9056,53 +9230,98 @@ export function evaluateSecludedLocation(params: {
   };
 }
 
+export const ACTIVE_TRAFFIC_CORRIDORS: ActiveTrafficCorridor[] = [
+  // === TRANS-EUROPEAN MOTORWAY A2 (DE Berlin <-> PL Warszawa) ===
+  { roadId: 'a2', axis: 'ew', category: 'motorway', min: WORLD_X_MIN + 200, max: MAIN_REGION_X_MAX - 120, lane0Coords: A2_WB_LANES, lane1Coords: A2_EB_LANES, weight: 3.4, country: 'PL' },
+
+  // === POLAND EXPRESSWAYS (S8, S11, S17, S7 Warszawa, S5) ===
+  { roadId: 's8', axis: 'ew', category: 'expressway', min: S8_X_LEFT - 40, max: S8_X_RIGHT + 40, lane0Coords: [S8_WB_LANE_0, S8_WB_LANE_1], lane1Coords: [S8_EB_LANE_0, S8_EB_LANE_1], weight: 2.2, country: 'PL' },
+  { roadId: 's11', axis: 'ns', category: 'expressway', min: 5440 + NORTH_DY, max: 40720, lane0Coords: S11_NB_LANES, lane1Coords: S11_SB_LANES, weight: 2.0, country: 'PL' },
+  { roadId: 's17', axis: 'ns', category: 'expressway', min: 5440 + NORTH_DY, max: 40720, lane0Coords: S17_NB_LANES, lane1Coords: S17_SB_LANES, weight: 2.0, country: 'PL' },
+  { roadId: 's7', axis: 'ns', category: 'expressway', min: S7_Y_TOP - 20, max: S7_Y_BOTTOM + 20, lane0Coords: [S7_NB_LANE_0, S7_NB_LANE_1], lane1Coords: [S7_SB_LANE_0, S7_SB_LANE_1], weight: 1.8, country: 'PL' },
+  { roadId: 's5', axis: 'ns', category: 'expressway', min: S5_RECT.y, max: S5_RECT.y + S5_RECT.h, lane0Coords: [S5_NB_LANE_X], lane1Coords: [S5_SB_LANE_X], weight: 1.4, country: 'PL' },
+
+  // === POLAND NATIONAL & PROVINCIAL CORRIDORS (exact live world coords) ===
+  { roadId: 'dk11', axis: 'ns', category: 'national_road', min: 5440 + NORTH_DY, max: 40720, lane0Coords: [DK11_CENTER_X + 26], lane1Coords: [DK11_CENTER_X - 26], weight: 1.3, country: 'PL' },
+  { roadId: 'dw305', axis: 'ns', category: 'national_road', min: 5440 + NORTH_DY, max: 40720, lane0Coords: [DW305_CENTER_X + 26], lane1Coords: [DW305_CENTER_X - 26], weight: 1.3, country: 'PL' },
+  { roadId: 'dk58', axis: 'ns', category: 'national_road', min: 5440 + NORTH_DY, max: 40720, lane0Coords: [DK58_CENTER_X + 26], lane1Coords: [DK58_CENTER_X - 26], weight: 1.3, country: 'PL' },
+  { roadId: 'dk92', axis: 'ns', category: 'national_road', min: DK92_RECT.y, max: DK92_RECT.y + DK92_RECT.h, lane0Coords: [DK92_NB_LANE_X], lane1Coords: [DK92_SB_LANE_X], weight: 1.3, country: 'PL' },
+  { roadId: 'dk50', axis: 'ns', category: 'national_road', min: DK50_RECT.y, max: DK50_RECT.y + DK50_RECT.h, lane0Coords: [DK50_NB_LANE_X], lane1Coords: [DK50_SB_LANE_X], weight: 1.2, country: 'PL' },
+  { roadId: 'dk15_mid', axis: 'ew', category: 'national_road', min: DK15_MIDLAND_RECT.x + 60, max: DK15_MIDLAND_RECT.x + DK15_MIDLAND_RECT.w - 60, lane0Coords: [DK15_WB_Y], lane1Coords: [DK15_EB_Y], weight: 1.5, country: 'PL' },
+  { roadId: 'dw400_mid', axis: 'ew', category: 'national_road', min: DW400_SOUTH_MID_RECT.x + 60, max: DW400_SOUTH_MID_RECT.x + DW400_SOUTH_MID_RECT.w - 60, lane0Coords: [DW400_WB_Y], lane1Coords: [DW400_EB_Y], weight: 1.3, country: 'PL' },
+  { roadId: 'dw721_foothill', axis: 'ew', category: 'national_road', min: DW721_FOOTHILLS_RECT.x + 60, max: DW721_FOOTHILLS_RECT.x + DW721_FOOTHILLS_RECT.w - 60, lane0Coords: [DW721_WB_Y], lane1Coords: [DW721_EB_Y], weight: 1.4, country: 'PL' },
+  { roadId: 'dk28_mtn', axis: 'ew', category: 'national_road', min: DK28_MOUNTAIN_PASS_RECT.x + 60, max: DK28_MOUNTAIN_PASS_RECT.x + DK28_MOUNTAIN_PASS_RECT.w - 60, lane0Coords: [DK28_MOUNTAIN_WB_Y], lane1Coords: [DK28_MOUNTAIN_EB_Y], weight: 1.2, country: 'PL' },
+  { roadId: 'coast_dw214_s', axis: 'ew', category: 'regional_city', min: COAST_DW214_RECT.x + 60, max: COAST_DW214_RECT.x + COAST_DW214_RECT.w - 60, lane0Coords: [DW214_COASTAL_WB_Y], lane1Coords: [DW214_COASTAL_EB_Y], weight: 1.5, country: 'PL' },
+  { roadId: 'coast_dw214_n', axis: 'ew', category: 'regional_city', min: COAST_PROMENADE_DW216_RECT.x + 60, max: COAST_PROMENADE_DW216_RECT.x + COAST_PROMENADE_DW216_RECT.w - 60, lane0Coords: [DW216_PROMENADE_WB_Y], lane1Coords: [DW216_PROMENADE_EB_Y], weight: 1.3, country: 'PL' },
+  { roadId: 'dw544', axis: 'ns', category: 'village_local', min: 8280, max: 12100, lane0Coords: [30588], lane1Coords: [30532], weight: 0.9, country: 'PL' },
+
+  // === WARSZAWA & NOWE MIASTO CORE GRID ===
+  { roadId: 'main', axis: 'ew', category: 'metro_city', min: MC_DX + 20, max: S7_X_LEFT - 20, lane0Coords: [LANE_0_Y], lane1Coords: [LANE_1_Y], weight: 2.2, country: 'PL' },
+  { roadId: 'south_blvd', axis: 'ew', category: 'metro_city', min: MC_DX + 20, max: S7_X_LEFT - 20, lane0Coords: [SOUTH_LANE_0_Y], lane1Coords: [SOUTH_LANE_1_Y], weight: 1.8, country: 'PL' },
+  { roadId: 'far_south', axis: 'ew', category: 'metro_city', min: MC_DX + 20, max: S7_X_LEFT - 20, lane0Coords: [FAR_SOUTH_LANE_0_Y], lane1Coords: [FAR_SOUTH_LANE_1_Y], weight: 1.5, country: 'PL' },
+  { roadId: 'industrial_ave', axis: 'ew', category: 'metro_city', min: INDUSTRIAL_AVE_RECT.x + 40, max: INDUSTRIAL_AVE_RECT.x + INDUSTRIAL_AVE_RECT.w - 40, lane0Coords: [2680 + MC_DY - 28], lane1Coords: [2680 + MC_DY + 28], weight: 1.3, country: 'PL' },
+  { roadId: 'west_ring', axis: 'ns', category: 'metro_city', min: WEST_RING_RECT.y, max: WEST_RING_RECT.y + WEST_RING_RECT.h, lane0Coords: [WEST_RING_RECT.x + 54], lane1Coords: [WEST_RING_RECT.x + 20], weight: 1.4, country: 'PL' },
+  { roadId: 'ec_main', axis: 'ew', category: 'metro_city', min: EAST_CITY_WEST_X, max: EAST_CITY_EAST_X, lane0Coords: [LANE_0_Y], lane1Coords: [LANE_1_Y], weight: 1.8, country: 'PL' },
+  { roadId: 'ec_blvd', axis: 'ew', category: 'metro_city', min: EAST_CITY_WEST_X, max: EAST_CITY_EAST_X, lane0Coords: [SOUTH_LANE_0_Y], lane1Coords: [SOUTH_LANE_1_Y], weight: 1.5, country: 'PL' },
+  { roadId: 'ec_south', axis: 'ew', category: 'metro_city', min: EAST_CITY_WEST_X, max: EAST_CITY_EAST_X, lane0Coords: [FAR_SOUTH_LANE_0_Y], lane1Coords: [FAR_SOUTH_LANE_1_Y], weight: 1.3, country: 'PL' },
+  { roadId: 'ec_west_ring', axis: 'ns', category: 'metro_city', min: EAST_CITY_WEST_RING_RECT.y, max: EAST_CITY_WEST_RING_RECT.y + EAST_CITY_WEST_RING_RECT.h, lane0Coords: [EAST_CITY_WEST_RING_RECT.x + 72], lane1Coords: [EAST_CITY_WEST_RING_RECT.x + 24], weight: 1.2, country: 'PL' },
+  { roadId: 'ec_art1', axis: 'ns', category: 'metro_city', min: EAST_CITY_ARTERIAL_1_RECT.y, max: EAST_CITY_ARTERIAL_1_RECT.y + EAST_CITY_ARTERIAL_1_RECT.h, lane0Coords: [EAST_CITY_ARTERIAL_1_RECT.x + 88], lane1Coords: [EAST_CITY_ARTERIAL_1_RECT.x + 32], weight: 1.1, country: 'PL' },
+  { roadId: 'ec_art2', axis: 'ns', category: 'metro_city', min: EAST_CITY_ARTERIAL_2_RECT.y, max: EAST_CITY_ARTERIAL_2_RECT.y + EAST_CITY_ARTERIAL_2_RECT.h, lane0Coords: [EAST_CITY_ARTERIAL_2_RECT.x + 88], lane1Coords: [EAST_CITY_ARTERIAL_2_RECT.x + 32], weight: 1.1, country: 'PL' },
+  { roadId: 'ec_art3', axis: 'ns', category: 'metro_city', min: EAST_CITY_ARTERIAL_3_RECT.y, max: EAST_CITY_ARTERIAL_3_RECT.y + EAST_CITY_ARTERIAL_3_RECT.h, lane0Coords: [EAST_CITY_ARTERIAL_3_RECT.x + 88], lane1Coords: [EAST_CITY_ARTERIAL_3_RECT.x + 32], weight: 1.1, country: 'PL' },
+
+  // === POLISH VILLAGES ===
+  { roadId: 'village', axis: 'ew', category: 'village_local', min: VILLAGE_STREET_RECT.x, max: VILLAGE_STREET_RECT.x + VILLAGE_STREET_RECT.w, lane0Coords: [VILLAGE_WB_LANE_Y], lane1Coords: [VILLAGE_EB_LANE_Y], weight: 0.9, country: 'PL' },
+  { roadId: 'rural_north', axis: 'ew', category: 'village_local', min: RURAL_NORTH_LINK_RECT.x, max: RURAL_NORTH_LINK_RECT.x + RURAL_NORTH_LINK_RECT.w, lane0Coords: [VILLAGE_WB_LANE_Y], lane1Coords: [VILLAGE_EB_LANE_Y], weight: 0.85, country: 'PL' },
+  { roadId: 'village2', axis: 'ew', category: 'village_local', min: VILLAGE2_STREET_RECT.x, max: VILLAGE2_STREET_RECT.x + VILLAGE2_STREET_RECT.w, lane0Coords: [VILLAGE2_WB_LANE_Y], lane1Coords: [VILLAGE2_EB_LANE_Y], weight: 0.85, country: 'PL' },
+  { roadId: 'village3', axis: 'ew', category: 'village_local', min: VILLAGE3_STREET_RECT.x, max: VILLAGE3_STREET_RECT.x + VILLAGE3_STREET_RECT.w, lane0Coords: [VILLAGE3_WB_LANE_Y], lane1Coords: [VILLAGE3_EB_LANE_Y], weight: 0.85, country: 'PL' },
+
+  // === GERMANY (BERLIN METROPOLIS + LINDENDORF + GRÜNWALD) ===
+  { roadId: 'de_karl_marx', axis: 'ew', category: 'metro_city', min: -7200 + DE_DX, max: -600 + DE_DX, lane0Coords: [19432], lane1Coords: [19488], weight: 1.5, country: 'DE' },
+  { roadId: 'de_kudamm', axis: 'ew', category: 'metro_city', min: -7200 + DE_DX, max: -600 + DE_DX, lane0Coords: [20732], lane1Coords: [20788], weight: 1.9, country: 'DE' },
+  { roadId: 'de_linden', axis: 'ew', category: 'metro_city', min: -7200 + DE_DX, max: -600 + DE_DX, lane0Coords: [23412], lane1Coords: [23468], weight: 1.9, country: 'DE' },
+  { roadId: 'de_kreuzberg', axis: 'ew', category: 'metro_city', min: -7200 + DE_DX, max: -600 + DE_DX, lane0Coords: [24732], lane1Coords: [24788], weight: 1.5, country: 'DE' },
+  { roadId: 'de_charlottenburg', axis: 'ns', category: 'metro_city', min: 19400, max: 24820, lane0Coords: [-7112 + DE_DX], lane1Coords: [-7168 + DE_DX], weight: 1.2, country: 'DE' },
+  { roadId: 'de_friedrich', axis: 'ns', category: 'metro_city', min: 19400, max: 24820, lane0Coords: [-5312 + DE_DX], lane1Coords: [-5368 + DE_DX], weight: 1.3, country: 'DE' },
+  { roadId: 'de_alex_ring', axis: 'ns', category: 'metro_city', min: 19400, max: 24820, lane0Coords: [-2232 + DE_DX], lane1Coords: [-2288 + DE_DX], weight: 1.3, country: 'DE' },
+  { roadId: 'de_warschauer', axis: 'ns', category: 'metro_city', min: 19400, max: 24820, lane0Coords: [-632 + DE_DX], lane1Coords: [-688 + DE_DX], weight: 1.2, country: 'DE' },
+  { roadId: 'de_north_ave', axis: 'ns', category: 'regional_city', min: 16140, max: A2_FULL_Y_TOP - 20, lane0Coords: [-3760 + DE_DX], lane1Coords: [-3840 + DE_DX], weight: 1.3, country: 'DE' },
+  { roadId: 'de_south_ave', axis: 'ns', category: 'regional_city', min: A2_FULL_Y_BOTTOM + 20, max: 31940, lane0Coords: [-3760 + DE_DX], lane1Coords: [-3840 + DE_DX], weight: 1.3, country: 'DE' },
+  { roadId: 'de_lindendorf', axis: 'ew', category: 'village_local', min: -7700 + DE_DX, max: -3700 + DE_DX, lane0Coords: [16172], lane1Coords: [16228], weight: 0.8, country: 'DE' },
+  { roadId: 'de_grunwald', axis: 'ew', category: 'village_local', min: -7300 + DE_DX, max: -3700 + DE_DX, lane0Coords: [28372], lane1Coords: [28428], weight: 0.8, country: 'DE' },
+
+  // === SLOVAKIA (SOUTH OF POLAND: D1/E30 + BRATYSŁAWA METROPOLIS + HORNÁ DOLINA + TATRANSKÁ VES) ===
+  { roadId: 'sk_d1', axis: 'ew', category: 'motorway', min: BORDER_ROAD_START_X + 120, max: BORDER_ROAD_END_X - 120, lane0Coords: [SK_D1_Y_TOP + 36, SK_D1_Y_TOP + 84], lane1Coords: [SK_D1_Y_BOTTOM - 84, SK_D1_Y_BOTTOM - 36], weight: 2.6, country: 'SK' },
+  { roadId: 'sk_s11_border', axis: 'ns', category: 'expressway', min: 40760, max: SK_D1_Y_TOP - 40, lane0Coords: S11_NB_LANES, lane1Coords: S11_SB_LANES, weight: 1.5, country: 'SK' },
+  { roadId: 'sk_s17_border', axis: 'ns', category: 'expressway', min: 40760, max: SK_D1_Y_TOP - 40, lane0Coords: S17_NB_LANES, lane1Coords: S17_SB_LANES, weight: 1.5, country: 'SK' },
+  { roadId: 'sk_racianska', axis: 'ew', category: 'metro_city', min: 76600 + SK_DX, max: 83200 + SK_DX, lane0Coords: [19432 + SK_DY], lane1Coords: [19488 + SK_DY], weight: 1.5, country: 'SK' },
+  { roadId: 'sk_obchodna', axis: 'ew', category: 'metro_city', min: 76600 + SK_DX, max: 83200 + SK_DX, lane0Coords: [20732 + SK_DY], lane1Coords: [20788 + SK_DY], weight: 1.9, country: 'SK' },
+  { roadId: 'sk_dunajske', axis: 'ew', category: 'metro_city', min: 76600 + SK_DX, max: 83200 + SK_DX, lane0Coords: [23412 + SK_DY], lane1Coords: [23468 + SK_DY], weight: 1.9, country: 'SK' },
+  { roadId: 'sk_petrzalka', axis: 'ew', category: 'metro_city', min: 76600 + SK_DX, max: 83200 + SK_DX, lane0Coords: [24732 + SK_DY], lane1Coords: [24788 + SK_DY], weight: 1.5, country: 'SK' },
+  { roadId: 'sk_devinska', axis: 'ns', category: 'metro_city', min: 19400 + SK_DY, max: 24820 + SK_DY, lane0Coords: [76688 + SK_DX], lane1Coords: [76632 + SK_DX], weight: 1.2, country: 'SK' },
+  { roadId: 'sk_stefanikova', axis: 'ns', category: 'metro_city', min: 19400 + SK_DY, max: 24820 + SK_DY, lane0Coords: [78288 + SK_DX], lane1Coords: [78232 + SK_DX], weight: 1.3, country: 'SK' },
+  { roadId: 'sk_mlynske', axis: 'ns', category: 'metro_city', min: 19400 + SK_DY, max: 24820 + SK_DY, lane0Coords: [81368 + SK_DX], lane1Coords: [81312 + SK_DX], weight: 1.3, country: 'SK' },
+  { roadId: 'sk_ruzinovska', axis: 'ns', category: 'metro_city', min: 19400 + SK_DY, max: 24820 + SK_DY, lane0Coords: [83168 + SK_DX], lane1Coords: [83112 + SK_DX], weight: 1.2, country: 'SK' },
+  { roadId: 'sk_north_ave', axis: 'ns', category: 'regional_city', min: 15740 + SK_DY, max: SK_D1_Y_TOP - 20, lane0Coords: [79840 + SK_DX], lane1Coords: [79760 + SK_DX], weight: 1.3, country: 'SK' },
+  { roadId: 'sk_south_ave', axis: 'ns', category: 'regional_city', min: SK_D1_Y_BOTTOM + 20, max: 28900 + SK_DY, lane0Coords: [79840 + SK_DX], lane1Coords: [79760 + SK_DX], weight: 1.3, country: 'SK' },
+  { roadId: 'sk_horna', axis: 'ew', category: 'village_local', min: 79700 + SK_DX, max: 83500 + SK_DX, lane0Coords: [15772 + SK_DY], lane1Coords: [15828 + SK_DY], weight: 0.8, country: 'SK' },
+  { roadId: 'sk_tatranska', axis: 'ew', category: 'village_local', min: 79700 + SK_DX, max: 83300 + SK_DX, lane0Coords: [28772 + SK_DY], lane1Coords: [28828 + SK_DY], weight: 0.8, country: 'SK' },
+];
+
+const CORRIDOR_BY_ID = new Map<string, ActiveTrafficCorridor>(
+  ACTIVE_TRAFFIC_CORRIDORS.map((c) => [c.roadId, c])
+);
+
 export function getTrafficDensityForTime(
   currentTimeMinutes: number,
   playerX?: number,
   playerY?: number
-): {
-  maxCars: number;
-  spawnIntervalSec: number;
-  isNightQuiet: boolean;
-} {
-  const m = ((Math.floor(currentTimeMinutes) % 1440) + 1440) % 1440;
-  const isOnHighway =
-    (typeof playerY === 'number' && playerY >= A2_Y_TOP - 420 && playerY <= A2_Y_BOTTOM + 420) ||
-    (typeof playerX === 'number' && playerX >= 22500 - 420 && playerX <= 22500 + 420);
-  const isMountainOrRural =
-    typeof playerY === 'number' && (playerY < MC_DY - 400 || playerY > A2_Y_BOTTOM + 420);
-  const isOutsideCity =
-    isOnHighway ||
-    isMountainOrRural ||
-    (typeof playerX === 'number' && playerX < MC_DX - 150) ||
-    (typeof playerX === 'number' && playerX >= S7_X_LEFT - 120 && playerX < EAST_CITY_WEST_X - 150) ||
-    (typeof playerX === 'number' && playerX > EAST_CITY_EAST_X + 200);
-
-  // Morning (07:00-09:30 -> 420..570) & Afternoon (15:30-18:30 -> 930..1110) Rush Hours
-  const isRushHour = (m >= 420 && m <= 570) || (m >= 930 && m <= 1110);
-
-  // Night (22:00 -> 05:30): Clearly reduced traffic density across the entire map
-  if (m >= 1320 || m < 330) {
-    if (isOnHighway) return { maxCars: 10, spawnIntervalSec: 2.4, isNightQuiet: true };
-    if (isOutsideCity) return { maxCars: 7, spawnIntervalSec: 3.1, isNightQuiet: true };
-    return { maxCars: 5, spawnIntervalSec: 4.2, isNightQuiet: true };
-  }
-  // Evening (19:00 -> 22:00) or Early Dawn (05:30 -> 06:30): Moderate traffic
-  if (m >= 1140 || m < 390) {
-    if (isOnHighway) return { maxCars: 30, spawnIntervalSec: 0.56, isNightQuiet: false };
-    if (isOutsideCity) return { maxCars: 24, spawnIntervalSec: 0.78, isNightQuiet: false };
-    return { maxCars: 14, spawnIntervalSec: 1.45, isNightQuiet: false };
-  }
-  // Rush Hours (07:00-09:30 & 15:30-18:30): Peak density
-  if (isRushHour) {
-    if (isOnHighway) return { maxCars: 48, spawnIntervalSec: 0.28, isNightQuiet: false };
-    if (isOutsideCity) return { maxCars: 40, spawnIntervalSec: 0.38, isNightQuiet: false };
-    return { maxCars: 26, spawnIntervalSec: 0.75, isNightQuiet: false };
-  }
-  // Standard Daytime (06:30 -> 19:00)
-  if (isOnHighway) return { maxCars: 42, spawnIntervalSec: 0.34, isNightQuiet: false };
-  if (isOutsideCity) return { maxCars: 34, spawnIntervalSec: 0.46, isNightQuiet: false };
-  return { maxCars: 20, spawnIntervalSec: 0.95, isNightQuiet: false };
+): ComputedTrafficDensity {
+  return computeTrafficDensityForLocation(
+    ACTIVE_TRAFFIC_CORRIDORS,
+    currentTimeMinutes,
+    playerX,
+    playerY
+  );
 }
 
 export function getTrafficRoadBounds(roadId: NonNullable<LiveTrafficCar['roadId']>): {
@@ -9110,75 +9329,24 @@ export function getTrafficRoadBounds(roadId: NonNullable<LiveTrafficCar['roadId'
   min: number;
   max: number;
 } {
+  const found = CORRIDOR_BY_ID.get(roadId);
+  if (found) {
+    return { axis: found.axis, min: found.min - 40, max: found.max + 40 };
+  }
   switch (roadId) {
-    case 'west_ring':
-      return { axis: 'ns', min: WEST_RING_RECT.y - 60, max: WEST_RING_RECT.y + WEST_RING_RECT.h + 60 };
-    case 's7':
     case 's7_north':
-      return { axis: 'ns', min: 5420, max: 40740 };
-    case 's5':
-      return { axis: 'ns', min: S5_RECT.y - 60, max: S5_RECT.y + S5_RECT.h + 60 };
-    case 'dk92':
-      return { axis: 'ns', min: DK92_RECT.y - 60, max: DK92_RECT.y + DK92_RECT.h + 60 };
-    case 'dk50':
-      return { axis: 'ns', min: DK50_RECT.y - 60, max: DK50_RECT.y + DK50_RECT.h + 60 };
-    case 'ec_west_ring':
-      return { axis: 'ns', min: EAST_CITY_WEST_RING_RECT.y - 60, max: EAST_CITY_WEST_RING_RECT.y + EAST_CITY_WEST_RING_RECT.h + 60 };
-    case 'ec_art1':
-      return { axis: 'ns', min: EAST_CITY_ARTERIAL_1_RECT.y - 60, max: EAST_CITY_ARTERIAL_1_RECT.y + EAST_CITY_ARTERIAL_1_RECT.h + 60 };
-    case 'ec_art2':
-      return { axis: 'ns', min: EAST_CITY_ARTERIAL_2_RECT.y - 60, max: EAST_CITY_ARTERIAL_2_RECT.y + EAST_CITY_ARTERIAL_2_RECT.h + 60 };
-    case 'ec_art3':
-      return { axis: 'ns', min: EAST_CITY_ARTERIAL_3_RECT.y - 60, max: EAST_CITY_ARTERIAL_3_RECT.y + EAST_CITY_ARTERIAL_3_RECT.h + 60 };
+      return { axis: 'ns', min: S7_Y_TOP - 20, max: S7_Y_BOTTOM + 20 };
     case 'a1':
-      return { axis: 'ns', min: 5420, max: 40740 };
-    case 's11':
-      return { axis: 'ns', min: 5420, max: 40740 };
-    case 's17':
-      return { axis: 'ns', min: 5420, max: 40740 };
-    case 'dk11':
     case 'dk47_mtn':
-      return { axis: 'ns', min: 5420, max: 40740 };
-    case 'dk58':
     case 'dw960_mtn':
-      return { axis: 'ns', min: 5420, max: 40740 };
-    case 'dw305':
     case 'mtn_mid':
     case 'coast_conn1':
     case 'coast_ring_e':
-      return { axis: 'ns', min: 5420, max: 40740 };
-    case 'a2':
-      return { axis: 'ew', min: 40, max: BORDER_ROAD_END_X };
-    case 's8':
-      return { axis: 'ew', min: S8_X_LEFT - 80, max: S8_X_RIGHT + 80 };
-    case 'village':
-      return { axis: 'ew', min: VILLAGE_STREET_RECT.x - 60, max: VILLAGE_STREET_RECT.x + VILLAGE_STREET_RECT.w + 60 };
-    case 'rural_north':
-      return { axis: 'ew', min: RURAL_NORTH_LINK_RECT.x - 60, max: RURAL_NORTH_LINK_RECT.x + RURAL_NORTH_LINK_RECT.w + 60 };
-    case 'village2':
-      return { axis: 'ew', min: VILLAGE2_STREET_RECT.x - 60, max: VILLAGE2_STREET_RECT.x + VILLAGE2_STREET_RECT.w + 60 };
-    case 'village3':
-      return { axis: 'ew', min: VILLAGE3_STREET_RECT.x - 60, max: VILLAGE3_STREET_RECT.x + VILLAGE3_STREET_RECT.w + 60 };
-    case 'industrial_ave':
-      return { axis: 'ew', min: INDUSTRIAL_AVE_RECT.x - 40, max: INDUSTRIAL_AVE_RECT.x + INDUSTRIAL_AVE_RECT.w + 40 };
-    case 'dk28_mtn':
+      return { axis: 'ns', min: 5420 + NORTH_DY, max: 40740 };
     case 'mtn_pass':
-      return { axis: 'ew', min: 11200, max: 74000 };
-    case 'dw721_foothill':
+      return { axis: 'ew', min: DK28_MOUNTAIN_PASS_RECT.x, max: DK28_MOUNTAIN_PASS_RECT.x + DK28_MOUNTAIN_PASS_RECT.w };
     case 'gryfow_main':
-      return { axis: 'ew', min: 11200, max: 63200 };
-    case 'dk15_mid':
-      return { axis: 'ew', min: 11200, max: 63200 };
-    case 'dw400_mid':
-      return { axis: 'ew', min: 11200, max: 63200 };
-    case 'coast_dw214_n':
-      return { axis: 'ew', min: 11200, max: 63200 };
-    case 'coast_dw214_s':
-      return { axis: 'ew', min: 15800, max: 63200 };
-    case 'ec_main':
-    case 'ec_blvd':
-    case 'ec_south':
-      return { axis: 'ew', min: EAST_CITY_WEST_X - 40, max: EAST_CITY_EAST_X + 40 };
+      return { axis: 'ew', min: DW721_FOOTHILLS_RECT.x, max: DW721_FOOTHILLS_RECT.x + DW721_FOOTHILLS_RECT.w };
     default:
       return { axis: 'ew', min: MC_DX - 12, max: S7_X_LEFT + 40 };
   }
@@ -9191,184 +9359,65 @@ export function spawnTrafficCar(
   focusX?: number,
   focusY?: number
 ): LiveTrafficCar | null {
-  let roadPool: NonNullable<LiveTrafficCar['roadId']>[];
-  if (typeof focusY === 'number' && focusY >= 34000) {
-    // Player is in Southern Mountain & Foothill Region (A4, DK-28, DW-721 Miasto Górskie)
-    roadPool = ['dk28_mtn', 'dw721_foothill', 'dw721_foothill', 'dk11', 's11', 's7_north', 'a1', 's17', 'dk58'];
-  } else if (typeof focusY === 'number' && focusY <= 9500) {
-    // Player is in North Baltic Coastal Region (DW-214, DW-216 Miasto Północne)
-    roadPool = ['coast_dw214_n', 'coast_dw214_s', 'coast_dw214_s', 'dk11', 's11', 'dw305', 'a1', 's17', 'dk58'];
-  } else if (typeof focusY === 'number' && focusY >= 25500) {
-    // Player is in Southern Midlands (DW-400 Wieś Dolna, A1, S11, S17)
-    roadPool = ['dw400_mid', 'dw400_mid', 'a1', 'a1', 's11', 's17', 'dw305', 'dk11', 'dk58'];
-  } else if (typeof focusY === 'number' && focusY >= A2_Y_TOP - 420) {
-    // Player is on or approaching Autostrada A2: dense multi-lane motorway traffic + connectors
-    roadPool = ['a2', 'a2', 'a2', 'a2', 'a2', 'a1', 'a1', 's11', 's7', 's17', 'dk92', 'dk50', 's5', 'industrial_ave'];
-  } else if (typeof focusY === 'number' && focusY <= 17200) {
-    // Player is in Northern Midlands (DK-15 Miasto Zachodnie, Wieś Leśna, Miasto Wschodnie)
-    roadPool = ['dk15_mid', 'dk15_mid', 'a1', 's11', 's17', 'dw305', 'dk11', 'dk58'];
-  } else if (typeof focusX === 'number' && focusX < MC_DX - 400) {
-    roadPool = ['s11', 'dk11', 'a2', 'a2', 'dw721_foothill', 'dk15_mid'];
-  } else if (typeof focusX === 'number' && focusX >= EAST_CITY_WEST_X - 900) {
-    roadPool = ['ec_main', 'ec_blvd', 'ec_south', 'ec_west_ring', 'ec_art1', 'ec_art2', 'ec_art3', 'a2', 'a2', 's8', 's17', 'dk58'];
-  } else if (typeof focusX === 'number' && focusX >= S7_X_LEFT - 120) {
-    // Outside city (S7, S8, A1, DK-92, DK-50, villages, A2)
-    roadPool = ['s8', 's8', 's8', 'a2', 'a2', 'a1', 'a1', 's7', 's7', 'dk92', 'dk50', 'village', 'rural_north', 'village2', 'village3'];
-  } else {
-    roadPool = ['main', 'south_blvd', 'far_south', 'industrial_ave', 'west_ring', 's5', 's7', 's8', 'a2', 'a2', 'dk92', 'village'];
-  }
-  const roadId = requestedRoadId ?? pickRandom(roadPool);
-  const bounds = getTrafficRoadBounds(roadId);
-  const axis = bounds.axis;
-
+  let chosenCorridor: ActiveTrafficCorridor | undefined;
   let spawnX = 0;
   let spawnY = 0;
-  if (axis === 'ns') {
-    if (typeof focusY === 'number') {
-      const offset = 820 + Math.random() * 520;
-      spawnY = clamp(lane === 0 ? focusY + offset : focusY - offset, bounds.min + 40, bounds.max - 40);
-    } else {
-      spawnY = lane === 0 ? bounds.max - 20 : bounds.min + 20;
+
+  if (requestedRoadId) {
+    chosenCorridor = CORRIDOR_BY_ID.get(requestedRoadId);
+  }
+
+  if (!chosenCorridor && typeof focusX === 'number' && typeof focusY === 'number') {
+    const nearby = getActiveCorridorsWithinRadius(
+      ACTIVE_TRAFFIC_CORRIDORS,
+      focusX,
+      focusY,
+      TRAFFIC_SPAWN_RADIUS_PX
+    );
+    if (nearby.length === 0) return null;
+
+    // Weight corridors by closeness and road capacity so busy roads right around the player get realistic share
+    const weighted: Array<{ c: ActiveTrafficCorridor; w: number }> = nearby.map(({ corridor, distPx }) => {
+      const proximityBoost = 1 / (0.35 + distPx / 1800);
+      return { c: corridor, w: corridor.weight * proximityBoost };
+    });
+    const totalW = weighted.reduce((acc, item) => acc + item.w, 0);
+    let r = Math.random() * totalW;
+    chosenCorridor = weighted[0].c;
+    for (const item of weighted) {
+      r -= item.w;
+      if (r <= 0) {
+        chosenCorridor = item.c;
+        break;
+      }
     }
-    if (roadId === 'west_ring') {
-      spawnX = lane === 0 ? WEST_RING_RECT.x + 54 : WEST_RING_RECT.x + 20;
-    } else if (roadId === 's7' || roadId === 's7_north') {
-      spawnX = lane === 0 ? (Math.random() < 0.5 ? S7_NB_LANE_0 : S7_NB_LANE_1) : Math.random() < 0.5 ? S7_SB_LANE_0 : S7_SB_LANE_1;
-    } else if (roadId === 'a1') {
-      spawnX = lane === 0 ? 22500 + (Math.random() < 0.5 ? 58 : 114) : 22500 - (Math.random() < 0.5 ? 58 : 114);
-    } else if (roadId === 's11') {
-      spawnX = lane === 0 ? 6840 + (Math.random() < 0.5 ? 36 : 74) : 6840 - (Math.random() < 0.5 ? 36 : 74);
-    } else if (roadId === 's17') {
-      spawnX = lane === 0 ? 36500 + (Math.random() < 0.5 ? 36 : 74) : 36500 - (Math.random() < 0.5 ? 36 : 74);
-    } else if (roadId === 'dk11' || roadId === 'dk47_mtn') {
-      spawnX = lane === 0 ? 2800 + 28 : 2800 - 28;
-    } else if (roadId === 'dk58' || roadId === 'dw960_mtn') {
-      spawnX = lane === 0 ? 41800 + 28 : 41800 - 28;
-    } else if (roadId === 'dw305' || roadId === 'mtn_mid' || roadId === 'coast_conn1' || roadId === 'coast_ring_e') {
-      spawnX = lane === 0 ? 14200 + 28 : 14200 - 28;
-    } else if (roadId === 's5') {
-      spawnX = lane === 0 ? S5_NB_LANE_X : S5_SB_LANE_X;
-    } else if (roadId === 'dk50') {
-      spawnX = lane === 0 ? DK50_NB_LANE_X : DK50_SB_LANE_X;
-    } else if (roadId === 'ec_west_ring') {
-      spawnX = lane === 0 ? EAST_CITY_WEST_RING_RECT.x + 72 : EAST_CITY_WEST_RING_RECT.x + 24;
-    } else if (roadId === 'ec_art1') {
-      spawnX = lane === 0 ? EAST_CITY_ARTERIAL_1_RECT.x + 88 : EAST_CITY_ARTERIAL_1_RECT.x + 32;
-    } else if (roadId === 'ec_art2') {
-      spawnX = lane === 0 ? EAST_CITY_ARTERIAL_2_RECT.x + 88 : EAST_CITY_ARTERIAL_2_RECT.x + 32;
-    } else if (roadId === 'ec_art3') {
-      spawnX = lane === 0 ? EAST_CITY_ARTERIAL_3_RECT.x + 88 : EAST_CITY_ARTERIAL_3_RECT.x + 32;
-    } else {
-      spawnX = lane === 0 ? DK92_NB_LANE_X : DK92_SB_LANE_X;
-    }
-  } else if (roadId === 'a2') {
-    if (typeof focusX === 'number') {
-      const offset = 880 + Math.random() * 720;
-      spawnX = clamp(lane === 0 ? focusX + offset : focusX - offset, 100, 44900);
-    } else {
-      spawnX = lane === 0 ? 44900 : 100;
-    }
-    spawnY = lane === 0 ? pickRandom([...A2_WB_LANES]) : pickRandom([...A2_EB_LANES]);
-  } else if (roadId === 's8') {
-    if (typeof focusX === 'number' && focusX >= S8_X_LEFT - 600 && focusX <= S8_X_RIGHT + 600) {
-      const offset = 860 + Math.random() * 620;
-      spawnX = clamp(lane === 0 ? focusX + offset : focusX - offset, S8_X_LEFT + 40, S8_X_RIGHT - 40);
-    } else {
-      spawnX = lane === 0 ? S8_X_RIGHT + 20 : S8_X_LEFT - 20;
-    }
-    spawnY = lane === 0 ? (Math.random() < 0.5 ? S8_WB_LANE_0 : S8_WB_LANE_1) : Math.random() < 0.5 ? S8_EB_LANE_0 : S8_EB_LANE_1;
-  } else if (roadId === 'industrial_ave') {
-    spawnX = lane === 0 ? INDUSTRIAL_AVE_RECT.x + INDUSTRIAL_AVE_RECT.w - 20 : INDUSTRIAL_AVE_RECT.x + 20;
-    spawnY = lane === 0 ? 2680 + MC_DY - 28 : 2680 + MC_DY + 28;
-  } else if (roadId === 'dk28_mtn' || roadId === 'mtn_pass') {
-    if (typeof focusX === 'number') {
-      const offset = 820 + Math.random() * 540;
-      spawnX = clamp(lane === 0 ? focusX + offset : focusX - offset, 460, 44540);
-    } else {
-      spawnX = lane === 0 ? 44540 : 460;
-    }
-    spawnY = lane === 0 ? 2360 - 28 : 2360 + 28;
-  } else if (roadId === 'dw721_foothill' || roadId === 'gryfow_main') {
-    if (typeof focusX === 'number') {
-      const offset = 820 + Math.random() * 540;
-      spawnX = clamp(lane === 0 ? focusX + offset : focusX - offset, 460, 44540);
-    } else {
-      spawnX = lane === 0 ? 44540 : 460;
-    }
-    spawnY = lane === 0 ? 5260 - 28 : 5260 + 28;
-  } else if (roadId === 'dk15_mid') {
-    if (typeof focusX === 'number') {
-      const offset = 820 + Math.random() * 540;
-      spawnX = clamp(lane === 0 ? focusX + offset : focusX - offset, 460, 44540);
-    } else {
-      spawnX = lane === 0 ? 44540 : 460;
-    }
-    spawnY = lane === 0 ? 25800 - 28 : 25800 + 28;
-  } else if (roadId === 'dw400_mid') {
-    if (typeof focusX === 'number') {
-      const offset = 820 + Math.random() * 540;
-      spawnX = clamp(lane === 0 ? focusX + offset : focusX - offset, 2840, 41760);
-    } else {
-      spawnX = lane === 0 ? 41760 : 2840;
-    }
-    spawnY = lane === 0 ? 31800 - 26 : 31800 + 26;
-  } else if (roadId === 'coast_dw214_n') {
-    if (typeof focusX === 'number') {
-      const offset = 820 + Math.random() * 540;
-      spawnX = clamp(lane === 0 ? focusX + offset : focusX - offset, 460, 44540);
-    } else {
-      spawnX = lane === 0 ? 44540 : 460;
-    }
-    spawnY = lane === 0 ? 38520 - 28 : 38520 + 28;
-  } else if (roadId === 'coast_dw214_s') {
-    if (typeof focusX === 'number') {
-      const offset = 820 + Math.random() * 540;
-      spawnX = clamp(lane === 0 ? focusX + offset : focusX - offset, 460, 44540);
-    } else {
-      spawnX = lane === 0 ? 44540 : 460;
-    }
-    spawnY = lane === 0 ? 39330 - 30 : 39330 + 30;
-  } else if (roadId === 'village') {
-    spawnX = lane === 0 ? VILLAGE_STREET_RECT.x + VILLAGE_STREET_RECT.w + 20 : VILLAGE_STREET_RECT.x - 20;
-    spawnY = lane === 0 ? VILLAGE_WB_LANE_Y : VILLAGE_EB_LANE_Y;
-  } else if (roadId === 'rural_north') {
-    spawnX = lane === 0 ? RURAL_NORTH_LINK_RECT.x + RURAL_NORTH_LINK_RECT.w + 20 : RURAL_NORTH_LINK_RECT.x - 20;
-    spawnY = lane === 0 ? VILLAGE_WB_LANE_Y : VILLAGE_EB_LANE_Y;
-  } else if (roadId === 'village2') {
-    spawnX = lane === 0 ? VILLAGE2_STREET_RECT.x + VILLAGE2_STREET_RECT.w + 20 : VILLAGE2_STREET_RECT.x - 20;
-    spawnY = lane === 0 ? VILLAGE2_WB_LANE_Y : VILLAGE2_EB_LANE_Y;
-  } else if (roadId === 'village3') {
-    spawnX = lane === 0 ? VILLAGE3_STREET_RECT.x + VILLAGE3_STREET_RECT.w + 20 : VILLAGE3_STREET_RECT.x - 20;
-    spawnY = lane === 0 ? VILLAGE3_WB_LANE_Y : VILLAGE3_EB_LANE_Y;
-  } else if (roadId === 'ec_main' || roadId === 'ec_blvd' || roadId === 'ec_south') {
-    spawnX = lane === 0 ? EAST_CITY_EAST_X + 20 : EAST_CITY_WEST_X - 20;
-    spawnY =
-      roadId === 'ec_south'
-        ? lane === 0
-          ? FAR_SOUTH_LANE_0_Y
-          : FAR_SOUTH_LANE_1_Y
-        : roadId === 'ec_blvd'
-          ? lane === 0
-            ? SOUTH_LANE_0_Y
-            : SOUTH_LANE_1_Y
-          : lane === 0
-            ? LANE_0_Y
-            : LANE_1_Y;
+  }
+
+  if (!chosenCorridor) {
+    chosenCorridor = pickRandom(ACTIVE_TRAFFIC_CORRIDORS);
+  }
+
+  const roadId = chosenCorridor.roadId as TrafficRoadId;
+  const axis = chosenCorridor.axis;
+
+  if (typeof focusX === 'number' && typeof focusY === 'number') {
+    const picked = pickSpawnCoordOnCorridorWithinRadius(
+      chosenCorridor,
+      lane,
+      focusX,
+      focusY,
+      TRAFFIC_SPAWN_RADIUS_PX,
+      460
+    );
+    if (!picked) return null;
+    spawnX = picked.x;
+    spawnY = picked.y;
   } else {
-    // City avenues terminate cleanly between Western Ring and S7
-    spawnX = lane === 0 ? S7_X_LEFT - 20 : MC_DX + 8;
-    spawnY =
-      roadId === 'far_south'
-        ? lane === 0
-          ? FAR_SOUTH_LANE_0_Y
-          : FAR_SOUTH_LANE_1_Y
-        : roadId === 'south_blvd'
-          ? lane === 0
-            ? SOUTH_LANE_0_Y
-            : SOUTH_LANE_1_Y
-          : lane === 0
-            ? LANE_0_Y
-            : LANE_1_Y;
+    const fixedList = lane === 0 ? chosenCorridor.lane0Coords : chosenCorridor.lane1Coords;
+    const fixedCoord = fixedList[Math.floor(Math.random() * fixedList.length)];
+    const along = chosenCorridor.min + 80 + Math.random() * Math.max(10, chosenCorridor.max - chosenCorridor.min - 160);
+    spawnX = axis === 'ew' ? along : fixedCoord;
+    spawnY = axis === 'ew' ? fixedCoord : along;
   }
 
   for (const c of existing) {
@@ -9383,7 +9432,7 @@ export function spawnTrafficCar(
   if (
     typeof focusX === 'number' &&
     typeof focusY === 'number' &&
-    Math.hypot(spawnX - focusX, spawnY - focusY) < 520
+    Math.hypot(spawnX - focusX, spawnY - focusY) < 420
   ) {
     return null;
   }
@@ -9539,6 +9588,15 @@ export function spawnTrafficCar(
   else if (vehicleKind === 'van') baseSpeed = Math.min(baseSpeed, isHighway ? 340 : 230);
   else if (vehicleKind === 'motorcycle') baseSpeed = Math.round(baseSpeed * 1.12);
 
+  const initialAngle =
+    axis === 'ns' ? (lane === 0 ? -Math.PI / 2 : Math.PI / 2) : lane === 0 ? Math.PI : 0;
+  const headlightStyle: 'halogen' | 'xenon_led' =
+    vehicleKind === 'police' || carClass === 'sport' || carClass === 'suv'
+      ? 'xenon_led'
+      : vehicleKind === 'car' && Math.random() < 0.38
+        ? 'xenon_led'
+        : 'halogen';
+
   return {
     id: `traffic_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     roadId,
@@ -9558,7 +9616,39 @@ export function spawnTrafficCar(
     braking: false,
     hasDriverInside: true,
     driverGender: Math.random() < 0.45 ? 'female' : 'male',
+    visualAlpha: 0.04,
+    despawning: false,
+    visualAngle: initialAngle,
+    wheelPhase: Math.random() * Math.PI * 2,
+    suspensionPitch: 0,
+    blinkerDir: null,
+    headlightSeed: Math.random(),
+    headlightStyle,
   };
+}
+
+/** Seeds an immediate day/night-appropriate batch of traffic cars within 20 km of the player. */
+export function seedInitialTrafficNearPlayer(
+  playerX: number,
+  playerY: number,
+  currentTimeMinutes: number,
+  existing: LiveTrafficCar[] = [],
+  ratioOfTarget = 0.42
+): LiveTrafficCar[] {
+  const density = getTrafficDensityForTime(currentTimeMinutes, playerX, playerY);
+  const desiredCount = Math.min(
+    density.maxCars,
+    Math.max(density.isNightQuiet ? 2 : 5, Math.round(density.maxCars * ratioOfTarget))
+  );
+  const result = [...existing];
+  let attempts = 0;
+  while (result.length < desiredCount && attempts < desiredCount * 4) {
+    attempts++;
+    const lane: 0 | 1 = attempts % 2 === 0 ? 0 : 1;
+    const spawned = spawnTrafficCar(lane, result, undefined, playerX, playerY);
+    if (spawned) result.push(spawned);
+  }
+  return result;
 }
 
 // ============================================================================
@@ -9607,8 +9697,8 @@ const ATM_CANDIDATE_SPOTS: Array<{ x: number; y: number; locationLabel: string }
   { x: 55420, y: 37870, locationLabel: 'Tatry Wschód · Przełęcz DW-721' },
   { x: 15800, y: 15110, locationLabel: 'Miasto Zachodnie · Rynek' },
   { x: 56200, y: 15110, locationLabel: 'Miasto Wschodnie · Centrum' },
-  { x: 36800, y: 5460, locationLabel: 'Miasto Północne · Promenada Nadmorska' },
-  { x: 40300, y: 6025, locationLabel: 'Miasto Północne · Bulwar Portowy A1' },
+  { x: 36800, y: 5460 + NORTH_DY, locationLabel: 'Miasto Północne · Promenada Nadmorska' },
+  { x: 40300, y: 6025 + NORTH_DY, locationLabel: 'Miasto Północne · Bulwar Portowy A1' },
 ];
 
 export function generateRandomMapAtms(count = 14): LiveAtmKiosk[] {
@@ -11588,6 +11678,7 @@ export function playLiveSfx(kind: LiveSfxKind): void {
 function ensureAmbientNodes(ctx: AudioContext): AmbientLoopNodes {
   if (ambientNodes) return ambientNodes;
   const noiseBuf = getPinkNoiseBuffer(ctx);
+  const psyAmbientDest = createPsyFilterInsert(ctx, ctx.destination);
 
   // 1. Distant street traffic & road hum
   const trafficSource = ctx.createBufferSource();
@@ -11601,7 +11692,7 @@ function ensureAmbientNodes(ctx: AudioContext): AmbientLoopNodes {
   trafficGain.gain.value = 0;
   trafficSource.connect(trafficFilter);
   trafficFilter.connect(trafficGain);
-  trafficGain.connect(ctx.destination);
+  trafficGain.connect(psyAmbientDest);
   trafficSource.start(0, Math.random() * 1.2);
 
   // 2. Smooth player vehicle engine purr (dual warm oscillators + lowpass)
@@ -11619,7 +11710,7 @@ function ensureAmbientNodes(ctx: AudioContext): AmbientLoopNodes {
   engineOsc1.connect(engineFilter);
   engineOsc2.connect(engineFilter);
   engineFilter.connect(engineGain);
-  engineGain.connect(ctx.destination);
+  engineGain.connect(psyAmbientDest);
   engineOsc1.start();
   engineOsc2.start();
 
@@ -11635,7 +11726,7 @@ function ensureAmbientNodes(ctx: AudioContext): AmbientLoopNodes {
   tireGain.gain.value = 0;
   tireSource.connect(tireFilter);
   tireFilter.connect(tireGain);
-  tireGain.connect(ctx.destination);
+  tireGain.connect(psyAmbientDest);
   tireSource.start(0, Math.random() * 1.5);
 
   // 4. Nature soundscape (Baltic sea waves, park/mountain breeze)
@@ -11649,7 +11740,7 @@ function ensureAmbientNodes(ctx: AudioContext): AmbientLoopNodes {
   natureGain.gain.value = 0;
   natureSource.connect(natureFilter);
   natureFilter.connect(natureGain);
-  natureGain.connect(ctx.destination);
+  natureGain.connect(psyAmbientDest);
   natureSource.start(0, Math.random() * 2.0);
 
   // 5. Police Wail / Yelp emergency siren synthesizer (warmed horn-filtered dual oscillators + LFO)
@@ -11695,7 +11786,7 @@ function ensureAmbientNodes(ctx: AudioContext): AmbientLoopNodes {
   } else {
     sirenHornFilter.connect(sirenGain);
   }
-  sirenGain.connect(ctx.destination);
+  sirenGain.connect(psyAmbientDest);
 
   sirenCarrier1.start();
   sirenCarrier2.start();

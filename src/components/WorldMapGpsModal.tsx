@@ -1,21 +1,34 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  WORLD_X_MIN,
+  WORLD_Y_MIN,
   WORLD_W,
   WORLD_H,
   MAIN_REGION_BOUNDS,
   MAIN_REGION_X_MIN,
   MAIN_REGION_X_MAX,
+  MAIN_REGION_Y_MIN,
+  MAIN_REGION_Y_MAX,
+  GERMANY_REGION_BOUNDS,
+  SLOVAKIA_REGION_BOUNDS,
+  NEW_NORTH_LINK_RECTS,
+  S11_CENTER_X,
+  S17_CENTER_X,
+  COAST_DW214_CENTER_Y,
   WORLD_KM_SPAN,
   worldPxToKm,
   MC_DX,
   MC_DY,
+  DE_DX,
+  NORTH_DY,
+  SK_DX,
+  SK_DY,
+  SK_D1_Y_TOP,
   SEA_BEACH_Y_TOP,
   SEA_BEACH_Y_BOTTOM,
   SEA_WATER_Y_TOP,
   SEA_WATER_Y_BOTTOM,
-  A1_X_LEFT,
   A2_FULL_Y_TOP,
-  A4_Y_TOP,
   WORLD_SETTLEMENTS,
   FOREIGN_BORDER_CORRIDORS,
   WORLD_MOUNTAIN_MASSIFS,
@@ -24,7 +37,7 @@ import {
   WORLD_TOLL_BOOTHS,
   BORDER_PLAZA_RECT,
   BORDER_DROPOFF_COMPOUND_RECT,
-  BORDER_ROAD_END_X,
+  BORDER_HIGHWAY_RECT,
   WORLD_FIELDS,
   CITY_RESIDENTIAL_BUILDINGS,
   PARENTS_HOME_WORLD_LAYOUT,
@@ -124,13 +137,13 @@ const REGION_ZONES: {
   {
     id: 'coast',
     name: 'Miasto Północne · Wybrzeże Morza Bałtyckiego',
-    badge: '🌊 Bałtyk (Północ)',
+    badge: '🌊 Bałtyk (Północ · ~350 km)',
     x: MAIN_REGION_X_MIN + 1200,
-    y: 4400,
+    y: 4400 + NORTH_DY,
     w: MAIN_REGION_BOUNDS.w - 2400,
     h: 3400,
     color: 'rgba(14, 165, 233, 0.18)',
-    travelHint: 'A1 / S7 / S11 → DW-214 / DW-216',
+    travelHint: 'DW-544 / S11 / S17 → DW-214 / DW-216 (~350 km z Warszawy)',
   },
   {
     id: 'main_city',
@@ -141,7 +154,7 @@ const REGION_ZONES: {
     w: 7200,
     h: 3200,
     color: 'rgba(56, 189, 248, 0.2)',
-    travelHint: 'Centrum regionu 200 km',
+    travelHint: 'Węzeł centralny PL (Bałtyk ~350 km · DE ~850 km · SK ~200 km)',
   },
   {
     id: 'industrial',
@@ -202,7 +215,7 @@ const REGION_ZONES: {
 
 function classifyLocationRegion(loc: LiveLocationSpec): RegionFilter {
   const { x, y } = loc.carParkSpot;
-  if (y <= 8200) return 'coast';
+  if (y <= 8200 + NORTH_DY) return 'coast';
   if (y >= 34000) return 'mountains';
   if (x >= MC_DX - 200 && x < MC_DX + 6200 && y >= MC_DY + 2300) return 'industrial';
   if (x >= MC_DX + 19400 && x <= MC_DX + 26000 && y >= MC_DY - 200 && y <= MC_DY + 2400) return 'east_city';
@@ -218,15 +231,28 @@ function classifyLocationRegion(loc: LiveLocationSpec): RegionFilter {
 }
 
 function describeWorldCoordinate(x: number, y: number): string {
-  if (x < MAIN_REGION_X_MIN) return 'Wyjazd zagraniczny → NIEMCY';
-  if (x > MAIN_REGION_X_MAX) return 'Wyjazd zagraniczny → SŁOWACJA';
+  if (x < MAIN_REGION_X_MIN) {
+    if (x >= -7350 + DE_DX && x <= -450 + DE_DX && y >= 19250 && y <= 25000) return '🇩🇪 NIEMCY · Berlin (StVO · Umweltzone)';
+    if (Math.hypot(x - (-7200 + DE_DX), y - 16200) < 1200) return '🇩🇪 NIEMCY · Lindendorf (StVO)';
+    if (Math.hypot(x - (-6800 + DE_DX), y - 28400) < 1200) return '🇩🇪 NIEMCY · Grünwald (StVO)';
+    if (x >= -6200 + DE_DX && x <= -2900 + DE_DX && y >= 31700 && y <= 37800) return '🇩🇪 NIEMCY · Tor Wyścigowy „Bursztyn Ring”';
+    return '🇩🇪 NIEMCY (StVO · € · 0,5‰)';
+  }
+  if (y >= MAIN_REGION_Y_MAX) {
+    const localSkX = x - SK_DX;
+    const localSkY = y - SK_DY;
+    if (localSkX >= 76450 && localSkX <= 83350 && localSkY >= 19250 && localSkY <= 25000) return '🇸🇰 SŁOWACJA · Bratysława (ZDP · 0,0‰)';
+    if (Math.hypot(localSkX - 83000, localSkY - 15800) < 1200) return '🇸🇰 SŁOWACJA · Horná Dolina (ZDP)';
+    if (Math.hypot(localSkX - 82800, localSkY - 28800) < 1200) return '🇸🇰 SŁOWACJA · Tatranská Ves (ZDP)';
+    return '🇸🇰 SŁOWACJA (ZDP · € · eZnámka)';
+  }
   for (const rz of REGION_ZONES) {
     if (x >= rz.x && x <= rz.x + rz.w && y >= rz.y && y <= rz.y + rz.h) {
       const cleanName = rz.badge.replace(/^[^\s]+\s*/, '');
       return `Punkt na mapie · ${cleanName}`;
     }
   }
-  if (y <= 8200) return 'Punkt na mapie · Bałtyk (Północ)';
+  if (y <= 8200 + NORTH_DY) return 'Punkt na mapie · Bałtyk (Północ)';
   if (y >= 34000) return 'Punkt na mapie · Góry (Południe)';
   return 'Punkt na mapie';
 }
@@ -280,11 +306,16 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
     });
   };
 
-  // Interactive zoom & pan state on the 45x45 km SVG map
+  const totalWorldW = WORLD_W - WORLD_X_MIN;
+  const totalWorldH = WORLD_H - WORLD_Y_MIN;
+  const worldCenterX = (WORLD_X_MIN + WORLD_W) / 2;
+  const worldCenterY = (WORLD_Y_MIN + WORLD_H) / 2;
+
+  // Interactive zoom & pan state across Baltic Sea (North), Germany (West), Poland & Slovakia (South)
   const [mapZoom, setMapZoom] = useState<number>(1);
   const [viewCenter, setViewCenter] = useState<{ x: number; y: number }>({
-    x: WORLD_W / 2,
-    y: WORLD_H / 2,
+    x: worldCenterX,
+    y: worldCenterY,
   });
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<{
@@ -422,12 +453,12 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
   };
 
   const viewBoxParams = useMemo(() => {
-    const z = Math.max(1, Math.min(8, mapZoom));
-    const vw = WORLD_W / z;
-    const vh = WORLD_H / z;
-    const minCx = vw / 2;
+    const z = Math.max(1, Math.min(28, mapZoom));
+    const vw = totalWorldW / z;
+    const vh = totalWorldH / z;
+    const minCx = WORLD_X_MIN + vw / 2;
     const maxCx = WORLD_W - vw / 2;
-    const minCy = vh / 2;
+    const minCy = WORLD_Y_MIN + vh / 2;
     const maxCy = WORLD_H - vh / 2;
     const cx = Math.max(minCx, Math.min(maxCx, viewCenter.x));
     const cy = Math.max(minCy, Math.min(maxCy, viewCenter.y));
@@ -437,7 +468,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
       w: vw,
       h: vh,
     };
-  }, [mapZoom, viewCenter]);
+  }, [mapZoom, viewCenter, totalWorldW, totalWorldH]);
 
   const clientToWorld = (clientX: number, clientY: number): { x: number; y: number } | null => {
     const svg = svgRef.current;
@@ -448,7 +479,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
     pt.x = clientX;
     pt.y = clientY;
     const worldPt = pt.matrixTransform(ctm.inverse());
-    const clampedX = Math.max(80, Math.min(WORLD_W - 80, Math.round(worldPt.x)));
+    const clampedX = Math.max(WORLD_X_MIN + 80, Math.min(WORLD_W - 80, Math.round(worldPt.x)));
     const clampedY = Math.max(SEA_WATER_Y_BOTTOM + 60, Math.min(WORLD_H - 100, Math.round(worldPt.y)));
     return { x: clampedX, y: clampedY };
   };
@@ -479,8 +510,8 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
       const nextX = d.startCenterX - dxPx * worldPerPx;
       const nextY = d.startCenterY - dyPx * worldPerPx;
       setViewCenter({
-        x: Math.max(0, Math.min(WORLD_W, nextX)),
-        y: Math.max(0, Math.min(WORLD_H, nextY)),
+        x: Math.max(WORLD_X_MIN, Math.min(WORLD_W, nextX)),
+        y: Math.max(WORLD_Y_MIN, Math.min(WORLD_H, nextY)),
       });
     }
   };
@@ -510,7 +541,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
 
   const handleZoomIn = () => {
     setMapZoom((z) => {
-      const next = Math.min(8, +(z * 1.65).toFixed(2));
+      const next = Math.min(28, +(z * 1.65).toFixed(2));
       if (z === 1) {
         setViewCenter({ x: playerX, y: playerY });
       }
@@ -522,7 +553,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
     setMapZoom((z) => {
       const next = Math.max(1, +(z / 1.65).toFixed(2));
       if (next <= 1.05) {
-        setViewCenter({ x: WORLD_W / 2, y: WORLD_H / 2 });
+        setViewCenter({ x: worldCenterX, y: worldCenterY });
         return 1;
       }
       return next;
@@ -531,12 +562,12 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
 
   const handleFocusPlayer = () => {
     setViewCenter({ x: playerX, y: playerY });
-    setMapZoom((z) => (z < 3 ? 3.5 : z));
+    setMapZoom((z) => (z < 6 ? 8 : z));
   };
 
   const handleResetView = () => {
     setMapZoom(1);
-    setViewCenter({ x: WORLD_W / 2, y: WORLD_H / 2 });
+    setViewCenter({ x: worldCenterX, y: worldCenterY });
   };
 
   if (!isOpen) return null;
@@ -563,7 +594,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                 NAWIGACJA GPS & MAPA ({WORLD_KM_SPAN} KM)
               </h2>
               <p className="hidden sm:block text-[11px] text-slate-400 truncate">
-                NIEMCY ← · Warszawa · 4 Małe Miasta · 3 Wsie · Bałtyk (N) · Góry (S) · A1/A2/A4 · S7/S8 · → SŁOWACJA
+                ↑ 🌊 Bałtyk (Północ) · ← 🇩🇪 NIEMCY (Berlin StVO) · Warszawa · Góry · ↓ 🇸🇰 SŁOWACJA (Bratysława ZDP · eZnámka)
               </p>
             </div>
           </div>
@@ -836,48 +867,94 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                   }}
                   className={`w-full h-full touch-none ${mapZoom > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'}`}
                 >
-                  {/* Open void outside main Polish region baseplate (for foreign NIEMCY / SŁOWACJA roads) */}
-                  <rect x={0} y={0} width={WORLD_W} height={WORLD_H} fill="#080e17" />
+                  {/* Open backdrop across Baltic Sea (North), Germany (West), Poland & Slovakia (South) */}
+                  <rect x={WORLD_X_MIN} y={WORLD_Y_MIN} width={totalWorldW} height={totalWorldH} fill="#080e17" />
 
-                  {/* Main 200 km Polish Region Baseplate (x: 8000..68000) */}
+                  {/* Expanded Germany Baseplate (x: -12000..8000, y: 0..46000) */}
                   <rect
-                    x={MAIN_REGION_BOUNDS.x}
-                    y={MAIN_REGION_BOUNDS.y}
-                    width={MAIN_REGION_BOUNDS.w}
-                    height={MAIN_REGION_BOUNDS.h}
-                    fill="#16301f"
+                    x={GERMANY_REGION_BOUNDS.x}
+                    y={GERMANY_REGION_BOUNDS.y}
+                    width={GERMANY_REGION_BOUNDS.w}
+                    height={GERMANY_REGION_BOUNDS.h}
+                    fill="#163327"
                     stroke="#334155"
                     strokeWidth={120}
                   />
 
-                  {/* West (NIEMCY) & East (SŁOWACJA) dashed country borders */}
-                  <line
-                    x1={MAIN_REGION_X_MIN}
-                    y1={0}
-                    x2={MAIN_REGION_X_MIN}
-                    y2={WORLD_H}
-                    stroke="#facc15"
-                    strokeWidth={140}
-                    strokeDasharray="650 420"
-                  />
-                  <line
-                    x1={MAIN_REGION_X_MAX}
-                    y1={0}
-                    x2={MAIN_REGION_X_MAX}
-                    y2={WORLD_H}
-                    stroke="#facc15"
-                    strokeWidth={140}
-                    strokeDasharray="650 420"
+                  {/* Expanded Slovakia Baseplate (SOUTH of Poland: x: 8000..68000, y: 46000..66000) */}
+                  <rect
+                    x={SLOVAKIA_REGION_BOUNDS.x}
+                    y={SLOVAKIA_REGION_BOUNDS.y}
+                    width={SLOVAKIA_REGION_BOUNDS.w}
+                    height={SLOVAKIA_REGION_BOUNDS.h}
+                    fill="#1a3324"
+                    stroke="#334155"
+                    strokeWidth={120}
                   />
 
-                  {/* North Coast Beach & Baltic Sea (Top of Polish Region) */}
+                  {/* Expanded Berlin (DE) & Bratysława (SK) Metropolitan Zone Highlights */}
+                  <rect
+                    x={-7350 + DE_DX}
+                    y={19250}
+                    width={6900}
+                    height={5750}
+                    rx={260}
+                    fill="rgba(250, 204, 21, 0.14)"
+                    stroke="#facc15"
+                    strokeWidth={260}
+                    strokeDasharray="650 380"
+                  />
+                  <rect
+                    x={76450 + SK_DX}
+                    y={19250 + SK_DY}
+                    width={6900}
+                    height={5750}
+                    rx={260}
+                    fill="rgba(56, 189, 248, 0.14)"
+                    stroke="#38bdf8"
+                    strokeWidth={260}
+                    strokeDasharray="650 380"
+                  />
+
+                  {/* Main Polish Region Baseplate (North Baltic ~350 km to South border) */}
+                  <rect
+                    x={MAIN_REGION_X_MIN}
+                    y={MAIN_REGION_Y_MIN}
+                    width={MAIN_REGION_BOUNDS.w}
+                    height={MAIN_REGION_Y_MAX - MAIN_REGION_Y_MIN}
+                    fill="#16301f"
+                    stroke="#334155"
+                    strokeWidth={260}
+                  />
+
+                  {/* West (NIEMCY) & South (SŁOWACJA) dashed country borders */}
+                  <line
+                    x1={MAIN_REGION_X_MIN}
+                    y1={MAIN_REGION_Y_MIN}
+                    x2={MAIN_REGION_X_MIN}
+                    y2={MAIN_REGION_Y_MAX}
+                    stroke="#facc15"
+                    strokeWidth={420}
+                    strokeDasharray="2400 1500"
+                  />
+                  <line
+                    x1={MAIN_REGION_X_MIN}
+                    y1={MAIN_REGION_Y_MAX}
+                    x2={MAIN_REGION_X_MAX}
+                    y2={MAIN_REGION_Y_MAX}
+                    stroke="#facc15"
+                    strokeWidth={420}
+                    strokeDasharray="2400 1500"
+                  />
+
+                  {/* Open Baltic Sea strictly NORTH above Poland + sandy shoreline */}
                   <rect
                     x={MAIN_REGION_X_MIN}
                     y={SEA_BEACH_Y_TOP}
                     width={MAIN_REGION_BOUNDS.w}
                     height={SEA_BEACH_Y_BOTTOM - SEA_BEACH_Y_TOP}
                     fill="#fde047"
-                    fillOpacity={0.48}
+                    fillOpacity={0.5}
                   />
                   <rect
                     x={MAIN_REGION_X_MIN}
@@ -888,13 +965,23 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                   />
                   <text
                     x={MAIN_REGION_X_MIN + MAIN_REGION_BOUNDS.w / 2}
-                    y={SEA_WATER_Y_BOTTOM - 1650}
-                    fill="#bae6fd"
-                    fontSize={1100}
+                    y={(SEA_WATER_Y_TOP + SEA_WATER_Y_BOTTOM) / 2 + 1200}
+                    fill="#e0f2fe"
+                    fontSize={5200}
                     fontWeight={900}
                     textAnchor="middle"
                   >
-                    MORZE BAŁTYCKIE · SKALA REGIONU 200 KM
+                    MORZE BAŁTYCKIE
+                  </text>
+                  <text
+                    x={MAIN_REGION_X_MIN + MAIN_REGION_BOUNDS.w / 2}
+                    y={(SEA_WATER_Y_TOP + SEA_WATER_Y_BOTTOM) / 2 + 5200}
+                    fill="#bae6fd"
+                    fontSize={2600}
+                    fontWeight={800}
+                    textAnchor="middle"
+                  >
+                    BAŁTYK ~350 KM · NIEMCY ~850 KM · SŁOWACJA ~200 KM
                   </text>
 
                   {/* Southern Alpine Mountain Range forming the natural southern border */}
@@ -959,10 +1046,10 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                         fillOpacity={0.85}
                       />
                       <text
-                        x={WORLD_W / 2}
-                        y={rv.rect.y + rv.rect.h / 2 + 120}
+                        x={MAIN_REGION_X_MIN + MAIN_REGION_BOUNDS.w / 2}
+                        y={rv.rect.y + rv.rect.h / 2 + 240}
                         fill="#e0f2fe"
-                        fontSize={420}
+                        fontSize={1200}
                         fontWeight={900}
                         textAnchor="middle"
                       >
@@ -1039,73 +1126,95 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                     />
                   ))}
 
-                  {/* Motorways A1, A2, A4 & Foreign Corridor Highlight Ribbons */}
-                  <rect x={0} y={A2_FULL_Y_TOP - 120} width={BORDER_ROAD_END_X} height={560} fill="#dc2626" fillOpacity={0.55} />
-                  <rect x={0} y={A4_Y_TOP - 120} width={WORLD_W} height={560} fill="#ea580c" fillOpacity={0.55} />
-                  <rect x={A1_X_LEFT - 120} y={5400} width={560} height={35360} fill="#dc2626" fillOpacity={0.48} />
-                  <rect x={MC_DX + 6400} y={5400} width={400} height={35360} fill="#eab308" fillOpacity={0.42} />
+                  {/* Active Highway Corridor Ribbons: A2 (DE-PL ~850 km), S11/S17 North (~350 km), D1 (SK ~200 km) & Yellow DW-544 */}
+                  <rect x={-11600 + DE_DX} y={A2_FULL_Y_TOP - 750} width={MAIN_REGION_X_MAX - (-11600 + DE_DX)} height={1850} fill="#dc2626" fillOpacity={0.68} />
+                  <rect x={BORDER_HIGHWAY_RECT.x} y={SK_D1_Y_TOP - 750} width={BORDER_HIGHWAY_RECT.w} height={1850} fill="#2563eb" fillOpacity={0.72} />
+                  <rect x={S11_CENTER_X - 650} y={COAST_DW214_CENTER_Y} width={1300} height={SK_D1_Y_TOP - COAST_DW214_CENTER_Y} fill="#94a3b8" fillOpacity={0.55} />
+                  <rect x={S17_CENTER_X - 650} y={COAST_DW214_CENTER_Y} width={1300} height={SK_D1_Y_TOP - COAST_DW214_CENTER_Y} fill="#94a3b8" fillOpacity={0.55} />
+                  {NEW_NORTH_LINK_RECTS.map((r, i) => (
+                    <rect
+                      key={`dw544-ribbon-${i}`}
+                      x={r.x - 450}
+                      y={r.y - 450}
+                      width={r.w + 900}
+                      height={r.h + 900}
+                      rx={180}
+                      fill="#facc15"
+                      fillOpacity={0.85}
+                    />
+                  ))}
 
-                  {/* Motorway Route Badges */}
+                  {/* Route Badges & Distance Markers from Warszawa */}
                   {[
-                    { x: 24500, y: A2_FULL_Y_TOP + 160, label: 'A2', bg: '#dc2626' },
-                    { x: 59000, y: A2_FULL_Y_TOP + 160, label: 'A2', bg: '#dc2626' },
-                    { x: 14000, y: A4_Y_TOP + 160, label: 'A4', bg: '#ea580c' },
-                    { x: 52000, y: A4_Y_TOP + 160, label: 'A4', bg: '#ea580c' },
-                    { x: A1_X_LEFT + 160, y: 11200, label: 'A1', bg: '#dc2626' },
-                    { x: A1_X_LEFT + 160, y: 28500, label: 'A1', bg: '#dc2626' },
-                    { x: MC_DX + 6600, y: 9800, label: 'S7', bg: '#ca8a04' },
-                    { x: MC_DX + 6600, y: 31500, label: 'S7', bg: '#ca8a04' },
-                    { x: 23200, y: 25060, label: 'S8', bg: '#ca8a04' },
+                    { x: -112000, y: A2_FULL_Y_TOP + 160, label: 'A2 · ~850 km', bg: '#dc2626', w: 32000, fs: 4200 },
+                    { x: 24500, y: A2_FULL_Y_TOP + 160, label: 'A2', bg: '#dc2626', w: 9200, fs: 4200 },
+                    { x: 59000, y: A2_FULL_Y_TOP + 160, label: 'A2', bg: '#dc2626', w: 9200, fs: 4200 },
+                    { x: 23200, y: 25060, label: 'S8', bg: '#ca8a04', w: 9200, fs: 4200 },
+                    { x: 30560, y: -38000, label: 'DW544 · ~350 km', bg: '#eab308', w: 36000, fs: 4000 },
+                    { x: 15800, y: 63000, label: 'S11 · ~200 km', bg: '#1d4ed8', w: 32000, fs: 4000 },
+                    { x: 48500, y: SK_D1_Y_TOP + 160, label: 'D1', bg: '#1d4ed8', w: 9200, fs: 4200 },
                   ].map((b, i) => (
                     <g key={`badge-${i}`} pointerEvents="none">
-                      <rect x={b.x - 950} y={b.y - 540} width={1900} height={1080} rx={220} fill={b.bg} stroke="#ffffff" strokeWidth={80} />
-                      <text x={b.x} y={b.y + 240} fill="#ffffff" fontSize={720} fontWeight={900} textAnchor="middle">
+                      <rect
+                        x={b.x - b.w / 2}
+                        y={b.y - 3100}
+                        width={b.w}
+                        height={6200}
+                        rx={1200}
+                        fill={b.bg}
+                        stroke="#ffffff"
+                        strokeWidth={450}
+                      />
+                      <text x={b.x} y={b.y + 1450} fill={b.label.startsWith('DW544') ? '#0f172a' : '#ffffff'} fontSize={b.fs} fontWeight={900} textAnchor="middle">
                         {b.label}
                       </text>
                     </g>
                   ))}
 
-                  {/* Foreign Exit Labels extending physically outside main region baseplate */}
+                  {/* Foreign Exit & Country Labels */}
                   {FOREIGN_BORDER_CORRIDORS.map((fc) => (
                     <g key={fc.id} pointerEvents="none">
                       <text
-                        x={fc.side === 'west' ? 3800 : 72000}
-                        y={fc.rect.y - 420}
+                        x={fc.side === 'west' ? -30000 : 38000}
+                        y={fc.side === 'west' ? fc.rect.y - 3800 : MAIN_REGION_Y_MAX + 5200}
                         fill="#fde047"
-                        fontSize={620}
+                        fontSize={3800}
                         fontWeight={900}
                         textAnchor="middle"
                       >
-                        {fc.side === 'west' ? `← ${fc.roadCode} NIEMCY` : `${fc.roadCode} SŁOWACJA →`}
+                        {fc.side === 'west' ? `← ${fc.roadCode} NIEMCY (~850 km)` : `↓ ${fc.roadCode} SŁOWACJA (~200 km)`}
                       </text>
                     </g>
                   ))}
-                  <text x={3900} y={11500} fill="#facc15" fontSize={1450} fontWeight={900} textAnchor="middle" pointerEvents="none">
+                  <text x={-110000} y={-22000} fill="#facc15" fontSize={10500} fontWeight={900} textAnchor="middle" pointerEvents="none">
                     ← NIEMCY
                   </text>
-                  <text x={72000} y={11500} fill="#facc15" fontSize={1400} fontWeight={900} textAnchor="middle" pointerEvents="none">
-                    SŁOWACJA →
+                  <text x={21000} y={66000} fill="#facc15" fontSize={7800} fontWeight={900} textAnchor="middle" pointerEvents="none">
+                    ↓ SŁOWACJA
+                  </text>
+                  <text x={57000} y={66000} fill="#facc15" fontSize={7800} fontWeight={900} textAnchor="middle" pointerEvents="none">
+                    ↓ SŁOWACJA
                   </text>
 
-                  {/* Unified 1+4+3 Settlement Labels (Warszawa + 4 small cities + 3 small villages) */}
+                  {/* Unified Settlement Labels (Warszawa + regional cities + DE/SK hubs) */}
                   {WORLD_SETTLEMENTS.map((st) => (
                     <g key={st.id} pointerEvents="none">
                       <circle
                         cx={st.x}
                         cy={st.y}
-                        r={st.kind === 'capital' ? 680 : st.kind === 'city' ? 460 : 300}
+                        r={st.kind === 'capital' ? 2800 : st.kind === 'city' ? 1900 : 1200}
                         fill={st.kind === 'capital' ? '#0f172a' : st.kind === 'city' ? '#1e293b' : '#14532d'}
                         stroke="#ffffff"
-                        strokeWidth={st.kind === 'capital' ? 140 : 90}
+                        strokeWidth={st.kind === 'capital' ? 560 : 380}
                       />
                       <text
                         x={st.x}
-                        y={st.y - (st.kind === 'capital' ? 1100 : 760)}
+                        y={st.y - (st.kind === 'capital' ? 4200 : 3000)}
                         fill="#ffffff"
                         stroke="#020617"
-                        strokeWidth={180}
+                        strokeWidth={800}
                         paintOrder="stroke"
-                        fontSize={st.kind === 'capital' ? 1280 : st.kind === 'city' ? 880 : 680}
+                        fontSize={st.kind === 'capital' ? 5400 : st.kind === 'city' ? 3800 : 2800}
                         fontWeight={900}
                         textAnchor="middle"
                       >
@@ -1189,7 +1298,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                       fontWeight={900}
                       textAnchor="middle"
                     >
-                      🏎️ TOR WYŚCIGOWY „BURSZTYN RING”
+                      🏎️ TOR WYŚCIGOWY „BURSZTYN RING” (NIEMCY)
                     </text>
                   </g>
 

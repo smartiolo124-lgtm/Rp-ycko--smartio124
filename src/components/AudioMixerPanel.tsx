@@ -5,6 +5,7 @@ import {
   Radio,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Trees,
   Volume2,
   VolumeX,
@@ -17,9 +18,17 @@ import {
   getAudioVolumeSettings,
   resetAudioVolumeSettings,
   setAudioChannelVolume,
+  setPsychedelicFilterIntensity,
+  setPsychedelicFiltersEnabled,
   subscribeAudioVolumeSettings,
   toggleAudioChannelMute,
 } from '../game/audioSettings';
+import {
+  getPsychoactiveAudioState,
+  subscribePsychoactiveAudioState,
+  triggerPsychedelicAudioPreview,
+  type PsychoactiveAudioStateSnapshot,
+} from '../game/psychoactiveAudio';
 
 export interface AudioChannelMeta {
   id: AudioChannelId;
@@ -72,6 +81,13 @@ export const AUDIO_CHANNEL_ROWS: AudioChannelMeta[] = [
     accentClass: 'accent-pink-400',
     icon: Music,
   },
+  {
+    id: 'psychedelic',
+    label: 'Efekty psychodeliczne',
+    hint: 'Tła dźwiękowe wizji: góry, las, morze, wymiary',
+    accentClass: 'accent-fuchsia-400',
+    icon: Sparkles,
+  },
 ];
 
 interface AudioMixerPanelProps {
@@ -97,6 +113,8 @@ function getChannelPct(s: AudioVolumeSettings, id: AudioChannelId): number {
       return s.musicPct;
     case 'radio':
       return s.radioPct;
+    case 'psychedelic':
+      return s.psychedelicPct;
   }
 }
 
@@ -114,6 +132,8 @@ function isChannelMuted(s: AudioVolumeSettings, id: AudioChannelId): boolean {
       return s.musicMuted;
     case 'radio':
       return s.radioMuted;
+    case 'psychedelic':
+      return s.psychedelicMuted;
   }
 }
 
@@ -126,10 +146,19 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
   onAfterInteract,
 }) => {
   const [settings, setSettings] = useState<AudioVolumeSettings>(() => getAudioVolumeSettings());
+  const [psyAudio, setPsyAudio] = useState<PsychoactiveAudioStateSnapshot>(() =>
+    getPsychoactiveAudioState()
+  );
 
   useEffect(() => {
     setSettings(getAudioVolumeSettings());
-    return subscribeAudioVolumeSettings((next) => setSettings(next));
+    const unsubVol = subscribeAudioVolumeSettings((next) => setSettings(next));
+    setPsyAudio(getPsychoactiveAudioState());
+    const unsubPsy = subscribePsychoactiveAudioState((next) => setPsyAudio(next));
+    return () => {
+      unsubVol();
+      unsubPsy();
+    };
   }, []);
 
   const visibleRows = channels
@@ -286,6 +315,144 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
           );
         })}
       </div>
+
+      {(!channels || channels.includes('psychedelic')) && (
+        <div
+          className={`mt-2 rounded-lg border px-2.5 py-2 space-y-1.5 ${
+            psyAudio.profile.active
+              ? isHud
+                ? 'border-fuchsia-400/50 bg-fuchsia-950/35'
+                : 'border-fuchsia-300 dark:border-fuchsia-500/50 bg-fuchsia-50/80 dark:bg-fuchsia-950/35'
+              : isHud
+                ? 'border-[#273646] bg-[#16222f]/80'
+                : 'border-[#E2E8F0] dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Sparkles
+                className="w-3 h-3 shrink-0"
+                style={{ color: psyAudio.profile.active ? psyAudio.profile.accentHex : '#e879f9' }}
+              />
+              <span
+                className={`text-[10.5px] font-extrabold truncate ${
+                  isHud ? 'text-slate-100' : 'text-[#0F172A] dark:text-slate-100'
+                }`}
+              >
+                Filtry audio substancji
+              </span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerPsychedelicAudioPreview();
+                  onAfterInteract?.();
+                }}
+                title="Odsłuchaj krótki podgląd filtrów i tła psychodelicznego"
+                className={`rounded-md px-1.5 py-0.5 text-[9.5px] font-bold cursor-pointer transition-colors ${
+                  psyAudio.previewActive
+                    ? 'bg-fuchsia-500 text-white'
+                    : isHud
+                      ? 'bg-[#213142] text-fuchsia-200 hover:bg-[#2c4057]'
+                      : 'bg-fuchsia-100 dark:bg-fuchsia-950/70 text-fuchsia-700 dark:text-fuchsia-200 hover:bg-fuchsia-200'
+                }`}
+              >
+                {psyAudio.previewActive ? 'Gra...' : 'Testuj'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPsychedelicFiltersEnabled(!settings.psychedelicFiltersEnabled);
+                  onAfterInteract?.();
+                }}
+                aria-pressed={settings.psychedelicFiltersEnabled}
+                className={`rounded-md px-1.5 py-0.5 text-[9.5px] font-extrabold cursor-pointer transition-colors ${
+                  settings.psychedelicFiltersEnabled
+                    ? 'bg-fuchsia-500 text-white hover:bg-fuchsia-400'
+                    : isHud
+                      ? 'bg-[#1f2d3c] text-slate-400 hover:text-slate-200'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                }`}
+              >
+                {settings.psychedelicFiltersEnabled ? 'Wł.' : 'Wył.'}
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-0.5">
+            <div className="flex items-center justify-between text-[9.5px]">
+              <span className={isHud ? 'text-slate-300' : 'text-[#475569] dark:text-slate-300'}>
+                Intensywność filtrów (LP / Phaser / Echo)
+              </span>
+              <span className="font-mono font-bold tabular-nums text-fuchsia-400">
+                {settings.psychedelicFiltersEnabled
+                  ? `${settings.psychedelicFilterIntensityPct}%`
+                  : 'WYŁ.'}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={settings.psychedelicFilterIntensityPct}
+              aria-label="Intensywność filtrów audio substancji"
+              onChange={(e) => {
+                setPsychedelicFilterIntensity(Number(e.target.value));
+                onAfterInteract?.();
+              }}
+              className="w-full h-1.5 rounded-full cursor-pointer accent-fuchsia-400"
+            />
+          </div>
+
+          <div className="pt-0.5">
+            {psyAudio.profile.active ? (
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between gap-2 text-[9.5px]">
+                  <span
+                    className="font-bold truncate"
+                    style={{ color: psyAudio.profile.accentHex }}
+                  >
+                    {psyAudio.profile.activeLabelPL}
+                  </span>
+                  <span
+                    className={`shrink-0 font-mono text-[9px] ${
+                      isHud ? 'text-slate-300' : 'text-slate-500 dark:text-slate-300'
+                    }`}
+                  >
+                    {Math.round(psyAudio.profile.strength * 100)}%
+                  </span>
+                </div>
+                <div
+                  className={`text-[9px] leading-tight truncate ${
+                    isHud ? 'text-slate-300' : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {psyAudio.profile.soundSignatureLabelPL && (
+                    <span
+                      className={`font-semibold ${
+                        isHud ? 'text-fuchsia-300' : 'text-fuchsia-700 dark:text-fuchsia-300'
+                      }`}
+                    >
+                      Brzmienie: {psyAudio.profile.soundSignatureLabelPL} •{' '}
+                    </span>
+                  )}
+                  {psyAudio.profile.activeFilterSummaryPL}
+                </div>
+              </div>
+            ) : (
+              <div
+                className={`text-[9px] leading-tight ${
+                  isHud ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Brak aktywnej fazy — filtry włączą się automatycznie podczas działania substancji.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

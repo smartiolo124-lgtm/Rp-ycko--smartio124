@@ -65,6 +65,7 @@ import {
   getAudioVolumeSettings,
   subscribeAudioVolumeSettings,
 } from './audioSettings';
+import { createPsyFilterInsert } from './psychoactiveAudio';
 
 class CarRadioAudioEngine {
   private ctx: AudioContext | null = null;
@@ -100,7 +101,8 @@ class CarRadioAudioEngine {
         this.ctx = new Ctx();
         this.masterGain = this.ctx.createGain();
         this.masterGain.gain.value = this.volume * getAudioChannelGain('master') * 0.28;
-        this.masterGain.connect(this.ctx.destination);
+        const psyRadioIn = createPsyFilterInsert(this.ctx, this.ctx.destination);
+        this.masterGain.connect(psyRadioIn);
       }
       if (this.ctx.state === 'suspended') {
         this.ctx.resume().catch(() => {});

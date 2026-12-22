@@ -1045,6 +1045,33 @@ export interface IssueGraphicalMandatInput {
   drugTest?: PoliceDrugTestRecord;
 }
 
+export function normalizeMandatReason(description: string): string {
+  return description
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+export function deduplicateMandatOffenses(
+  offenses: BundledMandatOffenseInput[]
+): BundledMandatOffenseInput[] {
+  const seenKeys = new Set<string>();
+  const seenReasons = new Set<string>();
+  const result: BundledMandatOffenseInput[] = [];
+
+  for (const off of offenses) {
+    const cleanKey = (off.offenseKey || '').trim();
+    const cleanReason = normalizeMandatReason(off.offenseDescription || '');
+    if (cleanKey && seenKeys.has(cleanKey)) continue;
+    if (cleanReason && seenReasons.has(cleanReason)) continue;
+    if (cleanKey) seenKeys.add(cleanKey);
+    if (cleanReason) seenReasons.add(cleanReason);
+    result.push(off);
+  }
+
+  return result;
+}
+
 export function issueGraphicalMandat(
   state: SaveGame,
   input: IssueGraphicalMandatInput
@@ -1055,9 +1082,19 @@ export function issueGraphicalMandat(
   error?: string;
 } {
   const ps = getPoliceSystemState(state);
+  const timeLabel = formatTimeMinutesClock(state.currentTimeMinutes);
+  const normalizedReason = normalizeMandatReason(input.offenseDescription || '');
 
-  // Deduplication: do not issue the same ticket twice for the same offense
-  const existing = ps.issuedMandaty.find((m) => m.offenseKey === input.offenseKey);
+  // Deduplication: do not issue multiple tickets for the same offense key or same offense reason in the same control/minute
+  const existing = ps.issuedMandaty.find(
+    (m) =>
+      m.offenseKey === input.offenseKey ||
+      (normalizedReason.length > 0 &&
+        m.issuedDate === state.currentDate &&
+        m.issuedTime === timeLabel &&
+        m.plateNumber === input.plateNumber &&
+        normalizeMandatReason(m.offenseDescription) === normalizedReason)
+  );
   if (existing) {
     return {
       nextState: state,
@@ -1069,7 +1106,6 @@ export function issueGraphicalMandat(
   const amountPln = Math.max(50, Math.round(input.amountPln));
   const penaltyPoints = Math.max(0, Math.round(input.penaltyPoints));
   const housing = getAdulthoodHousingState(state);
-  const timeLabel = formatTimeMinutesClock(state.currentTimeMinutes);
   const series = 'PL';
   const serialNum = String(1000000 + Math.floor(Math.random() * 8999999));
   const fullNumber = `${series} ${serialNum}`;
@@ -1489,10 +1525,11 @@ export function issueMultipleGraphicalMandaty(
   const issuedList: IssuedMandatDocument[] = [];
   let totalAmountPln = 0;
   let totalPointsAdded = 0;
+  const uniqueOffenses = deduplicateMandatOffenses(input.offenses);
 
-  // Issue each individual ticket so history & points sum accurately per offense
-  for (let i = 0; i < input.offenses.length; i++) {
-    const off = input.offenses[i];
+  // Issue each distinct offense ticket once so the player never receives duplicate mandaty for the same reason
+  for (let i = 0; i < uniqueOffenses.length; i++) {
+    const off = uniqueOffenses[i];
     const single = issueGraphicalMandat(working, {
       offenseKey: off.offenseKey,
       carId: input.carId,
@@ -1628,9 +1665,12 @@ export function refuseMultipleMandatyToCourt(
     sanctions?: PoliceAdministrativeSanctionsInput;
   }
 ): { nextState: SaveGame; courtCase: CourtCaseRecord } {
-  const totalProposed = input.offenses.reduce((s, o) => s + Math.max(50, o.amountPln), 0);
-  const totalPts = input.offenses.reduce((s, o) => s + Math.max(0, o.penaltyPoints), 0);
-  const combinedDesc = input.offenses.map((o) => `${o.offenseDescription} (${formatPLN(o.amountPln)}, +${o.penaltyPoints} pkt)`).join('; ');
+  const uniqueOffenses = deduplicateMandatOffenses(input.offenses);
+  const totalProposed = uniqueOffenses.reduce((s, o) => s + Math.max(50, o.amountPln), 0);
+  const totalPts = uniqueOffenses.reduce((s, o) => s + Math.max(0, o.penaltyPoints), 0);
+  const combinedDesc = uniqueOffenses
+    .map((o) => `${o.offenseDescription} (${formatPLN(o.amountPln)}, +${o.penaltyPoints} pkt)`)
+    .join('; ');
 
   const baseCourt = refuseMandatToCourt(state, {
     offenseKey: input.offenseKey,

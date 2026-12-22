@@ -1,26 +1,28 @@
 import { OwnedCar } from './cars';
 import { SaveGame } from './types';
-import { Rect, Vec2 } from './worldRegionData';
+import { DE_DX, Rect, Vec2 } from './worldRegionData';
 
 // ============================================================================
-// OFF-CITY RACE TRACK: TOR WYŚCIGOWY „BURSZTYN RING” (POZA MIASTEM)
-// Located in open South-West Rural Plains between DK-11 (x=2800),
-// Railway/S11 (x=6360+), DW-400 (y=31800) and DW-214 (y=38440) — zero city buildings nearby.
+// OFF-CITY RACE TRACK: TOR WYŚCIGOWY „BURSZTYN RING” (NIEMCY)
+// Relocated into expanded southern Germany territory south of Berlin & Grünwald,
+// connected via DE_TRACK_CONNECTOR_RECT.
 // ============================================================================
 
-export const RACE_TRACK_NAME = 'Tor Wyścigowy „Bursztyn Ring”';
-export const RACE_TRACK_SHORT_NAME = '🏁 Tor Wyścigowy (Poza miastem)';
+export const RACE_TRACK_NAME = 'Tor Wyścigowy „Bursztyn Ring” (Niemcy)';
+export const RACE_TRACK_SHORT_NAME = '🏁 Tor Wyścigowy (Niemcy)';
+
+const RACE_TRACK_SHIFT_X = -9200 + DE_DX;
 
 export const RACE_TRACK_ZONE_BOUNDS: Rect = {
-  x: 3080,
+  x: 3080 + RACE_TRACK_SHIFT_X,
   y: 31860,
   w: 3080,
   h: 5820,
 };
 
-// Access road connecting DW-400 (y=31800) -> Race Track Paddock
+// Access road connecting DE_TRACK_CONNECTOR_RECT (y=31800) -> Race Track Paddock
 export const RACE_TRACK_ACCESS_ROAD_RECT: Rect = {
-  x: 4540,
+  x: 4540 + RACE_TRACK_SHIFT_X,
   y: 31850,
   w: 140,
   h: 520,
@@ -28,7 +30,7 @@ export const RACE_TRACK_ACCESS_ROAD_RECT: Rect = {
 
 // Paddock & Pit Lane apron
 export const RACE_TRACK_PADDOCK_RECT: Rect = {
-  x: 3920,
+  x: 3920 + RACE_TRACK_SHIFT_X,
   y: 32360,
   w: 1360,
   h: 460,
@@ -36,7 +38,7 @@ export const RACE_TRACK_PADDOCK_RECT: Rect = {
 
 // Pit Entry/Exit asphalt apron joining Paddock directly to Start/Finish straight
 export const RACE_TRACK_PIT_APRON_RECT: Rect = {
-  x: 4100,
+  x: 4100 + RACE_TRACK_SHIFT_X,
   y: 32780,
   w: 1000,
   h: 190,
@@ -44,7 +46,7 @@ export const RACE_TRACK_PIT_APRON_RECT: Rect = {
 
 // Paddock Office / Registration / Pit-Stop Service building (north of paddock)
 export const RACE_TRACK_OFFICE_RECT: Rect = {
-  x: 4020,
+  x: 4020 + RACE_TRACK_SHIFT_X,
   y: 32160,
   w: 460,
   h: 180,
@@ -52,38 +54,38 @@ export const RACE_TRACK_OFFICE_RECT: Rect = {
 
 // Pit Lane Rental Garages (east of access road, north of paddock)
 export const RACE_TRACK_GARAGE_RECT: Rect = {
-  x: 4740,
+  x: 4740 + RACE_TRACK_SHIFT_X,
   y: 32160,
   w: 480,
   h: 180,
 };
 
-export const RACE_TRACK_PADDOCK_INTERACT_POS: Vec2 = { x: 4250, y: 32395 };
-export const RACE_TRACK_PARK_SPOT = { x: 4380, y: 32510, angle: 0 };
-export const RACE_TRACK_GRID_START_POS = { x: 4322, y: 32944, angle: 0 };
+export const RACE_TRACK_PADDOCK_INTERACT_POS: Vec2 = { x: 4250 + RACE_TRACK_SHIFT_X, y: 32395 };
+export const RACE_TRACK_PARK_SPOT = { x: 4380 + RACE_TRACK_SHIFT_X, y: 32510, angle: 0 };
+export const RACE_TRACK_GRID_START_POS = { x: 4322 + RACE_TRACK_SHIFT_X, y: 32944, angle: 0 };
 
 export const RACE_TRACK_ASPHALT_HALF_W = 84;
 export const RACE_TRACK_KERB_HALF_W = 100;
 export const RACE_TRACK_GRAVEL_HALF_W = 148;
 
 export const RACE_TRACK_CONTROL_POINTS: Vec2[] = [
-  { x: 4600, y: 32960 }, // 0: Start/Finish Straight (eastbound)
-  { x: 5420, y: 32980 }, // 1: Braking zone T1
-  { x: 5820, y: 33320 }, // 2: T1 Łuk Północny
-  { x: 5860, y: 34050 }, // 3: East Sweeper
-  { x: 5520, y: 34520 }, // 4: T2 Szykana Leśna (in)
-  { x: 5180, y: 34880 }, // 5: T3 Szykana Leśna (out)
-  { x: 5780, y: 35500 }, // 6: T4 Patelnia Południowa (Drift Sweeper)
-  { x: 5720, y: 36620 }, // 7: SE Corner
-  { x: 5080, y: 37220 }, // 8: T5 Nawrót Drift Arena
-  { x: 4240, y: 37200 }, // 9: Back Straight (westbound)
-  { x: 3540, y: 36820 }, // 10: T7 Szybki Lewy
-  { x: 3420, y: 36020 }, // 11: T8 Omega Entry
-  { x: 3960, y: 35420 }, // 12: Omega Infield Apex
-  { x: 3920, y: 34820 }, // 13: West Link
-  { x: 3420, y: 34260 }, // 14: T9 Łuk Zachodni
-  { x: 3480, y: 33420 }, // 15: T10 Ostatni Zakręt
-  { x: 3920, y: 32980 }, // 16: Exit onto Main Straight
+  { x: 4600 + RACE_TRACK_SHIFT_X, y: 32960 }, // 0: Start/Finish Straight (eastbound)
+  { x: 5420 + RACE_TRACK_SHIFT_X, y: 32980 }, // 1: Braking zone T1
+  { x: 5820 + RACE_TRACK_SHIFT_X, y: 33320 }, // 2: T1 Łuk Północny
+  { x: 5860 + RACE_TRACK_SHIFT_X, y: 34050 }, // 3: East Sweeper
+  { x: 5520 + RACE_TRACK_SHIFT_X, y: 34520 }, // 4: T2 Szykana Leśna (in)
+  { x: 5180 + RACE_TRACK_SHIFT_X, y: 34880 }, // 5: T3 Szykana Leśna (out)
+  { x: 5780 + RACE_TRACK_SHIFT_X, y: 35500 }, // 6: T4 Patelnia Południowa (Drift Sweeper)
+  { x: 5720 + RACE_TRACK_SHIFT_X, y: 36620 }, // 7: SE Corner
+  { x: 5080 + RACE_TRACK_SHIFT_X, y: 37220 }, // 8: T5 Nawrót Drift Arena
+  { x: 4240 + RACE_TRACK_SHIFT_X, y: 37200 }, // 9: Back Straight (westbound)
+  { x: 3540 + RACE_TRACK_SHIFT_X, y: 36820 }, // 10: T7 Szybki Lewy
+  { x: 3420 + RACE_TRACK_SHIFT_X, y: 36020 }, // 11: T8 Omega Entry
+  { x: 3960 + RACE_TRACK_SHIFT_X, y: 35420 }, // 12: Omega Infield Apex
+  { x: 3920 + RACE_TRACK_SHIFT_X, y: 34820 }, // 13: West Link
+  { x: 3420 + RACE_TRACK_SHIFT_X, y: 34260 }, // 14: T9 Łuk Zachodni
+  { x: 3480 + RACE_TRACK_SHIFT_X, y: 33420 }, // 15: T10 Ostatni Zakręt
+  { x: 3920 + RACE_TRACK_SHIFT_X, y: 32980 }, // 16: Exit onto Main Straight
 ];
 
 export interface RaceTrackSamplePoint {

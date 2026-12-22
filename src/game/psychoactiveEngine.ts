@@ -96,6 +96,31 @@ export interface SubstanceUserStats {
   withdrawalActive: boolean;
   withdrawalSeverity: number; // 0..100
   overdoseCount: number;
+  hookedAfterFirstUse?: boolean;
+  lastAutoDoseTotalMinutes?: number;
+}
+
+export interface AutoSubstanceDoseNotice {
+  id: string;
+  substanceId: PsychoactiveId;
+  substanceName: string;
+  icon: string;
+  doseUnits: number;
+  unitLabel: string;
+  extraDoseUnits: number;
+  purchasedUnits: number;
+  costPln: number;
+  paymentSourceLabel?: 'gotówka' | 'konto' | 'portfel CichyRynek';
+  date: string;
+  timeMinutes: number;
+}
+
+export interface UnfulfilledCravingState {
+  substanceId: PsychoactiveId;
+  substanceName: string;
+  icon: string;
+  reason: string;
+  severityPct: number; // 0..100
 }
 
 export interface ActiveSubstanceSession {
@@ -347,6 +372,8 @@ export interface ExtendedPsychoactiveState {
   totalHospitalizations: number;
   anonMarket: AnonMarketState;
   transport: TransportMissionsState;
+  autoDoseNotice?: AutoSubstanceDoseNotice | null;
+  unfulfilledCraving?: UnfulfilledCravingState | null;
 }
 
 export interface HealthVitalsSnapshot {
@@ -586,6 +613,8 @@ export function createInitialPsychoactiveState(currentDate: string): ExtendedPsy
     totalDosesTaken: 0,
     totalOverdoses: 0,
     totalHospitalizations: 0,
+    autoDoseNotice: null,
+    unfulfilledCraving: null,
     anonMarket: {
       alias: `Cień_${randomTag}`,
       memberSinceDate: currentDate,
@@ -633,6 +662,8 @@ export function ensurePsychoactiveState(save: SaveGame): ExtendedPsychoactiveSta
     usageHistory: Array.isArray(raw.usageHistory) ? raw.usageHistory : [],
     poisoningHistory: Array.isArray(raw.poisoningHistory) ? raw.poisoningHistory : [],
     hospitalizationHistory: Array.isArray(raw.hospitalizationHistory) ? raw.hospitalizationHistory : [],
+    autoDoseNotice: raw.autoDoseNotice ?? null,
+    unfulfilledCraving: raw.unfulfilledCraving ?? null,
     anonMarket: {
       ...base.anonMarket,
       ...(raw.anonMarket || {}),
@@ -1045,19 +1076,192 @@ export function triggerPermanentDeath(
 // TAKING A DOSE, INTERACTIONS & OVERDOSE
 // ============================================================================
 
-export function takePsychoactiveDose(
+function toEpochMinutes(dateISO: string, timeMinutes: number): number {
+  const ms = Date.parse(`${dateISO}T00:00:00Z`);
+  const days = Number.isFinite(ms) ? Math.floor(ms / 86400000) : 0;
+  return days * 1440 + Math.floor(timeMinutes || 0);
+}
+
+export function isStronglyAddictiveSubstance(id: PsychoactiveId): boolean {
+  const spec = PSYCHOACTIVE_CATALOG[id];
+  return Boolean(spec && (spec.addictionPotential >= 75 || (spec.dangerLevel >= 4 && spec.addictionPotential >= 70)));
+}
+
+export function getMicroDoseUnits(id: PsychoactiveId): number {
+  const spec = PSYCHOACTIVE_CATALOG[id];
+  return Math.max(0.1, round1(spec.defaultDose * 0.35));
+}
+
+export function computeOverdoseRiskProfile(
   save: SaveGame,
   substanceId: PsychoactiveId,
   doseUnits?: number
+): {
+  overdoseScore: number;
+  effectiveThreshold: number;
+  toleranceReductionPct: number;
+} {
+  const spec = PSYCHOACTIVE_CATALOG[substanceId];
+  const p = ensurePsychoactiveState(save);
+  const prevStats = getOrInitUserStats(p, substanceId);
+  const prevVitals = computeLiveHealthVitals(save);
+  const dose = Math.max(0.1, round1(doseUnits ?? spec.defaultDose));
+
+  const tolNorm = clamp(prevStats.tolerance / 100, 0, 1);
+  const tolFactor = 1 + tolNorm * 2.2;
+  const tolRiskDamping = 1 - tolNorm * 0.62;
+  const effectiveThreshold = round1(spec.overdoseThreshold * tolFactor);
+
+  const activeSameDose =
+    p.activeSessions
+      .filter((s) => s.substanceId === substanceId)
+      .reduce((sum, s) => sum + s.doseUnits, 0) + dose;
+  const allActiveIds = Array.from(new Set([...p.activeSessions.map((s) => s.substanceId), substanceId]));
+  const alcoholIntox = clamp(Number(save.intoxicationLevel) || 0, 0, 100);
+  const interaction = evaluateSubstanceInteractions(allActiveIds, alcoholIntox);
+
+  const healthRiskMult = prevVitals.overallHealthPct < 45 ? 1.65 : prevVitals.overallHealthPct < 65 ? 1.25 : 1.0;
+  const priorOdMult = 1 + Math.min(0.6, p.totalOverdoses * 0.14);
+  const doseRatio = activeSameDose / Math.max(0.5, effectiveThreshold);
+  const overdoseScore =
+    (doseRatio * interaction.overdoseRiskBoost * healthRiskMult * priorOdMult +
+      (spec.isOpioid && interaction.riskLevel === 'ekstremalny' ? 1.15 : 0)) *
+    tolRiskDamping;
+
+  return {
+    overdoseScore: Math.round(overdoseScore * 1000) / 1000,
+    effectiveThreshold,
+    toleranceReductionPct: Math.round((1 - tolRiskDamping / tolFactor) * 100),
+  };
+}
+
+function isPsychoactiveAutoUseBlocked(save: SaveGame): string | null {
+  if (save.careerEnded) return 'Postać nie żyje.';
+  const p = ensurePsychoactiveState(save);
+  if (p.activeOverdose) return 'Trwa stan przedawkowania / akcja ratunkowa.';
+  if (p.activeHospitalStay) return 'Pobyt w szpitalu blokuje dostęp do substancji.';
+  if ((save.legal?.prisonSentence?.remainingMinutes || 0) > 0 || (save.legal?.pretrialDetention?.remainingMinutes || 0) > 0) {
+    return 'Osadzenie w zakładzie karnym / areszcie uniemożliwia zdobycie dawki.';
+  }
+  if (save.legal?.activeHeavyArrestProcedure) {
+    return 'Zatrzymanie przez policję uniemożliwia zażycie dawki.';
+  }
+  return null;
+}
+
+function purchasePsychoactivePackIfAffordable(
+  save: SaveGame,
+  substanceId: PsychoactiveId
+): {
+  purchased: boolean;
+  nextState: SaveGame;
+  unitsAdded: number;
+  costPln: number;
+  paymentSourceLabel?: 'gotówka' | 'konto' | 'portfel CichyRynek';
+} {
+  const spec = PSYCHOACTIVE_CATALOG[substanceId];
+  const p = ensurePsychoactiveState(save);
+  const packUnits = spec.defaultDose;
+  const costPln = Math.max(1, Math.round(spec.basePricePln));
+
+  const walletAvail = p.anonMarket.walletBalancePln || 0;
+  const cashAvail = save.cashBalance || 0;
+  const bankAvail = save.bankBalance || 0;
+
+  let nextSave: SaveGame = save;
+  let paymentSourceLabel: 'gotówka' | 'konto' | 'portfel CichyRynek' | undefined;
+
+  if (walletAvail >= costPln) {
+    nextSave = {
+      ...save,
+      psychoactive: {
+        ...p,
+        inventory: {
+          ...p.inventory,
+          [substanceId]: round1((p.inventory[substanceId] || 0) + packUnits),
+        },
+        anonMarket: {
+          ...p.anonMarket,
+          walletBalancePln: round1(walletAvail - costPln),
+        },
+      },
+    };
+    paymentSourceLabel = 'portfel CichyRynek';
+  } else if (cashAvail >= costPln) {
+    nextSave = {
+      ...save,
+      cashBalance: round1(cashAvail - costPln),
+      psychoactive: {
+        ...p,
+        inventory: {
+          ...p.inventory,
+          [substanceId]: round1((p.inventory[substanceId] || 0) + packUnits),
+        },
+      },
+    };
+    paymentSourceLabel = 'gotówka';
+  } else if (bankAvail >= costPln) {
+    const nextBank = round1(bankAvail - costPln);
+    nextSave = {
+      ...save,
+      bankBalance: nextBank,
+      balance: nextBank,
+      transactions: appendBankTx(save, `Szybki zakup (${spec.shortName})`, 'Płatność automatyczna', -costPln, 'living'),
+      psychoactive: {
+        ...p,
+        inventory: {
+          ...p.inventory,
+          [substanceId]: round1((p.inventory[substanceId] || 0) + packUnits),
+        },
+      },
+    };
+    paymentSourceLabel = 'konto';
+  } else if (cashAvail + bankAvail >= costPln) {
+    const bankPart = round1(costPln - cashAvail);
+    const nextBank = round1(bankAvail - bankPart);
+    nextSave = {
+      ...save,
+      cashBalance: 0,
+      bankBalance: nextBank,
+      balance: nextBank,
+      transactions: appendBankTx(save, `Szybki zakup (${spec.shortName})`, 'Płatność automatyczna', -bankPart, 'living'),
+      psychoactive: {
+        ...p,
+        inventory: {
+          ...p.inventory,
+          [substanceId]: round1((p.inventory[substanceId] || 0) + packUnits),
+        },
+      },
+    };
+    paymentSourceLabel = 'konto';
+  } else {
+    return { purchased: false, nextState: save, unitsAdded: 0, costPln: 0 };
+  }
+
+  return {
+    purchased: true,
+    nextState: nextSave,
+    unitsAdded: packUnits,
+    costPln,
+    paymentSourceLabel,
+  };
+}
+
+export function takePsychoactiveDose(
+  save: SaveGame,
+  substanceId: PsychoactiveId,
+  doseUnits?: number,
+  options?: { isAutoMicroDose?: boolean }
 ): { nextState: SaveGame; message: string; triggeredOverdose: boolean } {
   if (save.careerEnded) {
     return { nextState: save, message: 'Postać nie żyje (ZGON).', triggeredOverdose: false };
   }
   const spec = PSYCHOACTIVE_CATALOG[substanceId];
   const p = ensurePsychoactiveState(save);
-  const dose = round1(Math.max(0.5, doseUnits ?? spec.defaultDose));
+  const minAllowedDose = Math.max(0.1, round1(spec.defaultDose * 0.25));
+  const dose = round1(Math.max(minAllowedDose, doseUnits ?? spec.defaultDose));
   const owned = Number(p.inventory[substanceId] || 0);
-  if (owned < dose) {
+  if (owned + 0.001 < dose) {
     return {
       nextState: save,
       message: `Brak wystarczającej ilości (${spec.name}). Posiadasz: ${owned} ${spec.unitLabel}.`,
@@ -1067,40 +1271,56 @@ export function takePsychoactiveDose(
 
   const prevVitals = computeLiveHealthVitals(save);
   const prevStats = getOrInitUserStats(p, substanceId);
-  const tolFactor = 1 + (prevStats.tolerance / 100) * 0.85; // higher tolerance raises threshold slightly, never eliminates risk
-  const intensity = clamp((dose / spec.defaultDose) / (0.85 + prevStats.tolerance * 0.006), 0.35, 2.5);
+  const tolNorm = clamp(prevStats.tolerance / 100, 0, 1);
+  // Higher tolerance visibly expands the organism's threshold and dampens acute poisoning risk
+  const tolFactor = 1 + tolNorm * 2.2;
+  const tolRiskDamping = 1 - tolNorm * 0.62;
+  const intensity = clamp((dose / spec.defaultDose) / (0.85 + prevStats.tolerance * 0.011), 0.28, 2.5);
 
-  // Ultra-potent substances can trigger immediate strong/moderate addiction after even one dose
+  // Strongly addictive substances hook the player practically after the very first dose
   const singleUseJumpMap: Partial<Record<PsychoactiveId, { bar: number; phys: number; psych: number }>> = {
     fentanyl: { bar: 58, phys: 60, psych: 56 },
-    heroina: { bar: 50, phys: 54, psych: 52 },
-    crack: { bar: 52, phys: 44, psych: 62 },
-    crystal_meth: { bar: 50, phys: 42, psych: 60 },
-    oksykodon: { bar: 32, phys: 34, psych: 30 },
-    morfina: { bar: 28, phys: 30, psych: 24 },
-    metadon: { bar: 26, phys: 30, psych: 20 },
-    kokaina: { bar: 26, phys: 18, psych: 34 },
-    xanax: { bar: 24, phys: 26, psych: 24 },
-    klonazepam: { bar: 22, phys: 24, psych: 22 },
+    crack: { bar: 54, phys: 46, psych: 64 },
+    crystal_meth: { bar: 52, phys: 44, psych: 62 },
+    heroina: { bar: 52, phys: 56, psych: 54 },
+    oksykodon: { bar: 48, phys: 50, psych: 46 },
+    morfina: { bar: 46, phys: 48, psych: 42 },
+    kokaina: { bar: 46, phys: 34, psych: 54 },
+    xanax: { bar: 46, phys: 44, psych: 48 },
+    metadon: { bar: 45, phys: 48, psych: 38 },
+    klonazepam: { bar: 45, phys: 44, psych: 44 },
+    amfetamina: { bar: 45, phys: 34, psych: 52 },
+    diazepam: { bar: 42, phys: 40, psych: 42 },
+    ghb: { bar: 42, phys: 40, psych: 44 },
   };
   const jumpCfg = singleUseJumpMap[substanceId];
+  const isStrongAddictive = isStronglyAddictiveSubstance(substanceId);
   const prevGlobalAddiction = save.addictionLevel || 0;
-  const triggeredInstantStrongAddiction = Boolean(jumpCfg && jumpCfg.bar >= 45 && prevGlobalAddiction < 45);
+  const triggeredInstantStrongAddiction = Boolean(
+    (jumpCfg && jumpCfg.bar >= 40 && prevGlobalAddiction < 40) ||
+      (isStrongAddictive && !prevStats.hookedAfterFirstUse && prevStats.totalUses === 0)
+  );
 
   const nextInventory = { ...p.inventory, [substanceId]: round1(Math.max(0, owned - dose)) };
+  const doseRatioToDefault = dose / Math.max(0.1, spec.defaultDose);
   const rawPhys = clamp(
-    round1(prevStats.physicalAddiction + spec.physicalAddictionGain * (dose / spec.defaultDose)),
+    round1(prevStats.physicalAddiction + spec.physicalAddictionGain * Math.max(0.5, doseRatioToDefault)),
     0,
     100
   );
   const rawPsych = clamp(
-    round1(prevStats.psychAddiction + spec.psychAddictionGain * (dose / spec.defaultDose)),
+    round1(prevStats.psychAddiction + spec.psychAddictionGain * Math.max(0.5, doseRatioToDefault)),
     0,
     100
   );
+  const toleranceAdaptationGain =
+    spec.toleranceBuildGain * Math.max(0.45, doseRatioToDefault) +
+    (prevStats.totalUses > 0 ? Math.min(3.5, prevStats.totalUses * 0.35) : 0);
+
+  const nowTotalMinutes = toEpochMinutes(save.currentDate, save.currentTimeMinutes);
   const nextStats: SubstanceUserStats = {
     ...prevStats,
-    tolerance: clamp(round1(prevStats.tolerance + spec.toleranceBuildGain * (dose / spec.defaultDose)), 0, 100),
+    tolerance: clamp(round1(prevStats.tolerance + toleranceAdaptationGain), 0, 100),
     physicalAddiction: jumpCfg ? Math.max(rawPhys, jumpCfg.phys) : rawPhys,
     psychAddiction: jumpCfg ? Math.max(rawPsych, jumpCfg.psych) : rawPsych,
     totalUses: prevStats.totalUses + 1,
@@ -1108,7 +1328,9 @@ export function takePsychoactiveDose(
     lastUsedTimeMinutes: save.currentTimeMinutes,
     cleanDaysStreak: 0,
     withdrawalActive: false,
-    withdrawalSeverity: Math.max(0, prevStats.withdrawalSeverity - 35),
+    withdrawalSeverity: Math.max(0, prevStats.withdrawalSeverity - 45),
+    hookedAfterFirstUse: prevStats.hookedAfterFirstUse || isStrongAddictive,
+    lastAutoDoseTotalMinutes: options?.isAutoMicroDose ? nowTotalMinutes : prevStats.lastAutoDoseTotalMinutes,
   };
 
   const session: ActiveSubstanceSession = {
@@ -1134,28 +1356,39 @@ export function takePsychoactiveDose(
     .filter((s) => s.substanceId === substanceId)
     .reduce((sum, s) => sum + s.doseUnits, 0);
 
-  // Evaluate overdose probability
+  // Evaluate overdose probability (adapted tolerance strongly reduces poisoning/overdose risk)
   const healthRiskMult = prevVitals.overallHealthPct < 45 ? 1.65 : prevVitals.overallHealthPct < 65 ? 1.25 : 1.0;
   const priorOdMult = 1 + Math.min(0.6, p.totalOverdoses * 0.14);
   const effectiveThreshold = spec.overdoseThreshold * tolFactor;
   const doseRatio = activeSameDose / Math.max(0.5, effectiveThreshold);
-  const overdoseScore =
-    doseRatio * interaction.overdoseRiskBoost * healthRiskMult * priorOdMult +
-    (spec.isOpioid && interaction.riskLevel === 'ekstremalny' ? 1.15 : 0);
+  let overdoseScore =
+    (doseRatio * interaction.overdoseRiskBoost * healthRiskMult * priorOdMult +
+      (spec.isOpioid && interaction.riskLevel === 'ekstremalny' ? 1.15 : 0)) *
+    tolRiskDamping;
+
+  if (options?.isAutoMicroDose && interaction.riskLevel !== 'ekstremalny' && doseRatioToDefault <= 0.5) {
+    overdoseScore = Math.min(overdoseScore, 0.72);
+  }
 
   let triggeredOverdose = false;
   let odEvent: OverdoseEventState | null = p.activeOverdose;
 
-  if (overdoseScore >= 1.12 || (interaction.riskLevel === 'ekstremalny' && Math.random() < 0.72)) {
+  const extremeMixProb = clamp(0.72 * (1 - tolNorm * 0.55), 0.18, 0.72);
+  const criticalMixProb = clamp(0.42 * (1 - tolNorm * 0.58), 0.1, 0.42);
+  if (overdoseScore >= 1.18 || (interaction.riskLevel === 'ekstremalny' && Math.random() < extremeMixProb)) {
     triggeredOverdose = true;
-  } else if (overdoseScore >= 0.85 && Math.random() < (overdoseScore - 0.72) * 0.85) {
+  } else if (overdoseScore >= 0.88 && Math.random() < (overdoseScore - 0.76) * 0.82) {
     triggeredOverdose = true;
-  } else if (interaction.riskLevel === 'krytyczny' && Math.random() < 0.42) {
+  } else if (interaction.riskLevel === 'krytyczny' && Math.random() < criticalMixProb) {
     triggeredOverdose = true;
   }
 
   let nextSave: SaveGame = save;
-  const organHit = spec.organDamagePerUse * (dose / spec.defaultDose) * (interaction.severityScore >= 70 ? 1.8 : 1);
+  const organHit =
+    spec.organDamagePerUse *
+    doseRatioToDefault *
+    (1 - tolNorm * 0.35) *
+    (interaction.severityScore >= 70 ? 1.8 : 1);
 
   if (triggeredOverdose) {
     const involvesOpioid = allActiveIds.some((id) => PSYCHOACTIVE_CATALOG[id].isOpioid);
@@ -1187,10 +1420,11 @@ export function takePsychoactiveDose(
           interaction.fatalChanceBoost * 38 -
           (100 - prevVitals.overallHealthPct) * 0.25 -
           p.organDamagePct * 0.22 +
+          Math.round(tolNorm * 14) +
           (p.naloxoneCount > 0 && involvesOpioid ? 6 : 0)
       ),
       12,
-      88
+      92
     );
 
     odEvent = {
@@ -1250,6 +1484,8 @@ export function takePsychoactiveDose(
     usageHistory: [usageEntry, ...p.usageHistory].slice(0, 80),
     totalDosesTaken: p.totalDosesTaken + 1,
     totalOverdoses: triggeredOverdose ? p.totalOverdoses + 1 : p.totalOverdoses,
+    unfulfilledCraving: null,
+    autoDoseNotice: options?.isAutoMicroDose ? p.autoDoseNotice : null,
   };
 
   nextSave = { ...nextSave, psychoactive: nextPsycho };
@@ -1257,7 +1493,7 @@ export function takePsychoactiveDose(
   // Sync with existing addiction system (single integrated addiction bar)
   const addRes = applyAddictionTrigger(nextSave, 'substances', {
     doseGrams: dose,
-    isHardSubstance: spec.dangerLevel >= 3,
+    isHardSubstance: spec.dangerLevel >= 3 || isStrongAddictive,
     isOverdose: triggeredOverdose,
     minJumpLevel: jumpCfg?.bar,
   });
@@ -1269,7 +1505,7 @@ export function takePsychoactiveDose(
   }
 
   const instantAddictionNote = triggeredInstantStrongAddiction
-    ? ` Skok uzależnienia bezpośrednio do SILNEGO (${Math.round(nextSave.addictionLevel || 0)}%) po jednej dawce!`
+    ? ` Postać uzależniła się już po pierwszym razie (${Math.round(nextSave.addictionLevel || 0)}%) — od teraz może samowolnie kupować i zażywać małe dawki!`
     : '';
 
   nextSave = appendEvent(nextSave, {
@@ -1277,21 +1513,109 @@ export function takePsychoactiveDose(
     title: triggeredOverdose
       ? `🚨 PRZEDAWKOWANIE: ${spec.name}`
       : triggeredInstantStrongAddiction
-        ? `🟠 Natychmiastowe silne uzależnienie: ${spec.name}`
-        : `Użyto substancji: ${spec.name}`,
+        ? `🟠 Natychmiastowe uzależnienie: ${spec.name}`
+        : options?.isAutoMicroDose
+          ? `${spec.icon} Automatycznie zażyto małą dawkę: ${spec.name}`
+          : `Użyto substancji: ${spec.name}`,
     description: triggeredOverdose
       ? `Stan krytyczny! ${odEvent?.causeSummary}. Natychmiast podejmij akcję ratunkową.${instantAddictionNote}`
-      : `Rozpoczęto fazę: ${PHASE_LABELS_PL.onset}.${instantAddictionNote} ${interaction.warnings.length > 0 ? interaction.summaryLabel : ''}`,
+      : `Dawka: ${dose} ${spec.unitLabel}. Tolerancja: ${Math.round(nextStats.tolerance)}% (mniejsze ryzyko zatrucia).${instantAddictionNote} ${interaction.warnings.length > 0 ? interaction.summaryLabel : ''}`,
     tone: triggeredOverdose ? 'negative' : triggeredInstantStrongAddiction || interaction.severityScore >= 70 ? 'warning' : 'neutral',
   });
 
   const msg = triggeredOverdose
     ? `🚨 KRYTYCZNE PRZEDAWKOWANIE (${spec.name})! Uruchomiono procedurę ratunkową.${instantAddictionNote}`
-    : `Przyjęto ${dose} ${spec.unitLabel} — ${spec.name}. Aktywna faza: Początek działania.${instantAddictionNote}${
+    : `Przyjęto ${dose} ${spec.unitLabel} — ${spec.name}. Tolerancja: ${Math.round(nextStats.tolerance)}%.${instantAddictionNote}${
         interaction.warnings.length > 0 ? ` UWAGA: ${interaction.summaryLabel}!` : ''
       }`;
 
   return { nextState: nextSave, message: msg, triggeredOverdose };
+}
+
+export function dismissAutoDoseNotice(save: SaveGame): SaveGame {
+  const p = ensurePsychoactiveState(save);
+  if (!p.autoDoseNotice) return save;
+  return {
+    ...save,
+    psychoactive: {
+      ...p,
+      autoDoseNotice: null,
+    },
+  };
+}
+
+export function takeMoreCravedSubstance(
+  save: SaveGame,
+  substanceId: PsychoactiveId
+): { nextState: SaveGame; message: string; triggeredOverdose: boolean } {
+  const blocked = isPsychoactiveAutoUseBlocked(save);
+  const spec = PSYCHOACTIVE_CATALOG[substanceId];
+  const p = ensurePsychoactiveState(save);
+  if (blocked) {
+    const nextStats = p.stats[substanceId];
+    const sev = clamp(
+      Math.round(Math.max(nextStats?.physicalAddiction || 0, nextStats?.psychAddiction || 0, 75)),
+      65,
+      100
+    );
+    return {
+      nextState: {
+        ...save,
+        psychoactive: {
+          ...p,
+          autoDoseNotice: null,
+          unfulfilledCraving: {
+            substanceId,
+            substanceName: spec.name,
+            icon: spec.icon,
+            reason: blocked,
+            severityPct: sev,
+          },
+        },
+      },
+      message: `${blocked} Silny głód substancji (${spec.name}) narasta.`,
+      triggeredOverdose: false,
+    };
+  }
+
+  let working = save;
+  const extraDose = spec.defaultDose;
+  const owned = Number(ensurePsychoactiveState(working).inventory[substanceId] || 0);
+  if (owned + 0.001 < extraDose) {
+    const buyRes = purchasePsychoactivePackIfAffordable(working, substanceId);
+    if (buyRes.purchased) {
+      working = buyRes.nextState;
+    } else if (owned < Math.max(0.1, round1(spec.defaultDose * 0.25))) {
+      const nextStats = p.stats[substanceId];
+      const sev = clamp(
+        Math.round(Math.max(nextStats?.physicalAddiction || 0, nextStats?.psychAddiction || 0, 78)),
+        65,
+        100
+      );
+      return {
+        nextState: {
+          ...working,
+          psychoactive: {
+            ...ensurePsychoactiveState(working),
+            autoDoseNotice: null,
+            unfulfilledCraving: {
+              substanceId,
+              substanceName: spec.name,
+              icon: spec.icon,
+              reason: `Brak środków (${spec.basePricePln} zł) na dokupienie kolejnej dawki.`,
+              severityPct: sev,
+            },
+          },
+        },
+        message: `Brak zapasu i środków (${spec.basePricePln} zł) na większą dawkę ${spec.name} — świat traci kolory przez silny głód!`,
+        triggeredOverdose: false,
+      };
+    }
+  }
+
+  const availAfter = Number(ensurePsychoactiveState(working).inventory[substanceId] || 0);
+  const actualDose = Math.min(extraDose, availAfter);
+  return takePsychoactiveDose(working, substanceId, actualDose);
 }
 
 // ============================================================================
@@ -1732,6 +2056,7 @@ export function attendAddictionTreatment(
       tolerance: clamp(round1(s.tolerance - (mode === 'detox_inpatient' ? 32 : 4)), 0, 100),
       withdrawalActive: mode === 'detox_inpatient' ? false : s.withdrawalActive,
       withdrawalSeverity: mode === 'detox_inpatient' ? 0 : Math.max(0, s.withdrawalSeverity - 22),
+      hookedAfterFirstUse: mode === 'detox_inpatient' ? false : s.hookedAfterFirstUse,
     };
   }
 
@@ -1751,6 +2076,8 @@ export function attendAddictionTreatment(
       organDamagePct: clamp(round1(p.organDamagePct - cfg.organHeal), 0, 100),
       exhaustionPct: clamp(p.exhaustionPct - (mode === 'detox_inpatient' ? 30 : 8), 0, 100),
       activeSessions: mode === 'detox_inpatient' ? [] : p.activeSessions,
+      unfulfilledCraving: mode === 'detox_inpatient' ? null : p.unfulfilledCraving,
+      autoDoseNotice: mode === 'detox_inpatient' ? null : p.autoDoseNotice,
       lastTreatmentDate: save.currentDate,
     },
   };
@@ -1970,6 +2297,159 @@ export function tickPsychoactiveMinutes(save: SaveGame, minutes: number): SaveGa
     }
   }
 
+  // Strongly addictive substance craving -> auto-purchase & voluntary micro-dosing (or gray craving if unable)
+  const pAfterTick = ensurePsychoactiveState(nextSave);
+  let cravedId: PsychoactiveId | null = null;
+  let maxCraveScore = 0;
+  for (const id of PSYCHOACTIVE_IDS) {
+    if (!isStronglyAddictiveSubstance(id)) continue;
+    const st = pAfterTick.stats[id];
+    if (!st || st.totalUses < 1) continue;
+    const isHooked = Boolean(st.hookedAfterFirstUse) || st.physicalAddiction >= 35 || st.psychAddiction >= 35;
+    if (!isHooked) continue;
+    const score = Math.max(st.physicalAddiction, st.psychAddiction) + (st.hookedAfterFirstUse ? 15 : 0);
+    if (score > maxCraveScore) {
+      maxCraveScore = score;
+      cravedId = id;
+    }
+  }
+
+  if (cravedId) {
+    const cravedSpec = PSYCHOACTIVE_CATALOG[cravedId];
+    const cravedStats = pAfterTick.stats[cravedId]!;
+    const hasActiveHigh = pAfterTick.activeSessions.some(
+      (s) =>
+        s.substanceId === cravedId &&
+        (s.currentPhase === 'onset' || s.currentPhase === 'peak' || s.currentPhase === 'offset')
+    );
+
+    if (hasActiveHigh) {
+      if (pAfterTick.unfulfilledCraving) {
+        nextSave = {
+          ...nextSave,
+          psychoactive: { ...pAfterTick, unfulfilledCraving: null },
+        };
+      }
+    } else {
+      const nowEpoch = toEpochMinutes(nextSave.currentDate, nextSave.currentTimeMinutes);
+      const lastUsedEpoch = cravedStats.lastUsedDate
+        ? toEpochMinutes(cravedStats.lastUsedDate, cravedStats.lastUsedTimeMinutes)
+        : 0;
+      const lastActionEpoch = Math.max(lastUsedEpoch, cravedStats.lastAutoDoseTotalMinutes ?? 0);
+      const elapsedSinceAction = Math.max(minutes, nowEpoch - lastActionEpoch);
+      const sessionAlreadyFinished = !pAfterTick.activeSessions.some((s) => s.substanceId === cravedId);
+
+      if (elapsedSinceAction >= 45 || sessionAlreadyFinished) {
+        const blocker = isPsychoactiveAutoUseBlocked(nextSave);
+        const microDose = getMicroDoseUnits(cravedId);
+        const cravingSeverity = clamp(
+          Math.round(Math.max(cravedStats.physicalAddiction, cravedStats.psychAddiction, 78)),
+          65,
+          100
+        );
+
+        if (blocker) {
+          const alreadyGray = pAfterTick.unfulfilledCraving?.substanceId === cravedId;
+          nextSave = {
+            ...nextSave,
+            psychoactive: {
+              ...pAfterTick,
+              unfulfilledCraving: {
+                substanceId: cravedId,
+                substanceName: cravedSpec.name,
+                icon: cravedSpec.icon,
+                reason: blocker,
+                severityPct: cravingSeverity,
+              },
+            },
+          };
+          if (!alreadyGray) {
+            nextSave = appendEvent(nextSave, {
+              date: nextSave.currentDate,
+              title: `🌫️ Silny głód: ${cravedSpec.name}`,
+              description: `${blocker} Świat traci barwy z powodu niezaspokojonego głodu substancji.`,
+              tone: 'negative',
+            });
+          }
+        } else {
+          let workingSave = nextSave;
+          let purchasedUnits = 0;
+          let costPln = 0;
+          let paymentSourceLabel: 'gotówka' | 'konto' | 'portfel CichyRynek' | undefined;
+          const ownedNow = Number(pAfterTick.inventory[cravedId] || 0);
+
+          if (ownedNow + 0.001 < microDose) {
+            const buyRes = purchasePsychoactivePackIfAffordable(workingSave, cravedId);
+            if (buyRes.purchased) {
+              workingSave = buyRes.nextState;
+              purchasedUnits = buyRes.unitsAdded;
+              costPln = buyRes.costPln;
+              paymentSourceLabel = buyRes.paymentSourceLabel;
+            }
+          }
+
+          const availAfterBuy = Number(ensurePsychoactiveState(workingSave).inventory[cravedId] || 0);
+          if (availAfterBuy + 0.001 >= microDose) {
+            const doseRes = takePsychoactiveDose(workingSave, cravedId, microDose, {
+              isAutoMicroDose: true,
+            });
+            const pAfterDose = ensurePsychoactiveState(doseRes.nextState);
+            const notice: AutoSubstanceDoseNotice = {
+              id: makeId('adn'),
+              substanceId: cravedId,
+              substanceName: cravedSpec.name,
+              icon: cravedSpec.icon,
+              doseUnits: microDose,
+              unitLabel: cravedSpec.unitLabel,
+              extraDoseUnits: cravedSpec.defaultDose,
+              purchasedUnits,
+              costPln,
+              paymentSourceLabel,
+              date: doseRes.nextState.currentDate,
+              timeMinutes: doseRes.nextState.currentTimeMinutes,
+            };
+            nextSave = {
+              ...doseRes.nextState,
+              psychoactive: {
+                ...pAfterDose,
+                autoDoseNotice: notice,
+                unfulfilledCraving: null,
+              },
+            };
+          } else {
+            const alreadyGray = pAfterTick.unfulfilledCraving?.substanceId === cravedId;
+            nextSave = {
+              ...nextSave,
+              psychoactive: {
+                ...pAfterTick,
+                unfulfilledCraving: {
+                  substanceId: cravedId,
+                  substanceName: cravedSpec.name,
+                  icon: cravedSpec.icon,
+                  reason: `Brak zapasu i środków (${cravedSpec.basePricePln} zł) na zakup ${cravedSpec.shortName}.`,
+                  severityPct: cravingSeverity,
+                },
+              },
+            };
+            if (!alreadyGray) {
+              nextSave = appendEvent(nextSave, {
+                date: nextSave.currentDate,
+                title: `🌫️ Głód substancji: ${cravedSpec.name}`,
+                description: `Brak pieniędzy (${cravedSpec.basePricePln} zł) i zapasu — postać rozpaczliwie pragnie substancji, świat staje się szary.`,
+                tone: 'negative',
+              });
+            }
+          }
+        }
+      }
+    }
+  } else if (pAfterTick.unfulfilledCraving) {
+    nextSave = {
+      ...nextSave,
+      psychoactive: { ...pAfterTick, unfulfilledCraving: null },
+    };
+  }
+
   return nextSave;
 }
 
@@ -2002,6 +2482,7 @@ export function tickPsychoactiveDaily(save: SaveGame, prevDate: string): SaveGam
       cleanDaysStreak: nextClean,
       withdrawalActive: triggersWd,
       withdrawalSeverity: wdSev,
+      hookedAfterFirstUse: nextPhys < 12 && nextPsych < 12 ? false : s.hookedAfterFirstUse,
     };
   }
 

@@ -1,4 +1,11 @@
-export type AudioChannelId = 'master' | 'ambient' | 'engine' | 'sfx' | 'music' | 'radio';
+export type AudioChannelId =
+  | 'master'
+  | 'ambient'
+  | 'engine'
+  | 'sfx'
+  | 'music'
+  | 'radio'
+  | 'psychedelic';
 
 export interface AudioVolumeSettings {
   masterPct: number;
@@ -7,12 +14,16 @@ export interface AudioVolumeSettings {
   sfxPct: number;
   musicPct: number;
   radioPct: number;
+  psychedelicPct: number;
   masterMuted: boolean;
   ambientMuted: boolean;
   engineMuted: boolean;
   sfxMuted: boolean;
   musicMuted: boolean;
   radioMuted: boolean;
+  psychedelicMuted: boolean;
+  psychedelicFiltersEnabled: boolean;
+  psychedelicFilterIntensityPct: number;
 }
 
 const AUDIO_SETTINGS_STORAGE_KEY = 'life_sim_audio_volume_settings_v1';
@@ -24,12 +35,16 @@ export const DEFAULT_AUDIO_VOLUME_SETTINGS: AudioVolumeSettings = {
   sfxPct: 100,
   musicPct: 60,
   radioPct: 55,
+  psychedelicPct: 85,
   masterMuted: false,
   ambientMuted: false,
   engineMuted: false,
   sfxMuted: false,
   musicMuted: false,
   radioMuted: false,
+  psychedelicMuted: false,
+  psychedelicFiltersEnabled: true,
+  psychedelicFilterIntensityPct: 100,
 };
 
 function clampPct(value: unknown, fallback: number): number {
@@ -49,12 +64,22 @@ function normalizeAudioSettings(raw: Partial<AudioVolumeSettings> | null | undef
     sfxPct: clampPct(raw.sfxPct, DEFAULT_AUDIO_VOLUME_SETTINGS.sfxPct),
     musicPct: clampPct(raw.musicPct, DEFAULT_AUDIO_VOLUME_SETTINGS.musicPct),
     radioPct: clampPct(raw.radioPct, DEFAULT_AUDIO_VOLUME_SETTINGS.radioPct),
+    psychedelicPct: clampPct(raw.psychedelicPct, DEFAULT_AUDIO_VOLUME_SETTINGS.psychedelicPct),
     masterMuted: Boolean(raw.masterMuted),
     ambientMuted: Boolean(raw.ambientMuted),
     engineMuted: Boolean(raw.engineMuted),
     sfxMuted: Boolean(raw.sfxMuted),
     musicMuted: Boolean(raw.musicMuted),
     radioMuted: Boolean(raw.radioMuted),
+    psychedelicMuted: Boolean(raw.psychedelicMuted),
+    psychedelicFiltersEnabled:
+      typeof raw.psychedelicFiltersEnabled === 'boolean'
+        ? raw.psychedelicFiltersEnabled
+        : DEFAULT_AUDIO_VOLUME_SETTINGS.psychedelicFiltersEnabled,
+    psychedelicFilterIntensityPct: clampPct(
+      raw.psychedelicFilterIntensityPct,
+      DEFAULT_AUDIO_VOLUME_SETTINGS.psychedelicFilterIntensityPct
+    ),
   };
 }
 
@@ -135,6 +160,10 @@ export function setAudioChannelVolume(channel: AudioChannelId, pct: number): Aud
       patch.radioPct = clamped;
       if (clamped > 0 && currentSettings.radioMuted) patch.radioMuted = false;
       break;
+    case 'psychedelic':
+      patch.psychedelicPct = clamped;
+      if (clamped > 0 && currentSettings.psychedelicMuted) patch.psychedelicMuted = false;
+      break;
   }
   return updateAudioVolumeSettings(patch);
 }
@@ -160,8 +189,25 @@ export function toggleAudioChannelMute(channel: AudioChannelId): AudioVolumeSett
     case 'radio':
       patch.radioMuted = !currentSettings.radioMuted;
       break;
+    case 'psychedelic':
+      patch.psychedelicMuted = !currentSettings.psychedelicMuted;
+      break;
   }
   return updateAudioVolumeSettings(patch);
+}
+
+export function setPsychedelicFiltersEnabled(enabled: boolean): AudioVolumeSettings {
+  return updateAudioVolumeSettings({ psychedelicFiltersEnabled: Boolean(enabled) });
+}
+
+export function setPsychedelicFilterIntensity(pct: number): AudioVolumeSettings {
+  const clamped = clampPct(pct, 100);
+  return updateAudioVolumeSettings({
+    psychedelicFilterIntensityPct: clamped,
+    ...(clamped > 0 && !currentSettings.psychedelicFiltersEnabled
+      ? { psychedelicFiltersEnabled: true }
+      : {}),
+  });
 }
 
 export function resetAudioVolumeSettings(): AudioVolumeSettings {
@@ -199,6 +245,10 @@ export function getAudioChannelGain(channel: AudioChannelId): number {
       return currentSettings.musicMuted ? 0 : master * (currentSettings.musicPct / 100);
     case 'radio':
       return currentSettings.radioMuted ? 0 : master * (currentSettings.radioPct / 100);
+    case 'psychedelic':
+      return currentSettings.psychedelicMuted
+        ? 0
+        : master * (currentSettings.psychedelicPct / 100);
   }
 }
 
@@ -218,5 +268,16 @@ export function getAudioSubchannelGain(channel: Exclude<AudioChannelId, 'master'
       return currentSettings.musicMuted ? 0 : currentSettings.musicPct / 100;
     case 'radio':
       return currentSettings.radioMuted ? 0 : currentSettings.radioPct / 100;
+    case 'psychedelic':
+      return currentSettings.psychedelicMuted ? 0 : currentSettings.psychedelicPct / 100;
   }
+}
+
+/**
+ * Returns normalized intensity (0..1) for live psychoactive audio filters.
+ */
+export function getPsychedelicFilterIntensity(): number {
+  if (!currentSettings.psychedelicFiltersEnabled) return 0;
+  if (currentSettings.masterMuted || currentSettings.masterPct <= 0) return 0;
+  return currentSettings.psychedelicFilterIntensityPct / 100;
 }

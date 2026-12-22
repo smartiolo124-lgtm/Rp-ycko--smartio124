@@ -23,16 +23,22 @@ import {
   STREET_Y_TOP,
 } from './liveWorld';
 import {
-  A1_RECT,
-  A4_MAIN_RECT,
+  BORDER_ROAD_END_X,
+  BORDER_ROAD_START_X,
   COAST_DW214_RECT,
+  DE_DX,
   DK15_MIDLAND_RECT,
   DW305_MID_RECT,
   DW400_SOUTH_MID_RECT,
   DW721_FOOTHILLS_RECT,
+  NORTH_DY,
   S11_RECT,
   S17_RECT,
   S8_WEST_VERT_RECT,
+  SK_D1_Y_BOTTOM,
+  SK_D1_Y_TOP,
+  SK_DX,
+  SK_DY,
 } from './worldRegionData';
 
 // Spacing in world px for Polish U-1a hectometer posts ("co 100 m" visually clean & crisp)
@@ -52,12 +58,9 @@ export interface HectometerCorridor {
 }
 
 export const HECTOMETER_CORRIDORS: HectometerCorridor[] = [
-  { id: 'a2', roadCode: 'A2', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'h', start: 200, end: A2_X_RIGHT - 160, fixedCoord: A2_Y_BOTTOM + 10, baseKm: 234, isMotorwayOrExpress: true },
-  { id: 'a4', roadCode: 'A4', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'h', start: 200, end: A4_MAIN_RECT.x + A4_MAIN_RECT.w - 160, fixedCoord: A4_MAIN_RECT.y + A4_MAIN_RECT.h + 10, baseKm: 182, isMotorwayOrExpress: true },
-  { id: 'a1', roadCode: 'A1', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'v', start: A1_RECT.y + 120, end: A1_RECT.y + A1_RECT.h - 120, fixedCoord: A1_RECT.x - 10, baseKm: 312, isMotorwayOrExpress: true },
+  { id: 'a2', roadCode: 'A2', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'h', start: -11200 + DE_DX, end: A2_X_RIGHT - 160, fixedCoord: A2_Y_BOTTOM + 10, baseKm: 234, isMotorwayOrExpress: true },
   { id: 's8', roadCode: 'S8', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'h', start: S8_X_LEFT + 80, end: S8_X_RIGHT - 80, fixedCoord: S8_Y_BOTTOM + 9, baseKm: 17, isMotorwayOrExpress: true },
   { id: 's8w', roadCode: 'S8', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'v', start: S8_WEST_VERT_RECT.y + 80, end: S8_WEST_VERT_RECT.y + S8_WEST_VERT_RECT.h - 80, fixedCoord: S8_WEST_VERT_RECT.x - 9, baseKm: 64, isMotorwayOrExpress: true },
-  { id: 's7', roadCode: 'S7', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'v', start: S7_Y_TOP + 80, end: S7_Y_BOTTOM - 80, fixedCoord: S7_X_LEFT - 9, baseKm: 310, isMotorwayOrExpress: true },
   { id: 's11', roadCode: 'S11', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'v', start: S11_RECT.y + 120, end: S11_RECT.y + S11_RECT.h - 120, fixedCoord: S11_RECT.x - 9, baseKm: 88, isMotorwayOrExpress: true },
   { id: 's17', roadCode: 'S17', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'v', start: S17_RECT.y + 120, end: S17_RECT.y + S17_RECT.h - 120, fixedCoord: S17_RECT.x + S17_RECT.w + 9, baseKm: 41, isMotorwayOrExpress: true },
   { id: 'dk92', roadCode: '92', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'v', start: DK92_RECT.y + 80, end: DK92_RECT.y + DK92_RECT.h - 80, fixedCoord: DK92_RECT.x - 8, baseKm: 45, isMotorwayOrExpress: false },
@@ -68,6 +71,7 @@ export const HECTOMETER_CORRIDORS: HectometerCorridor[] = [
   { id: 'dw400', roadCode: '400', badgeColor: '#facc15', badgeTextColor: '#0f172a', orientation: 'h', start: DW400_SOUTH_MID_RECT.x + 80, end: DW400_SOUTH_MID_RECT.x + DW400_SOUTH_MID_RECT.w - 80, fixedCoord: DW400_SOUTH_MID_RECT.y + DW400_SOUTH_MID_RECT.h + 8, baseKm: 23, isMotorwayOrExpress: false },
   { id: 'dw721', roadCode: '721', badgeColor: '#facc15', badgeTextColor: '#0f172a', orientation: 'h', start: DW721_FOOTHILLS_RECT.x + 80, end: DW721_FOOTHILLS_RECT.x + DW721_FOOTHILLS_RECT.w - 80, fixedCoord: DW721_FOOTHILLS_RECT.y + DW721_FOOTHILLS_RECT.h + 8, baseKm: 5, isMotorwayOrExpress: false },
   { id: 'rural_link', roadCode: '631', badgeColor: '#facc15', badgeTextColor: '#0f172a', orientation: 'h', start: RURAL_NORTH_LINK_RECT.x + 80, end: RURAL_NORTH_LINK_RECT.x + RURAL_NORTH_LINK_RECT.w - 80, fixedCoord: RURAL_NORTH_LINK_RECT.y + RURAL_NORTH_LINK_RECT.h + 8, baseKm: 8, isMotorwayOrExpress: false },
+  { id: 'sk_d1', roadCode: 'D1', badgeColor: '#1d4ed8', badgeTextColor: '#ffffff', orientation: 'h', start: BORDER_ROAD_START_X + 200, end: BORDER_ROAD_END_X - 200, fixedCoord: SK_D1_Y_BOTTOM + 10, baseKm: 1, isMotorwayOrExpress: true },
 ];
 
 export type PolishSignKind =
@@ -81,7 +85,16 @@ export type PolishSignKind =
   | 'speed_limit_b33' // Extra speed limit disc with optional T-1 distance plate
   | 'border_pl_d' // Blue border crossing plaque PL | D (Niemcy)
   | 'border_pl_sk' // Blue border crossing plaque PL | SK (Słowacja)
-  | 'road_badge_pl'; // Compact road number plaque (A2/S8/S7/DK92/DW721)
+  | 'road_badge_pl' // Compact road number plaque (A2/S8/S7/DK92/DW721)
+  | 'de_ortstafel' // German yellow town entry sign (Zeichen 310)
+  | 'de_ortsende' // German yellow town exit sign with red diagonal (Zeichen 311)
+  | 'de_autobahn_blue' // German blue Autobahn / Richtgeschwindigkeit sign (A2 ∞ / 130)
+  | 'de_umweltzone' // German green Umweltzone plaque (Zeichen 270.1)
+  | 'de_apotheke_a' // German red Apotheke "A" sign
+  | 'de_polizei' // German blue Polizei plaque
+  | 'sk_obec' // Slovak white town entry sign (IS 36a)
+  | 'sk_dialnica_d1' // Slovak blue D1/E30 eZnámka highway plaque
+  | 'sk_pozor_sr'; // Slovak Polícia SR blue/red plaque
 
 export interface PolishExtraSign {
   x: number;
@@ -179,9 +192,8 @@ export const ROAD_POTHOLES: RoadPothole[] = [
   ...generateCorridorPotholes('s8', 'h', S8_X_LEFT + 320, S8_X_RIGHT - 320, S8_Y_TOP + 54, 24, 1100, 0.42, 0.14),
   ...generateCorridorPotholes('s8b', 'h', S8_X_LEFT + 540, S8_X_RIGHT - 320, S8_Y_TOP + 186, 24, 1150, 0.4, 0.14),
   ...generateCorridorPotholes('s7', 'v', S7_Y_TOP + 240, S7_Y_BOTTOM - 240, S7_X_LEFT + 66, 24, 820, 0.38, 0.15),
-  // Very rare expansion bumps on motorways A2 / A4 / A1
-  ...generateCorridorPotholes('a2', 'h', 1200, A2_X_RIGHT - 1200, A2_Y_TOP + 80, 32, 2600, 0.3, 0.08),
-  ...generateCorridorPotholes('a4', 'h', 1800, A4_MAIN_RECT.x + A4_MAIN_RECT.w - 1800, A4_MAIN_RECT.y + 230, 32, 2600, 0.3, 0.08),
+  // Very rare expansion bumps on motorway A2
+  ...generateCorridorPotholes('a2', 'h', -10800 + DE_DX, A2_X_RIGHT - 1200, A2_Y_TOP + 80, 32, 4200, 0.25, 0.06),
 ];
 
 // Fast bucket lookup index by 400px grid cell for 60 FPS driving physics
@@ -242,30 +254,6 @@ export const POLISH_CONFIRMATION_BOARDS: PolishConfirmationBoard[] = [
     rows: [{ name: 'Warszawa', km: '' }],
   },
   {
-    x: 20500,
-    y: A4_MAIN_RECT.y - 54,
-    isMotorway: true,
-    roadCode: 'A4',
-    eCode: 'E 40',
-    exitNumber: '23',
-    exitRoad: '426',
-    exitName: 'Miasto Górskie',
-    distLabel: '500 m',
-    rows: [{ name: 'Wrocław', km: '' }],
-  },
-  {
-    x: 43200,
-    y: A4_MAIN_RECT.y - 54,
-    isMotorway: true,
-    roadCode: 'A4',
-    eCode: 'E 40',
-    rows: [
-      { name: 'Kraków', km: '42' },
-      { name: 'Rzeszów', km: '168' },
-      { name: 'Barwinek', km: '264', intlBadge: 'PL | SK' },
-    ],
-  },
-  {
     x: 10200 + MC_DX,
     y: S8_Y_TOP - 54,
     isMotorway: false,
@@ -301,33 +289,102 @@ export const POLISH_CONFIRMATION_BOARDS: PolishConfirmationBoard[] = [
       { name: 'Włocławek', km: '115' },
     ],
   },
+  // German Autobahn A2 (BAB 2 / E30) confirmation boards
   {
-    x: A1_RECT.x + A1_RECT.w + 88,
-    y: 12000,
+    x: 3400 + DE_DX,
+    y: A2_Y_TOP - 54,
     isMotorway: true,
-    roadCode: 'A1',
+    roadCode: 'A2',
+    eCode: 'E 30',
+    exitNumber: '8',
+    exitRoad: 'B1',
+    exitName: 'Berlin-Mitte / Alexanderplatz',
+    distLabel: '500 m',
+    rows: [
+      { name: 'Berlin', km: '7' },
+      { name: 'Potsdam', km: '34' },
+      { name: 'Magdeburg', km: '148', intlBadge: 'D' },
+    ],
+  },
+  {
+    x: -7600 + DE_DX,
+    y: A2_Y_TOP - 54,
+    isMotorway: true,
+    roadCode: 'A2',
+    eCode: 'E 30',
+    rows: [
+      { name: 'Hannover', km: '286' },
+      { name: 'Dortmund', km: '495', intlBadge: '∞' },
+    ],
+  },
+  // Slovak Diaľnica D1 / E30 confirmation boards (SOUTH of Poland)
+  {
+    x: 75600 + SK_DX,
+    y: SK_D1_Y_TOP - 54,
+    isMotorway: true,
+    roadCode: 'D1',
+    eCode: 'E 30',
+    exitNumber: '12',
+    exitRoad: 'D2',
+    exitName: 'Bratislava-Staré Mesto',
+    distLabel: '500 m',
+    rows: [
+      { name: 'Bratislava', km: '4' },
+      { name: 'Trnava', km: '48' },
+      { name: 'Wien (A)', km: '69', intlBadge: 'SK' },
+    ],
+  },
+  {
+    x: 84200 + SK_DX,
+    y: SK_D1_Y_TOP - 54,
+    isMotorway: true,
+    roadCode: 'D1',
     eCode: 'E 75',
     rows: [
-      { name: 'Toruń', km: '58' },
-      { name: 'Gdańsk', km: '194' },
-      { name: 'Góry / Słowacja', km: '82', intlBadge: 'PL | SK' },
+      { name: 'Nitra', km: '88' },
+      { name: 'Žilina', km: '198' },
+      { name: 'Košice', km: '396', intlBadge: 'SK' },
     ],
   },
 ];
 
-// Extra dense vertical Polish road signs (D-6 yellow-green, B-20 STOP, A-7, D-1, A-11, B-33, F-24, border signs)
+// Extra dense vertical Polish, German (StVO) & Slovak (ZDP) road signs
 export const POLISH_EXTRA_VERTICAL_SIGNS: PolishExtraSign[] = [
-  // Border crossing plaques on West (NIEMCY) & East (SŁOWACJA) exits
-  { x: 340, y: A2_Y_TOP - 28, kind: 'border_pl_d', value: 'NIEMCY' },
-  { x: 340, y: A4_MAIN_RECT.y - 28, kind: 'border_pl_d', value: 'NIEMCY' },
-  { x: A2_X_RIGHT - 340, y: A2_Y_TOP - 28, kind: 'border_pl_sk', value: 'SŁOWACJA' },
-  { x: A4_MAIN_RECT.x + A4_MAIN_RECT.w - 340, y: A4_MAIN_RECT.y - 28, kind: 'border_pl_sk', value: 'SŁOWACJA' },
+  // Border crossing plaques on West (NIEMCY) & South (SŁOWACJA) exits
+  { x: 7600, y: A2_Y_TOP - 28, kind: 'border_pl_d', value: 'NIEMCY' },
+  { x: 40820, y: 45960, kind: 'border_pl_sk', value: 'SŁOWACJA' },
+
+  // Authentic GERMAN (StVO) signs around Berlin, Lindendorf, Grünwald & A2
+  { x: -560 + DE_DX, y: 20640, kind: 'de_ortstafel', value: 'Berlin', plate: 'Land Berlin' },
+  { x: -7260 + DE_DX, y: 20640, kind: 'de_ortstafel', value: 'Berlin', plate: 'Charlottenburg' },
+  { x: -560 + DE_DX, y: 23540, kind: 'de_ortsende', value: 'Berlin', plate: 'StVO 100' },
+  { x: -3620 + DE_DX, y: 19340, kind: 'de_umweltzone', value: 'GRÜN', plate: 'Umweltzone' },
+  { x: -7260 + DE_DX, y: 23480, kind: 'de_umweltzone', value: 'GRÜN', plate: 'Plakette' },
+  { x: 6200, y: A2_Y_TOP - 28, kind: 'de_autobahn_blue', value: 'A2 ∞', plate: 'Richtg. 130' },
+  { x: 1800, y: A2_Y_BOTTOM + 28, kind: 'de_autobahn_blue', value: 'A2 ∞', plate: '0,5‰' },
+  { x: -8600 + DE_DX, y: A2_Y_TOP - 28, kind: 'de_autobahn_blue', value: 'A2 ∞', plate: 'Richtg. 130' },
+  { x: -3040 + DE_DX, y: 19840, kind: 'de_apotheke_a', value: 'A', plate: 'Apotheke' },
+  { x: -5650 + DE_DX, y: 21520, kind: 'de_polizei', value: 'POLIZEI', plate: '110' },
+  { x: -6400 + DE_DX, y: 16080, kind: 'de_ortstafel', value: 'Lindendorf', plate: 'Brandenburg' },
+  { x: -6200 + DE_DX, y: 28280, kind: 'de_ortstafel', value: 'Grünwald', plate: 'Kreis SPN' },
+  { x: -6800 + DE_DX, y: 20650, kind: 'speed_limit_b33', value: '50', plate: 'Berlin' },
+  { x: -2450 + DE_DX, y: 23520, kind: 'speed_limit_b33', value: '30', plate: 'Lärmschutz' },
+
+  // Authentic SLOVAK (ZDP) signs around Bratysława, Horná Dolina, Tatranská Ves & D1/E30 (SOUTH of Poland)
+  { x: 76500 + SK_DX, y: 20640 + SK_DY, kind: 'sk_obec', value: 'Bratislava', plate: 'Hlavné mesto' },
+  { x: 83240 + SK_DX, y: 20640 + SK_DY, kind: 'sk_obec', value: 'Bratislava', plate: 'Ružinov' },
+  { x: 25600, y: SK_D1_Y_TOP - 28, kind: 'sk_dialnica_d1', value: 'D1 E30', plate: 'eZnámka 130' },
+  { x: 74900 + SK_DX, y: SK_D1_Y_BOTTOM + 28, kind: 'sk_dialnica_d1', value: 'D1 130', plate: '0,0‰ SK' },
+  { x: 84800 + SK_DX, y: SK_D1_Y_TOP - 28, kind: 'sk_dialnica_d1', value: 'D1 130', plate: 'eZnámka' },
+  { x: 80580 + SK_DX, y: 19840 + SK_DY, kind: 'de_apotheke_a', value: 'Dr+', plate: 'Lekáreň' },
+  { x: 79460 + SK_DX, y: 21520 + SK_DY, kind: 'sk_pozor_sr', value: 'POLÍCIA', plate: '158 SR' },
+  { x: 82200 + SK_DX, y: 15680 + SK_DY, kind: 'sk_obec', value: 'Horná Dolina', plate: 'Okres SK' },
+  { x: 82100 + SK_DX, y: 28680 + SK_DY, kind: 'sk_obec', value: 'Tatranská Ves', plate: 'Prešov' },
+  { x: 77400 + SK_DX, y: 20650 + SK_DY, kind: 'speed_limit_b33', value: '50', plate: 'Obec SK' },
+  { x: 81400 + SK_DX, y: 23520 + SK_DY, kind: 'speed_limit_b33', value: '50', plate: 'ZDP' },
 
   // Motorway F-24 "STOP Zły kierunek" warning plaques at key ramps
-  { x: S7_X_LEFT - 26, y: A2_Y_TOP - 28, kind: 'wrong_way_f24' },
-  { x: S7_X_RIGHT + 26, y: A2_Y_BOTTOM + 28, kind: 'wrong_way_f24' },
-  { x: A1_RECT.x - 26, y: A2_Y_TOP - 28, kind: 'wrong_way_f24' },
-  { x: S11_RECT.x - 26, y: A4_MAIN_RECT.y - 28, kind: 'wrong_way_f24' },
+  { x: S11_RECT.x - 26, y: A2_Y_TOP - 28, kind: 'wrong_way_f24' },
 
   // Priority (D-1) & Stop (B-20) & Yield (A-7) signs at major city & rural junctions
   { x: MC_DX + 240, y: STREET_Y_TOP - 16, kind: 'priority_d1' },
@@ -343,7 +400,7 @@ export const POLISH_EXTRA_VERTICAL_SIGNS: PolishExtraSign[] = [
   { x: 15740, y: 35600 - 110, kind: 'priority_d1' },
   { x: 18520, y: 35600 - 110, kind: 'priority_d1' },
   { x: 40940, y: 31740 - 110, kind: 'yield_a7', plate: '100 m' },
-  { x: 40940, y: 6060 - 110, kind: 'priority_d1' },
+  { x: 40940, y: 6060 + NORTH_DY - 110, kind: 'priority_d1' },
 
   // A-11 "Nierówna droga" warning signs ahead of pothole clusters
   { x: MC_DX + 820, y: FAR_SOUTH_Y_TOP - 22, kind: 'uneven_a11', plate: '500 m' },
@@ -373,10 +430,6 @@ export const POLISH_EXTRA_VERTICAL_SIGNS: PolishExtraSign[] = [
   { x: MC_DX + 2200, y: A2_Y_TOP - 26, kind: 'speed_limit_b33', value: '140', plate: 'A2' },
   { x: MC_DX + 9200, y: A2_Y_BOTTOM + 26, kind: 'speed_limit_b33', value: '140', plate: 'A2' },
   { x: MC_DX + 14800, y: A2_Y_TOP - 26, kind: 'speed_limit_b33', value: '100', plate: '100 m' },
-  { x: 16500, y: A4_MAIN_RECT.y - 26, kind: 'speed_limit_b33', value: '140', plate: 'A4' },
-  { x: 32500, y: A4_MAIN_RECT.y + A4_MAIN_RECT.h + 26, kind: 'speed_limit_b33', value: '140', plate: 'A4' },
-  { x: A1_RECT.x - 26, y: 15800, kind: 'speed_limit_b33', value: '140', plate: 'A1' },
-  { x: A1_RECT.x + A1_RECT.w + 26, y: 26800, kind: 'speed_limit_b33', value: '140', plate: 'A1' },
   { x: S11_RECT.x - 24, y: 18500, kind: 'speed_limit_b33', value: '120', plate: 'S11' },
   { x: S17_RECT.x + S17_RECT.w + 24, y: 21500, kind: 'speed_limit_b33', value: '120', plate: 'S17' },
   { x: DK92_RECT.x - 22, y: DK92_RECT.y + 920, kind: 'speed_limit_b33', value: '90', plate: '92' },

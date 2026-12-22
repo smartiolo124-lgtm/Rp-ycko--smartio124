@@ -5,6 +5,7 @@ import {
   subscribeAudioVolumeSettings,
   updateAudioVolumeSettings,
 } from './audioSettings';
+import { createPsyFilterInsert } from './psychoactiveAudio';
 import type { OwnedCar } from './cars';
 
 export type EngineSoundProfileId =
@@ -1441,7 +1442,8 @@ class CarEngineAudioEngine {
       this.reverbDelayB.connect(this.reverbWetGain);
       this.reverbWetGain.connect(this.masterGain);
 
-      this.masterGain.connect(ctx.destination);
+      const psyEngineIn = createPsyFilterInsert(ctx, ctx.destination);
+      this.masterGain.connect(psyEngineIn);
 
       // -----------------------------------------------------------------------
       // ICE Combustion Core

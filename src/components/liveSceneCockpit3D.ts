@@ -111,6 +111,8 @@ export interface Cockpit3DCameraState {
   playerCarPaintHex?: string;
   playerCarIsTruck?: boolean;
   playerCarIsBus?: boolean;
+  isPassengerInterior?: boolean;
+  passengerSeatId?: 'driver' | 'front_right' | 'rear_left' | 'rear_center' | 'rear_right';
   customTopDownImg?: HTMLImageElement | null;
   customTopDownRotationDeg?: 0 | 90 | 180 | 270;
   mordExamCheckpoint?: {
@@ -533,8 +535,21 @@ export function renderLiveWorldCockpit3D(
   } else {
     headFwdOffset = camState.isMoto
       ? Math.max(2, Math.min(10, 5.5 - dOff * 0.5))
-      : Math.max(4.5, Math.min(17.5, 10.5 - dOff * 0.75));
-    headLatOffset = camState.isMoto ? 0 : -2.6;
+      : camState.isPassengerInterior &&
+          (camState.passengerSeatId === 'rear_left' ||
+            camState.passengerSeatId === 'rear_center' ||
+            camState.passengerSeatId === 'rear_right')
+        ? Math.max(-2, Math.min(10, 3.2 - dOff * 0.6))
+        : Math.max(4.5, Math.min(17.5, 10.5 - dOff * 0.75));
+    headLatOffset = camState.isMoto
+      ? 0
+      : camState.isPassengerInterior
+        ? camState.passengerSeatId === 'front_right' || camState.passengerSeatId === 'rear_right'
+          ? 2.6
+          : camState.passengerSeatId === 'rear_center'
+            ? 0
+            : -2.6
+        : -2.6;
     eyeHeight = Math.max(9.8, Math.min(19.5, EYE_HEIGHT + hOff));
   }
 
@@ -2566,16 +2581,20 @@ export function renderLiveWorldCockpit3D(
     });
   }
 
-  // Uber
+  // Uber / Partner / Private Chauffeur vehicle
   if (uber.active) {
     pushVehicle3D({
       x: uber.x,
       y: uber.y,
       vehAngle: uber.angle,
-      length: 50,
-      width: 23,
+      length: uber.isChauffeurRide ? 58 : 50,
+      width: uber.isChauffeurRide ? 25 : 23,
       height: 15.5,
-      paintHex: '#e2e8f0',
+      paintHex: uber.isChauffeurRide
+        ? uber.paintHex || '#0f172a'
+        : uber.isPartnerRide
+          ? uber.paintHex || '#9f1239'
+          : '#e2e8f0',
     });
   }
 

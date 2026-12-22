@@ -2,11 +2,14 @@ import React from 'react';
 import {
   AlertTriangle,
   Ambulance,
+  Banknote,
   Car,
   CheckCircle2,
+  FileCheck2,
   Flame,
   Footprints,
   HeartPulse,
+  HelpCircle,
   Scale,
   ShieldAlert,
   ShieldCheck,
@@ -18,6 +21,7 @@ import {
   ACCIDENT_SEVERITY_LABELS,
   ActiveRoadAccidentScene,
   OBSTACLE_LABELS,
+  PlayerFaultStatementAnswer,
 } from '../game/roadAccidentSystem';
 
 interface RoadAccidentModalProps {
@@ -25,6 +29,9 @@ interface RoadAccidentModalProps {
   onCallPolice: () => void;
   onCallAmbulance: () => void;
   onCallFire: () => void;
+  onAnswerFault: (answer: PlayerFaultStatementAnswer) => void;
+  onToggleDriverClaim: () => void;
+  onAcknowledgeOtherClaim: () => void;
   onResolveStay: () => void;
   onFleeCar: () => void;
   onFleeFoot: () => void;
@@ -35,11 +42,14 @@ export const RoadAccidentModal: React.FC<RoadAccidentModalProps> = ({
   onCallPolice,
   onCallAmbulance,
   onCallFire,
+  onAnswerFault,
+  onToggleDriverClaim,
+  onAcknowledgeOtherClaim,
   onResolveStay,
   onFleeCar,
   onFleeFoot,
 }) => {
-  const { damageState: dmg, playerInjury, passengerInjury, pedestrian, fault } = scene;
+  const { damageState: dmg, playerInjury, passengerInjury, pedestrian, fault, claimBreakdown } = scene;
   const needsUrgentAid =
     scene.severity === 'catastrophic' ||
     playerInjury.hospitalDays > 0 ||
@@ -51,6 +61,10 @@ export const RoadAccidentModal: React.FC<RoadAccidentModalProps> = ({
       : fault.verdict === 'shared_fault'
         ? 'border-amber-500/45 bg-amber-950/40 text-amber-200'
         : 'border-rose-500/45 bg-rose-950/40 text-rose-200';
+
+  const isNotPlayerFault = fault.verdict === 'no_driver_fault' || fault.verdict === 'pedestrian_fault';
+  const totalDriverClaimPln = claimBreakdown.playerInjuryCompPln + claimBreakdown.playerVehicleLossPln;
+  const totalOtherClaimPln = claimBreakdown.otherInjuryCompPln + claimBreakdown.otherVehicleLossPln;
 
   const damageFlags: string[] = [];
   if (dmg.frontCrushPct >= 15) damageFlags.push(`Zgnieciony przód (${dmg.frontCrushPct}%)`);
@@ -82,7 +96,7 @@ export const RoadAccidentModal: React.FC<RoadAccidentModalProps> = ({
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-rose-200">
-                    MMI · ALERT SYSTEMOWY
+                    MMI · ALERT SYSTEMOWY eCall 112
                   </span>
                 </div>
                 <h2 className="font-display text-2xl font-black tracking-[0.12em] text-white leading-none">
@@ -165,7 +179,7 @@ export const RoadAccidentModal: React.FC<RoadAccidentModalProps> = ({
 
           {/* Occupant Injuries (Driver & Passenger individually) */}
           <div className={`grid grid-cols-1 ${passengerInjury ? 'sm:grid-cols-2' : ''} gap-2.5`}>
-            <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-3 space-y-1">
+            <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-3 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
                   <HeartPulse className="w-4 h-4 text-rose-400 shrink-0" />
@@ -180,6 +194,14 @@ export const RoadAccidentModal: React.FC<RoadAccidentModalProps> = ({
                 <p className="text-[11px] font-mono text-amber-300 tabular-nums pt-0.5">
                   Szpital: {playerInjury.hospitalDays} d · Rekonwalescencja: {playerInjury.recoveryDays} d · Koszt: {formatPLN(playerInjury.treatmentCostPln)}
                 </p>
+              )}
+              {playerInjury.treatmentCostPln > 0 && (
+                <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/45 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-200 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                  <span>
+                    Szpital i leczenie zostaną opłacone automatycznie ({formatPLN(playerInjury.treatmentCostPln)}).
+                  </span>
+                </div>
               )}
             </div>
 
@@ -230,45 +252,50 @@ export const RoadAccidentModal: React.FC<RoadAccidentModalProps> = ({
             </div>
           )}
 
-          {/* Emergency Services Dispatch Buttons */}
-          <div className="space-y-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              Służby ratunkowe (możesz wezwać przed zakończeniem sytuacji)
-            </p>
+          {/* Automatic Emergency Services Dispatch Status */}
+          <div className="rounded-xl border border-sky-500/35 bg-sky-950/20 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-sky-200">
+                Służby ratunkowe — wezwano automatycznie (112)
+              </p>
+              <span className="rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                eCall Aktywny
+              </span>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={onCallPolice}
                 disabled={scene.policeCalled}
-                className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer disabled:cursor-default ${
+                className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer disabled:cursor-default ${
                   scene.policeCalled
                     ? 'border-sky-500/50 bg-sky-950/60 text-sky-200'
                     : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-100'
                 }`}
               >
                 <Siren className="w-4 h-4 shrink-0 text-sky-400" />
-                {scene.policeCalled ? 'Policja w drodze' : 'Wezwij Policję'}
+                {scene.policeCalled ? 'Policja wezwana auto.' : 'Wezwij Policję'}
               </button>
 
               <button
                 type="button"
                 onClick={onCallAmbulance}
                 disabled={scene.ambulanceCalled}
-                className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer disabled:cursor-default ${
+                className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer disabled:cursor-default ${
                   scene.ambulanceCalled
                     ? 'border-emerald-500/50 bg-emerald-950/60 text-emerald-200'
                     : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-100'
                 }`}
               >
                 <Ambulance className="w-4 h-4 shrink-0 text-emerald-400" />
-                {scene.ambulanceCalled ? 'Pogotowie w drodze' : 'Wezwij Pogotowie'}
+                {scene.ambulanceCalled ? 'Pogotowie wezwane auto.' : 'Wezwij Pogotowie'}
               </button>
 
               <button
                 type="button"
                 onClick={onCallFire}
                 disabled={scene.fireCalled}
-                className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer disabled:cursor-default ${
+                className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer disabled:cursor-default ${
                   scene.fireCalled
                     ? 'border-orange-500/50 bg-orange-950/60 text-orange-200'
                     : dmg.needsFireBrigade
@@ -277,17 +304,75 @@ export const RoadAccidentModal: React.FC<RoadAccidentModalProps> = ({
                 }`}
               >
                 <Flame className="w-4 h-4 shrink-0 text-orange-400" />
-                {scene.fireCalled ? 'Straż w drodze' : 'Wezwij Straż Pożarną'}
+                {scene.fireCalled ? 'Straż wezwana auto.' : 'Wezwij Straż Pożarną'}
               </button>
             </div>
           </div>
 
-          {/* Evidence & Preliminary Fault Analysis */}
+          {/* High Fault Risk Question (Admit / Deny / Unsure) */}
+          {scene.highDriverFaultRisk && (
+            <div className="rounded-xl border border-amber-500/55 bg-amber-950/30 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-bold text-amber-100">
+                  <HelpCircle className="w-4 h-4 shrink-0 text-amber-400" />
+                  Pytanie Policji: Czy wypadek był z Twojej winy?
+                </span>
+                <span className="font-mono text-[10px] font-bold text-amber-300">
+                  Szac. ryzyko winy: {scene.driverFaultProbabilityPct}%
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-snug">
+                Okoliczności zdarzenia wskazują wysokie prawdopodobieństwo Twojej winy. Złóż oświadczenie przed spisaniem końcowego protokołu:
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onAnswerFault('admit')}
+                  className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                    scene.playerFaultAnswer === 'admit'
+                      ? 'border-rose-400 bg-rose-600 text-white shadow'
+                      : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                  }`}
+                >
+                  Tak, z mojej winy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onAnswerFault('deny')}
+                  className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                    scene.playerFaultAnswer === 'deny'
+                      ? 'border-emerald-400 bg-emerald-600 text-white shadow'
+                      : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                  }`}
+                >
+                  Nie, nie z mojej winy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onAnswerFault('unsure')}
+                  className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                    scene.playerFaultAnswer === 'unsure'
+                      ? 'border-amber-400 bg-amber-600 text-slate-950 shadow'
+                      : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                  }`}
+                >
+                  Nie wiem
+                </button>
+              </div>
+              {scene.playerFaultStatementNote && (
+                <p className="text-[11px] font-medium text-amber-200 bg-slate-950/60 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+                  {scene.playerFaultStatementNote}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Evidence & Fault Analysis */}
           <div className={`rounded-xl border p-3.5 space-y-2 ${verdictTone}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-bold text-white">
                 <Scale className="w-4 h-4 shrink-0" />
-                Wstępne ustalenie winy (Policja / Biegły)
+                Ustalenie winy (Policja / Biegły)
               </span>
               <span className="font-mono text-[11px] font-black uppercase">
                 {fault.verdictLabel}
@@ -311,6 +396,96 @@ export const RoadAccidentModal: React.FC<RoadAccidentModalProps> = ({
               {fault.criminalCase && <span className="text-rose-200 font-bold">POSTĘPOWANIE KARNE</span>}
             </div>
           </div>
+
+          {/* Bidirectional Compensation & Vehicle Loss Claims */}
+          {isNotPlayerFault ? (
+            <div className="rounded-xl border border-emerald-500/50 bg-emerald-950/25 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-bold text-emerald-200">
+                  <Banknote className="w-4 h-4 shrink-0 text-emerald-400" />
+                  Wnioskowanie o zadośćuczynienie i straty pojazdu
+                </span>
+                <span className="font-mono text-xs font-black text-emerald-300 tabular-nums">
+                  +{formatPLN(totalDriverClaimPln)}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono tabular-nums">
+                <div className="rounded-lg border border-emerald-500/30 bg-slate-950/60 px-2.5 py-2">
+                  <span className="block font-sans text-slate-400">Zadośćuczynienie (obrażenia/stres)</span>
+                  <strong className="text-emerald-300">+{formatPLN(claimBreakdown.playerInjuryCompPln)}</strong>
+                </div>
+                <div className="rounded-lg border border-emerald-500/30 bg-slate-950/60 px-2.5 py-2">
+                  <span className="block font-sans text-slate-400">Koszty strat pojazdu</span>
+                  <strong className="text-emerald-300">+{formatPLN(claimBreakdown.playerVehicleLossPln)}</strong>
+                </div>
+              </div>
+              {totalDriverClaimPln > 0 && (
+                <button
+                  type="button"
+                  onClick={onToggleDriverClaim}
+                  className={`min-h-[42px] w-full rounded-xl px-3.5 py-2 text-xs font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer ${
+                    scene.driverClaimRequested
+                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      : 'border border-emerald-400/60 bg-emerald-950/60 hover:bg-emerald-900/70 text-emerald-200'
+                  }`}
+                >
+                  <FileCheck2 className="w-4 h-4 shrink-0" />
+                  {scene.driverClaimRequested
+                    ? `✓ Złożono wniosek o zadośćuczynienie + straty pojazdu (+${formatPLN(totalDriverClaimPln)})`
+                    : `Złóż wniosek o zadośćuczynienie + koszty strat pojazdu (+${formatPLN(totalDriverClaimPln)})`}
+                </button>
+              )}
+            </div>
+          ) : (
+            totalOtherClaimPln > 0 && (
+              <div className="rounded-xl border border-rose-500/45 bg-rose-950/25 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-rose-200">
+                    <Banknote className="w-4 h-4 shrink-0 text-rose-400" />
+                    Roszczenie poszkodowanego (z Twojej winy)
+                  </span>
+                  <span className="font-mono text-xs font-black text-rose-300 tabular-nums">
+                    {claimBreakdown.coveredByOc
+                      ? `${formatPLN(totalOtherClaimPln)} (OC)`
+                      : `-${formatPLN(claimBreakdown.driverOutOfPocketOtherPln)}`}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono tabular-nums">
+                  <div className="rounded-lg border border-rose-500/30 bg-slate-950/60 px-2.5 py-2">
+                    <span className="block font-sans text-slate-400">Zadośćuczynienie poszkodowanego</span>
+                    <strong className="text-rose-200">{formatPLN(claimBreakdown.otherInjuryCompPln)}</strong>
+                  </div>
+                  <div className="rounded-lg border border-rose-500/30 bg-slate-950/60 px-2.5 py-2">
+                    <span className="block font-sans text-slate-400">Koszty strat pojazdu / mienia</span>
+                    <strong className="text-rose-200">{formatPLN(claimBreakdown.otherVehicleLossPln)}</strong>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-300">
+                  {claimBreakdown.coveredByOc
+                    ? 'Masz aktywne OC i jesteś trzeźwy — ubezpieczyciel pokryje zadośćuczynienie i straty pojazdu poszkodowanego (0 zł z Twojego konta).'
+                    : scene.isIntoxicated
+                      ? 'Jazda pod wpływem powoduje regres OC! Pełne koszty zadośćuczynienia i strat pojazdu poszkodowanego zostaną pobrane z Twojego konta.'
+                      : 'Brak ważnej polisy OC — pełne koszty zadośćuczynienia i strat pojazdu poszkodowanego pokrywasz bezpośrednio.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={onAcknowledgeOtherClaim}
+                  className={`min-h-[40px] w-full rounded-xl px-3.5 py-2 text-xs font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer ${
+                    scene.otherPartyClaimSettled
+                      ? 'bg-amber-600/80 text-white'
+                      : 'border border-rose-400/55 bg-rose-950/60 hover:bg-rose-900/70 text-rose-100'
+                  }`}
+                >
+                  <FileCheck2 className="w-4 h-4 shrink-0" />
+                  {scene.otherPartyClaimSettled
+                    ? '✓ Roszczenie poszkodowanego przyjęte do rozliczenia'
+                    : claimBreakdown.coveredByOc
+                      ? 'Zgłoś roszczenie z mojej polisy OC (0 zł z kieszeni)'
+                      : `Rozlicz zadośćuczynienie i straty poszkodowanego (-${formatPLN(claimBreakdown.driverOutOfPocketOtherPln)})`}
+                </button>
+              </div>
+            )
+          )}
         </div>
 
         {/* Decision Footer */}

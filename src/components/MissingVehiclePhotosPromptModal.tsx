@@ -15,6 +15,7 @@ import {
   saveVehiclePhoto,
   type VehiclePhotoSlot,
 } from '../game/vehiclePhotosDb';
+import { VehicleCameraCaptureModal } from './VehicleCameraCaptureModal';
 
 interface MissingVehiclePhotosPromptModalProps {
   save: SaveGame;
@@ -63,6 +64,7 @@ export const MissingVehiclePhotosPromptModal: React.FC<MissingVehiclePhotosPromp
     initialMedia?.topDownDataUrl ?? null
   );
   const [uploadingSlot, setUploadingSlot] = useState<'cockpit' | 'top_down' | null>(null);
+  const [captureSlot, setCaptureSlot] = useState<'cockpit' | 'top_down' | null>(null);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
   const cockpitInputRef = useRef<HTMLInputElement | null>(null);
@@ -429,23 +431,34 @@ export const MissingVehiclePhotosPromptModal: React.FC<MissingVehiclePhotosPromp
                   e.target.value = '';
                 }}
               />
-              <button
-                type="button"
-                disabled={uploadingSlot === 'cockpit'}
-                onClick={() => cockpitInputRef.current?.click()}
-                className={`min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold cursor-pointer transition-colors ${
-                  effectiveHasCockpit
-                    ? 'border border-emerald-500/50 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-200'
-                    : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-                }`}
-              >
-                <Upload className="w-4 h-4 shrink-0" />
-                {uploadingSlot === 'cockpit'
-                  ? 'Zapisywanie...'
-                  : effectiveHasCockpit
-                    ? 'Zmień zdjęcie kokpitu'
-                    : 'Dodaj zdjęcie z kokpitu'}
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={uploadingSlot === 'cockpit'}
+                  onClick={() => setCaptureSlot('cockpit')}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-2.5 text-xs font-bold text-white cursor-pointer transition-colors"
+                >
+                  <Camera className="w-4 h-4 shrink-0" />
+                  Zrób zdjęcie
+                </button>
+                <button
+                  type="button"
+                  disabled={uploadingSlot === 'cockpit'}
+                  onClick={() => cockpitInputRef.current?.click()}
+                  className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold cursor-pointer transition-colors ${
+                    effectiveHasCockpit
+                      ? 'border border-emerald-500/50 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-200'
+                      : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                  }`}
+                >
+                  <Upload className="w-4 h-4 shrink-0" />
+                  {uploadingSlot === 'cockpit'
+                    ? 'Zapis...'
+                    : effectiveHasCockpit
+                      ? 'Plik'
+                      : 'Dodaj plik'}
+                </button>
+              </div>
             </div>
 
             {/* Slot 2: Top-down 2D photo */}
@@ -499,23 +512,34 @@ export const MissingVehiclePhotosPromptModal: React.FC<MissingVehiclePhotosPromp
                   e.target.value = '';
                 }}
               />
-              <button
-                type="button"
-                disabled={uploadingSlot === 'top_down'}
-                onClick={() => topDownInputRef.current?.click()}
-                className={`min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold cursor-pointer transition-colors ${
-                  effectiveHasTopDown
-                    ? 'border border-emerald-500/50 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-200'
-                    : 'bg-sky-600 hover:bg-sky-500 text-white'
-                }`}
-              >
-                <Upload className="w-4 h-4 shrink-0" />
-                {uploadingSlot === 'top_down'
-                  ? 'Zapisywanie...'
-                  : effectiveHasTopDown
-                    ? 'Zmień zdjęcie 2D od góry'
-                    : 'Dodaj zdjęcie od góry 2D'}
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={uploadingSlot === 'top_down'}
+                  onClick={() => setCaptureSlot('top_down')}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-2.5 text-xs font-bold text-white cursor-pointer transition-colors"
+                >
+                  <Camera className="w-4 h-4 shrink-0" />
+                  Zrób zdjęcie
+                </button>
+                <button
+                  type="button"
+                  disabled={uploadingSlot === 'top_down'}
+                  onClick={() => topDownInputRef.current?.click()}
+                  className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold cursor-pointer transition-colors ${
+                    effectiveHasTopDown
+                      ? 'border border-emerald-500/50 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-200'
+                      : 'bg-sky-600 hover:bg-sky-500 text-white'
+                  }`}
+                >
+                  <Upload className="w-4 h-4 shrink-0" />
+                  {uploadingSlot === 'top_down'
+                    ? 'Zapis...'
+                    : effectiveHasTopDown
+                      ? 'Plik'
+                      : 'Dodaj plik'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -543,6 +567,19 @@ export const MissingVehiclePhotosPromptModal: React.FC<MissingVehiclePhotosPromp
           </button>
         </div>
       </div>
+
+      {captureSlot && (
+        <VehicleCameraCaptureModal
+          slot={captureSlot}
+          carLabel={`${trimmedBrand || car.config.brand} ${trimmedModel || car.config.modelName}`}
+          onCaptureFile={(file) => {
+            const slotToSave = captureSlot;
+            setCaptureSlot(null);
+            void handleUpload(slotToSave, file);
+          }}
+          onClose={() => setCaptureSlot(null)}
+        />
+      )}
     </div>
   );
 };

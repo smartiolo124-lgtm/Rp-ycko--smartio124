@@ -17,6 +17,7 @@ import {
   getIntersectionSignalState,
   type SignalColor,
 } from '../game/trafficSignals';
+import { computeTrafficVehicleLightingState } from '../game/dynamicTrafficSystem';
 import {
   HECTOMETER_CORRIDORS,
   HECTOMETER_SPACING_PX,
@@ -240,17 +241,26 @@ import {
   WORLD_ROADSIDE_LAYBYS,
   FORMER_ROUNDABOUT_JUNCTIONS,
   WORLD_SPEED_CAMERAS,
+  WORLD_X_MIN,
+  WORLD_Y_MIN,
   WORLD_W,
   ZABKA_RECT,
-  A4_EB_LANES,
-  A4_MAIN_RECT,
-  A4_WB_LANES,
-  A4_Y_BOTTOM,
-  A4_Y_TOP,
+  GERMANY_REGION_BOUNDS,
+  SLOVAKIA_REGION_BOUNDS,
+  A2_WEST_EXT_RECT,
+  NEW_NORTH_LINK_RECTS,
+  GERMANY_ROAD_RECTS,
+  SLOVAKIA_ROAD_RECTS,
   MAIN_REGION_X_MAX,
   MAIN_REGION_X_MIN,
+  MAIN_REGION_Y_MIN,
+  MAIN_REGION_Y_MAX,
   MC_DX,
   MC_DY,
+  DE_DX,
+  SK_DX,
+  SK_DY,
+  SK_D1_Y_TOP,
   SEA_BEACH_Y_BOTTOM,
   SEA_BEACH_Y_TOP,
   SEA_WATER_Y_BOTTOM,
@@ -281,7 +291,6 @@ import {
   DK11_WEST_CORRIDOR_RECT,
   S11_WEST_EXPRESS_RECT,
   DW305_MID_WEST_RECT,
-  A1_RECT,
   CAR_MEET_PARKING_RECT,
   CAR_MEET_ACCESS_ROAD_RECT,
   S17_EAST_EXPRESS_RECT,
@@ -302,8 +311,7 @@ import {
   GDANSK_PORT_TERMINAL_RECT,
   EXTRA_PHARMACY_BUILDINGS,
   EXTRA_WORKSHOP_BUILDINGS,
-  A1_DK15_RAMP_H_RECT,
-  A1_DK15_RAMP_V_RECT,
+  FOREIGN_BRAND_BUILDINGS,
   DIRT_ZLOTOPOLICE_NORTH_RECT,
   DIRT_ZLOTOPOLICE_FARM_RECT,
   DIRT_SOSNOWA_SOUTH_RECT,
@@ -543,7 +551,16 @@ export interface DrawableUberVehicle {
   phase: 'pickup' | 'boarding' | 'driving' | 'dropoff' | 'leaving';
   isPartnerRide?: boolean;
   partnerName?: string;
+  isChauffeurRide?: boolean;
+  chauffeurName?: string;
+  carLabel?: string;
   paintHex?: string;
+  carClass?: 'compact' | 'sedan' | 'suv' | 'sport';
+  length?: number;
+  width?: number;
+  windowTintPct?: number;
+  customTopDownImg?: HTMLImageElement | null;
+  customTopDownRotationDeg?: 0 | 90 | 180 | 270;
 }
 
 export interface CompanyLiveTruckDrawable {
@@ -5250,47 +5267,39 @@ function drawExpresswaysAndHighway(
       ctx.fillRect(x1, A2_Y_TOP + 170, x2 - x1, 4);
     }
 
-    // 1b. SOUTHERN AUTOSTRADA A4 (6-lane divided motorway extending NIEMCY <-> SŁOWACJA)
+    // 1b. WESTERN AUTOSTRADA A2 EXTENSION INTO GERMANY (Berlin & west border)
     {
-      const a4 = A4_MAIN_RECT;
-      ctx.fillStyle = '#57534e';
-      ctx.fillRect(a4.x, a4.y - 14, a4.w, a4.h + 28);
-      ctx.fillStyle = '#1f2937';
-      ctx.fillRect(a4.x, a4.y, a4.w, a4.h);
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
-      ctx.fillRect(a4.x, a4.y + 10, a4.w, 3);
-      ctx.fillRect(a4.x, a4.y + a4.h - 13, a4.w, 3);
-      ctx.strokeStyle = 'rgba(248, 250, 252, 0.56)';
-      ctx.lineWidth = 2.5;
-      ctx.setLineDash([28, 22]);
-      for (const ly of [
-        (A4_WB_LANES[0] + A4_WB_LANES[1]) / 2,
-        (A4_EB_LANES[0] + A4_EB_LANES[1]) / 2,
-      ]) {
-        ctx.beginPath();
-        ctx.moveTo(a4.x + 30, ly);
-        ctx.lineTo(a4.x + a4.w - 30, ly);
-        ctx.stroke();
-      }
-      ctx.setLineDash([]);
-      const a4Medians: Array<[number, number]> = [
-        [120, 11060],
-        [11340, 15600],
-        [16000, 18380],
-        [18780, 22060],
-        [22340, 34380],
-        [34820, 40760],
-        [41240, 56000],
-        [56400, 63060],
-        [63340, A4_MAIN_RECT.w - 120],
-      ];
-      for (const [x1, x2] of a4Medians) {
-        if (x2 <= x1) continue;
+      const ext = A2_WEST_EXT_RECT;
+      const extRight = Math.min(ext.x + ext.w, MAIN_REGION_X_MIN + 10);
+      const extW = extRight - ext.x;
+      if (extW > 0) {
+        ctx.fillStyle = '#57534e';
+        ctx.fillRect(ext.x - 18, A2_Y_TOP - 14, extW + 24, ext.h + 28);
+        ctx.fillStyle = '#1f2937';
+        ctx.fillRect(ext.x, A2_Y_TOP, extW, ext.h);
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+        ctx.fillRect(ext.x, A2_Y_TOP + 10, extW, 3);
+        ctx.fillRect(ext.x, A2_Y_BOTTOM - 13, extW, 3);
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.58)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([28, 22]);
+        for (const ly of [
+          (A2_WB_LANES[0] + A2_WB_LANES[1]) / 2,
+          (A2_WB_LANES[1] + A2_WB_LANES[2]) / 2,
+          (A2_EB_LANES[0] + A2_EB_LANES[1]) / 2,
+          (A2_EB_LANES[1] + A2_EB_LANES[2]) / 2,
+        ]) {
+          ctx.beginPath();
+          ctx.moveTo(ext.x + 20, ly);
+          ctx.lineTo(extRight, ly);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
         ctx.fillStyle = '#365314';
-        ctx.fillRect(x1, A4_Y_TOP + 140, x2 - x1, 40);
+        ctx.fillRect(ext.x + 40, A2_Y_TOP + 140, Math.max(0, extW - 80), 40);
         ctx.fillStyle = '#94a3b8';
-        ctx.fillRect(x1, A4_Y_TOP + 146, x2 - x1, 4);
-        ctx.fillRect(x1, A4_Y_BOTTOM - 150, x2 - x1, 4);
+        ctx.fillRect(ext.x + 40, A2_Y_TOP + 146, Math.max(0, extW - 80), 4);
+        ctx.fillRect(ext.x + 40, A2_Y_TOP + 170, Math.max(0, extW - 80), 4);
       }
     }
 
@@ -6141,12 +6150,12 @@ function drawExpresswaysAndHighway(
     }
   }
 
-  // 2. DROGA EKSPRESOWA S7 (North-South 4-lane: x: 15960..16240, y: 2360..13860)
+  // 2. WARSZAWA · TRASA WSCHODNIA (inner city connector replacing removed outer S7 highway)
   {
     const w = S7_X_RIGHT - S7_X_LEFT;
     const h = S7_Y_BOTTOM - S7_Y_TOP;
     ctx.fillStyle = '#57534e';
-    ctx.fillRect(S7_X_LEFT - 12, S7_Y_TOP, w + 24, h);
+    ctx.fillRect(S7_X_LEFT - 10, S7_Y_TOP, w + 20, h);
     ctx.fillStyle = '#242f40';
     ctx.fillRect(S7_X_LEFT, S7_Y_TOP, w, h);
 
@@ -6165,10 +6174,8 @@ function drawExpresswaysAndHighway(
     }
     ctx.setLineDash([]);
 
-    // Central median barrier (open at Aleja Główna, S8/Bulwar, Aleja Parkowa, A2, DW-721)
+    // Central median barrier strictly inside Warszawa (between avenues)
     for (const [y1, y2] of [
-      [2520, 5140],
-      [5400, 9220],
       [568 + MC_DY, 996 + MC_DY],
       [1244 + MC_DY, 1676 + MC_DY],
       [1828 + MC_DY, 3416 + MC_DY],
@@ -6179,43 +6186,24 @@ function drawExpresswaysAndHighway(
       ctx.fillRect(S7_X_LEFT + 138, y1, 4, y2 - y1);
     }
 
-    // Acoustic Noise Barriers along S7 (city & suburban edge)
-    for (const [y1, y2] of [
-      [620 + MC_DY, 970 + MC_DY],
-      [1280 + MC_DY, 1640 + MC_DY],
-      [1880 + MC_DY, 3360 + MC_DY],
-    ]) {
-      ctx.fillStyle = '#4d7c0f';
-      ctx.fillRect(S7_X_LEFT - 18, y1, 6, y2 - y1);
-      ctx.fillRect(S7_X_RIGHT + 12, y1, 6, y2 - y1);
-      ctx.fillStyle = '#94a3b8';
-      for (let py = y1 + 24; py < y2 - 12; py += 56) {
-        ctx.fillRect(S7_X_LEFT - 19, py, 8, 4);
-        ctx.fillRect(S7_X_RIGHT + 11, py, 8, 4);
-      }
-    }
-
-    // Green S7 badges with red frame
-    for (const sy of [3400, 7200, 780 + MC_DY, 1460 + MC_DY, 2240 + MC_DY, 2920 + MC_DY]) {
+    // Inner city street badges
+    for (const sy of [780 + MC_DY, 1460 + MC_DY, 2400 + MC_DY]) {
       ctx.save();
-      ctx.fillStyle = '#15803d';
+      ctx.fillStyle = '#334155';
       drawRoundedRect(ctx, S7_X_LEFT + 100, sy - 16, 80, 32, 5);
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
       ctx.stroke();
-      ctx.fillStyle = '#dc2626';
+      ctx.fillStyle = '#0ea5e9';
       drawRoundedRect(ctx, S7_X_LEFT + 106, sy - 11, 32, 22, 3);
       ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
       ctx.fillStyle = '#ffffff';
-      ctx.font = '900 11px "Plus Jakarta Sans", sans-serif';
+      ctx.font = '900 10px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('S7', S7_X_LEFT + 122, sy + 4);
+      ctx.fillText('TW', S7_X_LEFT + 122, sy + 4);
       ctx.font = '800 10px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('120', S7_X_LEFT + 158, sy + 4);
+      ctx.fillText('70', S7_X_LEFT + 158, sy + 4);
       ctx.restore();
     }
   }
@@ -6401,66 +6389,9 @@ function drawExpresswaysAndHighway(
   }
   ctx.restore();
 
-  // 4b. AUTOSTRADA A1 (Północ-Południe: Góry -> Wybrzeże Bałtyku, x: 22340..22660, y: 2280..39440) + KORYTARZE REGIONALNE 45x45 KM
+  // 4b. REGIONAL CORRIDORS + NEW YELLOW DW-544 + GERMANY & SLOVAKIA ROADS (A1 removed)
   {
-    const a1 = A1_RECT;
-    ctx.fillStyle = '#57534e';
-    ctx.fillRect(a1.x - 16, a1.y - 12, a1.w + 32, a1.h + 24);
-    ctx.fillStyle = '#1f2937';
-    ctx.fillRect(a1.x, a1.y, a1.w, a1.h);
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
-    ctx.fillRect(a1.x + 10, a1.y, 3, a1.h);
-    ctx.fillRect(a1.x + a1.w - 13, a1.y, 3, a1.h);
-
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.58)';
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([28, 22]);
-    for (const lx of [a1.x + 56, a1.x + 98, a1.x + 222, a1.x + 264]) {
-      ctx.beginPath();
-      ctx.moveTo(lx, a1.y + 30);
-      ctx.lineTo(lx, a1.y + a1.h - 30);
-      ctx.stroke();
-    }
-    ctx.setLineDash([]);
-
-    // Central median barrier along A1 (with openings at DW-721, S8, A2, DK-15 ramp, DW-400, DW-214)
-    for (const [y1, y2] of [
-      [2520, 5140],
-      [5400, 9960],
-      [10280, 12380],
-      [12780, 25140],
-      [25420, 31680],
-      [31940, 38380],
-    ]) {
-      ctx.fillStyle = '#365314';
-      ctx.fillRect(a1.x + 140, y1, 40, y2 - y1);
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(a1.x + 146, y1, 4, y2 - y1);
-      ctx.fillRect(a1.x + 170, y1, 4, y2 - y1);
-    }
-
-    // Blue A1 badges along median
-    for (const ay of [3800, 7400, 15800, 22800, 28600, 34800]) {
-      ctx.save();
-      ctx.fillStyle = '#1d4ed8';
-      drawRoundedRect(ctx, a1.x + 112, ay - 16, 96, 32, 5);
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = '#dc2626';
-      drawRoundedRect(ctx, a1.x + 118, ay - 11, 36, 22, 3);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '900 11px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('A1', a1.x + 136, ay + 4);
-      ctx.font = '800 10px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('140', a1.x + 178, ay + 4);
-      ctx.restore();
-    }
-
-    // Regional E-W corridors (DK-28, DW-721, DK-15, DW-400, DW-214, DW-216) + A1-DK15 horizontal ramp
+    // Regional E-W corridors (DK-28, DW-721, DK-15, DW-400, DW-214, DW-216)
     for (const ew of [
       DK28_NORTH_PASS_RECT,
       DW721_FOOTHILL_RECT,
@@ -6468,7 +6399,6 @@ function drawExpresswaysAndHighway(
       DW400_SOUTH_RURAL_RECT,
       DW214_COASTAL_BYPASS_RECT,
       DW216_SEASIDE_PROMENADE_RECT,
-      A1_DK15_RAMP_H_RECT,
     ]) {
       ctx.fillStyle = '#57534e';
       ctx.fillRect(ew.x, ew.y - 10, ew.w, ew.h + 20);
@@ -6487,14 +6417,13 @@ function drawExpresswaysAndHighway(
       ctx.setLineDash([]);
     }
 
-    // Regional N-S corridors (DK-11, S11, DW-305, S17, DK-58) + A1-DK15 vertical ramp
+    // Regional N-S corridors (DK-11, S11, DW-305, S17, DK-58)
     for (const ns of [
       DK11_WEST_CORRIDOR_RECT,
       S11_WEST_EXPRESS_RECT,
       DW305_MID_WEST_RECT,
       S17_EAST_EXPRESS_RECT,
       DK58_FAR_EAST_RECT,
-      A1_DK15_RAMP_V_RECT,
     ]) {
       const isExpress = ns === S11_WEST_EXPRESS_RECT || ns === S17_EAST_EXPRESS_RECT;
       ctx.fillStyle = '#57534e';
@@ -6520,6 +6449,114 @@ function drawExpresswaysAndHighway(
         ctx.lineTo(ns.x + ns.w / 2, ns.y + ns.h - 14);
         ctx.stroke();
       }
+      ctx.setLineDash([]);
+    }
+
+    // NEW Yellow North Link Road DW-544 (DW-214 <-> DK-15)
+    for (const seg of NEW_NORTH_LINK_RECTS) {
+      const isHoriz = seg.w >= seg.h;
+      ctx.fillStyle = '#78716c';
+      ctx.fillRect(
+        isHoriz ? seg.x - 6 : seg.x - 12,
+        isHoriz ? seg.y - 12 : seg.y - 6,
+        isHoriz ? seg.w + 12 : seg.w + 24,
+        isHoriz ? seg.h + 24 : seg.h + 12
+      );
+      ctx.fillStyle = '#27303f';
+      ctx.fillRect(seg.x, seg.y, seg.w, seg.h);
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.85)';
+      if (isHoriz) {
+        ctx.fillRect(seg.x, seg.y + 6, seg.w, 3);
+        ctx.fillRect(seg.x, seg.y + seg.h - 9, seg.w, 3);
+      } else {
+        ctx.fillRect(seg.x + 6, seg.y, 3, seg.h);
+        ctx.fillRect(seg.x + seg.w - 9, seg.y, 3, seg.h);
+      }
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([24, 18]);
+      ctx.beginPath();
+      if (isHoriz) {
+        ctx.moveTo(seg.x + 14, seg.y + seg.h / 2);
+        ctx.lineTo(seg.x + seg.w - 14, seg.y + seg.h / 2);
+      } else {
+        ctx.moveTo(seg.x + seg.w / 2, seg.y + 14);
+        ctx.lineTo(seg.x + seg.w / 2, seg.y + seg.h - 14);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // Yellow DW-544 route badge
+    ctx.save();
+    ctx.fillStyle = '#facc15';
+    drawRoundedRect(ctx, 30560 - 44, 10200 - 16, 88, 32, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '900 11px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('DW-544', 30560, 10200 + 4);
+    ctx.restore();
+
+    // Urban baseplates for expanded Berlin (DE) & Bratysława (SK)
+    ctx.save();
+    ctx.fillStyle = 'rgba(51, 65, 85, 0.34)';
+    drawRoundedRect(ctx, -7350 + DE_DX, 19250, 6900, 5750, 48);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.35)';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(30, 58, 138, 0.24)';
+    drawRoundedRect(ctx, 76450 + SK_DX, 19250 + SK_DY, 6900, 5750, 48);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(96, 165, 250, 0.42)';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    // City district watermarks on the baseplate
+    ctx.font = '900 180px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.08)';
+    ctx.fillText('BERLIN · DE', -3900 + DE_DX, 22240);
+    ctx.fillStyle = 'rgba(191, 219, 254, 0.09)';
+    ctx.fillText('BRATISLAVA · SK', 79900 + SK_DX, 22240 + SK_DY);
+    ctx.restore();
+
+    // Expanded GERMANY & SLOVAKIA road networks
+    for (const r of [...GERMANY_ROAD_RECTS, ...SLOVAKIA_ROAD_RECTS]) {
+      const isHoriz = r.w >= r.h;
+      ctx.fillStyle = '#57534e';
+      ctx.fillRect(
+        isHoriz ? r.x - 4 : r.x - 10,
+        isHoriz ? r.y - 10 : r.y - 4,
+        isHoriz ? r.w + 8 : r.w + 20,
+        isHoriz ? r.h + 20 : r.h + 8
+      );
+      ctx.fillStyle = '#263140';
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.56)';
+      if (isHoriz) {
+        ctx.fillRect(r.x, r.y + 5, r.w, 2.5);
+        ctx.fillRect(r.x, r.y + r.h - 7.5, r.w, 2.5);
+      } else {
+        ctx.fillRect(r.x + 5, r.y, 2.5, r.h);
+        ctx.fillRect(r.x + r.w - 7.5, r.y, 2.5, r.h);
+      }
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.62)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([22, 18]);
+      ctx.beginPath();
+      if (isHoriz) {
+        ctx.moveTo(r.x + 12, r.y + r.h / 2);
+        ctx.lineTo(r.x + r.w - 12, r.y + r.h / 2);
+      } else {
+        ctx.moveTo(r.x + r.w / 2, r.y + 12);
+        ctx.lineTo(r.x + r.w / 2, r.y + r.h - 12);
+      }
+      ctx.stroke();
       ctx.setLineDash([]);
     }
 
@@ -6578,16 +6615,11 @@ function drawExpresswaysAndHighway(
       ctx.fillRect(bh.x, bh.y + 10, bh.w, 3);
       ctx.fillRect(bh.x, bh.y + bh.h - 13, bh.w, 3);
 
-      // Lane separators (matching A2 lanes!)
+      // Lane separators aligned to southern Slovakia D1 highway
       ctx.strokeStyle = 'rgba(248, 250, 252, 0.56)';
       ctx.lineWidth = 2.5;
       ctx.setLineDash([28, 22]);
-      for (const ly of [
-        (A2_WB_LANES[0] + A2_WB_LANES[1]) / 2,
-        (A2_WB_LANES[1] + A2_WB_LANES[2]) / 2,
-        (A2_EB_LANES[0] + A2_EB_LANES[1]) / 2,
-        (A2_EB_LANES[1] + A2_EB_LANES[2]) / 2,
-      ]) {
+      for (const ly of [bh.y + 52, bh.y + 96, bh.y + 224, bh.y + 268]) {
         ctx.beginPath();
         ctx.moveTo(bh.x + 20, ly);
         ctx.lineTo(bh.x + bh.w - 20, ly);
@@ -6653,7 +6685,7 @@ function drawExpresswaysAndHighway(
       drawRoundedRect(ctx, pl.x, pl.y, pl.w, pl.h, 18);
       ctx.fill();
       ctx.fillStyle = '#273142';
-      ctx.fillRect(pl.x, A2_Y_TOP - 8, pl.w, 336);
+      ctx.fillRect(pl.x, SK_D1_Y_TOP - 8, pl.w, 336);
       ctx.strokeStyle = '#94a3b8';
       ctx.lineWidth = 4;
       drawRoundedRect(ctx, pl.x, pl.y, pl.w, pl.h, 18);
@@ -6737,7 +6769,7 @@ function drawExpresswaysAndHighway(
 
       // 3. Border Check Booths & Red/White Boom Barriers across main lanes
       const boothLineX = BORDER_CHECKPOINT_LINE_X;
-      const boothYs = [12412, 12472, 12558, 12606, 12648, 12690, 12732];
+      const boothYs = [bh.y - 8, bh.y + 52, bh.y + 138, bh.y + 186, bh.y + 228, bh.y + 270, bh.y + 312];
       for (let bi = 0; bi < boothYs.length; bi++) {
         const by = boothYs[bi];
         if (bi === 2 || bi === 3) {
@@ -7922,6 +7954,95 @@ function drawRoadSpeedSigns(
       ctx.fillText('GRANICA PAŃSTWA', 0, headY + 4);
       ctx.font = '800 5.5px sans-serif';
       ctx.fillText(kind === 'border_pl_d' ? 'PL  →  NIEMCY (D)' : 'PL  →  SŁOWACJA (SK)', 0, headY + 10);
+    } else if (kind === 'de_ortstafel' || kind === 'de_ortsende') {
+      // German yellow town entry/exit plaque (Zeichen 310 / 311)
+      ctx.fillStyle = '#facc15';
+      drawRoundedRect(ctx, -30, headY - 13, 60, 22, 2.5);
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      if (kind === 'de_ortsende') {
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(-26, headY + 7);
+        ctx.lineTo(26, headY - 11);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '900 7.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(value || 'Berlin', 0, headY - 2);
+    } else if (kind === 'de_umweltzone') {
+      ctx.fillStyle = '#f8fafc';
+      drawRoundedRect(ctx, -18, headY - 15, 36, 28, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = '#16a34a';
+      ctx.beginPath();
+      ctx.arc(0, headY - 3, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 5.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('4', 0, headY - 3);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '800 4px sans-serif';
+      ctx.fillText('UMWELT', 0, headY + 8);
+    } else if (kind === 'de_autobahn_blue' || kind === 'sk_dialnica_d1') {
+      ctx.fillStyle = kind === 'de_autobahn_blue' ? '#1d4ed8' : '#0369a1';
+      drawRoundedRect(ctx, -28, headY - 13, 56, 22, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 7px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(value || (kind === 'de_autobahn_blue' ? 'A2 ∞' : 'D1 130'), 0, headY - 2);
+    } else if (kind === 'de_apotheke_a') {
+      ctx.fillStyle = '#dc2626';
+      drawRoundedRect(ctx, -11, headY - 12, 22, 22, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 10px serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(value || 'A', 0, headY - 1);
+    } else if (kind === 'de_polizei' || kind === 'sk_pozor_sr') {
+      ctx.fillStyle = kind === 'de_polizei' ? '#1e3a8a' : '#0f172a';
+      drawRoundedRect(ctx, -24, headY - 11, 48, 18, 2.5);
+      ctx.fill();
+      ctx.strokeStyle = kind === 'de_polizei' ? '#facc15' : '#ef4444';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 6.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(value || (kind === 'de_polizei' ? 'POLIZEI' : 'POLÍCIA'), 0, headY - 2);
+    } else if (kind === 'sk_obec') {
+      // Slovak white town entry plaque (IS 36a)
+      ctx.fillStyle = '#f8fafc';
+      drawRoundedRect(ctx, -32, headY - 12, 64, 20, 2.5);
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '900 6.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(value || 'Bratislava', 0, headY - 2);
     }
     ctx.restore();
   };
@@ -9497,6 +9618,74 @@ function drawVillageAndCountryside(
       ctx.textAlign = 'center';
       ctx.fillText(`🔧 ${ws.title}`, ws.rect.x + ws.rect.w / 2, ws.rect.y + ws.rect.h / 2 + 4);
     }
+
+    // Authentic German (DE) & Slovak (SK) shops, gas stations, pharmacies, workshops & restaurants
+    for (const fb of FOREIGN_BRAND_BUILDINGS) {
+      const r = fb.rect;
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.32)';
+      drawRoundedRect(ctx, r.x + 7, r.y + 7, r.w, r.h, 12);
+      ctx.fill();
+
+      ctx.fillStyle = fb.bgHex;
+      drawRoundedRect(ctx, r.x, r.y, r.w, r.h, 12);
+      ctx.fill();
+      ctx.strokeStyle = fb.accentHex;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // Top brand accent stripe
+      ctx.fillStyle = fb.accentHex;
+      ctx.fillRect(r.x + 12, r.y + 12, r.w - 24, 10);
+
+      // Small country flag badge in top-right corner
+      const fx = r.x + r.w - 36;
+      const fy = r.y + 28;
+      if (fb.country === 'DE') {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(fx, fy, 24, 5);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(fx, fy + 5, 24, 5);
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(fx, fy + 10, 24, 5);
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(fx, fy, 24, 5);
+        ctx.fillStyle = '#2563eb';
+        ctx.fillRect(fx, fy + 5, 24, 5);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(fx, fy + 10, 24, 5);
+      }
+
+      // Gas station pump islands under south edge of canopy
+      if (fb.kind === 'gas') {
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(r.x + 28, r.y + r.h - 46, r.w - 56, 22);
+        ctx.fillStyle = '#0f172a';
+        for (let px = r.x + 56; px < r.x + r.w - 56; px += 72) {
+          ctx.fillRect(px, r.y + r.h - 42, 30, 14);
+        }
+      }
+
+      const icon =
+        fb.kind === 'gas'
+          ? '⛽ '
+          : fb.kind === 'pharmacy'
+            ? '➕ '
+            : fb.kind === 'workshop'
+              ? '🔧 '
+              : fb.kind === 'restaurant'
+                ? '🍽️ '
+                : '🛒 ';
+      ctx.fillStyle = fb.textHex;
+      ctx.textAlign = 'center';
+      ctx.font = '900 18px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(`${icon}${fb.brand}`, r.x + r.w / 2, r.y + r.h * 0.48);
+      ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+      ctx.globalAlpha = 0.92;
+      ctx.fillText(fb.subtitle, r.x + r.w / 2, r.y + r.h * 0.68);
+      ctx.restore();
+    }
   }
 
   // =========================================================================
@@ -9969,6 +10158,8 @@ export interface RenderLiveWorldArgs {
   liveTrains?: LiveTrainSnapshot[];
   /** Current in-game clock in minutes from midnight (for live platform arrival boards) */
   currentTimeMinutes?: number;
+  /** Smooth fractional clock minutes for continuous dusk/dawn headlight & ambient fades */
+  smoothTimeMinutes?: number;
   /** Autonomous Komenda Policji officer patrol units operating in the live city */
   policeUnits?: PoliceOfficerUnit[];
   /** Live world-space visual particle effects (robbery gunfire, knife slashes, stealth takedown sparks, cash) */
@@ -12886,6 +13077,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     mordVisual,
     liveTrains = [],
     currentTimeMinutes = 480,
+    smoothTimeMinutes,
     policeUnits = [],
     worldParticles = [],
     carMeetPhase = 'daytime',
@@ -12943,22 +13135,33 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
   // ========================
   // 1. EXTERIOR GROUND & LAWN
   // ========================
-  // Open international void outside Poland baseplate (foreign roads float beyond borders)
+  // Full-world backdrop across Baltic Sea (North), Germany (West), Poland (Center) & Slovakia (South)
   ctx.fillStyle = '#0c131d';
-  ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-  // Lush open Polish countryside baseplate across the 200 km main region (x: 8000..68000)
+  ctx.fillRect(WORLD_X_MIN, WORLD_Y_MIN, WORLD_W - WORLD_X_MIN, WORLD_H - WORLD_Y_MIN);
+  // Expanded Germany countryside baseplate (x: -12000..8000, y: 0..46000)
+  ctx.fillStyle = seasonPalette?.countryGrassHex ? '#355f38' : '#355f38';
+  ctx.fillRect(GERMANY_REGION_BOUNDS.x, GERMANY_REGION_BOUNDS.y, GERMANY_REGION_BOUNDS.w, GERMANY_REGION_BOUNDS.h);
+  // Expanded Slovakia countryside baseplate (SOUTH of Poland: x: 8000..68000, y: 46000..66000)
+  ctx.fillStyle = seasonPalette?.countryGrassHex ? '#396339' : '#396339';
+  ctx.fillRect(SLOVAKIA_REGION_BOUNDS.x, SLOVAKIA_REGION_BOUNDS.y, SLOVAKIA_REGION_BOUNDS.w, SLOVAKIA_REGION_BOUNDS.h);
+  // Lush open Polish countryside baseplate across Poland (North Baltic to South border)
   ctx.fillStyle = seasonPalette?.countryGrassHex ?? '#42713b';
-  ctx.fillRect(MAIN_REGION_X_MIN, 0, MAIN_REGION_X_MAX - MAIN_REGION_X_MIN, WORLD_H);
-  // Dashed country border lines on West (NIEMCY) and East (SŁOWACJA)
+  ctx.fillRect(
+    MAIN_REGION_X_MIN,
+    MAIN_REGION_Y_MIN,
+    MAIN_REGION_X_MAX - MAIN_REGION_X_MIN,
+    MAIN_REGION_Y_MAX - MAIN_REGION_Y_MIN
+  );
+  // Dashed country border lines on West (NIEMCY) and South (SŁOWACJA)
   ctx.save();
   ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
   ctx.lineWidth = 6;
   ctx.setLineDash([40, 28]);
   ctx.beginPath();
-  ctx.moveTo(MAIN_REGION_X_MIN, 0);
-  ctx.lineTo(MAIN_REGION_X_MIN, WORLD_H);
-  ctx.moveTo(MAIN_REGION_X_MAX, 0);
-  ctx.lineTo(MAIN_REGION_X_MAX, WORLD_H);
+  ctx.moveTo(MAIN_REGION_X_MIN, MAIN_REGION_Y_MIN);
+  ctx.lineTo(MAIN_REGION_X_MIN, MAIN_REGION_Y_MAX);
+  ctx.moveTo(MAIN_REGION_X_MIN, MAIN_REGION_Y_MAX);
+  ctx.lineTo(MAIN_REGION_X_MAX, MAIN_REGION_Y_MAX);
   ctx.stroke();
   ctx.restore();
 
@@ -15027,23 +15230,37 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     }
   }
 
-  // Uber Sedan or Partner Ride Car
+  // Uber Sedan, Partner Ride Car, or Private Chauffeur VIP Limousine/Vehicle
   if (uber.active) {
+    const isChauffeur = Boolean(uber.isChauffeurRide);
+    const isPartner = Boolean(uber.isPartnerRide);
+    const vehLen = isChauffeur ? uber.length ?? 84 : 76;
+    const vehWid = isChauffeur ? uber.width ?? 38 : 36;
     drawTopDownCar(ctx, {
       x: uber.x,
       y: uber.y,
-      length: 76,
-      width: 36,
+      length: vehLen,
+      width: vehWid,
       angle: uber.angle,
-      paintHex: uber.isPartnerRide ? uber.paintHex || '#9f1239' : '#09090b',
-      carClass: 'sedan',
-      headlightsOn: true,
+      paintHex: isChauffeur
+        ? uber.paintHex || '#0f172a'
+        : isPartner
+          ? uber.paintHex || '#9f1239'
+          : '#09090b',
+      carClass: isChauffeur ? uber.carClass ?? 'sedan' : 'sedan',
+      headlightsOn: uber.phase !== 'pickup' || !isChauffeur ? true : false,
+      drlOn: isChauffeur,
       braking: uber.phase === 'boarding' || uber.phase === 'dropoff',
       highlight: true,
-      highlightColor: uber.isPartnerRide
-        ? 'rgba(251, 113, 133, 0.92)'
-        : 'rgba(255, 255, 255, 0.85)',
-      uberRoofSign: !uber.isPartnerRide,
+      highlightColor: isChauffeur
+        ? 'rgba(251, 191, 36, 0.92)'
+        : isPartner
+          ? 'rgba(251, 113, 133, 0.92)'
+          : 'rgba(255, 255, 255, 0.85)',
+      uberRoofSign: !isPartner && !isChauffeur,
+      windowTintPct: isChauffeur ? uber.windowTintPct ?? 78 : 0,
+      customTopDownImg: isChauffeur ? uber.customTopDownImg ?? null : null,
+      customTopDownRotationDeg: isChauffeur ? uber.customTopDownRotationDeg ?? 0 : 0,
     });
   }
 
@@ -15056,8 +15273,23 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
   }
 
   // Street traffic (diverse vehicles: passenger cars, SUVs, sports cars, delivery vans, semi-trucks with trailers, buses, motorcycles, police & municipal vehicles)
+  const effectiveTimeMinutes = smoothTimeMinutes ?? currentTimeMinutes;
+  const trafficBlinkOn = Math.floor(nowSec * 3.8) % 2 === 0;
+
   for (const tCar of trafficCars) {
-    const carAngle =
+    if (
+      tCar.x < railVisMinX - 240 ||
+      tCar.x > railVisMaxX + 240 ||
+      tCar.y < railVisMinY - 240 ||
+      tCar.y > railVisMaxY + 240
+    ) {
+      continue;
+    }
+
+    const visualAlpha = Math.max(0, Math.min(1, tCar.visualAlpha ?? 1));
+    if (visualAlpha <= 0.015) continue;
+
+    const baseRoadAngle =
       typeof tCar.customAngle === 'number'
         ? tCar.customAngle
         : tCar.axis === 'ns'
@@ -15067,6 +15299,62 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
           : tCar.lane === 0
             ? Math.PI
             : 0;
+    const carAngle = tCar.visualAngle ?? baseRoadAngle;
+    const steerTilt = Math.max(-0.5, Math.min(0.5, (carAngle - baseRoadAngle) * 2.4));
+
+    const isIdlingShopCar = Boolean(
+      tCar.isShopStanding && tCar.standingKind === 'idling_unattended' && !tCar.abandonedForPlayer
+    );
+    const isOccupiedShopCar = Boolean(
+      tCar.isShopStanding && tCar.standingKind === 'occupied_waiting' && !tCar.abandonedForPlayer
+    );
+    const isForcedRideCar = Boolean(forcedRideCarId && forcedRideCarId === tCar.id);
+    const inTunnelNow =
+      (tCar.x >= CITY_TUNNEL_RECT.x &&
+        tCar.x <= CITY_TUNNEL_RECT.x + CITY_TUNNEL_RECT.w &&
+        tCar.y >= CITY_TUNNEL_RECT.y &&
+        tCar.y <= CITY_TUNNEL_RECT.y + CITY_TUNNEL_RECT.h) ||
+      (tCar.x >= MOUNTAIN_TUNNEL_RECT.x &&
+        tCar.x <= MOUNTAIN_TUNNEL_RECT.x + MOUNTAIN_TUNNEL_RECT.w &&
+        tCar.y >= MOUNTAIN_TUNNEL_RECT.y &&
+        tCar.y <= MOUNTAIN_TUNNEL_RECT.y + MOUNTAIN_TUNNEL_RECT.h);
+
+    const tLight = computeTrafficVehicleLightingState({
+      currentTimeMinutes: effectiveTimeMinutes,
+      vehicleKind: tCar.vehicleKind,
+      carClass: tCar.carClass,
+      headlightStyle: tCar.headlightStyle,
+      vehicleSeed: tCar.headlightSeed,
+      isInTunnel: inTunnelNow,
+      fogDensity: weather?.fogDensity,
+      rainIntensity: weather?.rainIntensity,
+      snowIntensity: weather?.snowIntensity,
+      requiresHeadlights: weather?.requiresHeadlights,
+      speed: tCar.speed,
+      abandonedForPlayer: tCar.abandonedForPlayer,
+      engineRunning: tCar.engineRunning,
+      isIdlingShopCar,
+    });
+    const carHeadlightsOn = tLight.headlightIntensity >= 0.24;
+    const carDrlOn = tLight.drlIntensity > 0.18;
+
+    const pitch = tCar.suspensionPitch ?? 0;
+    const spawnScale = 0.94 + 0.06 * visualAlpha;
+    const pitchScaleX = spawnScale * (1 - Math.abs(pitch) * 0.018);
+    const pitchScaleY = spawnScale * (1 + Math.abs(pitch) * 0.014);
+    const vibPhase = (tCar.wheelPhase ?? 0) + nowSec * 11;
+    const engineMicroBob =
+      !tCar.abandonedForPlayer && tCar.engineRunning !== false && tCar.speed > 12
+        ? Math.sin(vibPhase) * 0.32
+        : 0;
+
+    ctx.save();
+    ctx.globalAlpha *= visualAlpha;
+    ctx.translate(tCar.x, tCar.y + engineMicroBob);
+    ctx.rotate(carAngle);
+    ctx.scale(pitchScaleX, pitchScaleY);
+    ctx.rotate(-carAngle);
+    ctx.translate(-tCar.x, -tCar.y);
 
     if (tCar.vehicleKind === 'semi_truck') {
       drawTopDownTruckRig(ctx, {
@@ -15077,12 +15365,15 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         paintHex: tCar.paintHex || '#2563eb',
         isSoloRigid: false,
         hasTrailer: true,
-        trailerAngle: carAngle,
+        trailerAngle: baseRoadAngle,
         trailerHex: tCar.trailerHex ?? '#e2e8f0',
         trailerType: 'curtainsider',
-        headlightsOn: lighting.headlightsOn,
-        drlOn: !lighting.headlightsOn,
+        headlightsOn: carHeadlightsOn,
+        drlOn: carDrlOn,
         braking: Boolean(tCar.braking),
+        steerInput: steerTilt,
+        blinkerDir: tCar.blinkerDir ?? null,
+        blinkerOn: trafficBlinkOn,
       });
     } else if (tCar.vehicleKind === 'police') {
       const policeVariants: PoliceCruiserVariant[] = ['crafter', 'man_tge', 'passat', 'classic'];
@@ -15098,7 +15389,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         carAngle,
         Math.max(tCar.length, 84),
         nowSec,
-        lighting.headlightsOn,
+        carHeadlightsOn,
         false,
         Boolean(tCar.braking),
         tCar.policeVariant ?? fallbackVariant
@@ -15112,8 +15403,12 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         angle: carAngle,
         paintHex: tCar.paintHex,
         carClass: 'suv',
-        headlightsOn: lighting.headlightsOn,
+        headlightsOn: carHeadlightsOn,
+        drlOn: carDrlOn,
         braking: tCar.braking,
+        steerInput: steerTilt,
+        blinkerDir: tCar.blinkerDir ?? null,
+        blinkerOn: trafficBlinkOn,
       });
       // Amber municipal beacon
       ctx.save();
@@ -15132,25 +15427,13 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         paintHex: tCar.paintHex || '#ef4444',
         motoCategory: 'motorcycle_brand',
         occupied: !tCar.abandonedForPlayer,
-        headlightsOn: lighting.headlightsOn,
+        headlightsOn: carHeadlightsOn,
+        drlOn: carDrlOn,
         braking: tCar.braking,
+        steerInput: steerTilt,
         plateNumber: tCar.plateNumber,
       });
     } else {
-      const isIdlingShopCar =
-        Boolean(tCar.isShopStanding && tCar.standingKind === 'idling_unattended' && !tCar.abandonedForPlayer);
-      const isOccupiedShopCar =
-        Boolean(tCar.isShopStanding && tCar.standingKind === 'occupied_waiting' && !tCar.abandonedForPlayer);
-      const isForcedRideCar = Boolean(forcedRideCarId && forcedRideCarId === tCar.id);
-      const carHeadlightsOn =
-        !tCar.abandonedForPlayer &&
-        tCar.engineRunning !== false &&
-        (lighting.headlightsOn || isIdlingShopCar);
-      const carDrlOn =
-        !tCar.abandonedForPlayer &&
-        tCar.engineRunning !== false &&
-        !carHeadlightsOn;
-
       drawTopDownCar(ctx, {
         x: tCar.x,
         y: tCar.y,
@@ -15162,6 +15445,9 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         headlightsOn: carHeadlightsOn,
         drlOn: carDrlOn,
         braking: tCar.braking,
+        steerInput: steerTilt,
+        blinkerDir: tCar.blinkerDir ?? null,
+        blinkerOn: trafficBlinkOn,
         highlight: isIdlingShopCar || isForcedRideCar,
         highlightColor: isIdlingShopCar
           ? 'rgba(52, 211, 153, 0.85)'
@@ -15170,18 +15456,20 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
             : undefined,
       });
 
-      // Subtle animated exhaust puff behind idling unattended shop cars ("auto odpalone")
-      if (isIdlingShopCar) {
+      // Subtle animated exhaust puff behind idling unattended shop cars ("auto odpalone") or accelerating vehicles
+      if (isIdlingShopCar || (!tCar.abandonedForPlayer && tCar.engineRunning !== false && tCar.speed > 90)) {
+        const speedNorm = Math.min(1, tCar.speed / 320);
+        const puffAlphaBase = isIdlingShopCar ? 0.36 : 0.14 + speedNorm * 0.12;
         ctx.save();
         ctx.translate(tCar.x, tCar.y);
         ctx.rotate(carAngle);
         for (let p = 0; p < 2; p++) {
-          const phase = (nowSec * 1.6 + p * 0.5) % 1;
-          const px = -tCar.length / 2 - 5 - phase * 16;
+          const phase = (nowSec * (isIdlingShopCar ? 1.6 : 2.8) + p * 0.5) % 1;
+          const px = -tCar.length / 2 - 5 - phase * (isIdlingShopCar ? 16 : 22);
           const py = tCar.width * 0.25 + Math.sin(phase * 4 + p) * 2.5;
-          ctx.fillStyle = `rgba(226, 232, 240, ${(1 - phase) * 0.36})`;
+          ctx.fillStyle = `rgba(226, 232, 240, ${(1 - phase) * puffAlphaBase})`;
           ctx.beginPath();
-          ctx.arc(px, py, 2.6 + phase * 4.2, 0, Math.PI * 2);
+          ctx.arc(px, py, 2.4 + phase * 3.8, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
@@ -15450,6 +15738,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         );
       }
     }
+    ctx.restore();
   }
 
   // ========================
@@ -16804,7 +17093,12 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
   // ========================
   if (lighting.ambientAlpha > 0.01) {
     ctx.fillStyle = `rgba(${lighting.ambientR}, ${lighting.ambientG}, ${lighting.ambientB}, ${lighting.ambientAlpha})`;
-    ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+    ctx.fillRect(
+      WORLD_X_MIN - 1000,
+      WORLD_Y_MIN - 1000,
+      WORLD_W - WORLD_X_MIN + 2000,
+      WORLD_H - WORLD_Y_MIN + 2000
+    );
   }
 
   // Soft glow expansion around light sources during cannabis or amphetamine stimulation,
@@ -16883,57 +17177,6 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       ctx.fill();
     }
 
-    // Traffic headlight cones (rotates properly for both East-West and North-South corridors)
-    if (lighting.headlightsOn || weather?.requiresHeadlights) {
-      const trafficBeamAlpha = Math.max(
-        0.5 * lighting.lampIntensity,
-        weather?.fogDensity ? 0.28 : weather?.requiresHeadlights ? 0.2 : 0
-      );
-      for (const tCar of trafficCars) {
-        if (tCar.abandonedForPlayer || tCar.engineRunning === false) continue;
-        const carAngle =
-          typeof tCar.customAngle === 'number'
-            ? tCar.customAngle
-            : tCar.axis === 'ns'
-              ? tCar.lane === 0
-                ? -Math.PI / 2
-                : Math.PI / 2
-              : tCar.lane === 0
-                ? Math.PI
-                : 0;
-        ctx.save();
-        ctx.translate(tCar.x, tCar.y);
-        ctx.rotate(carAngle);
-        const frontX = tCar.length / 2;
-        for (const offset of [-tCar.width * 0.28, tCar.width * 0.28]) {
-          const coneGrad = ctx.createLinearGradient(frontX, offset, frontX + 135, offset);
-          coneGrad.addColorStop(0, `rgba(254, 252, 232, ${trafficBeamAlpha})`);
-          coneGrad.addColorStop(1, 'rgba(254, 252, 232, 0)');
-          ctx.fillStyle = coneGrad;
-          ctx.beginPath();
-          ctx.moveTo(frontX, offset - 3);
-          ctx.lineTo(frontX + 135, offset - 24);
-          ctx.lineTo(frontX + 135, offset + 24);
-          ctx.lineTo(frontX, offset + 3);
-          ctx.closePath();
-          ctx.fill();
-
-          // Soft halation bloom around headlight lenses when high
-          if (cannabisCi > 0.14) {
-            const haloR = 16 + cannabisCi * 20;
-            const halo = ctx.createRadialGradient(frontX, offset, 1, frontX, offset, haloR);
-            halo.addColorStop(0, `rgba(255, 250, 215, ${0.26 * cannabisCi})`);
-            halo.addColorStop(1, 'rgba(255, 250, 215, 0)');
-            ctx.fillStyle = halo;
-            ctx.beginPath();
-            ctx.arc(frontX, offset, haloR, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-        ctx.restore();
-      }
-    }
-
     ctx.restore();
   } else {
     // Daytime soft halation bloom around indoor lamps & bright lamps during cannabis or amphetamine stimulation
@@ -16975,44 +17218,224 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       }
       ctx.restore();
     }
+  }
 
-    if (weather?.requiresHeadlights) {
-    // Daytime fog / rain / snow traffic low-beam cones
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    const dayWeatherBeamAlpha = weather.fogDensity > 0.35 ? 0.3 : 0.2;
-    for (const tCar of trafficCars) {
-      if (tCar.abandonedForPlayer || tCar.engineRunning === false) continue;
-      const carAngle =
-        typeof tCar.customAngle === 'number'
-          ? tCar.customAngle
-          : tCar.axis === 'ns'
-            ? tCar.lane === 0
-              ? -Math.PI / 2
-              : Math.PI / 2
-            : tCar.lane === 0
-              ? Math.PI
-              : 0;
-      ctx.save();
-      ctx.translate(tCar.x, tCar.y);
-      ctx.rotate(carAngle);
-      const frontX = tCar.length / 2;
-      for (const offset of [-tCar.width * 0.28, tCar.width * 0.28]) {
-        const coneGrad = ctx.createLinearGradient(frontX, offset, frontX + 125, offset);
-        coneGrad.addColorStop(0, `rgba(254, 252, 232, ${dayWeatherBeamAlpha})`);
-        coneGrad.addColorStop(1, 'rgba(254, 252, 232, 0)');
-        ctx.fillStyle = coneGrad;
-        ctx.beginPath();
-        ctx.moveTo(frontX, offset - 3);
-        ctx.lineTo(frontX + 125, offset - 22);
-        ctx.lineTo(frontX + 125, offset + 22);
-        ctx.lineTo(frontX, offset + 3);
-        ctx.closePath();
-        ctx.fill();
+  // Unified 24h Time-of-Day Dynamic Traffic Headlights, DRL, High-Beams & Taillights (within 20 km radius, viewport-culled)
+  {
+    const visibleTraffic: LiveTrafficCar[] = [];
+    for (let i = 0; i < trafficCars.length; i++) {
+      const tc = trafficCars[i];
+      if (
+        tc.abandonedForPlayer ||
+        tc.engineRunning === false ||
+        (tc.visualAlpha ?? 1) <= 0.02 ||
+        tc.x < visMinX - 360 ||
+        tc.x > visMaxX + 360 ||
+        tc.y < visMinY - 360 ||
+        tc.y > visMaxY + 360
+      ) {
+        continue;
       }
-      ctx.restore();
+      visibleTraffic.push(tc);
     }
-    ctx.restore();
+
+    if (visibleTraffic.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      for (let i = 0; i < visibleTraffic.length; i++) {
+        const tCar = visibleTraffic[i];
+        const visualAlpha = Math.max(0, Math.min(1, tCar.visualAlpha ?? 1));
+        const carAngle =
+          tCar.visualAngle ??
+          (typeof tCar.customAngle === 'number'
+            ? tCar.customAngle
+            : tCar.axis === 'ns'
+              ? tCar.lane === 0
+                ? -Math.PI / 2
+                : Math.PI / 2
+              : tCar.lane === 0
+                ? Math.PI
+                : 0);
+        const fwdX = Math.cos(carAngle);
+        const fwdY = Math.sin(carAngle);
+
+        // Check if inside illuminated urban corridor or tunnel
+        const inTunnelNow =
+          (tCar.x >= CITY_TUNNEL_RECT.x &&
+            tCar.x <= CITY_TUNNEL_RECT.x + CITY_TUNNEL_RECT.w &&
+            tCar.y >= CITY_TUNNEL_RECT.y &&
+            tCar.y <= CITY_TUNNEL_RECT.y + CITY_TUNNEL_RECT.h) ||
+          (tCar.x >= MOUNTAIN_TUNNEL_RECT.x &&
+            tCar.x <= MOUNTAIN_TUNNEL_RECT.x + MOUNTAIN_TUNNEL_RECT.w &&
+            tCar.y >= MOUNTAIN_TUNNEL_RECT.y &&
+            tCar.y <= MOUNTAIN_TUNNEL_RECT.y + MOUNTAIN_TUNNEL_RECT.h);
+
+        let isLitUrbanArea = false;
+        for (let li = 0; li < STREETLAMPS.length; li++) {
+          const sl = STREETLAMPS[li];
+          const dxL = sl.x - tCar.x;
+          const dyL = sl.y - tCar.y;
+          if (dxL * dxL + dyL * dyL <= 240 * 240) {
+            isLitUrbanArea = true;
+            break;
+          }
+        }
+
+        // Check closest vehicle/player ahead in beam cone to smoothly dip night high beams
+        let oncomingDistPx = 9999;
+        const pDx = (playerVehicle ? playerVehicle.x : player.x) - tCar.x;
+        const pDy = (playerVehicle ? playerVehicle.y : player.y) - tCar.y;
+        const pFwd = pDx * fwdX + pDy * fwdY;
+        const pLat = Math.abs(-pDx * fwdY + pDy * fwdX);
+        if (pFwd > 20 && pFwd < 780 && pLat < 160) {
+          oncomingDistPx = pFwd;
+        }
+        for (let j = 0; j < visibleTraffic.length; j++) {
+          if (i === j) continue;
+          const other = visibleTraffic[j];
+          const oDx = other.x - tCar.x;
+          const oDy = other.y - tCar.y;
+          const oFwd = oDx * fwdX + oDy * fwdY;
+          if (oFwd > 20 && oFwd < oncomingDistPx) {
+            const oLat = Math.abs(-oDx * fwdY + oDy * fwdX);
+            if (oLat < 150) {
+              oncomingDistPx = oFwd;
+            }
+          }
+        }
+
+        const isIdlingShopCar = Boolean(tCar.isShopStanding && tCar.standingKind === 'idling_unattended');
+        const tLight = computeTrafficVehicleLightingState({
+          currentTimeMinutes: effectiveTimeMinutes,
+          vehicleKind: tCar.vehicleKind,
+          carClass: tCar.carClass,
+          headlightStyle: tCar.headlightStyle,
+          vehicleSeed: tCar.headlightSeed,
+          isInTunnel: inTunnelNow,
+          isLitUrbanArea,
+          oncomingDistPx,
+          fogDensity: weather?.fogDensity,
+          rainIntensity: weather?.rainIntensity,
+          snowIntensity: weather?.snowIntensity,
+          requiresHeadlights: weather?.requiresHeadlights,
+          speed: tCar.speed,
+          abandonedForPlayer: tCar.abandonedForPlayer,
+          engineRunning: tCar.engineRunning,
+          isIdlingShopCar,
+        });
+
+        const isSemi = tCar.vehicleKind === 'semi_truck';
+        const isMoto = tCar.vehicleKind === 'motorcycle';
+        const isPolice = tCar.vehicleKind === 'police';
+        const effLen = isPolice ? Math.max(tCar.length, 84) : tCar.length;
+        const frontX = isSemi ? 28.5 : isMoto ? 20 : effLen / 2 - 1;
+        const rearX = isSemi ? -139 : isMoto ? -22 : -effLen / 2;
+        const lightOffsets = isMoto
+          ? [0]
+          : isSemi
+            ? [-12.6, 12.6]
+            : [-tCar.width * 0.28, tCar.width * 0.28];
+
+        ctx.save();
+        ctx.translate(tCar.x, tCar.y);
+        ctx.rotate(carAngle);
+
+        // 1. Forward Headlight Cones & DRL Glints
+        const mainConeAlpha = Math.min(
+          0.62,
+          (tLight.headlightIntensity * 0.54 + (inTunnelNow ? 0.08 : 0)) *
+            visualAlpha *
+            (1 + cannabisCi * 0.28 - amphCrash * 0.2)
+        );
+        const drlSparkAlpha = Math.min(0.45, tLight.drlIntensity * 0.26 * visualAlpha);
+
+        for (const offset of lightOffsets) {
+          if (mainConeAlpha > 0.025) {
+            const reach = tLight.beamLengthPx;
+            const spread = tLight.beamHalfWidthPx;
+            const coneGrad = ctx.createLinearGradient(frontX, offset, frontX + reach, offset);
+            coneGrad.addColorStop(0, `rgba(${tLight.beamColorRgb}, ${mainConeAlpha})`);
+            coneGrad.addColorStop(0.45, `rgba(${tLight.beamColorRgb}, ${(mainConeAlpha * 0.42).toFixed(3)})`);
+            coneGrad.addColorStop(1, `rgba(${tLight.beamColorRgb}, 0)`);
+            ctx.fillStyle = coneGrad;
+            ctx.beginPath();
+            ctx.moveTo(frontX, offset - (isMoto ? 2.5 : 3.2));
+            ctx.lineTo(frontX + reach, offset - spread);
+            ctx.lineTo(frontX + reach, offset + spread);
+            ctx.lineTo(frontX, offset + (isMoto ? 2.5 : 3.2));
+            ctx.closePath();
+            ctx.fill();
+
+            // Extra center high-beam throw on dark open roads at night
+            if (tLight.highBeamFactor > 0.12) {
+              const hbReach = reach * 1.24;
+              const hbAlpha = mainConeAlpha * 0.36 * tLight.highBeamFactor;
+              const hbGrad = ctx.createLinearGradient(frontX + 12, offset, frontX + hbReach, offset);
+              hbGrad.addColorStop(0, `rgba(${tLight.lensColorRgb}, ${hbAlpha.toFixed(3)})`);
+              hbGrad.addColorStop(1, `rgba(${tLight.lensColorRgb}, 0)`);
+              ctx.fillStyle = hbGrad;
+              ctx.beginPath();
+              ctx.moveTo(frontX + 12, offset - 2);
+              ctx.lineTo(frontX + hbReach, offset - spread * 0.62);
+              ctx.lineTo(frontX + hbReach, offset + spread * 0.62);
+              ctx.lineTo(frontX + 12, offset + 2);
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
+
+          // Headlamp lens flare & daytime LED DRL sparkle
+          const flareR = (isMoto ? 9 : 12) + tLight.headlightIntensity * 9 + cannabisCi * 14;
+          const flareAlpha = Math.max(drlSparkAlpha, mainConeAlpha * 0.68);
+          if (flareAlpha > 0.03) {
+            const halo = ctx.createRadialGradient(frontX, offset, 1, frontX, offset, flareR);
+            halo.addColorStop(0, `rgba(${tLight.lensColorRgb}, ${Math.min(0.65, flareAlpha)})`);
+            halo.addColorStop(1, `rgba(${tLight.lensColorRgb}, 0)`);
+            ctx.fillStyle = halo;
+            ctx.beginPath();
+            ctx.arc(frontX, offset, flareR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Semi-truck roof marker lamps in dusk/night/fog
+        if (isSemi && tLight.headlightIntensity > 0.28) {
+          ctx.fillStyle = `rgba(253, 224, 71, ${Math.min(0.7, tLight.headlightIntensity * 0.52 * visualAlpha)})`;
+          for (const my of [-10, 0, 10]) {
+            ctx.beginPath();
+            ctx.arc(17, my, 2.6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // 2. Rear Taillight & Brake Light Ground Spill
+        const tailGlowAlpha = Math.min(
+          0.62,
+          Math.max(tLight.taillightIntensity * 0.34, tCar.braking ? 0.46 : 0) * visualAlpha
+        );
+        if (tailGlowAlpha > 0.03) {
+          const tailOffsets = isMoto
+            ? [0]
+            : isSemi
+              ? [-15, 15]
+              : [-tCar.width * 0.3, tCar.width * 0.3];
+          const tailR = tCar.braking ? (isMoto ? 12 : 17) : isMoto ? 8 : 11;
+          for (const ty of tailOffsets) {
+            const tg = ctx.createRadialGradient(rearX - 2, ty, 1, rearX - 4, ty, tailR);
+            tg.addColorStop(0, `rgba(239, 68, 68, ${tailGlowAlpha})`);
+            tg.addColorStop(1, 'rgba(239, 68, 68, 0)');
+            ctx.fillStyle = tg;
+            ctx.beginPath();
+            ctx.arc(rearX - 4, ty, tailR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      ctx.restore();
     }
   }
 

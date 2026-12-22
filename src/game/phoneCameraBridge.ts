@@ -1,6 +1,13 @@
 import { GalleryPhoto, InstagramDetailId, InstagramMotifId } from './types';
 
-export type CameraAngleMode = 'auto_bright' | 'front_34' | 'side_profile' | 'cockpit_speed' | 'wide';
+export type CameraAngleMode =
+  | 'auto_bright'
+  | 'front_34'
+  | 'side_profile'
+  | 'cockpit_speed'
+  | 'cockpit_shot'
+  | 'top_down_2d'
+  | 'wide';
 
 export const CAMERA_ANGLE_META: Record<
   CameraAngleMode,
@@ -29,6 +36,18 @@ export const CAMERA_ANGLE_META: Record<
     shortLabel: 'Prędkość',
     hint: 'Kadr z aktualną prędkością km/h podczas jazdy',
     exposureLift: 0.12,
+  },
+  cockpit_shot: {
+    label: 'Zdjęcie kokpitu (wnętrze)',
+    shortLabel: 'Kokpit',
+    hint: 'Kadr wnętrza pojazdu: kierownica, deska rozdzielcza i zegary',
+    exposureLift: 0.15,
+  },
+  top_down_2d: {
+    label: 'Widok 2D z góry',
+    shortLabel: '2D z góry',
+    hint: 'Rzut sylwetki samochodu od góry do wykorzystania na mapie 2D',
+    exposureLift: 0.18,
   },
   wide: {
     label: 'Szeroki kadr scenerii',
@@ -222,6 +241,103 @@ export function generateStudioFallbackPhoto(opts: {
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
+  const bodyColor = opts.paintHex || '#ef4444';
+
+  if (opts.angle === 'top_down_2d') {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, outW, outH);
+    ctx.save();
+    ctx.translate(outW / 2, outH / 2);
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.roundRect(-165, -72, 330, 148, 38);
+    ctx.fill();
+    // Main chassis (facing right)
+    ctx.fillStyle = bodyColor;
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(-158, -68, 316, 136, 36);
+    ctx.fill();
+    ctx.stroke();
+    // Windshield + rear window
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.roundRect(14, -52, 58, 104, 14);
+    ctx.roundRect(-105, -50, 44, 100, 12);
+    ctx.fill();
+    // Roof panel
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath();
+    ctx.roundRect(-62, -48, 76, 96, 12);
+    ctx.fill();
+    // Headlights
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(144, -50, 10, 22);
+    ctx.fillRect(144, 28, 10, 22);
+    // Tail lights
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(-154, -48, 8, 22);
+    ctx.fillRect(-154, 26, 8, 22);
+    ctx.restore();
+    return canvas.toDataURL('image/jpeg', 0.85);
+  }
+
+  if (opts.angle === 'cockpit_shot') {
+    const sky = ctx.createLinearGradient(0, 0, 0, outH * 0.56);
+    sky.addColorStop(0, opts.isNight ? '#0f172a' : '#38bdf8');
+    sky.addColorStop(1, opts.isNight ? '#1e293b' : '#bae6fd');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, outW, outH * 0.56);
+    // Road horizon through windshield
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.moveTo(outW * 0.1, outH * 0.56);
+    ctx.lineTo(outW * 0.9, outH * 0.56);
+    ctx.lineTo(outW * 0.62, outH * 0.32);
+    ctx.lineTo(outW * 0.38, outH * 0.32);
+    ctx.closePath();
+    ctx.fill();
+    // Hood
+    ctx.fillStyle = bodyColor;
+    ctx.fillRect(0, outH * 0.5, outW, outH * 0.12);
+    // Dashboard
+    ctx.fillStyle = '#090d16';
+    ctx.beginPath();
+    ctx.moveTo(0, outH);
+    ctx.lineTo(0, outH * 0.6);
+    ctx.quadraticCurveTo(outW * 0.5, outH * 0.48, outW, outH * 0.6);
+    ctx.lineTo(outW, outH);
+    ctx.closePath();
+    ctx.fill();
+    // Digital cluster & MMI screen
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(110, outH * 0.63, 175, 76, 12);
+    ctx.roundRect(350, outH * 0.62, 160, 68, 10);
+    ctx.fill();
+    ctx.stroke();
+    // Steering wheel
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 16;
+    ctx.beginPath();
+    ctx.arc(198, outH * 0.86, 82, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(198, outH * 0.86, 82, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(198, outH * 0.86, 26, 0, Math.PI * 2);
+    ctx.fill();
+    return canvas.toDataURL('image/jpeg', 0.85);
+  }
+
   // Sky gradient with brighter directional glow for auto_bright
   const bg = ctx.createLinearGradient(0, 0, outW, outH);
   if (opts.isNight) {
@@ -248,7 +364,6 @@ export function generateStudioFallbackPhoto(opts: {
   ctx.fillRect(0, 0, outW, outH);
 
   // Stylized vehicle silhouette
-  const bodyColor = opts.paintHex || '#ef4444';
   ctx.save();
   ctx.translate(outW / 2, outH * 0.63);
   ctx.fillStyle = 'rgba(0,0,0,0.42)';

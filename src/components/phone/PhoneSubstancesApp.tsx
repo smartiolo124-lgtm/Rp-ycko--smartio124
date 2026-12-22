@@ -27,7 +27,9 @@ import {
   buyNaloxone,
   callEmergencyAmbulance,
   computeLiveHealthVitals,
+  dismissAutoDoseNotice,
   ensurePsychoactiveState,
+  takeMoreCravedSubstance,
   takePsychoactiveDose,
 } from '../../game/psychoactiveEngine';
 import { PhoneTransportMissionsPanel } from './PhoneTransportMissionsPanel';
@@ -124,6 +126,42 @@ export const PhoneSubstancesApp: React.FC<PhoneSubstancesAppProps> = ({
       {notice && (
         <div className="mx-2.5 mt-2 rounded-lg border border-amber-400/70 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100">
           {notice}
+        </div>
+      )}
+
+      {p.autoDoseNotice && (
+        <div className="mx-2.5 mt-2 flex items-center justify-between gap-2 rounded-lg border border-fuchsia-400/70 bg-fuchsia-950/90 px-2.5 py-1.5 text-[11px] text-fuchsia-100">
+          <span className="min-w-0 leading-snug">
+            {p.autoDoseNotice.icon} Zażyto małą dawkę: <strong>{p.autoDoseNotice.substanceName}</strong> ({p.autoDoseNotice.doseUnits} {p.autoDoseNotice.unitLabel})
+            {p.autoDoseNotice.costPln > 0 ? ` · Zakup -${p.autoDoseNotice.costPln} zł` : ''}
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                const res = takeMoreCravedSubstance(save, p.autoDoseNotice!.substanceId);
+                onUpdateSave(res.nextState);
+                setNotice(res.message);
+              }}
+              className="rounded-md bg-rose-600 px-2 py-1 text-[10px] font-extrabold text-white hover:bg-rose-500 cursor-pointer"
+            >
+              Zażyj więcej
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSave(dismissAutoDoseNotice(save))}
+              className="rounded px-1 text-[11px] opacity-75 hover:opacity-100 cursor-pointer"
+              aria-label="Zamknij"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
+      {p.unfulfilledCraving && (
+        <div className="mx-2.5 mt-2 rounded-lg border border-slate-400/70 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200">
+          🌫️ Silny głód ({p.unfulfilledCraving.icon} {p.unfulfilledCraving.substanceName}): {p.unfulfilledCraving.reason}
         </div>
       )}
 

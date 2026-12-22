@@ -116,6 +116,18 @@ export interface FaultDeterminationResult {
   compensationPln: number;
 }
 
+export type PlayerFaultStatementAnswer = 'admit' | 'deny' | 'unsure';
+
+export interface AccidentClaimBreakdown {
+  playerInjuryCompPln: number;
+  playerVehicleLossPln: number;
+  otherInjuryCompPln: number;
+  otherVehicleLossPln: number;
+  hospitalAutoPaidPln: number;
+  coveredByOc: boolean;
+  driverOutOfPocketOtherPln: number;
+}
+
 export interface AccidentReportRecord {
   id: string;
   reportNumber: string;
@@ -142,6 +154,14 @@ export interface AccidentReportRecord {
     ambulance: boolean;
     fire: boolean;
   };
+  servicesAutoDispatched?: boolean;
+  hospitalAutoPaid?: boolean;
+  hospitalAutoPaidPln?: number;
+  playerFaultAnswer?: PlayerFaultStatementAnswer | null;
+  driverClaimRequested?: boolean;
+  driverClaimPayoutPln?: number;
+  otherPartyClaimPaidPln?: number;
+  otherPartyClaimCoveredByOc?: boolean;
   legalOutcomeSummary: string;
   resolved: boolean;
 }
@@ -156,6 +176,7 @@ export interface HospitalizationState {
   injurySeverity: PlayerInjurySeverity;
   injuryLabel: string;
   treatmentCostPln: number;
+  hospitalAutoPaid?: boolean;
   cannotWork: boolean;
   cannotDrive: boolean;
   admittedDate: string;
@@ -174,6 +195,10 @@ export interface ActiveRoadAccidentScene {
   carId: string;
   carLabel: string;
   plateNumber: string;
+  carValuePln: number;
+  techDamagePct: number;
+  tireDamagePct: number;
+  hasValidOc: boolean;
   damageState: VehicleDamageState;
   seatbeltFastened: boolean;
   hasPassenger: boolean;
@@ -182,12 +207,22 @@ export interface ActiveRoadAccidentScene {
   passengerInjury?: OccupantInjuryResult;
   pedestrian?: PedestrianIncidentInfo;
   fault: FaultDeterminationResult;
+  baseFault: FaultDeterminationResult;
+  isHeadOn: boolean;
   isIntoxicated: boolean;
   airbagsDeployed: boolean;
   // Live post-crash state
   policeCalled: boolean;
   ambulanceCalled: boolean;
   fireCalled: boolean;
+  servicesAutoDispatched: boolean;
+  highDriverFaultRisk: boolean;
+  driverFaultProbabilityPct: number;
+  playerFaultAnswer: PlayerFaultStatementAnswer | null;
+  playerFaultStatementNote?: string;
+  driverClaimRequested: boolean;
+  otherPartyClaimSettled: boolean;
+  claimBreakdown: AccidentClaimBreakdown;
   stayedAtScene: boolean;
   startedAtMs: number;
   resolvedReport?: AccidentReportRecord;
@@ -1063,6 +1098,199 @@ export function determineVehicleCrashFault(params: {
   };
 }
 
+export function computeAccidentClaimBreakdown(params: {
+  severity: AccidentSeverity;
+  obstacleType: AccidentObstacleType;
+  carValuePln: number;
+  techDamagePct: number;
+  tireDamagePct: number;
+  playerInjury: OccupantInjuryResult;
+  fault: FaultDeterminationResult;
+  hasValidOc: boolean;
+  isIntoxicated: boolean;
+}): AccidentClaimBreakdown {
+  const {
+    severity,
+    obstacleType,
+    carValuePln,
+    techDamagePct,
+    tireDamagePct,
+    playerInjury,
+    fault,
+    hasValidOc,
+    isIntoxicated,
+  } = params;
+
+  const safeCarVal = Math.max(12000, carValuePln || 45000);
+  const lossFactor = clamp((techDamagePct + tireDamagePct * 0.35) / 100, 0, 0.9);
+  const playerVehicleLossPln =
+    techDamagePct > 0 || tireDamagePct > 0
+      ? Math.max(450, Math.round((safeCarVal * lossFactor) / 50) * 50)
+      : 0;
+
+  let baseInjuryComp = 0;
+  switch (playerInjury.severity) {
+    case 'critical':
+      baseInjuryComp = 42000;
+      break;
+    case 'unconscious':
+      baseInjuryComp = 24000;
+      break;
+    case 'severe':
+      baseInjuryComp = 16000;
+      break;
+    case 'limb_injury':
+      baseInjuryComp = 6500;
+      break;
+    case 'bruises':
+      baseInjuryComp = 1800;
+      break;
+    case 'none':
+    default:
+      baseInjuryComp = severity === 'scrape' ? 0 : 600;
+      break;
+  }
+  const playerInjuryCompPln = baseInjuryComp + Math.max(0, playerInjury.hospitalDays) * 750;
+
+  const driverLiable = fault.verdict === 'driver_fault' || fault.verdict === 'shared_fault';
+  const sharedFactor = fault.verdict === 'shared_fault' ? 0.5 : 1;
+
+  let otherInjuryCompPln = 0;
+  let otherVehicleLossPln = 0;
+  if (driverLiable && obstacleType !== 'curb') {
+    if (obstacleType === 'pedestrian') {
+      otherInjuryCompPln = Math.round(fault.compensationPln);
+      otherVehicleLossPln = Math.round(fault.compensationPln * 0.08);
+    } else if (obstacleType === 'building' || obstacleType === 'guardrail' || obstacleType === 'barrier') {
+      const infra =
+        severity === 'catastrophic' ? 9500 : severity === 'severe' ? 4800 : severity === 'moderate' ? 1800 : 900;
+      otherVehicleLossPln = Math.round(infra * sharedFactor);
+    } else {
+      const baseOtherInj =
+        severity === 'catastrophic' ? 18000 : severity === 'severe' ? 7500 : 1800;
+      const baseOtherVeh =
+        (obstacleType === 'truck' ? 28000 : obstacleType === 'bus' ? 24000 : 14000) *
+        (severity === 'catastrophic' ? 1.4 : severity === 'severe' ? 1.0 : 0.45);
+      otherInjuryCompPln = Math.round((baseOtherInj * sharedFactor) / 50) * 50;
+      otherVehicleLossPln = Math.round((baseOtherVeh * sharedFactor) / 50) * 50;
+    }
+  }
+
+  const coveredByOc = Boolean(driverLiable && hasValidOc && !isIntoxicated);
+  const driverOutOfPocketOtherPln = driverLiable
+    ? coveredByOc
+      ? 0
+      : otherInjuryCompPln + otherVehicleLossPln
+    : 0;
+
+  return {
+    playerInjuryCompPln,
+    playerVehicleLossPln,
+    otherInjuryCompPln,
+    otherVehicleLossPln,
+    hospitalAutoPaidPln: Math.max(0, playerInjury.treatmentCostPln),
+    coveredByOc,
+    driverOutOfPocketOtherPln,
+  };
+}
+
+export function applyPlayerFaultStatement(
+  scene: ActiveRoadAccidentScene,
+  answer: PlayerFaultStatementAnswer
+): ActiveRoadAccidentScene {
+  const base = scene.baseFault;
+  const overspeed = Math.max(0, Math.round(scene.speedKmh - scene.speedLimitKmh));
+  const hasDriverEvidence = base.evidence.some((ev) => ev.favors === 'driver');
+
+  let nextFault: FaultDeterminationResult = { ...base };
+  let note = '';
+
+  if (answer === 'admit') {
+    const verdict: FaultVerdictType =
+      base.verdict === 'shared_fault' ? 'shared_fault' : 'driver_fault';
+    const reducedFine =
+      !scene.isIntoxicated && scene.pedestrian?.injury !== 'fatal' && base.recommendedFinePln > 0
+        ? Math.round((base.recommendedFinePln * 0.85) / 50) * 50
+        : base.recommendedFinePln;
+    nextFault = {
+      ...base,
+      verdict,
+      verdictLabel: FAULT_VERDICT_LABELS[verdict],
+      recommendedFinePln: Math.max(verdict === 'driver_fault' ? 500 : 400, reducedFine),
+    };
+    note = !scene.isIntoxicated && reducedFine < base.recommendedFinePln
+      ? 'Przyznałeś się do winy — współpraca obniżyła mandat o 15%.'
+      : 'Przyznałeś się do spowodowania zdarzenia. Roszczenia kierowane są przeciwko Tobie.';
+  } else if (answer === 'deny') {
+    const hardEvidenceAgainst =
+      scene.isIntoxicated ||
+      overspeed > 22 ||
+      Boolean(scene.pedestrian?.onCrosswalk && overspeed > 8);
+    if (!hardEvidenceAgainst && (hasDriverEvidence || base.verdict === 'shared_fault' || (!scene.isHeadOn && overspeed <= 12))) {
+      const flippedVerdict: FaultVerdictType =
+        scene.obstacleType === 'pedestrian' ? 'pedestrian_fault' : 'no_driver_fault';
+      nextFault = {
+        ...base,
+        verdict: flippedVerdict,
+        verdictLabel: FAULT_VERDICT_LABELS[flippedVerdict],
+        summary:
+          flippedVerdict === 'pedestrian_fault'
+            ? 'Po złożeniu wyjaśnień i analizie dowodów uznano wyłączną winę pieszego.'
+            : 'Po złożeniu wyjaśnień i weryfikacji śladów wykluczono Twoją winę za wypadek.',
+        recommendedFinePln: 0,
+        recommendedPenaltyPoints: 0,
+        retainLicense: false,
+        criminalCase: false,
+        estimatedPrisonDays: 0,
+        compensationPln: 0,
+      };
+      note = 'Twoje wyjaśnienia zostały przyjęte — brak Twojej winy! Możesz wnioskować o zadośćuczynienie i zwrot strat pojazdu.';
+    } else if (!hardEvidenceAgainst && overspeed <= 22 && base.verdict === 'driver_fault') {
+      nextFault = {
+        ...base,
+        verdict: 'shared_fault',
+        verdictLabel: FAULT_VERDICT_LABELS.shared_fault,
+        summary: 'Policja uwzględniła część Twoich wyjaśnień — ustalono współwinę uczestników.',
+        recommendedFinePln: Math.max(500, Math.round((base.recommendedFinePln * 0.5) / 50) * 50),
+        recommendedPenaltyPoints: Math.max(4, Math.round(base.recommendedPenaltyPoints * 0.5)),
+        retainLicense: false,
+        criminalCase: false,
+        estimatedPrisonDays: 0,
+        compensationPln: Math.round(base.compensationPln * 0.5),
+      };
+      note = 'Policja uwzględniła część Twoich argumentów — zakwalifikowano zdarzenie jako współwinę.';
+    } else {
+      note = 'Policja odrzuciła odmowę winy na podstawie twardych dowodów (prędkość / trzeźwość / monitoring).';
+    }
+  } else {
+    note = 'Wybrano odpowiedź „Nie wiem” — policja oparła rozstrzygnięcie wyłącznie na dowodach z miejsca zdarzenia.';
+  }
+
+  const nextBreakdown = computeAccidentClaimBreakdown({
+    severity: scene.severity,
+    obstacleType: scene.obstacleType,
+    carValuePln: scene.carValuePln,
+    techDamagePct: scene.techDamagePct,
+    tireDamagePct: scene.tireDamagePct,
+    playerInjury: scene.playerInjury,
+    fault: nextFault,
+    hasValidOc: scene.hasValidOc,
+    isIntoxicated: scene.isIntoxicated,
+  });
+
+  return {
+    ...scene,
+    fault: nextFault,
+    playerFaultAnswer: answer,
+    playerFaultStatementNote: note,
+    claimBreakdown: nextBreakdown,
+    driverClaimRequested:
+      nextFault.verdict === 'no_driver_fault' || nextFault.verdict === 'pedestrian_fault'
+        ? scene.driverClaimRequested
+        : false,
+  };
+}
+
 // ============================================================================
 // 6. CREATE FULL ACCIDENT SCENE & APPLY IMMEDIATE DAMAGE / DEATH
 // ============================================================================
@@ -1275,6 +1503,34 @@ export function buildRoadAccidentScene(params: {
         locationLabel,
       });
 
+  const hasValidOc = Boolean(car?.ocPolicyActive ?? true);
+  const carValuePln = Math.max(12000, car?.currentValue || 45000);
+  const overspeedNow = Math.max(0, Math.round(speedKmh - speedLimitKmh));
+  const driverFaultProbabilityPct =
+    fault.verdict === 'driver_fault'
+      ? isIntoxicated
+        ? 96
+        : clamp(Math.round(70 + overspeedNow * 0.6 + (isHeadOn ? 12 : 0)), 65, 96)
+      : fault.verdict === 'shared_fault'
+        ? 58
+        : clamp(Math.round(18 + overspeedNow * 0.4), 10, 42);
+  const highDriverFaultRisk =
+    fault.verdict === 'driver_fault' ||
+    fault.verdict === 'shared_fault' ||
+    driverFaultProbabilityPct >= 55;
+
+  const claimBreakdown = computeAccidentClaimBreakdown({
+    severity: physics.severity,
+    obstacleType,
+    carValuePln,
+    techDamagePct: physics.techDamagePct,
+    tireDamagePct: physics.tireDamagePct,
+    playerInjury,
+    fault,
+    hasValidOc,
+    isIntoxicated,
+  });
+
   const scene: ActiveRoadAccidentScene = {
     id: uid('acc'),
     severity: physics.severity,
@@ -1287,6 +1543,10 @@ export function buildRoadAccidentScene(params: {
     carId: car?.id || '',
     carLabel,
     plateNumber,
+    carValuePln,
+    techDamagePct: physics.techDamagePct,
+    tireDamagePct: physics.tireDamagePct,
+    hasValidOc,
     damageState: physics.damageState,
     seatbeltFastened,
     hasPassenger,
@@ -1295,11 +1555,25 @@ export function buildRoadAccidentScene(params: {
     passengerInjury,
     pedestrian: pedInfo,
     fault,
+    baseFault: fault,
+    isHeadOn,
     isIntoxicated,
     airbagsDeployed: physics.airbagsDeployed,
-    policeCalled: Boolean(pedInfo && (pedInfo.injury === 'fatal' || pedInfo.injury === 'critical')),
-    ambulanceCalled: Boolean(pedInfo && (pedInfo.injury === 'fatal' || pedInfo.injury === 'critical' || pedInfo.injury === 'unconscious')),
-    fireCalled: false,
+    // Emergency services are dispatched automatically upon car accident
+    policeCalled: true,
+    ambulanceCalled: true,
+    fireCalled: Boolean(
+      physics.damageState.needsFireBrigade ||
+        physics.severity === 'severe' ||
+        physics.severity === 'catastrophic'
+    ),
+    servicesAutoDispatched: true,
+    highDriverFaultRisk,
+    driverFaultProbabilityPct,
+    playerFaultAnswer: null,
+    driverClaimRequested: false,
+    otherPartyClaimSettled: false,
+    claimBreakdown,
     stayedAtScene: false,
     startedAtMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
   };
@@ -1457,30 +1731,84 @@ export function finalizeRoadAccidentScene(
 
   legal.status = deriveLegalStatusLocal(legal, save.currentDate);
 
-  // Hospitalization & recovery if player injured
+  // Automatic Hospital / Treatment Payment & Bidirectional Claims Settlement
   let nextHospitalization: HospitalizationState | null | undefined = save.hospitalization;
   let nextBank = typeof next.bankBalance === 'number' ? next.bankBalance : next.balance;
-  if (!fled && (scene.playerInjury.hospitalDays > 0 || scene.playerInjury.recoveryDays > 0)) {
-    const cost = scene.playerInjury.treatmentCostPln;
-    if (cost > 0) {
-      nextBank = Math.round((nextBank - cost) * 100) / 100;
+  const hospitalCostPln = Math.max(0, scene.playerInjury.treatmentCostPln);
+  let hospitalAutoPaid = false;
+  let hospitalAutoPaidPln = 0;
+
+  if (!fled && (scene.playerInjury.hospitalDays > 0 || scene.playerInjury.recoveryDays > 0 || hospitalCostPln > 0)) {
+    if (hospitalCostPln > 0) {
+      nextBank = Math.round((nextBank - hospitalCostPln) * 100) / 100;
+      hospitalAutoPaid = true;
+      hospitalAutoPaidPln = hospitalCostPln;
     }
-    nextHospitalization = {
-      active: true,
-      phase: scene.playerInjury.hospitalDays > 0 ? 'hospital' : 'recovery',
-      hospitalDaysRemaining: scene.playerInjury.hospitalDays,
-      recoveryDaysRemaining: scene.playerInjury.recoveryDays,
-      totalHospitalDays: scene.playerInjury.hospitalDays,
-      totalRecoveryDays: scene.playerInjury.recoveryDays,
-      injurySeverity: scene.playerInjury.severity,
-      injuryLabel: scene.playerInjury.label,
-      treatmentCostPln: cost,
-      cannotWork: scene.playerInjury.cannotWork,
-      cannotDrive: scene.playerInjury.cannotDrive,
-      admittedDate: save.currentDate,
-      reason: `Wypadek na ${scene.locationLabel} (${OBSTACLE_LABELS[scene.obstacleType]})`,
-    };
+    if (scene.playerInjury.hospitalDays > 0 || scene.playerInjury.recoveryDays > 0) {
+      nextHospitalization = {
+        active: true,
+        phase: scene.playerInjury.hospitalDays > 0 ? 'hospital' : 'recovery',
+        hospitalDaysRemaining: scene.playerInjury.hospitalDays,
+        recoveryDaysRemaining: scene.playerInjury.recoveryDays,
+        totalHospitalDays: scene.playerInjury.hospitalDays,
+        totalRecoveryDays: scene.playerInjury.recoveryDays,
+        injurySeverity: scene.playerInjury.severity,
+        injuryLabel: scene.playerInjury.label,
+        treatmentCostPln: hospitalCostPln,
+        hospitalAutoPaid: true,
+        cannotWork: scene.playerInjury.cannotWork,
+        cannotDrive: scene.playerInjury.cannotDrive,
+        admittedDate: save.currentDate,
+        reason: `Wypadek na ${scene.locationLabel} (${OBSTACLE_LABELS[scene.obstacleType]})`,
+      };
+    }
   }
+
+  let driverClaimPayoutPln = 0;
+  let otherPartyClaimPaidPln = 0;
+  let otherPartyClaimCoveredByOc = false;
+  const claimsNotes: string[] = [];
+
+  if (hospitalAutoPaid && hospitalAutoPaidPln > 0) {
+    claimsNotes.push(`Szpital opłacony automatycznie: -${formatPLN(hospitalAutoPaidPln)}`);
+  }
+
+  if (!fled) {
+    const fVerdict = scene.fault.verdict;
+    const isNotPlayerFault = fVerdict === 'no_driver_fault' || fVerdict === 'pedestrian_fault';
+    if (isNotPlayerFault && scene.driverClaimRequested) {
+      driverClaimPayoutPln =
+        scene.claimBreakdown.playerInjuryCompPln + scene.claimBreakdown.playerVehicleLossPln;
+      if (driverClaimPayoutPln > 0) {
+        nextBank = Math.round((nextBank + driverClaimPayoutPln) * 100) / 100;
+        claimsNotes.push(
+          `Wypłacono zadośćuczynienie + straty pojazdu: +${formatPLN(driverClaimPayoutPln)}`
+        );
+      }
+    } else if (!isNotPlayerFault) {
+      const otherTotal =
+        scene.claimBreakdown.otherInjuryCompPln + scene.claimBreakdown.otherVehicleLossPln;
+      if (otherTotal > 0) {
+        if (scene.claimBreakdown.coveredByOc) {
+          otherPartyClaimCoveredByOc = true;
+          claimsNotes.push(
+            `Roszczenie poszkodowanego (${formatPLN(otherTotal)}) pokryte z polisy OC`
+          );
+        } else {
+          otherPartyClaimPaidPln = otherTotal;
+          nextBank = Math.round((nextBank - otherTotal) * 100) / 100;
+          claimsNotes.push(
+            `Roszczenie poszkodowanego (zadośćuczynienie + straty pojazdu): -${formatPLN(otherTotal)}`
+          );
+        }
+      }
+    }
+  }
+
+  const fullSummary =
+    claimsNotes.length > 0
+      ? `${legalOutcomeSummary} ${claimsNotes.join(' · ')}.`
+      : legalOutcomeSummary;
 
   const report: AccidentReportRecord = {
     id: scene.id,
@@ -1508,7 +1836,15 @@ export function finalizeRoadAccidentScene(
       ambulance: scene.ambulanceCalled || scene.playerInjury.hospitalDays > 0,
       fire: scene.fireCalled || scene.damageState.needsFireBrigade,
     },
-    legalOutcomeSummary,
+    servicesAutoDispatched: scene.servicesAutoDispatched,
+    hospitalAutoPaid,
+    hospitalAutoPaidPln,
+    playerFaultAnswer: scene.playerFaultAnswer,
+    driverClaimRequested: scene.driverClaimRequested,
+    driverClaimPayoutPln,
+    otherPartyClaimPaidPln,
+    otherPartyClaimCoveredByOc,
+    legalOutcomeSummary: fullSummary,
     resolved: true,
   };
 
@@ -1516,7 +1852,7 @@ export function finalizeRoadAccidentScene(
     id: uid('ev'),
     date: save.currentDate,
     title: `${ACCIDENT_SEVERITY_LABELS[scene.severity]} (${reportNumber})`,
-    description: `${OBSTACLE_LABELS[scene.obstacleType]} na ${scene.locationLabel}. ${legalOutcomeSummary}`,
+    description: `${OBSTACLE_LABELS[scene.obstacleType]} na ${scene.locationLabel}. ${fullSummary}`,
     tone: fled || scene.fault.verdict === 'driver_fault' ? 'warning' : 'neutral',
   };
 
@@ -1533,7 +1869,7 @@ export function finalizeRoadAccidentScene(
   return {
     nextState: next,
     report,
-    message: legalOutcomeSummary,
+    message: fullSummary,
     shouldTriggerPoliceChase,
   };
 }

@@ -10,6 +10,7 @@ import {
   subscribeAudioVolumeSettings,
   toggleAudioChannelMute,
 } from './audioSettings';
+import { createPsyFilterInsert } from './psychoactiveAudio';
 
 // Web Audio API Sound Effects & Ambient Background Music Engine
 
@@ -53,12 +54,14 @@ class GameSoundEngine {
     if (this.ctx && !this.musicGain) {
       this.musicGain = this.ctx.createGain();
       this.musicGain.gain.value = getAudioChannelGain('music') * 0.35;
-      this.musicGain.connect(this.ctx.destination);
+      const psyMusicIn = createPsyFilterInsert(this.ctx, this.ctx.destination);
+      this.musicGain.connect(psyMusicIn);
     }
     if (this.ctx && !this.sfxGain) {
       this.sfxGain = this.ctx.createGain();
       this.sfxGain.gain.value = getAudioChannelGain('sfx');
-      this.sfxGain.connect(this.ctx.destination);
+      const psySfxIn = createPsyFilterInsert(this.ctx, this.ctx.destination);
+      this.sfxGain.connect(psySfxIn);
     }
   }
 

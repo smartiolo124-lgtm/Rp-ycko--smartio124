@@ -13,6 +13,7 @@ import {
   ZapOff,
 } from 'lucide-react';
 import { GalleryPhoto, SaveGame } from '../../game/types';
+import { saveVehiclePhoto } from '../../game/vehiclePhotosDb';
 import {
   CAMERA_ANGLE_META,
   CameraAngleMode,
@@ -38,6 +39,8 @@ const ANGLE_ORDER: CameraAngleMode[] = [
   'front_34',
   'side_profile',
   'cockpit_speed',
+  'cockpit_shot',
+  'top_down_2d',
   'wide',
 ];
 
@@ -68,6 +71,7 @@ export const PhoneCameraApp: React.FC<PhoneCameraAppProps> = ({
   const [flashAnim, setFlashAnim] = useState<boolean>(false);
   const [brightNotice, setBrightNotice] = useState<string | null>(null);
   const [capturedItem, setCapturedItem] = useState<GalleryPhoto | null>(null);
+  const [vehicleAssignNotice, setVehicleAssignNotice] = useState<string | null>(null);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -109,7 +113,12 @@ export const PhoneCameraApp: React.FC<PhoneCameraAppProps> = ({
             const src = ctxNow.canvas;
             const outW = pv.width;
             const outH = pv.height;
-            const cropScale = angle === 'wide' ? 0.88 : angle === 'cockpit_speed' ? 0.72 : 0.56;
+            const cropScale =
+              angle === 'wide' || angle === 'top_down_2d'
+                ? 0.88
+                : angle === 'cockpit_speed' || angle === 'cockpit_shot'
+                  ? 0.74
+                  : 0.56;
             const cropW = Math.min(src.width, Math.round(src.width * cropScale));
             const cropH = Math.min(src.height, Math.round(cropW * (outH / outW)));
 
@@ -178,6 +187,7 @@ export const PhoneCameraApp: React.FC<PhoneCameraAppProps> = ({
   };
 
   const handleTakePhoto = () => {
+    setVehicleAssignNotice(null);
     const angleMeta = CAMERA_ANGLE_META[angle];
     const hasCarContext = liveCtx.hasNearbyCar || liveCtx.isDriving || Boolean(activeGarageCar);
 
@@ -445,6 +455,46 @@ export const PhoneCameraApp: React.FC<PhoneCameraAppProps> = ({
     onOpenInstagram();
   };
 
+  const handleAssignPhotoToActiveVehicle = async (slot: 'cockpit' | 'top_down') => {
+    if (!capturedItem || !activeGarageCar) return;
+    try {
+      await saveVehiclePhoto({
+        vehicleId: activeGarageCar.id,
+        slot,
+        dataUrl: capturedItem.dataUrl,
+        fileName: `${slot}_${Date.now()}.jpg`,
+        width: 640,
+        height: 360,
+      });
+      const prevCfg = save.customVehicleScenery?.[activeGarageCar.id] ?? {
+        cockpitApplied: false,
+        topDownApplied: false,
+        topDownRotationDeg: 0 as const,
+      };
+      onUpdateSave({
+        ...save,
+        customVehicleScenery: {
+          ...(save.customVehicleScenery || {}),
+          [activeGarageCar.id]: {
+            ...prevCfg,
+            cockpitApplied: slot === 'cockpit' ? true : prevCfg.cockpitApplied,
+            cockpitPhotoSaved: slot === 'cockpit' ? true : prevCfg.cockpitPhotoSaved,
+            topDownApplied: slot === 'top_down' ? true : prevCfg.topDownApplied,
+            topDownPhotoSaved: slot === 'top_down' ? true : prevCfg.topDownPhotoSaved,
+            savedPermanentlyAt: Date.now(),
+          },
+        },
+      });
+      setVehicleAssignNotice(
+        slot === 'cockpit'
+          ? `Ustawiono jako kokpit w: ${fallbackCarLabel}`
+          : `Ustawiono jako widok 2D z góry w: ${fallbackCarLabel}`
+      );
+    } catch {
+      setVehicleAssignNotice('Nie udało się przypisać zdjęcia do pojazdu.');
+    }
+  };
+
   // Post-capture review sheet
   if (capturedItem) {
     const playableUrl =
@@ -517,6 +567,33 @@ export const PhoneCameraApp: React.FC<PhoneCameraAppProps> = ({
               {capturedItem.locationLabel || 'Centrum'} · {capturedItem.scenery}
             </p>
           </div>
+
+          {capturedItem.mediaType === 'photo' && activeGarageCar && (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-2.5 space-y-2">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Użyj dla pojazdu: {fallbackCarLabel}
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleAssignPhotoToActiveVehicle('cockpit')}
+                  className="min-h-[38px] rounded-xl border border-sky-500/50 bg-sky-950/60 hover:bg-sky-900/70 px-2 text-[10px] font-bold text-sky-200 cursor-pointer"
+                >
+                  🚗 Ustaw jako kokpit auta
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleAssignPhotoToActiveVehicle('top_down')}
+                  className="min-h-[38px] rounded-xl border border-emerald-500/50 bg-emerald-950/60 hover:bg-emerald-900/70 px-2 text-[10px] font-bold text-emerald-200 cursor-pointer"
+                >
+                  🛰️ Ustaw jako 2D z góry auta
+                </button>
+              </div>
+              {vehicleAssignNotice && (
+                <p className="text-[10px] font-semibold text-emerald-300">{vehicleAssignNotice}</p>
+              )}
+            </div>
+          )}
 
           <button
             type="button"

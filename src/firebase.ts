@@ -6,21 +6,26 @@ import {
   getFirestore,
   initializeFirestore,
   memoryLocalCache,
+  type FirestoreSettings,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
 function createFirestoreInstance() {
+  const settings: FirestoreSettings = {
+    localCache: memoryLocalCache(),
+    ignoreUndefinedProperties: true,
+    ...(typeof window !== 'undefined'
+      ? {
+          experimentalForceLongPolling: true,
+          experimentalLongPollingOptions: { timeoutSeconds: 15 },
+        }
+      : {}),
+  };
+
   try {
-    return initializeFirestore(
-      app,
-      {
-        experimentalAutoDetectLongPolling: true,
-        localCache: memoryLocalCache(),
-      },
-      firebaseConfig.firestoreDatabaseId
-    );
+    return initializeFirestore(app, settings, firebaseConfig.firestoreDatabaseId);
   } catch {
     return getFirestore(app, firebaseConfig.firestoreDatabaseId);
   }
@@ -83,34 +88,46 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-let connectionTested = false;
+export function isFirestoreOfflineError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error ? String((error as { code?: unknown }).code || '') : '';
+  const message =
+    'message' in error ? String((error as { message?: unknown }).message || '').toLowerCase() : '';
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    message.includes('the client is offline') ||
+    message.includes('could not reach cloud firestore backend')
+  );
+}
 
-export async function testFirestoreConnection(): Promise<void> {
-  if (connectionTested) return;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+let connectionTested = false;
+let onlineListenerRegistered = false;
+
+export async function testFirestoreConnection(): Promise<boolean> {
+  if (typeof window !== 'undefined' && !onlineListenerRegistered) {
+    onlineListenerRegistered = true;
+    window.addEventListener('online', () => {
+      connectionTested = false;
+    });
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
+  if (connectionTested) return true;
   connectionTested = true;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
+    return true;
   } catch (error) {
-    // Permission-denied proves the Firestore backend IS reachable; only warn if truly offline.
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      await new Promise((resolve) => setTimeout(resolve, 2500));
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      try {
-        await getDocFromServer(doc(db, 'test', 'connection'));
-      } catch (retryError) {
-        if (retryError instanceof Error && retryError.message.includes('the client is offline')) {
-          console.warn(
-            'Firestore backend is currently unreachable; continuing in offline mode until connection resumes.'
-          );
-        }
-      }
+    // Permission-denied proves the Firestore backend IS reachable.
+    if (isFirestoreOfflineError(error)) {
+      connectionTested = false;
+      console.warn(
+        'Firestore backend is currently unreachable; continuing in offline mode until connection resumes.'
+      );
+      return false;
     }
+    return true;
   }
-}
-
-if (typeof window !== 'undefined') {
-  window.setTimeout(() => {
-    void testFirestoreConnection();
-  }, 1500);
 }

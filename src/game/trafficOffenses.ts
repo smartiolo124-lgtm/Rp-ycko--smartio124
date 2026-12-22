@@ -347,17 +347,34 @@ export function recordRoadTrafficViolation(
 
   const legal = state.legal;
   const existingPending = Array.isArray(legal.pendingRoadOffenses) ? legal.pendingRoadOffenses : [];
+  const nextWantedLvl = params.wantedDelta
+    ? clamp((legal.wantedLevel || 0) + params.wantedDelta, 0, 5)
+    : legal.wantedLevel;
 
-  // Prevent flooding exact same code within the same 2 minutes on the same day unless severe collision
-  const isDuplicateRecent =
-    def.category !== 'collision_accident' &&
-    existingPending.some(
-      (o) =>
-        o.code === def.code &&
-        o.recordedDate === state.currentDate &&
-        o.recordedTimeLabel === formatTimeMinutesClock(state.currentTimeMinutes)
-    );
-  if (isDuplicateRecent) {
+  // Prevent accumulating multiple pending tickets for the same offense reason/code on the same vehicle
+  const normalizedDefLabel = def.label.trim().toLowerCase().replace(/\s+/g, ' ');
+  const alreadyPendingSameReason = existingPending.some(
+    (o) =>
+      o.carId === params.carId &&
+      (o.code === def.code || o.label.trim().toLowerCase().replace(/\s+/g, ' ') === normalizedDefLabel)
+  );
+  if (alreadyPendingSameReason) {
+    if (nextWantedLvl !== legal.wantedLevel) {
+      const updatedLegalBase: LegalState = {
+        ...legal,
+        wantedLevel: nextWantedLvl,
+      };
+      return {
+        recorded: null,
+        nextState: {
+          ...state,
+          legal: {
+            ...updatedLegalBase,
+            status: deriveLocalStatus(updatedLegalBase, state.currentDate),
+          },
+        },
+      };
+    }
     return { nextState: state, recorded: null };
   }
 
@@ -376,10 +393,6 @@ export function recordRoadTrafficViolation(
     plateNumber: params.plateNumber || 'WA 00000',
     details: params.details,
   };
-
-  const nextWantedLvl = params.wantedDelta
-    ? clamp((legal.wantedLevel || 0) + params.wantedDelta, 0, 5)
-    : legal.wantedLevel;
 
   const updatedLegalBase: LegalState = {
     ...legal,

@@ -60,6 +60,7 @@ import {
   VehiclePhotoSlot,
   VehiclePhotoSummary,
 } from '../../game/vehiclePhotosDb';
+import { VehicleCameraCaptureModal } from '../VehicleCameraCaptureModal';
 
 interface PhoneMyVehiclesAppProps {
   save: SaveGame;
@@ -164,6 +165,7 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
   const [vehiclePhotos, setVehiclePhotos] = useState<VehiclePhotoRecord[]>([]);
   const [photosLoading, setPhotosLoading] = useState(false);
   const [uploadingSlot, setUploadingSlot] = useState<VehiclePhotoSlot | null>(null);
+  const [captureSlot, setCaptureSlot] = useState<'cockpit' | 'top_down' | null>(null);
   const [statusNotice, setStatusNotice] = useState<{
     tone: 'ok' | 'err';
     text: string;
@@ -1082,6 +1084,16 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                         <button
                           type="button"
                           disabled={uploadingSlot === 'cockpit'}
+                          onClick={() => setCaptureSlot('cockpit')}
+                          title="Zrób zdjęcie aparatem"
+                          className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600/25 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          Zrób
+                        </button>
+                        <button
+                          type="button"
+                          disabled={uploadingSlot === 'cockpit'}
                           onClick={() => openPickerForSlot('cockpit')}
                           className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                         >
@@ -1100,23 +1112,32 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={uploadingSlot === 'cockpit'}
-                    onClick={() => openPickerForSlot('cockpit')}
-                    className="w-full min-h-[112px] rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 hover:bg-slate-100 dark:hover:bg-slate-800/70 p-3 flex flex-col items-center justify-center gap-1.5 text-center transition-colors cursor-pointer"
-                  >
+                  <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 p-3 flex flex-col items-center justify-center gap-2 text-center">
                     <CockpitEmptyIllustration />
-                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5">
-                      <ImagePlus className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                      {uploadingSlot === 'cockpit'
-                        ? 'Zapisywanie na stałe...'
-                        : 'Dodaj zdjęcie kokpitu'}
-                    </span>
                     <span className="text-[10px] text-slate-400">
                       Deska rozdzielcza, kierownica i wnętrze
                     </span>
-                  </button>
+                    <div className="grid grid-cols-2 gap-2 w-full">
+                      <button
+                        type="button"
+                        disabled={uploadingSlot === 'cockpit'}
+                        onClick={() => setCaptureSlot('cockpit')}
+                        className="min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        Zrób zdjęcie
+                      </button>
+                      <button
+                        type="button"
+                        disabled={uploadingSlot === 'cockpit'}
+                        onClick={() => openPickerForSlot('cockpit')}
+                        className="min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                        {uploadingSlot === 'cockpit' ? 'Zapis...' : 'Z pliku'}
+                      </button>
+                    </div>
+                  </div>
                 )}
 
                 {/* STANDALONE TOP DISPLAY POSITION EDITOR (WHEN NO COCKPIT PHOTO IS UPLOADED) */}
@@ -2753,6 +2774,16 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                         <button
                           type="button"
                           disabled={uploadingSlot === 'top_down'}
+                          onClick={() => setCaptureSlot('top_down')}
+                          title="Zrób zdjęcie 2D z góry aparatem"
+                          className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600/25 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          Zrób
+                        </button>
+                        <button
+                          type="button"
+                          disabled={uploadingSlot === 'top_down'}
                           onClick={() => openPickerForSlot('top_down')}
                           className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                         >
@@ -2771,23 +2802,32 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={uploadingSlot === 'top_down'}
-                    onClick={() => openPickerForSlot('top_down')}
-                    className="w-full min-h-[112px] rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 hover:bg-slate-100 dark:hover:bg-slate-800/70 p-3 flex flex-col items-center justify-center gap-1.5 text-center transition-colors cursor-pointer"
-                  >
+                  <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 p-3 flex flex-col items-center justify-center gap-2 text-center">
                     <TopDownEmptyIllustration paintHex={selectedVehicle.paintHex} />
-                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5">
-                      <ImagePlus className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                      {uploadingSlot === 'top_down'
-                        ? 'Zapisywanie na stałe...'
-                        : 'Dodaj zdjęcie od góry'}
-                    </span>
                     <span className="text-[10px] text-slate-400">
-                      Rzut dachu i sylwetki pojazdu z góry
+                      Rzut dachu i sylwetki pojazdu z góry 2D
                     </span>
-                  </button>
+                    <div className="grid grid-cols-2 gap-2 w-full">
+                      <button
+                        type="button"
+                        disabled={uploadingSlot === 'top_down'}
+                        onClick={() => setCaptureSlot('top_down')}
+                        className="min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        Zrób zdjęcie
+                      </button>
+                      <button
+                        type="button"
+                        disabled={uploadingSlot === 'top_down'}
+                        onClick={() => openPickerForSlot('top_down')}
+                        className="min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                        {uploadingSlot === 'top_down' ? 'Zapis...' : 'Z pliku'}
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
 
@@ -2956,6 +2996,18 @@ export const PhoneMyVehiclesApp: React.FC<PhoneMyVehiclesAppProps> = ({
             </button>
           </div>
         </div>
+      )}
+      {captureSlot && selectedVehicle && (
+        <VehicleCameraCaptureModal
+          slot={captureSlot}
+          carLabel={`${selectedVehicle.brand} ${selectedVehicle.modelName}`}
+          onCaptureFile={(file) => {
+            const slotToSave = captureSlot;
+            setCaptureSlot(null);
+            void handleUploadFile(slotToSave, file);
+          }}
+          onClose={() => setCaptureSlot(null)}
+        />
       )}
     </div>
   );
