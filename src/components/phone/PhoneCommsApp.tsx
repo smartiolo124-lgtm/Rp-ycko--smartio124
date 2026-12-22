@@ -14,14 +14,19 @@ import {
 import { formatPLN, formatShortDatePL } from '../../game/catalog';
 import { reportRobberyToPolice } from '../../game/nightMuggingAndSafes';
 import { SHOWROOM_MODELS } from '../../game/cars';
+import { MOTO_CATALOG } from '../../game/motoCatalog';
+import { PHONES_CATALOG } from '../../game/phones';
 import { getParentsAvailableVehicles } from '../../game/familySystem';
 import {
   acceptSchoolFriendCarCrewOffer,
   borrowFamilyCar,
+  deliverParentMotoGift,
+  deliverParentPhoneGift,
   deliverParentShowroomCar,
   deliverParentUsedCar,
   getLegalState,
   getSchoolFriendCarCrewState,
+  grantParentLicensePermission,
   grantParentSupportGift,
   requestFamilyLoan,
   resolvePoliceArrest,
@@ -43,8 +48,12 @@ import {
   PresetMessageDef,
 } from '../../game/phonePresets';
 import {
+  DATING_DATE_SPECS,
   getDatingProfileById,
+  getPersonalitySpec,
   getRelationshipStageLabel,
+  proposeDateFromComms,
+  respondToDateInvite,
   sendDatingMessage,
 } from '../../game/datingPortal';
 import { AiContactThread, ChatMessage, ParentMoneyOffer, PhoneCallRecord, SaveGame } from '../../game/types';
@@ -87,6 +96,10 @@ const STATIC_CONTACTS: ActiveContactTarget[] = [
 const QUICK_AMOUNTS = [100, 250, 500, 1000, 2500, 5000, 15000];
 
 const SORTED_SHOWROOM_MODELS = [...SHOWROOM_MODELS].sort((a, b) => a.basePrice - b.basePrice);
+const SORTED_PHONES_CATALOG = [...PHONES_CATALOG].sort((a, b) => a.price - b.price);
+const SORTED_MOTO_CATALOG = [...MOTO_CATALOG].sort(
+  (a, b) => (a.promoPrice ?? a.basePrice) - (b.promoPrice ?? b.basePrice)
+);
 
 function getOfferHeadline(offer: ParentMoneyOffer): string {
   switch (offer.type) {
@@ -102,6 +115,14 @@ function getOfferHeadline(offer: ParentMoneyOffer): string {
       return `Nowe auto z salonu: ${offer.carLabel || 'Pojazd'}`;
     case 'car_used':
       return `Auto używane od rodziców: ${offer.carLabel || 'Pojazd'}`;
+    case 'phone_gift':
+      return `Nowy smartfon od rodziców: ${offer.phoneLabel || 'Telefon'}`;
+    case 'moto_gift':
+      return `Skuter / motocykl od rodziców: ${offer.motoLabel || 'Jednoślad'}`;
+    case 'license_permission':
+      return offer.amount > 0
+        ? `Zgoda na kat. ${offer.licenseCategory || 'AM'} + ${formatPLN(offer.amount)}`
+        : `Zgoda rodziców na prawo jazdy kat. ${offer.licenseCategory || 'AM'}`;
     default:
       return `Propozycja: ${formatPLN(offer.amount)}`;
   }
@@ -117,6 +138,12 @@ function getOfferAcceptLabel(offer: ParentMoneyOffer): string {
       return 'Odbierz z salonu';
     case 'car_used':
       return 'Odbierz auto';
+    case 'phone_gift':
+      return 'Odbierz telefon';
+    case 'moto_gift':
+      return 'Odbierz pojazd';
+    case 'license_permission':
+      return offer.amount > 0 ? 'Przyjmij zgodę i środki' : 'Zapisz zgodę';
     default:
       return 'Przyjmij';
   }
@@ -136,6 +163,8 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
   const [parentCategory, setParentCategory] = useState<ParentPresetCategoryId>('all');
   const [selectedAmountInput, setSelectedAmountInput] = useState<string>('500');
   const [selectedShowroomId, setSelectedShowroomId] = useState<string>(SORTED_SHOWROOM_MODELS[0]?.id || 'renault_clio');
+  const [selectedPhoneId, setSelectedPhoneId] = useState<string>(SORTED_PHONES_CATALOG[0]?.id || 'redmi_a3');
+  const [selectedMotoId, setSelectedMotoId] = useState<string>(SORTED_MOTO_CATALOG[0]?.id || '');
   const [selectedUsedCarKey, setSelectedUsedCarKey] = useState<string>('');
   const [selectedParentVehicleId, setSelectedParentVehicleId] = useState<string>('');
   const [loanCarDays, setLoanCarDays] = useState<number>(2);
@@ -240,6 +269,16 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
   const activeUsedCar = useMemo(
     () => usedCarChoices.find((u) => u.key === selectedUsedCarKey) ?? usedCarChoices[0],
     [usedCarChoices, selectedUsedCarKey]
+  );
+
+  const activePhoneModel = useMemo(
+    () => SORTED_PHONES_CATALOG.find((p) => p.id === selectedPhoneId) ?? SORTED_PHONES_CATALOG[0],
+    [selectedPhoneId]
+  );
+
+  const activeMotoModel = useMemo(
+    () => SORTED_MOTO_CATALOG.find((m) => m.id === selectedMotoId) ?? SORTED_MOTO_CATALOG[0],
+    [selectedMotoId]
   );
 
   const activeParentVehicle = useMemo(
@@ -388,6 +427,8 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
       listing,
       parentVehicle: activeParentVehicle,
       loanCarDays,
+      phoneModel: activePhoneModel,
+      motoModel: activeMotoModel,
     });
 
     if (activeTarget.role === 'parent') {
@@ -415,6 +456,8 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
           ? activeParentVehicle.vehicleId || `parents_veh_${activeParentVehicle.id}`
           : undefined,
         loanCarDays,
+        phoneModel: activePhoneModel,
+        motoModel: activeMotoModel,
       });
 
       if (evalRes.nextStatePatch) {
@@ -620,6 +663,26 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
       success = res.ok;
       feedbackMsg = res.feedback;
       if (res.ok) nextState = res.nextState;
+    } else if (offer.type === 'phone_gift') {
+      const res = deliverParentPhoneGift(save, offer.phoneId || SORTED_PHONES_CATALOG[0].id, senderParent);
+      success = res.ok;
+      feedbackMsg = res.feedback;
+      if (res.ok) nextState = res.nextState;
+    } else if (offer.type === 'moto_gift') {
+      const res = deliverParentMotoGift(save, offer.motoModelId || SORTED_MOTO_CATALOG[0].id, senderParent);
+      success = res.ok;
+      feedbackMsg = res.feedback;
+      if (res.ok) nextState = res.nextState;
+    } else if (offer.type === 'license_permission') {
+      const res = grantParentLicensePermission(
+        save,
+        offer.licenseCategory || 'AM',
+        offer.amount || 0,
+        senderParent
+      );
+      success = res.ok;
+      feedbackMsg = res.feedback;
+      if (res.ok) nextState = res.nextState;
     }
 
     if (!success) {
@@ -662,6 +725,8 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
 
     const showFamilyCarSelector = isParent && parentCategory === 'family_car';
     const showCarSelectors = isParent && parentCategory === 'buy_car';
+    const showPhoneSelector = isParent && parentCategory === 'buy_phone';
+    const showMotoSelector = isParent && parentCategory === 'buy_moto';
 
     const otherPresets: PresetMessageDef[] =
       activeTarget.role !== 'parent' && activeTarget.role !== 'dating_contact'
@@ -678,6 +743,35 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
             return true;
           })
         : [];
+
+    const sendDatingSmsText = (rawText: string) => {
+      const txt = rawText.trim();
+      if (!txt || !activeTarget.datingProfileId) return;
+      setDatingSmsText('');
+      const afterDating = sendDatingMessage(save, activeTarget.datingProfileId, txt, { instant: true });
+      const latestMatch = afterDating.datingPortal?.matches.find((m) => m.profileId === activeTarget.datingProfileId);
+      const lastNpcMsg = [...(latestMatch?.messages || [])].reverse().find((m) => m.sender === 'girl');
+      const prevThread: AiContactThread = save.aiThreads?.[activeTarget.id] ?? {
+        id: activeTarget.id,
+        contactName: activeTarget.contactName,
+        phoneNumber: activeTarget.phoneNumber,
+        role: 'dating_contact',
+        messages: [],
+      };
+      const msgs = [
+        ...prevThread.messages,
+        { id: `am_${Date.now()}_p`, sender: 'player' as const, senderName: save.playerName, text: txt, date: save.currentDate },
+        ...(lastNpcMsg
+          ? [{ id: `am_${Date.now()}_r`, sender: 'ai' as const, senderName: activeTarget.contactName, text: lastNpcMsg.text, date: save.currentDate }]
+          : []),
+      ].slice(-40);
+      let finalSave: SaveGame = {
+        ...afterDating,
+        aiThreads: { ...(afterDating.aiThreads || {}), [activeTarget.id]: { ...prevThread, messages: msgs } },
+      };
+      if (inCallMode) finalSave = logCall(finalSave, activeTarget, `Rozmowa: ${txt}`);
+      onUpdateSave(finalSave);
+    };
 
     return (
       <div className="flex flex-col h-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
@@ -883,7 +977,7 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
           {isParent ? (
             save.chatHistory.length === 0 ? (
               <div className="text-center text-xs text-slate-500 dark:text-slate-400 py-6 px-3">
-                Wybierz jedną z 50 gotowych wiadomości poniżej, aby porozmawiać z {activeTarget.contactName}.
+                Wybierz jedną z {PARENT_MESSAGE_PRESETS.length} gotowych wiadomości poniżej, aby porozmawiać z {activeTarget.contactName}.
               </div>
             ) : (
               save.chatHistory.map((m) => {
@@ -1011,8 +1105,8 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
                 ))}
               </div>
 
-              {/* Dynamic Amount / Family Car / Buy Car Selectors */}
-              {(showAmountControl || showFamilyCarSelector || showCarSelectors) && (
+              {/* Dynamic Amount / Family Car / Buy Car / Phone / Moto Selectors */}
+              {(showAmountControl || showFamilyCarSelector || showCarSelectors || showPhoneSelector || showMotoSelector) && (
                 <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-2 space-y-1.5 shrink-0">
                   {showAmountControl && (
                     <div className="space-y-1">
@@ -1142,6 +1236,44 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
                       </div>
                     </div>
                   )}
+
+                  {showPhoneSelector && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 w-16 shrink-0">
+                        Telefon:
+                      </span>
+                      <select
+                        value={selectedPhoneId}
+                        onChange={(e) => setSelectedPhoneId(e.target.value)}
+                        className="flex-1 min-w-0 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-1 text-[10px] focus:outline-none"
+                      >
+                        {SORTED_PHONES_CATALOG.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} — {formatPLN(p.price)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {showMotoSelector && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 w-16 shrink-0">
+                        Pojazd:
+                      </span>
+                      <select
+                        value={selectedMotoId}
+                        onChange={(e) => setSelectedMotoId(e.target.value)}
+                        className="flex-1 min-w-0 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-1 text-[10px] focus:outline-none"
+                      >
+                        {SORTED_MOTO_CATALOG.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.brand} {m.modelName} ({m.categoryLabel}) — {formatPLN(m.promoPrice ?? m.basePrice)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1156,6 +1288,8 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
                           usedCar: activeUsedCar,
                           parentVehicle: activeParentVehicle,
                           loanCarDays,
+                          phoneModel: activePhoneModel,
+                          motoModel: activeMotoModel,
                         })
                       : preset.badge;
                   return (
@@ -1177,8 +1311,143 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
                 })}
               </div>
             </>
-          ) : activeTarget.role === 'dating_contact' && activeTarget.datingProfileId ? (
+          ) : activeTarget.role === 'dating_contact' && activeTarget.datingProfileId ? (() => {
+            const profId = activeTarget.datingProfileId;
+            const dProf = getDatingProfileById(profId, save.datingPortal?.extraSeed ?? 0);
+            const dMatch = save.datingPortal?.matches.find((m) => m.profileId === profId);
+            const pSpec = getPersonalitySpec(dProf?.personalityType);
+            const pendingInv = dMatch?.pendingDateInvite;
+
+            const pushThreadLines = (nextSave: SaveGame, playerLine: string | null, npcLine: string) => {
+              const prevThread: AiContactThread = nextSave.aiThreads?.[activeTarget.id] ?? {
+                id: activeTarget.id,
+                contactName: activeTarget.contactName,
+                phoneNumber: activeTarget.phoneNumber,
+                role: 'dating_contact',
+                messages: [],
+              };
+              const additions = [
+                ...(playerLine
+                  ? [{ id: `am_${Date.now()}_p`, sender: 'player' as const, senderName: nextSave.playerName, text: playerLine, date: nextSave.currentDate }]
+                  : []),
+                { id: `am_${Date.now()}_r`, sender: 'ai' as const, senderName: activeTarget.contactName, text: npcLine, date: nextSave.currentDate },
+              ];
+              let updated: SaveGame = {
+                ...nextSave,
+                aiThreads: {
+                  ...(nextSave.aiThreads || {}),
+                  [activeTarget.id]: { ...prevThread, messages: [...prevThread.messages, ...additions].slice(-40) },
+                },
+              };
+              if (inCallMode) updated = logCall(updated, activeTarget, playerLine || npcLine);
+              onUpdateSave(updated);
+            };
+
+            return (
             <div className="space-y-2">
+              {/* Personality & Affinity Micro-Bar */}
+              {dProf && dMatch && (
+                <div className="flex items-center justify-between gap-2 text-[10px] px-1">
+                  <span className="font-bold text-rose-700 dark:text-rose-300 truncate">
+                    {pSpec.emoji} {pSpec.label} · ❤️ {Math.round(dMatch.stats.interest)}%
+                  </span>
+                  <span className="text-slate-500 shrink-0">
+                    {inCallMode ? '📞 Decyzja o randce podczas rozmowy' : '💬 SMS · Umów randkę'}
+                  </span>
+                </div>
+              )}
+
+              {/* Pending Date Invite from NPC */}
+              {pendingInv && (() => {
+                const spec = DATING_DATE_SPECS.find((d) => d.id === pendingInv.dateType);
+                return (
+                  <div className="rounded-xl border border-rose-400/80 bg-rose-50 dark:bg-rose-950/45 p-2.5 space-y-1.5 text-[11px]">
+                    <p className="font-bold text-rose-800 dark:text-rose-200">
+                      📅 {activeTarget.contactName} proponuje randkę: {spec?.label || pendingInv.dateType}
+                    </p>
+                    <p className="text-[10px] text-slate-700 dark:text-slate-200">{pendingInv.message}</p>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = respondToDateInvite(save, profId, true);
+                          pushThreadLines(
+                            res.nextState,
+                            `Zgadzam się na randkę (${spec?.label || pendingInv.dateType})!`,
+                            res.summaryText
+                          );
+                        }}
+                        className="flex-1 rounded-lg bg-rose-600 hover:bg-rose-500 py-1.5 text-[10px] font-bold text-white cursor-pointer"
+                      >
+                        Przyjmij randkę ❤️
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = respondToDateInvite(save, profId, false);
+                          pushThreadLines(res.nextState, 'Tym razem nie dam rady się spotkać.', res.summaryText);
+                        }}
+                        className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-[10px] font-semibold cursor-pointer"
+                      >
+                        Odrzuć
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Bidirectional Date Proposal Bar */}
+              <div className="rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/50 dark:bg-rose-950/20 p-2 space-y-1.5">
+                <p className="text-[10px] font-bold text-rose-800 dark:text-rose-200">
+                  {inCallMode ? '📞 Umów randkę przez telefon:' : '📅 Zaproponuj randkę przez SMS:'}
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {DATING_DATE_SPECS.map((ds) => (
+                    <button
+                      key={ds.id}
+                      type="button"
+                      onClick={() => {
+                        const res = proposeDateFromComms(
+                          save,
+                          profId,
+                          ds.id,
+                          inCallMode ? 'call' : 'sms',
+                          'player'
+                        );
+                        pushThreadLines(
+                          res.nextState,
+                          `Idziemy na randkę: ${ds.label}?`,
+                          res.npcReply
+                        );
+                      }}
+                      className="rounded-md border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 hover:bg-rose-100 dark:hover:bg-rose-900/40 px-2 py-1 text-[10px] font-semibold text-rose-800 dark:text-rose-200 cursor-pointer"
+                    >
+                      {ds.label} {ds.costPln > 0 ? `(${ds.costPln} zł)` : '(0 zł)'}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = proposeDateFromComms(
+                        save,
+                        profId,
+                        'npc_choice',
+                        inCallMode ? 'call' : 'sms',
+                        'npc'
+                      );
+                      pushThreadLines(
+                        res.nextState,
+                        `Zdecyduj gdzie idziemy — dopasuję się!`,
+                        res.npcReply
+                      );
+                    }}
+                    className="rounded-md bg-gradient-to-r from-rose-600 to-fuchsia-600 hover:from-rose-500 hover:to-fuchsia-500 px-2 py-1 text-[10px] font-bold text-white cursor-pointer"
+                  >
+                    🎲 Niech {activeTarget.contactName} zdecyduje
+                  </button>
+                </div>
+              </div>
+
               <div className="flex gap-1.5">
                 <input
                   type="text"
@@ -1187,31 +1456,7 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && datingSmsText.trim()) {
                       e.preventDefault();
-                      const txt = datingSmsText.trim();
-                      setDatingSmsText('');
-                      const afterDating = sendDatingMessage(save, activeTarget.datingProfileId!, txt, { instant: true });
-                      const latestMatch = afterDating.datingPortal?.matches.find((m) => m.profileId === activeTarget.datingProfileId);
-                      const lastNpcMsg = [...(latestMatch?.messages || [])].reverse().find((m) => m.sender === 'girl');
-                      const prevThread: AiContactThread = save.aiThreads?.[activeTarget.id] ?? {
-                        id: activeTarget.id,
-                        contactName: activeTarget.contactName,
-                        phoneNumber: activeTarget.phoneNumber,
-                        role: 'dating_contact',
-                        messages: [],
-                      };
-                      const msgs = [
-                        ...prevThread.messages,
-                        { id: `am_${Date.now()}_p`, sender: 'player' as const, senderName: save.playerName, text: txt, date: save.currentDate },
-                        ...(lastNpcMsg
-                          ? [{ id: `am_${Date.now()}_r`, sender: 'ai' as const, senderName: activeTarget.contactName, text: lastNpcMsg.text, date: save.currentDate }]
-                          : []),
-                      ].slice(-40);
-                      let finalSave: SaveGame = {
-                        ...afterDating,
-                        aiThreads: { ...(afterDating.aiThreads || {}), [activeTarget.id]: { ...prevThread, messages: msgs } },
-                      };
-                      if (inCallMode) finalSave = logCall(finalSave, activeTarget, `Rozmowa: ${txt}`);
-                      onUpdateSave(finalSave);
+                      sendDatingSmsText(datingSmsText);
                     }
                   }}
                   placeholder={inCallMode ? 'Powiedz coś podczas rozmowy...' : 'Napisz wiadomość SMS...'}
@@ -1220,57 +1465,39 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
                 <button
                   type="button"
                   disabled={!datingSmsText.trim()}
-                  onClick={() => {
-                    const txt = datingSmsText.trim();
-                    if (!txt) return;
-                    setDatingSmsText('');
-                    const afterDating = sendDatingMessage(save, activeTarget.datingProfileId!, txt, { instant: true });
-                    const latestMatch = afterDating.datingPortal?.matches.find((m) => m.profileId === activeTarget.datingProfileId);
-                    const lastNpcMsg = [...(latestMatch?.messages || [])].reverse().find((m) => m.sender === 'girl');
-                    const prevThread: AiContactThread = save.aiThreads?.[activeTarget.id] ?? {
-                      id: activeTarget.id,
-                      contactName: activeTarget.contactName,
-                      phoneNumber: activeTarget.phoneNumber,
-                      role: 'dating_contact',
-                      messages: [],
-                    };
-                    const msgs = [
-                      ...prevThread.messages,
-                      { id: `am_${Date.now()}_p`, sender: 'player' as const, senderName: save.playerName, text: txt, date: save.currentDate },
-                      ...(lastNpcMsg
-                        ? [{ id: `am_${Date.now()}_r`, sender: 'ai' as const, senderName: activeTarget.contactName, text: lastNpcMsg.text, date: save.currentDate }]
-                        : []),
-                    ].slice(-40);
-                    let finalSave: SaveGame = {
-                      ...afterDating,
-                      aiThreads: { ...(afterDating.aiThreads || {}), [activeTarget.id]: { ...prevThread, messages: msgs } },
-                    };
-                    if (inCallMode) finalSave = logCall(finalSave, activeTarget, `Rozmowa: ${txt}`);
-                    onUpdateSave(finalSave);
-                  }}
+                  onClick={() => sendDatingSmsText(datingSmsText)}
                   className="rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 px-3 py-2 text-xs font-semibold text-white cursor-pointer"
                 >
                   Wyślij
                 </button>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  'Hej, co robisz dzisiaj wieczorem?',
-                  'Może wpadniesz do mnie albo wyjdziemy na kawę?',
-                  'Bardzo dobrze rozmawia mi się z Tobą.',
-                ].map((quick) => (
-                  <button
-                    key={quick}
-                    type="button"
-                    onClick={() => setDatingSmsText(quick)}
-                    className="rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-[10px] text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer"
-                  >
-                    {quick}
-                  </button>
-                ))}
+              <div className="space-y-1">
+                <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 px-0.5">
+                  Szybkie odpowiedzi (kliknij, aby wysłać):
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'Jadę po Ciebie!',
+                    'Mam korki, spóźnię się',
+                    'Zaraz będę na miejscu',
+                    'Co powiesz na randkę dzisiaj?',
+                    'Zdecyduj gdzie idziemy, dopasuję się!',
+                    'Bardzo mi się podobasz.',
+                  ].map((quick) => (
+                    <button
+                      key={quick}
+                      type="button"
+                      onClick={() => sendDatingSmsText(quick)}
+                      className="rounded-md border border-rose-200 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30 px-2 py-1 text-[10px] font-medium text-rose-800 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors cursor-pointer"
+                    >
+                      {quick}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
-          ) : (
+            );
+          })() : (
             <div className="space-y-1.5 overflow-y-auto pr-0.5">
               <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 px-0.5">
                 Wybierz gotową wiadomość (kliknij aby wysłać):
@@ -1314,7 +1541,7 @@ export const PhoneCommsApp: React.FC<PhoneCommsAppProps> = ({
     <div className="flex flex-col h-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <div className="px-3.5 py-3 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
         <p className="font-display text-sm font-semibold">
-          {mode === 'phone' ? 'Telefon' : 'Wiadomości (50 gotowych tekstów)'}
+          {mode === 'phone' ? 'Telefon' : `Wiadomości (${PARENT_MESSAGE_PRESETS.length} gotowych tekstów)`}
         </p>
         {mode === 'phone' && (
           <div className="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-slate-800 rounded-lg p-0.5 text-[11px] font-medium">

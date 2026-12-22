@@ -321,6 +321,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <FastForward className="w-4 h-4" />
               +1 miesiąc
             </button>
+            <button
+              type="button"
+              onClick={() => onAdvanceTime(365, 'Przeskok czasu: +1 rok')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-400/70 dark:border-indigo-500/60 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FastForward className="w-4 h-4" />
+              +1 rok
+            </button>
           </div>
         </div>
 

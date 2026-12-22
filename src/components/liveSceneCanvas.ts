@@ -154,6 +154,7 @@ import {
   LiveParkedCar,
   LivePedestrianNpc,
   LiveTrafficCar,
+  PoliceCruiserVariant,
   LUXURY_CLOTHING_RECT,
   LUXURY_HOTEL_BUILDING_RECT,
   MARINA_PROMENADE_RECT,
@@ -515,6 +516,7 @@ export interface DrawablePolicePatrol {
   angle?: number;
   sirenActive?: boolean;
   interceptStatusText?: string;
+  vehicleVariant?: PoliceCruiserVariant;
 }
 
 export interface DrawableUberVehicle {
@@ -523,6 +525,9 @@ export interface DrawableUberVehicle {
   y: number;
   angle: number;
   phase: 'pickup' | 'boarding' | 'driving' | 'dropoff' | 'leaving';
+  isPartnerRide?: boolean;
+  partnerName?: string;
+  paintHex?: string;
 }
 
 export interface CompanyLiveTruckDrawable {
@@ -1732,9 +1737,19 @@ export function drawTopDownMotoVehicle(
 
 const POLICE_CRUISER_2D_SRC =
   '/assets/aistudio/file_0000000072a0820a8760216e70ac6ada_40bf06c6.png';
+const POLICE_NEW_SHEET_OFF_SRC =
+  '/assets/aistudio/file_00000000dfe4822f8065f0be6731fb87_f506c814.png';
+const POLICE_NEW_SHEET_ON_SRC =
+  '/assets/aistudio/file_000000002794822f84413ace079a1112_bc561a52.png';
+
+type NewPoliceSheetVariant = 'crafter' | 'man_tge' | 'passat';
 
 let policeCruiserSpriteCanvas: HTMLCanvasElement | null = null;
 let policeCruiserImgLoading = false;
+const policeNewSpritesOff: Partial<Record<NewPoliceSheetVariant, HTMLCanvasElement>> = {};
+const policeNewSpritesOn: Partial<Record<NewPoliceSheetVariant, HTMLCanvasElement>> = {};
+let policeNewSheetOffLoading = false;
+let policeNewSheetOnLoading = false;
 
 function buildPoliceCruiserCutoutSprite(img: HTMLImageElement): HTMLCanvasElement | null {
   if (typeof document === 'undefined' || !img.naturalWidth || !img.naturalHeight) return null;
@@ -1893,8 +1908,199 @@ function buildPoliceCruiserCutoutSprite(img: HTMLImageElement): HTMLCanvasElemen
   return out;
 }
 
-function getPoliceCruiserSpriteCanvas(): HTMLCanvasElement | null {
-  if (policeCruiserSpriteCanvas) return policeCruiserSpriteCanvas;
+function buildPoliceCruiserSheetVariants(
+  img: HTMLImageElement
+): Partial<Record<NewPoliceSheetVariant, HTMLCanvasElement>> {
+  const result: Partial<Record<NewPoliceSheetVariant, HTMLCanvasElement>> = {};
+  if (typeof document === 'undefined' || !img.naturalWidth || !img.naturalHeight) return result;
+
+  const targetScale = img.naturalWidth > 1200 ? 0.5 : 1;
+  const sw = Math.max(180, Math.round(img.naturalWidth * targetScale));
+  const sh = Math.max(120, Math.round(img.naturalHeight * targetScale));
+
+  const work = document.createElement('canvas');
+  work.width = sw;
+  work.height = sh;
+  const wCtx = work.getContext('2d', { willReadFrequently: true });
+  if (!wCtx) return result;
+
+  wCtx.drawImage(img, 0, 0, sw, sh);
+  const imgData = wCtx.getImageData(0, 0, sw, sh);
+  const data = imgData.data;
+
+  // Scan columns for non-white vehicle pixels to isolate the 3 side-by-side vehicles
+  const colHasContent = new Uint8Array(sw);
+  for (let x = 0; x < sw; x++) {
+    let hits = 0;
+    for (let y = 0; y < sh; y += 2) {
+      const idx4 = (y * sw + x) * 4;
+      if (data[idx4 + 3] > 20 && (data[idx4] < 242 || data[idx4 + 1] < 242 || data[idx4 + 2] < 242)) {
+        hits++;
+        if (hits >= 3) {
+          colHasContent[x] = 1;
+          break;
+        }
+      }
+    }
+  }
+
+  const rawSegments: Array<{ x0: number; x1: number }> = [];
+  let inSeg = false;
+  let segStart = 0;
+  let gapCount = 0;
+  for (let x = 0; x < sw; x++) {
+    if (colHasContent[x]) {
+      if (!inSeg) {
+        inSeg = true;
+        segStart = x;
+      }
+      gapCount = 0;
+    } else if (inSeg) {
+      gapCount++;
+      if (gapCount >= 10) {
+        const segEnd = x - gapCount;
+        if (segEnd - segStart >= 36) {
+          rawSegments.push({ x0: Math.max(0, segStart - 3), x1: Math.min(sw - 1, segEnd + 3) });
+        }
+        inSeg = false;
+      }
+    }
+  }
+  if (inSeg && sw - 1 - segStart >= 36) {
+    rawSegments.push({ x0: Math.max(0, segStart - 3), x1: sw - 1 });
+  }
+
+  // Fallback equal thirds if column scan didn't detect exact 3 slices
+  const segments =
+    rawSegments.length >= 3
+      ? rawSegments.slice(0, 3)
+      : [
+          { x0: 0, x1: Math.floor(sw * 0.34) },
+          { x0: Math.floor(sw * 0.34), x1: Math.floor(sw * 0.67) },
+          { x0: Math.floor(sw * 0.67), x1: sw - 1 },
+        ];
+
+  const variantOrder: NewPoliceSheetVariant[] = ['crafter', 'man_tge', 'passat'];
+
+  segments.forEach((seg, sIdx) => {
+    const variant = variantOrder[sIdx];
+    if (!variant) return;
+    const rw = seg.x1 - seg.x0 + 1;
+    const rh = sh;
+    if (rw < 24 || rh < 24) return;
+
+    const sliceCanvas = document.createElement('canvas');
+    sliceCanvas.width = rw;
+    sliceCanvas.height = rh;
+    const sCtx = sliceCanvas.getContext('2d', { willReadFrequently: true });
+    if (!sCtx) return;
+    sCtx.drawImage(work, seg.x0, 0, rw, rh, 0, 0, rw, rh);
+
+    const sData = sCtx.getImageData(0, 0, rw, rh);
+    const px = sData.data;
+
+    // Border flood-fill on bright white exterior background (preserves white vehicle roof interior!)
+    const bgMask = new Uint8Array(rw * rh);
+    const queue = new Int32Array(rw * rh);
+    let head = 0;
+    let tail = 0;
+
+    const isWhiteBg = (i4: number): boolean => {
+      const r = px[i4];
+      const g = px[i4 + 1];
+      const b = px[i4 + 2];
+      const mn = Math.min(r, g, b);
+      const mx = Math.max(r, g, b);
+      return mn >= 238 && mx - mn <= 16;
+    };
+
+    const pushIfBg = (x: number, y: number) => {
+      const idx = y * rw + x;
+      if (!bgMask[idx] && isWhiteBg(idx * 4)) {
+        bgMask[idx] = 1;
+        queue[tail++] = idx;
+      }
+    };
+
+    for (let x = 0; x < rw; x++) {
+      pushIfBg(x, 0);
+      pushIfBg(x, rh - 1);
+    }
+    for (let y = 0; y < rh; y++) {
+      pushIfBg(0, y);
+      pushIfBg(rw - 1, y);
+    }
+
+    while (head < tail) {
+      const idx = queue[head++];
+      const x = idx % rw;
+      const y = (idx / rw) | 0;
+      if (x > 0) pushIfBg(x - 1, y);
+      if (x < rw - 1) pushIfBg(x + 1, y);
+      if (y > 0) pushIfBg(x, y - 1);
+      if (y < rh - 1) pushIfBg(x, y + 1);
+    }
+
+    let minX = rw;
+    let maxX = 0;
+    let minY = rh;
+    let maxY = 0;
+
+    for (let y = 0; y < rh; y++) {
+      for (let x = 0; x < rw; x++) {
+        const idx = y * rw + x;
+        const i4 = idx * 4;
+        if (bgMask[idx]) {
+          px[i4 + 3] = 0;
+        } else {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+          const touchesBg =
+            (x > 0 && bgMask[idx - 1]) ||
+            (x < rw - 1 && bgMask[idx + 1]) ||
+            (y > 0 && bgMask[idx - rw]) ||
+            (y < rh - 1 && bgMask[idx + rw]);
+          if (touchesBg) {
+            const mn = Math.min(px[i4], px[i4 + 1], px[i4 + 2]);
+            if (mn >= 210) {
+              px[i4 + 3] = Math.max(95, Math.min(220, Math.round((250 - mn) * 5.2)));
+            }
+          }
+        }
+      }
+    }
+
+    if (maxX <= minX || maxY <= minY) return;
+    sCtx.putImageData(sData, 0, 0);
+
+    const bw = Math.max(16, maxX - minX + 1);
+    const bh = Math.max(16, maxY - minY + 1);
+
+    // Original sheet faces downward (+Y); rotate -90° so vehicle front faces +X (angle = 0)
+    const out = document.createElement('canvas');
+    out.width = bh;
+    out.height = bw;
+    const oCtx = out.getContext('2d');
+    if (!oCtx) return;
+
+    oCtx.save();
+    oCtx.translate(bh / 2, bw / 2);
+    oCtx.rotate(-Math.PI / 2);
+    oCtx.drawImage(sliceCanvas, minX, minY, bw, bh, -bw / 2, -bh / 2, bw, bh);
+    oCtx.restore();
+
+    result[variant] = out;
+  });
+
+  return result;
+}
+
+function getPoliceCruiserSpriteCanvas(
+  variant: PoliceCruiserVariant = 'passat',
+  sirenActive = false
+): HTMLCanvasElement | null {
   if (!policeCruiserImgLoading && typeof Image !== 'undefined') {
     policeCruiserImgLoading = true;
     const img = new Image();
@@ -1903,12 +2109,46 @@ function getPoliceCruiserSpriteCanvas(): HTMLCanvasElement | null {
     };
     img.src = POLICE_CRUISER_2D_SRC;
   }
+  if (!policeNewSheetOffLoading && typeof Image !== 'undefined') {
+    policeNewSheetOffLoading = true;
+    const imgOff = new Image();
+    imgOff.onload = () => {
+      const sliced = buildPoliceCruiserSheetVariants(imgOff);
+      Object.assign(policeNewSpritesOff, sliced);
+    };
+    imgOff.src = POLICE_NEW_SHEET_OFF_SRC;
+  }
+  if (!policeNewSheetOnLoading && typeof Image !== 'undefined') {
+    policeNewSheetOnLoading = true;
+    const imgOn = new Image();
+    imgOn.onload = () => {
+      const sliced = buildPoliceCruiserSheetVariants(imgOn);
+      Object.assign(policeNewSpritesOn, sliced);
+    };
+    imgOn.src = POLICE_NEW_SHEET_ON_SRC;
+  }
+
+  if (variant !== 'classic') {
+    const picked = sirenActive
+      ? policeNewSpritesOn[variant] ?? policeNewSpritesOff[variant]
+      : policeNewSpritesOff[variant] ?? policeNewSpritesOn[variant];
+    if (picked) return picked;
+  }
   return policeCruiserSpriteCanvas;
 }
 
 // Kick off preload immediately in browser environments
 if (typeof Image !== 'undefined') {
-  getPoliceCruiserSpriteCanvas();
+  getPoliceCruiserSpriteCanvas('passat', false);
+}
+
+function getPoliceTargetLengthForVariant(
+  requestedLength: number,
+  variant: PoliceCruiserVariant
+): number {
+  if (variant === 'man_tge') return Math.max(requestedLength, 102);
+  if (variant === 'crafter') return Math.max(requestedLength, 94);
+  return Math.max(requestedLength, 84);
 }
 
 function drawPoliceCruiserBody(
@@ -1920,11 +2160,12 @@ function drawPoliceCruiserBody(
   nowSec: number,
   headlightsOn: boolean,
   sirenActive: boolean,
-  braking: boolean
+  braking: boolean,
+  variant: PoliceCruiserVariant = 'passat'
 ) {
-  const sprite = getPoliceCruiserSpriteCanvas();
-  const aspect = sprite ? sprite.height / Math.max(1, sprite.width) : 0.435;
-  const length = targetLength;
+  const sprite = getPoliceCruiserSpriteCanvas(variant, sirenActive);
+  const aspect = sprite ? sprite.height / Math.max(1, sprite.width) : variant === 'man_tge' ? 0.39 : 0.435;
+  const length = getPoliceTargetLengthForVariant(targetLength, variant);
   const width = Math.max(30, Math.round(length * aspect));
   const hl = length / 2;
   const hw = width / 2;
@@ -1950,53 +2191,53 @@ function drawPoliceCruiserBody(
     ctx.drawImage(sprite, -hl, -hw, length, width);
   }
 
-  // Headlights & brake/tail lights
+  // Headlights & brake/tail lights (standard traffic lighting)
   if (headlightsOn || sirenActive) {
-    ctx.fillStyle = 'rgba(254, 249, 195, 0.38)';
+    ctx.fillStyle = sirenActive ? 'rgba(254, 249, 195, 0.48)' : 'rgba(254, 249, 195, 0.36)';
     ctx.beginPath();
-    ctx.arc(hl - 1, -hw * 0.56, 6.5, 0, Math.PI * 2);
-    ctx.arc(hl - 1, hw * 0.56, 6.5, 0, Math.PI * 2);
+    ctx.arc(hl - 1.5, -hw * 0.56, 6.2, 0, Math.PI * 2);
+    ctx.arc(hl - 1.5, hw * 0.56, 6.2, 0, Math.PI * 2);
     ctx.fill();
   }
   if (braking || headlightsOn || sirenActive) {
-    ctx.fillStyle = braking ? 'rgba(239, 68, 68, 0.65)' : 'rgba(239, 68, 68, 0.35)';
+    ctx.fillStyle = braking ? 'rgba(239, 68, 68, 0.68)' : 'rgba(239, 68, 68, 0.34)';
     ctx.beginPath();
-    ctx.arc(-hl + 1, -hw * 0.56, braking ? 6 : 4, 0, Math.PI * 2);
-    ctx.arc(-hl + 1, hw * 0.56, braking ? 6 : 4, 0, Math.PI * 2);
+    ctx.arc(-hl + 1.5, -hw * 0.56, braking ? 5.8 : 3.8, 0, Math.PI * 2);
+    ctx.arc(-hl + 1.5, hw * 0.56, braking ? 5.8 : 3.8, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Flashing blue/red roof beacon glow synchronized with the photo lightbar
-  const flashSpeed = sirenActive ? 16 : 8;
-  const flashPhase = Math.floor(nowSec * flashSpeed) % 2 === 0;
-  const beaconLeftColor = flashPhase ? 'rgba(37, 99, 235, 0.72)' : 'rgba(239, 68, 68, 0.72)';
-  const beaconRightColor = flashPhase ? 'rgba(239, 68, 68, 0.72)' : 'rgba(37, 99, 235, 0.72)';
-
-  const bGradL = ctx.createRadialGradient(1, -hw * 0.34, 1, 1, -hw * 0.34, sirenActive ? 18 : 11);
-  bGradL.addColorStop(0, beaconLeftColor);
-  bGradL.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = bGradL;
-  ctx.beginPath();
-  ctx.arc(1, -hw * 0.34, sirenActive ? 18 : 11, 0, Math.PI * 2);
-  ctx.fill();
-
-  const bGradR = ctx.createRadialGradient(1, hw * 0.34, 1, 1, hw * 0.34, sirenActive ? 18 : 11);
-  bGradR.addColorStop(0, beaconRightColor);
-  bGradR.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = bGradR;
-  ctx.beginPath();
-  ctx.arc(1, hw * 0.34, sirenActive ? 18 : 11, 0, Math.PI * 2);
-  ctx.fill();
-
+  // Emergency roof beacons & road aura ONLY when siren/lights are actually switched ON
   if (sirenActive) {
-    const glowRadius = 92;
-    const glowColor = flashPhase ? 'rgba(37, 99, 235, 0.65)' : 'rgba(239, 68, 68, 0.65)';
-    const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, glowRadius);
+    const flashPhase = Math.floor(nowSec * 16) % 2 === 0;
+    const beaconX = variant === 'man_tge' || variant === 'crafter' ? hl * 0.14 : hl * 0.06;
+    const beaconLeftColor = flashPhase ? 'rgba(37, 99, 235, 0.85)' : 'rgba(56, 189, 248, 0.45)';
+    const beaconRightColor = flashPhase ? 'rgba(56, 189, 248, 0.45)' : 'rgba(37, 99, 235, 0.85)';
+
+    const bGradL = ctx.createRadialGradient(beaconX, -hw * 0.32, 1, beaconX, -hw * 0.32, 20);
+    bGradL.addColorStop(0, beaconLeftColor);
+    bGradL.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bGradL;
+    ctx.beginPath();
+    ctx.arc(beaconX, -hw * 0.32, 20, 0, Math.PI * 2);
+    ctx.fill();
+
+    const bGradR = ctx.createRadialGradient(beaconX, hw * 0.32, 1, beaconX, hw * 0.32, 20);
+    bGradR.addColorStop(0, beaconRightColor);
+    bGradR.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bGradR;
+    ctx.beginPath();
+    ctx.arc(beaconX, hw * 0.32, 20, 0, Math.PI * 2);
+    ctx.fill();
+
+    const glowRadius = 96;
+    const glowColor = flashPhase ? 'rgba(37, 99, 235, 0.58)' : 'rgba(14, 165, 233, 0.46)';
+    const grad = ctx.createRadialGradient(beaconX, 0, 4, beaconX, 0, glowRadius);
     grad.addColorStop(0, glowColor);
     grad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(0, 0, glowRadius, 0, Math.PI * 2);
+    ctx.arc(beaconX, 0, glowRadius, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -2010,6 +2251,8 @@ function drawPoliceCruiser(
   headlightsOn: boolean
 ) {
   const angle = patrol.angle ?? (patrol.lane === 0 ? Math.PI : 0);
+  const sirenOn = Boolean(patrol.sirenActive);
+  const variant: PoliceCruiserVariant = patrol.vehicleVariant ?? 'passat';
   drawPoliceCruiserBody(
     ctx,
     patrol.x,
@@ -2018,25 +2261,31 @@ function drawPoliceCruiser(
     84,
     nowSec,
     headlightsOn,
-    Boolean(patrol.sirenActive),
-    false
+    sirenOn,
+    false,
+    variant
   );
 
-  const flashPhase = Math.floor(nowSec * (patrol.sirenActive ? 16 : 10)) % 2 === 0;
-  const badgeLabel = patrol.interceptStatusText || (patrol.sirenActive ? '🚨 POLICJA · STOP!' : 'POLICJA');
-  const badgeW = patrol.sirenActive ? Math.max(88, badgeLabel.length * 6.4 + 14) : 64;
+  const flashPhase = Math.floor(nowSec * 16) % 2 === 0;
+  const badgeLabel = patrol.interceptStatusText || (sirenOn ? '🚨 POLICJA · STOP!' : 'POLICJA');
+  const badgeW = sirenOn ? Math.max(88, badgeLabel.length * 6.4 + 14) : 64;
   ctx.save();
   ctx.font = '800 10px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillStyle = patrol.sirenActive ? 'rgba(15,23,42,0.95)' : 'rgba(15,23,42,0.88)';
+  ctx.fillStyle = sirenOn ? 'rgba(15,23,42,0.95)' : 'rgba(15,23,42,0.78)';
   drawRoundedRect(ctx, patrol.x - badgeW / 2, patrol.y - 36, badgeW, 17, 5);
   ctx.fill();
-  if (patrol.sirenActive) {
+  if (sirenOn) {
     ctx.strokeStyle = flashPhase ? '#3b82f6' : '#ef4444';
     ctx.lineWidth = 1.4;
     ctx.stroke();
+    ctx.fillStyle = Math.floor(nowSec * 12) % 2 === 0 ? '#60a5fa' : '#f87171';
+  } else {
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.38)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#e2e8f0';
   }
-  ctx.fillStyle = Math.floor(nowSec * (patrol.sirenActive ? 12 : 8)) % 2 === 0 ? '#60a5fa' : '#f87171';
   ctx.fillText(badgeLabel, patrol.x, patrol.y - 24);
   ctx.restore();
 }
@@ -7372,8 +7621,10 @@ function drawRoadSpeedSigns(
   // =========================================================================
   // STACJONARNE PATROLE POLICJI Z RĘCZNYM RADAREM (WORLD_POLICE_RADAR_SPOTS)
   // =========================================================================
-  for (const spot of WORLD_POLICE_RADAR_SPOTS) {
-    // 1. Parked Polish Police Cruiser in lay-by / shoulder
+  for (let spotIdx = 0; spotIdx < WORLD_POLICE_RADAR_SPOTS.length; spotIdx++) {
+    const spot = WORLD_POLICE_RADAR_SPOTS[spotIdx];
+    const radarVariants: PoliceCruiserVariant[] = ['passat', 'crafter', 'man_tge'];
+    // 1. Parked Polish Police Cruiser in lay-by / shoulder (signals OFF during stationary radar)
     drawPoliceCruiser(
       ctx,
       {
@@ -7382,9 +7633,11 @@ function drawRoadSpeedSigns(
         y: spot.carY,
         lane: 0,
         angle: spot.carAngle,
+        sirenActive: false,
+        vehicleVariant: radarVariants[spotIdx % radarVariants.length],
       },
       nowSec,
-      true
+      lighting.headlightsOn
     );
 
     // 2. Uniformed Traffic Police Officer (Wydział Ruchu Drogowego) aiming handheld laser radar gun
@@ -14333,7 +14586,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     }
   }
 
-  // Uber Sedan
+  // Uber Sedan or Partner Ride Car
   if (uber.active) {
     drawTopDownCar(ctx, {
       x: uber.x,
@@ -14341,13 +14594,15 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       length: 76,
       width: 36,
       angle: uber.angle,
-      paintHex: '#09090b',
+      paintHex: uber.isPartnerRide ? uber.paintHex || '#9f1239' : '#09090b',
       carClass: 'sedan',
       headlightsOn: true,
       braking: uber.phase === 'boarding' || uber.phase === 'dropoff',
       highlight: true,
-      highlightColor: 'rgba(255, 255, 255, 0.85)',
-      uberRoofSign: true,
+      highlightColor: uber.isPartnerRide
+        ? 'rgba(251, 113, 133, 0.92)'
+        : 'rgba(255, 255, 255, 0.85)',
+      uberRoofSign: !uber.isPartnerRide,
     });
   }
 
@@ -14389,6 +14644,12 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         braking: Boolean(tCar.braking),
       });
     } else if (tCar.vehicleKind === 'police') {
+      const policeVariants: PoliceCruiserVariant[] = ['crafter', 'man_tge', 'passat', 'classic'];
+      const fallbackVariant =
+        policeVariants[
+          Math.abs(tCar.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7)) %
+            policeVariants.length
+        ];
       drawPoliceCruiserBody(
         ctx,
         tCar.x,
@@ -14398,7 +14659,8 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         nowSec,
         lighting.headlightsOn,
         false,
-        Boolean(tCar.braking)
+        Boolean(tCar.braking),
+        tCar.policeVariant ?? fallbackVariant
       );
     } else if (tCar.vehicleKind === 'municipal') {
       drawTopDownCar(ctx, {
@@ -14675,6 +14937,24 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       }
     }
 
+    // Right-hand turn signal blinker when a traffic vehicle pulls aside for an emergency police vehicle
+    if ((tCar.pulloverOffsetPx ?? 0) > 4 && !tCar.abandonedForPlayer && Math.floor(nowSec * 3.8) % 2 === 0) {
+      ctx.save();
+      ctx.translate(tCar.x, tCar.y);
+      ctx.rotate(carAngle);
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(tCar.length * 0.44, tCar.width * 0.42, 3.1, 0, Math.PI * 2);
+      ctx.arc(-tCar.length * 0.44, tCar.width * 0.42, 3.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.42)';
+      ctx.beginPath();
+      ctx.arc(tCar.length * 0.44, tCar.width * 0.42, 6.2, 0, Math.PI * 2);
+      ctx.arc(-tCar.length * 0.44, tCar.width * 0.42, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     // Show vehicle brand & model from several meters away (~360 px ≈ 21 m)
     const distTrafficLabel = Math.hypot(tCar.x - player.x, tCar.y - player.y);
     if (distTrafficLabel < VEHICLE_NAME_MAX_DIST) {
@@ -14942,11 +15222,13 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
   }
 
   // Autonomous Komenda Policji patrol units operating across the city
-  for (const unit of policeUnits) {
+  for (let uIdx = 0; uIdx < policeUnits.length; uIdx++) {
+    const unit = policeUnits[uIdx];
     if (unit.dutyStatus === 'na_komendzie' || unit.dutyStatus === 'przerwa') continue;
     if (!Number.isFinite(unit.x) || !Number.isFinite(unit.y)) continue;
     const angle = Math.abs(unit.vx) + Math.abs(unit.vy) > 0.01 ? Math.atan2(unit.vy, unit.vx) : 0;
     const flashEmergency = unit.dutyStatus === 'interwencja' || unit.dutyStatus === 'kontrola_drogowa';
+    const unitVariants: PoliceCruiserVariant[] = ['passat', 'crafter', 'man_tge'];
     drawPoliceCruiser(
       ctx,
       {
@@ -14955,23 +15237,13 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         y: unit.y,
         lane: 0,
         angle,
+        sirenActive: flashEmergency,
+        vehicleVariant: unitVariants[uIdx % unitVariants.length],
+        interceptStatusText: flashEmergency ? `🚨 ${unit.callsign}` : unit.callsign,
       },
       nowSec,
       lighting.headlightsOn || flashEmergency
     );
-    ctx.save();
-    ctx.font = '800 9px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    const badgeW = 92;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
-    drawRoundedRect(ctx, unit.x - badgeW / 2, unit.y - 34, badgeW, 17, 4);
-    ctx.fill();
-    ctx.strokeStyle = flashEmergency ? 'rgba(248, 113, 113, 0.85)' : 'rgba(59, 130, 246, 0.75)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = flashEmergency ? '#fca5a5' : '#93c5fd';
-    ctx.fillText(`🚔 ${unit.callsign}`, unit.x, unit.y - 22.5);
-    ctx.restore();
   }
 
   // ========================

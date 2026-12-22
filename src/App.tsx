@@ -6,7 +6,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Backpack,
+  Bell,
   Briefcase,
   Building2,
   Calendar,
@@ -30,6 +32,8 @@ import {
   Rewind,
   SlidersHorizontal,
   Smartphone,
+  TrendingDown,
+  TrendingUp,
   Truck,
   User,
   Video,
@@ -102,7 +106,6 @@ import {
 import { processExpiredVehicleRentals, VehicleRentalContract } from './game/automotiveWebPortals';
 import { OlxCarListing } from './game/cars';
 import {
-  advanceDays,
   advanceGameMinutes,
   calculateJobPayroll,
   choosePrimaryOnlyEducation,
@@ -127,6 +130,10 @@ import {
   recordTimeCheckpoint,
   rewindWithSyncedHistory,
 } from './game/timeHistory';
+import {
+  advanceDaysWithSmartPause,
+  type TimeSkipInterruptReport,
+} from './game/timeSkipAlerts';
 import { getSecondaryProgramsByTrack, SECONDARY_SCHOOL_TRACKS } from './game/school';
 import type { TruckingSubTab } from './game/truckingTypes';
 import { getAddictionBadgeInfo } from './game/addiction';
@@ -250,6 +257,9 @@ export default function App() {
   const [realEstateOffersModalOpen, setRealEstateOffersModalOpen] = useState(false);
   const [exportProjectModalOpen, setExportProjectModalOpen] = useState(false);
   const [myHealthModalOpen, setMyHealthModalOpen] = useState(false);
+  const [timeSkipAlertReport, setTimeSkipAlertReport] = useState<TimeSkipInterruptReport | null>(
+    null
+  );
   const [schoolPopoverOpen, setSchoolPopoverOpen] = useState(false);
   const [schoolModalState, setSchoolModalState] = useState<{ open: boolean; picker: boolean }>({
     open: false,
@@ -334,7 +344,6 @@ export default function App() {
     null
   );
   const [pendingScheduledShiftJob, setPendingScheduledShiftJob] = useState<JobOffer | null>(null);
-  const [autoWorkRunning, setAutoWorkRunning] = useState(false);
   const [rentalReturnNotice, setRentalReturnNotice] = useState<VehicleRentalContract | null>(null);
 
   useEffect(() => {
@@ -570,7 +579,6 @@ export default function App() {
   const isWorkShiftOverlayOpen =
     activeWorkShiftEvent !== null ||
     pendingScheduledShiftJob !== null ||
-    autoWorkRunning ||
     Boolean(activeSave?.legal?.activeHeavyArrestProcedure);
   useEffect(() => {
     if (activeSlotId === null || isWorkShiftOverlayOpen) return;
@@ -641,8 +649,7 @@ export default function App() {
     if (
       activeWorkShiftEvent ||
       pendingScheduledShiftJob ||
-      policeTransportEvent ||
-      autoWorkRunning
+      policeTransportEvent
     ) {
       prevWorkClockRef.current = {
         slotId: activeSave.slotId,
@@ -690,7 +697,6 @@ export default function App() {
     activeWorkShiftEvent,
     pendingScheduledShiftJob,
     policeTransportEvent,
-    autoWorkRunning,
   ]);
 
   // Global MORD issuance & Bank AML verification timer check across all tabs
@@ -1041,8 +1047,12 @@ export default function App() {
   const handleAdvanceTime = (days: number, label: string) => {
     if (!activeSave) return;
     recordTimeCheckpoint(activeSave.slotId, activeSave);
-    const next = advanceDays(activeSave, days, label);
-    handleUpdateActiveSave(next);
+    const { nextState, report } = advanceDaysWithSmartPause(activeSave, days, label);
+    handleUpdateActiveSave(nextState);
+    if (report) {
+      setDateSpeedPopoverOpen(false);
+      setTimeSkipAlertReport(report);
+    }
   };
 
   const handleRewindTime = (unit: 'day' | 'month', label?: string) => {
@@ -1277,7 +1287,7 @@ export default function App() {
 
   const renderSidebarContent = () => (
     <div className="flex h-full flex-col justify-between bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
-      <div>
+      <div className="flex-1 min-h-0 overflow-y-auto">
         {/* Brand */}
         <div className="px-6 py-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
@@ -1344,6 +1354,149 @@ export default function App() {
               </button>
             );
           })}
+
+          {/* School Selector inside Side Navigation */}
+          <div ref={schoolPopoverRef} className="pt-2 mt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+            {(() => {
+              const trackShort = activeSave.schoolEnrollmentPending
+                ? 'Wybierz szkołę'
+                : activeSave.inSchool
+                  ? activeSave.secondarySchoolTrack === 'liceum'
+                    ? 'Liceum'
+                    : activeSave.secondarySchoolTrack === 'technikum'
+                      ? 'Technikum'
+                      : activeSave.secondarySchoolTrack === 'zawodowka'
+                        ? 'Zawodówka'
+                        : 'Szkoła'
+                  : activeSave.graduatedHighSchool
+                    ? 'Absolwent'
+                    : 'Tylko podstawówka';
+              const toneCls = activeSave.schoolEnrollmentPending
+                ? 'border-amber-500/70 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                : activeSave.inSchool
+                  ? 'border-sky-500/50 bg-sky-500/10 text-sky-800 dark:text-sky-200'
+                  : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200';
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSchoolPopoverOpen((o) => !o);
+                      gameAudio.playClick();
+                    }}
+                    title="Wybór szkoły lub zakończenie edukacji na szkole podstawowej"
+                    aria-label={`Szkoła: ${trackShort}`}
+                    aria-expanded={schoolPopoverOpen}
+                    className={`w-full min-h-[44px] flex items-center justify-between rounded-xl border px-3 py-2 text-sm font-semibold transition-all hover:brightness-95 dark:hover:brightness-110 cursor-pointer ${toneCls}`}
+                  >
+                    <span className="flex items-center gap-2.5 truncate">
+                      <GraduationCap className="w-4 h-4 shrink-0" />
+                      <span className="truncate">Szkoła: {trackShort}</span>
+                    </span>
+                    <span className="text-[11px] opacity-75 shrink-0">
+                      {schoolPopoverOpen ? '▲' : '▼'}
+                    </span>
+                  </button>
+
+                  {schoolPopoverOpen && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/70 p-2.5 space-y-2 text-left">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Edukacja i wybór szkoły
+                        </p>
+                        <p className="text-[11px] font-bold text-slate-900 dark:text-white mt-0.5 truncate">
+                          {activeSave.schoolEnrollmentPending
+                            ? 'Po 8. klasie — wybierz dalszą drogę'
+                            : activeSave.inSchool
+                              ? `${activeSave.secondarySchoolProgramName || trackShort} (kl. ${activeSave.schoolYear})`
+                              : activeSave.graduatedHighSchool
+                                ? 'Ukończona szkoła średnia'
+                                : 'Ukończona tylko szkoła podstawowa'}
+                        </p>
+                      </div>
+
+                      <div className="space-y-1">
+                        {SECONDARY_SCHOOL_TRACKS.map((track) => {
+                          const firstProg = getSecondaryProgramsByTrack(track.id)[0];
+                          const isCurrentTrack =
+                            activeSave.inSchool && activeSave.secondarySchoolTrack === track.id;
+                          return (
+                            <button
+                              key={track.id}
+                              type="button"
+                              onClick={() => {
+                                if (!firstProg) return;
+                                const res = enrollInSecondarySchool(activeSave, firstProg.id);
+                                if (!res.error) handleUpdateActiveSave(res.nextState);
+                                setSchoolPopoverOpen(false);
+                                setMobileMenuOpen(false);
+                                gameAudio.playClick();
+                              }}
+                              className={`w-full rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                                isCurrentTrack
+                                  ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/50 text-sky-900 dark:text-sky-100 font-bold'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <span className="truncate">{track.shortLabel}</span>
+                              <span className="font-mono text-[10px] opacity-75 shrink-0">
+                                {track.durationYears} l.
+                              </span>
+                            </button>
+                          );
+                        })}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = choosePrimaryOnlyEducation(activeSave);
+                            if (!res.error) handleUpdateActiveSave(res.nextState);
+                            setSchoolPopoverOpen(false);
+                            setMobileMenuOpen(false);
+                            gameAudio.playClick();
+                          }}
+                          className={`w-full rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors cursor-pointer ${
+                            !activeSave.inSchool && !activeSave.schoolEnrollmentPending && !activeSave.graduatedHighSchool
+                              ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-100 font-bold'
+                              : 'border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-950/60'
+                          }`}
+                        >
+                          Tylko podstawówka
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1 pt-1 border-t border-slate-200 dark:border-slate-700">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSchoolPopoverOpen(false);
+                            setMobileMenuOpen(false);
+                            setSchoolModalState({ open: true, picker: true });
+                            gameAudio.playClick();
+                          }}
+                          className="rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 px-2 py-1.5 text-[10px] font-bold cursor-pointer"
+                        >
+                          Kierunki
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSchoolPopoverOpen(false);
+                            setMobileMenuOpen(false);
+                            setSchoolModalState({ open: true, picker: false });
+                            gameAudio.playClick();
+                          }}
+                          className="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 px-2 py-1.5 text-[10px] font-semibold cursor-pointer"
+                        >
+                          Wejdź
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </div>
 
           {/* Quick Open Smartphone Bank Shortcut */}
           <div className="pt-2 mt-2 border-t border-slate-100 dark:border-slate-800">
@@ -1763,151 +1916,6 @@ export default function App() {
                       </button>
                     );
                   })()}
-
-                  {/* Quick School Selector in Toolbar */}
-                  {(() => {
-                    const trackShort = activeSave.schoolEnrollmentPending
-                      ? 'Wybierz szkołę'
-                      : activeSave.inSchool
-                        ? activeSave.secondarySchoolTrack === 'liceum'
-                          ? 'Liceum'
-                          : activeSave.secondarySchoolTrack === 'technikum'
-                            ? 'Technikum'
-                            : activeSave.secondarySchoolTrack === 'zawodowka'
-                              ? 'Zawodówka'
-                              : 'Szkoła'
-                        : activeSave.graduatedHighSchool
-                          ? 'Absolwent'
-                          : 'Tylko podstawówka';
-                    const toneCls = activeSave.schoolEnrollmentPending
-                      ? 'border-amber-500/70 bg-amber-500/15 text-amber-800 dark:text-amber-200'
-                      : activeSave.inSchool
-                        ? 'border-sky-500/50 bg-sky-500/10 text-sky-800 dark:text-sky-200'
-                        : 'border-slate-400/50 bg-slate-500/10 text-slate-700 dark:text-slate-200';
-                    return (
-                      <div ref={schoolPopoverRef} className="relative inline-flex items-center shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSchoolPopoverOpen((o) => !o);
-                            setMoodPopoverOpen(false);
-                            setAddictionPopoverOpen(false);
-                            setDateSpeedPopoverOpen(false);
-                            gameAudio.playClick();
-                          }}
-                          title="Wybór szkoły lub zakończenie edukacji na szkole podstawowej"
-                          aria-label={`Szkoła: ${trackShort}`}
-                          aria-expanded={schoolPopoverOpen}
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] sm:text-xs font-semibold leading-none whitespace-nowrap transition-all hover:brightness-95 dark:hover:brightness-110 cursor-pointer shrink-0 ${toneCls}`}
-                        >
-                          <GraduationCap className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                          <span>{trackShort}</span>
-                        </button>
-
-                        {schoolPopoverOpen && (
-                          <div className="absolute left-0 top-full mt-2 z-50 w-72 rounded-2xl border border-[#E2E8F0] dark:border-[#2e3e50] bg-white dark:bg-[#18232e] p-3 shadow-2xl space-y-2.5 text-left">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                  Edukacja i wybór szkoły
-                                </p>
-                                <p className="text-xs font-bold text-slate-900 dark:text-white mt-0.5 truncate">
-                                  {activeSave.schoolEnrollmentPending
-                                    ? 'Po 8. klasie — wybierz dalszą drogę'
-                                    : activeSave.inSchool
-                                      ? `${activeSave.secondarySchoolProgramName || trackShort} (kl. ${activeSave.schoolYear})`
-                                      : activeSave.graduatedHighSchool
-                                        ? 'Ukończona szkoła średnia'
-                                        : 'Ukończona tylko szkoła podstawowa'}
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setSchoolPopoverOpen(false)}
-                                className="rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-                                aria-label="Zamknij wybór szkoły"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-
-                            <div className="space-y-1.5">
-                              {SECONDARY_SCHOOL_TRACKS.map((track) => {
-                                const firstProg = getSecondaryProgramsByTrack(track.id)[0];
-                                const isCurrentTrack =
-                                  activeSave.inSchool && activeSave.secondarySchoolTrack === track.id;
-                                return (
-                                  <button
-                                    key={track.id}
-                                    type="button"
-                                    onClick={() => {
-                                      if (!firstProg) return;
-                                      const res = enrollInSecondarySchool(activeSave, firstProg.id);
-                                      if (!res.error) handleUpdateActiveSave(res.nextState);
-                                      setSchoolPopoverOpen(false);
-                                      gameAudio.playClick();
-                                    }}
-                                    className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                                      isCurrentTrack
-                                        ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/50 text-sky-900 dark:text-sky-100 font-bold'
-                                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                                    }`}
-                                  >
-                                    <span className="truncate">{track.shortLabel}</span>
-                                    <span className="font-mono text-[10px] opacity-75 shrink-0">
-                                      {track.durationYears} l.
-                                    </span>
-                                  </button>
-                                );
-                              })}
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const res = choosePrimaryOnlyEducation(activeSave);
-                                  if (!res.error) handleUpdateActiveSave(res.nextState);
-                                  setSchoolPopoverOpen(false);
-                                  gameAudio.playClick();
-                                }}
-                                className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
-                                  !activeSave.inSchool && !activeSave.schoolEnrollmentPending && !activeSave.graduatedHighSchool
-                                    ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-100 font-bold'
-                                    : 'border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-950/60'
-                                }`}
-                              >
-                                Nie chodzę do szkoły (tylko podstawówka)
-                              </button>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-200 dark:border-slate-700">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSchoolPopoverOpen(false);
-                                  setSchoolModalState({ open: true, picker: true });
-                                  gameAudio.playClick();
-                                }}
-                                className="rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
-                              >
-                                Wszystkie kierunki
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSchoolPopoverOpen(false);
-                                  setSchoolModalState({ open: true, picker: false });
-                                  gameAudio.playClick();
-                                }}
-                                className="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
-                              >
-                                Wejdź do szkoły
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
                 </div>
                 <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] mt-0.5 min-w-0">
                   <span className="text-[#475569] dark:text-slate-400 font-medium whitespace-nowrap shrink-0">
@@ -2249,6 +2257,18 @@ export default function App() {
                           <FastForward className="w-3.5 h-3.5 shrink-0" />
                           <span>+1 miesiąc</span>
                         </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(activeSave.careerEnded)}
+                          onClick={() => {
+                            handleAdvanceTime(365, 'Przeskok czasu: +1 rok');
+                            gameAudio.playClick();
+                          }}
+                          className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-400/70 dark:border-indigo-500/60 bg-indigo-600 hover:bg-indigo-700 py-2 px-2 text-xs font-bold text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                        >
+                          <FastForward className="w-3.5 h-3.5 shrink-0" />
+                          <span>+1 rok (365 dni)</span>
+                        </button>
                       </div>
                       {activeSave.lastSummary && activeSave.lastSummary.daysAdvanced < 0 && (
                         <p className="text-[10.5px] leading-snug text-amber-800 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60 rounded-lg px-2 py-1.5">
@@ -2376,7 +2396,6 @@ export default function App() {
             onInsideCasinoChange={setIsInsideCasinoBuilding}
             onOpenMordApp={() => openPhoneTo('mord')}
             onOpenPropertiesApp={() => openPhoneTo('properties')}
-            onAutoWorkRunningChange={setAutoWorkRunning}
             onDrivingModeChange={setIsLiveSceneDriving}
             onVehicleTimeModeChange={setLiveSceneVehicleTimeMode}
             onLiveTruckTelemetryChange={(telemetry) => {
@@ -2901,6 +2920,145 @@ export default function App() {
           initialOpenPicker={schoolModalState.picker}
           onClose={() => setSchoolModalState({ open: false, picker: false })}
         />
+      )}
+
+      {/* Smart Time-Skip Alert Modal */}
+      {timeSkipAlertReport && activeSave && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="timeskip-alert-title"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121b24] shadow-2xl overflow-hidden">
+            <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0e151d]">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400">
+                  <Bell className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2
+                    id="timeskip-alert-title"
+                    className="text-base font-bold text-slate-900 dark:text-slate-100"
+                  >
+                    {timeSkipAlertReport.stoppedEarly
+                      ? 'Zatrzymano czas — ważne powiadomienie'
+                      : 'Ważne powiadomienie dnia'}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                    {formatDatePL(timeSkipAlertReport.fromDate)} →{' '}
+                    {formatDatePL(timeSkipAlertReport.toDate)} · minęło{' '}
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                      {timeSkipAlertReport.daysAdvanced} z {timeSkipAlertReport.requestedDays} dni
+                    </span>
+                    {timeSkipAlertReport.netCashChange !== 0 && (
+                      <>
+                        {' '}
+                        · zmiana salda:{' '}
+                        <span
+                          className={`font-semibold tabular-nums ${
+                            timeSkipAlertReport.netCashChange > 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {formatPLN(timeSkipAlertReport.netCashChange, true)}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTimeSkipAlertReport(null)}
+                aria-label="Zamknij powiadomienie"
+                className="rounded-lg p-1.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-h-[55vh] overflow-y-auto px-5 py-4 space-y-2.5">
+              {timeSkipAlertReport.alerts.map((alert) => {
+                const toneStyles =
+                  alert.tone === 'danger'
+                    ? 'border-rose-300/90 dark:border-rose-800/80 bg-rose-50/90 dark:bg-rose-950/35 text-rose-900 dark:text-rose-100'
+                    : alert.tone === 'warning'
+                      ? 'border-amber-300/90 dark:border-amber-800/80 bg-amber-50/90 dark:bg-amber-950/35 text-amber-950 dark:text-amber-100'
+                      : alert.tone === 'positive'
+                        ? 'border-emerald-300/90 dark:border-emerald-800/80 bg-emerald-50/90 dark:bg-emerald-950/35 text-emerald-950 dark:text-emerald-100'
+                        : 'border-sky-300/90 dark:border-sky-800/80 bg-sky-50/90 dark:bg-sky-950/35 text-sky-950 dark:text-sky-100';
+                const IconComp =
+                  alert.tone === 'danger' || alert.tone === 'warning'
+                    ? AlertTriangle
+                    : alert.tone === 'positive'
+                      ? TrendingUp
+                      : alert.category === 'Finanse'
+                        ? TrendingDown
+                        : Bell;
+                const iconColor =
+                  alert.tone === 'danger'
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : alert.tone === 'warning'
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : alert.tone === 'positive'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-sky-600 dark:text-sky-400';
+
+                return (
+                  <div
+                    key={alert.id}
+                    className={`rounded-xl border px-3.5 py-3 flex items-start gap-3 ${toneStyles}`}
+                  >
+                    <IconComp className={`w-4 h-4 mt-0.5 shrink-0 ${iconColor}`} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wide opacity-75">
+                          {alert.category}
+                        </span>
+                        <span className="text-[11px] opacity-70 tabular-nums">
+                          {formatDatePL(alert.date)}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-sm font-bold leading-snug">{alert.title}</p>
+                      <p className="mt-1 text-xs leading-relaxed opacity-90">{alert.description}</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0e151d]">
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playClick();
+                  setTimeSkipAlertReport(null);
+                }}
+                className="inline-flex items-center justify-center rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                Zatrzymaj się tutaj
+              </button>
+              {timeSkipAlertReport.remainingDays > 0 && !activeSave.careerEnded && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rem = timeSkipAlertReport.remainingDays;
+                    const label = timeSkipAlertReport.reasonLabel;
+                    gameAudio.playClick();
+                    setTimeSkipAlertReport(null);
+                    handleAdvanceTime(rem, label);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-4 py-2 text-xs font-bold text-white transition-colors cursor-pointer"
+                >
+                  <FastForward className="w-3.5 h-3.5" />
+                  Kontynuuj (+{timeSkipAlertReport.remainingDays} dni)
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

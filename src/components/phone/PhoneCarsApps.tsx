@@ -68,6 +68,7 @@ import {
 import { EMobilityStoreView } from '../moto/EMobilityStoreView';
 import { MotoCenterModal } from '../moto/MotoCenterModal';
 import { PhoneUberDrivePortal } from './PhoneUberDrivePortal';
+import { PhoneChauffeurSite } from './PhoneChauffeurSite';
 import { PhoneDatingPortalApp } from './PhoneDatingPortalApp';
 import {
   AUTOMOTIVE_PORTAL_URLS,
@@ -1568,6 +1569,23 @@ const DEALERSHIP_SUGGESTIONS: SavedDealershipSuggestion[] = [
     kind: 'portal',
   },
   {
+    label: 'Royale Chauffeur — Prywatni Szoferzy VIP (5 000 – 30 000 zł/mies.)',
+    brand: '__royalechauffeur__',
+    slug: 'royalechauffeur',
+    keywords: [
+      'szofer',
+      'kierowca prywatny',
+      'royale',
+      'chauffeur',
+      'limuzyna',
+      'vip',
+      'maybach',
+      'ochrona',
+      'wynajem szofera',
+    ],
+    kind: 'portal',
+  },
+  {
     label: 'Komisy-Auto.pl — 3 Komisy Samochodowe i Duży Parking (Gotówka i Raty)',
     brand: '__komisy_online__',
     slug: 'komisy-auto',
@@ -2625,7 +2643,9 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
         ? 'https://www.motocenter.pl'
         : activeBrand === '__uberdrive__'
           ? 'https://uberdrive.pl/rejestracja'
-          : activeBrand === '__autolokale_uber__'
+          : activeBrand === '__royalechauffeur__'
+            ? 'https://royalechauffeur.pl'
+            : activeBrand === '__autolokale_uber__'
             ? 'https://autolokale.pl/wynajem-uber'
             : activeBrand === '__komisy_online__'
               ? 'https://komisy-auto.pl/place-i-komisy'
@@ -2862,6 +2882,30 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                     </div>
                   </div>
                   <span className="text-[10px] font-bold text-lime-400 whitespace-nowrap shrink-0">
+                    Otwórz →
+                  </span>
+                </button>
+
+                {/* FEATURED: ROYALE CHAUFFEUR VIP AGENCY */}
+                <button
+                  type="button"
+                  onClick={() => navigateTo('__royalechauffeur__')}
+                  className="w-full rounded-2xl border border-amber-400/55 bg-gradient-to-r from-[#090806] via-[#1C160B] to-[#090806] hover:border-amber-300 p-3 text-left flex items-center justify-between gap-2.5 cursor-pointer transition-colors shadow-md"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-300 to-amber-500 text-neutral-950 font-black text-sm flex items-center justify-center shrink-0">
+                      RC
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-amber-100 truncate">
+                        Royale Chauffeur — Prywatni Szoferzy VIP
+                      </div>
+                      <div className="text-[10px] text-amber-300/90 truncate">
+                        royalechauffeur.pl · 5 000 – 30 000 zł/mies. · Na wezwanie lub 24/7
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-bold text-amber-300 whitespace-nowrap shrink-0">
                     Otwórz →
                   </span>
                 </button>
@@ -3245,6 +3289,8 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
             onUpdateSave={onUpdateSave}
             onOpenUberApp={onOpenUberApp}
           />
+        ) : activeBrand === '__royalechauffeur__' ? (
+          <PhoneChauffeurSite save={save} onUpdateSave={onUpdateSave} />
         ) : activeBrand === '__autolokale_uber__' ? (
           <div className="flex-1 overflow-y-auto">
             <PhoneAutomotivePortalsView

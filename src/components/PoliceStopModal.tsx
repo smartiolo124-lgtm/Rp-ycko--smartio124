@@ -4,9 +4,14 @@ import {
   CheckCircle2,
   FileCheck2,
   Gauge,
+  Loader2,
+  MessageSquare,
+  Search,
+  Send,
   ShieldAlert,
   ShieldCheck,
   Siren,
+  Sparkles,
   UserCheck,
   Wrench,
 } from 'lucide-react';
@@ -48,6 +53,16 @@ import {
 import { AlcoSensorDevice } from './police/AlcoSensorDevice';
 import { HandheldRadarPanel } from './police/HandheldRadarPanel';
 import { MandatDocumentModal } from './police/MandatDocumentModal';
+import {
+  OFFICER_POLICE_STOP_PRESETS,
+  OFFICER_PRESET_CATEGORIES,
+  OfficerStopPresetCategory,
+  pickOfficerPresetReply,
+  PLAYER_POLICE_STOP_PRESETS,
+  PLAYER_PRESET_CATEGORIES,
+  PlayerPoliceStopPreset,
+  PlayerStopPresetCategory,
+} from '../game/policeStopDialogues';
 import { WipeAlyserDevice } from './police/WipeAlyserDevice';
 
 export interface ActivePoliceStopContext {
@@ -212,6 +227,27 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
     summaryMessage: string;
   } | null>(null);
 
+  // Rozmowa z funkcjonariuszem: 100 odpowiedzi gracza + 100 funkcjonariusza + AI (/api/police-stop-chat)
+  const [dialoguePanelOpen, setDialoguePanelOpen] = useState(false);
+  const [dialogueTab, setDialogueTab] = useState<'player' | 'officer'>('player');
+  const [playerCatFilter, setPlayerCatFilter] = useState<PlayerStopPresetCategory | 'all'>('all');
+  const [officerCatFilter, setOfficerCatFilter] = useState<OfficerStopPresetCategory | 'all'>('all');
+  const [presetSearch, setPresetSearch] = useState('');
+  const [aiReplyOnPreset, setAiReplyOnPreset] = useState(false);
+  const [aiInputText, setAiInputText] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<
+    Array<{
+      id: string;
+      role: 'player' | 'officer';
+      text: string;
+      source?: 'ai' | 'preset';
+      hint?: string;
+    }>
+  >([]);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+
   const [finalResult, setFinalResult] = useState<{
     nextState: SaveGame;
     message: string;
@@ -286,12 +322,167 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
   const autoEscapeFailedTriggeredRef = useRef(false);
 
   useEffect(() => {
-    setOfficerLine(
-      `Dzień dobry, ${officerName}, Wydział Ruchu Drogowego. Powód zatrzymania: ${getReasonHeadline(stopCtx)}. Proszę zgasić silnik i przygotować dokumenty.`
-    );
+    const intro = `Dzień dobry, ${officerName}, Wydział Ruchu Drogowego. Powód zatrzymania: ${getReasonHeadline(stopCtx)}. Proszę zgasić silnik i przygotować dokumenty.`;
+    setOfficerLine(intro);
+    setChatMessages([
+      {
+        id: 'intro_officer',
+        role: 'officer',
+        text: intro,
+        source: 'preset',
+      },
+    ]);
     const t = window.setTimeout(() => setOfficerArrived(true), 120);
     return () => window.clearTimeout(t);
   }, [officerName, stopCtx]);
+
+  useEffect(() => {
+    if (chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [chatMessages, aiLoading, dialoguePanelOpen]);
+
+  const filteredPlayerPresets = useMemo(() => {
+    const q = presetSearch.trim().toLowerCase();
+    return PLAYER_POLICE_STOP_PRESETS.filter((item) => {
+      if (playerCatFilter !== 'all' && item.category !== playerCatFilter) return false;
+      if (q && !item.text.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [playerCatFilter, presetSearch]);
+
+  const filteredOfficerPresets = useMemo(() => {
+    const q = presetSearch.trim().toLowerCase();
+    return OFFICER_POLICE_STOP_PRESETS.filter((item) => {
+      if (officerCatFilter !== 'all' && item.category !== officerCatFilter) return false;
+      if (q && !item.text.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [officerCatFilter, presetSearch]);
+
+  const sendPoliceStopAiMessage = async (rawText: string) => {
+    const text = rawText.trim();
+    if (!text || aiLoading) return;
+    setAiError(null);
+    const playerMsgId = `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const nextHistory = [
+      ...chatMessages.map((m) => ({ role: m.role, text: m.text })),
+      { role: 'player' as const, text },
+    ];
+    setChatMessages((prev) => [
+      ...prev,
+      { id: playerMsgId, role: 'player', text, source: 'ai' },
+    ]);
+    setAiInputText('');
+    setAiLoading(true);
+    try {
+      const resp = await fetch('/api/police-stop-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: text,
+          history: nextHistory.slice(-12),
+          context: {
+            officerName,
+            playerName: save.playerName,
+            reasonHeadline: getReasonHeadline(stopCtx),
+            carLabel: stopCtx.carLabel,
+            locationLabel: stopCtx.locationLabel,
+            speedKmh: stopCtx.speedKmh,
+            speedLimitKmh: stopCtx.speedLimitKmh,
+            suspicion,
+            hasValidLicense,
+            hasAlcohol,
+            hasDrugs,
+            stage,
+            isNight: stopCtx.isNight,
+          },
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        reply?: string;
+        suspicionDelta?: number;
+        hint?: string;
+        error?: string;
+      };
+      if (!resp.ok || !data.reply) {
+        setAiError(data.error || `Nie udało się uzyskać odpowiedzi AI (HTTP ${resp.status}).`);
+        return;
+      }
+      const delta = Number(data.suspicionDelta) || 0;
+      if (delta !== 0) {
+        setSuspicion((s) => Math.max(0, Math.min(100, s + delta)));
+      }
+      setOfficerLine(data.reply);
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `o_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          role: 'officer',
+          text: data.reply!,
+          source: 'ai',
+          hint: data.hint || undefined,
+        },
+      ]);
+    } catch (err: unknown) {
+      setAiError(
+        err instanceof Error
+          ? `Błąd połączenia z serwerem AI: ${err.message}`
+          : 'Nie udało się połączyć z rozmową AI.'
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleSelectPlayerPreset = (preset: PlayerPoliceStopPreset) => {
+    if (aiReplyOnPreset) {
+      void sendPoliceStopAiMessage(preset.text);
+      return;
+    }
+    setAiError(null);
+    const seed = chatMessages.length + preset.text.length + Math.round(suspicion);
+    const reply = pickOfficerPresetReply(preset.officerHint, seed);
+    if (preset.suspicionDelta !== 0) {
+      setSuspicion((s) => Math.max(0, Math.min(100, s + preset.suspicionDelta)));
+    }
+    setOfficerLine(reply.text);
+    setChatMessages((prev) => [
+      ...prev,
+      {
+        id: `p_${Date.now()}_${preset.id}`,
+        role: 'player',
+        text: preset.text,
+        source: 'preset',
+      },
+      {
+        id: `o_${Date.now()}_${reply.id}`,
+        role: 'officer',
+        text: reply.text,
+        source: 'preset',
+        hint:
+          preset.suspicionDelta < 0
+            ? `Podejrzenie ${preset.suspicionDelta}`
+            : preset.suspicionDelta > 0
+              ? `Podejrzenie +${preset.suspicionDelta}`
+              : undefined,
+      },
+    ]);
+  };
+
+  const handleSelectOfficerPreset = (text: string, id: string) => {
+    setAiError(null);
+    setOfficerLine(text);
+    setChatMessages((prev) => [
+      ...prev,
+      {
+        id: `o_${Date.now()}_${id}`,
+        role: 'officer',
+        text,
+        source: 'preset',
+      },
+    ]);
+  };
 
   useEffect(() => {
     if (!stopCtx.initialEscapeFailed || autoEscapeFailedTriggeredRef.current) return;
@@ -1156,6 +1347,258 @@ export const PoliceStopModal: React.FC<PoliceStopModalProps> = ({
             <p className="text-sm leading-relaxed text-slate-100 bg-slate-900/70 border border-slate-800 rounded-xl px-4 py-3">
               „{officerLine}”
             </p>
+
+            {/* Toggle for 100 player replies + 100 officer replies + Gemini AI chat */}
+            <div className="pt-0.5 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setDialoguePanelOpen((v) => !v)}
+                className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  dialoguePanelOpen
+                    ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                    : 'border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-200'
+                }`}
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span>
+                  {dialoguePanelOpen
+                    ? 'Ukryj panel rozmowy'
+                    : `Rozmowa: ${PLAYER_POLICE_STOP_PRESETS.length} / ${OFFICER_POLICE_STOP_PRESETS.length} odpowiedzi + AI`}
+                </span>
+                <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              </button>
+              {chatMessages.length > 1 && (
+                <span className="text-[11px] text-slate-400 font-mono">
+                  Wiadomości: {chatMessages.length}
+                </span>
+              )}
+            </div>
+
+            {dialoguePanelOpen && (
+              <div className="rounded-xl border border-slate-700/90 bg-slate-950/90 p-3 space-y-3">
+                {/* Transcript */}
+                <div
+                  ref={chatScrollRef}
+                  className="max-h-40 overflow-y-auto space-y-2 pr-1"
+                >
+                  {chatMessages.map((msg) => (
+                    <div
+                      key={msg.id}
+                      className={`flex flex-col ${
+                        msg.role === 'player' ? 'items-end' : 'items-start'
+                      }`}
+                    >
+                      <div
+                        className={`max-w-[88%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
+                          msg.role === 'player'
+                            ? 'bg-sky-600/30 border border-sky-500/40 text-sky-50'
+                            : 'bg-slate-900 border border-slate-700 text-slate-100'
+                        }`}
+                      >
+                        <div className="mb-0.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide opacity-75">
+                          <span>
+                            {msg.role === 'player' ? save.playerName : officerName}
+                          </span>
+                          {msg.source === 'ai' && (
+                            <span className="rounded bg-amber-500/20 px-1 py-0.2 text-amber-300">
+                              AI
+                            </span>
+                          )}
+                          {msg.hint && (
+                            <span className="text-sky-300 normal-case font-medium">
+                              · {msg.hint}
+                            </span>
+                          )}
+                        </div>
+                        <p>{msg.text}</p>
+                      </div>
+                    </div>
+                  ))}
+                  {aiLoading && (
+                    <div className="flex items-center gap-2 text-xs text-sky-300 px-1">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Funkcjonariusz odpowiada (AI)...</span>
+                    </div>
+                  )}
+                </div>
+
+                {aiError && (
+                  <div className="rounded-lg border border-rose-500/45 bg-rose-950/50 px-3 py-2 text-[11px] text-rose-200">
+                    {aiError}
+                  </div>
+                )}
+
+                {/* Free-text AI Chat Input */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void sendPoliceStopAiMessage(aiInputText);
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={aiInputText}
+                    onChange={(e) => setAiInputText(e.target.value)}
+                    placeholder="Napisz własną odpowiedź do policjanta (AI)..."
+                    className="flex-1 min-w-0 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={aiLoading || !aiInputText.trim()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-45 px-3 py-2 text-xs font-bold text-white transition-colors shrink-0 cursor-pointer"
+                  >
+                    {aiLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    <span>Wyślij AI</span>
+                  </button>
+                </form>
+
+                {/* Preset Browser Tabs (100 Player + 100 Officer) */}
+                <div className="space-y-2 border-t border-slate-800 pt-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setDialogueTab('player')}
+                        className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
+                          dialogueTab === 'player'
+                            ? 'bg-sky-600 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        Gracz ({PLAYER_POLICE_STOP_PRESETS.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDialogueTab('officer')}
+                        className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
+                          dialogueTab === 'officer'
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        Funkcjonariusz ({OFFICER_POLICE_STOP_PRESETS.length})
+                      </button>
+                    </div>
+                    {dialogueTab === 'player' && (
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={aiReplyOnPreset}
+                          onChange={(e) => setAiReplyOnPreset(e.target.checked)}
+                          className="accent-sky-500"
+                        />
+                        <span>Odpowiedź przez AI</span>
+                      </label>
+                    )}
+                  </div>
+
+                  {/* Search */}
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={presetSearch}
+                      onChange={(e) => setPresetSearch(e.target.value)}
+                      placeholder={
+                        dialogueTab === 'player'
+                          ? 'Szukaj wśród 100 odpowiedzi gracza...'
+                          : 'Szukaj wśród 100 kwestii funkcjonariusza...'
+                      }
+                      className="w-full rounded-lg border border-slate-800 bg-slate-900/90 pl-8 pr-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+
+                  {/* Category Filters */}
+                  <div className="flex flex-wrap gap-1">
+                    {dialogueTab === 'player'
+                      ? PLAYER_PRESET_CATEGORIES.map((cat) => (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => setPlayerCatFilter(cat.id)}
+                            className={`rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                              playerCatFilter === cat.id
+                                ? 'bg-sky-600 text-white'
+                                : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            {cat.label}
+                          </button>
+                        ))
+                      : OFFICER_PRESET_CATEGORIES.map((cat) => (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => setOfficerCatFilter(cat.id)}
+                            className={`rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                              officerCatFilter === cat.id
+                                ? 'bg-indigo-600 text-white'
+                                : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            {cat.label}
+                          </button>
+                        ))}
+                  </div>
+
+                  {/* Scrollable Preset List */}
+                  <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
+                    {dialogueTab === 'player' ? (
+                      filteredPlayerPresets.length > 0 ? (
+                        filteredPlayerPresets.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            disabled={aiLoading && aiReplyOnPreset}
+                            onClick={() => handleSelectPlayerPreset(preset)}
+                            className="w-full text-left rounded-lg border border-slate-800 bg-slate-900/75 hover:bg-sky-950/50 hover:border-sky-500/40 px-2.5 py-1.5 text-[11.5px] text-slate-100 flex items-start justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <span className="leading-snug">{preset.text}</span>
+                            <span
+                              className={`shrink-0 font-mono text-[10px] font-bold ${
+                                preset.suspicionDelta < 0
+                                  ? 'text-emerald-400'
+                                  : preset.suspicionDelta > 0
+                                    ? 'text-amber-300'
+                                    : 'text-slate-400'
+                              }`}
+                            >
+                              {preset.suspicionDelta > 0
+                                ? `+${preset.suspicionDelta}`
+                                : preset.suspicionDelta}
+                            </span>
+                          </button>
+                        ))
+                      ) : (
+                        <p className="text-[11px] text-slate-400 py-2 text-center">
+                          Brak pasujących odpowiedzi gracza.
+                        </p>
+                      )
+                    ) : filteredOfficerPresets.length > 0 ? (
+                      filteredOfficerPresets.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => handleSelectOfficerPreset(preset.text, preset.id)}
+                          className="w-full text-left rounded-lg border border-slate-800 bg-slate-900/75 hover:bg-indigo-950/50 hover:border-indigo-500/40 px-2.5 py-1.5 text-[11.5px] text-slate-100 leading-snug transition-colors cursor-pointer"
+                        >
+                          {preset.text}
+                        </button>
+                      ))
+                    ) : (
+                      <p className="text-[11px] text-slate-400 py-2 text-center">
+                        Brak pasujących kwestii funkcjonariusza.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 border-b border-slate-800/80 pb-3">

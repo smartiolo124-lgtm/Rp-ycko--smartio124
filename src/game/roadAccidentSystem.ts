@@ -337,10 +337,12 @@ export function evaluateVehicleCollisionPhysics(params: {
     (effectiveDeltaVKmh * effectiveDeltaVKmh) / (95 * Math.max(0.75, safetyStrength))
   );
 
-  // Strict threshold: parking / low-speed bumps NEVER cause severe crashes!
+  // Strict threshold: no road accident when driving below 35 km/h!
   let severity: AccidentSeverity;
-  if (obstacleType === 'pedestrian') {
-    severity = absSpd >= 68 ? 'severe' : absSpd >= 36 ? 'moderate' : absSpd >= 16 ? 'minor' : 'scrape';
+  if (absSpd < 35) {
+    severity = absSpd < 18 && absRel < 18 ? 'scrape' : 'minor';
+  } else if (obstacleType === 'pedestrian') {
+    severity = absSpd >= 68 ? 'severe' : absSpd >= 36 ? 'moderate' : 'minor';
   } else if (absRel < 16 && absSpd < 18) {
     severity = 'scrape';
   } else if (absRel < 32 && absSpd < 36 && !isHeadOn) {
@@ -475,9 +477,10 @@ export function evaluateVehicleCollisionPhysics(params: {
       (severity === 'moderate' && isHeadOn));
 
   const triggersMmiCrash =
-    severity === 'severe' ||
-    severity === 'catastrophic' ||
-    (obstacleType === 'pedestrian' && severity === 'moderate');
+    absSpd >= 35 &&
+    (severity === 'severe' ||
+      severity === 'catastrophic' ||
+      (obstacleType === 'pedestrian' && severity === 'moderate'));
 
   const triggersCrashLock = triggersMmiCrash || immobilized;
 
@@ -1244,8 +1247,8 @@ export function buildRoadAccidentScene(params: {
     };
   }
 
-  // Minor scrapes and light fender-benders do NOT trigger MMI "WYPADEK" or lock the car!
-  if (!physics.triggersMmiCrash && !pedInfo) {
+  // Minor scrapes, light fender-benders, and collisions below 35 km/h do NOT trigger MMI "WYPADEK" or lock the car!
+  if (!physics.triggersMmiCrash && (!pedInfo || speedKmh < 35)) {
     return {
       physics,
       scene: null,

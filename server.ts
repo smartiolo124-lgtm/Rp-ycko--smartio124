@@ -747,6 +747,142 @@ ZASADY NEGOCJACJI OLX:
     }
   });
 
+  app.post('/api/police-stop-chat', async (req, res) => {
+    try {
+      const body = req.body as {
+        message: string;
+        history?: Array<{ role: 'player' | 'officer'; text: string }>;
+        context: {
+          officerName: string;
+          playerName: string;
+          reasonHeadline: string;
+          carLabel: string;
+          locationLabel: string;
+          speedKmh: number;
+          speedLimitKmh: number;
+          suspicion: number;
+          hasValidLicense: boolean;
+          hasAlcohol: boolean;
+          hasDrugs: boolean;
+          stage: string;
+          isNight: boolean;
+        };
+      };
+
+      if (!body || typeof body.message !== 'string' || !body.message.trim()) {
+        res.status(400).json({ error: 'Wiadomość do funkcjonariusza nie może być pusta.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const ctx = body.context;
+
+      const systemInstruction = `Wcielasz się w polskiego policjanta drogówki (${ctx.officerName}, Wydział Ruchu Drogowego) podczas realistycznej kontroli drogowej w grze symulacyjnej "Kapitał Życia".
+
+# KONTEKST KONTROLI
+- Kierowca: ${ctx.playerName}
+- Pojazd: ${ctx.carLabel}
+- Lokalizacja: ${ctx.locationLabel} (${ctx.isNight ? 'pora nocna' : 'dzień'})
+- Powód zatrzymania: ${ctx.reasonHeadline}
+- Pomiar prędkości: ${ctx.speedKmh} km/h przy limicie ${ctx.speedLimitKmh} km/h
+- Etap kontroli: ${ctx.stage}
+- Poziom podejrzliwości (0–100): ${ctx.suspicion}
+- Ważne prawo jazdy Kat. B: ${ctx.hasValidLicense ? 'TAK' : 'NIE'}
+- Podejrzenie alkoholu u gracza: ${ctx.hasAlcohol ? 'TAK (nieujawnione dopóki nie zbadasz)' : 'NIE'}
+- Podejrzenie środków odurzających: ${ctx.hasDrugs ? 'TAK (nieujawnione dopóki nie zbadasz)' : 'NIE'}
+
+# ZASADY DIALOGU
+- Odpowiadaj naturalnie po polsku jak prawdziwy policjant drogówki (1–3 krótkie, rzeczowe zdania).
+- Dostosuj ton do zachowania kierowcy i poziomu podejrzliwości: spokojny/uprzejmy przy kulturze, formalny przy pytaniach o prawa/dowody, stanowczy przy bezczelności lub kłamstwie.
+- Jeśli kierowca proponuje łapówkę ("dogadajmy się", gotówkę do kieszeni), stanowczo przypomnij o kamerze nasobnej i art. 229 KK oraz podnieś suspicionDelta.
+- Zero gwiazdek narracyjnych (*patrzy groźnie*), zero nagłówków, zero wypunktowań, zero wspominania o AI.
+- suspicionDelta: liczba całkowita od -15 (szczera, kulturalna współpraca) do +25 (arogancja, groźby, próba łapówki).`;
+
+      const transcript = (body.history || [])
+        .slice(-12)
+        .map((m) => `${m.role === 'player' ? ctx.playerName : ctx.officerName}: ${m.text}`)
+        .join('\n');
+
+      const prompt = `${transcript ? `Dotychczasowy przebieg rozmowy:\n${transcript}\n\n` : ''}Kierowca (${ctx.playerName}) mówi:\n"${body.message.trim()}"\n\nOdpowiedz jako funkcjonariusz w formacie JSON.`;
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: 'low',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              reply: {
+                type: 'string',
+                description: 'Naturalna odpowiedź policjanta drogówki po polsku (1–3 zdania).',
+              },
+              suspicionDelta: {
+                type: 'integer',
+                description: 'Zmiana poziomu podejrzliwości od -15 do 25.',
+              },
+              officerMood: {
+                type: 'string',
+                description: 'Aktualny ton policjanta: "calm", "cautious" lub "stern".',
+              },
+              hint: {
+                type: 'string',
+                description: 'Bardzo krótka notatka taktyczna (np. "Funkcjonariusz złagodził ton" lub "").',
+              },
+            },
+            required: ['reply', 'suspicionDelta', 'officerMood', 'hint'],
+          },
+        },
+        store: false,
+      });
+
+      const raw = (interaction.output_text ?? '').trim();
+      if (!raw) {
+        res.status(502).json({ error: 'Model AI nie zwrócił odpowiedzi.' });
+        return;
+      }
+
+      const parsed = JSON.parse(raw) as {
+        reply?: string;
+        suspicionDelta?: number;
+        officerMood?: string;
+        hint?: string;
+      };
+
+      const safeReply = String(parsed.reply || 'Proszę zachować spokój i odpowiedzieć na moje pytanie.').trim();
+      const safeDelta = Math.max(-15, Math.min(25, Math.round(Number(parsed.suspicionDelta) || 0)));
+      const safeMood =
+        parsed.officerMood === 'calm' || parsed.officerMood === 'stern'
+          ? parsed.officerMood
+          : 'cautious';
+      const safeHint = String(parsed.hint || '').trim().slice(0, 90);
+
+      res.json({
+        reply: safeReply,
+        suspicionDelta: safeDelta,
+        officerMood: safeMood,
+        hint: safeHint,
+      });
+    } catch (err: unknown) {
+      const classified = classifyGeminiRouteError(err, 'Błąd połączenia z AI podczas kontroli drogowej.');
+      if (classified.isExpectedKeyOrQuota) {
+        console.warn(`[/api/police-stop-chat] ${classified.status} notice: ${classified.message}`);
+      } else {
+        console.error('[/api/police-stop-chat] Error:', err);
+      }
+      res.status(classified.status).json({
+        error: classified.isExpectedKeyOrQuota
+          ? classified.message
+          : `Nie udało się połączyć z rozmową AI: ${classified.message}`,
+      });
+    }
+  });
+
   const carStudioImageCache = new Map<string, string>();
   const MAX_CAR_STUDIO_CACHE = 40;
 

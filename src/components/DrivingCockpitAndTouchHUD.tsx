@@ -155,11 +155,17 @@ function finalizeBrandSystem(raw: {
 }
 
 export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
-  const b = car.config.brand.toLowerCase();
-  const m = car.config.modelName.toLowerCase();
-  const t = car.config.trimName.toLowerCase();
-  const hp = car.config.hp || 150;
-  const trimLvl = car.config.trimLevel || 1;
+  const cfg = car?.config;
+  const brand = typeof cfg?.brand === 'string' ? cfg.brand : '';
+  const modelName = typeof cfg?.modelName === 'string' ? cfg.modelName : '';
+  const trimName = typeof cfg?.trimName === 'string' ? cfg.trimName : '';
+  const b = brand.toLowerCase();
+  const m = modelName.toLowerCase();
+  const t = trimName.toLowerCase();
+  const hp = cfg?.hp || 150;
+  const trimLvl = cfg?.trimLevel || 1;
+  const carYear = car?.year ?? 2020;
+  const carMileageKm = car?.mileageKm ?? 0;
   const hasDriveModes = carHasFactoryDriveModes(car);
 
   const isRs = b.includes('audi') && (m.includes('rs') || t.includes('rs') || trimLvl >= 3 || hp >= 400);
@@ -184,10 +190,10 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
     hp >= 240;
 
   const hasExhaustFlaps = hasDriveModes && isSportTrim;
-  const hasKeylessGo = car.year >= 2015 || car.mileageKm < 500 || (hasDriveModes && trimLvl >= 2);
-  const hasModernInfotainment = car.year >= 2016;
+  const hasKeylessGo = carYear >= 2015 || carMileageKm < 500 || (hasDriveModes && trimLvl >= 2);
+  const hasModernInfotainment = carYear >= 2016;
 
-  const physRedlineRpm = !car.motoSpec
+  const physRedlineRpm = car && !car.motoSpec
     ? resolveVehiclePhysicsSpec({ car }).redlineRpm
     : undefined;
   const finalizeWithEngineRedline = (sys: BrandDriveModeSystem): BrandDriveModeSystem =>
@@ -195,7 +201,7 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
 
   if (!hasDriveModes) {
     return finalizeWithEngineRedline(finalizeBrandSystem({
-      brandName: car.config.brand,
+      brandName: brand || 'Pojazd',
       systemTitle: 'Układ klasyczny',
       hasDriveModes: false,
       isSportTrim: false,
@@ -453,7 +459,7 @@ export function getBrandDriveModeSystem(car: OwnedCar): BrandDriveModeSystem {
 
   // Fallback for other brands
   return finalizeWithEngineRedline(finalizeBrandSystem({
-    brandName: car.config.brand,
+    brandName: brand || 'Pojazd',
     systemTitle: 'Tryb Jazdy (Drive Mode)',
     isSportTrim,
     hasExhaustFlaps,

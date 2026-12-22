@@ -99,6 +99,7 @@ export interface DriverCockpitOverlayProps {
     avatarUrl?: string;
     excited?: boolean;
   } | null;
+  onToggleCompanionMenu?: () => void;
   crashAlert?: {
     title: string;
     subtitle: string;
@@ -144,15 +145,19 @@ function resolveCockpitProfile(
   driveMode: DriveStyle,
   hasDriveModes: boolean
 ): BrandCockpitProfile {
-  const b = car.config.brand.toLowerCase();
-  const m = car.config.modelName.toLowerCase();
-  const t = car.config.trimName.toLowerCase();
-  const isPerformance = car.config.trimLevel >= 2;
+  const cfg = car?.config;
+  const brand = typeof cfg?.brand === 'string' ? cfg.brand : '';
+  const modelName = typeof cfg?.modelName === 'string' ? cfg.modelName : '';
+  const trimName = typeof cfg?.trimName === 'string' ? cfg.trimName : '';
+  const b = brand.toLowerCase();
+  const m = modelName.toLowerCase();
+  const t = trimName.toLowerCase();
+  const isPerformance = (cfg?.trimLevel ?? 1) >= 2;
   const isGti = b.includes('volkswagen') && (m.includes('gti') || t.includes('gti'));
-  const isGolfR = b.includes('volkswagen') && (/\br\b/i.test(m) || /\br\b/i.test(t) || car.config.trimLevel === 3);
-  const isGClass = b.includes('mercedes') && (car.config.bodyType === 'boxy_suv' || m.includes('klasa g') || m.includes('g63'));
+  const isGolfR = b.includes('volkswagen') && (/\br\b/i.test(m) || /\br\b/i.test(t) || cfg?.trimLevel === 3);
+  const isGClass = b.includes('mercedes') && (cfg?.bodyType === 'boxy_suv' || m.includes('klasa g') || m.includes('g63'));
   const isMustang = b.includes('ford') && m.includes('mustang');
-  const isDigital = car.year >= 2019;
+  const isDigital = (car?.year ?? 2020) >= 2019;
 
   let key: BrandCockpitProfile['key'] = 'generic';
   if (b.includes('audi')) key = 'audi';
@@ -175,8 +180,8 @@ function resolveCockpitProfile(
 
   const sportTint = hasDriveModes && driveMode === 'sport';
   let ambientHex = '#38bdf8';
-  let accentHex = car.config.interiorAccentHex || '#e2e8f0';
-  let clusterLabel = `${car.config.brand} ${car.config.modelName}`;
+  let accentHex = cfg?.interiorAccentHex || '#e2e8f0';
+  let clusterLabel = `${brand} ${modelName}`.trim() || 'Pojazd';
   let ventStyle: BrandCockpitProfile['ventStyle'] = 'classic_slat';
 
   switch (key) {
@@ -742,6 +747,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   seatbeltProgressPct = 0,
   onToggleSeatbelt,
   passengerCompanion = null,
+  onToggleCompanionMenu,
   crashAlert = null,
 }) => {
   const resolvedHasDriveModes = hasDriveModes ?? carHasFactoryDriveModes(car);
@@ -904,17 +910,19 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
           {passengerCompanion && (
             <>
               <div className="h-5 w-px bg-white/15 shrink-0" />
-              <div
-                className={`flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[9px] font-bold shrink-0 ${
+              <button
+                type="button"
+                onClick={onToggleCompanionMenu}
+                className={`pointer-events-auto flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[9px] font-bold shrink-0 cursor-pointer transition-colors ${
                   passengerCompanion.excited
-                    ? 'border-rose-400/80 bg-rose-950/90 text-rose-100'
-                    : 'border-pink-400/60 bg-pink-950/80 text-pink-100'
+                    ? 'border-rose-400/80 bg-rose-950/90 hover:bg-rose-900 text-rose-100'
+                    : 'border-pink-400/60 bg-pink-950/80 hover:bg-pink-900 text-pink-100'
                 }`}
-                title={`${passengerCompanion.roleLabel ?? 'Partnerka'}: ${passengerCompanion.name} — w pojeździe`}
+                title={`${passengerCompanion.roleLabel ?? 'Partnerka'}: ${passengerCompanion.name} — kliknij, aby otworzyć opcje`}
               >
                 <span>{passengerCompanion.excited ? '🔥' : '❤️'}</span>
                 <span className="truncate max-w-[115px]">W pojeździe: {passengerCompanion.name}</span>
-              </div>
+              </button>
             </>
           )}
 
@@ -3198,7 +3206,12 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
               <div className="h-[1px] bg-slate-600" />
             </div>
             {passengerCompanion ? (
-              <div className="hidden sm:flex flex-col justify-between rounded-lg border border-rose-400/60 bg-rose-950/75 p-2 space-y-1 shadow-lg">
+              <button
+                type="button"
+                onClick={onToggleCompanionMenu}
+                className="pointer-events-auto hidden sm:flex flex-col justify-between rounded-lg border border-rose-400/60 bg-rose-950/75 hover:bg-rose-900/85 p-2 space-y-1 shadow-lg text-left cursor-pointer transition-colors"
+                title={`Kliknij, aby otworzyć opcje: ${passengerCompanion.name}`}
+              >
                 <div className="flex items-center gap-1.5 min-w-0">
                   {passengerCompanion.avatarUrl ? (
                     <img
@@ -3219,11 +3232,11 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                       {passengerCompanion.name}
                     </p>
                     <p className="text-[7px] font-bold text-rose-300 truncate">
-                      {passengerCompanion.excited ? '🔥 Podniecona · W aucie' : '🚗 W pojeździe'}
+                      {passengerCompanion.excited ? '🔥 Podniecona · W aucie' : '🚗 Opcje · W pojeździe'}
                     </p>
                   </div>
                 </div>
-              </div>
+              </button>
             ) : (
               <div className="hidden sm:block rounded-lg border border-slate-700/70 bg-[#0d111a] p-2 space-y-1">
                 <div className="flex items-center justify-between">

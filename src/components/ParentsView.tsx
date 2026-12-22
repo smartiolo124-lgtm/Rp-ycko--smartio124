@@ -385,6 +385,8 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
   };
 
   const quickPrompts = [
+    'Jadę po Was!',
+    'Mam korki, spóźnię się',
     'Hej, jak tam w domu? Miałem dziś intensywny dzień',
     'Czy mogę pożyczyć samochód na dzisiaj?',
     'Mogę pożyczyć 200 zł na rozwój? Oddam za miesiąc',

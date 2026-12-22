@@ -8,6 +8,48 @@ export type DatingTraitId =
   | 'spokojna'
   | 'niekarana';
 
+export type DatingPersonalityTypeId =
+  | 'submissive'
+  | 'calm'
+  | 'laid_back'
+  | 'kind'
+  | 'gold_digger'
+  | 'jealous'
+  | 'romantic'
+  | 'shy'
+  | 'dominant'
+  | 'adventurous'
+  | 'sarcastic'
+  | 'traditional'
+  | 'ambitious'
+  | 'party';
+
+export interface DatingPersonalitySpec {
+  id: DatingPersonalityTypeId;
+  emoji: string;
+  label: string;
+  shortDesc: string;
+  numberTrustOffset: number; // negative = easier to get number, positive = harder
+  jealousyRate: number; // multiplier
+}
+
+export const DATING_PERSONALITY_SPECS: readonly DatingPersonalitySpec[] = [
+  { id: 'submissive', emoji: '🌸', label: 'Uległa/y', shortDesc: 'Ciepła/y, chętnie oddaje inicjatywę i szybko się dopasowuje', numberTrustOffset: -14, jealousyRate: 1.0 },
+  { id: 'calm', emoji: '☕', label: 'Spokojna/y', shortDesc: 'Opanowana/y, bez dramatów, ceni ciszę i szczere rozmowy', numberTrustOffset: -4, jealousyRate: 0.7 },
+  { id: 'laid_back', emoji: '😎', label: 'Luźna/y', shortDesc: 'Zero spięcia, dystans do świata i spontaniczne wyjścia', numberTrustOffset: -10, jealousyRate: 0.6 },
+  { id: 'kind', emoji: '💛', label: 'Miła/y', shortDesc: 'Empatyczna/y, życzliwa/y i pomocna/y na co dzień', numberTrustOffset: -10, jealousyRate: 0.8 },
+  { id: 'gold_digger', emoji: '💎', label: 'Patrzy na pieniądze', shortDesc: 'Priorytetem są auta, budżet, prezenty i wysoki status', numberTrustOffset: 10, jealousyRate: 1.1 },
+  { id: 'jealous', emoji: '🔥', label: 'Zazdrosna/y', shortDesc: 'Mocno się angażuje, ale szybko reaguje zazdrością i chce uwagi', numberTrustOffset: -2, jealousyRate: 1.8 },
+  { id: 'romantic', emoji: '🌹', label: 'Romantyczna/y', shortDesc: 'Kocha czułe słowa, zachody słońca, kolacje i gesty', numberTrustOffset: -6, jealousyRate: 1.1 },
+  { id: 'shy', emoji: '🙈', label: 'Nieśmiała/y', shortDesc: 'Powściągliwa/y na starcie, ale bardzo oddana/y gdy zaufa', numberTrustOffset: 12, jealousyRate: 1.0 },
+  { id: 'dominant', emoji: '👑', label: 'Dominująca/y', shortDesc: 'Pewna/y siebie, lubi rządzić planem i konkretną rozmowę', numberTrustOffset: 4, jealousyRate: 1.2 },
+  { id: 'adventurous', emoji: '🏔️', label: 'Szalona/y', shortDesc: 'Lubi adrenalinę, podróże, nocną jazdę i ryzyko', numberTrustOffset: -6, jealousyRate: 0.8 },
+  { id: 'sarcastic', emoji: '😏', label: 'Sarkastyczna/y', shortDesc: 'Cięty humor, droczy się i sprawdza Twoje nerwy', numberTrustOffset: 10, jealousyRate: 0.9 },
+  { id: 'traditional', emoji: '🏡', label: 'Rodzinna/y', shortDesc: 'Stawia na wierność, kulturę osobistą i stały związek', numberTrustOffset: 2, jealousyRate: 1.0 },
+  { id: 'ambitious', emoji: '📈', label: 'Ambitna/y', shortDesc: 'Skupiona/y na karierze, biznesie i ludziach z celem', numberTrustOffset: 6, jealousyRate: 0.9 },
+  { id: 'party', emoji: '🎉', label: 'Imprezowa/y', shortDesc: 'Kluby, koncerty, energia i znajomi do białego rana', numberTrustOffset: -12, jealousyRate: 0.9 },
+] as const;
+
 export interface DatingTraitSpec {
   id: DatingTraitId;
   label: string;
@@ -319,6 +361,7 @@ export interface DatingProfile {
   job: string;
   lifeSituation: string;
   personality: string;
+  personalityType?: DatingPersonalityTypeId;
   partnerRequirements: string;
   goal: DatingGoalId;
   bio: string;
@@ -440,6 +483,28 @@ export interface DatingMatchRecord {
   shownCarNames?: string[];
   shownHomeName?: string;
   npcLifeEventCurrent?: string;
+  pendingDateInvite?: DatingPendingDateInvite | null;
+}
+
+export interface DatingPendingDateInvite {
+  id: string;
+  initiator: 'npc' | 'player';
+  channel: 'call' | 'sms' | 'blisko';
+  dateType: DatingDateTypeId;
+  message: string;
+  createdDate: string;
+  createdTimeLabel: string;
+}
+
+export interface DatingWhoLikesMePrefs {
+  enabled: boolean;
+  seekingGender: DatingSeekingGender;
+  minAge: number;
+  maxAge: number;
+  preferredInterests: string[];
+  preferredPersonalities: DatingPersonalityTypeId[];
+  preferredTraits: DatingTraitId[];
+  cityHint: string;
 }
 
 export interface DatingPortalFilters {
@@ -620,6 +685,7 @@ export interface DatingPortalState {
   children?: DatingChildRecord[];
   lastSimMinuteStamp?: string;
   lastAutonomousLikeDate?: string;
+  whoLikesMe?: DatingWhoLikesMePrefs;
 }
 
 export type DatingTabId =

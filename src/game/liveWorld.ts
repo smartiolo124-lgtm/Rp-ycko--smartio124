@@ -661,6 +661,8 @@ export type TrafficRoadId =
   | 'dk15_mid'
   | 'dw400_mid';
 
+export type PoliceCruiserVariant = 'crafter' | 'man_tge' | 'passat' | 'classic';
+
 export interface LiveTrafficCar {
   id: string;
   roadId?: TrafficRoadId;
@@ -675,6 +677,8 @@ export interface LiveTrafficCar {
   paintHex: string;
   carClass: LiveCarClass;
   vehicleKind?: LiveTrafficVehicleKind;
+  policeVariant?: PoliceCruiserVariant;
+  pulloverOffsetPx?: number;
   trailerHex?: string;
   braking: boolean;
   stoppedByPlayerUntilMs?: number;
@@ -7583,7 +7587,7 @@ const BASE_HEARTLAND_ROAD_GRAPH_NODES: RoadGraphNode[] = [
   { id: 'main_w', x: 45, y: 476, neighbors: ['main_c1', 'blvd_ring_w'] },
   { id: 'main_c1', x: 2340, y: 476, neighbors: ['main_w', 'main_c2', 'blvd_c1'] },
   { id: 'main_c2', x: 3513, y: 476, neighbors: ['main_c1', 'main_c3', 'blvd_c2'] },
-  { id: 'main_c3', x: 4488, y: 476, neighbors: ['main_c2', 'main_e', 'blvd_c3', 'dw305_foothill'] },
+  { id: 'main_c3', x: 4488, y: 476, neighbors: ['main_c2', 'main_e', 'blvd_c3'] },
   { id: 'main_e', x: 5416, y: 476, neighbors: ['main_c3', 'main_gym', 'blvd_e'] },
   { id: 'main_gym', x: 5920, y: 476, neighbors: ['main_e', 's7_main'] },
   { id: 's7_main', x: 6600, y: 476, neighbors: ['main_gym', 's7_s8', 's7_foothill'] },
@@ -7656,8 +7660,9 @@ const BASE_HEARTLAND_ROAD_GRAPH_NODES: RoadGraphNode[] = [
 
   // Heartland Autostrada A2 nodes (y = 3580 + MC_DY = 12580)
   { id: 'a2_w', x: 45, y: 3580, neighbors: ['ind_w', 'a2_s5', 'a2_s11'] },
-  { id: 'a2_s5', x: 4488, y: 3580, neighbors: ['a2_w', 'ind_e', 'a2_s7', 'dw305_dk15'] },
-  { id: 'a2_s7', x: 6600, y: 3580, neighbors: ['a2_s5', 's7_park', 'a2_mop'] },
+  { id: 'a2_s5', x: 4488, y: 3580, neighbors: ['a2_w', 'ind_e', 'dw305_a2'] },
+  { id: 'dw305_a2', x: 4700, y: 3580, neighbors: ['a2_s5', 'a2_s7', 'dw305_dk15'] },
+  { id: 'a2_s7', x: 6600, y: 3580, neighbors: ['dw305_a2', 's7_park', 'a2_mop'] },
   { id: 'a2_mop', x: 9400, y: 3580, neighbors: ['a2_s7', 'a2_dk92'] },
   { id: 'a2_dk92', x: 11760, y: 3580, neighbors: ['a2_mop', 'dk92_dirt', 'a1_a2'] },
   { id: 'a1_a2', x: 13000, y: 3580, neighbors: ['a2_dk92', 's8_a1', 'a2_auto_centrum', 'a1_dk15'] },
@@ -7681,9 +7686,8 @@ const REGIONAL_45K_ROAD_GRAPH_NODES: RoadGraphNode[] = [
   // FOOTHILL CORRIDOR DW-721 (y = 5260: Gryfów-Zdrój, Podgórzyn, Zakopane-Podhale)
   { id: 'foothill_dk11', x: 2800, y: 5260, neighbors: ['dk28_dk11', 'foothill_gryfow', 'a2_dk11'] },
   { id: 'foothill_gryfow', x: 4800, y: 5260, neighbors: ['foothill_dk11', 'foothill_s11'] },
-  { id: 'foothill_s11', x: 6840, y: 5260, neighbors: ['dk28_s11', 'foothill_gryfow', 'dw305_foothill', 'a2_s11'] },
-  { id: 'dw305_foothill', x: 14200, y: 5260, neighbors: ['foothill_s11', 's7_foothill', 'main_c3'] },
-  { id: 's7_foothill', x: 16100, y: 5260, neighbors: ['dk28_s7', 'dw305_foothill', 'a1_foothill', 's7_main'] },
+  { id: 'foothill_s11', x: 6840, y: 5260, neighbors: ['dk28_s11', 'foothill_gryfow', 's7_foothill', 'a2_s11'] },
+  { id: 's7_foothill', x: 16100, y: 5260, neighbors: ['dk28_s7', 'foothill_s11', 'a1_foothill', 's7_main'] },
   { id: 'a1_foothill', x: 22500, y: 5260, neighbors: ['dk28_a1', 's7_foothill', 'foothill_podgorzyn', 's8_a1'] },
   { id: 'foothill_podgorzyn', x: 28000, y: 5260, neighbors: ['a1_foothill', 'foothill_s17'] },
   { id: 'foothill_s17', x: 36500, y: 5260, neighbors: ['dk28_s17', 'foothill_podgorzyn', 'foothill_zakopane', 'a2_s17'] },
@@ -7704,7 +7708,7 @@ const REGIONAL_45K_ROAD_GRAPH_NODES: RoadGraphNode[] = [
   { id: 'dk15_dk11', x: 2800, y: 25800, neighbors: ['a2_dk11', 'dk15_s11', 'dw400_dk11'] },
   { id: 'dk15_s11', x: 6840, y: 25800, neighbors: ['a2_s11', 'dk15_dk11', 'dk15_torun', 'dw400_s11'] },
   { id: 'dk15_torun', x: 9500, y: 25800, neighbors: ['dk15_s11', 'dw305_dk15'] },
-  { id: 'dw305_dk15', x: 14200, y: 25800, neighbors: ['a2_s5', 'dk15_torun', 'dk15_zlotopolice', 'dw400_dw305'] },
+  { id: 'dw305_dk15', x: 14200, y: 25800, neighbors: ['dw305_a2', 'dk15_torun', 'dk15_zlotopolice', 'dw400_dw305'] },
   { id: 'dk15_zlotopolice', x: 17600, y: 25800, neighbors: ['dw305_dk15', 'a1_dk15'] },
   { id: 'a1_dk15', x: 22500, y: 25800, neighbors: ['a1_a2', 'dk15_zlotopolice', 'dk15_katowice', 'dw400_a1'] },
   { id: 'dk15_katowice', x: 33200, y: 25800, neighbors: ['a1_dk15', 'dk15_s17'] },
@@ -7722,23 +7726,24 @@ const REGIONAL_45K_ROAD_GRAPH_NODES: RoadGraphNode[] = [
   { id: 'dw400_s17', x: 36500, y: 31800, neighbors: ['dk15_s17', 'dw400_sosnowa', 'dw400_dk58', 'coast214_s17'] },
   { id: 'dw400_dk58', x: 41800, y: 31800, neighbors: ['dk15_dk58', 'dw400_s17', 'coast214_dk58'] },
 
-  // SOUTH BALTIC COAST DW-214 (y = 38520) & PROMENADE DW-216 (y = 39330: Ustka, Gdańsk-Port, Hel)
-  { id: 'coast214_dk11', x: 2800, y: 38520, neighbors: ['dw400_dk11', 'coast214_s11', 'prom_dk11'] },
-  { id: 'coast214_s11', x: 6840, y: 38520, neighbors: ['dw400_s11', 'coast214_dk11', 'coast214_dw305', 'prom_s11'] },
-  { id: 'coast214_dw305', x: 14200, y: 38520, neighbors: ['dw400_dw305', 'coast214_s11', 'coast214_a1', 'prom_dw305'] },
-  { id: 'coast214_a1', x: 22500, y: 38520, neighbors: ['dw400_a1', 'coast214_dw305', 'coast214_s17', 'prom_a1'] },
-  { id: 'coast214_s17', x: 36500, y: 38520, neighbors: ['dw400_s17', 'coast214_a1', 'coast214_dk58', 'prom_s17'] },
-  { id: 'coast214_dk58', x: 41800, y: 38520, neighbors: ['dw400_dk58', 'coast214_s17', 'prom_dk58'] },
+  // SOUTH BALTIC COAST DW-214 (y = 38520) & PROMENADE DW-216 (y = 39330) connected ONLY via real COAST_LOOP_* roads!
+  { id: 'coast214_dk11', x: 2800, y: 38520, neighbors: ['dw400_dk11', 'coast214_ustka_w'] },
+  { id: 'coast214_ustka_w', x: 5255, y: 38520, neighbors: ['coast214_dk11', 'coast214_s11', 'prom_ustka_w'] },
+  { id: 'coast214_s11', x: 6840, y: 38520, neighbors: ['dw400_s11', 'coast214_ustka_w', 'coast214_ustka_e'] },
+  { id: 'coast214_ustka_e', x: 10255, y: 38520, neighbors: ['coast214_s11', 'coast214_dw305', 'prom_ustka_e'] },
+  { id: 'coast214_dw305', x: 14200, y: 38520, neighbors: ['dw400_dw305', 'coast214_ustka_e', 'coast214_gdansk_w'] },
+  { id: 'coast214_gdansk_w', x: 20755, y: 38520, neighbors: ['coast214_dw305', 'coast214_a1', 'prom_gdansk_w'] },
+  { id: 'coast214_a1', x: 22500, y: 38520, neighbors: ['dw400_a1', 'coast214_gdansk_w', 'coast214_gdansk_e'] },
+  { id: 'coast214_gdansk_e', x: 24255, y: 38520, neighbors: ['coast214_a1', 'coast214_s17', 'prom_gdansk_e'] },
+  { id: 'coast214_s17', x: 36500, y: 38520, neighbors: ['dw400_s17', 'coast214_gdansk_e', 'coast214_dk58'] },
+  { id: 'coast214_dk58', x: 41800, y: 38520, neighbors: ['dw400_dk58', 'coast214_s17', 'coast214_hel_e'] },
+  { id: 'coast214_hel_e', x: 42860, y: 38520, neighbors: ['coast214_dk58', 'prom_hel_e'] },
 
-  { id: 'prom_dk11', x: 2800, y: 39330, neighbors: ['coast214_dk11', 'prom_ustka'] },
-  { id: 'prom_ustka', x: 5200, y: 39330, neighbors: ['prom_dk11', 'prom_s11'] },
-  { id: 'prom_s11', x: 6840, y: 39330, neighbors: ['coast214_s11', 'prom_ustka', 'prom_dw305'] },
-  { id: 'prom_dw305', x: 14200, y: 39330, neighbors: ['coast214_dw305', 'prom_s11', 'prom_gdansk'] },
-  { id: 'prom_gdansk', x: 19600, y: 39330, neighbors: ['prom_dw305', 'prom_a1'] },
-  { id: 'prom_a1', x: 22500, y: 39330, neighbors: ['coast214_a1', 'prom_gdansk', 'prom_s17'] },
-  { id: 'prom_s17', x: 36500, y: 39330, neighbors: ['coast214_s17', 'prom_a1', 'prom_hel'] },
-  { id: 'prom_hel', x: 39200, y: 39330, neighbors: ['prom_s17', 'prom_dk58'] },
-  { id: 'prom_dk58', x: 41800, y: 39330, neighbors: ['coast214_dk58', 'prom_hel'] },
+  { id: 'prom_ustka_w', x: 5255, y: 39330, neighbors: ['coast214_ustka_w', 'prom_ustka_e'] },
+  { id: 'prom_ustka_e', x: 10255, y: 39330, neighbors: ['coast214_ustka_e', 'prom_ustka_w', 'prom_gdansk_w'] },
+  { id: 'prom_gdansk_w', x: 20755, y: 39330, neighbors: ['coast214_gdansk_w', 'prom_ustka_e', 'prom_gdansk_e'] },
+  { id: 'prom_gdansk_e', x: 24255, y: 39330, neighbors: ['coast214_gdansk_e', 'prom_gdansk_w', 'prom_hel_e'] },
+  { id: 'prom_hel_e', x: 42860, y: 39330, neighbors: ['coast214_hel_e', 'prom_gdansk_e'] },
 ];
 
 const ROAD_GRAPH_NODES: RoadGraphNode[] = [
@@ -7766,17 +7771,113 @@ for (const node of ROAD_GRAPH_NODES) {
   }
 }
 
-function findNearestRoadNode(p: Vec2): RoadGraphNode {
-  let best = ROAD_GRAPH_NODES[0];
-  let bestDist = Infinity;
-  for (const n of ROAD_GRAPH_NODES) {
-    const d = Math.hypot(p.x - n.x, p.y - n.y);
-    if (d < bestDist) {
-      bestDist = d;
-      best = n;
+interface RoadGraphEdge {
+  a: RoadGraphNode;
+  b: RoadGraphNode;
+  len: number;
+}
+
+const ROAD_GRAPH_EDGES: RoadGraphEdge[] = [];
+{
+  const seenEdges = new Set<string>();
+  for (const a of ROAD_GRAPH_NODES) {
+    for (const nbId of a.neighbors) {
+      const b = ROAD_NODE_MAP.get(nbId);
+      if (!b) continue;
+      const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+      if (seenEdges.has(key)) continue;
+      seenEdges.add(key);
+      ROAD_GRAPH_EDGES.push({ a, b, len: Math.hypot(b.x - a.x, b.y - a.y) });
     }
   }
-  return best;
+}
+
+interface RoadEdgeProjection {
+  edge: RoadGraphEdge;
+  point: Vec2;
+  t: number; // 0..1 along a->b
+  dist: number;
+}
+
+function projectPointOntoRoadEdge(p: Vec2): RoadEdgeProjection {
+  let best: RoadEdgeProjection | null = null;
+  for (const edge of ROAD_GRAPH_EDGES) {
+    const vx = edge.b.x - edge.a.x;
+    const vy = edge.b.y - edge.a.y;
+    const lenSq = vx * vx + vy * vy;
+    const t = lenSq < 1e-6 ? 0 : clamp(((p.x - edge.a.x) * vx + (p.y - edge.a.y) * vy) / lenSq, 0, 1);
+    const px = edge.a.x + vx * t;
+    const py = edge.a.y + vy * t;
+    const dist = Math.hypot(p.x - px, p.y - py);
+    if (!best || dist < best.dist) {
+      best = { edge, point: { x: px, y: py }, t, dist };
+    }
+  }
+  return best!;
+}
+
+/**
+ * Checks whether a straight line segment stays strictly on drivable roads / lots (never crossing grass/meadows).
+ */
+export function isSegmentOnDrivableRoad(
+  a: Vec2,
+  b: Vec2,
+  stepPx = 56,
+  shoulderAllowancePx = 14
+): boolean {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  if (len < 1) return isPointOnDrivableRoadOrLot(a.x, a.y, shoulderAllowancePx);
+  const steps = Math.max(1, Math.ceil(len / stepPx));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    if (!isPointOnDrivableRoadOrLot(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, shoulderAllowancePx)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Clamps a vehicle movement step so AI cars (police, Uber, autopilot) stay strictly on asphalt/roads
+ * and never cut across grass or meadows. If already slightly off-road (e.g. exiting a driveway),
+ * allows movement that brings the vehicle closer to the nearest road.
+ */
+export function clampVehicleStepToRoad(
+  prevX: number,
+  prevY: number,
+  nextX: number,
+  nextY: number,
+  shoulderAllowancePx = 16
+): Vec2 {
+  const cx = clamp(nextX, 24, WORLD_W - 44);
+  const cy = clamp(nextY, 48, WORLD_H - 44);
+  if (isPointOnDrivableRoadOrLot(cx, cy, shoulderAllowancePx)) {
+    return { x: cx, y: cy };
+  }
+  const prevOnRoad = isPointOnDrivableRoadOrLot(prevX, prevY, shoulderAllowancePx);
+  if (!prevOnRoad) {
+    // Allow recovery ONLY if moving closer to the nearest road edge/centerline
+    const prevDist = projectPointOntoRoadEdge({ x: prevX, y: prevY }).dist;
+    const nextDist = projectPointOntoRoadEdge({ x: cx, y: cy }).dist;
+    if (nextDist <= prevDist + 2) {
+      return { x: cx, y: cy };
+    }
+    const snap = snapPointToNearestRoad(prevX, prevY).curbPoint;
+    const sx = snap.x - prevX;
+    const sy = snap.y - prevY;
+    const sl = Math.hypot(sx, sy);
+    if (sl < 1) return { x: prevX, y: prevY };
+    const step = Math.min(sl, Math.hypot(cx - prevX, cy - prevY));
+    return { x: prevX + (sx / sl) * step, y: prevY + (sy / sl) * step };
+  }
+  // Try axis-aligned slide along the road edge before stopping/clamping
+  if (isPointOnDrivableRoadOrLot(cx, prevY, shoulderAllowancePx)) {
+    return { x: cx, y: prevY };
+  }
+  if (isPointOnDrivableRoadOrLot(prevX, cy, shoulderAllowancePx)) {
+    return { x: prevX, y: cy };
+  }
+  return { x: prevX, y: prevY };
 }
 
 function getDirectionalRoadLaneOffset(a: Vec2, b: Vec2): { dx: number; dy: number } {
@@ -7810,6 +7911,19 @@ function getDirectionalRoadLaneOffset(a: Vec2, b: Vec2): { dx: number; dy: numbe
   const rightX = -vy / len;
   const rightY = vx / len;
   return { dx: rightX * laneOffset, dy: rightY * laneOffset };
+}
+
+function dedupeRouteWaypoints(pts: Vec2[]): Vec2[] {
+  const out: Vec2[] = [];
+  for (const p of pts) {
+    const rx = Math.round(p.x);
+    const ry = Math.round(p.y);
+    const prev = out[out.length - 1];
+    if (!prev || Math.hypot(rx - prev.x, ry - prev.y) > 8) {
+      out.push({ x: rx, y: ry });
+    }
+  }
+  return out;
 }
 
 export function buildRoadDrivePath(from: Vec2, to: Vec2): Vec2[] {
@@ -7855,25 +7969,44 @@ export function buildRoadDrivePath(from: Vec2, to: Vec2): Vec2[] {
             ? FAR_SOUTH_LANE_1_Y
             : FAR_SOUTH_LANE_0_Y;
     const direct: Vec2[] = [];
-    if (Math.abs(exitP.y - laneY) > 20) direct.push({ x: exitP.x, y: laneY });
-    if (Math.abs(arriveP.x - exitP.x) > 24) direct.push({ x: arriveP.x, y: laneY });
+    if (Math.abs(exitP.y - laneY) > 16) direct.push({ x: exitP.x, y: laneY });
+    if (Math.abs(arriveP.x - exitP.x) > 20) direct.push({ x: arriveP.x, y: laneY });
     direct.push({ x: to.x, y: to.y });
-    return direct;
+    return dedupeRouteWaypoints(direct);
   }
 
-  const startNode = findNearestRoadNode(exitP);
-  const endNode = findNearestRoadNode(arriveP);
+  // Project start and end onto nearest actual road graph EDGE (never cutting across grass to a far node!)
+  const startProj = projectPointOntoRoadEdge(exitP);
+  const endProj = projectPointOntoRoadEdge(arriveP);
 
-  // Dijkstra shortest road path
+  // If both points lie along the exact same road edge, route directly along that road's right-hand lane
+  const sameEdge =
+    (startProj.edge.a.id === endProj.edge.a.id && startProj.edge.b.id === endProj.edge.b.id) ||
+    (startProj.edge.a.id === endProj.edge.b.id && startProj.edge.b.id === endProj.edge.a.id);
+  if (sameEdge) {
+    const off = getDirectionalRoadLaneOffset(startProj.point, endProj.point);
+    const pts: Vec2[] = [
+      { x: startProj.point.x + off.dx, y: startProj.point.y + off.dy },
+      { x: endProj.point.x + off.dx, y: endProj.point.y + off.dy },
+      { x: to.x, y: to.y },
+    ];
+    return dedupeRouteWaypoints(pts);
+  }
+
+  // Run multi-source Dijkstra from BOTH endpoints of the start edge to find the exact shortest road-only path
   const dist = new Map<string, number>();
   const prev = new Map<string, string | null>();
   const unvisited = new Set<string>(ROAD_GRAPH_NODES.map((n) => n.id));
-
   for (const n of ROAD_GRAPH_NODES) {
     dist.set(n.id, Infinity);
     prev.set(n.id, null);
   }
-  dist.set(startNode.id, 0);
+  const sA = startProj.edge.a;
+  const sB = startProj.edge.b;
+  const dSA = Math.hypot(startProj.point.x - sA.x, startProj.point.y - sA.y);
+  const dSB = Math.hypot(startProj.point.x - sB.x, startProj.point.y - sB.y);
+  dist.set(sA.id, dSA);
+  dist.set(sB.id, dSB);
 
   while (unvisited.size > 0) {
     let curId: string | null = null;
@@ -7885,7 +8018,7 @@ export function buildRoadDrivePath(from: Vec2, to: Vec2): Vec2[] {
         curId = id;
       }
     }
-    if (!curId || bestD === Infinity || curId === endNode.id) break;
+    if (!curId || bestD === Infinity) break;
     unvisited.delete(curId);
     const curNode = ROAD_NODE_MAP.get(curId)!;
     for (const nbId of curNode.neighbors) {
@@ -7899,6 +8032,12 @@ export function buildRoadDrivePath(from: Vec2, to: Vec2): Vec2[] {
     }
   }
 
+  const eA = endProj.edge.a;
+  const eB = endProj.edge.b;
+  const dEA = Math.hypot(endProj.point.x - eA.x, endProj.point.y - eA.y);
+  const dEB = Math.hypot(endProj.point.x - eB.x, endProj.point.y - eB.y);
+  const endNode = (dist.get(eA.id) ?? Infinity) + dEA <= (dist.get(eB.id) ?? Infinity) + dEB ? eA : eB;
+
   const nodeChain: RoadGraphNode[] = [];
   let trace: string | null = endNode.id;
   while (trace) {
@@ -7907,58 +8046,32 @@ export function buildRoadDrivePath(from: Vec2, to: Vec2): Vec2[] {
     trace = prev.get(trace) ?? null;
   }
 
-  const path: Vec2[] = [];
-  if (nodeChain.length <= 1) {
-    path.push({ x: startNode.x, y: startNode.y }, { x: to.x, y: to.y });
-    return path;
+  // Build exact road-axis polyline: startProj.point -> nodeChain -> endProj.point
+  const centerline: Vec2[] = [{ x: startProj.point.x, y: startProj.point.y }];
+  for (const n of nodeChain) {
+    const last = centerline[centerline.length - 1];
+    if (Math.hypot(n.x - last.x, n.y - last.y) > 8) {
+      centerline.push({ x: n.x, y: n.y });
+    }
+  }
+  const lastBeforeEnd = centerline[centerline.length - 1];
+  if (Math.hypot(endProj.point.x - lastBeforeEnd.x, endProj.point.y - lastBeforeEnd.y) > 8) {
+    centerline.push({ x: endProj.point.x, y: endProj.point.y });
   }
 
-  // Offset each segment cleanly into its exact right-hand lane
-  for (let i = 0; i < nodeChain.length; i++) {
-    const cur = nodeChain[i];
-    const next = nodeChain[i + 1];
-    const prevN = nodeChain[i - 1];
-    const refA = next ? cur : prevN!;
+  // Offset every segment cleanly into its Polish right-hand lane
+  const path: Vec2[] = [];
+  for (let i = 0; i < centerline.length; i++) {
+    const cur = centerline[i];
+    const next = centerline[i + 1];
+    const prevPt = centerline[i - 1];
+    const refA = next ? cur : prevPt ?? cur;
     const refB = next ? next : cur;
     const off = getDirectionalRoadLaneOffset(refA, refB);
-    const pt = { x: Math.round(cur.x + off.dx), y: Math.round(cur.y + off.dy) };
-    if (i === 0) {
-      // Enter smoothly onto the starting road axis before heading toward node 1
-      if (next && Math.abs(next.x - cur.x) >= Math.abs(next.y - cur.y)) {
-        const betweenStartAndNext =
-          (exitP.x >= Math.min(cur.x, next.x) - 40 && exitP.x <= Math.max(cur.x, next.x) + 40);
-        path.push({ x: exitP.x, y: pt.y });
-        if (betweenStartAndNext) continue; // skip backtracking to cur
-      } else if (next) {
-        const betweenStartAndNext =
-          (exitP.y >= Math.min(cur.y, next.y) - 40 && exitP.y <= Math.max(cur.y, next.y) + 40);
-        path.push({ x: pt.x, y: exitP.y });
-        if (betweenStartAndNext) continue; // skip backtracking to cur
-      }
-    }
-    path.push(pt);
-  }
-  const lastNode = nodeChain[nodeChain.length - 1];
-  const prevLast = nodeChain[nodeChain.length - 2];
-  if (Math.abs(lastNode.x - prevLast.x) >= Math.abs(lastNode.y - prevLast.y)) {
-    const betweenPrevAndLast =
-      arriveP.x >= Math.min(lastNode.x, prevLast.x) - 40 &&
-      arriveP.x <= Math.max(lastNode.x, prevLast.x) + 40;
-    if (betweenPrevAndLast && path.length >= 2) {
-      path.pop(); // don't overshoot past destination to lastNode
-    }
-    path.push({ x: arriveP.x, y: path[path.length - 1].y });
-  } else {
-    const betweenPrevAndLast =
-      arriveP.y >= Math.min(lastNode.y, prevLast.y) - 40 &&
-      arriveP.y <= Math.max(lastNode.y, prevLast.y) + 40;
-    if (betweenPrevAndLast && path.length >= 2) {
-      path.pop();
-    }
-    path.push({ x: path[path.length - 1].x, y: arriveP.y });
+    path.push({ x: cur.x + off.dx, y: cur.y + off.dy });
   }
   path.push({ x: to.x, y: to.y });
-  return path;
+  return dedupeRouteWaypoints(path);
 }
 
 // ============================================================================
@@ -9218,25 +9331,48 @@ export function spawnTrafficCar(
           ? 'sedan'
           : pickRandom(['compact', 'sedan'] as LiveCarClass[]);
 
+  const policeVariant: PoliceCruiserVariant | undefined =
+    vehicleKind === 'police'
+      ? pickRandom([
+          'crafter',
+          'man_tge',
+          'passat',
+          'crafter',
+          'man_tge',
+          'passat',
+          'classic',
+        ] as PoliceCruiserVariant[])
+      : undefined;
+
   const meta = CLASS_META[carClass];
   const length =
     vehicleKind === 'semi_truck'
       ? 148
       : vehicleKind === 'bus'
         ? 126
-        : vehicleKind === 'van' || vehicleKind === 'municipal'
-          ? 86
-          : vehicleKind === 'motorcycle'
-            ? 42
-            : meta.h;
+        : vehicleKind === 'police'
+          ? policeVariant === 'man_tge'
+            ? 102
+            : policeVariant === 'crafter'
+              ? 94
+              : 84
+          : vehicleKind === 'van' || vehicleKind === 'municipal'
+            ? 86
+            : vehicleKind === 'motorcycle'
+              ? 42
+              : meta.h;
   const width =
     vehicleKind === 'semi_truck' || vehicleKind === 'bus'
       ? 46
-      : vehicleKind === 'van' || vehicleKind === 'municipal'
-        ? 42
-        : vehicleKind === 'motorcycle'
-          ? 18
-          : meta.w;
+      : vehicleKind === 'police'
+        ? policeVariant === 'man_tge' || policeVariant === 'crafter'
+          ? 40
+          : 36
+        : vehicleKind === 'van' || vehicleKind === 'municipal'
+          ? 42
+          : vehicleKind === 'motorcycle'
+            ? 18
+            : meta.w;
 
   const paintHex =
     vehicleKind === 'police'
@@ -9293,6 +9429,7 @@ export function spawnTrafficCar(
     paintHex,
     carClass,
     vehicleKind,
+    policeVariant,
     trailerHex,
     braking: false,
     hasDriverInside: true,
@@ -10409,6 +10546,15 @@ interface AmbientLoopNodes {
   natureSource: AudioBufferSourceNode;
   natureFilter: BiquadFilterNode;
   natureGain: GainNode;
+  sirenCarrier1: OscillatorNode;
+  sirenCarrier2: OscillatorNode;
+  sirenLfo: OscillatorNode;
+  sirenLfoDepth: GainNode;
+  sirenHornFilter: BiquadFilterNode;
+  sirenPanner: StereoPannerNode | null;
+  sirenGain: GainNode;
+  sirenStartedAtSec: number;
+  wasSirenActive: boolean;
 }
 
 let ambientNodes: AmbientLoopNodes | null = null;
@@ -10422,6 +10568,7 @@ subscribeAudioVolumeSettings(() => {
     ambientNodes.trafficGain.gain.setTargetAtTime(0, now, 0.04);
     ambientNodes.tireGain.gain.setTargetAtTime(0, now, 0.04);
     ambientNodes.natureGain.gain.setTargetAtTime(0, now, 0.04);
+    ambientNodes.sirenGain.gain.setTargetAtTime(0, now, 0.04);
   }
   if (engineGain <= 0) {
     ambientNodes.engineGain.gain.setTargetAtTime(0, now, 0.04);
@@ -10490,6 +10637,7 @@ export function setLiveAudioMuted(muted: boolean): void {
     ambientNodes.trafficGain.gain.setTargetAtTime(0, now, 0.05);
     ambientNodes.tireGain.gain.setTargetAtTime(0, now, 0.05);
     ambientNodes.natureGain.gain.setTargetAtTime(0, now, 0.05);
+    ambientNodes.sirenGain.gain.setTargetAtTime(0, now, 0.05);
   }
 }
 
@@ -10629,13 +10777,293 @@ export function playFootstepSfx(x: number, y: number, isInsideBuilding: boolean)
   }
 }
 
+let sharedPassByNoiseBuffer: AudioBuffer | null = null;
+let sharedPassByCompressor: DynamicsCompressorNode | null = null;
+let sharedPassByCompressorCtx: AudioContext | null = null;
+let sharedSportDriveCurve: Float32Array | null = null;
+
+function getPassByNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (sharedPassByNoiseBuffer && sharedPassByNoiseBuffer.sampleRate === ctx.sampleRate && sharedPassByNoiseBuffer.duration >= 4.0) {
+    return sharedPassByNoiseBuffer;
+  }
+  const durationSec = 4.2;
+  const length = Math.floor(ctx.sampleRate * durationSec);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let b0 = 0;
+  let b1 = 0;
+  let b2 = 0;
+  let b3 = 0;
+  let b4 = 0;
+  let b5 = 0;
+  let b6 = 0;
+  for (let i = 0; i < length; i++) {
+    const white = Math.random() * 2 - 1;
+    b0 = 0.99886 * b0 + white * 0.0555179;
+    b1 = 0.99332 * b1 + white * 0.0750759;
+    b2 = 0.96900 * b2 + white * 0.1538520;
+    b3 = 0.86650 * b3 + white * 0.3104856;
+    b4 = 0.55000 * b4 + white * 0.5329522;
+    b5 = -0.7616 * b5 - white * 0.0168980;
+    data[i] = clamp((b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.34, -0.9, 0.9);
+    b6 = white * 0.115926;
+  }
+  sharedPassByNoiseBuffer = buffer;
+  return buffer;
+}
+
+function getPassByOutputNode(ctx: AudioContext): AudioNode {
+  if (sharedPassByCompressor && sharedPassByCompressorCtx === ctx) {
+    return sharedPassByCompressor;
+  }
+  try {
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.setValueAtTime(-14, ctx.currentTime);
+    comp.knee.setValueAtTime(22, ctx.currentTime);
+    comp.ratio.setValueAtTime(4.5, ctx.currentTime);
+    comp.attack.setValueAtTime(0.015, ctx.currentTime);
+    comp.release.setValueAtTime(0.24, ctx.currentTime);
+    comp.connect(ctx.destination);
+    sharedPassByCompressor = comp;
+    sharedPassByCompressorCtx = ctx;
+    return comp;
+  } catch {
+    return ctx.destination;
+  }
+}
+
+function getSportDriveCurve(): Float32Array<ArrayBuffer> {
+  if (sharedSportDriveCurve) return sharedSportDriveCurve as Float32Array<ArrayBuffer>;
+  const samples = 256;
+  const curve = new Float32Array(new ArrayBuffer(samples * 4));
+  // Warm, smooth saturation instead of harsh clipping
+  const k = 2.6;
+  for (let i = 0; i < samples; i++) {
+    const x = (i * 2) / samples - 1;
+    curve[i] = Math.tanh(x * k) / Math.tanh(k);
+  }
+  sharedSportDriveCurve = curve;
+  return curve;
+}
+
+export type PassingTrafficVehicleKind = 'standard' | 'heavy' | 'sport' | 'motorcycle';
+
+export interface PassingTrafficWhooshOptions {
+  kind?: PassingTrafficVehicleKind;
+  /** Travel direction along stereo field: +1 (left -> right), -1 (right -> left) */
+  panDir?: number;
+  /** Distance proximity scalar: 0.25 (far) .. 1 (very close) */
+  proximity?: number;
+  /** Number of staggered loud sports cars to layer when kind === 'sport' */
+  sportLayerCount?: number;
+  /** Deterministic seed for picking exhaust profiles */
+  seed?: number;
+}
+
+type SportExhaustProfile = 'v8' | 'v10' | 'flat6' | 'turbo';
+const SPORT_PROFILES: SportExhaustProfile[] = ['v8', 'v10', 'flat6', 'turbo'];
+
+function scheduleExhaustPop(
+  ctx: AudioContext,
+  destination: AudioNode,
+  startTime: number,
+  noiseBuffer: AudioBuffer,
+  gainAmount: number
+): void {
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuffer;
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'bandpass';
+  hp.frequency.setValueAtTime(380 + Math.random() * 280, startTime);
+  hp.Q.setValueAtTime(1.1, startTime);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, startTime);
+  g.gain.linearRampToValueAtTime(Math.max(0.0002, gainAmount), startTime + 0.016);
+  g.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.14);
+  src.connect(hp);
+  hp.connect(g);
+  g.connect(destination);
+  src.start(startTime, Math.random() * 1.4, 0.18);
+}
+
+function scheduleSingleTrafficPassVoice(params: {
+  ctx: AudioContext;
+  output: AudioNode;
+  noiseBuffer: AudioBuffer;
+  startTime: number;
+  duration: number;
+  startPan: number;
+  endPan: number;
+  volumeScale: number;
+  speedNorm: number;
+  voiceType: 'standard' | 'heavy' | 'motorcycle' | SportExhaustProfile;
+}): void {
+  const {
+    ctx,
+    output,
+    noiseBuffer,
+    startTime,
+    duration,
+    startPan,
+    endPan,
+    volumeScale,
+    speedNorm,
+    voiceType,
+  } = params;
+  const isSport =
+    voiceType === 'v8' ||
+    voiceType === 'v10' ||
+    voiceType === 'flat6' ||
+    voiceType === 'turbo';
+  const peakTime = startTime + duration * 0.45;
+  const endTime = startTime + duration;
+
+  // Smooth bell-shaped envelope (gentle fade-in and long natural fade-out)
+  const voiceGain = ctx.createGain();
+  voiceGain.gain.setValueAtTime(0.0001, startTime);
+  voiceGain.gain.linearRampToValueAtTime(Math.max(0.0004, volumeScale * 0.55), startTime + duration * 0.25);
+  voiceGain.gain.linearRampToValueAtTime(Math.max(0.0004, volumeScale), peakTime);
+  voiceGain.gain.linearRampToValueAtTime(Math.max(0.0003, volumeScale * 0.48), startTime + duration * 0.68);
+  voiceGain.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+  // Warmth filter to eliminate harsh high-frequency hiss
+  const warmthLp = ctx.createBiquadFilter();
+  warmthLp.type = 'lowpass';
+  warmthLp.frequency.setValueAtTime(isSport ? 2800 : voiceType === 'heavy' ? 900 : 1450, startTime);
+  warmthLp.Q.setValueAtTime(0.5, startTime);
+  voiceGain.connect(warmthLp);
+
+  if (typeof ctx.createStereoPanner === 'function') {
+    const panner = ctx.createStereoPanner();
+    panner.pan.setValueAtTime(clamp(startPan, -0.88, 0.88), startTime);
+    panner.pan.linearRampToValueAtTime(clamp(endPan, -0.88, 0.88), endTime);
+    warmthLp.connect(panner);
+    panner.connect(output);
+  } else {
+    warmthLp.connect(output);
+  }
+
+  // 1. Silky, wide tire/air Doppler whoosh
+  const noiseSrc = ctx.createBufferSource();
+  noiseSrc.buffer = noiseBuffer;
+  const noiseFilter = ctx.createBiquadFilter();
+  noiseFilter.type = 'bandpass';
+  const baseNoiseFreq =
+    voiceType === 'heavy'
+      ? 185 + speedNorm * 95
+      : isSport
+        ? 410 + speedNorm * 280
+        : voiceType === 'motorcycle'
+          ? 440 + speedNorm * 230
+          : 300 + speedNorm * 160;
+  noiseFilter.frequency.setValueAtTime(baseNoiseFreq * 1.28, startTime);
+  noiseFilter.frequency.exponentialRampToValueAtTime(baseNoiseFreq * 0.94, peakTime);
+  noiseFilter.frequency.exponentialRampToValueAtTime(baseNoiseFreq * 0.52, endTime);
+  // Wider Q sounds like natural soft rushing air instead of a sharp whistle
+  noiseFilter.Q.setValueAtTime(
+    voiceType === 'heavy' ? 0.58 : isSport ? 0.82 : voiceType === 'motorcycle' ? 0.72 : 0.65,
+    startTime
+  );
+
+  const noiseGain = ctx.createGain();
+  noiseGain.gain.setValueAtTime(
+    voiceType === 'heavy' ? 0.78 : isSport ? 0.56 : 0.72,
+    startTime
+  );
+  noiseSrc.connect(noiseFilter);
+  noiseFilter.connect(noiseGain);
+  noiseGain.connect(voiceGain);
+  noiseSrc.start(startTime, Math.random() * 0.6, Math.min(4.1, duration + 0.08));
+
+  // 2. Mellow, warm engine & exhaust tone with gentle Doppler glide
+  const pitchCfg: Record<
+    typeof voiceType,
+    { f1: number; drop: number; ratio2: number; lp: number; engineMix: number; wave1: OscillatorType; wave2: OscillatorType; q: number }
+  > = {
+    standard: { f1: 74 + speedNorm * 24, drop: 0.78, ratio2: 2.0, lp: 280, engineMix: 0.14, wave1: 'sine', wave2: 'triangle', q: 0.7 },
+    heavy: { f1: 46 + speedNorm * 14, drop: 0.8, ratio2: 1.5, lp: 190, engineMix: 0.22, wave1: 'triangle', wave2: 'sine', q: 0.75 },
+    motorcycle: { f1: 145 + speedNorm * 62, drop: 0.71, ratio2: 1.5, lp: 620, engineMix: 0.17, wave1: 'triangle', wave2: 'sine', q: 0.85 },
+    v8: { f1: 88 + speedNorm * 36, drop: 0.7, ratio2: 1.5, lp: 720, engineMix: 0.44, wave1: 'sawtooth', wave2: 'triangle', q: 1.6 },
+    v10: { f1: 158 + speedNorm * 72, drop: 0.66, ratio2: 1.5, lp: 1550, engineMix: 0.36, wave1: 'sawtooth', wave2: 'triangle', q: 1.7 },
+    flat6: { f1: 132 + speedNorm * 58, drop: 0.68, ratio2: 2.0, lp: 1300, engineMix: 0.38, wave1: 'sawtooth', wave2: 'sine', q: 1.5 },
+    turbo: { f1: 112 + speedNorm * 48, drop: 0.7, ratio2: 1.98, lp: 1050, engineMix: 0.36, wave1: 'sawtooth', wave2: 'triangle', q: 1.5 },
+  };
+  const cfg = pitchCfg[voiceType];
+
+  const osc1 = ctx.createOscillator();
+  osc1.type = cfg.wave1;
+  osc1.frequency.setValueAtTime(cfg.f1 * 1.09, startTime);
+  osc1.frequency.exponentialRampToValueAtTime(cfg.f1, peakTime);
+  osc1.frequency.exponentialRampToValueAtTime(Math.max(24, cfg.f1 * cfg.drop), endTime);
+
+  const osc2 = ctx.createOscillator();
+  osc2.type = cfg.wave2;
+  osc2.frequency.setValueAtTime(cfg.f1 * cfg.ratio2 * 1.09, startTime);
+  osc2.frequency.exponentialRampToValueAtTime(cfg.f1 * cfg.ratio2, peakTime);
+  osc2.frequency.exponentialRampToValueAtTime(
+    Math.max(36, cfg.f1 * cfg.ratio2 * cfg.drop),
+    endTime
+  );
+
+  const engineLp = ctx.createBiquadFilter();
+  engineLp.type = 'lowpass';
+  engineLp.frequency.setValueAtTime(cfg.lp * 1.25, startTime);
+  engineLp.frequency.exponentialRampToValueAtTime(cfg.lp * 0.56, endTime);
+  engineLp.Q.setValueAtTime(cfg.q, startTime);
+
+  const engineGain = ctx.createGain();
+  engineGain.gain.setValueAtTime(cfg.engineMix, startTime);
+
+  osc1.connect(engineLp);
+  osc2.connect(engineLp);
+
+  if (isSport) {
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = getSportDriveCurve();
+    shaper.oversample = '2x';
+    engineLp.connect(shaper);
+    shaper.connect(engineGain);
+
+    // Softer, warmer exhaust burbles/pops on lift-off
+    scheduleExhaustPop(ctx, voiceGain, peakTime + 0.18, noiseBuffer, 0.24);
+    if (voiceType === 'turbo' || voiceType === 'v8' || Math.random() < 0.65) {
+      scheduleExhaustPop(ctx, voiceGain, peakTime + 0.36, noiseBuffer, 0.18);
+    }
+    if (voiceType === 'turbo' && Math.random() < 0.55) {
+      const turboOsc = ctx.createOscillator();
+      turboOsc.type = 'sine';
+      turboOsc.frequency.setValueAtTime(1250 + speedNorm * 420, startTime);
+      turboOsc.frequency.exponentialRampToValueAtTime(720, endTime);
+      const turboGain = ctx.createGain();
+      turboGain.gain.setValueAtTime(0.0001, startTime);
+      turboGain.gain.linearRampToValueAtTime(0.045, peakTime);
+      turboGain.gain.exponentialRampToValueAtTime(0.0001, endTime);
+      turboOsc.connect(turboGain);
+      turboGain.connect(voiceGain);
+      turboOsc.start(startTime);
+      turboOsc.stop(endTime + 0.04);
+    }
+  } else {
+    engineLp.connect(engineGain);
+  }
+
+  engineGain.connect(voiceGain);
+  osc1.start(startTime);
+  osc2.start(startTime);
+  osc1.stop(endTime + 0.05);
+  osc2.stop(endTime + 0.05);
+}
+
 /**
- * Plays a smooth, stereo-panned Doppler tire/air whoosh when a street traffic vehicle passes close by.
+ * Plays a smooth, warm, longer stereo-panned Doppler pass-by sound when street traffic passes by.
+ * Regular cars, trucks, and motorcycles have mellow non-aggressive tones;
+ * sports cars trigger a richer, louder multi-car staggered convoy pass-by.
  */
 export function playPassingTrafficWhooshSfx(
   stereoPan: number,
   speedNorm = 0.6,
-  isHeavyVehicle = false
+  isHeavyVehicle = false,
+  options?: PassingTrafficWhooshOptions
 ): void {
   const ambientVol = getAudioChannelGain('ambient');
   if (ambientVol <= 0) return;
@@ -10644,34 +11072,66 @@ export function playPassingTrafficWhooshSfx(
 
   try {
     const now = ctx.currentTime;
-    const noiseSrc = ctx.createBufferSource();
-    noiseSrc.buffer = getPinkNoiseBuffer(ctx);
+    const noiseBuffer = getPassByNoiseBuffer(ctx);
+    const output = getPassByOutputNode(ctx);
+    const kind: PassingTrafficVehicleKind =
+      options?.kind ?? (isHeavyVehicle ? 'heavy' : 'standard');
+    const proximity = clamp(options?.proximity ?? 0.78, 0.25, 1);
+    const panDir = options?.panDir && options.panDir !== 0 ? Math.sign(options.panDir) : stereoPan >= 0 ? -1 : 1;
+    const spd = clamp(speedNorm, 0.2, 1);
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    const baseFreq = isHeavyVehicle ? 260 : 380 + speedNorm * 220;
-    filter.frequency.setValueAtTime(baseFreq * 1.25, now);
-    filter.frequency.exponentialRampToValueAtTime(baseFreq * 0.58, now + 0.42);
-    filter.Q.setValueAtTime(isHeavyVehicle ? 1.1 : 1.45, now);
-
-    const gain = ctx.createGain();
-    const peak =
-      Math.min(0.042, (isHeavyVehicle ? 0.032 : 0.022) * (0.65 + speedNorm * 0.5)) * ambientVol;
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(Math.max(0.0002, peak), now + 0.14);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
-
-    noiseSrc.connect(filter);
-    if (typeof ctx.createStereoPanner === 'function') {
-      const panner = ctx.createStereoPanner();
-      panner.pan.setValueAtTime(clamp(stereoPan, -0.85, 0.85), now);
-      filter.connect(panner);
-      panner.connect(gain);
-    } else {
-      filter.connect(gain);
+    if (kind === 'sport') {
+      const layerCount = clamp(options?.sportLayerCount ?? 3, 2, 3);
+      const baseSeed = Math.abs(Math.round(options?.seed ?? Math.random() * 100));
+      for (let i = 0; i < layerCount; i++) {
+        const delay = i === 0 ? 0 : i * (0.28 + Math.random() * 0.14);
+        const profile = SPORT_PROFILES[(baseSeed + i) % SPORT_PROFILES.length];
+        const dir = i === 2 && Math.random() < 0.3 ? -panDir : panDir;
+        const startPan = clamp(stereoPan - dir * 0.56, -0.86, 0.86);
+        const endPan = clamp(stereoPan + dir * 0.64, -0.86, 0.86);
+        const duration = 2.05 - spd * 0.3 + Math.random() * 0.28;
+        const layerAtten = i === 0 ? 1 : i === 1 ? 0.84 : 0.72;
+        const vol = clamp((0.28 + spd * 0.16) * proximity * layerAtten, 0.05, 0.52) * ambientVol;
+        scheduleSingleTrafficPassVoice({
+          ctx,
+          output,
+          noiseBuffer,
+          startTime: now + delay,
+          duration,
+          startPan,
+          endPan,
+          volumeScale: vol,
+          speedNorm: clamp(spd + (i === 0 ? 0.1 : 0.02), 0.3, 1),
+          voiceType: profile,
+        });
+      }
+      return;
     }
-    gain.connect(ctx.destination);
-    noiseSrc.start(now, Math.random() * 1.5, 0.46);
+
+    const startPan = clamp(stereoPan - panDir * 0.48, -0.84, 0.84);
+    const endPan = clamp(stereoPan + panDir * 0.54, -0.84, 0.84);
+    // Longer, smoother, relaxing pass-by durations
+    const duration =
+      kind === 'heavy'
+        ? 3.15 - spd * 0.42
+        : kind === 'motorcycle'
+          ? 1.92 - spd * 0.28
+          : 2.25 - spd * 0.34;
+    const baseVol = kind === 'heavy' ? 0.2 : kind === 'motorcycle' ? 0.16 : 0.15;
+    const vol = clamp((baseVol + spd * 0.08) * proximity, 0.035, 0.3) * ambientVol;
+
+    scheduleSingleTrafficPassVoice({
+      ctx,
+      output,
+      noiseBuffer,
+      startTime: now,
+      duration,
+      startPan,
+      endPan,
+      volumeScale: vol,
+      speedNorm: spd,
+      voiceType: kind,
+    });
   } catch {
     // Ignore audio errors silently
   }
@@ -11068,6 +11528,55 @@ function ensureAmbientNodes(ctx: AudioContext): AmbientLoopNodes {
   natureGain.connect(ctx.destination);
   natureSource.start(0, Math.random() * 2.0);
 
+  // 5. Police Wail / Yelp emergency siren synthesizer (warmed horn-filtered dual oscillators + LFO)
+  const sirenCarrier1 = ctx.createOscillator();
+  sirenCarrier1.type = 'sawtooth';
+  sirenCarrier1.frequency.value = 960;
+
+  const sirenCarrier2 = ctx.createOscillator();
+  sirenCarrier2.type = 'triangle';
+  sirenCarrier2.frequency.value = 960;
+
+  const sirenMix1 = ctx.createGain();
+  sirenMix1.gain.value = 0.55;
+  const sirenMix2 = ctx.createGain();
+  sirenMix2.gain.value = 0.45;
+
+  const sirenLfo = ctx.createOscillator();
+  sirenLfo.type = 'sine';
+  sirenLfo.frequency.value = 0.36;
+
+  const sirenLfoDepth = ctx.createGain();
+  sirenLfoDepth.gain.value = 340;
+  sirenLfo.connect(sirenLfoDepth);
+  sirenLfoDepth.connect(sirenCarrier1.frequency);
+  sirenLfoDepth.connect(sirenCarrier2.frequency);
+
+  const sirenHornFilter = ctx.createBiquadFilter();
+  sirenHornFilter.type = 'lowpass';
+  sirenHornFilter.frequency.value = 1850;
+  sirenHornFilter.Q.value = 1.65;
+
+  const sirenPanner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+  const sirenGain = ctx.createGain();
+  sirenGain.gain.value = 0;
+
+  sirenCarrier1.connect(sirenMix1);
+  sirenCarrier2.connect(sirenMix2);
+  sirenMix1.connect(sirenHornFilter);
+  sirenMix2.connect(sirenHornFilter);
+  if (sirenPanner) {
+    sirenHornFilter.connect(sirenPanner);
+    sirenPanner.connect(sirenGain);
+  } else {
+    sirenHornFilter.connect(sirenGain);
+  }
+  sirenGain.connect(ctx.destination);
+
+  sirenCarrier1.start();
+  sirenCarrier2.start();
+  sirenLfo.start();
+
   ambientNodes = {
     trafficSource,
     trafficFilter,
@@ -11082,6 +11591,15 @@ function ensureAmbientNodes(ctx: AudioContext): AmbientLoopNodes {
     natureSource,
     natureFilter,
     natureGain,
+    sirenCarrier1,
+    sirenCarrier2,
+    sirenLfo,
+    sirenLfoDepth,
+    sirenHornFilter,
+    sirenPanner,
+    sirenGain,
+    sirenStartedAtSec: ctx.currentTime,
+    wasSirenActive: false,
   };
   return ambientNodes;
 }
@@ -11116,6 +11634,13 @@ function playPleasantBirdChirp(ctx: AudioContext, ambientVol: number): void {
  * Updates continuous, ear-pleasing ambient street traffic, driving engine/tire roll,
  * and coastal/mountain nature soundscapes (~8–10 times per second).
  */
+export interface PoliceSirenAudioState {
+  active: boolean;
+  closestDistancePx: number;
+  closestPan: number;
+  urgentChase?: boolean;
+}
+
 export function updateLiveAmbientAudio(params: {
   playerX: number;
   playerY: number;
@@ -11125,11 +11650,13 @@ export function updateLiveAmbientAudio(params: {
   nearbyTrafficCount: number;
   closestTrafficDist: number;
   isDaytime: boolean;
+  policeSiren?: PoliceSirenAudioState;
 }): void {
   const ambientVol = getAudioChannelGain('ambient');
   const engineVol = getAudioChannelGain('engine');
+  const sfxVol = getAudioChannelGain('sfx');
   const settings = getAudioVolumeSettings();
-  if (settings.masterMuted || settings.masterPct <= 0 || (ambientVol <= 0 && engineVol <= 0)) {
+  if (settings.masterMuted || settings.masterPct <= 0 || (ambientVol <= 0 && engineVol <= 0 && sfxVol <= 0)) {
     stopLiveAmbientAudio();
     return;
   }
@@ -11210,6 +11737,59 @@ export function updateLiveAmbientAudio(params: {
     } else {
       nodes.natureGain.gain.setTargetAtTime(0.003 * indoorMuffle * ambientVol, now, 0.25);
     }
+
+    // 4. Police Wail / Yelp siren (spatialized, warm horn filter, indoor & cabin muffled)
+    const sirenState = params.policeSiren;
+    const sirenChannelVol =
+      ambientVol <= 0
+        ? 0
+        : sfxVol > 0
+          ? Math.min(1, ambientVol * 0.45 + sfxVol * 0.55)
+          : ambientVol * 0.5;
+    if (
+      sirenState?.active &&
+      sirenChannelVol > 0 &&
+      sirenState.closestDistancePx < 1750
+    ) {
+      if (!nodes.wasSirenActive) {
+        nodes.wasSirenActive = true;
+        nodes.sirenStartedAtSec = now;
+      }
+      const elapsedSiren = Math.max(0, now - nodes.sirenStartedAtSec);
+      const distRatio = clamp(1 - sirenState.closestDistancePx / 1750, 0, 1);
+      // Smooth non-linear falloff so close sirens carry presence while distant ones fade organically
+      const proximityCurve = distRatio * distRatio * 0.65 + distRatio * 0.35;
+      const cabinOrIndoorAtten = params.isInsideBuilding ? 0.22 : params.isDriving ? 0.68 : 1.0;
+
+      // Alternate seamlessly between Wail (~0.36 Hz sweep) and Yelp (~2.65 Hz urgent sweep)
+      const cyclePos = sirenState.urgentChase ? elapsedSiren % 6.2 : elapsedSiren % 8.4;
+      const useYelp = sirenState.urgentChase
+        ? cyclePos >= 2.2 || sirenState.closestDistancePx < 220
+        : cyclePos >= 4.8;
+
+      const targetBaseHz = useYelp ? 1040 : 970;
+      const targetSweepHz = useYelp ? 355 : 345;
+      const targetLfoHz = useYelp ? 2.65 : 0.36;
+
+      nodes.sirenCarrier1.frequency.setTargetAtTime(targetBaseHz, now, 0.08);
+      nodes.sirenCarrier2.frequency.setTargetAtTime(targetBaseHz * 1.004, now, 0.08);
+      nodes.sirenLfoDepth.gain.setTargetAtTime(targetSweepHz, now, 0.08);
+      nodes.sirenLfo.frequency.setTargetAtTime(targetLfoHz, now, 0.09);
+
+      const targetCutoff = params.isInsideBuilding ? 480 : params.isDriving ? 1280 : 1980;
+      nodes.sirenHornFilter.frequency.setTargetAtTime(targetCutoff, now, 0.1);
+
+      if (nodes.sirenPanner) {
+        nodes.sirenPanner.pan.setTargetAtTime(clamp(sirenState.closestPan, -0.85, 0.85), now, 0.08);
+      }
+
+      const targetSirenGain =
+        clamp(0.052 * proximityCurve * cabinOrIndoorAtten * sirenChannelVol, 0.002, 0.068);
+      nodes.sirenGain.gain.setTargetAtTime(targetSirenGain, now, 0.11);
+    } else {
+      nodes.wasSirenActive = false;
+      nodes.sirenGain.gain.setTargetAtTime(0, now, 0.09);
+    }
   } catch {
     // Ignore audio errors silently
   }
@@ -11223,6 +11803,8 @@ export function stopLiveAmbientAudio(): void {
     ambientNodes.engineGain.gain.setTargetAtTime(0, now, 0.05);
     ambientNodes.tireGain.gain.setTargetAtTime(0, now, 0.05);
     ambientNodes.natureGain.gain.setTargetAtTime(0, now, 0.05);
+    ambientNodes.sirenGain.gain.setTargetAtTime(0, now, 0.05);
+    ambientNodes.wasSirenActive = false;
   } catch {
     // Ignore
   }

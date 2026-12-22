@@ -39,6 +39,7 @@ import {
   ZABKA_TRIAL_SHIFTS_REQUIRED,
 } from '../../game/interactiveJobs';
 import type { JobOffer, SaveGame } from '../../game/types';
+import { PhoneOlxChauffeurSection } from './PhoneOlxChauffeurSection';
 
 interface PhoneOlxJobsTabProps {
   save: SaveGame;
@@ -46,7 +47,7 @@ interface PhoneOlxJobsTabProps {
 }
 
 type OlxJobKind = 'etat' | 'dorywcza' | 'map';
-type JobFilterType = 'all' | 'etat' | 'dorywcza' | 'map' | 'eligible';
+type JobFilterType = 'all' | 'etat' | 'dorywcza' | 'map' | 'eligible' | 'chauffeur';
 
 interface InterviewOption {
   id: string;
@@ -832,6 +833,7 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({ save, onUpdate
               ['dorywcza', 'Dorywcze'],
               ['etat', 'Etaty'],
               ['map', 'Na mapie'],
+              ['chauffeur', '🎩 Szukam szofera'],
             ] as [JobFilterType, string][]
           ).map(([fid, label]) => (
             <button
@@ -840,8 +842,12 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({ save, onUpdate
               onClick={() => setFilterType(fid)}
               className={`min-h-[30px] rounded-md px-2.5 py-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 filterType === fid
-                  ? 'bg-teal-600 text-white font-semibold'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  ? fid === 'chauffeur'
+                    ? 'bg-amber-500 text-slate-950 font-extrabold'
+                    : 'bg-teal-600 text-white font-semibold'
+                  : fid === 'chauffeur'
+                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold hover:bg-amber-500/25 border border-amber-500/30'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
               }`}
             >
               {label}
@@ -872,6 +878,10 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({ save, onUpdate
           </div>
         )}
 
+        {filterType === 'chauffeur' ? (
+          <PhoneOlxChauffeurSection save={save} onUpdateSave={onUpdateSave} />
+        ) : (
+        <>
         {/* Active Employment Summary Card */}
         {(activeMainJob || interactiveJobs.zabka.employed || interactiveJobs.inpost.employed) && (
           <div className="rounded-xl border border-teal-500/35 bg-teal-50/70 dark:bg-teal-950/30 p-2.5 space-y-2">
@@ -1060,6 +1070,8 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({ save, onUpdate
               </button>
             );
           })
+        )}
+        </>
         )}
       </div>
     </div>

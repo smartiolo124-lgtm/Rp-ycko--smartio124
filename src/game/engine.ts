@@ -75,6 +75,7 @@ import {
   makeEarlyLoanRepayment,
   processDailyBankingTick,
 } from './bankingSystem';
+import { tickChauffeurDaily } from './chauffeurSystem';
 import {
   buildCombinedOutfitSpecFromWardrobe,
   createDefaultModularWardrobe,
@@ -127,8 +128,8 @@ import { BankFundsSourceId, executeRealisticCashDeposit } from './bankAmlSystem'
 import { getTruckingState, tickTruckingDaily, tickTruckingMinutes } from './truckingEngine';
 import { CAT_C_BODY_VARIANTS, getTruckSpecById } from './truckingCatalog';
 import { OwnedTruck, TruckBodyTypeId, TruckBrand } from './truckingTypes';
-import { getDefaultStockMap } from './motoCatalog';
-import { generateMotoUsedListings, tickMotoOrdersAndServices } from './motoEngine';
+import { computeMotoConfigSpecs, getDefaultStockMap, getMotoModelById } from './motoCatalog';
+import { buildOwnedCarFromMotoBuild, generateMotoUsedListings, tickMotoOrdersAndServices } from './motoEngine';
 import { autoGrantDrivingLicenseIfEligible } from './mordSystem';
 import {
   consumeMedicationEffect,
@@ -2835,6 +2836,15 @@ export function advanceDays(
       const camDay = processPendingSpeedCameraTickets(state, nextDate);
       state = camDay.nextState;
       for (const h of camDay.highlights) {
+        highlights.push(h);
+      }
+    }
+
+    // 13. Monthly luxury chauffeur billing cycle (auto-deduct or contract termination)
+    if (state.chauffeur?.activeContract) {
+      const chfDay = tickChauffeurDaily(state, nextDate);
+      state = chfDay.nextState;
+      for (const h of chfDay.highlights) {
         highlights.push(h);
       }
     }
@@ -32095,6 +32105,161 @@ export function deliverParentUsedCar(
     ok: true,
     nextState: next,
     feedback: `Odebrano używane ${listing.config.brand} ${listing.config.modelName} (${listing.year})! Auto stoi w Twoim Garażu.`,
+  };
+}
+
+export function deliverParentPhoneGift(
+  state: SaveGame,
+  phoneId: string,
+  lender: 'Mama' | 'Tata' = 'Mama'
+): { ok: boolean; nextState: SaveGame; feedback: string } {
+  const phone = getPhoneById(phoneId);
+  if (!phone) {
+    return { ok: false, nextState: state, feedback: 'Nie znaleziono wybranego modelu telefonu.' };
+  }
+  const ownedIds = state.ownedPhoneIds || [DEFAULT_PHONE_ID];
+  const ownedList = getOwnedPhonesList(state);
+  const newRecord: OwnedPhoneRecord = {
+    phoneId: phone.id,
+    colorId: DEFAULT_PHONE_COLOR_ID,
+    insuranceTier: 'brak',
+    batteryHealthPct: 100,
+    maxChargeCapPct: 100,
+    screenBurnIn: false,
+    screenBurnInSeverity: 0,
+    usageMinutes: 0,
+    carChargeMinutes: 0,
+    zeroDrainCount: 0,
+    purchaseDate: state.currentDate,
+    purchasePricePaid: phone.price,
+    standardClaimRejectedBattery: false,
+    standardClaimRejectedScreen: false,
+    lastClaimRejectionReason: null,
+  };
+  const nextOwnedIds = ownedIds.includes(phone.id) ? ownedIds : [...ownedIds, phone.id];
+  const nextOwnedPhones = [
+    ...ownedList.filter((r) => r.phoneId !== phone.id),
+    newRecord,
+  ];
+  let next: SaveGame = {
+    ...state,
+    activePhoneId: phone.id,
+    ownedPhoneIds: nextOwnedIds,
+    ownedPhones: nextOwnedPhones,
+    phoneBatteryPct: 100,
+    phoneCharging: false,
+    phoneChargeSource: 'brak',
+    lastParentPhoneGiftDate: state.currentDate,
+    trust: clamp(state.trust - 2, 0, 100),
+  };
+  const happyBoost = phone.price >= 4500 ? 16 : phone.price >= 2000 ? 12 : 8;
+  next = applyHappinessDelta(
+    next,
+    happyBoost,
+    `Prezent od rodziców: nowy telefon ${phone.name}!`,
+    { notify: true, markActive: true }
+  );
+  next = addEvent(next, {
+    date: state.currentDate,
+    title: `Rodzice kupili Ci telefon ${phone.name}!`,
+    description: `${lender} sfinansował nowy smartfon (${formatPLN(phone.price)}). Telefon jest już aktywny!`,
+    tone: 'positive',
+  });
+  return {
+    ok: true,
+    nextState: next,
+    feedback: `Odebrano nowy smartfon: ${phone.name}! Został ustawiony jako aktywny telefon.`,
+  };
+}
+
+export function deliverParentMotoGift(
+  state: SaveGame,
+  motoModelId: string,
+  lender: 'Mama' | 'Tata' = 'Tata'
+): { ok: boolean; nextState: SaveGame; feedback: string } {
+  const model = getMotoModelById(motoModelId);
+  if (!model) {
+    return { ok: false, nextState: state, feedback: 'Nie znaleziono wybranego motocykla lub skutera.' };
+  }
+  const year = Number(state.currentDate.slice(0, 4)) || 2026;
+  const build = computeMotoConfigSpecs(model, { year });
+  const newMoto = buildOwnedCarFromMotoBuild(state, build, 'showroom', {
+    pricePaid: build.totalPrice,
+    mileageKm: 0,
+    technicalPct: 100,
+    batteryHealthPct: 100,
+  });
+  let next: SaveGame = {
+    ...state,
+    ownedCars: [newMoto, ...(state.ownedCars || [])],
+    selectedCarId: newMoto.id,
+    lastParentMotoGiftDate: state.currentDate,
+    trust: clamp(state.trust - 3, 0, 100),
+  };
+  next = applyHappinessDelta(
+    next,
+    20,
+    `Prezent od rodziców: ${model.brand} ${model.modelName}!`,
+    { notify: true, markActive: true }
+  );
+  next = addEvent(next, {
+    date: state.currentDate,
+    title: `Rodzice kupili Ci ${model.brand} ${model.modelName}!`,
+    description: `${lender} sfinansował zakup (${formatPLN(build.totalPrice)}). Pojazd czeka w Garażu.`,
+    tone: 'positive',
+  });
+  return {
+    ok: true,
+    nextState: next,
+    feedback: `Odebrano ${model.brand} ${model.modelName}! Pojazd czeka w Garażu.`,
+  };
+}
+
+export function grantParentLicensePermission(
+  state: SaveGame,
+  category: 'AM' | 'A1' | 'A2' | 'B',
+  fundingAmount = 0,
+  lender: 'Mama' | 'Tata' = 'Mama'
+): { ok: boolean; nextState: SaveGame; feedback: string } {
+  const existing = Array.isArray(state.parentLicensePermissions)
+    ? state.parentLicensePermissions
+    : [];
+  const nextPerms = existing.includes(category) ? existing : [...existing, category];
+  let next: SaveGame = {
+    ...state,
+    parentLicensePermissions: nextPerms,
+  };
+  const cleanFund = Math.max(0, Math.round(fundingAmount));
+  if (cleanFund > 0) {
+    next = appendTransaction(next, {
+      title: `Dofinansowanie prawa jazdy kat. ${category} (${lender})`,
+      counterparty: `${lender} (Rodzina)`,
+      category: 'education',
+      amount: cleanFund,
+    });
+  }
+  next = applyHappinessDelta(
+    next,
+    cleanFund > 0 ? 12 : 8,
+    `Zgoda rodziców na prawo jazdy kat. ${category}${cleanFund > 0 ? ` (+${formatPLN(cleanFund)})` : ''}`,
+    { notify: true, markActive: true }
+  );
+  next = addEvent(next, {
+    date: state.currentDate,
+    title: `Zgoda na prawo jazdy kat. ${category}`,
+    description:
+      cleanFund > 0
+        ? `${lender} wyraził zgodę i przelał ${formatPLN(cleanFund)} na kurs/egzamin w MORD.`
+        : `${lender} wyraził pisemną zgodę na podejście do egzaminu kat. ${category} w MORD.`,
+    tone: 'positive',
+  });
+  return {
+    ok: true,
+    nextState: next,
+    feedback:
+      cleanFund > 0
+        ? `Otrzymano zgodę na kat. ${category} oraz ${formatPLN(cleanFund)} na kurs/egzamin!`
+        : `Otrzymano zgodę rodziców na prawo jazdy kat. ${category}!`,
   };
 }
 

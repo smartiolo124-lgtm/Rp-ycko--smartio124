@@ -10,6 +10,7 @@ import {
   DATING_MAX_AGE,
   DATING_MIN_AGE,
   DATING_NPC_INTENTION_SPECS,
+  DATING_PERSONALITY_SPECS,
   DATING_PHOTO_CATEGORIES,
   DATING_PLAYER_FEELINGS,
   DATING_STATUS_SPECS,
@@ -18,6 +19,10 @@ import {
   type DatingCompanionMode,
   type DatingCompanionState,
   type DatingDateTypeId,
+  type DatingPendingDateInvite,
+  type DatingPersonalitySpec,
+  type DatingPersonalityTypeId,
+  type DatingWhoLikesMePrefs,
   type DatingGender,
   type DatingGoalId,
   type DatingHomeActionId,
@@ -92,17 +97,86 @@ export const DATING_APPROACH_OPTIONS: ReadonlyArray<{ id: DatingPlayerApproach; 
 export const DATING_INTEREST_CHIPS: readonly string[] = [
   'Motoryzacja',
   'Siłownia',
+  'Sport',
   'Kawa',
   'Kino',
   'Gotowanie',
   'Góry',
+  'Morze',
   'Podróże',
   'Muzyka',
+  'Imprezy',
+  'Taniec',
   'Biznes',
+  'Luksus',
+  'Restauracje',
+  'Moda',
   'Gry',
+  'Książki',
+  'Zwierzęta',
+  'Spacery',
   'Fotografia',
+  'Sztuka',
+  'Tenis',
+  'Zdrowie',
+  'Technologia',
   'Nocna jazda',
 ] as const;
+
+export function getPersonalitySpec(id?: DatingPersonalityTypeId): DatingPersonalitySpec {
+  return (
+    DATING_PERSONALITY_SPECS.find((s) => s.id === id) ||
+    DATING_PERSONALITY_SPECS.find((s) => s.id === 'calm')!
+  );
+}
+
+export function getDefaultWhoLikesMePrefs(save?: SaveGame): DatingWhoLikesMePrefs {
+  const seeking = save?.datingPortal?.playerProfile?.seekingGender || 'women';
+  return {
+    enabled: true,
+    seekingGender: seeking,
+    minAge: 18,
+    maxAge: 35,
+    preferredInterests: [],
+    preferredPersonalities: [],
+    preferredTraits: [],
+    cityHint: '',
+  };
+}
+
+export function matchesWhoLikesMePrefs(
+  profile: DatingProfile,
+  prefs: DatingWhoLikesMePrefs | undefined
+): { matched: boolean; score: number } {
+  if (!prefs || !prefs.enabled) return { matched: true, score: 1 };
+  if (prefs.seekingGender === 'women' && profile.gender !== 'woman') return { matched: false, score: 0 };
+  if (prefs.seekingGender === 'men' && profile.gender !== 'man') return { matched: false, score: 0 };
+  if (profile.age < prefs.minAge || profile.age > prefs.maxAge) return { matched: false, score: 0 };
+  let score = 1;
+  if (prefs.cityHint.trim()) {
+    const c = prefs.cityHint.trim().toLowerCase();
+    if (profile.city.toLowerCase().includes(c)) score += 2;
+    else score -= 0.5;
+  }
+  if (prefs.preferredPersonalities.length > 0) {
+    if (profile.personalityType && prefs.preferredPersonalities.includes(profile.personalityType)) {
+      score += 3;
+    } else {
+      return { matched: false, score: 0 };
+    }
+  }
+  if (prefs.preferredInterests.length > 0) {
+    const overlap = profile.interests.filter((i) => prefs.preferredInterests.includes(i)).length;
+    if (overlap === 0) return { matched: false, score: 0 };
+    score += overlap * 1.5;
+  }
+  if (prefs.preferredTraits.length > 0) {
+    const tOverlap = profile.traits.filter((t) => prefs.preferredTraits.includes(t)).length;
+    if (tOverlap === 0) return { matched: false, score: 0 };
+    score += tOverlap;
+  }
+  return { matched: true, score };
+}
 
 export const DATING_PROMPT_QUESTIONS: readonly string[] = [
   'Idealna pierwsza randka to dla mnie...',
@@ -500,6 +574,7 @@ export function getDefaultDatingPortalState(save?: SaveGame): DatingPortalState 
     pregnancy: null,
     children: [],
     lastAutonomousLikeDate: save?.currentDate || '2026-09-01',
+    whoLikesMe: getDefaultWhoLikesMePrefs(save),
   };
 }
 
@@ -559,6 +634,33 @@ export function normalizeDatingPortalState(
     children: Array.isArray(raw.children) ? raw.children : [],
     lastSimMinuteStamp: raw.lastSimMinuteStamp,
     lastAutonomousLikeDate: raw.lastAutonomousLikeDate || save?.currentDate || '2026-09-01',
+    whoLikesMe: raw.whoLikesMe
+      ? {
+          enabled: raw.whoLikesMe.enabled !== false,
+          seekingGender:
+            raw.whoLikesMe.seekingGender === 'men' ||
+            raw.whoLikesMe.seekingGender === 'any' ||
+            raw.whoLikesMe.seekingGender === 'women'
+              ? raw.whoLikesMe.seekingGender
+              : playerProfile.seekingGender,
+          minAge: clamp(raw.whoLikesMe.minAge ?? 18, DATING_MIN_AGE, DATING_MAX_AGE),
+          maxAge: clamp(
+            Math.max(raw.whoLikesMe.minAge ?? 18, raw.whoLikesMe.maxAge ?? 35),
+            DATING_MIN_AGE,
+            DATING_MAX_AGE
+          ),
+          preferredInterests: Array.isArray(raw.whoLikesMe.preferredInterests)
+            ? raw.whoLikesMe.preferredInterests
+            : [],
+          preferredPersonalities: Array.isArray(raw.whoLikesMe.preferredPersonalities)
+            ? raw.whoLikesMe.preferredPersonalities
+            : [],
+          preferredTraits: Array.isArray(raw.whoLikesMe.preferredTraits)
+            ? raw.whoLikesMe.preferredTraits
+            : [],
+          cityHint: typeof raw.whoLikesMe.cityHint === 'string' ? raw.whoLikesMe.cityHint : '',
+        }
+      : getDefaultWhoLikesMePrefs(save),
   };
 }
 
@@ -651,7 +753,7 @@ export function doesNpcLikePlayerBack(save: SaveGame, profile: DatingProfile): b
   const hasCarPhoto = dp.playerProfile.photos.some((p) => p.categories.includes('vehicles'));
   const hasLuxPhoto = dp.playerProfile.photos.some((p) => p.categories.includes('luxury_achievements'));
 
-  if (profile.wealthPreference === 'luxury_seeker') {
+  if (profile.personalityType === 'gold_digger' || profile.wealthPreference === 'luxury_seeker') {
     const carOk =
       Boolean(mat.bestCar) &&
       (mat.bestCar!.isLuxuryBrand ||
@@ -659,7 +761,108 @@ export function doesNpcLikePlayerBack(save: SaveGame, profile: DatingProfile): b
     const wealthOk = mat.totalLiquidPln >= (profile.luxuryUnlockMinWealthPln ?? 100000);
     return (carOk || wealthOk) && (dp.playerProfile.showCarShowcase || dp.playerProfile.showWealthBadge || hasCarPhoto || hasLuxPhoto);
   }
+  const prefsMatch = matchesWhoLikesMePrefs(profile, dp.whoLikesMe);
+  if (prefsMatch.matched && prefsMatch.score >= 3) return true;
+  if (
+    profile.personalityType === 'submissive' ||
+    profile.personalityType === 'kind' ||
+    profile.personalityType === 'laid_back' ||
+    profile.personalityType === 'party'
+  ) {
+    return true;
+  }
   return profile.likesPlayerBack;
+}
+
+export function updateWhoLikesMePrefs(
+  save: SaveGame,
+  patch: Partial<DatingWhoLikesMePrefs>
+): SaveGame {
+  const dp = ensureDatingPortalState(save);
+  const current = dp.whoLikesMe || getDefaultWhoLikesMePrefs(save);
+  let minAge = patch.minAge ?? current.minAge;
+  let maxAge = patch.maxAge ?? current.maxAge;
+  minAge = clamp(Math.round(minAge), DATING_MIN_AGE, DATING_MAX_AGE);
+  maxAge = clamp(Math.round(maxAge), DATING_MIN_AGE, DATING_MAX_AGE);
+  if (minAge > maxAge) {
+    if (patch.minAge !== undefined) maxAge = minAge;
+    else minAge = maxAge;
+  }
+  return {
+    ...save,
+    datingPortal: {
+      ...dp,
+      whoLikesMe: {
+        ...current,
+        ...patch,
+        minAge,
+        maxAge,
+      },
+    },
+  };
+}
+
+export function generateMatchingLikesNow(save: SaveGame, count = 4): {
+  nextState: SaveGame;
+  addedCount: number;
+  feedback: string;
+} {
+  const dp = ensureDatingPortalState(save);
+  const prefs = dp.whoLikesMe || getDefaultWhoLikesMePrefs(save);
+  const catalog = getDatingCatalog(dp.extraSeed);
+  const candidates = catalog
+    .filter(
+      (p) =>
+        !dp.likedIds.includes(p.id) &&
+        !dp.passedIds.includes(p.id) &&
+        !dp.incomingLikeIds.includes(p.id) &&
+        !dp.matches.some((m) => m.profileId === p.id)
+    )
+    .map((p) => ({ p, m: matchesWhoLikesMePrefs(p, prefs) }))
+    .filter((item) => item.m.matched)
+    .sort((a, b) => b.m.score - a.m.score);
+
+  const picked = candidates.slice(0, Math.max(1, count));
+  if (picked.length === 0) {
+    return {
+      nextState: save,
+      addedCount: 0,
+      feedback: 'Brak wolnych profili spełniających te wymagania — poszerz wiek, hobby lub charaktery.',
+    };
+  }
+  const timeLabel = formatGameTime(save.currentTimeMinutes);
+  let nextNotifs = dp.notifications;
+  const addedIds = picked.map(({ p }) => {
+    const pSpec = getPersonalitySpec(p.personalityType);
+    nextNotifs = pushDatingNotification(
+      nextNotifs,
+      {
+        profileId: p.id,
+        profileName: p.name,
+        type: 'like_received',
+        title: `${p.name} polubił/a Twój profil`,
+        body: `${pSpec.emoji} ${pSpec.label} · ${p.age} l., ${p.city} — pasuje do Twoich preferencji!`,
+        date: save.currentDate,
+        timeLabel,
+        unread: true,
+      },
+      dp.settings.notifyLikes
+    );
+    return p.id;
+  });
+
+  return {
+    nextState: {
+      ...save,
+      datingPortal: {
+        ...dp,
+        incomingLikeIds: [...addedIds, ...dp.incomingLikeIds].slice(0, 24),
+        notifications: nextNotifs,
+      },
+    },
+    addedCount: picked.length,
+    feedback: `Nowe polubienia pasujące do Twoich ustawień: +${picked.length} osób!`,
+  };
 }
 
 export function getAvailableGamePhotoSources(save: SaveGame): GamePhotoSourceItem[] {
@@ -1259,6 +1462,7 @@ function analyzeFreeTextReply(
   perspectiveDelta?: Partial<Pick<DatingPlayerPerspective, 'playerAttraction' | 'playerSympathy' | 'playerInfatuation' | 'characterMatch'>>;
   revealClue?: boolean;
   resolvesArgument?: boolean;
+  triggerNpcDateInvite?: DatingDateTypeId;
 } {
   const lower = text.toLowerCase().trim();
   const isLux = profile.wealthPreference === 'luxury_seeker' || profile.wealthPreference === 'status_curious';
@@ -1294,6 +1498,35 @@ function analyzeFreeTextReply(
       delayMinutes: 12,
       topicTag: 'ignored',
       statDelta: { interest: -2 },
+    };
+  }
+
+  // On the way / picking up
+  if (/(jad[eę] po ciebie|w drodze|zaraz b[eę]d[eę]|podje[żz]d[żz]am|ju[żz] wyje[żz]d[żz]am|czekaj na mnie)/i.test(lower)) {
+    return {
+      replyText:
+        profile.chatStyle === 'flirty'
+          ? 'Super! Już się szykuję i zaraz schodzę — prowadź ostrożnie 😉'
+          : 'Świetnie, dziękuję! Jestem prawie gotowa, napisz jak będziesz pod drzwiami.',
+      willIgnore: false,
+      delayMinutes: 3,
+      topicTag: 'pickup',
+      statDelta: { sympathy: 6, interest: 6, trust: 5, attachment: 3 },
+      perspectiveDelta: { playerSympathy: 4 },
+    };
+  }
+
+  // Traffic / running late
+  if (/(kork|sp[oó][źz]ni[eę]|nie zd[aą][żz][eę]|troch[eę] p[oó][źz]niej|b[eę]d[eę] za chwil[eę])/i.test(lower)) {
+    return {
+      replyText:
+        profile.chatStyle === 'dry'
+          ? 'Okej, dzięki że dajesz znać. Poczekam jeszcze chwilę.'
+          : 'Nie ma sprawy, w tym mieście korki to norma! Jedź spokojnie, poczekam na Ciebie 😊',
+      willIgnore: false,
+      delayMinutes: 3,
+      topicTag: 'traffic_late',
+      statDelta: { trust: 4, sympathy: 2 },
     };
   }
 
@@ -1384,18 +1617,102 @@ function analyzeFreeTextReply(
     };
   }
 
-  // Warm / normal conversation
+  // Asking for phone number in free text
+  if (/(numer|telefon|nr tel|zadzwoni[cć]|whatsapp|contact|kontakt po)/i.test(lower)) {
+    const pSpec = getPersonalitySpec(profile.personalityType);
+    if (match.phoneNumberExchanged) {
+      return {
+        replyText: `Już masz mój numer: ${match.phoneNumber}! Zadzwoń albo napisz, kiedy będziesz chciał/a umówić się na randkę 😊`,
+        willIgnore: false,
+        delayMinutes: 2,
+        topicTag: 'phone_already',
+        statDelta: { sympathy: 2 },
+      };
+    }
+    const minTrust = Math.max(22, 44 + pSpec.numberTrustOffset);
+    const minSymp = Math.max(26, 48 + pSpec.numberTrustOffset);
+    const ready = match.datesCompleted >= 1 || (match.stats.trust >= minTrust && match.stats.sympathy >= minSymp);
+    return {
+      replyText: ready
+        ? 'Chętnie się podzielę! Kliknij przycisk „Zapytaj o numer telefonu” nad czatem, żeby zapisać go w Kontaktach i móc dzwonić 📱'
+        : profile.personalityType === 'shy'
+          ? 'Trochę się jeszcze peszę... popiszmy chwilę dłużej i na pewno dam Ci numer 🙈'
+          : profile.personalityType === 'gold_digger'
+            ? 'Numeru nie daję pierwszemu lepszemu. Pokaż najpierw, że grasz w wyższej lidze 💎'
+            : 'Chętnie, tylko daj mi jeszcze chwilkę, żebym poczuł/a się pewniej — popiszmy jeszcze trochę!',
+      willIgnore: false,
+      delayMinutes: 3,
+      topicTag: 'phone_ask',
+      statDelta: ready ? { trust: 4, sympathy: 4 } : { trust: 1 },
+    };
+  }
+
+  // Date invite in free text when already exchanged phone number
+  if (/(randk|wyskocz|kawa|kolacj|kino|spacer|spotkajmy|wyjd[zź]my|zaproponuj)/i.test(lower)) {
+    const picked = pickPreferredDateTypeForProfile(profile, save);
+    const pSpec = getPersonalitySpec(profile.personalityType);
+    const linesByPers: Partial<Record<DatingPersonalityTypeId, string>> = {
+      submissive: 'Bardzo chętnie! Wybierz miejsce, dopasuję się do Ciebie całkowicie 🌸',
+      calm: 'Brzmi świetnie. Spokojne spotkanie to dokładnie to, na co mam ochotę ☕',
+      laid_back: 'No pewnie! Zero spiny, wpadaj kiedy pasuje 😎',
+      kind: 'Z przyjemnością! Bardzo ucieszy mnie nasze spotkanie 💛',
+      gold_digger: 'Okej, ale pamiętaj — liczę na porządne miejsce, nie byle jaki fast food 💎',
+      jealous: 'Tak! Ale idziemy tylko we dwoje i żadnych innych telefonów w międzyczasie 🔥',
+      romantic: 'Och, nie mogę się doczekać! Wyobrażam sobie ten wieczór 🌹',
+      shy: 'Ojej... dobrze, pójdę z Tobą. Trochę się denerwuję, ale bardzo chcę 🙈',
+      dominant: 'Dobry pomysł. Zaproponuj konkretną godzinę albo pozwól, że ja zdecyduję 👑',
+      adventurous: 'Wchodzę w to! Im więcej wrażeń, tym lepiej 🏔️',
+      sarcastic: 'No w końcu zebrałeś/aś się na zaproszenie. Zobaczymy, czy dasz radę 😏',
+      traditional: 'Chętnie, cenię konkretną propozycję spotkania twarzą w twarz 🏡',
+      ambitious: 'Super, wyrwę chwilę z kalendarza specjalnie dla Ciebie 📈',
+      party: 'Mega! A potem może jeszcze skoczymy na miasto 🎉',
+    };
+    return {
+      replyText: linesByPers[profile.personalityType || 'calm'] || `${pSpec.emoji} Chętnie się spotkam!`,
+      willIgnore: false,
+      delayMinutes: 3,
+      topicTag: 'date_talk',
+      statDelta: { attraction: 7, sympathy: 6, interest: 8, attachment: 4 },
+      triggerNpcDateInvite: match.phoneNumberExchanged ? picked : undefined,
+    };
+  }
+
+  // Personality-flavored normal conversation
+  const persReplyMap: Partial<Record<DatingPersonalityTypeId, string>> = {
+    submissive: `Jak zawsze dobrze się Ciebie słucha... zrobimy tak, jak uznasz za najlepsze 🌸 ${profile.lifeEventsPool[match.messages.length % profile.lifeEventsPool.length]}`,
+    jealous: `Dobrze, że piszesz! Mam nadzieję, że nie rozmawiasz teraz z nikim innym 😉 ${profile.lifeEventsPool[match.messages.length % profile.lifeEventsPool.length]}`,
+    gold_digger: `Ciekawe, ciekawe... a tak poza tym czym jeździsz i gdzie lubisz wychodzić? 💎`,
+    laid_back: `Haha, spoko vibe 😎 ${profile.lifeEventsPool[match.messages.length % profile.lifeEventsPool.length]}`,
+    kind: `Jesteś naprawdę kochany/a, że pytasz 💛 ${profile.lifeEventsPool[match.messages.length % profile.lifeEventsPool.length]}`,
+    shy: `Przepraszam, że czasem się zastanawiam co odpisać... bardzo lubię z Tobą pisać 🙈`,
+    sarcastic: `Zaskakująco sensowna wiadomość jak na apkę randkową 😏 Opowiadaj dalej.`,
+    romantic: `Kiedy czytam Twoje wiadomości, uśmiecham się sama do siebie 🌹`,
+    dominant: `Konkretnie i bez lania wody — lubię to. Kiedy przechodzimy od pisania do działania? 👑`,
+    party: `Brzmi ekstra! Może zbierzemy energię na wspólne wyjście wieczorem? 🎉`,
+  };
+  const baseNormalReply =
+    (profile.personalityType && persReplyMap[profile.personalityType]) ||
+    (profile.chatStyle === 'warm'
+      ? `Podoba mi się jak piszesz. ${profile.lifeEventsPool[match.messages.length % profile.lifeEventsPool.length]}`
+      : `Brzmi ciekawie! Opowiedz więcej, bo właśnie robię przerwę i mam chwilę na rozmowę.`);
+
+  const maybeAutoInvite =
+    match.phoneNumberExchanged &&
+    !match.pendingDateInvite &&
+    match.stats.interest >= 55 &&
+    match.messages.length % 4 === 2
+      ? pickPreferredDateTypeForProfile(profile, save)
+      : undefined;
+
   return {
-    replyText:
-      profile.chatStyle === 'warm'
-        ? `Podoba mi się jak piszesz. ${profile.lifeEventsPool[match.messages.length % profile.lifeEventsPool.length]}`
-        : `Brzmi ciekawie! Opowiedz więcej, bo właśnie robię przerwę i mam chwilę na rozmowę.`,
+    replyText: baseNormalReply,
     willIgnore: false,
     delayMinutes: baseDelay,
     topicTag: 'chat',
     statDelta: { sympathy: 6, trust: 5, interest: 5, attachment: 3 },
     perspectiveDelta: { playerSympathy: 4, characterMatch: 3 },
     revealClue: match.messages.length % 3 === 1,
+    triggerNpcDateInvite: maybeAutoInvite,
   };
 }
 
@@ -1460,6 +1777,10 @@ export function sendDatingMessage(
       npcFeelsTowardPlayer: computeNpcFeels(profile, nextStats, nextArg),
       lastInteractionDate: save.currentDate,
       pendingReply: null,
+      pendingDateInvite:
+        analysis.triggerNpcDateInvite && !existing.pendingDateInvite
+          ? buildNpcDateInvite(profile, analysis.triggerNpcDateInvite, save.currentDate, timeLabel, 'blisko')
+          : existing.pendingDateInvite,
       playerPerspective: {
         ...existing.playerPerspective,
         playerAttraction: clamp(existing.playerPerspective.playerAttraction + (analysis.perspectiveDelta?.playerAttraction ?? 0), 0, 100),
@@ -1725,12 +2046,27 @@ export function exchangePhoneNumber(
     return { nextState: save, accepted: true, feedback: `Masz już numer: ${match.phoneNumber}` };
   }
   const timeLabel = formatGameTime(save.currentTimeMinutes);
+  const pSpec = getPersonalitySpec(profile.personalityType);
+  const mat = evaluatePlayerMaterialShowcase(save);
+  const hasLuxuryForGold =
+    profile.personalityType === 'gold_digger' &&
+    (Boolean(mat.bestCar?.isLuxuryBrand) || mat.totalLiquidPln >= (profile.luxuryUnlockMinWealthPln ?? 100000));
+  const minSymp = Math.max(22, 48 + pSpec.numberTrustOffset - (hasLuxuryForGold ? 20 : 0));
+  const minTrust = Math.max(20, 44 + pSpec.numberTrustOffset - (hasLuxuryForGold ? 18 : 0));
   const canExchange =
     match.datesCompleted >= 1 ||
-    (match.stats.sympathy >= 48 && match.stats.trust >= 44 && !profile.trueIntentions.includes('not_interested'));
+    (match.stats.sympathy >= minSymp && match.stats.trust >= minTrust && !profile.trueIntentions.includes('not_interested'));
 
   if (!canExchange) {
-    const reply = 'Na spokojnie — napiszmy jeszcze trochę tutaj na Blisko.pl zanim wymienimy się numerami.';
+    const refuseByPers: Partial<Record<DatingPersonalityTypeId, string>> = {
+      shy: 'Przepraszam, trochę się jeszcze wstydzę... popiszmy chwilę dłużej i chętnie podam numer 🙈',
+      gold_digger: 'Numer dostają tylko konkretni faceci z klasą i budżetem. Przekonaj mnie najpierw 💎',
+      sarcastic: 'Serio już pytasz o numer? Najpierw zasłuż na taką przyjemność 😏',
+      jealous: 'Podaję numer tylko wtedy, gdy wiem, że nie piszesz z połową aplikacji. Udowodnij to.',
+    };
+    const reply =
+      (profile.personalityType && refuseByPers[profile.personalityType]) ||
+      'Na spokojnie — napiszmy jeszcze trochę tutaj na Blisko.pl zanim wymienimy się numerami.';
     return {
       nextState: {
         ...save,
@@ -1742,7 +2078,7 @@ export function exchangePhoneNumber(
                   ...m,
                   messages: [
                     ...m.messages,
-                    { id: uid('dmsg_p'), sender: 'player', text: 'Może wymienimy się numerami telefonu, żeby mieć lepszy kontakt?', timeLabel, date: save.currentDate },
+                    { id: uid('dmsg_p'), sender: 'player', text: 'Czy dasz mi swój numer telefonu, żebyśmy mogli też rozmawiać i dzwonić?', timeLabel, date: save.currentDate },
                     { id: uid('dmsg_g'), sender: 'girl', text: reply, timeLabel, date: save.currentDate },
                   ],
                 }
@@ -1751,17 +2087,31 @@ export function exchangePhoneNumber(
         },
       },
       accepted: false,
-      feedback: 'Najpierw zbuduj trochę więcej zaufania (min. 48 sympatii i 44 zaufania lub 1 randka).',
+      feedback: `Najpierw zbuduj więcej zaufania (${pSpec.emoji} ${pSpec.label} wymaga min. ${minSymp} sympatii i ${minTrust} zaufania).`,
     };
   }
 
-  const nextStats = applyStatDelta(match.stats, { trust: 8, sympathy: 6, interest: 6 });
+  const acceptByPers: Partial<Record<DatingPersonalityTypeId, string>> = {
+    submissive: `Oczywiście, zapisz sobie mój numer: ${profile.phoneNumber}. Zadzwoń kiedy tylko będziesz mieć ochotę — dopasuję się 🌸`,
+    laid_back: `No pewnie, łap: ${profile.phoneNumber}! Dzwoń, pisz, wpadaj na kawę 😎`,
+    kind: `Bardzo chętnie! Mój numer to ${profile.phoneNumber}. Będzie mi bardzo miło usłyszeć Twój głos 💛`,
+    jealous: `Masz mój numer: ${profile.phoneNumber} — ale dzwoń do mnie, nie do innych! 🔥`,
+    gold_digger: `Masz szczęście — oto mój numer: ${profile.phoneNumber}. Zaskocz mnie zaproszeniem w dobre miejsce 💎`,
+    shy: `No dobrze... trzymaj: ${profile.phoneNumber}. Trochę się stresuję przed pierwszą rozmową, ale bardzo chcę 🙈`,
+    party: `Łap numer: ${profile.phoneNumber}! Jak będzie jakaś akcja wieczorem, od razu dzwoń 🎉`,
+    romantic: `Z przyjemnością — ${profile.phoneNumber}. Nie mogę się doczekać naszej pierwszej rozmowy i randki 🌹`,
+  };
+  const acceptText =
+    (profile.personalityType && acceptByPers[profile.personalityType]) ||
+    `Jasne, zapisz mój numer: ${profile.phoneNumber}. Możesz śmiało dzwonić i pisać, albo umówmy się na randkę!`;
+
+  const nextStats = applyStatDelta(match.stats, { trust: 8, sympathy: 6, interest: 8 });
   const notifs = pushDatingNotification(dp.notifications, {
     profileId: profile.id,
     profileName: profile.name,
     type: 'number_shared',
     title: `Nowy kontakt: ${profile.name}`,
-    body: `${profile.name} podał/a swój numer (${profile.phoneNumber}). Możesz dzwonić i pisać SMS także w aplikacji Telefon!`,
+    body: `${profile.name} podał/a swój numer (${profile.phoneNumber}). Możesz dzwonić, pisać SMS i umówić randkę!`,
     date: save.currentDate,
     timeLabel,
     unread: true,
@@ -1782,11 +2132,11 @@ export function exchangePhoneNumber(
                 stats: nextStats,
                 messages: [
                   ...m.messages,
-                  { id: uid('dmsg_p'), sender: 'player', text: 'Może wymienimy się numerami telefonu?', timeLabel, date: save.currentDate },
+                  { id: uid('dmsg_p'), sender: 'player', text: 'Czy dasz mi swój numer telefonu?', timeLabel, date: save.currentDate },
                   {
                     id: uid('dmsg_g'),
                     sender: 'girl',
-                    text: `Jasne, zapisz mój numer: ${profile.phoneNumber}. Możesz śmiało dzwonić i pisać też poza apką!`,
+                    text: acceptText,
                     timeLabel,
                     date: save.currentDate,
                   },
@@ -1797,8 +2147,210 @@ export function exchangePhoneNumber(
       },
     },
     accepted: true,
-    feedback: `Wymieniono numery! ${profile.name} (${profile.phoneNumber}) jest już w Kontaktach.`,
+    feedback: `Wymieniono numery! ${profile.name} (${profile.phoneNumber}) jest już w Kontaktach — możesz dzwonić i umówić randkę!`,
   };
+}
+
+export function pickPreferredDateTypeForProfile(
+  profile: DatingProfile,
+  save: SaveGame
+): DatingDateTypeId {
+  const hasCar = (save.ownedCars || []).some((c) => !c.confiscatedByPolice);
+  if (profile.personalityType === 'gold_digger') return hasCar ? 'car_ride' : 'dinner';
+  if (profile.personalityType === 'romantic') return 'dinner';
+  if (profile.personalityType === 'adventurous' || profile.personalityType === 'party') {
+    return hasCar ? 'car_ride' : 'cinema';
+  }
+  if (profile.personalityType === 'calm' || profile.personalityType === 'shy') return 'coffee';
+  if (profile.personalityType === 'kind' || profile.personalityType === 'traditional') return 'walk';
+  if (profile.personalityType === 'laid_back') return 'coffee';
+  return hasCar ? 'car_ride' : 'coffee';
+}
+
+function buildNpcDateInvite(
+  profile: DatingProfile,
+  dateType: DatingDateTypeId,
+  date: string,
+  timeLabel: string,
+  channel: 'call' | 'sms' | 'blisko'
+): DatingPendingDateInvite {
+  const spec = DATING_DATE_SPECS.find((d) => d.id === dateType) || DATING_DATE_SPECS[0];
+  const byChannel =
+    channel === 'call'
+      ? `Słuchaj, świetnie się rozmawia! Może wybierzemy się dzisiaj na: ${spec.label}?`
+      : `Mam pomysł — wyskoczmy dzisiaj razem na: ${spec.label}! Co Ty na to?`;
+  const byPers =
+    profile.personalityType === 'submissive'
+      ? `Jeśli masz ochotę, bardzo chętnie pójdę z Tobą na ${spec.label.toLowerCase()} — albo wybierz inne miejsce 🌸`
+      : profile.personalityType === 'gold_digger'
+        ? `Nie traćmy czasu na zwykłe pisanie — zabierz mnie na ${spec.label.toLowerCase()} 💎`
+        : profile.personalityType === 'jealous'
+          ? `Chcę mieć Cię dzisiaj tylko dla siebie! Idziemy na ${spec.label.toLowerCase()}? 🔥`
+          : profile.personalityType === 'romantic'
+            ? `Pomyślałam/em o romantycznym spotkaniu... może ${spec.label.toLowerCase()} tylko we dwoje? 🌹`
+            : byChannel;
+  return {
+    id: uid('dinv'),
+    initiator: 'npc',
+    channel,
+    dateType,
+    message: byPers,
+    createdDate: date,
+    createdTimeLabel: timeLabel,
+  };
+}
+
+export function proposeDateFromComms(
+  save: SaveGame,
+  profileId: string,
+  dateType: DatingDateTypeId | 'npc_choice',
+  channel: 'call' | 'sms' | 'blisko',
+  initiator: 'player' | 'npc' = 'player'
+): { nextState: SaveGame; accepted: boolean; summaryText: string; npcReply: string } {
+  const dp = ensureDatingPortalState(save);
+  const match = dp.matches.find((m) => m.profileId === profileId);
+  const profile = getDatingProfileById(profileId, dp.extraSeed);
+  if (!match || !profile || match.blocked) {
+    return {
+      nextState: save,
+      accepted: false,
+      summaryText: 'Nie można teraz zaproponować randki.',
+      npcReply: 'Nie można teraz porozmawiać.',
+    };
+  }
+  const timeLabel = formatGameTime(save.currentTimeMinutes);
+  const resolvedType: DatingDateTypeId =
+    dateType === 'npc_choice' ? pickPreferredDateTypeForProfile(profile, save) : dateType;
+  const spec = DATING_DATE_SPECS.find((d) => d.id === resolvedType) || DATING_DATE_SPECS[0];
+
+  if (initiator === 'npc' || dateType === 'npc_choice') {
+    const invite = buildNpcDateInvite(profile, resolvedType, save.currentDate, timeLabel, channel);
+    const updatedMatches = dp.matches.map((m) =>
+      m.profileId === profileId
+        ? {
+            ...m,
+            pendingDateInvite: invite,
+            messages: [
+              ...m.messages,
+              ...(dateType === 'npc_choice'
+                ? [
+                    {
+                      id: uid('dmsg_p'),
+                      sender: 'player' as const,
+                      text:
+                        channel === 'call'
+                          ? 'Zdecyduj gdzie pójdziemy na randkę — dopasuję się!'
+                          : 'Zdecydujesz, gdzie idziemy na randkę?',
+                      timeLabel,
+                      date: save.currentDate,
+                    },
+                  ]
+                : []),
+              {
+                id: uid('dmsg_g'),
+                sender: 'girl' as const,
+                text: invite.message,
+                timeLabel,
+                date: save.currentDate,
+              },
+            ],
+          }
+        : m
+    );
+    const notifs = pushDatingNotification(dp.notifications, {
+      profileId: profile.id,
+      profileName: profile.name,
+      type: 'date_invite',
+      title: `Zaproszenie na randkę od: ${profile.name}`,
+      body: `${profile.name} proponuje: ${spec.label}.`,
+      date: save.currentDate,
+      timeLabel,
+      unread: true,
+    });
+    return {
+      nextState: {
+        ...save,
+        datingPortal: { ...dp, matches: updatedMatches, notifications: notifs },
+      },
+      accepted: true,
+      summaryText: `${profile.name} zaproponował/a randkę: ${spec.label}!`,
+      npcReply: invite.message,
+    };
+  }
+
+  // Player invites directly -> execute goOnDatingDate
+  const res = goOnDatingDate(save, profileId, resolvedType);
+  return {
+    nextState: res.nextState,
+    accepted: res.success,
+    summaryText: res.summaryText,
+    npcReply: res.success
+      ? `Zgadzam się! Randka (${spec.label}) była świetna — koniecznie to powtórzmy!`
+      : res.summaryText,
+  };
+}
+
+export function respondToDateInvite(
+  save: SaveGame,
+  profileId: string,
+  accept: boolean
+): { nextState: SaveGame; success: boolean; summaryText: string } {
+  const dp = ensureDatingPortalState(save);
+  const match = dp.matches.find((m) => m.profileId === profileId);
+  const profile = getDatingProfileById(profileId, dp.extraSeed);
+  if (!match || !profile || !match.pendingDateInvite) {
+    return { nextState: save, success: false, summaryText: 'Brak aktywnego zaproszenia na randkę.' };
+  }
+  const invite = match.pendingDateInvite;
+  const timeLabel = formatGameTime(save.currentTimeMinutes);
+
+  if (!accept) {
+    const declineText =
+      profile.personalityType === 'jealous'
+        ? 'Aha, nie masz dla mnie czasu? Ciekawe z kim wolisz się spotkać...'
+        : profile.personalityType === 'submissive'
+          ? 'Rozumiem... nie ma problemu, poczekam aż będziesz mieć czas 🌸'
+          : 'Okej, innym razem! Daj znać kiedy znajdziesz chwilę.';
+    const statDelta: Partial<DatingRelationshipStats> =
+      profile.personalityType === 'jealous'
+        ? { jealousy: 12, sympathy: -6, interest: -4 }
+        : { sympathy: -2 };
+    return {
+      nextState: {
+        ...save,
+        datingPortal: {
+          ...dp,
+          matches: dp.matches.map((m) =>
+            m.profileId === profileId
+              ? {
+                  ...m,
+                  pendingDateInvite: null,
+                  stats: applyStatDelta(m.stats, statDelta),
+                  messages: [
+                    ...m.messages,
+                    { id: uid('dmsg_p'), sender: 'player', text: 'Tym razem nie dam rady się spotkać, przepraszam.', timeLabel, date: save.currentDate },
+                    { id: uid('dmsg_g'), sender: 'girl', text: declineText, timeLabel, date: save.currentDate },
+                  ],
+                }
+              : m
+          ),
+        },
+      },
+      success: true,
+      summaryText: `Odrzuciłeś zaproszenie od ${profile.name}.`,
+    };
+  }
+
+  const clearedDp: SaveGame = {
+    ...save,
+    datingPortal: {
+      ...dp,
+      matches: dp.matches.map((m) =>
+        m.profileId === profileId ? { ...m, pendingDateInvite: null } : m
+      ),
+    },
+  };
+  return goOnDatingDate(clearedDp, profileId, invite.dateType);
 }
 
 export function blockOrUnblockMatch(save: SaveGame, profileId: string, blocked: boolean): SaveGame {
@@ -2684,19 +3236,25 @@ export function tickDatingSimulation(save: SaveGame, minutesPassed = 1): SaveGam
   if (dp.settings.autoNpcInitiatives && curDate > lastAutoDate) {
     lastAutoDate = curDate;
     changed = true;
-    const candidate = catalog.find(
-      (p) =>
-        !dp.likedIds.includes(p.id) &&
-        !dp.passedIds.includes(p.id) &&
-        !dp.incomingLikeIds.includes(p.id) &&
-        !dp.matches.some((m) => m.profileId === p.id) &&
-        (dp.playerProfile.seekingGender === 'any' ||
-          (dp.playerProfile.seekingGender === 'women' && p.gender === 'woman') ||
-          (dp.playerProfile.seekingGender === 'men' && p.gender === 'man')) &&
-        doesNpcLikePlayerBack(save, p)
-    );
+    const prefs = dp.whoLikesMe || getDefaultWhoLikesMePrefs(save);
+    const matchingCandidates = catalog
+      .filter(
+        (p) =>
+          !dp.likedIds.includes(p.id) &&
+          !dp.passedIds.includes(p.id) &&
+          !dp.incomingLikeIds.includes(p.id) &&
+          !dp.matches.some((m) => m.profileId === p.id) &&
+          (dp.playerProfile.seekingGender === 'any' ||
+            (dp.playerProfile.seekingGender === 'women' && p.gender === 'woman') ||
+            (dp.playerProfile.seekingGender === 'men' && p.gender === 'man')) &&
+          doesNpcLikePlayerBack(save, p)
+      )
+      .map((p) => ({ p, m: matchesWhoLikesMePrefs(p, prefs) }))
+      .sort((a, b) => Number(b.m.matched) - Number(a.m.matched) || b.m.score - a.m.score);
+    const candidate = matchingCandidates[0]?.p;
     if (candidate) {
-      nextIncoming = [candidate.id, ...nextIncoming].slice(0, 12);
+      const pSpec = getPersonalitySpec(candidate.personalityType);
+      nextIncoming = [candidate.id, ...nextIncoming].slice(0, 24);
       nextNotifs = pushDatingNotification(
         nextNotifs,
         {
@@ -2704,7 +3262,7 @@ export function tickDatingSimulation(save: SaveGame, minutesPassed = 1): SaveGam
           profileName: candidate.name,
           type: 'like_received',
           title: `${candidate.name} polubił/a Twój profil`,
-          body: `${candidate.name} (${candidate.age} l., ${candidate.city}) chce Cię poznać.`,
+          body: `${pSpec.emoji} ${pSpec.label} · ${candidate.name} (${candidate.age} l., ${candidate.city}) chce Cię poznać.`,
           date: curDate,
           timeLabel: formatGameTime(curTime),
           unread: true,
@@ -2713,7 +3271,7 @@ export function tickDatingSimulation(save: SaveGame, minutesPassed = 1): SaveGam
       );
     }
 
-    // Also allow 1 existing active match to proactively send a message / life event
+    // Also allow 1 existing active match to proactively send a message / life event or propose a date!
     const activeMatchIdx = nextMatches.findIndex(
       (m) => !m.blocked && !m.conversationDeleted && m.stage !== 'broken_up' && m.stage !== 'none' && !m.pendingReply && m.lastInteractionDate !== curDate
     );
@@ -2721,15 +3279,24 @@ export function tickDatingSimulation(save: SaveGame, minutesPassed = 1): SaveGam
       const m = nextMatches[activeMatchIdx];
       const npc = catalog.find((p) => p.id === m.profileId);
       if (npc && !npc.trueIntentions.includes('not_interested')) {
+        const shouldProposeDate = m.phoneNumberExchanged && !m.pendingDateInvite && m.stats.interest >= 50;
+        const proposedType = shouldProposeDate ? pickPreferredDateTypeForProfile(npc, save) : null;
+        const inviteObj =
+          shouldProposeDate && proposedType
+            ? buildNpcDateInvite(npc, proposedType, curDate, formatGameTime(curTime), 'sms')
+            : m.pendingDateInvite;
         const lifeLine = npc.lifeEventsPool[m.messages.length % npc.lifeEventsPool.length];
-        const proactiveMsg = m.stats.interest >= 58
-          ? `Hej! Właśnie o Tobie pomyślałam/em — ${lifeLine.charAt(0).toLowerCase()}${lifeLine.slice(1)} Co u Ciebie dzisiaj?`
-          : `Hej, jak mija dzień? U mnie spokojnie — ${lifeLine.charAt(0).toLowerCase()}${lifeLine.slice(1)}`;
+        const proactiveMsg = inviteObj && shouldProposeDate
+          ? inviteObj.message
+          : m.stats.interest >= 58
+            ? `Hej! Właśnie o Tobie pomyślałam/em — ${lifeLine.charAt(0).toLowerCase()}${lifeLine.slice(1)} Co u Ciebie dzisiaj?`
+            : `Hej, jak mija dzień? U mnie spokojnie — ${lifeLine.charAt(0).toLowerCase()}${lifeLine.slice(1)}`;
         nextMatches[activeMatchIdx] = {
           ...m,
           unread: true,
           npcLifeEventCurrent: lifeLine,
           lastInteractionDate: curDate,
+          pendingDateInvite: inviteObj,
           messages: [
             ...m.messages,
             {
@@ -2746,8 +3313,10 @@ export function tickDatingSimulation(save: SaveGame, minutesPassed = 1): SaveGam
           {
             profileId: npc.id,
             profileName: npc.name,
-            type: 'message',
-            title: `${npc.name} zaczął/ęła rozmowę`,
+            type: shouldProposeDate ? 'date_invite' : 'message',
+            title: shouldProposeDate
+              ? `${npc.name} proponuje randkę!`
+              : `${npc.name} zaczął/ęła rozmowę`,
             body: proactiveMsg.slice(0, 90),
             date: curDate,
             timeLabel: formatGameTime(curTime),

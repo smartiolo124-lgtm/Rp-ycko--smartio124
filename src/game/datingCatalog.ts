@@ -7,6 +7,7 @@ import type {
   DatingNpcPhoto,
   DatingNpcScheduleSlot,
   DatingNpcWealthPreference,
+  DatingPersonalityTypeId,
   DatingPhotoCategoryId,
   DatingProfile,
   DatingTraitId,
@@ -167,7 +168,8 @@ const FEATURED_PROFILES: DatingProfile[] = [
     city: 'Warszawa',
     job: 'Architektka wnętrz',
     lifeSituation: 'Mieszka sama w jasnej kawalerce na Mokotowie, rozwija małe studio projektowe',
-    personality: 'Ciepła, empatyczna, ceni szczerość i spokojne wieczory przy dobrym filmie',
+    personality: 'Spokojna, ciepła, empatyczna, ceni szczerość i spokojne wieczory przy dobrym filmie',
+    personalityType: 'calm',
     partnerRequirements: 'Szuka kogoś uczciwego, bez ciągłego udawania i z poczuciem humoru',
     goal: 'relationship',
     bio: 'Projektuję przestrzenie, w których dobrze się oddycha. Po pracy znajdziesz mnie z książką, psem albo w małej kawiarni. Szukam normalnego faceta z sercem.',
@@ -212,6 +214,7 @@ const FEATURED_PROFILES: DatingProfile[] = [
     job: 'Trenerka personalna i fizjo',
     lifeSituation: 'Aktywna od rana do wieczora, wynajmuje loft blisko Błoń',
     personality: 'Energiczna, bezpośrednia, lubi adrenalinę, sport i ludzi z pasją',
+    personalityType: 'adventurous',
     partnerRequirements: 'Niech ma w sobie choć odrobinę energii — kanapowiec odpadnie po tygodniu',
     goal: 'dating',
     bio: 'Siłownia, bieganie o wschodzie i szybkie wypady w góry. Nie gryzę, ale od razu wyczuję ściemę. Chcesz sprawdzić, kto ma lepszą kondycję?',
@@ -255,7 +258,8 @@ const FEATURED_PROFILES: DatingProfile[] = [
     city: 'Warszawa',
     job: 'Dyrektor marketingu / Influencerka',
     lifeSituation: 'Lubi wysoki standard życia, kolacje w topowych restauracjach i weekendy w Sopocie',
-    personality: 'Wymagająca, pewna siebie, dba o wizerunek i kocha luksusową motoryzację',
+    personality: 'Patrzy na pieniądze, wymagająca, pewna siebie i kocha luksusową motoryzację',
+    personalityType: 'gold_digger',
     partnerRequirements: 'Mężczyzna z ambicją, klasą, dobrym autem (BMW, Audi, Mercedes, Porsche) i budżetem',
     goal: 'relationship',
     bio: 'Nie przepraszam za to, że lubię dobre miejsca, mocne samochody i facetów, którzy wiedzą, dokąd zmierzają. Jeśli jeździsz czymś ciekawym — chętnie poznam.',
@@ -301,7 +305,8 @@ const FEATURED_PROFILES: DatingProfile[] = [
     city: 'Wrocław',
     job: 'Programista i barista po godzinach',
     lifeSituation: 'Wynajmuje mieszkanie blisko Odry, pracuje zdalnie i kocha nocne przejażdżki',
-    personality: 'Spokojny, błyskotliwy, uważny słuchacz z lekkim dystansem do samego siebie',
+    personality: 'Miły, spokojny, błyskotliwy, uważny słuchacz z lekkim dystansem do samego siebie',
+    personalityType: 'kind',
     partnerRequirements: 'Szuka autentyczności — bez udawania kogoś z okładki',
     goal: 'relationship',
     bio: 'Znam najlepsze miejsca na kawę we Wrocławiu i chętnie ugotuję coś późnym wieczorem. Lubię rozmowy, które ciągną się do 2 w nocy.',
@@ -345,7 +350,8 @@ const FEATURED_PROFILES: DatingProfile[] = [
     city: 'Gdańsk',
     job: 'Inżynier i miłośnik motoryzacji',
     lifeSituation: 'Własne mieszkanie na Przymorzu, w garażu dopieszczony samochód na weekendy',
-    personality: 'Zadbany, pewny siebie, lubi sport, wodę i szybkie wieczorne trasy nad morzem',
+    personality: 'Dominujący, zadbany, pewny siebie, lubi sport, wodę i szybkie wieczorne trasy nad morzem',
+    personalityType: 'dominant',
     partnerRequirements: 'Zadbana, z własnym zdaniem i ochotą na wspólne wypady',
     goal: 'dating',
     bio: 'Siłownia, Bałtyk o zachodzie i nocna przejażdżka bez celu. Lubię konkretnych ludzi, którzy wiedzą czego chcą.',
@@ -390,7 +396,8 @@ const FEATURED_PROFILES: DatingProfile[] = [
     city: 'Łódź',
     job: 'Fotografka eventowa',
     lifeSituation: 'Mieszka ze współlokatorką, żyje nocnym rytmem miasta i koncertów',
-    personality: 'Tajemnicza, zmienna, potrafi być bardzo czuła, a następnego dnia zdystansowana',
+    personality: 'Luźna, tajemnicza, bez spięcia — potrafi być bardzo czuła, a następnego dnia zdystansowana',
+    personalityType: 'laid_back',
     partnerRequirements: 'Nie naciskaj za szybko, bo zniknie — daj jej przestrzeń',
     goal: 'casual',
     bio: 'Łapię kadry, których inni nie widzą. Nie szukam etykietek na siłę, zobaczmy dokąd zaprowadzi nas zwykła rozmowa.',
@@ -434,7 +441,8 @@ const FEATURED_PROFILES: DatingProfile[] = [
     city: 'Poznań',
     job: 'Radczyni prawna',
     lifeSituation: 'Mocno skupiona na kancelarii, niezależna, ostrożna wobec nowych osób',
-    personality: 'Chłodna na start, ironiczna, bardzo selektywna — trudno ją przekonać samymi słowami',
+    personality: 'Sarkastyczna, chłodna na start, ironiczna — trudno ją przekonać samymi słowami',
+    personalityType: 'sarcastic',
     partnerRequirements: 'Brak pustych komplementów, wysoka kultura osobista i zero kryminalnych przygód',
     goal: 'acquaintance',
     bio: 'Nie odpowiadam na „hej mała”. Jeśli masz coś sensownego do powiedzenia, chętnie przeczytam.',
@@ -478,7 +486,8 @@ const FEATURED_PROFILES: DatingProfile[] = [
     city: 'Warszawa',
     job: 'Właściciel agencji nieruchomości',
     lifeSituation: 'Własny penthouse, szybkie auta, lubi otaczać się ludźmi sukcesu',
-    personality: 'Charyzmatyczny, elegancki, ambitny — patrzy na styl, wizerunek i ambicję partnera',
+    personality: 'Ambitny, charyzmatyczny, elegancki — patrzy na styl, wizerunek i ambicję partnera',
+    personalityType: 'ambitious',
     partnerRequirements: 'Styl, zadbanie i chęć życia na wysokim poziomie',
     goal: 'relationship',
     bio: 'Buduję własną markę w Warszawie. Szukam osoby, z którą dobrze wygląda się na kolacji i jeszcze lepiej rozmawia po powrocie do domu.',
@@ -516,40 +525,414 @@ const FEATURED_PROFILES: DatingProfile[] = [
     avatarPalette: MAN_PALETTES[5],
     chatSteps: buildSteps('Oliwier', 'luxury', 'luxury_seeker'),
   },
+  {
+    id: 'npc_lena_submissive',
+    gender: 'woman',
+    name: 'Lena',
+    age: 21,
+    city: 'Warszawa',
+    job: 'Studentka kosmetologii',
+    lifeSituation: 'Spokojne życie w małym mieszkaniu na Ursynowie, lubi czuć się bezpiecznie przy partnerze',
+    personality: 'Uległa, ciepła, bardzo delikatna — chętnie oddaje inicjatywę i lubi, gdy Ty decydujesz gdzie idziecie',
+    personalityType: 'submissive',
+    partnerRequirements: 'Pewny siebie, opiekuńczy i czuły mężczyzna, który potrafi poprowadzić relację',
+    goal: 'relationship',
+    bio: 'Lubię słuchać, wspierać i dopasowywać się do wspólnych planów. Wystarczy jedno miłe słowo i już mam lepszy dzień :)',
+    honestyLabel: 'Szczera, oddana i delikatna',
+    addictionLabel: 'Bez nałogów',
+    wealthLabel: 'Skromna, patrzy na charakter i poczucie bezpieczeństwa',
+    traits: ['uczciwa', 'bez_nalogow', 'spokojna', 'rodzinna', 'niekarana'],
+    interests: ['Kawa', 'Gotowanie', 'Kino', 'Zwierzęta', 'Spacery'],
+    likesPlayerBack: true,
+    wealthPreference: 'character_first',
+    chatStyle: 'warm',
+    trueIntentions: ['true_love', 'character_focused'],
+    hiddenAgendaNote: 'Bardzo szybko się przywiązuje do ciepłego, zdecydowanego partnera.',
+    intentClues: [
+      'Często pyta o Twoje zdanie i chętnie zgadza się na Twoje propozycje.',
+      'Docenia opiekę, czułość i jasne prowadzenie rozmowy.',
+      'Marzy o stałej relacji, w której może Ci w pełni zaufać.',
+    ],
+    schedule: makeSchedule(3),
+    lifeEventsPool: [
+      'Skończyła właśnie zajęcia i robi sobie herbatę w domu.',
+      'Upiekła ciasteczka i czeka, aż ktoś napisze.',
+      'Przegląda serial i marzy o spokojnym wieczorze we dwoje.',
+    ],
+    photos: [
+      { id: 'le_1', url: GENERATED_DATING_IMAGES.womanWarm, category: 'selfie_portrait', caption: 'Delikatny uśmiech po zajęciach', sceneTheme: 'portrait' },
+      { id: 'le_2', category: 'pets_food_party', caption: 'Domowe wypieki w niedzielę', sceneTheme: 'cafe' },
+    ],
+    phoneNumber: '+48 504 712 889',
+    mapHangoutZone: 'cafe',
+    openerMessage: 'Hej... trochę się stresuję pisać pierwsza, ale bardzo spodobał mi się Twój profil. Co robisz?',
+    avatarPalette: WOMAN_PALETTES[5],
+    chatSteps: buildSteps('Lena', 'warm', 'character_first'),
+  },
+  {
+    id: 'npc_julia_jealous',
+    gender: 'woman',
+    name: 'Julia',
+    age: 24,
+    city: 'Katowice',
+    job: 'Stylistka paznokci / Social media',
+    lifeSituation: 'Energiczna, lubi być w centrum uwagi i mieć swojego człowieka tylko dla siebie',
+    personality: 'Zazdrosna, namiętna i intensywna — gdy się zakocha, pisze co chwilę i pilnuje, komu dajesz lajki',
+    personalityType: 'jealous',
+    partnerRequirements: 'Pełna lojalność, zero pisania z innymi dziewczynami i dużo czasu razem',
+    goal: 'relationship',
+    bio: 'Albo wszystko, albo nic. Nie toleruję półśrodków ani dziwnych koleżanek. Jeśli jesteś mój, to na 100% 🔥',
+    honestyLabel: 'Mówi wprost, co czuje — bez cenzury',
+    addictionLabel: 'Okazjonalnie wino z przyjaciółką',
+    wealthLabel: 'Zarabia sama, ceni gesty i poświęcony czas',
+    traits: ['uczciwa', 'aktywna', 'ambitna'],
+    interests: ['Moda', 'Muzyka', 'Imprezy', 'Motoryzacja', 'Podróże'],
+    likesPlayerBack: true,
+    wealthPreference: 'balanced',
+    chatStyle: 'flirty',
+    trueIntentions: ['true_love', 'looks_focused'],
+    hiddenAgendaNote: 'Bardzo mocno kocha, ale bywa zazdrosna o brak odpowiedzi lub inne znajomości.',
+    intentClues: [
+      'Od razu dopytuje, z kim spędzasz wolny wieczór.',
+      'Reaguje bardzo ciepło na wyłączność i szybkie odpowiedzi.',
+      'Potrzebuje ciągłego potwierdzenia, że zależy Ci tylko na niej.',
+    ],
+    schedule: makeSchedule(2),
+    lifeEventsPool: [
+      'Zastanawia się, czemu tak rzadko piszesz dziś w ciągu dnia.',
+      'Właśnie wróciła z salonu i szykuje się na wyjście.',
+      'Ogląda Twoje zdjęcia i uśmiecha się, choć trochę zazdrości koleżankom w mieście.',
+    ],
+    photos: [
+      { id: 'ju_1', url: GENERATED_DATING_IMAGES.womanElegant, category: 'fashion_style', caption: 'Wieczorny look przed wyjściem', sceneTheme: 'portrait' },
+      { id: 'ju_2', category: 'pets_food_party', caption: 'Kolacja na mieście', sceneTheme: 'nightlife' },
+    ],
+    phoneNumber: '+48 518 662 401',
+    mapHangoutZone: 'club',
+    openerMessage: 'Hej! Lepiej od razu powiedz — piszesz tu z wieloma dziewczynami czy tylko ze mną? 😉',
+    avatarPalette: WOMAN_PALETTES[4],
+    chatSteps: buildSteps('Julia', 'flirty', 'balanced'),
+  },
+  {
+    id: 'npc_karolina_laidback',
+    gender: 'woman',
+    name: 'Karolina',
+    age: 22,
+    city: 'Gdańsk',
+    job: 'Baristka i instruktorka SUP',
+    lifeSituation: 'Żyje spokojnie nad morzem, nie przejmuje się drobiazgami',
+    personality: 'Luźna, wyluzowana, z dużym dystansem — zero dramatów, kawa, śmiech i spontaniczne pomysły',
+    personalityType: 'laid_back',
+    partnerRequirements: 'Ktoś normalny, kto nie spina się bez powodu i lubi dobrą zabawę',
+    goal: 'dating',
+    bio: 'Plaża, pizza na murku i długie przejażdżki bez mapy. Nie lubię sztywnych randek — bądź sobą i będzie super 😎',
+    honestyLabel: 'Otwarta i bezproblemowa',
+    addictionLabel: 'Okazjonalnie piwo rzemieślnicze na plaży',
+    wealthLabel: 'Pieniądze to tylko dodatek, liczy się klimat',
+    traits: ['aktywna', 'spokojna', 'uczciwa'],
+    interests: ['Morze', 'Kawa', 'Podróże', 'Muzyka', 'Spacery'],
+    likesPlayerBack: true,
+    wealthPreference: 'indifferent',
+    chatStyle: 'warm',
+    trueIntentions: ['casual', 'character_focused'],
+    hiddenAgendaNote: 'Uwielbia dobry luz; zbyt oficjalny ton ją nudzi, a spontaniczność od razu kupuje.',
+    intentClues: [
+      'Śmieje się z formalnych tekstów i ceni prostotę.',
+      'Chętnie wymienia się numerem, jeśli rozmowa płynie naturalnie.',
+      'Lubi relacje bez presji, które same rozwijają się w coś większego.',
+    ],
+    schedule: makeSchedule(0),
+    lifeEventsPool: [
+      'Siedzi nad morzem z termosem i łapie zachód słońca.',
+      'Skończyła zmianę w kawiarni i szuka towarzystwa na frytki.',
+      'Planuje spontaniczny wypad autem w weekend.',
+    ],
+    photos: [
+      { id: 'kr_1', url: GENERATED_DATING_IMAGES.womanSporty, category: 'travel_vacation', caption: 'Klimat nad Bałtykiem', sceneTheme: 'portrait' },
+    ],
+    phoneNumber: '+48 531 904 117',
+    mapHangoutZone: 'marina',
+    openerMessage: 'Hej! Bez zbędnego formalizmu — kawa na wynos czy spontaniczny spacer po mieście?',
+    avatarPalette: WOMAN_PALETTES[2],
+    chatSteps: buildSteps('Karolina', 'warm', 'indifferent'),
+  },
+  {
+    id: 'npc_amelia_kind',
+    gender: 'woman',
+    name: 'Amelia',
+    age: 25,
+    city: 'Wrocław',
+    job: 'Pielęgniarka dziecięca',
+    lifeSituation: 'Mieszka z małym psem, dużo pomaga innym i szuka ciepłego domu',
+    personality: 'Niezwykle miła, troskliwa, ciepła — zawsze zapyta jak minął Twój dzień i potrafi wysłuchać',
+    personalityType: 'kind',
+    partnerRequirements: 'Dobry człowiek z empatią, szacunkiem i spokojnym podejściem do życia',
+    goal: 'relationship',
+    bio: 'W pracy troszczę się o innych, a po godzinach lubię gotować, spacerować z psem i oglądać dobre filmy pod kocem 💛',
+    honestyLabel: 'Bardzo szczera i życzliwa',
+    addictionLabel: 'Bez nałogów',
+    wealthLabel: 'Normalna, pracowita, kompletnie nie patrzy na kasę',
+    traits: ['uczciwa', 'bez_nalogow', 'rodzinna', 'spokojna', 'niekarana'],
+    interests: ['Zwierzęta', 'Gotowanie', 'Spacery', 'Kino', 'Książki'],
+    likesPlayerBack: true,
+    wealthPreference: 'character_first',
+    chatStyle: 'warm',
+    trueIntentions: ['true_love', 'character_focused'],
+    hiddenAgendaNote: 'Autentycznie szuka dobrego serca i wspólnego, spokojnego życia.',
+    intentClues: [
+      'Pamięta, czy miałeś ciężki dzień i zawsze życzy Ci czegoś miłego.',
+      'Reaguje ciepło na normalne rozmowy bez przechwalania się.',
+      'Marzy o ciepłym związku i rodzinie w przyszłości.',
+    ],
+    schedule: makeSchedule(3),
+    lifeEventsPool: [
+      'Wróciła po długim dyżurze i odpoczywa z psem.',
+      'Gotuje domową zupę i słucha spokojnej muzyki.',
+      'Wyszła na wieczorny spacer po parku.',
+    ],
+    photos: [
+      { id: 'am_1', url: GENERATED_DATING_IMAGES.womanWarm, category: 'friends_daily', caption: 'Ciepłe popołudnie w parku', sceneTheme: 'portrait' },
+    ],
+    phoneNumber: '+48 507 340 622',
+    mapHangoutZone: 'park',
+    openerMessage: 'Hej! Mam nadzieję, że masz dzisiaj dobry dzień 😊 Jak Ci się układa tydzień?',
+    avatarPalette: WOMAN_PALETTES[0],
+    chatSteps: buildSteps('Amelia', 'warm', 'character_first'),
+  },
+  {
+    id: 'npc_patrycja_gold',
+    gender: 'woman',
+    name: 'Patrycja',
+    age: 23,
+    city: 'Sopot',
+    job: 'Hostessa VIP / Modelka',
+    lifeSituation: 'Lubi jachty, drogie hotele i facetów, którzy nie liczą każdej złotówki',
+    personality: 'Wyraźnie patrzy na pieniądze, uwielbia luksus, prezenty i podwożenie dobrymi samochodami',
+    personalityType: 'gold_digger',
+    partnerRequirements: 'Zamożny facet z autem premium, gestem i wysokim budżetem na wspólne wyjścia',
+    goal: 'dating',
+    bio: 'Znam swoją wartość. Kawa w papierowym kubku mnie nie interesuje — wolę dobrą restaurację i konkretny standard 💎',
+    honestyLabel: 'Szczera w kwestii wymagań finansowych',
+    addictionLabel: 'Szampan i koktajle w klubach VIP',
+    wealthLabel: 'Bardzo materialistyczna — liczy się portfel i auto',
+    traits: ['bogata', 'aktywna'],
+    interests: ['Luksus', 'Motoryzacja', 'Restauracje', 'Moda', 'Podróże'],
+    likesPlayerBack: false,
+    wealthPreference: 'luxury_seeker',
+    luxuryUnlockMinCarPln: 120000,
+    luxuryUnlockMinWealthPln: 100000,
+    chatStyle: 'luxury',
+    trueIntentions: ['money_luxury', 'rich_partner'],
+    hiddenAgendaNote: 'Patrzy głównie na konto bankowe, prezenty i drogie auta.',
+    intentClues: [
+      'Bardzo szybko pyta, czym jeździsz i gdzie zabierasz dziewczyny na kolację.',
+      'Ignoruje skromne propozycje, ale natychmiast się ożywia przy dużym budżecie.',
+      'Szuka sponsora lub bardzo zamożnego partnera.',
+    ],
+    schedule: makeSchedule(2),
+    lifeEventsPool: [
+      'Siedzi w beach barze w Sopocie i patrzy na nowe coupe pod klubem.',
+      'Planuje zakupy w luksusowym centrum handlowym.',
+      'Marzy o weekendzie w drogim hotelu ze spa.',
+    ],
+    photos: [
+      { id: 'pt_1', url: GENERATED_DATING_IMAGES.womanElegant, category: 'luxury_achievements', caption: 'Weekend w Sopocie', sceneTheme: 'portrait' },
+      { id: 'pt_2', url: GENERATED_DATING_IMAGES.lambo, category: 'vehicles', caption: 'Tylko mocne fury robią wrażenie', sceneTheme: 'car' },
+    ],
+    phoneNumber: '+48 794 112 880',
+    mapHangoutZone: 'club',
+    openerMessage: 'Hej przystojniaku. Powiedz krótko — stać Cię na dobrą kolację w najlepszej knajpie w mieście? 💎',
+    avatarPalette: WOMAN_PALETTES[4],
+    chatSteps: buildSteps('Patrycja', 'luxury', 'luxury_seeker'),
+  },
+  {
+    id: 'npc_hania_shy',
+    gender: 'woman',
+    name: 'Hania',
+    age: 20,
+    city: 'Kraków',
+    job: 'Studentka filologii',
+    lifeSituation: 'Mieszka w akademiku, spędza czas między książkami a małą kawiarnią',
+    personality: 'Nieśmiała, wrażliwa, trochę się peszy przy obcych, ale gdy zaufa staje się bardzo czuła',
+    personalityType: 'shy',
+    partnerRequirements: 'Cierpliwy, kulturalny chłopak bez nachalności',
+    goal: 'acquaintance',
+    bio: 'Trochę wstydzę się ludzi na pierwszy kontakt, ale obiecuję, że kiedy się lepiej poznamy, nie przestanę się śmiać 🙈',
+    honestyLabel: 'Szczera i bardzo wrażliwa',
+    addictionLabel: 'Zero używek',
+    wealthLabel: 'Studencki budżet, nie zwraca uwagi na status',
+    traits: ['bez_nalogow', 'spokojna', 'uczciwa', 'niekarana'],
+    interests: ['Książki', 'Kawa', 'Kino', 'Sztuka', 'Spacery'],
+    likesPlayerBack: true,
+    wealthPreference: 'character_first',
+    chatStyle: 'warm',
+    trueIntentions: ['true_love', 'friendship'],
+    hiddenAgendaNote: 'Potrzebuje trochę cierpliwości przed podaniem numeru, ale potrafi się głęboko zakochać.',
+    intentClues: [
+      'Czasem przeprasza za to, że nie wie co napisać.',
+      'Reaguje bardzo dobrze na spokojne komplementy bez presji.',
+      'Gdy zaufa, sama chce się spotkać w spokojnym miejscu.',
+    ],
+    schedule: makeSchedule(0),
+    lifeEventsPool: [
+      'Czyta powieść w kawiarni na Kazimierzu.',
+      'Uczy się do egzaminu i robi sobie długą przerwę.',
+      'Słucha deszczu za oknem z ciepłą herbatą.',
+    ],
+    photos: [
+      { id: 'ha_1', category: 'selfie_portrait', caption: 'Spokojny kadr z biblioteki', sceneTheme: 'portrait' },
+    ],
+    phoneNumber: '+48 501 229 415',
+    mapHangoutZone: 'cafe',
+    openerMessage: 'Cześć... mam nadzieję, że nie przeszkadzam. Zastanawiałam się, czy zagadać 😊',
+    avatarPalette: WOMAN_PALETTES[1],
+    chatSteps: buildSteps('Hania', 'warm', 'character_first'),
+  },
+  {
+    id: 'npc_sand_party',
+    gender: 'woman',
+    name: 'Sandra',
+    age: 24,
+    city: 'Łódź',
+    job: 'Promotorka klubowa',
+    lifeSituation: 'Żyje nocnym rytmem miasta, zna każdego DJ-a i każdą imprezę',
+    personality: 'Imprezowa, żywiołowa, zawsze chętna na wyjście na miasto, głośna muzyka i zero nudy',
+    personalityType: 'party',
+    partnerRequirements: 'Ktoś, kto nie siedzi ciągle w domu i potrafi się bawić',
+    goal: 'casual',
+    bio: 'Piątek zaczyna się u mnie już w czwartek 🎉 Kluby, koncerty, nocna jazda i dobre towarzystwo. Chcesz dołączyć?',
+    honestyLabel: 'Otwarta i spontaniczna',
+    addictionLabel: 'Imprezy w weekendy',
+    wealthLabel: 'Lubi się bawić, ale nie oczekuje luksusu',
+    traits: ['aktywna'],
+    interests: ['Imprezy', 'Muzyka', 'Taniec', 'Nocna jazda', 'Moda'],
+    likesPlayerBack: true,
+    wealthPreference: 'balanced',
+    chatStyle: 'flirty',
+    trueIntentions: ['casual', 'looks_focused'],
+    hiddenAgendaNote: 'Szybko daje numer i chętnie wychodzi na spontaniczne spotkania.',
+    intentClues: [
+      'Często proponuje wyjście na miasto lub nocną przejażdżkę.',
+      'Nudzą ją zbyt długie rozmowy bez konkretnego planu.',
+      'Lubi ludzi z energią i luzem.',
+    ],
+    schedule: makeSchedule(2),
+    lifeEventsPool: [
+      'Szykuje się właśnie na piątkową imprezę w centrum.',
+      'Wysyła fotki z koncertu znajomych.',
+      'Szuka kogoś na późny kebab albo nocną trasę po mieście.',
+    ],
+    photos: [
+      { id: 'sa_1', category: 'pets_food_party', caption: 'Nocna energia w klubie', sceneTheme: 'nightlife' },
+    ],
+    phoneNumber: '+48 538 776 902',
+    mapHangoutZone: 'club',
+    openerMessage: 'Elo! Wyglądasz jak ktoś, kto lubi wyjść z domu w piątek — jakie plany? 🎉',
+    avatarPalette: WOMAN_PALETTES[3],
+    chatSteps: buildSteps('Sandra', 'flirty', 'balanced'),
+  },
+  {
+    id: 'npc_tomek_romantic',
+    gender: 'man',
+    name: 'Tomasz',
+    age: 26,
+    city: 'Poznań',
+    job: 'Fotograf ślubny i gitarzysta',
+    lifeSituation: 'Mieszka w klimatycznej kamienicy, szuka jednej wyjątkowej osoby',
+    personality: 'Romantyczny, czuły, kulturalny — pisze piękne wiadomości, pamięta o drobiazgach i marzy o kolacji przy świecach',
+    personalityType: 'romantic',
+    partnerRequirements: 'Wrażliwość, szczerość i chęć budowania prawdziwej bliskości',
+    goal: 'relationship',
+    bio: 'Robię zdjęcia ludziom, którzy się kochają. Teraz pora na własną historię 🌹 Spacery o zachodzie, kino i dobre wino.',
+    honestyLabel: 'Szczery i wierny',
+    addictionLabel: 'Okazjonalnie lampka wina',
+    wealthLabel: 'Normalny poziom, ważniejsze są uczucia',
+    traits: ['uczciwa', 'rodzinna', 'spokojna', 'niekarana'],
+    interests: ['Fotografia', 'Muzyka', 'Kino', 'Podróże', 'Gotowanie'],
+    likesPlayerBack: true,
+    wealthPreference: 'character_first',
+    chatStyle: 'warm',
+    trueIntentions: ['true_love', 'character_focused'],
+    hiddenAgendaNote: 'Kocha romantyczne randki, spacery i czułe rozmowy telefoniczne.',
+    intentClues: [
+      'Bardzo szybko proponuje spacer albo spokojną kolację.',
+      'Docenia uczucia i nie zwraca uwagi na pieniądze.',
+      'Szuka prawdziwej, głębokiej miłości.',
+    ],
+    schedule: makeSchedule(1),
+    lifeEventsPool: [
+      'Obrabia zdjęcia z weekendowej sesji w parku.',
+      'Gra na gitarze i myśli o kolacji przy świecach.',
+      'Znalazł świetny punkt na zachód słońca.',
+    ],
+    photos: [
+      { id: 'tm_1', url: GENERATED_DATING_IMAGES.manCasual, category: 'selfie_portrait', caption: 'Złota godzina w mieście', sceneTheme: 'portrait' },
+    ],
+    phoneNumber: '+48 609 441 720',
+    mapHangoutZone: 'park',
+    openerMessage: 'Hej! Masz w sobie bardzo ciepłą energię. Co najbardziej lubisz robić w wolny wieczór? 🌹',
+    avatarPalette: MAN_PALETTES[1],
+    chatSteps: buildSteps('Tomasz', 'warm', 'character_first'),
+  },
 ];
 
-// Procedural generator for 40 additional rich women & men (48 total across Poland)
+// Procedural generator for 80 additional rich women & men (96 total across Poland)
 const FEMALE_FIRST_NAMES = [
   'Alicja', 'Oliwia', 'Karolina', 'Martyna', 'Amelia', 'Julia', 'Kinga', 'Weronika',
   'Patrycja', 'Magda', 'Sandra', 'Dominika', 'Pola', 'Hania', 'Iga', 'Aleksandra',
-  'Nikola', 'Paulina', 'Gabrysia', 'Milena',
+  'Nikola', 'Paulina', 'Gabrysia', 'Milena', 'Wiktoria', 'Nadia', 'Zofia', 'Kornelia',
+  'Blanka', 'Marcelina', 'Rozalia', 'Emilia', 'Malwina', 'Laura', 'Sara', 'Monika',
+  'Agnieszka', 'Justyna', 'Sylwia', 'Klaudia', 'Daria', 'Anita', 'Beata', 'Eliza',
 ];
 
 const MALE_FIRST_NAMES = [
   'Szymon', 'Mateusz', 'Jakub', 'Bartek', 'Michał', 'Filip', 'Dawid', 'Patryk',
   'Igor', 'Tomek', 'Damian', 'Kamil', 'Sebastian', 'Adrian', 'Hubert', 'Marek',
-  'Łukasz', 'Janek', 'Nikoś', 'Piotr',
+  'Łukasz', 'Janek', 'Nikoś', 'Piotr', 'Rafał', 'Krystian', 'Grzegorz', 'Daniel',
+  'Wojtek', 'Marcin', 'Oskar', 'Konrad', 'Wiktor', 'Karol', 'Norbert', 'Fabian',
+  'Bruno', 'Marcel', 'Błażej', 'Eryk', 'Alan', 'Kornel', 'Przemek', 'Radek',
 ];
 
-const CITIES = ['Warszawa', 'Kraków', 'Wrocław', 'Gdańsk', 'Poznań', 'Łódź', 'Katowice', 'Sopot', 'Gdynia', 'Lublin'];
+const CITIES = [
+  'Warszawa', 'Kraków', 'Wrocław', 'Gdańsk', 'Poznań', 'Łódź',
+  'Katowice', 'Sopot', 'Gdynia', 'Lublin', 'Szczecin', 'Bydgoszcz',
+  'Rzeszów', 'Białystok', 'Toruń', 'Zakopane',
+];
 
 const FEMALE_JOBS = [
   'Graficzka 3D', 'Pielęgniarka', 'Menadżerka kawiarni', 'Studentka psychologii', 'Kosmetolog',
   'Realtorka', 'Programistka front-end', 'Instruktorka pilatesu', 'Dziennikarka', 'Florystka',
+  'Dietetyczka', 'Fotografka', 'Architektka', 'Stylistka mody', 'Właścicielka butiku', 'Lekarka',
 ];
 
 const MALE_JOBS = [
   'Mechanik motorsportu', 'Analityk finansowy', 'Trener personalny', 'Architekt', 'Fizjoterapeuta',
   'DJ i producent', 'Właściciel studia detailingu', 'Lekarz rezydent', 'Kierownik projektu', 'Fotograf',
+  'Przedsiębiorca IT', 'Pilot wycieczek', 'Prawnik', 'Barista', 'Kucharz', 'Inżynier',
 ];
 
-const PERSONALITIES = [
-  'Ciepła i rodzinna, ceni spokój oraz długie rozmowy',
-  'Energiczna, spontaniczna, lubi wyjazdy i szybkie decyzje',
-  'Zadbana i wymagająca, patrzy na styl i ambicję',
-  'Spokojna introwertyczka z dużym poczuciem humoru',
-  'Towarzyska, lubi znajomych, muzykę i dobre jedzenie',
+const PERSONALITY_CYCLE: readonly DatingPersonalityTypeId[] = [
+  'submissive', 'calm', 'laid_back', 'kind', 'gold_digger', 'jealous',
+  'romantic', 'shy', 'dominant', 'adventurous', 'sarcastic', 'traditional',
+  'ambitious', 'party',
 ];
+
+const PERSONALITY_DESC_MAP: Record<DatingPersonalityTypeId, string> = {
+  submissive: 'Uległa/y, ciepła/y — lubi gdy przejmujesz inicjatywę i chętnie się dopasowuje',
+  calm: 'Spokojna/y, opanowana/y, bez dramatów — ceni ciszę i szczere rozmowy',
+  laid_back: 'Luźna/y, z dużym dystansem — zero spięcia i spontaniczne wyjścia',
+  kind: 'Miła/y, empatyczna/y, troskliwa/y — zawsze wspiera dobrym słowem',
+  gold_digger: 'Patrzy na pieniądze — liczą się dobre auta, wysoki budżet i luksus',
+  jealous: 'Zazdrosna/y i intensywna/y — mocno się angażuje i potrzebuje wyłączności',
+  romantic: 'Romantyczna/y i czuła/y — kocha spacery o zachodzie, kolacje i gesty',
+  shy: 'Nieśmiała/y na start — otwiera się powoli, ale bardzo wiernie',
+  dominant: 'Dominująca/y, pewna/y siebie — lubi rządzić planem i konkrety',
+  adventurous: 'Szalona/y i przygodowa/y — kocha adrenalinę, góry i nocną jazdę',
+  sarcastic: 'Sarkastyczna/y — cięty humor, droczy się i testuje Twoje nerwy',
+  traditional: 'Rodzinna/y i tradycyjna/y — ceni wierność, kulturę i stały związek',
+  ambitious: 'Ambitna/y — skupiona/y na karierze, biznesie i ludziach z celem',
+  party: 'Imprezowa/y — kluby, koncerty, energia i znajomi do rana',
+};
 
 const WEALTH_PREFS: DatingNpcWealthPreference[] = [
   'character_first',
@@ -576,35 +959,65 @@ const INTENT_SETS: DatingNpcIntentionId[][] = [
 
 const INTEREST_POOLS = [
   ['Kawa', 'Kino', 'Podróże', 'Gotowanie'],
-  ['Siłownia', 'Bieganie', 'Góry', 'Zdrowie'],
-  ['Motoryzacja', 'Nocna jazda', 'Zegarki', 'Biznes'],
+  ['Siłownia', 'Sport', 'Góry', 'Zdrowie'],
+  ['Motoryzacja', 'Nocna jazda', 'Luksus', 'Biznes'],
   ['Muzyka', 'Imprezy', 'Fotografia', 'Moda'],
   ['Książki', 'Zwierzęta', 'Spacery', 'Gry'],
+  ['Morze', 'Taniec', 'Tenis', 'Restauracje'],
+  ['Sztuka', 'Technologia', 'Kino', 'Kawa'],
 ];
 
 function createProceduralNpc(index: number, gender: 'woman' | 'man', seedOffset: number): DatingProfile {
-  const idx = (index + seedOffset * 3) % 20;
+  const idx = (index + seedOffset * 3) % FEMALE_FIRST_NAMES.length;
   const name = gender === 'woman' ? FEMALE_FIRST_NAMES[idx] : MALE_FIRST_NAMES[idx];
-  const age = 19 + ((index * 3 + seedOffset) % 16);
+  const age = 18 + ((index * 3 + seedOffset * 2) % 31); // 18..48
   const city = CITIES[(index + seedOffset) % CITIES.length];
   const job = gender === 'woman'
     ? FEMALE_JOBS[(index + seedOffset) % FEMALE_JOBS.length]
     : MALE_JOBS[(index + seedOffset) % MALE_JOBS.length];
-  const wealthPreference = WEALTH_PREFS[(index + seedOffset) % WEALTH_PREFS.length];
-  const chatStyle = CHAT_STYLES[(index + seedOffset) % CHAT_STYLES.length];
-  const goal = GOALS[(index + seedOffset) % GOALS.length];
-  const trueIntentions = INTENT_SETS[(index + seedOffset) % INTENT_SETS.length];
-  const interests = INTEREST_POOLS[(index + seedOffset) % INTEREST_POOLS.length];
-  const isMaterial = wealthPreference === 'luxury_seeker' || wealthPreference === 'status_curious';
-  const isIndiff = trueIntentions.includes('not_interested');
+  const personalityType =
+    PERSONALITY_CYCLE[(index + seedOffset * 5 + (gender === 'man' ? 3 : 0)) % PERSONALITY_CYCLE.length];
+  const wealthPreference: DatingNpcWealthPreference =
+    personalityType === 'gold_digger'
+      ? 'luxury_seeker'
+      : personalityType === 'ambitious'
+        ? 'status_curious'
+        : personalityType === 'kind' || personalityType === 'submissive' || personalityType === 'traditional' || personalityType === 'romantic'
+          ? 'character_first'
+          : WEALTH_PREFS[(index + seedOffset) % WEALTH_PREFS.length];
+  const chatStyle: DatingNpcChatStyle =
+    personalityType === 'gold_digger'
+      ? 'luxury'
+      : personalityType === 'sarcastic'
+        ? 'dry'
+        : personalityType === 'party' || personalityType === 'jealous'
+          ? 'flirty'
+          : personalityType === 'calm' || personalityType === 'kind' || personalityType === 'shy' || personalityType === 'submissive'
+            ? 'warm'
+            : CHAT_STYLES[(index + seedOffset) % CHAT_STYLES.length];
+  const goal =
+    personalityType === 'traditional' || personalityType === 'romantic' || personalityType === 'submissive'
+      ? 'relationship'
+      : personalityType === 'party'
+        ? 'casual'
+        : GOALS[(index + seedOffset) % GOALS.length];
+  const trueIntentions: DatingNpcIntentionId[] =
+    personalityType === 'gold_digger'
+      ? ['money_luxury', 'rich_partner']
+      : personalityType === 'traditional' || personalityType === 'romantic' || personalityType === 'kind'
+        ? ['true_love', 'character_focused']
+        : INTENT_SETS[(index + seedOffset) % INTENT_SETS.length];
+  const interests = INTEREST_POOLS[(index + seedOffset + (gender === 'man' ? 2 : 0)) % INTEREST_POOLS.length];
+  const isMaterial = personalityType === 'gold_digger' || wealthPreference === 'luxury_seeker' || wealthPreference === 'status_curious';
+  const isIndiff = trueIntentions.includes('not_interested') && personalityType !== 'submissive' && personalityType !== 'kind';
 
   const traits: DatingTraitId[] = [];
   if (!trueIntentions.includes('hiding_intentions')) traits.push('uczciwa');
-  if (index % 3 !== 2) traits.push('bez_nalogow');
+  if (index % 3 !== 2 && personalityType !== 'party') traits.push('bez_nalogow');
   if (isMaterial) traits.push('bogata');
-  if (index % 2 === 0) traits.push('ambitna');
-  if (goal === 'relationship') traits.push('rodzinna');
-  if (index % 3 === 1) traits.push('aktywna');
+  if (index % 2 === 0 || personalityType === 'ambitious') traits.push('ambitna');
+  if (goal === 'relationship' || personalityType === 'traditional') traits.push('rodzinna');
+  if (index % 3 === 1 || personalityType === 'adventurous' || personalityType === 'party') traits.push('aktywna');
   else traits.push('spokojna');
   if (index % 4 !== 3) traits.push('niekarana');
 
@@ -708,7 +1121,8 @@ function createProceduralNpc(index: number, gender: 'woman' | 'man', seedOffset:
       index % 2 === 0
         ? `Mieszka samodzielnie w mieście ${city} i układa swoje sprawy zawodowe.`
         : `Dzieli mieszkanie ze znajomym w ${city}, mocno stawia na rozwój.`,
-    personality: PERSONALITIES[(index + seedOffset) % PERSONALITIES.length],
+    personality: PERSONALITY_DESC_MAP[personalityType],
+    personalityType,
     partnerRequirements: isMaterial
       ? 'Ktoś zadbany, z ambicją, własnym autem klasy premium i zdecydowanym charakterem.'
       : 'Normalność, szczerość, szacunek i odrobina zaangażowania.',
@@ -753,10 +1167,10 @@ function createProceduralNpc(index: number, gender: 'woman' | 'man', seedOffset:
 
 export function getDatingCatalog(extraSeed = 0): DatingProfile[] {
   const list: DatingProfile[] = [...FEATURED_PROFILES];
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 40; i++) {
     list.push(createProceduralNpc(i, 'woman', extraSeed));
   }
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 40; i++) {
     list.push(createProceduralNpc(i, 'man', extraSeed));
   }
   return list;

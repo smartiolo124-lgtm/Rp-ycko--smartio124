@@ -1618,6 +1618,7 @@ export function renderLiveWorldCockpit3D(
     paintHex: string;
     braking?: boolean;
     isPolice?: boolean;
+    sirenActive?: boolean;
     isBus?: boolean;
     busLine?: string;
     isTruck?: boolean;
@@ -1755,19 +1756,26 @@ export function renderLiveWorldCockpit3D(
         ctx.closePath();
         ctx.fill();
 
-        // Police flashing roof lightbar
+        // Police roof lightbar (flashes only when sirenActive is on; calm unlit bar during normal patrol)
         if (opts.isPolice) {
           const pRoof = proj(c.lat, opts.height + 3, c.fwd);
-          const flash = Math.floor(nowSec * 9) % 2 === 0;
           const barR = Math.max(2.5, (5 / c.fwd) * focal);
-          ctx.fillStyle = flash ? '#3b82f6' : '#ef4444';
-          ctx.beginPath();
-          ctx.arc(pRoof.x - barR * 0.6, pRoof.y, barR * 0.8, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = flash ? '#ef4444' : '#3b82f6';
-          ctx.beginPath();
-          ctx.arc(pRoof.x + barR * 0.6, pRoof.y, barR * 0.8, 0, Math.PI * 2);
-          ctx.fill();
+          if (opts.sirenActive) {
+            const flash = Math.floor(nowSec * 12) % 2 === 0;
+            ctx.fillStyle = flash ? '#3b82f6' : '#ef4444';
+            ctx.beginPath();
+            ctx.arc(pRoof.x - barR * 0.6, pRoof.y, barR * 0.85, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = flash ? '#ef4444' : '#3b82f6';
+            ctx.beginPath();
+            ctx.arc(pRoof.x + barR * 0.6, pRoof.y, barR * 0.85, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = 'rgba(29, 78, 216, 0.75)';
+            ctx.fillRect(pRoof.x - barR * 1.15, pRoof.y - barR * 0.38, barR * 2.3, barR * 0.76);
+            ctx.fillStyle = '#e2e8f0';
+            ctx.fillRect(pRoof.x - barR * 0.45, pRoof.y - barR * 0.32, barR * 0.9, barR * 0.64);
+          }
         }
 
         // Bus route badge
@@ -2396,11 +2404,23 @@ export function renderLiveWorldCockpit3D(
       x: policePatrol.x,
       y: policePatrol.y,
       vehAngle: pAngle,
-      length: 54,
-      width: 24,
-      height: 16,
+      length:
+        policePatrol.vehicleVariant === 'man_tge'
+          ? 64
+          : policePatrol.vehicleVariant === 'crafter'
+            ? 59
+            : 54,
+      width:
+        policePatrol.vehicleVariant === 'man_tge' || policePatrol.vehicleVariant === 'crafter'
+          ? 26
+          : 24,
+      height:
+        policePatrol.vehicleVariant === 'man_tge' || policePatrol.vehicleVariant === 'crafter'
+          ? 21
+          : 16,
       paintHex: '#1e3a8a',
       isPolice: true,
+      sirenActive: Boolean(policePatrol.sirenActive),
     });
   }
 
@@ -2415,6 +2435,7 @@ export function renderLiveWorldCockpit3D(
       height: 16,
       paintHex: '#1e3a8a',
       isPolice: true,
+      sirenActive: false,
     });
   }
 

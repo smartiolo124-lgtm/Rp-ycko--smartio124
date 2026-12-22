@@ -29,7 +29,9 @@ import {
   blockOrUnblockMatch,
   canInviteHome,
   createOrUpdatePlayerProfile,
+  DATING_DATE_SPECS,
   DATING_GOAL_SPECS,
+  DATING_INTEREST_CHIPS,
   DATING_MAX_AGE,
   DATING_MIN_AGE,
   DATING_TRAIT_SPECS,
@@ -41,14 +43,17 @@ import {
   evaluatePlayerMaterialShowcase,
   exchangePhoneNumber,
   filterDatingProfiles,
+  generateMatchingLikesNow,
   getDatingCatalog,
   getDatingProfileById,
   getDatingProfileCompleteness,
+  getDefaultWhoLikesMePrefs,
   getEffectiveNpcPhotos,
   getFeelingLabel,
   getGoalLabel,
   getNpcCurrentScheduleSlot,
   getPartnerRoleLabel,
+  getPersonalitySpec,
   getRelationshipStageLabel,
   getSharedGirlProfileHints,
   getTraitLabel,
@@ -57,8 +62,10 @@ import {
   markDatingMatchRead,
   passDatingProfile,
   performRomanticAction,
+  proposeDateFromComms,
   resetDatingFilters,
   resetPassedAndRefreshProfiles,
+  respondToDateInvite,
   sendDatingChatChoice,
   sendDatingMessage,
   shareWealthOrAssetInChat,
@@ -67,12 +74,14 @@ import {
   toggleDatingTraitFilter,
   updateDatingFilters,
   updateDatingPortalSettings,
+  updateWhoLikesMePrefs,
   type DatingGoalId,
   type DatingMatchRecord,
   type DatingProfile,
   type DatingSeekingGender,
   type DatingTabId,
 } from '../../game/datingPortal';
+import { DATING_PERSONALITY_SPECS } from '../../game/datingTypes';
 import type { SaveGame } from '../../game/types';
 import { DatingNpcGalleryCarousel, DatingPhotoSurface } from './DatingAvatar';
 import { DatingFamilyPanel } from './DatingFamilyPanel';
@@ -490,10 +499,21 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                   </p>
 
                   {/* Quiet unboxed metadata line */}
+                  <div className="flex items-center flex-wrap gap-1.5 text-[10px]">
+                    {(() => {
+                      const pSpec = getPersonalitySpec(currentCard.personalityType);
+                      return (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/12 border border-rose-400/35 px-2 py-0.5 font-bold text-rose-700 dark:text-rose-300">
+                          {pSpec.emoji} {pSpec.label}
+                        </span>
+                      );
+                    })()}
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Cel: <strong className="text-slate-700 dark:text-slate-200">{getGoalLabel(currentCard.goal)}</strong>
+                    </span>
+                  </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                    Cel: <strong className="text-slate-700 dark:text-slate-200">{getGoalLabel(currentCard.goal)}</strong>
-                    {' · '}
-                    {currentCard.interests.slice(0, 3).join(' · ')}
+                    {currentCard.interests.slice(0, 4).join(' · ')}
                   </p>
 
                   {getSharedGirlProfileHints(playerProfile, currentCard).length > 0 && (
@@ -599,13 +619,144 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
         ) : activeTab === 'likes' ? (
           /* ================= 2. POLUBIENIA ================= */
           <div className="p-3 space-y-4">
+            {/* Kto ma mnie polubić? — target audience selector */}
+            {(() => {
+              const prefs = dp.whoLikesMe || getDefaultWhoLikesMePrefs(save);
+              return (
+                <div className="rounded-2xl border border-rose-300/60 dark:border-rose-900/60 bg-white dark:bg-slate-900 p-3 space-y-2.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-extrabold text-rose-700 dark:text-rose-300">
+                        🎯 Kto ma mnie polubić?
+                      </h3>
+                      <p className="text-[10px] text-slate-500">
+                        Wybierz wiek, hobby i charaktery osób, które mają wysyłać Ci lajki.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <select
+                      value={prefs.seekingGender}
+                      onChange={(e) =>
+                        onUpdateSave(
+                          updateWhoLikesMePrefs(save, {
+                            seekingGender: e.target.value as DatingSeekingGender,
+                          })
+                        )
+                      }
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-1.5 py-1 text-[10px]"
+                    >
+                      <option value="women">Kobiety</option>
+                      <option value="men">Mężczyźni</option>
+                      <option value="any">Dowolna</option>
+                    </select>
+                    <label className="flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-1.5 py-1 text-[10px]">
+                      <span className="text-slate-400">Od</span>
+                      <input
+                        type="number"
+                        min={DATING_MIN_AGE}
+                        max={DATING_MAX_AGE}
+                        value={prefs.minAge}
+                        onChange={(e) =>
+                          onUpdateSave(updateWhoLikesMePrefs(save, { minAge: Number(e.target.value) || 18 }))
+                        }
+                        className="w-full bg-transparent font-mono focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-1.5 py-1 text-[10px]">
+                      <span className="text-slate-400">Do</span>
+                      <input
+                        type="number"
+                        min={DATING_MIN_AGE}
+                        max={DATING_MAX_AGE}
+                        value={prefs.maxAge}
+                        onChange={(e) =>
+                          onUpdateSave(updateWhoLikesMePrefs(save, { maxAge: Number(e.target.value) || 35 }))
+                        }
+                        className="w-full bg-transparent font-mono focus:outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase">Charaktery</span>
+                    <div className="flex flex-wrap gap-1">
+                      {DATING_PERSONALITY_SPECS.map((ps) => {
+                        const active = prefs.preferredPersonalities.includes(ps.id);
+                        return (
+                          <button
+                            key={ps.id}
+                            type="button"
+                            onClick={() => {
+                              const next = active
+                                ? prefs.preferredPersonalities.filter((id) => id !== ps.id)
+                                : [...prefs.preferredPersonalities, ps.id];
+                              onUpdateSave(updateWhoLikesMePrefs(save, { preferredPersonalities: next }));
+                            }}
+                            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
+                              active
+                                ? 'border-rose-500 bg-rose-600 text-white'
+                                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {ps.emoji} {ps.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase">Zainteresowania i hobby</span>
+                    <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+                      {DATING_INTEREST_CHIPS.map((h) => {
+                        const active = prefs.preferredInterests.includes(h);
+                        return (
+                          <button
+                            key={h}
+                            type="button"
+                            onClick={() => {
+                              const next = active
+                                ? prefs.preferredInterests.filter((x) => x !== h)
+                                : [...prefs.preferredInterests, h];
+                              onUpdateSave(updateWhoLikesMePrefs(save, { preferredInterests: next }));
+                            }}
+                            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium cursor-pointer ${
+                              active
+                                ? 'border-indigo-500 bg-indigo-600 text-white'
+                                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {h}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = generateMatchingLikesNow(save, 5);
+                      onUpdateSave(res.nextState);
+                      showToast(res.feedback);
+                    }}
+                    className="w-full rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 py-2 text-[11px] font-extrabold text-white cursor-pointer"
+                  >
+                    ❤️ Przyciągnij pasujące osoby teraz
+                  </button>
+                </div>
+              );
+            })()}
+
             <div className="space-y-2">
               <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
                 Osoby zainteresowane Tobą ({incomingLikeProfiles.length})
               </h3>
               {incomingLikeProfiles.length === 0 ? (
                 <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-center text-xs text-slate-500">
-                  Na razie brak nowych oczekujących polubień. Rozbuduj profil, dodaj ciekawe zdjęcia (np. auta lub mieszkanie) i włącz nowy dzień!
+                  Na razie brak nowych oczekujących polubień. Ustaw preferencje powyżej i kliknij „Przyciągnij pasujące osoby teraz”.
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -631,7 +782,12 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                         <p className="text-xs font-bold truncate">
                           {p.name}, {p.age} · {p.city}
                         </p>
-                        <p className="text-[11px] text-slate-500 truncate">{p.job}</p>
+                        <p className="text-[10px] text-rose-600 dark:text-rose-300 font-semibold truncate">
+                          {getPersonalitySpec(p.personalityType).emoji} {getPersonalitySpec(p.personalityType).label} · {p.job}
+                        </p>
+                        <p className="text-[10px] text-slate-400 truncate">
+                          {p.interests.slice(0, 3).join(' · ')}
+                        </p>
                         <div className="flex gap-1.5 mt-2">
                           <button
                             type="button"
@@ -1086,7 +1242,76 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                 </div>
               ) : (
                 <div className="p-2.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
+                  {/* Pending Date Invite Banner */}
+                  {selectedMatch.pendingDateInvite && (() => {
+                    const inv = selectedMatch.pendingDateInvite;
+                    const spec = DATING_DATE_SPECS.find((d) => d.id === inv.dateType);
+                    return (
+                      <div className="rounded-xl border border-rose-400/70 bg-rose-50 dark:bg-rose-950/45 p-2.5 space-y-1.5 text-[11px]">
+                        <p className="font-bold text-rose-800 dark:text-rose-200">
+                          📅 {selectedMatchProfile.name} proponuje randkę: {spec?.label || inv.dateType}
+                        </p>
+                        <p className="text-[10px] text-slate-700 dark:text-slate-200">{inv.message}</p>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = respondToDateInvite(save, selectedMatchProfile.id, true);
+                              onUpdateSave(res.nextState);
+                              showToast(res.summaryText);
+                            }}
+                            className="flex-1 rounded-lg bg-rose-600 hover:bg-rose-500 py-1.5 text-[10px] font-bold text-white cursor-pointer"
+                          >
+                            Przyjmij randkę ❤️
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = respondToDateInvite(save, selectedMatchProfile.id, false);
+                              onUpdateSave(res.nextState);
+                              showToast(res.summaryText);
+                            }}
+                            className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-[10px] font-semibold cursor-pointer"
+                          >
+                            Odrzuć
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    {!selectedMatch.phoneNumberExchanged ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = exchangePhoneNumber(save, selectedMatchProfile.id);
+                          onUpdateSave(res.nextState);
+                          showToast(res.feedback);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-400 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/45 px-2 py-1 text-[10px] font-bold text-emerald-800 dark:text-emerald-200 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <PhoneCall className="w-3 h-3" /> Zapytaj o numer
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = proposeDateFromComms(
+                            save,
+                            selectedMatchProfile.id,
+                            'npc_choice',
+                            'blisko',
+                            'npc'
+                          );
+                          onUpdateSave(res.nextState);
+                          showToast(res.summaryText);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-400 dark:border-fuchsia-700 bg-fuchsia-50 dark:bg-fuchsia-950/40 px-2 py-1 text-[10px] font-bold text-fuchsia-800 dark:text-fuchsia-200 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        🎲 Niech zaproponuje randkę
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setShowShowcaseDrawer((s) => !s)}
@@ -1139,6 +1364,33 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                     >
                       <CalendarHeart className="w-3 h-3" /> Randka / Wizyta
                     </button>
+                  </div>
+
+                  {/* Quick Replies */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    {[
+                      'Jadę po Ciebie!',
+                      'Mam korki, spóźnię się',
+                      'Zaraz będę!',
+                      'Wpadniesz do mnie?',
+                      'Hej, jak mija dzień?',
+                      'Nie mogę się doczekać spotkania!',
+                    ].map((quick) => (
+                      <button
+                        key={quick}
+                        type="button"
+                        onClick={() =>
+                          onUpdateSave(
+                            sendDatingMessage(save, selectedMatchProfile.id, quick, {
+                              instant: true,
+                            })
+                          )
+                        }
+                        className="rounded-lg border border-rose-200 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-900/50 px-2 py-1 text-[10px] font-medium text-rose-800 dark:text-rose-200 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                      >
+                        {quick}
+                      </button>
+                    ))}
                   </div>
 
                   <form onSubmit={handleSendChat} className="flex items-center gap-1.5">

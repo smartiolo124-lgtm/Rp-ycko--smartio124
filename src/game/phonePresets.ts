@@ -18,6 +18,8 @@ import {
 } from './engine';
 import { ParentMoneyOffer, ParentsVehicleSpec, SaveGame } from './types';
 import { USED_CAR_MODELS, UsedCarModelDef } from './usedCars';
+import { MOTO_CATALOG, MotoCatalogModel } from './motoCatalog';
+import { PHONES_CATALOG, PhoneModel } from './phones';
 
 export type ParentPresetCategoryId =
   | 'all'
@@ -25,6 +27,9 @@ export type ParentPresetCategoryId =
   | 'gift'
   | 'family_car'
   | 'buy_car'
+  | 'buy_phone'
+  | 'buy_moto'
+  | 'license'
   | 'how_are_you'
   | 'need_money'
   | 'daily';
@@ -70,11 +75,16 @@ export interface PresetMessageDef {
     listing?: OlxCarListing;
     parentVehicle?: ParentsVehicleSpec | null;
     loanCarDays?: number;
+    phoneModel?: PhoneModel;
+    motoModel?: MotoCatalogModel;
   }) => string;
 }
 
 export const PARENT_PRESET_CATEGORIES: Array<{ id: ParentPresetCategoryId; label: string }> = [
-  { id: 'all', label: 'Wszystkie (50)' },
+  { id: 'all', label: 'Wszystkie' },
+  { id: 'buy_phone', label: 'Telefon' },
+  { id: 'buy_moto', label: 'Motory / Skutery' },
+  { id: 'license', label: 'Prawo jazdy' },
   { id: 'loan', label: 'Pożyczka' },
   { id: 'gift', label: 'Bez oddawania' },
   { id: 'family_car', label: 'Auto rodzinne' },
@@ -558,6 +568,231 @@ export const PARENT_MESSAGE_PRESETS: PresetMessageDef[] = [
     badge: 'Plany na przyszłość',
     renderText: () => 'Chcę dalej rozwijać swoje umiejętności i stabilnie planować przyszłość.',
   },
+
+  // --- 9. FINANSOWANIE TELEFONU [6] ---
+  {
+    id: 'p_phone_broken',
+    role: 'parent',
+    category: 'buy_phone',
+    badge: 'Nowy telefon (awaria)',
+    renderText: ({ phoneModel }) => {
+      const p = phoneModel || PHONES_CATALOG[0];
+      return `Mamo / Tato, mój stary telefon coraz gorzej działa i bateria ledwo trzyma. Kupicie mi ${p.name} za ${formatPLN(p.price)}?`;
+    },
+  },
+  {
+    id: 'p_phone_study',
+    role: 'parent',
+    category: 'buy_phone',
+    badge: 'Do szkoły / mObywatel',
+    renderText: ({ phoneModel }) => {
+      const p = phoneModel || PHONES_CATALOG[0];
+      return `Potrzebuję sprawnego smartfona do szkoły, nauki i mObywatela. Sfinansujecie ${p.name} (${formatPLN(p.price)})?`;
+    },
+  },
+  {
+    id: 'p_phone_work',
+    role: 'parent',
+    category: 'buy_phone',
+    badge: 'Do pracy i nawigacji',
+    renderText: ({ phoneModel }) => {
+      const p = phoneModel || PHONES_CATALOG[0];
+      return `Telefon jest mi potrzebny do pracy i nawigacji w mieście. Czy zgodzicie się kupić ${p.name} za ${formatPLN(p.price)}?`;
+    },
+  },
+  {
+    id: 'p_phone_gift',
+    role: 'parent',
+    category: 'buy_phone',
+    badge: 'Prezent za oceny',
+    renderText: ({ phoneModel }) => {
+      const p = phoneModel || PHONES_CATALOG[0];
+      return `Obiecuję trzymać świetne oceny i pomagać w domu — kupicie mi ${p.name} (${formatPLN(p.price)})?`;
+    },
+  },
+  {
+    id: 'p_phone_half',
+    role: 'parent',
+    category: 'buy_phone',
+    badge: 'Dofinansowanie 50%',
+    renderText: ({ phoneModel }) => {
+      const p = phoneModel || PHONES_CATALOG[0];
+      const half = Math.round(p.price / 2);
+      return `Odkładam na ${p.name} (${formatPLN(p.price)}) — dorzucicie mi połowę (${formatPLN(half)}), żebym nie musiał czekać miesiącami?`;
+    },
+  },
+  {
+    id: 'p_phone_upgrade',
+    role: 'parent',
+    category: 'buy_phone',
+    badge: 'Wymiana modelu',
+    renderText: ({ phoneModel }) => {
+      const p = phoneModel || PHONES_CATALOG[0];
+      return `Używałem obecnego telefonu naprawdę długo. Pomożecie mi przesiąść się na ${p.name} za ${formatPLN(p.price)}?`;
+    },
+  },
+
+  // --- 10. MOTORY, SKUTERY I HULAJNOGI [7] ---
+  {
+    id: 'p_moto_ask',
+    role: 'parent',
+    category: 'buy_moto',
+    badge: 'Kupno motocykla / skutera',
+    renderText: ({ motoModel }) => {
+      const m = motoModel || MOTO_CATALOG[0];
+      const price = m.promoPrice ?? m.basePrice;
+      return `Mamo / Tato, czy zgodzicie się kupić mi ${m.brand} ${m.modelName} za ${formatPLN(price)}?`;
+    },
+  },
+  {
+    id: 'p_moto_school',
+    role: 'parent',
+    category: 'buy_moto',
+    badge: 'Dojazd do szkoły / pracy',
+    renderText: ({ motoModel }) => {
+      const m = motoModel || MOTO_CATALOG[0];
+      const price = m.promoPrice ?? m.basePrice;
+      return `Dojazd autobusem zajmuje mi mnóstwo czasu. Sfinansujecie ${m.brand} ${m.modelName} (${formatPLN(price)})?`;
+    },
+  },
+  {
+    id: 'p_moto_scooter',
+    role: 'parent',
+    category: 'buy_moto',
+    badge: 'Tańsze niż auto',
+    renderText: ({ motoModel }) => {
+      const m = motoModel || MOTO_CATALOG[0];
+      const price = m.promoPrice ?? m.basePrice;
+      return `Zamiast od razu samochodu wolę coś małego i oszczędnego — kupicie mi ${m.brand} ${m.modelName} za ${formatPLN(price)}?`;
+    },
+  },
+  {
+    id: 'p_moto_safety',
+    role: 'parent',
+    category: 'buy_moto',
+    badge: 'Obietnica bezpiecznej jazdy',
+    renderText: ({ motoModel }) => {
+      const m = motoModel || MOTO_CATALOG[0];
+      const price = m.promoPrice ?? m.basePrice;
+      return `Obiecuję zawsze jeździć w kasku, ochraniaczach i zgodnie z przepisami. Zgodzicie się na ${m.brand} ${m.modelName} (${formatPLN(price)})?`;
+    },
+  },
+  {
+    id: 'p_moto_grades',
+    role: 'parent',
+    category: 'buy_moto',
+    badge: 'Za wyniki i pomoc',
+    renderText: ({ motoModel }) => {
+      const m = motoModel || MOTO_CATALOG[0];
+      const price = m.promoPrice ?? m.basePrice;
+      return `W zamian poprawię oceny i ogarnę sprawy w domu — pomożecie z zakupem ${m.brand} ${m.modelName} (${formatPLN(price)})?`;
+    },
+  },
+  {
+    id: 'p_moto_half',
+    role: 'parent',
+    category: 'buy_moto',
+    badge: 'Dopłata 50% do sprzętu',
+    renderText: ({ motoModel }) => {
+      const m = motoModel || MOTO_CATALOG[0];
+      const price = m.promoPrice ?? m.basePrice;
+      const half = Math.round(price / 2);
+      return `Zbieram na ${m.brand} ${m.modelName} (${formatPLN(price)}) — czy dorzucicie mi połowę kwoty (${formatPLN(half)}) bez oddawania?`;
+    },
+  },
+  {
+    id: 'p_moto_delivery',
+    role: 'parent',
+    category: 'buy_moto',
+    badge: 'Do pracy / dostaw',
+    renderText: ({ motoModel }) => {
+      const m = motoModel || MOTO_CATALOG[0];
+      const price = m.promoPrice ?? m.basePrice;
+      return `Chcę sam na siebie zarabiać (np. dowóz jedzenia) i szybko się przemieszczać. Sfinansujecie ${m.brand} ${m.modelName} (${formatPLN(price)})?`;
+    },
+  },
+
+  // --- 11. PRAWO JAZDY AM / A1 / A2 / B I WYPOSAŻENIE [10] ---
+  {
+    id: 'p_lic_am_perm',
+    role: 'parent',
+    category: 'license',
+    badge: 'Zgoda na kat. AM',
+    renderText: () =>
+      'Mamo / Tato, czy pozwolicie mi zapisać się na prawo jazdy kat. AM (skuter / motorower 50 ccm)? Potrzebuję Waszej zgody!',
+  },
+  {
+    id: 'p_lic_am_fund',
+    role: 'parent',
+    category: 'license',
+    badge: 'Sfinansujecie AM (350 zł)?',
+    renderText: () =>
+      'Czy opłacicie mi kurs i egzamin na prawo jazdy kat. AM w MORD (350 zł)? Obiecuję jeździć bardzo ostrożnie!',
+  },
+  {
+    id: 'p_lic_am_safe',
+    role: 'parent',
+    category: 'license',
+    badge: 'AM + obietnica bezpieczeństwa',
+    renderText: () =>
+      'Nauczę się dokładnie przepisów, założę kask i nie będę szarżować — zgodzicie się na prawo jazdy kat. AM?',
+  },
+  {
+    id: 'p_lic_a1_perm',
+    role: 'parent',
+    category: 'license',
+    badge: 'Zgoda na kat. A1 (125 ccm)',
+    renderText: () =>
+      'Czy dacie zgodę na zrobienie prawa jazdy kat. A1 (motocykl 125 ccm)? To świetny krok do samodzielności!',
+  },
+  {
+    id: 'p_lic_a1_fund',
+    role: 'parent',
+    category: 'license',
+    badge: 'Sfinansujecie A1 (500 zł)?',
+    renderText: () =>
+      'Czy pomożecie mi opłacić badania i egzamin na prawo jazdy kat. A1 w MORD (500 zł)?',
+  },
+  {
+    id: 'p_lic_a2_perm',
+    role: 'parent',
+    category: 'license',
+    badge: 'Zgoda na kat. A2',
+    renderText: () =>
+      'Myślę poważnie o zrobieniu prawa jazdy kat. A2 na motocykl — czy popieracie ten pomysł i podpiszecie zgodę?',
+  },
+  {
+    id: 'p_lic_b_perm',
+    role: 'parent',
+    category: 'license',
+    badge: 'Zgoda na kat. B',
+    renderText: () =>
+      'Chcę wreszcie zapisać się na prawo jazdy kat. B w MORD — mogę liczyć na Wasze wsparcie i zgodę?',
+  },
+  {
+    id: 'p_lic_b_fund',
+    role: 'parent',
+    category: 'license',
+    badge: 'Dopłata do kat. B (1 500 zł)',
+    renderText: () =>
+      'Czy dołożycie się 1 500 zł do mojego kursu i egzaminu na prawo jazdy kat. B? Bardzo mi to ułatwi pracę i studia!',
+  },
+  {
+    id: 'p_lic_helmet',
+    role: 'parent',
+    category: 'license',
+    badge: 'Kask i ochraniacze (400 zł)',
+    renderText: () =>
+      'Chcę zadbać o bezpieczeństwo na skuterze/motocyklu — dołożycie mi 400 zł na porządny kask i rękawice?',
+  },
+  {
+    id: 'p_lic_insurance',
+    role: 'parent',
+    category: 'license',
+    badge: 'Pierwsze OC skutera (300 zł)',
+    renderText: () =>
+      'Czy pomożecie mi opłacić pierwsze ubezpieczenie OC na motorower/skuter (300 zł)?',
+  },
 ];
 
 export const OTHER_CONTACT_PRESETS: Record<Exclude<PresetContactRole, 'parent'>, PresetMessageDef[]> = {
@@ -816,6 +1051,8 @@ export function evaluatePresetPhoneMessage(
     usedCar: UsedCarChoice;
     parentVehicleId?: string;
     loanCarDays?: number;
+    phoneModel?: PhoneModel;
+    motoModel?: MotoCatalogModel;
   }
 ): PresetEvaluationResult {
   const { preset, contactRole, contactName, listing, amount, showroomModel, usedCar } = params;
@@ -1141,6 +1378,281 @@ export function evaluatePresetPhoneMessage(
           },
         };
       }
+    }
+
+    // 4b. Buying or co-financing a SPECIFIC smartphone
+    if (preset.category === 'buy_phone') {
+      const phone = params.phoneModel || PHONES_CATALOG[0];
+      const maxPhoneBudgetByWealth: Record<string, number> = {
+        zaden: 0,
+        niski: 900,
+        sredni: 2500,
+        wysoki: 5500,
+        bardzo_wysoki: 12000,
+        milionerzy: 25000,
+      };
+      const baseMax = maxPhoneBudgetByWealth[wealth.id] ?? 1500;
+      const effectiveMax = Math.round(
+        baseMax * (save.trust >= 75 ? 1.25 : save.trust >= 50 ? 1.0 : 0.65)
+      );
+
+      if (inPrison || overdueFam) {
+        return {
+          senderName: parentSender,
+          replyText: 'Najpierw ureguluj zaległości i wyprostuj swoje sprawy — na nowy telefon nie ma teraz zgody.',
+        };
+      }
+      if (save.lastParentPhoneGiftDate && diffDaysISO(save.lastParentPhoneGiftDate, save.currentDate) < 30) {
+        const left = 30 - diffDaysISO(save.lastParentPhoneGiftDate, save.currentDate);
+        return {
+          senderName: parentSender,
+          replyText: `Dopiero co kupiliśmy Ci nowy telefon! Nie wymieniamy smartfona co chwilę — wróć do tematu za ${left} dni.`,
+        };
+      }
+      if (preset.id === 'p_phone_half') {
+        const half = Math.max(100, Math.round(phone.price / 2));
+        if (effectiveMax <= 0 || half > effectiveMax) {
+          return {
+            senderName: parentSender,
+            replyText: `Nawet połowa ceny ${phone.name} (${formatPLN(half)}) to teraz dla nas za dużo przy naszym budżecie.`,
+          };
+        }
+        return {
+          senderName: parentSender,
+          replyText: `Doceniamy, że sam też odkładasz! Możemy dorzucić ${formatPLN(half)} na ${phone.name} bez oddawania.`,
+          offer: {
+            type: 'gift',
+            amount: half,
+            reason: `Dopłata 50% do telefonu ${phone.name}`,
+            dueDays: 0,
+          },
+        };
+      }
+      if (save.trust < 35) {
+        return {
+          senderName: parentSender,
+          replyText: `Zaufanie (${save.trust}/100) jest za niskie na taki prezent. Pokaż, że można na Ciebie liczyć.`,
+        };
+      }
+      if (effectiveMax <= 0 || phone.price > effectiveMax) {
+        return {
+          senderName: parentSender,
+          replyText: `${phone.name} za ${formatPLN(phone.price)} przekracza nasz budżet (możemy wydać do ok. ${formatPLN(effectiveMax)}). Wybierz tańszy model albo poproś o dopłatę 50%.`,
+        };
+      }
+      return {
+        senderName: parentSender,
+        replyText: `W porządku, telefon przyda się do szkoły, pracy i kontaktu z nami. Kupujemy Ci ${phone.name} (${formatPLN(phone.price)}) — kliknij Odbierz poniżej!`,
+        offer: {
+          type: 'phone_gift',
+          amount: phone.price,
+          reason: `Nowy smartfon: ${phone.name}`,
+          dueDays: 0,
+          phoneId: phone.id,
+          phoneLabel: phone.name,
+        },
+      };
+    }
+
+    // 4c. Buying or co-financing a SPECIFIC motorcycle / moped / scooter
+    if (preset.category === 'buy_moto') {
+      const moto = params.motoModel || MOTO_CATALOG[0];
+      const motoPrice = moto.promoPrice ?? moto.basePrice;
+      const motoLabel = `${moto.brand} ${moto.modelName}`;
+      const maxMotoBudgetByWealth: Record<string, number> = {
+        zaden: 0,
+        niski: 2500,
+        sredni: 11000,
+        wysoki: 28000,
+        bardzo_wysoki: 65000,
+        milionerzy: 180000,
+      };
+      const baseMax = maxMotoBudgetByWealth[wealth.id] ?? 6000;
+      const effectiveMax = Math.round(
+        baseMax * (save.trust >= 75 ? 1.25 : save.trust >= 50 ? 1.0 : 0.7) * (save.grades >= 4.2 ? 1.15 : 1.0)
+      );
+
+      if (inPrison || overdueFam) {
+        return {
+          senderName: parentSender,
+          replyText: 'Przy zaległościach i problemach z prawem nie kupimy Ci skutera ani motocykla.',
+        };
+      }
+      if (save.lastParentMotoGiftDate && diffDaysISO(save.lastParentMotoGiftDate, save.currentDate) < 60) {
+        const left = 60 - diffDaysISO(save.lastParentMotoGiftDate, save.currentDate);
+        return {
+          senderName: parentSender,
+          replyText: `Dopiero co sfinansowaliśmy Ci jednoślad! Kolejny zakup najwcześniej za ${left} dni.`,
+        };
+      }
+      if (age < 13 && moto.category !== 'escooter') {
+        return {
+          senderName: parentSender,
+          replyText: 'Jesteś jeszcze za młody na motorower albo motocykl — na ten moment wchodzi w grę co najwyżej hulajnoga.',
+        };
+      }
+      if (preset.id === 'p_moto_half') {
+        const half = Math.max(200, Math.round(motoPrice / 2));
+        if (effectiveMax <= 0 || half > effectiveMax) {
+          return {
+            senderName: parentSender,
+            replyText: `Nawet połowa za ${motoLabel} (${formatPLN(half)}) jest teraz ponad nasze możliwości.`,
+          };
+        }
+        return {
+          senderName: parentSender,
+          replyText: `Świetnie, że zbierasz sam! Dorzucimy ${formatPLN(half)} na ${motoLabel} bez oddawania.`,
+          offer: {
+            type: 'gift',
+            amount: half,
+            reason: `Dopłata 50% do ${motoLabel}`,
+            dueDays: 0,
+          },
+        };
+      }
+      if (save.trust < 40) {
+        return {
+          senderName: parentSender,
+          replyText: `Nie damy zgody ani pieniędzy na jednoślad przy zaufaniu ${save.trust}/100. Musimy wiedzieć, że będziesz jeździć odpowiedzialnie.`,
+        };
+      }
+      if (effectiveMax <= 0 || motoPrice > effectiveMax) {
+        return {
+          senderName: parentSender,
+          replyText: `${motoLabel} za ${formatPLN(motoPrice)} jest za drogi jak na nasz budżet (limit ok. ${formatPLN(effectiveMax)}). Wybierz skromniejszy skuter albo hulajnogę.`,
+        };
+      }
+      return {
+        senderName: parentSender,
+        replyText: `Zgoda — pod warunkiem, że zawsze zakładasz kask i jeździsz z głową! Kupujemy ${motoLabel} za ${formatPLN(motoPrice)}. Kliknij Odbierz poniżej.`,
+        offer: {
+          type: 'moto_gift',
+          amount: motoPrice,
+          reason: `Prezent od rodziców: ${motoLabel}`,
+          dueDays: 0,
+          motoModelId: moto.id,
+          motoLabel,
+        },
+      };
+    }
+
+    // 4d. Driver's license permissions (AM / A1 / A2 / B), courses & safety gear
+    if (preset.category === 'license') {
+      if (preset.id === 'p_lic_helmet' || preset.id === 'p_lic_insurance') {
+        const amt = preset.id === 'p_lic_helmet' ? 400 : 300;
+        const reason =
+          preset.id === 'p_lic_helmet'
+            ? 'Kask i ochraniacze na skuter/motocykl'
+            : 'Pierwsze OC na motorower/skuter';
+        if (wealth.id === 'zaden' || save.trust < 30) {
+          return {
+            senderName: parentSender,
+            replyText:
+              wealth.id === 'zaden'
+                ? 'Sami ledwo spinamy rachunki — musisz odłożyć te pieniądze z własnej pracy.'
+                : 'Popraw zaufanie i oceny, to wtedy dołożymy się do wyposażenia i OC.',
+          };
+        }
+        return {
+          senderName: parentSender,
+          replyText:
+            preset.id === 'p_lic_helmet'
+              ? `Bezpieczeństwo to podstawa! Przekazujemy ${formatPLN(amt)} na dobry kask i rękawice.`
+              : `Jasne, ważne żeby wszystko było legalnie ubezpieczone. Dorzucamy ${formatPLN(amt)} na OC.`,
+          offer: {
+            type: 'gift',
+            amount: amt,
+            reason,
+            dueDays: 0,
+          },
+        };
+      }
+
+      const category: 'AM' | 'A1' | 'A2' | 'B' = preset.id.includes('_am_')
+        ? 'AM'
+        : preset.id.includes('_a1_')
+          ? 'A1'
+          : preset.id.includes('_a2_')
+            ? 'A2'
+            : 'B';
+      const minAgeMap: Record<'AM' | 'A1' | 'A2' | 'B', number> = {
+        AM: 14,
+        A1: 16,
+        A2: 18,
+        B: 18,
+      };
+      const fundAmount =
+        preset.id === 'p_lic_am_fund'
+          ? 350
+          : preset.id === 'p_lic_a1_fund'
+            ? 500
+            : preset.id === 'p_lic_b_fund'
+              ? 1500
+              : 0;
+      const minTrust = category === 'AM' || category === 'A1' ? 40 : 35;
+
+      if (inPrison) {
+        return {
+          senderName: parentSender,
+          replyText: 'Dopóki masz problemy z prawem, nie podpiszemy zgody ani nie zapłacimy za kurs.',
+        };
+      }
+      if (age < minAgeMap[category] - 1) {
+        return {
+          senderName: parentSender,
+          replyText: `Na kat. ${category} trzeba mieć minimum ${minAgeMap[category]} lat (teraz masz ${age}). Poczekaj jeszcze trochę i wrócimy do tematu!`,
+        };
+      }
+      if (save.trust < minTrust) {
+        return {
+          senderName: parentSender,
+          replyText: `Żebyśmy się zgodzili na kat. ${category}, musimy widzieć większą odpowiedzialność (min. ${minTrust} pkt zaufania, masz ${save.trust}).`,
+        };
+      }
+      if (fundAmount > 0 && wealth.id === 'zaden') {
+        return {
+          senderName: parentSender,
+          replyText: `Zgodę na kat. ${category} jak najbardziej dajemy, ale niestety nie mamy ${formatPLN(fundAmount)} na opłacenie egzaminu.`,
+          offer: {
+            type: 'license_permission',
+            amount: 0,
+            reason: `Zgoda rodziców na prawo jazdy kat. ${category}`,
+            dueDays: 0,
+            licenseCategory: category,
+          },
+        };
+      }
+      if (fundAmount > 0 && wealth.id === 'niski' && fundAmount >= 1000) {
+        const partial = 500;
+        return {
+          senderName: parentSender,
+          replyText: `Wspieramy Cię w zrobieniu kat. ${category}! Nie damy rady opłacić całości, ale dołożymy ${formatPLN(partial)} do kursu.`,
+          offer: {
+            type: 'license_permission',
+            amount: partial,
+            reason: `Zgoda + dopłata do prawa jazdy kat. ${category}`,
+            dueDays: 0,
+            licenseCategory: category,
+          },
+        };
+      }
+      return {
+        senderName: parentSender,
+        replyText:
+          fundAmount > 0
+            ? `Jasne, podpisujemy zgodę na kat. ${category} i dokładamy ${formatPLN(fundAmount)} na kurs i egzamin w MORD! Kliknij poniżej, żeby zatwierdzić.`
+            : `Mamy do Ciebie zaufanie — zgadzamy się na prawo jazdy kat. ${category}! Tylko pamiętaj o kasku i rozsądnej jeździe.`,
+        offer: {
+          type: 'license_permission',
+          amount: fundAmount,
+          reason:
+            fundAmount > 0
+              ? `Zgoda i finansowanie prawa jazdy kat. ${category}`
+              : `Zgoda rodziców na prawo jazdy kat. ${category}`,
+          dueDays: 0,
+          licenseCategory: category,
+        },
+      };
     }
 
     // 5. Asking how parents are doing

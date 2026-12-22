@@ -1731,7 +1731,16 @@ export interface CareerHistoryEntry {
 }
 
 export interface ParentMoneyOffer {
-  type: 'loan' | 'gift' | 'car_showroom' | 'car_used' | 'family_car_loan' | 'help_parents';
+  type:
+    | 'loan'
+    | 'gift'
+    | 'car_showroom'
+    | 'car_used'
+    | 'family_car_loan'
+    | 'help_parents'
+    | 'phone_gift'
+    | 'moto_gift'
+    | 'license_permission';
   amount: number;
   reason: string;
   dueDays: number;
@@ -1739,6 +1748,11 @@ export interface ParentMoneyOffer {
   carModelId?: string;
   listingId?: string;
   carLabel?: string;
+  phoneId?: string;
+  phoneLabel?: string;
+  motoModelId?: string;
+  motoLabel?: string;
+  licenseCategory?: 'AM' | 'A1' | 'A2' | 'B';
   dueDate?: string;
   accepted?: boolean;
   declined?: boolean;
@@ -2804,6 +2818,7 @@ export interface SaveGame {
   adulthoodHousing?: import('./adulthoodHousing').AdulthoodHousingState;
   trucking?: import('./truckingTypes').TruckingState;
   uberDriver?: import('./uberDriverSystem').UberDriverState;
+  chauffeur?: import('./chauffeurSystem').ChauffeurState;
   automotivePortals?: import('./automotiveWebPortals').AutomotivePortalsState;
   p2pCarRental?: import('./p2pCarRentalTypes').P2PCarRentalState;
   healthAndWelfare?: import('./healthWelfare').HealthAndWelfareState;
@@ -2864,6 +2879,9 @@ export interface SaveGame {
   parentCarPromise?: ParentCarPromiseState;
   lastParentGiftDate?: string;
   lastParentCarGiftDate?: string;
+  lastParentPhoneGiftDate?: string;
+  lastParentMotoGiftDate?: string;
+  parentLicensePermissions?: Array<'AM' | 'A1' | 'A2' | 'B'>;
   lastParentCheckinTrustDate?: string;
   policeTheftReports?: PoliceTheftReport[];
   vehicleTheftPolicies?: VehicleTheftPolicy[];
