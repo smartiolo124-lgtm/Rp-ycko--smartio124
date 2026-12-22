@@ -15,6 +15,7 @@ import {
   Stamp,
   Wallet,
 } from 'lucide-react';
+import { AnimatedNoticeBanner, AnimatedViewTransition } from '../ui/AnimatedFinancialModal';
 import {
   BANK_AML_DECISION_LABELS,
   BANK_AML_STATUS_LABELS,
@@ -372,26 +373,31 @@ export const PhoneBankAmlTab: React.FC<PhoneBankAmlTabProps> = ({
       </div>
 
       {/* Feedback Banner */}
-      {feedback && (
-        <div
-          className={`rounded-xl px-3 py-2.5 text-[11px] border flex items-start justify-between gap-2 leading-snug ${
-            feedback.type === 'ok'
-              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
-              : feedback.type === 'err'
-              ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200'
-              : 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800 text-sky-900 dark:text-sky-200'
-          }`}
-        >
-          <span>{feedback.text}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="text-[10px] font-bold opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+      <AnimatedNoticeBanner
+        show={Boolean(feedback)}
+        bannerKey={feedback ? `${feedback.type}-${feedback.text}` : 'none'}
+      >
+        {feedback && (
+          <div
+            className={`rounded-xl px-3 py-2.5 text-[11px] border flex items-start justify-between gap-2 leading-snug ${
+              feedback.type === 'ok'
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                : feedback.type === 'err'
+                ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200'
+                : 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800 text-sky-900 dark:text-sky-200'
+            }`}
           >
-            OK
-          </button>
-        </div>
-      )}
+            <span>{feedback.text}</span>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="text-[10px] font-bold opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+            >
+              OK
+            </button>
+          </div>
+        )}
+      </AnimatedNoticeBanner>
 
       {/* 4-Section Switcher */}
       <div className="grid grid-cols-4 gap-1 bg-slate-200/70 dark:bg-slate-800/80 p-1 rounded-xl">
@@ -422,6 +428,7 @@ export const PhoneBankAmlTab: React.FC<PhoneBankAmlTabProps> = ({
         })}
       </div>
 
+      <AnimatedViewTransition viewKey={subTab}>
       {/* ==================== SUB-TAB 1: KONTROLA / ACTIVE CASE ==================== */}
       {subTab === 'kontrola' && (
         <div className="space-y-3">
@@ -983,6 +990,7 @@ export const PhoneBankAmlTab: React.FC<PhoneBankAmlTabProps> = ({
           </div>
         </div>
       )}
+      </AnimatedViewTransition>
     </div>
   );
 };

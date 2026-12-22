@@ -12,6 +12,7 @@ import {
   Wallet,
   Zap,
 } from 'lucide-react';
+import { AnimatedNoticeBanner } from './ui/AnimatedFinancialModal';
 import {
   ATM_CATALOG,
   formatGameTime,
@@ -256,35 +257,40 @@ export const AtmView: React.FC<AtmViewProps> = ({ save, onUpdateSave, onOpenBank
       </section>
 
       {/* Feedback Notice */}
-      {feedback && (
-        <div
-          className={`rounded-xl border px-4 py-3 text-sm flex items-start gap-2.5 ${
-            feedback.ok
-              ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200'
-              : 'border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/50 text-red-900 dark:text-red-200'
-          }`}
-        >
-          {feedback.ok ? (
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
-          ) : (
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
-          )}
-          <div className="flex-1 space-y-1.5">
-            <span>{feedback.text}</span>
-            {feedback.amlTriggered && (
-              <div>
-                <button
-                  type="button"
-                  onClick={onOpenBank}
-                  className="text-xs font-bold text-[#ae0018] dark:text-rose-400 underline cursor-pointer"
-                >
-                  Otwórz zakładkę „Weryfikacja finansowa” w mBanku →
-                </button>
-              </div>
+      <AnimatedNoticeBanner
+        show={Boolean(feedback)}
+        bannerKey={feedback ? `${feedback.ok}-${feedback.text}` : 'none'}
+      >
+        {feedback && (
+          <div
+            className={`rounded-xl border px-4 py-3 text-sm flex items-start gap-2.5 ${
+              feedback.ok
+                ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200'
+                : 'border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/50 text-red-900 dark:text-red-200'
+            }`}
+          >
+            {feedback.ok ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
             )}
+            <div className="flex-1 space-y-1.5">
+              <span>{feedback.text}</span>
+              {feedback.amlTriggered && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={onOpenBank}
+                    className="text-xs font-bold text-[#ae0018] dark:text-rose-400 underline cursor-pointer"
+                  >
+                    Otwórz zakładkę „Weryfikacja finansowa” w mBanku →
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatedNoticeBanner>
 
       {/* ==================== MODE 1: WYPŁATA GOTÓWKI ==================== */}
       {mode === 'withdraw' && (

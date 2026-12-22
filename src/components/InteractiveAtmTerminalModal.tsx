@@ -1,11 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ATM_CATALOG } from '../game/catalog';
 import { depositToAtm, getAtmRemainingLimits, withdrawFromAtm } from '../game/engine';
 import { CASH_DEPOSIT_PRESETS } from '../game/bankAmlSystem';
 import type { LiveAtmKiosk } from '../game/liveWorld';
 import type { AtmMachineSpec, SaveGame } from '../game/types';
+import {
+  AnimatedFinancialModal,
+  AnimatedNoticeBanner,
+  AnimatedViewTransition,
+} from './ui/AnimatedFinancialModal';
 
 interface Props {
+  isOpen?: boolean;
   save: SaveGame;
   onUpdate: (next: SaveGame) => void;
   onClose: () => void;
@@ -15,12 +21,19 @@ interface Props {
 type TerminalScreen = 'welcome' | 'withdraw' | 'deposit' | 'processing' | 'receipt';
 
 export const InteractiveAtmTerminalModal: React.FC<Props> = ({
+  isOpen = true,
   save,
   onUpdate,
   onClose,
   kiosk,
 }) => {
-  const defaultMachineId = kiosk?.machineId ?? ATM_CATALOG[0]?.id ?? 'bank';
+  const lastKioskRef = useRef<LiveAtmKiosk | null>(kiosk ?? null);
+  if (kiosk) {
+    lastKioskRef.current = kiosk;
+  }
+  const activeKiosk = isOpen ? kiosk ?? null : lastKioskRef.current;
+
+  const defaultMachineId = activeKiosk?.machineId ?? ATM_CATALOG[0]?.id ?? 'bank';
   const [selectedMachineId, setSelectedMachineId] = useState<string>(defaultMachineId);
   const [screen, setScreen] = useState<TerminalScreen>('welcome');
   const [inputDigits, setInputDigits] = useState<string>('500');
@@ -35,14 +48,13 @@ export const InteractiveAtmTerminalModal: React.FC<Props> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+    if (isOpen) {
+      setSelectedMachineId(kiosk?.machineId ?? ATM_CATALOG[0]?.id ?? 'bank');
+      setScreen('welcome');
+      setErrorMessage(null);
+      setAnimatingCash(null);
+    }
+  }, [isOpen, kiosk?.machineId]);
 
   const machine: AtmMachineSpec =
     ATM_CATALOG.find((m) => m.id === selectedMachineId) ?? ATM_CATALOG[0];
@@ -123,7 +135,7 @@ export const InteractiveAtmTerminalModal: React.FC<Props> = ({
         mode,
         amount: amt,
         fee,
-        title: kiosk ? `${kiosk.name} (${kiosk.locationLabel})` : machine.name,
+        title: activeKiosk ? `${activeKiosk.name} (${activeKiosk.locationLabel})` : machine.name,
         amlNote,
       });
       setAnimatingCash(null);
@@ -136,37 +148,37 @@ export const InteractiveAtmTerminalModal: React.FC<Props> = ({
     screen === 'deposit' ? CASH_DEPOSIT_PRESETS : quickWithdrawAmounts;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-2.5 sm:p-4"
-      onClick={onClose}
+    <AnimatedFinancialModal
+      isOpen={isOpen}
+      onClose={onClose}
+      zIndexClass="z-50"
+      backdropClassName="bg-black/75 backdrop-blur-sm p-2.5 sm:p-4"
+      panelClassName="w-full max-w-sm sm:max-w-md max-h-[86dvh] flex flex-col rounded-2xl border-2 border-zinc-700 bg-gradient-to-b from-zinc-800 via-zinc-900 to-zinc-950 shadow-[0_20px_60px_rgba(0,0,0,0.9)] overflow-hidden"
+      ariaLabel={activeKiosk ? activeKiosk.name : machine.name}
     >
-      <div
-        className="w-full max-w-sm sm:max-w-md max-h-[86dvh] flex flex-col rounded-2xl border-2 border-zinc-700 bg-gradient-to-b from-zinc-800 via-zinc-900 to-zinc-950 shadow-[0_20px_60px_rgba(0,0,0,0.9)] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Pinned compact header with always-visible exit button */}
         <div
           className="shrink-0 px-3 py-2.5 border-b border-zinc-700 flex items-center justify-between gap-2"
           style={{
-            background: `linear-gradient(90deg, ${kiosk?.accentHex ?? '#0284c7'}28, rgba(24,24,27,0.96))`,
+            background: `linear-gradient(90deg, ${activeKiosk?.accentHex ?? '#0284c7'}28, rgba(24,24,27,0.96))`,
           }}
         >
           <div className="flex items-center gap-2 min-w-0">
             <div
               className="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center text-base font-black border"
               style={{
-                borderColor: kiosk?.accentHex ?? '#38bdf8',
-                backgroundColor: `${kiosk?.accentHex ?? '#0284c7'}24`,
+                borderColor: activeKiosk?.accentHex ?? '#38bdf8',
+                backgroundColor: `${activeKiosk?.accentHex ?? '#0284c7'}24`,
               }}
             >
               🏧
             </div>
             <div className="min-w-0">
               <h3 className="text-xs sm:text-sm font-black text-white tracking-tight truncate">
-                {kiosk ? kiosk.name : machine.name}
+                {activeKiosk ? activeKiosk.name : machine.name}
               </h3>
               <div className="text-[10px] font-semibold text-zinc-400 truncate">
-                {kiosk ? `📍 ${kiosk.locationLabel}` : 'Terminal bankomatowy 24/7'}
+                {activeKiosk ? `📍 ${activeKiosk.locationLabel}` : 'Terminal bankomatowy 24/7'}
               </div>
             </div>
           </div>
@@ -183,7 +195,7 @@ export const InteractiveAtmTerminalModal: React.FC<Props> = ({
 
         {/* Scrollable compact ATM body */}
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-          {!kiosk && (
+          {!activeKiosk && (
             <select
               value={selectedMachineId}
               onChange={(e) => setSelectedMachineId(e.target.value)}
@@ -257,14 +269,20 @@ export const InteractiveAtmTerminalModal: React.FC<Props> = ({
               </div>
             )}
 
-            {errorMessage && (
-              <div className="relative z-10 mb-2 px-2.5 py-1.5 rounded-lg bg-red-950/85 border border-red-500/60 text-red-200 text-[11px] font-bold">
-                ⚠️ {errorMessage}
-              </div>
-            )}
+            <AnimatedNoticeBanner
+              show={Boolean(errorMessage)}
+              bannerKey={errorMessage ?? 'none'}
+              className="relative z-10"
+            >
+              {errorMessage && (
+                <div className="mb-2 px-2.5 py-1.5 rounded-lg bg-red-950/85 border border-red-500/60 text-red-200 text-[11px] font-bold">
+                  ⚠️ {errorMessage}
+                </div>
+              )}
+            </AnimatedNoticeBanner>
 
             {/* Screen content */}
-            <div className="relative z-10">
+            <AnimatedViewTransition viewKey={screen} className="relative z-10">
               {screen === 'welcome' && (
                 <div className="text-center py-1">
                   <div className="text-xs font-bold text-zinc-300 mb-2">
@@ -455,7 +473,7 @@ export const InteractiveAtmTerminalModal: React.FC<Props> = ({
                   </div>
                 </div>
               )}
-            </div>
+            </AnimatedViewTransition>
           </div>
         </div>
 
@@ -480,7 +498,6 @@ export const InteractiveAtmTerminalModal: React.FC<Props> = ({
             ⏏ Wyjdź z bankomatu
           </button>
         </div>
-      </div>
-    </div>
+    </AnimatedFinancialModal>
   );
 };

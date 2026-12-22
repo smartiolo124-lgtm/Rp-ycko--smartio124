@@ -185,7 +185,9 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
   // Default camera: 2D Top-Down ("🛰️ Ptaka" / "Auto 2D")
   const [cameraMode, setCameraMode] = useState<'exterior_2d' | 'cockpit_pov'>('exterior_2d');
   const [gearbox, setGearbox] = useState<GearboxPosition>('D');
-  const [engineRunning, setEngineRunning] = useState<boolean>(true);
+  const [engineRunning, setEngineRunning] = useState<boolean>(
+    () => !car.damageState?.engineDisabled && !car.damageState?.immobilized
+  );
   const [exhaustFlapsOpen, setExhaustFlapsOpen] = useState<boolean>(
     () => activeMode.autoOpenExhaustFlaps && brandModeSystem.hasExhaustFlaps
   );
@@ -1793,6 +1795,10 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
         simBrake = clampVal((curKmh - desiredKmh) / 28, 0.15, 0.85);
       }
 
+      const techNow = activeCar.techPct ?? 100;
+      const dmgDisabled = Boolean(activeCar.damageState?.engineDisabled || activeCar.damageState?.immobilized);
+      const limpMult = techNow < 45 ? Math.max(0.45, Math.min(0.8, 0.45 + (techNow / 100) * 0.45)) : 1.0;
+
       const physSteps = Math.max(1, Math.min(4, Math.ceil(simDt / 0.025)));
       const stepDt = simDt / physSteps;
       for (let ps = 0; ps < physSteps; ps++) {
@@ -1800,18 +1806,18 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
           physSim,
           activePhysSpec,
           {
-            throttle: simThrottle,
-            brake: simBrake,
-            handbrake: gb === 'P' || isParkedStopRef.current,
+            throttle: dmgDisabled ? 0 : simThrottle,
+            brake: dmgDisabled ? 1 : simBrake,
+            handbrake: dmgDisabled || gb === 'P' || isParkedStopRef.current,
             selector: gb,
-            engineRunning: engOn && !fob.isLocked,
+            engineRunning: engOn && !fob.isLocked && !dmgDisabled,
             driveStyle: simDriveStyle,
             shiftRpmFactor: mode.shiftRpmFactor,
-            fuelPowerMult: activeCar.fuelQuality === 'premium' ? 1.05 : 1.0,
+            fuelPowerMult: (activeCar.fuelQuality === 'premium' ? 1.05 : 1.0) * limpMult,
             externalSpeedCapKmh:
               gb === 'D' || gb === 'S'
-                ? Math.max(10, desiredKmh)
-                : activePhysSpec.computedTopSpeedKmh,
+                ? Math.max(10, desiredKmh * (techNow < 45 ? 0.68 : 1.0))
+                : activePhysSpec.computedTopSpeedKmh * (techNow < 45 ? 0.68 : 1.0),
           },
           stepDt
         );
@@ -2466,7 +2472,7 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
             maxRpm={telemetry.maxRpm}
             gearbox={gearbox}
             activeGearLabel={telemetry.gear}
-            engineRunning={engineRunning}
+            engineRunning={engineRunning && !car.damageState?.engineDisabled}
             fuelPct={fuelPct}
             engineTempC={telemetry.engineTempC}
             speedLimitKmh={telemetry.speedLimitKmh}
@@ -2488,6 +2494,7 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
               cruiseSpeedRef.current = nextKmh;
             }}
             showAutoSpeedPreset
+            currentDate={save?.currentDate}
           />
         </div>
 
@@ -2519,6 +2526,8 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
             distanceKm={telemetry.distanceKm}
             remainingKm={telemetry.remainingKm}
             fuelLitersUsed={telemetry.fuelLiters}
+            fuelPct={fuelPct}
+            engineTempC={telemetry.engineTempC}
             braking={telemetry.arrived || isParkedStop || keysUi.down || telemetry.fcwWarning || gearbox === 'P'}
             gasPressed={keysUi.up}
             speedLimitKmh={telemetry.speedLimitKmh}
@@ -2539,9 +2548,20 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
             ambientHexOverride={brandModeSystem.hasDriveModes ? ambientHexOverride : null}
             exhaustFlapsOpen={exhaustFlapsOpen}
             popsBangsActive={telemetry.popsBangsActive}
-            engineRunning={engineRunning}
-            onToggleEngine={() => setEngineRunning((v) => !v)}
+            engineRunning={engineRunning && !car.damageState?.engineDisabled}
+            onToggleEngine={() => {
+              if (car.damageState?.engineDisabled || car.damageState?.immobilized) return;
+              setEngineRunning((v) => !v);
+            }}
             onOpenInfotainment={() => setInfotainmentOpen(true)}
+            crashAlert={
+              car.damageState?.immobilized
+                ? { title: 'WYPADEK', subtitle: 'Pojazd unieruchomiony', immobilized: true }
+                : car.damageState?.engineDisabled
+                  ? { title: 'AWARIA SILNIKA', subtitle: 'Wymagana naprawa w serwisie', immobilized: false }
+                  : null
+            }
+            currentDate={save?.currentDate}
           />
         )}
         {/* 3. BOTTOM INSTRUMENT CLUSTER & MULTI-TOUCH COCKPIT DOCK */}
@@ -2554,11 +2574,15 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
               maxRpm={telemetry.maxRpm}
               fuelPct={fuelPct}
               engineTempC={telemetry.engineTempC}
+              techPct={car.techPct ?? 100}
               gearbox={gearbox}
               displayGearLabel={telemetry.gear}
               onSelectGearbox={handleSelectGearbox}
-              engineRunning={engineRunning}
-              onToggleEngine={() => setEngineRunning((v) => !v)}
+              engineRunning={engineRunning && !car.damageState?.engineDisabled}
+              onToggleEngine={() => {
+                if (car.damageState?.engineDisabled || car.damageState?.immobilized) return;
+                setEngineRunning((v) => !v);
+              }}
               modeSystem={brandModeSystem}
               activeMode={activeMode}
               onSelectMode={handleSelectDriveMode}
@@ -2582,6 +2606,7 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
                 setCameraMode((m) => (m === 'cockpit_pov' ? 'exterior_2d' : 'cockpit_pov'))
               }
               onExitCar={() => handleComplete(false)}
+              currentDate={save?.currentDate}
             />
           </div>
         </div>

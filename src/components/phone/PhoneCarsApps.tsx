@@ -91,6 +91,10 @@ import {
   sellOwnedCarOnOlx,
   serviceOwnedCarTech,
 } from '../../game/engine';
+import {
+  computeDamageStateRepairCost,
+  hasCarCollisionOrMechanicalDamage,
+} from '../../game/carService';
 import { getPhoneById, PhoneModel } from '../../game/phones';
 import { SaveGame } from '../../game/types';
 import {
@@ -3395,7 +3399,13 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                 (save.ownedCars || []).map((car) => {
                   const tech = Math.round(typeof car.techPct === 'number' ? car.techPct : 100);
                   const fuel = Math.round(typeof car.fuelPct === 'number' ? car.fuelPct : 100);
-                  const repairCost = tech >= 100 ? 0 : Math.max(120, Math.round((100 - tech) * 28));
+                  const needsService = hasCarCollisionOrMechanicalDamage(car) || tech < 100;
+                  const missing = Math.max(0, 100 - tech);
+                  const dmgCost = computeDamageStateRepairCost(car);
+                  const faultsCost = (car.faults || []).reduce((s, f) => s + f.repairCost, 0);
+                  const repairCost = !needsService
+                    ? 0
+                    : Math.max(120, Math.round(missing * 28 + faultsCost * 0.45 + dmgCost * 0.45));
                   return (
                     <div
                       key={car.id}
@@ -3416,12 +3426,13 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                         ) : (
                           <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                             Stan: {tech}% · Paliwo: {fuel}%
+                            {(car.damageState?.immobilized || car.damageState?.engineDisabled) ? ' · AWARIA!' : ''}
                           </p>
                         )}
                       </div>
                       <button
                         type="button"
-                        disabled={Boolean(car.confiscatedByPolice) || tech >= 100}
+                        disabled={Boolean(car.confiscatedByPolice) || !needsService}
                         onClick={() => {
                           if (!onUpdateSave) return;
                           const res = serviceOwnedCarTech(save, car.id);
@@ -3433,12 +3444,12 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                           }
                         }}
                         className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold shrink-0 ${
-                          tech >= 100
+                          !needsService
                             ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 cursor-default'
                             : 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
                         }`}
                       >
-                        {tech >= 100 ? 'Sprawne' : `Napraw (${formatPLN(repairCost)})`}
+                        {!needsService ? 'Sprawne' : `Napraw (${formatPLN(repairCost)})`}
                       </button>
                     </div>
                   );

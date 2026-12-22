@@ -30,6 +30,7 @@ import {
   Smartphone,
   Wallet,
 } from 'lucide-react';
+import { AnimatedNoticeBanner, AnimatedViewTransition } from '../ui/AnimatedFinancialModal';
 import {
   BUSINESS_INDUSTRIES,
   BUSINESS_LEGAL_FORMS,
@@ -649,7 +650,7 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
       {/* SCROLLABLE MAIN CONTENT */}
       <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3.5">
         {/* Optional Notifications Banner Drawer */}
-        {showMessagesDrawer && (
+        <AnimatedNoticeBanner show={showMessagesDrawer} bannerKey="mbank-messages-drawer">
           <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3 shadow-xs space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-900 dark:text-white">
@@ -696,30 +697,35 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
               )}
             </div>
           </div>
-        )}
+        </AnimatedNoticeBanner>
 
         {/* Validation / Action Feedback Banner */}
-        {notice && (
-          <div
-            className={`rounded-xl border px-3 py-2 text-xs flex items-center justify-between gap-2 ${
-              notice.ok
-                ? 'border-emerald-200 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200'
-                : 'border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200'
-            }`}
-          >
-            <span>{notice.text}</span>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              className="text-[10px] font-semibold opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+        <AnimatedNoticeBanner
+          show={Boolean(notice)}
+          bannerKey={notice ? `${notice.ok}-${notice.text}` : 'none'}
+        >
+          {notice && (
+            <div
+              className={`rounded-xl border px-3 py-2 text-xs flex items-center justify-between gap-2 ${
+                notice.ok
+                  ? 'border-emerald-200 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200'
+                  : 'border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200'
+              }`}
             >
-              OK
-            </button>
-          </div>
-        )}
+              <span>{notice.text}</span>
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                className="text-[10px] font-semibold opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+              >
+                OK
+              </button>
+            </div>
+          )}
+        </AnimatedNoticeBanner>
 
         {/* Bank Account Freeze / Tax Audit Alert Banner */}
-        {blockInfo.blocked && (
+        <AnimatedNoticeBanner show={blockInfo.blocked} bannerKey="mbank-block-alert">
           <div className="rounded-xl border border-rose-500/60 bg-rose-950/90 text-rose-100 p-3 space-y-1 shadow-md">
             <p className="text-xs font-extrabold text-rose-300">
               🔒 Konto tymczasowo zablokowane przez Departament Bezpieczeństwa mBanku i Urząd Skarbowy
@@ -730,7 +736,9 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                 'Wykryto podejrzane wpłaty gotówkowe we wpłatomacie bez udokumentowanego źródła dochodu. Sprawa przekazana policji.'}
             </p>
           </div>
-        )}
+        </AnimatedNoticeBanner>
+
+        <AnimatedViewTransition viewKey={activeTab} className="space-y-3.5">
 
         {/* ==================== WERYFIKACJA FINANSOWA (AML & WPŁATA GOTÓWKI) ==================== */}
         {activeTab === 'weryfikacja' && (
@@ -779,7 +787,8 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
             <div className="space-y-2.5">
               <div className="relative flex items-stretch gap-2 overflow-hidden">
                 {/* Active Account Card */}
-                <div className="flex-1 rounded-xl bg-white dark:bg-[#111827] p-3.5 shadow-[0_2px_10px_rgba(15,23,42,0.06)] border border-slate-100 dark:border-slate-800 space-y-2.5">
+                <div className="flex-1 rounded-xl bg-white dark:bg-[#111827] p-3.5 shadow-[0_2px_10px_rgba(15,23,42,0.06)] border border-slate-100 dark:border-slate-800">
+                  <AnimatedViewTransition viewKey={`slide-${accountSlide}`} className="space-y-2.5">
                   {accountSlide === 0 && (
                     <>
                       <div className="space-y-0.5">
@@ -907,6 +916,7 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                       </div>
                     </>
                   )}
+                  </AnimatedViewTransition>
                 </div>
 
                 {/* Peeking Next Card Affordance (matches right-edge peek in screenshot) */}
@@ -1284,6 +1294,7 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
               ))}
             </div>
 
+            <AnimatedViewTransition viewKey={paymentMode} className="space-y-3">
             {paymentMode === 'transfer' && (
               <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3.5 space-y-3">
                 <div className="flex items-center justify-between">
@@ -1816,6 +1827,7 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                 </div>
               </div>
             )}
+            </AnimatedViewTransition>
           </div>
         )}
 
@@ -3109,6 +3121,7 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
             </div>
           );
         })()}
+        </AnimatedViewTransition>
       </div>
 
       {/* SIGNATURE mBANK 5-TAB BOTTOM NAVIGATION BAR WITH MULTI-COLOR TOP HAIRLINE */}

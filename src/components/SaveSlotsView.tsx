@@ -36,6 +36,11 @@ import { STARTING_MOOD_OPTIONS } from '../game/happiness';
 import { MODULAR_BOTTOMS, MODULAR_SHOES, MODULAR_TOPS } from '../game/mallAndWardrobe';
 import { exportSlotToJson, parseImportedSlotJson } from '../game/storage';
 import { getDeathReasonLabelPL, loadDeathArchive } from '../game/deathArchive';
+import {
+  getSecondaryProgramsByTrack,
+  getSecondarySchoolProgramById,
+  SECONDARY_SCHOOL_TRACKS,
+} from '../game/school';
 import { THEME_OPTIONS, ThemeId } from '../game/theme';
 import {
   CharacterStartPreferences,
@@ -47,8 +52,10 @@ import {
   PlayerAppearance,
   SaveGame,
   SaveSlotsStore,
+  SecondarySchoolTrackId,
   SlotId,
   StartingHappinessMood,
+  StartSchoolMode,
 } from '../game/types';
 import { PlayerCharacterSprite, SaveCharacterAvatar } from './PlayerCharacterSprite';
 
@@ -121,6 +128,12 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
   const [autoDrivingLicenseEnabled, setAutoDrivingLicenseEnabled] = useState(false);
   const [autoDrivingLicenseCategory, setAutoDrivingLicenseCategory] =
     useState<DrivingLicenseCategoryCode>('B');
+  const [startSchoolMode, setStartSchoolMode] = useState<StartSchoolMode>('later');
+  const [selectedSchoolTrack, setSelectedSchoolTrack] = useState<SecondarySchoolTrackId>('technikum');
+  const [selectedSchoolProgramId, setSelectedSchoolProgramId] = useState<string>(() => {
+    const first = getSecondaryProgramsByTrack('technikum')[0];
+    return first?.id ?? '';
+  });
   const [confirmResetSlot, setConfirmResetSlot] = useState<SlotId | null>(null);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -170,6 +183,9 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     setBirthDay(1);
     setAutoDrivingLicenseEnabled(false);
     setAutoDrivingLicenseCategory('B');
+    setStartSchoolMode('later');
+    setSelectedSchoolTrack('technikum');
+    setSelectedSchoolProgramId(getSecondaryProgramsByTrack('technikum')[0]?.id ?? '');
     rollStartFate(true);
   };
 
@@ -189,8 +205,20 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     setNotice(null);
   };
 
+  const selectedSchoolProgram = getSecondarySchoolProgramById(selectedSchoolProgramId);
+  const mappedStartEducation =
+    startSchoolMode === 'enroll' || startSchoolMode === 'graduated'
+      ? selectedSchoolProgram?.track === 'zawodowka'
+        ? 'zawodowa'
+        : selectedSchoolProgram?.track === 'technikum'
+          ? 'technikum'
+          : selectedSchoolProgram?.track === 'liceum'
+            ? 'liceum'
+            : 'podstawowe'
+      : 'podstawowe';
+
   const currentPreferences: CharacterStartPreferences = {
-    education: 'podstawowe',
+    education: mappedStartEducation,
     familyRelation,
     parentsWealth,
     friendsRelation,
@@ -200,6 +228,11 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     parentsVehicles,
     autoDrivingLicenseEnabled,
     autoDrivingLicenseCategory,
+    startSchoolMode,
+    startSchoolProgramId:
+      startSchoolMode === 'enroll' || startSchoolMode === 'graduated'
+        ? selectedSchoolProgramId || null
+        : null,
   };
 
   const livePreview = computeStartingPreview(FIXED_STARTING_AGE, currentPreferences);
@@ -934,6 +967,148 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none"
                   />
                 </div>
+              </div>
+
+              {/* Szkoła średnia: wybór szkoły lub pominięcie */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-4">
+                <div className="space-y-0.5">
+                  <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <GraduationCap className="w-4 h-4 text-amber-500" />
+                    Szkoła średnia: pomiń lub wybierz, do jakiej chodziłeś
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Możesz od razu pominąć chodzenie do szkoły (jako absolwent wybranej szkoły albo tylko po podstawówce), zapisać się od razu na 1. rok albo wybrać ją później na mapie.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'later' as StartSchoolMode,
+                        title: 'Wybiorę na mapie',
+                        desc: 'Klasyczny start po 8. klasie',
+                      },
+                      {
+                        id: 'graduated' as StartSchoolMode,
+                        title: 'Pomiń — ukończona',
+                        desc: 'Dyplom od razu, bez lekcji',
+                      },
+                      {
+                        id: 'skip' as StartSchoolMode,
+                        title: 'Pomiń — bez szkoły',
+                        desc: 'Tylko podstawówka (wolny start)',
+                      },
+                      {
+                        id: 'enroll' as StartSchoolMode,
+                        title: 'Zapisz się od razu',
+                        desc: 'Start w 1. klasie wybranej szkoły',
+                      },
+                    ]
+                  ).map((opt) => {
+                    const active = startSchoolMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setStartSchoolMode(opt.id)}
+                        className={`text-left rounded-lg border px-3 py-2.5 transition-all cursor-pointer ${
+                          active
+                            ? 'border-amber-500 bg-amber-50/80 dark:bg-amber-950/40 ring-1 ring-amber-500'
+                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-400 dark:hover:border-slate-600'
+                        }`}
+                      >
+                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{opt.title}</p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{opt.desc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {(startSchoolMode === 'graduated' || startSchoolMode === 'enroll') && (
+                  <div className="space-y-3 pt-3 border-t border-slate-200/80 dark:border-slate-800">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        {startSchoolMode === 'graduated'
+                          ? 'Do jakiej szkoły i na jaki kierunek gracz chodził?'
+                          : 'Do jakiej szkoły i na jaki kierunek zapisujesz postać?'}
+                      </p>
+                      <div className="inline-flex flex-wrap gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5">
+                        {SECONDARY_SCHOOL_TRACKS.map((track) => {
+                          const active = selectedSchoolTrack === track.id;
+                          return (
+                            <button
+                              key={track.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedSchoolTrack(track.id);
+                                const first = getSecondaryProgramsByTrack(track.id)[0];
+                                if (first) setSelectedSchoolProgramId(first.id);
+                              }}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                              }`}
+                            >
+                              {track.shortLabel} ({track.durationYears} l.)
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      {getSecondaryProgramsByTrack(selectedSchoolTrack).map((prog) => {
+                        const isSelected = selectedSchoolProgramId === prog.id;
+                        return (
+                          <button
+                            key={prog.id}
+                            type="button"
+                            onClick={() => setSelectedSchoolProgramId(prog.id)}
+                            className={`text-left rounded-lg border p-3 transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
+                              isSelected
+                                ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/40 ring-1 ring-emerald-500'
+                                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-400 dark:hover:border-slate-600'
+                            }`}
+                          >
+                            <div className="space-y-0.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-snug">
+                                  {prog.shortName}
+                                </span>
+                                {isSelected && (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                                )}
+                              </div>
+                              <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-snug">
+                                {prog.subtitle}
+                              </p>
+                            </div>
+                            <p className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+                              +{prog.knowledgeBonus} wiedza · +{prog.salaryBonusPct}% wypłata
+                              {prog.bikBonus > 0 ? ` · +${prog.bikBonus} BIK` : ''}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {selectedSchoolProgram && (
+                      <p className="text-xs font-medium text-amber-800 dark:text-amber-300">
+                        {startSchoolMode === 'graduated'
+                          ? `Pominięto naukę — zaczynasz jako absolwent: ${selectedSchoolProgram.trackLabel} · ${selectedSchoolProgram.name}. Dyplom pojawi się od razu w aplikacji Dokumenty.`
+                          : `Startujesz od razu w 1. klasie: ${selectedSchoolProgram.trackLabel} · ${selectedSchoolProgram.name}.`}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {startSchoolMode === 'skip' && (
+                  <p className="text-xs font-medium text-slate-700 dark:text-slate-300 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+                    Pominięto szkołę średnią — zaczynasz tylko po 8. klasie SP bez obowiązku lekcji. W dowolnej chwili możesz zapisać się później w Sekretariacie szkoły.
+                  </p>
+                )}
               </div>
 
               {/* Opcjonalne automatyczne prawo jazdy */}

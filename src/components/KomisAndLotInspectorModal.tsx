@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Banknote,
   Building2,
@@ -7,6 +7,7 @@ import {
   CreditCard,
   DoorOpen,
   Eye,
+  Flame,
   Gauge,
   Globe,
   KeyRound,
@@ -15,6 +16,7 @@ import {
   Power,
   ShieldAlert,
   Sparkles,
+  Unlock,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -28,8 +30,40 @@ import {
   type KomisLotVehicle,
   submitKomisOnlineInstallments,
 } from '../game/usedCarMarketSystem';
+import {
+  buildCarKeyProfile,
+  getCarKeyDisplayGraphicUrl,
+  type CarKeyProfile,
+} from '../game/carKeys';
+import type { OwnedCar } from '../game/cars';
 import type { LiveVehiclePosition, SaveGame } from '../game/types';
 import { Car2DThumbnail, Car2DViewer } from './Car2DViewer';
+import { playEngineRevAudio, playKeyFobChirpAudio } from './DrivingCockpitAndTouchHUD';
+
+const KEY_AUTO_HIDE_MS = 12000;
+
+function resolveKomisKeyProfile(v: KomisLotVehicle, currentDate: string): CarKeyProfile {
+  const pseudoCar: OwnedCar = {
+    id: `komis_${v.id}`,
+    config: v.config,
+    year: v.year,
+    mileageKm: v.mileageKm,
+    purchasePrice: v.cashPricePln,
+    currentValue: v.cashPricePln,
+    monthlyUpkeep: 0,
+    acquiredDate: currentDate,
+    source: 'komis',
+    scenery: 'street',
+    plateNumber: v.plateNumber,
+    equipment: v.config.extraIds || [],
+    fuelPct: 55,
+    techPct: 80,
+  };
+  return buildCarKeyProfile(pseudoCar, {
+    provenanceOverride: 'borrowed',
+    initialLocked: true,
+  });
+}
 
 interface KomisAndLotInspectorModalProps {
   save: SaveGame;
@@ -71,16 +105,166 @@ export const KomisAndLotInspectorModal: React.FC<KomisAndLotInspectorModalProps>
   const [downPaymentMethod, setDownPaymentMethod] = useState<'cash' | 'bank'>('cash');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
+  // Interactive komis key fob state (shown briefly after owner grants access)
+  const [dealerKeyVisible, setDealerKeyVisible] = useState(false);
+  const [keyDoorLocked, setKeyDoorLocked] = useState(false);
+  const [keyHazardFlash, setKeyHazardFlash] = useState<'lock' | 'unlock' | null>(null);
+  const [keyAutoHidePaused, setKeyAutoHidePaused] = useState(false);
+  const [keyRemainingMs, setKeyRemainingMs] = useState(KEY_AUTO_HIDE_MS);
+  const [warmupActive, setWarmupActive] = useState(false);
+  const [warmupPct, setWarmupPct] = useState(0);
+  const [enginePrepared, setEnginePrepared] = useState(false);
+  const [keyActionNote, setKeyActionNote] = useState<string | null>(null);
+
+  const warmupTimerRef = useRef<number | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
+
+  const clearWarmupTimer = useCallback(() => {
+    if (warmupTimerRef.current !== null) {
+      window.clearInterval(warmupTimerRef.current);
+      warmupTimerRef.current = null;
+    }
+  }, []);
+
+  const resetVehicleInteractionState = useCallback(() => {
+    clearWarmupTimer();
+    setIgnitionTested(false);
+    setWarmupActive(false);
+    setWarmupPct(0);
+    setEnginePrepared(false);
+    setDealerKeyVisible(false);
+    setKeyDoorLocked(false);
+    setKeyHazardFlash(null);
+    setKeyActionNote(null);
+    setKeyRemainingMs(KEY_AUTO_HIDE_MS);
+  }, [clearWarmupTimer]);
+
+  useEffect(() => {
+    return () => {
+      clearWarmupTimer();
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+    };
+  }, [clearWarmupTimer]);
+
   useEffect(() => {
     if (!lotVehicles.some((v) => v.id === selectedVehicleId)) {
       setSelectedVehicleId(lotVehicles[0]?.id ?? null);
       setViewMode('exterior');
-      setIgnitionTested(false);
+      resetVehicleInteractionState();
     }
-  }, [lotVehicles, selectedVehicleId]);
+  }, [lotVehicles, selectedVehicleId, resetVehicleInteractionState]);
+
+  // Brief auto-hide countdown for the handed-over key fob (paused on hover or during warmup)
+  useEffect(() => {
+    if (!dealerKeyVisible || keyAutoHidePaused || warmupActive) return;
+    const stepMs = 100;
+    const id = window.setInterval(() => {
+      setKeyRemainingMs((prev) => {
+        if (prev <= stepMs) {
+          setDealerKeyVisible(false);
+          return 0;
+        }
+        return prev - stepMs;
+      });
+    }, stepMs);
+    return () => window.clearInterval(id);
+  }, [dealerKeyVisible, keyAutoHidePaused, warmupActive]);
 
   const activeVehicle: KomisLotVehicle | null =
     lotVehicles.find((v) => v.id === selectedVehicleId) ?? lotVehicles[0] ?? null;
+
+  const activeKeyProfile = useMemo(
+    () => (activeVehicle ? resolveKomisKeyProfile(activeVehicle, save.currentDate) : null),
+    [activeVehicle, save.currentDate]
+  );
+
+  const triggerHazardFlash = useCallback((kind: 'lock' | 'unlock') => {
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
+    }
+    setKeyHazardFlash(kind);
+    flashTimerRef.current = window.setTimeout(() => {
+      setKeyHazardFlash(null);
+    }, 550);
+  }, []);
+
+  const revealDealerKey = useCallback((note?: string) => {
+    setKeyAutoHidePaused(false);
+    setKeyRemainingMs(KEY_AUTO_HIDE_MS);
+    setDealerKeyVisible(true);
+    if (note) setKeyActionNote(note);
+  }, []);
+
+  const handleLockCar = () => {
+    setKeyDoorLocked(true);
+    setKeyRemainingMs(KEY_AUTO_HIDE_MS);
+    playKeyFobChirpAudio(true);
+    triggerHazardFlash('lock');
+    if (ignitionTested || warmupActive) {
+      clearWarmupTimer();
+      setWarmupActive(false);
+      setWarmupPct(0);
+      setIgnitionTested(false);
+      setEnginePrepared(false);
+    }
+    if (viewMode === 'interior') {
+      setViewMode('exterior');
+    }
+    setKeyActionNote('Auto zablokowane. Odblokuj je kluczykiem, aby wejść do środka.');
+  };
+
+  const handleUnlockCar = () => {
+    setKeyDoorLocked(false);
+    setKeyRemainingMs(KEY_AUTO_HIDE_MS);
+    playKeyFobChirpAudio(false);
+    triggerHazardFlash('unlock');
+    setKeyActionNote('Auto odblokowane. Możesz wejść do kokpitu lub odpalić silnik.');
+  };
+
+  const handleEnterCockpitFromKey = () => {
+    if (keyDoorLocked) {
+      setKeyRemainingMs(KEY_AUTO_HIDE_MS);
+      triggerHazardFlash('lock');
+      setKeyActionNote('Drzwi są zablokowane — najpierw kliknij „Odblokuj”.');
+      return;
+    }
+    setDealerKeyVisible(false);
+    setViewMode('interior');
+  };
+
+  const handleStartAndPrepare = () => {
+    if (keyDoorLocked) {
+      setKeyDoorLocked(false);
+      playKeyFobChirpAudio(false);
+      triggerHazardFlash('unlock');
+    }
+    clearWarmupTimer();
+    setIgnitionTested(true);
+    setEnginePrepared(false);
+    setWarmupActive(true);
+    setWarmupPct(8);
+    setKeyRemainingMs(KEY_AUTO_HIDE_MS);
+    setKeyActionNote('Odpalanie i przygotowanie pojazdu (rozgrzewanie silnika)...');
+    playEngineRevAudio(1650, 7000, false);
+
+    let progress = 8;
+    warmupTimerRef.current = window.setInterval(() => {
+      progress = Math.min(100, progress + 12);
+      setWarmupPct(progress);
+      if (progress === 44 || progress === 68) {
+        playEngineRevAudio(progress === 44 ? 1250 : 920, 7000, false);
+      }
+      if (progress >= 100) {
+        clearWarmupTimer();
+        setWarmupActive(false);
+        setEnginePrepared(true);
+        setKeyRemainingMs(KEY_AUTO_HIDE_MS);
+        setKeyActionNote('Silnik rozgrzany i gotowy do jazdy (780 RPM · 90°C).');
+      }
+    }, 260);
+  };
 
   const age = getExactAge(save.birthDate, save.currentDate).years;
   const isAdult = age >= 18;
@@ -96,8 +280,15 @@ export const KomisAndLotInspectorModal: React.FC<KomisAndLotInspectorModalProps>
     onUpdateSave(res.nextState);
     setFeedback({ ok: res.allowed, text: res.reply });
     if (res.allowed) {
-      setViewMode('interior');
+      clearWarmupTimer();
       setIgnitionTested(false);
+      setWarmupActive(false);
+      setWarmupPct(0);
+      setEnginePrepared(false);
+      setKeyDoorLocked(true);
+      setKeyHazardFlash(null);
+      setViewMode('exterior');
+      revealDealerKey(`Właściciel (${v.ownerName}) udostępnił Ci kluczyk.`);
     }
   };
 
@@ -181,6 +372,7 @@ export const KomisAndLotInspectorModal: React.FC<KomisAndLotInspectorModalProps>
                   setActiveLotId(l.id);
                   setViewMode('exterior');
                   setFeedback(null);
+                  resetVehicleInteractionState();
                 }}
                 className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   active
@@ -237,7 +429,7 @@ export const KomisAndLotInspectorModal: React.FC<KomisAndLotInspectorModalProps>
                       onClick={() => {
                         setSelectedVehicleId(v.id);
                         setViewMode('exterior');
-                        setIgnitionTested(false);
+                        resetVehicleInteractionState();
                         setFeedback(null);
                       }}
                       className={`w-full rounded-xl border p-2.5 text-left transition-all cursor-pointer flex items-center gap-3 ${
@@ -301,18 +493,49 @@ export const KomisAndLotInspectorModal: React.FC<KomisAndLotInspectorModalProps>
                   </button>
 
                   {activeVehicle.permissionToSitStatus === 'granted' ? (
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('interior')}
-                      className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold cursor-pointer ${
-                        viewMode === 'interior'
-                          ? 'bg-emerald-600 text-white'
-                          : 'border border-emerald-500/50 bg-emerald-950/40 text-emerald-200 hover:bg-emerald-900/50'
-                      }`}
-                    >
-                      <DoorOpen className="w-4 h-4" />
-                      Wsiądź do wnętrza (Otwarte)
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (keyDoorLocked) {
+                            revealDealerKey('Auto jest zablokowane — najpierw otwórz je kluczykiem.');
+                            return;
+                          }
+                          setViewMode('interior');
+                        }}
+                        className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold cursor-pointer ${
+                          viewMode === 'interior'
+                            ? 'bg-emerald-600 text-white'
+                            : 'border border-emerald-500/50 bg-emerald-950/40 text-emerald-200 hover:bg-emerald-900/50'
+                        }`}
+                      >
+                        <DoorOpen className="w-4 h-4" />
+                        {keyDoorLocked ? 'Wsiądź (Zamknięte)' : 'Wsiądź do wnętrza (Otwarte)'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (dealerKeyVisible) {
+                            setDealerKeyVisible(false);
+                          } else {
+                            revealDealerKey();
+                          }
+                        }}
+                        className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold cursor-pointer border transition-colors ${
+                          dealerKeyVisible
+                            ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                            : 'border-slate-700 bg-slate-950 text-amber-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <KeyRound className="w-4 h-4" />
+                        Kluczyk
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            keyDoorLocked ? 'bg-rose-400' : 'bg-emerald-400'
+                          }`}
+                        />
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"
@@ -438,18 +661,50 @@ export const KomisAndLotInspectorModal: React.FC<KomisAndLotInspectorModalProps>
                           </p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setIgnitionTested((v) => !v)}
-                        className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold cursor-pointer ${
-                          ignitionTested
-                            ? 'bg-emerald-500 text-slate-950'
-                            : 'border border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
-                        }`}
-                      >
-                        <Power className="w-4 h-4" />
-                        {ignitionTested ? 'Silnik pracuje (780 obr/min)' : 'Przekręć kluczyk (Test)'}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => revealDealerKey()}
+                          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3 text-xs font-semibold text-amber-300 cursor-pointer"
+                        >
+                          <KeyRound className="w-4 h-4" />
+                          Kluczyk
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (ignitionTested || warmupActive) {
+                              clearWarmupTimer();
+                              setWarmupActive(false);
+                              setWarmupPct(0);
+                              setIgnitionTested(false);
+                              setEnginePrepared(false);
+                            } else {
+                              handleStartAndPrepare();
+                            }
+                          }}
+                          className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold cursor-pointer ${
+                            ignitionTested
+                              ? warmupActive
+                                ? 'bg-amber-400 text-slate-950'
+                                : 'bg-emerald-500 text-slate-950'
+                              : 'border border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                          }`}
+                        >
+                          {warmupActive ? (
+                            <Flame className="w-4 h-4" />
+                          ) : (
+                            <Power className="w-4 h-4" />
+                          )}
+                          {warmupActive
+                            ? `Przygotowywanie (${warmupPct}%)`
+                            : ignitionTested
+                              ? enginePrepared
+                                ? 'Gotowy (780 obr/min) · Zgaś'
+                                : 'Silnik pracuje (780 obr/min)'
+                              : 'Odpal i przygotuj'}
+                        </button>
+                      </div>
                     </div>
 
                     {/* Visual Cockpit & Instrument Cluster */}
@@ -491,12 +746,30 @@ export const KomisAndLotInspectorModal: React.FC<KomisAndLotInspectorModalProps>
                             </span>
                             <span
                               className={`font-mono text-[11px] font-bold ${
-                                ignitionTested ? 'text-emerald-400' : 'text-amber-300'
+                                warmupActive
+                                  ? 'text-amber-300'
+                                  : ignitionTested
+                                    ? 'text-emerald-400'
+                                    : 'text-slate-400'
                               }`}
                             >
-                              {ignitionTested ? 'ZAPŁON WŁĄCZONY · OK' : 'TRYB POSTOJU'}
+                              {warmupActive
+                                ? `ROZGRZEWANIE · ${warmupPct}%`
+                                : ignitionTested
+                                  ? enginePrepared
+                                    ? 'GOTOWY DO JAZDY · 90°C'
+                                    : 'ZAPŁON WŁĄCZONY · OK'
+                                  : 'TRYB POSTOJU'}
                             </span>
                           </div>
+                          {warmupActive && (
+                            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-200"
+                                style={{ width: `${warmupPct}%` }}
+                              />
+                            </div>
+                          )}
                           <div className="grid grid-cols-3 gap-2 font-mono tabular-nums text-center">
                             <div className="rounded-lg bg-slate-950 border border-slate-800 p-2">
                               <p className="text-[10px] text-slate-400 font-sans">Przebieg</p>
@@ -506,13 +779,32 @@ export const KomisAndLotInspectorModal: React.FC<KomisAndLotInspectorModalProps>
                             </div>
                             <div className="rounded-lg bg-slate-950 border border-slate-800 p-2">
                               <p className="text-[10px] text-slate-400 font-sans">Obroty</p>
-                              <p className="text-xs sm:text-sm font-bold text-sky-300">
-                                {ignitionTested ? '780 RPM' : '0 RPM'}
+                              <p
+                                className={`text-xs sm:text-sm font-bold ${
+                                  warmupActive
+                                    ? 'text-amber-300'
+                                    : ignitionTested
+                                      ? 'text-emerald-300'
+                                      : 'text-slate-400'
+                                }`}
+                              >
+                                {warmupActive
+                                  ? `${Math.round(1180 - warmupPct * 4)} RPM`
+                                  : ignitionTested
+                                    ? '780 RPM'
+                                    : '0 RPM'}
                               </p>
                             </div>
                             <div className="rounded-lg bg-slate-950 border border-slate-800 p-2">
-                              <p className="text-[10px] text-slate-400 font-sans">Paliwo / Bat.</p>
-                              <p className="text-xs sm:text-sm font-bold text-emerald-300">55% · 12.6V</p>
+                              <p className="text-[10px] text-slate-400 font-sans">Paliwo / Temp.</p>
+                              <p className="text-xs sm:text-sm font-bold text-emerald-300">
+                                55% ·{' '}
+                                {warmupActive
+                                  ? `${Math.round(35 + warmupPct * 0.55)}°C`
+                                  : enginePrepared
+                                    ? '90°C'
+                                    : '12.6V'}
+                              </p>
                             </div>
                           </div>
                           <div className="text-xs text-slate-300 space-y-1 pt-1">
@@ -710,6 +1002,193 @@ export const KomisAndLotInspectorModal: React.FC<KomisAndLotInspectorModalProps>
           </div>
         </div>
       </div>
+
+      {/* Floating Interactive Komis Car Key Fob Overlay */}
+      {dealerKeyVisible &&
+        activeVehicle &&
+        activeVehicle.permissionToSitStatus === 'granted' &&
+        activeKeyProfile && (
+          <div className="fixed inset-x-0 bottom-3 sm:bottom-6 z-[140] flex justify-center px-3 pointer-events-none">
+            <div
+              onMouseEnter={() => setKeyAutoHidePaused(true)}
+              onMouseLeave={() => setKeyAutoHidePaused(false)}
+              onTouchStart={() => setKeyRemainingMs(KEY_AUTO_HIDE_MS)}
+              className={`pointer-events-auto relative w-full max-w-md rounded-2xl border bg-slate-950/95 backdrop-blur-md shadow-2xl overflow-hidden transition-all ${
+                keyHazardFlash === 'lock'
+                  ? 'border-rose-400 ring-2 ring-rose-400/50'
+                  : keyHazardFlash === 'unlock'
+                    ? 'border-emerald-400 ring-2 ring-emerald-400/50'
+                    : 'border-slate-700/90'
+              }`}
+            >
+              {/* Top header */}
+              <div className="px-4 pt-3 pb-2 flex items-start justify-between gap-3 border-b border-slate-800/80">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-12 h-16 rounded-xl bg-slate-900 border border-slate-700/80 flex items-center justify-center p-1 shrink-0 relative">
+                    <img
+                      src={getCarKeyDisplayGraphicUrl(activeKeyProfile)}
+                      alt={`Kluczyk ${activeVehicle.brand}`}
+                      className={`w-full h-full object-contain transition-transform duration-200 ${
+                        keyHazardFlash ? 'scale-110' : ''
+                      }`}
+                    />
+                    <span
+                      className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full ${
+                        keyHazardFlash === 'lock'
+                          ? 'bg-rose-400 shadow-[0_0_8px_#fb7185]'
+                          : keyHazardFlash === 'unlock'
+                            ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+                            : keyDoorLocked
+                              ? 'bg-rose-500/80'
+                              : 'bg-emerald-400/80'
+                      }`}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[11px] text-amber-300 font-semibold">
+                      <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                      <span>Kluczyk z komisu · {activeVehicle.plateNumber}</span>
+                    </div>
+                    <p className="font-display text-sm font-bold text-white truncate">
+                      {activeVehicle.brand} {activeVehicle.modelName} ({activeVehicle.year})
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-mono font-bold">
+                      <span
+                        className={`px-1.5 py-0.5 rounded ${
+                          keyDoorLocked
+                            ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                            : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        }`}
+                      >
+                        {keyDoorLocked ? 'ZAMKNIĘTE' : 'OTWARTE'}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded ${
+                          warmupActive
+                            ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
+                            : enginePrepared
+                              ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40'
+                              : ignitionTested
+                                ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40'
+                                : 'bg-slate-800 text-slate-300 border border-slate-700'
+                        }`}
+                      >
+                        {warmupActive
+                          ? `ROZGRZEWANIE ${warmupPct}%`
+                          : enginePrepared
+                            ? 'GOTOWY · 780 RPM'
+                            : ignitionTested
+                              ? 'ODPALONY'
+                              : 'SILNIK OFF'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDealerKeyVisible(false)}
+                  aria-label="Schowaj kluczyk"
+                  className="min-h-[34px] min-w-[34px] rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Status note & warmup bar */}
+              <div className="px-4 py-2 space-y-1.5">
+                {keyActionNote && (
+                  <p className="text-[11px] text-slate-300 leading-snug">{keyActionNote}</p>
+                )}
+                {warmupActive && (
+                  <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-amber-400 via-yellow-300 to-emerald-400 transition-all duration-200"
+                      style={{ width: `${warmupPct}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* 4 Key Fob Action Buttons */}
+              <div className="px-4 pb-3.5 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleLockCar}
+                  className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold cursor-pointer transition-colors ${
+                    keyDoorLocked
+                      ? 'border-rose-400 bg-rose-500/25 text-rose-100'
+                      : 'border-slate-700 bg-slate-900 hover:bg-rose-950/50 hover:border-rose-500/60 text-slate-200'
+                  }`}
+                >
+                  <Lock className="w-4 h-4 shrink-0" />
+                  Zablokuj
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleUnlockCar}
+                  className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold cursor-pointer transition-colors ${
+                    !keyDoorLocked
+                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
+                      : 'border-slate-700 bg-slate-900 hover:bg-emerald-950/50 hover:border-emerald-500/60 text-slate-200'
+                  }`}
+                >
+                  <Unlock className="w-4 h-4 shrink-0" />
+                  Odblokuj
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleEnterCockpitFromKey}
+                  className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold cursor-pointer transition-colors ${
+                    keyDoorLocked
+                      ? 'border border-slate-700 bg-slate-900/70 text-slate-400 hover:border-amber-500/60'
+                      : 'bg-sky-600 hover:bg-sky-500 text-white'
+                  }`}
+                >
+                  <DoorOpen className="w-4 h-4 shrink-0" />
+                  Wejdź do kokpitu
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleStartAndPrepare}
+                  disabled={warmupActive}
+                  className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors ${
+                    warmupActive
+                      ? 'bg-amber-500/30 border border-amber-400/60 text-amber-100 cursor-wait'
+                      : enginePrepared
+                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                        : 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                  }`}
+                >
+                  {warmupActive ? (
+                    <Flame className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Power className="w-4 h-4 shrink-0" />
+                  )}
+                  {warmupActive
+                    ? 'Przygotowuję...'
+                    : enginePrepared
+                      ? 'Gotowy (Odpal znów)'
+                      : 'Odpal i przygotuj'}
+                </button>
+              </div>
+
+              {/* Subtle auto-hide countdown strip */}
+              <div className="h-1 w-full bg-slate-900">
+                <div
+                  className={`h-full transition-all duration-100 ${
+                    warmupActive ? 'bg-amber-400/80' : 'bg-sky-400/70'
+                  }`}
+                  style={{
+                    width: `${warmupActive ? 100 : Math.max(0, Math.min(100, (keyRemainingMs / KEY_AUTO_HIDE_MS) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
     </div>
   );
 };

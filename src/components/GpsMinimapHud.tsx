@@ -2,8 +2,10 @@ import React, { useEffect, useRef } from 'react';
 import { Maximize2 } from 'lucide-react';
 import {
   CITY_ROAD_RECTS,
+  FORMER_ROUNDABOUT_JUNCTIONS,
   WORLD_BRIDGES,
-  WORLD_ROUNDABOUTS,
+  formatDistanceKm,
+  worldPxToKm,
   type Vec2,
 } from '../game/liveWorld';
 
@@ -42,13 +44,7 @@ interface GpsMinimapHudProps {
 }
 
 function formatDistanceCompact(distPx: number): string {
-  // 1000 world units = 1.0 km
-  if (distPx < 950) {
-    const meters = Math.max(10, Math.round(distPx / 10) * 10);
-    return `${meters} m`;
-  }
-  const km = distPx / 1000;
-  return km >= 10 ? `${km.toFixed(0)} km` : `${km.toFixed(1)} km`;
+  return formatDistanceKm(distPx);
 }
 
 export const GpsMinimapHud: React.FC<GpsMinimapHudProps> = ({
@@ -169,35 +165,27 @@ export const GpsMinimapHud: React.FC<GpsMinimapHudProps> = ({
             );
           }
 
-          // Roundabouts
-          for (let i = 0; i < WORLD_ROUNDABOUTS.length; i++) {
-            const rb = WORLD_ROUNDABOUTS[i];
+          // Signalized intersections (former roundabouts converted to traffic lights)
+          for (let i = 0; i < FORMER_ROUNDABOUT_JUNCTIONS.length; i++) {
+            const jn = FORMER_ROUNDABOUT_JUNCTIONS[i];
             if (
-              rb.x + rb.outerRadius < minX ||
-              rb.x - rb.outerRadius > maxX ||
-              rb.y + rb.outerRadius < minY ||
-              rb.y - rb.outerRadius > maxY
+              jn.x + jn.outerRadius < minX ||
+              jn.x - jn.outerRadius > maxX ||
+              jn.y + jn.outerRadius < minY ||
+              jn.y - jn.outerRadius > maxY
             ) {
               continue;
             }
-            const rx = toScreenX(rb.x);
-            const ry = toScreenY(rb.y);
-            const outerR = Math.max(3.5, rb.outerRadius * scaleX);
-            const innerR = Math.max(1.2, rb.islandRadius * scaleX);
-            const midR = (outerR + innerR) / 2;
-            const ringWidth = Math.max(2.2, outerR - innerR);
-
+            const rx = toScreenX(jn.x);
+            const ry = toScreenY(jn.y);
+            const sz = Math.max(4, jn.outerRadius * scaleX * 1.4);
+            ctx.fillStyle = '#556980';
+            ctx.fillRect(rx - sz / 2, ry - sz / 2, sz, sz);
+            // Tiny amber/green signalized dot indicator
+            ctx.fillStyle = '#22c55e';
             ctx.beginPath();
-            ctx.arc(rx, ry, midR, 0, Math.PI * 2);
-            ctx.strokeStyle = 'rgba(13, 20, 28, 0.85)';
-            ctx.lineWidth = ringWidth + 2;
-            ctx.stroke();
-
-            ctx.beginPath();
-            ctx.arc(rx, ry, midR, 0, Math.PI * 2);
-            ctx.strokeStyle = '#556980';
-            ctx.lineWidth = ringWidth;
-            ctx.stroke();
+            ctx.arc(rx, ry, Math.max(1.6, sz * 0.25), 0, Math.PI * 2);
+            ctx.fill();
           }
 
           // 3. Active GPS Route Polyline (crisp sky-blue line with dark casing)
@@ -335,7 +323,7 @@ export const GpsMinimapHud: React.FC<GpsMinimapHudProps> = ({
           }
 
           // Destination pin or dynamic scale readout
-          const mapSpanKm = Math.max(1, Math.round((halfW * 2) / 1000));
+          const mapSpanKm = Math.max(1, Math.round(worldPxToKm(halfW * 2)));
           let nextDistText = `${mapSpanKm} km`;
           let badgeTone: 'scale' | 'gps' | 'parcel' = 'scale';
 
@@ -457,7 +445,7 @@ export const GpsMinimapHud: React.FC<GpsMinimapHudProps> = ({
         ref={distBadgeRef}
         className="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 rounded-md bg-[#111922]/85 border border-[#324354]/80 px-1.5 py-0.5 font-mono tabular-nums text-[9px] font-bold leading-none text-slate-200 whitespace-nowrap"
       >
-        3 km
+        {Math.max(1, Math.round(worldPxToKm(1640)))} km
       </span>
     </button>
   );

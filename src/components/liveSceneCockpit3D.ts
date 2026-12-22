@@ -24,6 +24,8 @@ import {
   HIGHWAY_MOP_RECT,
   LIVE_DEALERSHIPS,
   LUXURY_HOTEL_BUILDING_RECT,
+  MAIN_REGION_X_MAX,
+  MAIN_REGION_X_MIN,
   MC_DX,
   MC_DY,
   MORD_BUILDING_RECT,
@@ -38,7 +40,9 @@ import {
   PARENTS_HOME_WORLD_LAYOUT,
   ROAD_SPEED_SIGNS,
   Rect,
+  SEA_BEACH_Y_BOTTOM,
   SEA_BEACH_Y_TOP,
+  SEA_WATER_Y_BOTTOM,
   SEA_WATER_Y_TOP,
   SOUTH_BLVD_Y_BOTTOM,
   SOUTH_BLVD_Y_TOP,
@@ -54,13 +58,22 @@ import {
   WORLD_RIVERS,
   WORLD_ROAD_EVENTS,
   WORLD_ROADSIDE_LAYBYS,
-  WORLD_ROUNDABOUTS,
+  FORMER_ROUNDABOUT_JUNCTIONS,
   WORLD_SPEED_CAMERAS,
   WORLD_TOLL_BOOTHS,
   CAR_MEET_PARKING_RECT,
   CAR_MEET_ACCESS_ROAD_RECT,
   isPointInCityTunnel,
 } from '../game/liveWorld';
+import {
+  CITY_TRAFFIC_INTERSECTIONS,
+  getIntersectionSignalState,
+} from '../game/trafficSignals';
+import {
+  HECTOMETER_CORRIDORS,
+  HECTOMETER_SPACING_PX,
+  ROAD_POTHOLES,
+} from '../game/polishRoadDetails';
 import { CAR_MEET_BAY_SPECS } from '../game/carMeetSystem';
 import {
   RACE_TRACK_ACCESS_ROAD_RECT,
@@ -707,11 +720,11 @@ export function renderLiveWorldCockpit3D(
       }
     }
 
-    // Distant horizon mountain ridge parallax (scales stronger when closer to northern massifs!)
+    // Distant horizon mountain ridge parallax (scales stronger when closer to southern mountain massifs!)
     const nearMassif = WORLD_MOUNTAIN_MASSIFS.some(
-      (m) => Math.hypot(m.rect.x + m.rect.w / 2 - camX, m.rect.y + m.rect.h / 2 - camY) < 7500
+      (m) => Math.hypot(m.rect.x + m.rect.w / 2 - camX, m.rect.y + m.rect.h / 2 - camY) < 9500
     );
-    const mtnFactor = nearMassif || camY < 9000 ? 1.55 : 0.72;
+    const mtnFactor = nearMassif || camY > 34000 ? 1.55 : 0.72;
     ctx.fillStyle =
       lighting.phase === 'night'
         ? '#0f172a'
@@ -758,14 +771,14 @@ export function renderLiveWorldCockpit3D(
   ctx.fillStyle = groundGrad;
   ctx.fillRect(-40, horizonY, cw + 80, chH - horizonY + 80);
 
-  // Baltic Sea & Beach on southern coast
-  if (camY > 36500) {
+  // Baltic Sea & Beach on northern coast
+  if (camY < 8500) {
     drawGroundRect(
-      { x: 0, y: SEA_BEACH_Y_TOP, w: 56800, h: SEA_WATER_Y_TOP - SEA_BEACH_Y_TOP },
+      { x: MAIN_REGION_X_MIN, y: SEA_BEACH_Y_TOP, w: MAIN_REGION_X_MAX - MAIN_REGION_X_MIN, h: SEA_BEACH_Y_BOTTOM - SEA_BEACH_Y_TOP },
       lighting.phase === 'night' ? '#474337' : '#d6c192'
     );
     drawGroundRect(
-      { x: 0, y: SEA_WATER_Y_TOP, w: 56800, h: 4200 },
+      { x: MAIN_REGION_X_MIN, y: SEA_WATER_Y_TOP, w: MAIN_REGION_X_MAX - MAIN_REGION_X_MIN, h: SEA_WATER_Y_BOTTOM - SEA_WATER_Y_TOP },
       lighting.phase === 'night' ? '#082f49' : '#0284c7'
     );
   }
@@ -1099,52 +1112,166 @@ export function renderLiveWorldCockpit3D(
     drawGroundRect(g.rampDockBox, 'rgba(168, 85, 247, 0.18)', '#c084fc', 2.0);
   }
 
-  // Roundabouts
-  for (const rb of WORLD_ROUNDABOUTS) {
-    if (Math.hypot(rb.x - camX, rb.y - camY) > MAX_VIEW_DIST + rb.outerRadius) continue;
-    const segs = 20;
-    const outerPts: CamPt[] = [];
-    for (let i = 0; i < segs; i++) {
-      const a = (i / segs) * Math.PI * 2;
-      outerPts.push(toCam(rb.x + Math.cos(a) * rb.outerRadius, rb.y + Math.sin(a) * rb.outerRadius));
-    }
-    const clippedOuter = clipPolygonNearZ(outerPts);
-    if (clippedOuter.length >= 3) {
+  // Former roundabouts rendered as flat signalized intersection asphalt aprons (zero central islands!)
+  for (const jn of FORMER_ROUNDABOUT_JUNCTIONS) {
+    if (Math.hypot(jn.x - camX, jn.y - camY) > MAX_VIEW_DIST + jn.outerRadius) continue;
+    const half = Math.round(jn.outerRadius * 0.92);
+    drawGroundRect(
+      { x: jn.x - half, y: jn.y - half, w: half * 2, h: half * 2 },
+      asphaltColor,
+      'rgba(226, 232, 240, 0.5)',
+      1.6
+    );
+  }
+
+  // 3D Polish Potholes (ubytki w drodze / dziury) on road surface ahead
+  for (let i = 0; i < ROAD_POTHOLES.length; i++) {
+    const ph = ROAD_POTHOLES[i];
+    if (Math.hypot(ph.x - camX, ph.y - camY) > 1050) continue;
+    const cp = toCam(ph.x, ph.y);
+    if (cp.fwd < 18 || cp.fwd > 1000) continue;
+    const sp = proj(cp.lat, 0, cp.fwd);
+    const scaleP = focal / Math.max(40, cp.fwd);
+    const rx = Math.max(2, ph.rx * scaleP * 0.95);
+    const ry = Math.max(1.2, ph.ry * scaleP * 0.42);
+    ctx.save();
+    ctx.fillStyle = ph.depth === 'deep' ? '#090d16' : '#1e293b';
+    ctx.beginPath();
+    ctx.ellipse(sp.x, sp.y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (ph.hasPuddle) {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
       ctx.beginPath();
-      clippedOuter.forEach((pt, idx) => {
-        const sp = proj(pt.lat, 0, pt.fwd);
-        if (idx === 0) ctx.moveTo(sp.x, sp.y);
-        else ctx.lineTo(sp.x, sp.y);
-      });
-      ctx.closePath();
-      ctx.fillStyle = asphaltColor;
+      ctx.ellipse(sp.x, sp.y, rx * 0.58, ry * 0.55, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 1.5;
+    }
+    ctx.restore();
+  }
+
+  // 3D Polish Traffic Light Poles at nearby signalized intersections (CITY_TRAFFIC_INTERSECTIONS)
+  for (const jn of CITY_TRAFFIC_INTERSECTIONS) {
+    if (Math.hypot(jn.xCenter - camX, jn.yCenter - camY) > 1350) continue;
+    const sig = getIntersectionSignalState(jn, nowSec);
+    const corners: Array<{ x: number; y: number; color: 'green' | 'yellow' | 'red' | 'red_yellow' }> = [
+      { x: jn.xLeft - 14, y: jn.yTop - 14, color: sig.ew },
+      { x: jn.xRight + 14, y: jn.yBot + 14, color: sig.ew },
+      { x: jn.xRight + 14, y: jn.yTop - 14, color: sig.ns },
+      { x: jn.xLeft - 14, y: jn.yBot + 14, color: sig.ns },
+    ];
+    for (const c of corners) {
+      const cp = toCam(c.x, c.y);
+      if (cp.fwd < 28 || cp.fwd > 1250) continue;
+      const base = proj(cp.lat, 0, cp.fwd);
+      const top = proj(cp.lat, 68, cp.fwd);
+      const poleH = Math.max(10, base.y - top.y);
+      const boxW = Math.max(4, poleH * 0.14);
+      const boxH = Math.max(10, poleH * 0.34);
+      ctx.save();
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = Math.max(1.2, boxW * 0.35);
+      ctx.beginPath();
+      ctx.moveTo(base.x, base.y);
+      ctx.lineTo(top.x, top.y);
       ctx.stroke();
-    }
-    const innerPts: CamPt[] = [];
-    for (let i = 0; i < segs; i++) {
-      const a = (i / segs) * Math.PI * 2;
-      innerPts.push(toCam(rb.x + Math.cos(a) * rb.islandRadius, rb.y + Math.sin(a) * rb.islandRadius));
-    }
-    const clippedInner = clipPolygonNearZ(innerPts);
-    if (clippedInner.length >= 3) {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(top.x - boxW / 2, top.y, boxW, boxH);
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 0.8;
+      ctx.strokeRect(top.x - boxW / 2, top.y, boxW, boxH);
+      const r = Math.max(1.3, boxW * 0.32);
+      const isRed = c.color === 'red' || c.color === 'red_yellow';
+      const isYel = c.color === 'yellow' || c.color === 'red_yellow';
+      const isGrn = c.color === 'green';
+      ctx.fillStyle = isRed ? '#ef4444' : '#3b0707';
       ctx.beginPath();
-      clippedInner.forEach((pt, idx) => {
-        const sp = proj(pt.lat, 0, pt.fwd);
-        if (idx === 0) ctx.moveTo(sp.x, sp.y);
-        else ctx.lineTo(sp.x, sp.y);
-      });
-      ctx.closePath();
-      ctx.fillStyle = '#3b7a3c';
+      ctx.arc(top.x, top.y + boxH * 0.22, r, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = isYel ? '#facc15' : '#3f2e05';
+      ctx.beginPath();
+      ctx.arc(top.x, top.y + boxH * 0.5, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = isGrn ? '#22c55e' : '#052e16';
+      ctx.beginPath();
+      ctx.arc(top.x, top.y + boxH * 0.78, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
   }
 
-  // Lane markings (true 3D perspective dashed center lines & crisp edge lines) for nearby roads
+  // 3D Roadside Polish U-1a Hectometer Posts every ~100 m
+  for (const cor of HECTOMETER_CORRIDORS) {
+    if (cor.orientation === 'h') {
+      if (Math.abs(cor.fixedCoord - camY) > 900) continue;
+      const s = Math.max(cor.start, Math.floor((camX - 900) / HECTOMETER_SPACING_PX) * HECTOMETER_SPACING_PX);
+      const e = Math.min(cor.end, camX + 900);
+      for (let px = s; px <= e; px += HECTOMETER_SPACING_PX) {
+        const cp = toCam(px, cor.fixedCoord);
+        if (cp.fwd < 28 || cp.fwd > 950) continue;
+        const b = proj(cp.lat, 0, cp.fwd);
+        const t = proj(cp.lat, 20, cp.fwd);
+        const ph = Math.max(4, b.y - t.y);
+        const pw = Math.max(2, ph * 0.28);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(b.x - pw / 2, t.y, pw, ph);
+        ctx.fillStyle = cor.badgeColor;
+        ctx.fillRect(b.x - pw * 0.75, t.y - pw * 0.9, pw * 1.5, pw * 0.95);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(b.x - pw / 2, t.y + ph * 0.28, pw, ph * 0.22);
+      }
+    } else {
+      if (Math.abs(cor.fixedCoord - camX) > 900) continue;
+      const s = Math.max(cor.start, Math.floor((camY - 900) / HECTOMETER_SPACING_PX) * HECTOMETER_SPACING_PX);
+      const e = Math.min(cor.end, camY + 900);
+      for (let py = s; py <= e; py += HECTOMETER_SPACING_PX) {
+        const cp = toCam(cor.fixedCoord, py);
+        if (cp.fwd < 28 || cp.fwd > 950) continue;
+        const b = proj(cp.lat, 0, cp.fwd);
+        const t = proj(cp.lat, 20, cp.fwd);
+        const ph = Math.max(4, b.y - t.y);
+        const pw = Math.max(2, ph * 0.28);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(b.x - pw / 2, t.y, pw, ph);
+        ctx.fillStyle = cor.badgeColor;
+        ctx.fillRect(b.x - pw * 0.75, t.y - pw * 0.9, pw * 1.5, pw * 0.95);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(b.x - pw / 2, t.y + ph * 0.28, pw, ph * 0.22);
+      }
+    }
+  }
+
+  // P-10 crosswalks, P-14 stop bars & P-4 double solid approach lines at nearby signalized intersections
+  for (const jn of CITY_TRAFFIC_INTERSECTIONS) {
+    if (Math.hypot(jn.xCenter - camX, jn.yCenter - camY) > 1200) continue;
+    const halfW = (jn.xRight - jn.xLeft) / 2;
+    const halfH = (jn.yBot - jn.yTop) / 2;
+    // P-14 white stop bars
+    drawGroundRect({ x: jn.xLeft - 14, y: jn.yTop + 8, w: 4.5, h: halfH - 12 }, 'rgba(248,250,252,0.92)');
+    drawGroundRect({ x: jn.xRight + 10, y: jn.yCenter + 4, w: 4.5, h: halfH - 12 }, 'rgba(248,250,252,0.92)');
+    drawGroundRect({ x: jn.xLeft + 8, y: jn.yTop - 14, w: halfW - 12, h: 4.5 }, 'rgba(248,250,252,0.92)');
+    drawGroundRect({ x: jn.xCenter + 4, y: jn.yBot + 10, w: halfW - 12, h: 4.5 }, 'rgba(248,250,252,0.92)');
+    // P-4 double solid centerlines on approaches
+    drawGroundRect({ x: jn.xLeft - 110, y: jn.yCenter - 3.5, w: 68, h: 2 }, 'rgba(248,250,252,0.9)');
+    drawGroundRect({ x: jn.xLeft - 110, y: jn.yCenter + 1.5, w: 68, h: 2 }, 'rgba(248,250,252,0.9)');
+    drawGroundRect({ x: jn.xRight + 42, y: jn.yCenter - 3.5, w: 68, h: 2 }, 'rgba(248,250,252,0.9)');
+    drawGroundRect({ x: jn.xRight + 42, y: jn.yCenter + 1.5, w: 68, h: 2 }, 'rgba(248,250,252,0.9)');
+    drawGroundRect({ x: jn.xCenter - 3.5, y: jn.yTop - 110, w: 2, h: 68 }, 'rgba(248,250,252,0.9)');
+    drawGroundRect({ x: jn.xCenter + 1.5, y: jn.yTop - 110, w: 2, h: 68 }, 'rgba(248,250,252,0.9)');
+    drawGroundRect({ x: jn.xCenter - 3.5, y: jn.yBot + 42, w: 2, h: 68 }, 'rgba(248,250,252,0.9)');
+    drawGroundRect({ x: jn.xCenter + 1.5, y: jn.yBot + 42, w: 2, h: 68 }, 'rgba(248,250,252,0.9)');
+    // P-10 zebra crosswalks
+    for (let py = jn.yTop + 12; py < jn.yBot - 12; py += 22) {
+      drawGroundRect({ x: jn.xLeft - 36, y: py, w: 20, h: 9 }, 'rgba(248,250,252,0.8)');
+      drawGroundRect({ x: jn.xRight + 16, y: py, w: 20, h: 9 }, 'rgba(248,250,252,0.8)');
+    }
+    for (let px = jn.xLeft + 12; px < jn.xRight - 12; px += 22) {
+      drawGroundRect({ x: px, y: jn.yTop - 36, w: 9, h: 20 }, 'rgba(248,250,252,0.8)');
+      drawGroundRect({ x: px, y: jn.yBot + 16, w: 9, h: 20 }, 'rgba(248,250,252,0.8)');
+    }
+  }
+
+  // Lane markings (true 3D perspective dashed/solid center lines & crisp edge lines) for nearby roads
   const lineCol = lighting.phase === 'night' ? 'rgba(241, 245, 249, 0.82)' : 'rgba(248, 250, 252, 0.92)';
-  const edgeLineCol = lighting.phase === 'night' ? 'rgba(226, 232, 240, 0.48)' : 'rgba(241, 245, 249, 0.65)';
+  const edgeLineCol = lighting.phase === 'night' ? 'rgba(226, 232, 240, 0.56)' : 'rgba(241, 245, 249, 0.72)';
   for (const rd of nearbyRoads) {
     const isEw = rd.w >= rd.h;
     if (isEw) {

@@ -6,6 +6,7 @@ import {
   EAST_CITY_ARTERIAL_2_RECT,
   FAR_SOUTH_Y_BOTTOM,
   FAR_SOUTH_Y_TOP,
+  FORMER_ROUNDABOUT_JUNCTIONS,
   SOUTH_BLVD_Y_BOTTOM,
   SOUTH_BLVD_Y_TOP,
   STREET_Y_BOTTOM,
@@ -182,6 +183,23 @@ export const CITY_TRAFFIC_INTERSECTIONS: CityTrafficIntersection[] = [
     hasS2RightArrow: true,
     hasS3DirectionalArrows: true,
   },
+  // All 15 former roundabouts converted into full Polish signalized intersections
+  ...FORMER_ROUNDABOUT_JUNCTIONS.map((jn, idx): CityTrafficIntersection => {
+    const half = Math.round(jn.outerRadius * 0.78);
+    return {
+      id: jn.id,
+      label: jn.name,
+      xCenter: jn.x,
+      xLeft: jn.x - half,
+      xRight: jn.x + half,
+      yTop: jn.y - half,
+      yBot: jn.y + half,
+      yCenter: jn.y,
+      phaseOffsetSec: (idx * 2.7) % 18,
+      hasS2RightArrow: true,
+      hasS3DirectionalArrows: true,
+    };
+  }),
 ];
 
 /**

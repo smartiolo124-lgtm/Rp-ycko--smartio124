@@ -13,6 +13,10 @@ import {
   RealisticAmbientLedStrip,
   resolveAmbientForTimeOfDay,
 } from './AmbientLedEffects';
+import {
+  computeVehicleDashboardWarnings,
+  DashboardWarningLightsStrip,
+} from './DrivingCockpitAndTouchHUD';
 
 export type PolishRoadType = 'city' | 'national' | 'village' | 'highway';
 export type DriveStyle = 'eco' | 'normal' | 'sport';
@@ -105,6 +109,7 @@ export interface DriverCockpitOverlayProps {
     subtitle: string;
     immobilized: boolean;
   } | null;
+  currentDate?: string;
 }
 
 interface BrandCockpitProfile {
@@ -749,6 +754,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   passengerCompanion = null,
   onToggleCompanionMenu,
   crashAlert = null,
+  currentDate,
 }) => {
   const resolvedHasDriveModes = hasDriveModes ?? carHasFactoryDriveModes(car);
   const ambientCaps = getCarAmbientLightingCapabilities(car);
@@ -858,6 +864,13 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   const isFuelEmpty = clampedFuelPct <= 0.5;
   const isFuelReserve = clampedFuelPct <= 15;
   const isElectricVeh = Boolean(car.motoSpec?.isElectric);
+  const dashWarnings = computeVehicleDashboardWarnings({
+    car,
+    fuelPct: clampedFuelPct,
+    techPct: car.techPct,
+    engineTempC,
+    currentDate,
+  });
 
   const renderTopDigitalCluster = (showAlerts: boolean) => {
     if (!cockpit3DLayout) return null;
@@ -1001,6 +1014,14 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
             )}
           </div>
         </div>
+
+        {dashWarnings.length > 0 && (
+          <DashboardWarningLightsStrip
+            warnings={dashWarnings}
+            compact
+            onClickFuel={onCallRoadsideFuel}
+          />
+        )}
 
         {showAlerts &&
           (fcwWarning || evasiveActive || popsBangsActive || (adas.hasIsaTsr && isOverSpeedLimit)) && (
@@ -1437,7 +1458,14 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
         )}
 
         {/* Compact Live Driving Telemetry & Controls Strip over Custom Cockpit */}
-        <div className="absolute inset-x-0 bottom-1.5 px-2 flex justify-center">
+        <div className="absolute inset-x-0 bottom-1.5 px-2 flex flex-col items-center gap-1">
+          {dashWarnings.length > 0 && (
+            <DashboardWarningLightsStrip
+              warnings={dashWarnings}
+              compact
+              onClickFuel={onCallRoadsideFuel}
+            />
+          )}
           <div className="pointer-events-auto flex items-center gap-2 sm:gap-3 rounded-xl border border-white/15 bg-slate-950/88 backdrop-blur-md px-2.5 sm:px-3.5 py-1.5 text-white shadow-xl max-w-full overflow-x-auto">
             <div className="flex items-baseline gap-1 shrink-0">
               <span
@@ -1866,6 +1894,15 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                 )}
               </div>
             </div>
+
+            {dashWarnings.length > 0 && (
+              <DashboardWarningLightsStrip
+                warnings={dashWarnings}
+                compact
+                onClickFuel={onCallRoadsideFuel}
+                className="mb-1"
+              />
+            )}
 
             {/* RPM LED Strip */}
             <div className="h-1.5 w-full rounded-sm bg-slate-900 border border-slate-800 overflow-hidden flex gap-0.5 p-[1px] mb-1">
@@ -2831,6 +2868,15 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                   )}
                 </div>
               </div>
+
+              {dashWarnings.length > 0 && (
+                <DashboardWarningLightsStrip
+                  warnings={dashWarnings}
+                  compact
+                  onClickFuel={onCallRoadsideFuel}
+                  className="mb-0.5"
+                />
+              )}
 
               {/* Brand Gauge Cluster */}
               {profile.key === 'porsche' || profile.key === 'ferrari' ? (

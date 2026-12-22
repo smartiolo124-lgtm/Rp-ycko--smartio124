@@ -637,7 +637,12 @@ import {
 import { SchoolInteriorModal } from './SchoolInteriorModal';
 import { AutoCentrumModal } from './AutoCentrumModal';
 import { MotoCenterModal } from './moto/MotoCenterModal';
-import { formatServiceDuration, isCarInWorkshopQueue } from '../game/carService';
+import {
+  applyVehicleSpontaneousBreakdown,
+  evaluateSpontaneousBreakdownRisk,
+  formatServiceDuration,
+  isCarInWorkshopQueue,
+} from '../game/carService';
 import { HideoutView } from './HideoutView';
 import {
   CarCashStashModal,
@@ -646,6 +651,7 @@ import {
   UnderBedCashModal,
 } from './HomeStorageModals';
 import { InteractiveAtmTerminalModal } from './InteractiveAtmTerminalModal';
+import { AnimatedFinancialModal } from './ui/AnimatedFinancialModal';
 import {
   HomeBedSleepModal,
   InventoryModal,
@@ -732,6 +738,8 @@ import {
   VEHICLE_PHOTOS_CHANGED_EVENT,
 } from '../game/vehiclePhotosDb';
 import { DziuplaDriveInModal } from './DziuplaDriveInModal';
+import { MissingVehiclePhotosPromptModal } from './MissingVehiclePhotosPromptModal';
+import { getPotholeAtPoint } from '../game/polishRoadDetails';
 import {
   ActiveCarjackingScene,
   ActiveForcedRideState,
@@ -1708,6 +1716,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [drivingControlsSettings, setDrivingControlsSettings] = useState<DrivingControlsSettings>(() =>
     loadDrivingControlsSettings()
   );
+  const drivingControlsRef = useRef<DrivingControlsSettings>(drivingControlsSettings);
+  drivingControlsRef.current = drivingControlsSettings;
+  const gasPedalSmoothRef = useRef<number>(0);
   const [cameraPanelOpen, setCameraPanelOpen] = useState<boolean>(false);
   const leftMirrorCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const centerMirrorCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1715,11 +1726,15 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
   const activeOwnedCarId = activeOwnedCar?.id || 'default';
   const [sceneryPhotosRev, setSceneryPhotosRev] = useState<number>(0);
+  const [sceneryPhotosLoaded, setSceneryPhotosLoaded] = useState<boolean>(false);
 
   useEffect(() => {
     let active = true;
     void preloadAllVehicleSceneryMedia().then(() => {
-      if (active) setSceneryPhotosRev((v) => v + 1);
+      if (active) {
+        setSceneryPhotosLoaded(true);
+        setSceneryPhotosRev((v) => v + 1);
+      }
     });
     const onPhotosChanged = () => {
       void preloadAllVehicleSceneryMedia().then(() => {
@@ -1754,6 +1769,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
   const handleChangeDrivingControlsSettings = (next: DrivingControlsSettings) => {
     setDrivingControlsSettings(next);
+    drivingControlsRef.current = next;
     saveDrivingControlsSettings(next);
   };
 
@@ -1905,6 +1921,39 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         showToast(
           'err',
           '⛽ Brak paliwa w baku! Silnik nie odpali — wezwij pomoc drogową z paliwem lub wysiądź.'
+        );
+        return;
+      }
+      if (activeCar?.damageState?.immobilized) {
+        engineRunningRef.current = false;
+        setEngineRunning(false);
+        setIgnitionCranking(false);
+        carEngineAudio.unlockFromGesture();
+        playLiveSfx('turn_tick');
+        showToast(
+          'err',
+          '⛔ Pojazd jest unieruchomiony po wypadku/awarii! Wezwij Pomoc Drogową lub odholuj do warsztatu.'
+        );
+        return;
+      }
+      if (activeCar?.damageState?.engineDisabled) {
+        engineRunningRef.current = false;
+        setEngineRunning(false);
+        carEngineAudio.unlockFromGesture();
+        carEngineAudio.triggerStarterCrank(activeCar, engineTempRef.current);
+        liveEngineRpmRef.current = 320;
+        setIgnitionCranking(true);
+        if (ignitionCrankTimerRef.current !== null) {
+          window.clearTimeout(ignitionCrankTimerRef.current);
+        }
+        ignitionCrankTimerRef.current = window.setTimeout(() => {
+          setIgnitionCranking(false);
+          ignitionCrankTimerRef.current = null;
+          liveEngineRpmRef.current = 0;
+        }, 720);
+        showToast(
+          'err',
+          '🔧 Rozrusznik kręci, ale silnik nie odpala (awaria mechaniczna)! Sprawdź kontrolki i wezwij Pomoc Drogową.'
         );
         return;
       }
@@ -2306,6 +2355,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const lastSeatbeltCheckMsRef = useRef<number>(0);
   const lastSeatbeltBeepMsRef = useRef<number>(0);
   const lastEngineOffHintMsRef = useRef<number>(0);
+  const lastSpontaneousCheckMsRef = useRef<number>(0);
+  const lastSpontaneousBreakdownMsRef = useRef<number>(0);
 
   const handleToggleSeatbelt = () => {
     const chMode = charRef.current.mode;
@@ -10825,12 +10876,36 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           curBrandSysTick.modes.find((m) => m.id === activeModeIdRef.current) ||
           curBrandSysTick.modes[0];
         const gearboxNowTick = gearboxRef.current;
-        const engineOnTick = engineRunningRef.current;
+        if (engineRunningRef.current && activeCarNow?.damageState?.engineDisabled) {
+          engineRunningRef.current = false;
+          setEngineRunning(false);
+        }
+        const engineOnTick = engineRunningRef.current && !activeCarNow?.damageState?.engineDisabled;
+        const techNow = activeCarNow?.techPct ?? 100;
+        const activeFaultsNow = activeCarNow?.faults ?? [];
+        const hasSeverePowerFault = activeFaultsNow.some(
+          (f) => f.severity === 'wysoka' && (f.area === 'Silnik' || f.area === 'Skrzynia / Sprzęgło')
+        );
+        const isLimpMode =
+          techNow < 45 ||
+          engineTempRef.current >= 110 ||
+          (hasSeverePowerFault && techNow < 72);
+        const damagePowerMult = activeCarNow?.damageState?.engineDisabled
+          ? 0
+          : isLimpMode
+            ? clamp(0.45 + (techNow / 100) * 0.45, 0.42, 0.78)
+            : techNow < 75
+              ? clamp(0.84 + ((techNow - 45) / 30) * 0.16, 0.84, 1.0)
+              : 1.0;
+        const damageTopCapMult = isLimpMode
+          ? clamp(0.48 + (techNow / 100) * 0.4, 0.45, 0.72)
+          : 1.0;
         const modeAccelMult =
           (curBrandSysTick.hasDriveModes ? curBrandModeTick.accelMult : 1.0) *
           (gearboxNowTick === 'S' ? 1.16 : 1.0);
         const fuelPowerMult =
-          activeCarNow?.fuelQuality === 'premium' ? FUEL_QUALITY_SPECS.premium.powerBoostMult : 1;
+          (activeCarNow?.fuelQuality === 'premium' ? FUEL_QUALITY_SPECS.premium.powerBoostMult : 1) *
+          damagePowerMult;
         const motoMeta = activeCarNow?.motoSpec;
         const carPhysSpec =
           !motoMeta && activeCarNow ? resolveVehiclePhysicsSpec({ car: activeCarNow }) : null;
@@ -10843,12 +10918,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           motoMeta?.motoCategory === 'enduro' ||
           motoMeta?.motoCategory === 'electric_cross' ||
           motoMeta?.motoCategory === 'quad';
-        const baseTopSpeedKmh = motoMeta?.topSpeedKmh
+        const baseTopSpeedKmh = (motoMeta?.topSpeedKmh
           ? motoMeta.topSpeedKmh * fuelPowerMult
           : carPhysSpec
             ? carPhysSpec.computedTopSpeedKmh
-            : clamp(110 + (carHp - 60) * 0.45, 110, 320);
-        const baseTopForwardPx = clamp(baseTopSpeedKmh / DRIVE_PX_TO_KMH, 70, 1650);
+            : clamp(110 + (carHp - 60) * 0.45, 110, 320)) * damageTopCapMult;
+        const baseTopForwardPx = clamp(baseTopSpeedKmh / DRIVE_PX_TO_KMH, 45, 1650);
         const customLimNow = customSpeedLimitRef.current;
         const limitMaxPx =
           !inRaceTrackNow && customLimNow !== null
@@ -10877,7 +10952,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               : isOffroadMoto
                 ? 1.3
                 : 2.15;
-        const surfaceGripMult = onTrackGravel ? 0.64 : onPavedRoad ? 1 : onDirtTrack ? 0.76 : 0.56;
+        const surfaceGripMult =
+          (onTrackGravel ? 0.64 : onPavedRoad ? 1 : onDirtTrack ? 0.76 : 0.56) *
+          (activeCarNow?.damageState?.wheelsDamaged ? 0.68 : 1);
         const maxForwardPx = Math.min(surfaceTopCapPx, limitMaxPx);
         const externalCapKmh = maxForwardPx * DRIVE_PX_TO_KMH;
         const maxReversePx =
@@ -10997,8 +11074,29 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             if (Math.abs(drv.speed) <= decel) drv.speed = 0;
             else drv.speed -= Math.sign(drv.speed) * decel;
           } else {
-            const steerFluidityRate = 15 - cannabisSmoothIntensityRef.current * 6.8;
+            const absSpeedKmhSteer = Math.abs(drv.speedKmh || Math.abs(drv.speed) * DRIVE_PX_TO_KMH);
+            const speedSteerSmooth =
+              absSpeedKmhSteer <= 20
+                ? 1.0
+                : clamp(1 / (1 + (absSpeedKmhSteer - 20) / 85), 0.3, 1.0);
+            const steerFluidityRate =
+              (15 - cannabisSmoothIntensityRef.current * 6.8) * speedSteerSmooth;
             drv.steerInput += (targetSteer - drv.steerInput) * Math.min(1, manualDt * steerFluidityRate);
+
+            // Smooth throttle pedal response based on selected mode (Łagodny 30% / Średni 55% / Wysoki 100%)
+            const throttleModeNow = drivingControlsRef.current?.throttleResponse ?? 'high';
+            const throttleMaxScale =
+              throttleModeNow === 'gentle' ? 0.3 : throttleModeNow === 'medium' ? 0.55 : 1.0;
+            const targetGasVal = gasPressed ? throttleMaxScale : 0;
+            const gasRampRate =
+              throttleModeNow === 'gentle'
+                ? gasPressed ? 2.4 : 6.0
+                : throttleModeNow === 'medium'
+                  ? gasPressed ? 4.8 : 7.5
+                  : gasPressed ? 12.0 : 10.0;
+            gasPedalSmoothRef.current +=
+              (targetGasVal - gasPedalSmoothRef.current) * Math.min(1, manualDt * gasRampRate);
+            if (!gasPressed && gasPedalSmoothRef.current < 0.01) gasPedalSmoothRef.current = 0;
 
             if (gasPressed && !engineOnTick && nowMs - lastEngineOffHintMsRef.current > 3500) {
               lastEngineOffHintMsRef.current = nowMs;
@@ -11066,7 +11164,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         : activeStyleSpec.id === 'aggressive'
                           ? 'sport'
                           : 'normal';
-                const simGas = gasPressed ? 1.0 : 0;
+                const simGas = gasPressed ? gasPedalSmoothRef.current : 0;
                 const simBrake = brakeRevPressed
                   ? gearboxNowTick === 'R'
                     ? 1.0
@@ -11142,7 +11240,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       brakingNow = true;
                       drv.speed = Math.max(0, drv.speed - 560 * activeStyleSpec.brakeMult * wxBrake * manualDt);
                     } else {
-                      drv.speed = Math.max(maxReversePx, drv.speed - 210 * activeStyleSpec.accelMult * modeAccelMult * manualDt);
+                      const revThrottle = Math.max(0.15, gasPedalSmoothRef.current);
+                      drv.speed = Math.max(maxReversePx, drv.speed - 210 * revThrottle * activeStyleSpec.accelMult * modeAccelMult * manualDt);
                     }
                   } else {
                     const coastR = 130 * surfaceDragMult * manualDt;
@@ -11157,7 +11256,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     brakingNow = true;
                     drv.speed = Math.max(maxForwardPx, drv.speed - 320 * activeStyleSpec.brakeMult * wxBrake * manualDt);
                   } else {
-                    drv.speed = Math.min(maxForwardPx, drv.speed + accelRate * manualDt);
+                    const fwdThrottle = Math.max(0.1, gasPedalSmoothRef.current);
+                    drv.speed = Math.min(maxForwardPx, drv.speed + accelRate * fwdThrottle * manualDt);
                   }
                 } else if (brakeRevPressed) {
                   if (drv.speed > 10) {
@@ -11185,13 +11285,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             const absSpeed = Math.abs(drv.speed);
             if (absSpeed > 2.4) {
               const steerDir = drv.speed >= 0 ? 1 : -1;
-              // True Ackermann speed-scaled turning + progressive high-speed damping for stable fast driving
+              // True Ackermann speed-scaled turning + progressive damping starting from 20 km/h
+              // so high-speed driving feels realistic and avoids twitchy/rapid turns.
               const speedTurnFactor = Math.min(1, absSpeed / 44);
-              const absSpeedKmhNow = Math.abs(drv.speedKmh || absSpeed * 0.45);
+              const absSpeedKmhNow = Math.abs(drv.speedKmh || absSpeed * DRIVE_PX_TO_KMH);
               const highSpeedDamp =
-                absSpeedKmhNow <= 45
+                absSpeedKmhNow <= 20
                   ? 1.0
-                  : clamp(1 / (1 + Math.pow((absSpeedKmhNow - 45) / 92, 1.35)), 0.28, 1.0);
+                  : clamp(1 / (1 + Math.pow((absSpeedKmhNow - 20) / 42, 1.18)), 0.12, 1.0);
               const wxSteerGrip = 0.78 + 0.22 * driveWeatherNow.roadGripMult;
               const intox = sNow.intoxicationLevel || 0;
               const simPhaseMs = simNowSec * 1000;
@@ -11647,6 +11748,47 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           drv.distAccumPx += moved;
           drv.braking = brakingNow;
           drv.reversing = drv.speed < -5;
+          // Tactile suspension bump, speed scrub & rare tire/suspension wear on deep high-speed potholes
+          const holeImpactSpeedKmh = Math.abs(drv.speed) * DRIVE_PX_TO_KMH;
+          if (holeImpactSpeedKmh > 18) {
+            const hitHole = getPotholeAtPoint(drv.x, drv.y, 11);
+            if (hitHole) {
+              const nowMs = performance.now();
+              const lastBumpMs = (drv as { _lastPotholeMs?: number })._lastPotholeMs ?? 0;
+              if (nowMs - lastBumpMs > 900) {
+                (drv as { _lastPotholeMs?: number })._lastPotholeMs = nowMs;
+                const scrub = hitHole.depth === 'deep' ? 0.94 : hitHole.depth === 'medium' ? 0.965 : 0.985;
+                drv.speed *= scrub;
+                playLiveSfx('door_close');
+                if (
+                  hitHole.depth === 'deep' &&
+                  holeImpactSpeedKmh >= 68 &&
+                  !activeTrackRental &&
+                  activeCarNow &&
+                  Math.random() < (activeCarNow.config?.isLowered ? 0.22 : 0.14)
+                ) {
+                  const prevTire = activeCarNow.tireHealthPct ?? 100;
+                  const prevTech = activeCarNow.techPct ?? 100;
+                  const nextTire = clamp(Math.round(prevTire - 2), 10, 100);
+                  const nextTech = clamp(Math.round(prevTech - 1), 10, 100);
+                  const nextOwnedCars = (saveRef.current.ownedCars || []).map((c) =>
+                    c.id === activeCarNow.id
+                      ? { ...c, tireHealthPct: nextTire, techPct: nextTech }
+                      : c
+                  );
+                  const nextSaveHole = { ...saveRef.current, ownedCars: nextOwnedCars };
+                  saveRef.current = nextSaveHole;
+                  onUpdateSaveRef.current(nextSaveHole);
+                  if (nextTire < 55 || nextTech < 45) {
+                    showToast(
+                      'err',
+                      `🕳️ Mocne uderzenie w dziurę (${Math.round(holeImpactSpeedKmh)} km/h)! Opony: ${nextTire}%, stan: ${nextTech}%.`
+                    );
+                  }
+                }
+              }
+            }
+          }
           drv.speedKmh = Math.round(Math.abs(drv.speed) * DRIVE_PX_TO_KMH);
           drv.gear = drv.speed < -5 ? 'R' : drv.speed > 5 ? 'D' : 'P';
 
@@ -12985,7 +13127,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           ? 0
           : ch.mode === 'manual_drive'
             ? gasPressed
-              ? 1
+              ? gasPedalSmoothRef.current
               : brakeRevPressed && drv.speed < -2
                 ? 0.65
                 : 0
@@ -13049,21 +13191,33 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           const rpmLoadFactor =
             clamp(liveEngineRpmRef.current / Math.max(4000, effectiveMaxRpm), 0, 1) * 0.55 +
             throttleNow * 0.65;
+          const activeCarTech = activeCarNow.techPct ?? 100;
+          const hasCoolingFault = (activeCarNow.faults || []).some(
+            (f) => f.description.toLowerCase().includes('chłodz') || f.description.toLowerCase().includes('pompy wody')
+          );
+          const extremeThermalAbuse =
+            !isPureEvThermal &&
+            !isHybridEvGlide &&
+            (hasCoolingFault || (activeCarTech <= 40 && rpmLoadFactor > 0.72));
           if (engineOnTick) {
+            const overheatCeiling = hasCoolingFault ? 114 : activeCarTech <= 32 ? 113 : 107;
             const targetOpTemp = isPureEvThermal
               ? clamp(ambientC + 16 + rpmLoadFactor * 14, 24, 46)
               : isHybridEvGlide
                 ? clamp(ambientC + 28, 36, 78)
-                : acousticProf.category === 'diesel'
-                  ? 89
-                  : 90;
+                : extremeThermalAbuse
+                  ? clamp(94 + rpmLoadFactor * 20, 96, overheatCeiling)
+                  : acousticProf.category === 'diesel'
+                    ? 89
+                    : 90;
             const warmRate = isPureEvThermal
               ? 0.65
               : isHybridEvGlide
                 ? -0.25
                 : (acousticProf.category === 'diesel' ? 1.15 : 1.75) *
                   (0.65 + rpmLoadFactor * 1.45) *
-                  (effectiveDriveStyle === 'sport' ? 1.2 : 1.0);
+                  (effectiveDriveStyle === 'sport' ? 1.2 : 1.0) *
+                  (hasCoolingFault ? 1.4 : 1.0);
             if (warmRate >= 0 && engineTempRef.current < targetOpTemp) {
               engineTempRef.current = Math.min(targetOpTemp, engineTempRef.current + manualDt * warmRate);
             } else if (engineTempRef.current > targetOpTemp) {
@@ -13073,6 +13227,58 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             const coolFloor = clamp(ambientC + 6, 8, 32);
             if (engineTempRef.current > coolFloor) {
               engineTempRef.current = Math.max(coolFloor, engineTempRef.current - manualDt * 0.45);
+            }
+          }
+
+          // Rare extreme-case spontaneous breakdown evaluator (checked every ~2.5s with >=75s cooldown; never triggers on healthy cars)
+          if (
+            !activeTrackRental &&
+            engineOnTick &&
+            !pausedForModal &&
+            nowMs - lastSpontaneousCheckMsRef.current >= 2500
+          ) {
+            const elapsedCheckSec =
+              lastSpontaneousCheckMsRef.current > 0
+                ? Math.min(4, (nowMs - lastSpontaneousCheckMsRef.current) / 1000)
+                : 2.5;
+            lastSpontaneousCheckMsRef.current = nowMs;
+            if (nowMs - lastSpontaneousBreakdownMsRef.current >= 75000) {
+              const breakdownRisk = evaluateSpontaneousBreakdownRisk({
+                car: activeCarNow,
+                engineTempC: engineTempRef.current,
+                speedKmh: drv.speedKmh,
+                throttle: throttleNow,
+                dtSec: elapsedCheckSec,
+                driveStyle: drivingStyleRef.current,
+                isOffRoad: !onPavedRoad && !onDirtTrack,
+              });
+              if (
+                breakdownRisk.eligible &&
+                breakdownRisk.reason &&
+                Math.random() < breakdownRisk.probability
+              ) {
+                lastSpontaneousBreakdownMsRef.current = nowMs;
+                const outcome = applyVehicleSpontaneousBreakdown(activeCarNow, breakdownRisk.reason);
+                const nextCars = (saveRef.current.ownedCars || []).map((c) =>
+                  c.id === activeCarNow.id ? outcome.nextCar : c
+                );
+                const nextSaveBrk: SaveGame = {
+                  ...saveRef.current,
+                  ownedCars: nextCars,
+                };
+                saveRef.current = nextSaveBrk;
+                onUpdateSaveRef.current(nextSaveBrk);
+                playLiveSfx('alarm');
+                showToast('err', `${outcome.headline} ${outcome.detail}`);
+                if (outcome.stalledEngine) {
+                  engineRunningRef.current = false;
+                  setEngineRunning(false);
+                  setIgnitionCranking(false);
+                  carEngineAudio.triggerEngineShutoff(outcome.nextCar, engineTempRef.current);
+                  ch.mode = 'manual_drive';
+                  setCharModeHud('manual_drive');
+                }
+              }
             }
           }
         }
@@ -18715,6 +18921,67 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     };
   }, [vehicleTimeModeHud, onVehicleTimeModeChange]);
 
+  const [missingPhotosModalOpen, setMissingPhotosModalOpen] = useState(false);
+  const missingPhotosDismissedCarIdRef = useRef<string | null>(null);
+  const prevDrivingForPhotosRef = useRef<boolean>(false);
+
+  const activeDrivenCarMedia = useMemo(() => {
+    void sceneryPhotosRev;
+    if (!activeDrivenCar) return undefined;
+    return (
+      getCachedVehicleSceneryMedia(activeDrivenCar.id) ??
+      (activeDrivenCar.parentsVehicleId
+        ? getCachedVehicleSceneryMedia(activeDrivenCar.parentsVehicleId)
+        : undefined)
+    );
+  }, [activeDrivenCar, sceneryPhotosRev]);
+
+  const activeCarHasCockpitPhoto = Boolean(activeDrivenCarMedia?.cockpitDataUrl);
+  const activeCarHasTopDownPhoto = Boolean(activeDrivenCarMedia?.topDownDataUrl);
+
+  useEffect(() => {
+    const wasDriving = prevDrivingForPhotosRef.current;
+    prevDrivingForPhotosRef.current = isDrivingMode;
+
+    if (!isDrivingMode) {
+      if (missingPhotosModalOpen) setMissingPhotosModalOpen(false);
+      missingPhotosDismissedCarIdRef.current = null;
+      return;
+    }
+
+    if (
+      !sceneryPhotosLoaded ||
+      !activeDrivenCar ||
+      activeTrackRentalCar ||
+      inPrison ||
+      mordLukHud ||
+      save.legal?.activeHeavyArrestProcedure
+    ) {
+      return;
+    }
+
+    const needsPhotoPrompt = !activeCarHasCockpitPhoto || !activeCarHasTopDownPhoto;
+    if (!needsPhotoPrompt) return;
+
+    if (
+      (!wasDriving || missingPhotosDismissedCarIdRef.current !== activeDrivenCar.id) &&
+      missingPhotosDismissedCarIdRef.current !== activeDrivenCar.id
+    ) {
+      setMissingPhotosModalOpen(true);
+    }
+  }, [
+    isDrivingMode,
+    sceneryPhotosLoaded,
+    activeDrivenCar,
+    activeTrackRentalCar,
+    activeCarHasCockpitPhoto,
+    activeCarHasTopDownPhoto,
+    inPrison,
+    mordLukHud,
+    save.legal?.activeHeavyArrestProcedure,
+    missingPhotosModalOpen,
+  ]);
+
   const wasDrivingModeRef = useRef<boolean>(initialDrivingActive);
   useEffect(() => {
     if (isDrivingMode && !wasDrivingModeRef.current) {
@@ -22089,8 +22356,15 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                           subtitle: 'Pojazd uszkodzony',
                           immobilized: true,
                         }
-                      : null
+                      : activeDrivenCar.damageState?.engineDisabled
+                        ? {
+                            title: 'AWARIA SILNIKA',
+                            subtitle: 'Wezwij pomoc drogową lub odholuj do warsztatu',
+                            immobilized: false,
+                          }
+                        : null
                 }
+                currentDate={save.currentDate}
                 passengerCompanion={(() => {
                   const dpCockpit = ensureDatingPortalState(save);
                   const compNow = dpCockpit.activeCompanion;
@@ -22239,6 +22513,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     activeTrackRentalCar ? undefined : () => setOpenRoadsideFuelModal(true)
                   }
                   carMeetAppeal={getCarMeetAppealSummary(activeDrivenCar, save)}
+                  currentDate={save.currentDate}
                 />
               )}
               {driveHud.nonHomologatedOnPublicRoad && (
@@ -24320,6 +24595,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   seatbeltProgressPct={seatbeltProgressPct}
                   onToggleSeatbelt={!inPrison ? handleToggleSeatbelt : undefined}
                   carMeetAppeal={getCarMeetAppealSummary(activeDrivenCar, save)}
+                  currentDate={save.currentDate}
                   cameraMode={sceneryCameraMode}
                   cockpitCompactBar={sceneryCameraMode === 'cockpit_3d'}
                   onToggleCameraMode={handleToggleSceneryCamera}
@@ -24948,24 +25224,22 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         />
       )}
 
-      {openUnderBedModal && (
-        <UnderBedCashModal
-          save={save}
-          onUpdateSave={onUpdateSave}
-          onClose={() => setOpenUnderBedModal(false)}
-          onToast={showToast}
-        />
-      )}
+      <UnderBedCashModal
+        isOpen={openUnderBedModal}
+        save={save}
+        onUpdateSave={onUpdateSave}
+        onClose={() => setOpenUnderBedModal(false)}
+        onToast={showToast}
+      />
 
-      {openCarStashModal && activeOwnedCar && (
-        <CarCashStashModal
-          save={save}
-          car={activeOwnedCar}
-          onUpdateSave={onUpdateSave}
-          onClose={() => setOpenCarStashModal(false)}
-          onToast={showToast}
-        />
-      )}
+      <CarCashStashModal
+        isOpen={Boolean(openCarStashModal && activeOwnedCar)}
+        save={save}
+        car={activeOwnedCar ?? null}
+        onUpdateSave={onUpdateSave}
+        onClose={() => setOpenCarStashModal(false)}
+        onToast={showToast}
+      />
 
       {openCarMeetModal && (
         <CarMeetModal
@@ -25346,14 +25620,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         );
       })()}
 
-      {openHomeTableModal && (
-        <HomeTableCashModal
-          save={save}
-          onUpdateSave={onUpdateSave}
-          onClose={() => setOpenHomeTableModal(false)}
-          onToast={showToast}
-        />
-      )}
+      <HomeTableCashModal
+        isOpen={openHomeTableModal}
+        save={save}
+        onUpdateSave={onUpdateSave}
+        onClose={() => setOpenHomeTableModal(false)}
+        onToast={showToast}
+      />
 
       {openDatingHomeModal && save.datingPortal?.activeHomeVisit?.active && (
         <DatingHomeVisitModal
@@ -28196,15 +28469,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       )}
 
       {/* Home Safe Shop & Vault Modal */}
-      {openSafeModal && (
-        <SafeModal
-          isOpen={openSafeModal}
-          save={save}
-          onUpdateSave={onUpdateSave}
-          onToast={showToast}
-          onClose={() => setOpenSafeModal(false)}
-        />
-      )}
+      <SafeModal
+        isOpen={openSafeModal}
+        save={save}
+        onUpdateSave={onUpdateSave}
+        onToast={showToast}
+        onClose={() => setOpenSafeModal(false)}
+      />
 
       {/* Night Dark-Alley Mugging Encounter Modal */}
       {activeMuggingEncounter && (
@@ -28333,7 +28604,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       )}
 
       {/* Kasa gotówkowa w budynku Kasyno Royal */}
-      {openCasinoCashierModal && (() => {
+      {(() => {
         const cashBal = typeof save.cashBalance === 'number' ? save.cashBalance : 0;
         const casinoBal = typeof save.casinoBalance === 'number' ? save.casinoBalance : 0;
         const bankBal = typeof save.bankBalance === 'number' ? save.bankBalance : save.balance;
@@ -28359,8 +28630,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           showToast('ok', res.message || `Wypłacono ${formatPLN(amt)} przelewem na konto mBank.`);
         };
         return (
-          <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-            <div className="w-full max-w-md rounded-2xl border border-amber-500/40 bg-[#0B1220] p-5 text-white shadow-2xl space-y-4">
+          <AnimatedFinancialModal
+            isOpen={openCasinoCashierModal}
+            onClose={() => setOpenCasinoCashierModal(false)}
+            zIndexClass="z-[120]"
+            backdropClassName="bg-black/75 p-4 backdrop-blur-sm"
+            panelClassName="w-full max-w-md rounded-2xl border border-amber-500/40 bg-[#0B1220] p-5 text-white shadow-2xl space-y-4"
+            ariaLabel="Kasa gotówkowa — Kasyno Royal"
+          >
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 className="text-base font-extrabold text-amber-300">
@@ -28495,65 +28772,61 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   Usiądź przy stole →
                 </button>
               </div>
-            </div>
-          </div>
+          </AnimatedFinancialModal>
         );
       })()}
 
       {/* Narodowy Bank Polski (NBP) Modal */}
-      {openNbpModal && (
-        <NbpBankModal
-          save={save}
-          onUpdateSave={onUpdateSave}
-          onToast={showToast}
-          onClose={() => setOpenNbpModal(false)}
-        />
-      )}
+      <NbpBankModal
+        isOpen={openNbpModal}
+        save={save}
+        onUpdateSave={onUpdateSave}
+        onToast={showToast}
+        onClose={() => setOpenNbpModal(false)}
+      />
 
       {/* Oddział mBank — Doradca Firmowy mBiznes (7-Document Personal Signing & Directory) */}
-      {openMBankBranchModal && (
-        <LiveMBankBranchModal
-          save={save}
-          onUpdateSave={onUpdateSave}
-          onToast={showToast}
-          onClose={() => setOpenMBankBranchModal(false)}
-          onNavigateToPlot={(plotId) => {
-            const plot = getBusinessPlotById(plotId);
-            setSelectedTarget({
-              id: 'custom',
-              label: `🏢 ${plot.name} (${plot.district})`,
-              walkPoint: plot.walkPoint,
-              curbPoint: plot.curbPoint,
-              carParkSpot: plot.carParkSpot,
-            });
-            setNavOpen(true);
-          }}
-        />
-      )}
+      <LiveMBankBranchModal
+        isOpen={openMBankBranchModal}
+        save={save}
+        onUpdateSave={onUpdateSave}
+        onToast={showToast}
+        onClose={() => setOpenMBankBranchModal(false)}
+        onNavigateToPlot={(plotId) => {
+          const plot = getBusinessPlotById(plotId);
+          setSelectedTarget({
+            id: 'custom',
+            label: `🏢 ${plot.name} (${plot.district})`,
+            walkPoint: plot.walkPoint,
+            curbPoint: plot.curbPoint,
+            carParkSpot: plot.carParkSpot,
+          });
+          setNavOpen(true);
+        }}
+      />
 
       {/* Commercial Plot Purchase & Business Management Modal (10 Map Plots) */}
-      {openBusinessPlotModal && (
-        <LiveBusinessPlotModal
-          plot={openBusinessPlotModal}
-          save={save}
-          onUpdateSave={onUpdateSave}
-          onToast={showToast}
-          onClose={() => setOpenBusinessPlotModal(null)}
-          onNavigateToMBankBranch={() => {
-            const bankLoc = getResolvedLiveLocations(save).find((l) => l.id === 'atm_bank');
-            if (bankLoc) {
-              setSelectedTarget({
-                id: bankLoc.id,
-                label: bankLoc.name,
-                walkPoint: bankLoc.walkPoint,
-                curbPoint: bankLoc.curbPoint,
-                carParkSpot: bankLoc.carParkSpot,
-              });
-              setNavOpen(true);
-            }
-          }}
-        />
-      )}
+      <LiveBusinessPlotModal
+        isOpen={Boolean(openBusinessPlotModal)}
+        plot={openBusinessPlotModal}
+        save={save}
+        onUpdateSave={onUpdateSave}
+        onToast={showToast}
+        onClose={() => setOpenBusinessPlotModal(null)}
+        onNavigateToMBankBranch={() => {
+          const bankLoc = getResolvedLiveLocations(save).find((l) => l.id === 'atm_bank');
+          if (bankLoc) {
+            setSelectedTarget({
+              id: bankLoc.id,
+              label: bankLoc.name,
+              walkPoint: bankLoc.walkPoint,
+              curbPoint: bankLoc.curbPoint,
+              carParkSpot: bankLoc.carParkSpot,
+            });
+            setNavOpen(true);
+          }
+        }}
+      />
 
       {/* Player Custom Property / Plot Quick Manager Modal */}
       {openCustomPlotModalId && (() => {
@@ -28638,17 +28911,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       )}
 
       {/* Interactive Street ATM Terminal Modal */}
-      {(openAtmKiosk || openGenericAtm) && (
-        <InteractiveAtmTerminalModal
-          save={save}
-          onUpdate={onUpdateSave}
-          kiosk={openAtmKiosk}
-          onClose={() => {
-            setOpenAtmKiosk(null);
-            setOpenGenericAtm(false);
-          }}
-        />
-      )}
+      <InteractiveAtmTerminalModal
+        isOpen={Boolean(openAtmKiosk || openGenericAtm)}
+        save={save}
+        onUpdate={onUpdateSave}
+        kiosk={openAtmKiosk}
+        onClose={() => {
+          setOpenAtmKiosk(null);
+          setOpenGenericAtm(false);
+        }}
+      />
 
       {/* Immersive Hotel / Nightclub Stay Scene Overlay */}
       {activeVenueOverlay && (
@@ -29665,6 +29937,21 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             📸 {phoneCamBrightOverlay.hasCar ? 'Kamera łapie jaśniejszy kąt' : 'Ujęcie scenerii'} · {phoneCamBrightOverlay.angleLabel}
           </div>
         </div>
+      )}
+      {/* Prompt to add missing private cockpit & 2D top-down photos when entering a vehicle */}
+      {missingPhotosModalOpen && isDrivingMode && activeDrivenCar && (
+        <MissingVehiclePhotosPromptModal
+          save={save}
+          car={activeDrivenCar}
+          hasCockpitPhoto={activeCarHasCockpitPhoto}
+          hasTopDownPhoto={activeCarHasTopDownPhoto}
+          onUpdateSave={onUpdateSave}
+          onPhotosUpdated={() => setSceneryPhotosRev((v) => v + 1)}
+          onClose={() => {
+            missingPhotosDismissedCarIdRef.current = activeDrivenCar.id;
+            setMissingPhotosModalOpen(false);
+          }}
+        />
       )}
     </div>
   );

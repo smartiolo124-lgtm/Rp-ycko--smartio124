@@ -747,6 +747,247 @@ export function generateRandomVehicleFault(car: OwnedCar): VehicleFault {
   };
 }
 
+export function hasCarCollisionOrMechanicalDamage(car: OwnedCar): boolean {
+  const dmg = car.damageState;
+  const hasCollisionFlags = Boolean(
+    dmg &&
+      (dmg.immobilized ||
+        dmg.engineDisabled ||
+        dmg.wheelsDamaged ||
+        dmg.windowsBroken ||
+        dmg.bodyDeformed ||
+        dmg.rolledOver ||
+        dmg.needsFireBrigade ||
+        (dmg.frontCrushPct ?? 0) > 0 ||
+        (dmg.rearCrushPct ?? 0) > 0 ||
+        (dmg.sideCrushPct ?? 0) > 0)
+  );
+  return Boolean(
+    hasCollisionFlags ||
+      (car.faults && car.faults.length > 0) ||
+      (car.techPct ?? 100) < 98 ||
+      (car.tireHealthPct ?? 100) < 95 ||
+      car.hasTrackUninsuredDamage ||
+      (car.drivingProhibited && !car.confiscatedByPolice) ||
+      (car.technicalCondition && car.technicalCondition !== 'Idealny' && car.technicalCondition !== 'Bardzo dobry') ||
+      (car.visualCondition && car.visualCondition !== 'Idealny' && car.visualCondition !== 'Bardzo dobry')
+  );
+}
+
+export function clearCarDamageAndRestoreCondition(
+  car: OwnedCar,
+  options?: { restoreTechTo100?: boolean; clearFaults?: boolean }
+): OwnedCar {
+  const restoreTechTo100 = options?.restoreTechTo100 ?? true;
+  const clearFaults = options?.clearFaults ?? true;
+  const nextFaults = clearFaults ? [] : car.faults || [];
+  const nextTech = restoreTechTo100 ? 100 : Math.max(car.techPct ?? 100, 95);
+  return {
+    ...car,
+    faults: nextFaults,
+    estimatedRepairCost: nextFaults.reduce((s, f) => s + f.repairCost, 0),
+    techPct: nextTech,
+    tireHealthPct: 100,
+    damageState: undefined,
+    drivingProhibited: false,
+    drivingProhibitedReason: undefined,
+    hasTrackUninsuredDamage: false,
+    trackUninsuredDamageCostPln: 0,
+    technicalCondition: 'Bardzo dobry',
+    visualCondition: 'Bardzo dobry',
+  };
+}
+
+export type SpontaneousBreakdownReason =
+  | 'overheat'
+  | 'neglect'
+  | 'engine_stall'
+  | 'suspension';
+
+export interface SpontaneousBreakdownAssessment {
+  eligible: boolean;
+  probability: number;
+  reason: SpontaneousBreakdownReason | null;
+}
+
+/**
+ * Evaluates whether an owned vehicle is in an EXTREME state where a very rare
+ * spontaneous mechanical breakdown can occur. Healthy/normal cars (techPct >= 50
+ * without critical overheating) ALWAYS return eligible=false and probability=0.
+ */
+export function evaluateSpontaneousBreakdownRisk(params: {
+  car: OwnedCar;
+  engineTempC: number;
+  speedKmh: number;
+  throttle: number;
+  dtSec: number;
+  driveStyle?: string;
+  isOffRoad?: boolean;
+}): SpontaneousBreakdownAssessment {
+  const { car, engineTempC, speedKmh, throttle, dtSec, driveStyle, isOffRoad } = params;
+  const techPct = typeof car.techPct === 'number' ? car.techPct : 100;
+  const faults = Array.isArray(car.faults) ? car.faults : [];
+  const absSpeed = Math.abs(speedKmh);
+
+  // If the car is parked/stationary and not severely overheated, no spontaneous failure
+  if (absSpeed < 3 && engineTempC < 112) {
+    return { eligible: false, probability: 0, reason: null };
+  }
+
+  // Healthy vehicles never break down spontaneously at random
+  const criticalOverheat = engineTempC >= 112;
+  const extremeNeglect = techPct <= 35;
+  const extremeAbuseWithFaults =
+    techPct <= 45 && faults.length >= 2 && absSpeed >= 75 && throttle >= 0.75;
+
+  if (!criticalOverheat && !extremeNeglect && !extremeAbuseWithFaults) {
+    return { eligible: false, probability: 0, reason: null };
+  }
+
+  let ratePerSec = 0;
+  let reason: SpontaneousBreakdownReason = 'neglect';
+
+  if (criticalOverheat) {
+    reason = 'overheat';
+    ratePerSec += 0.0045 + Math.min(0.01, (engineTempC - 112) * 0.0016);
+  }
+
+  if (extremeNeglect) {
+    const neglectDepth = Math.max(0, 35 - techPct) / 35;
+    let neglectRate = 0.0007 + neglectDepth * 0.0028;
+    if (throttle >= 0.85 && absSpeed >= 95) neglectRate *= 1.45;
+    if (driveStyle === 'aggressive' || driveStyle === 'sport') neglectRate *= 1.25;
+    if (isOffRoad && !car.motoSpec) neglectRate *= 1.35;
+    if (faults.length >= 2) neglectRate *= 1.3;
+    ratePerSec += neglectRate;
+    if (!criticalOverheat) {
+      reason = techPct <= 22 ? 'engine_stall' : 'neglect';
+    }
+  } else if (extremeAbuseWithFaults) {
+    ratePerSec += 0.0006;
+    if (!criticalOverheat) reason = 'neglect';
+  }
+
+  const clampedDt = Math.max(0.05, Math.min(5, dtSec));
+  const probability = Math.max(0, Math.min(0.12, ratePerSec * clampedDt));
+  return {
+    eligible: probability > 0,
+    probability,
+    reason: probability > 0 ? reason : null,
+  };
+}
+
+export interface SpontaneousBreakdownOutcome {
+  nextCar: OwnedCar;
+  addedFault: VehicleFault | null;
+  stalledEngine: boolean;
+  techDropPct: number;
+  headline: string;
+  detail: string;
+}
+
+export function applyVehicleSpontaneousBreakdown(
+  car: OwnedCar,
+  reason: SpontaneousBreakdownReason,
+  rng: () => number = Math.random
+): SpontaneousBreakdownOutcome {
+  const prevTech = typeof car.techPct === 'number' ? car.techPct : 100;
+  const techDropPct = reason === 'overheat' || reason === 'engine_stall' ? 7 : 5;
+  const nextTech = Math.max(8, Math.round(prevTech - techDropPct));
+
+  const templateCandidates =
+    reason === 'overheat'
+      ? CAR_FAULT_TEMPLATES.filter((t) => t.code === 'cooling_pump' || t.code === 'turbo_boost')
+      : reason === 'suspension'
+        ? CAR_FAULT_TEMPLATES.filter((t) => t.code === 'suspension_arms' || t.code === 'abs_sensor')
+        : CAR_FAULT_TEMPLATES.filter(
+            (t) =>
+              t.code === 'injectors' ||
+              t.code === 'turbo_boost' ||
+              t.code === 'gearbox_mechatronics' ||
+              t.code === 'alternator_adas'
+          );
+  const pool = templateCandidates.length > 0 ? templateCandidates : CAR_FAULT_TEMPLATES;
+  const tpl = pool[Math.floor(rng() * pool.length)];
+  const mult = computeFaultScaleMultiplier(car);
+
+  const existingFaults = Array.isArray(car.faults) ? [...car.faults] : [];
+  let addedFault: VehicleFault | null = null;
+  if (existingFaults.length < 3) {
+    addedFault = {
+      id: `flt_${Date.now()}_${Math.floor(rng() * 10000)}`,
+      area: tpl.area,
+      description: tpl.description,
+      severity: tpl.severity,
+      repairCost: Math.max(250, Math.round((tpl.baseCost * mult) / 50) * 50),
+    };
+    existingFaults.push(addedFault);
+  }
+
+  const stalledEngine =
+    nextTech <= 18 ||
+    (reason === 'engine_stall' && nextTech <= 25) ||
+    (reason === 'overheat' && nextTech <= 32 && rng() < 0.45);
+
+  const nextDamageState = stalledEngine
+    ? {
+        frontCrushPct: car.damageState?.frontCrushPct ?? 0,
+        rearCrushPct: car.damageState?.rearCrushPct ?? 0,
+        sideCrushPct: car.damageState?.sideCrushPct ?? 0,
+        windowsBroken: car.damageState?.windowsBroken ?? false,
+        engineDisabled: true,
+        wheelsDamaged: car.damageState?.wheelsDamaged ?? false,
+        bodyDeformed: car.damageState?.bodyDeformed ?? false,
+        rolledOver: car.damageState?.rolledOver ?? false,
+        needsFireBrigade: car.damageState?.needsFireBrigade ?? false,
+        immobilized: car.damageState?.immobilized ?? false,
+        offRoad: car.damageState?.offRoad ?? false,
+        lastCrashDate: car.damageState?.lastCrashDate,
+        lastCrashSummary: car.damageState?.lastCrashSummary,
+      }
+    : car.damageState;
+
+  const estimatedRepairCost = existingFaults.reduce((s, f) => s + f.repairCost, 0);
+  const technicalCondition: OwnedCar['technicalCondition'] =
+    nextTech < 25
+      ? 'Bardzo zły'
+      : nextTech < 55
+        ? 'Słaby'
+        : nextTech < 80
+          ? 'Przeciętny'
+          : car.technicalCondition || 'Dobry';
+
+  const nextCar: OwnedCar = {
+    ...car,
+    techPct: nextTech,
+    faults: existingFaults,
+    estimatedRepairCost,
+    technicalCondition,
+    damageState: nextDamageState,
+  };
+
+  const headline = stalledEngine
+    ? '⚠️ Awaria krytyczna — silnik zgasł!'
+    : reason === 'overheat'
+      ? '🌡️ Przegrzanie układu chłodzenia!'
+      : reason === 'suspension'
+        ? '🛞 Uszkodzenie zawieszenia!'
+        : '🔧 Samoczynna awaria podzespołu!';
+
+  const detail = addedFault
+    ? `${addedFault.area}: ${addedFault.description} (stan: ${nextTech}%). Kontrolki na desce wskazują usterkę.`
+    : `Stan techniczny spadł do ${nextTech}%. Sprawdź kontrolki ostrzegawcze i odwiedź warsztat.`;
+
+  return {
+    nextCar,
+    addedFault,
+    stalledEngine,
+    techDropPct,
+    headline,
+    detail,
+  };
+}
+
 export interface RepairPriceQuote {
   rawPartsCost: number;
   warrantySaved: number;
@@ -756,6 +997,22 @@ export interface RepairPriceQuote {
   coveredByAcTier: boolean;
   workMinutes: number;
   explanation: string;
+}
+
+export function computeDamageStateRepairCost(car: OwnedCar): number {
+  const dmg = car.damageState;
+  if (!dmg) return 0;
+  const crushSum = (dmg.frontCrushPct ?? 0) + (dmg.rearCrushPct ?? 0) + (dmg.sideCrushPct ?? 0);
+  const mult = computeFaultScaleMultiplier(car);
+  let cost = crushSum * 28 * mult;
+  if (dmg.engineDisabled) cost += 2400 * mult;
+  if (dmg.wheelsDamaged) cost += 1200 * mult;
+  if (dmg.windowsBroken) cost += 850 * mult;
+  if (dmg.bodyDeformed) cost += 1400 * mult;
+  if (dmg.rolledOver) cost += 3200 * mult;
+  if (dmg.immobilized) cost += 900 * mult;
+  if (cost <= 0) return 0;
+  return Math.max(400, Math.round(cost / 50) * 50);
 }
 
 export function quoteRepairForCar(
@@ -770,14 +1027,20 @@ export function quoteRepairForCar(
   const hasAc = Boolean(car.acPolicyActive);
 
   let baseTotal = faultsToRepair.reduce((s, f) => s + Math.max(200, f.repairCost), 0);
+  const damageStateCost = fullOverhaul || faultsToRepair.length === 0 ? computeDamageStateRepairCost(car) : 0;
+
   if (fullOverhaul && baseTotal === 0) {
     const missingTech = Math.max(0, 100 - (car.techPct ?? 100));
-    baseTotal = car.isTruckCatC
+    const techCost = car.isTruckCatC
       ? Math.max(950, Math.round((missingTech * 190) / 50) * 50)
       : Math.max(450, Math.round((missingTech * 42 * computeFaultScaleMultiplier(car)) / 50) * 50);
+    baseTotal = Math.max(techCost, damageStateCost);
   } else if (fullOverhaul && (car.techPct ?? 100) < 95) {
     const stepRate = car.isTruckCatC ? 110 : 22;
     baseTotal += Math.round((Math.max(0, 98 - (car.techPct ?? 98)) * stepRate) / 50) * 50;
+    baseTotal += Math.round(damageStateCost * 0.65);
+  } else if (damageStateCost > 0) {
+    baseTotal += damageStateCost;
   }
 
   // ASO has 15% higher baseline rate than independent mechanic unless warranty applies
@@ -787,7 +1050,7 @@ export function quoteRepairForCar(
     faultsToRepair.reduce((s, f) => {
       const match = CAR_FAULT_TEMPLATES.find((t) => t.area === f.area);
       return s + (match?.repairMinutes ?? 150);
-    }, fullOverhaul ? 90 : 0)
+    }, fullOverhaul ? 90 : 0) + (damageStateCost > 0 ? 60 : 0)
   );
 
   // Off-City Race Track Damage: Insurance (AC) and Factory Warranty NEVER apply!
@@ -808,7 +1071,9 @@ export function quoteRepairForCar(
 
   // Factory Warranty applies cleanly at ASO Centrum (or covers 85-100% of mechanical defects)
   if (warranty.isActive && !car.isStolenUnregistered) {
-    const hasConsumableOnly = faultsToRepair.every((f) => f.area === 'Hamulce' || f.area === 'Blacharka / Lakier');
+    const hasConsumableOnly =
+      faultsToRepair.length > 0 &&
+      faultsToRepair.every((f) => f.area === 'Hamulce' || f.area === 'Blacharka / Lakier');
     // Standard/Extended warranty: 0 PLN for mechanical/electrical defects, or tiny 12% copay for wear consumables
     const fraction = warranty.hasFreeServiceActive
       ? 0
@@ -1172,7 +1437,7 @@ export function applyCompletedServiceOrderToCar(
       ? []
       : (nextCar.faults || []).filter((f) => !order.repairFaultIds.includes(f.id));
     const repairedCost = order.repairFullOverhaul
-      ? Math.max(400, nextCar.estimatedRepairCost || 0)
+      ? Math.max(400, nextCar.estimatedRepairCost || computeDamageStateRepairCost(nextCar))
       : (nextCar.faults || [])
           .filter((f) => order.repairFaultIds.includes(f.id))
           .reduce((s, f) => s + f.repairCost, 0);
@@ -1187,14 +1452,29 @@ export function applyCompletedServiceOrderToCar(
       ? Math.round(nextCar.maxModelPrice * 1.15)
       : Math.round((nextCar.purchasePrice || nextCar.currentValue) * 1.6);
 
+    const fullyRestored = order.repairFullOverhaul || remainingFaults.length === 0;
     nextCar = {
       ...nextCar,
       faults: remainingFaults,
       estimatedRepairCost: remainingRepairCost,
       techPct: nextTech,
-      tireHealthPct: order.repairFullOverhaul ? 100 : Math.min(100, Math.max(nextCar.tireHealthPct ?? 100, 85)),
-      drivingProhibited: nextTech >= 75 ? false : nextCar.drivingProhibited,
-      drivingProhibitedReason: nextTech >= 75 ? undefined : nextCar.drivingProhibitedReason,
+      tireHealthPct: fullyRestored ? 100 : Math.min(100, Math.max(nextCar.tireHealthPct ?? 100, 85)),
+      damageState: fullyRestored
+        ? undefined
+        : nextCar.damageState && nextTech >= 75
+          ? {
+              ...nextCar.damageState,
+              engineDisabled: false,
+              immobilized: false,
+              rolledOver: false,
+              needsFireBrigade: false,
+            }
+          : nextCar.damageState,
+      drivingProhibited: fullyRestored || nextTech >= 75 ? false : nextCar.drivingProhibited,
+      drivingProhibitedReason:
+        fullyRestored || nextTech >= 75 ? undefined : nextCar.drivingProhibitedReason,
+      hasTrackUninsuredDamage: fullyRestored ? false : nextCar.hasTrackUninsuredDamage,
+      trackUninsuredDamageCostPln: fullyRestored ? 0 : nextCar.trackUninsuredDamageCostPln,
       technicalCondition:
         remainingFaults.length === 0 ? 'Bardzo dobry' : nextCar.technicalCondition || 'Dobry',
       visualCondition:

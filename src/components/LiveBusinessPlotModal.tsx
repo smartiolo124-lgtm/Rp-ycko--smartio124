@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { AnimatedFinancialModal } from './ui/AnimatedFinancialModal';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -53,7 +54,8 @@ import {
 import { BusinessIndustryId, SaveGame } from '../game/types';
 
 interface LiveBusinessPlotModalProps {
-  plot: BusinessPlotSpec;
+  isOpen?: boolean;
+  plot: BusinessPlotSpec | null;
   save: SaveGame;
   onUpdateSave: (next: SaveGame) => void;
   onClose: () => void;
@@ -62,38 +64,45 @@ interface LiveBusinessPlotModalProps {
 }
 
 export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
-  plot,
+  isOpen = true,
+  plot: plotProp,
   save,
   onUpdateSave,
   onClose,
   onToast,
   onNavigateToMBankBranch,
 }) => {
+  const lastPlotRef = useRef<BusinessPlotSpec | null>(plotProp);
+  if (plotProp) {
+    lastPlotRef.current = plotProp;
+  }
+  const plot = plotProp ?? lastPlotRef.current;
+
   const biz = save.business;
   const isCompanyActive = Boolean(biz && biz.status === 'active');
-  const ownedPlot = biz?.ownedPlots.find((p) => p.plotId === plot.id) || null;
+  const ownedPlot = plot ? biz?.ownedPlots.find((p) => p.plotId === plot.id) || null : null;
   const personalBank = typeof save.bankBalance === 'number' ? save.bankBalance : save.balance;
   const businessBank = biz?.businessBalance || 0;
 
   const [paymentMode, setPaymentMode] = useState<'personal_bank' | 'business_bank' | 'investment_loan'>(
-    personalBank >= plot.price ? 'personal_bank' : 'investment_loan'
+    personalBank >= (plot?.price ?? 0) ? 'personal_bank' : 'investment_loan'
   );
   const [selectedIndustryId, setSelectedIndustryId] = useState<BusinessIndustryId>(
-    ownedPlot?.industryId || plot.recommendedIndustries[0] || biz?.primaryIndustryId || 'cattle_farm'
+    ownedPlot?.industryId || plot?.recommendedIndustries[0] || biz?.primaryIndustryId || 'cattle_farm'
   );
   const [customUnitName, setCustomUnitName] = useState<string>(ownedPlot?.customUnitName || '');
   const [categoryFilter, setCategoryFilter] = useState<string>('Wszystkie');
   const [showIndustryChanger, setShowIndustryChanger] = useState<boolean>(false);
 
-  const downPayment20 = Math.round(plot.price * 0.2);
-  const loanPrincipal = plot.price - downPayment20;
+  const downPayment20 = Math.round((plot?.price ?? 0) * 0.2);
+  const loanPrincipal = (plot?.price ?? 0) - downPayment20;
   const loanMonthlyInstallment = calculateMonthlyInstallment(loanPrincipal, 11.5, 48);
 
   const activeIndustry = ownedPlot?.industryId
     ? getBusinessIndustryById(ownedPlot.industryId)
     : null;
   const dailyFin = useMemo(() => {
-    if (!ownedPlot || !biz) return null;
+    if (!plot || !ownedPlot || !biz) return null;
     return computePlotDailyFinancials(plot, ownedPlot, biz.legalForm, biz.activeCrisis);
   }, [plot, ownedPlot, biz]);
 
@@ -128,12 +137,14 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
       : 0;
 
   const handleBuyPlot = () => {
+    if (!plot) return;
     const res = buyBusinessPlot(save, plot.id, paymentMode);
     onToast(res.ok ? 'ok' : 'err', res.message);
     if (res.ok) onUpdateSave(res.nextState);
   };
 
   const handleLaunchIndustry = () => {
+    if (!plot) return;
     const res = configureBusinessPlotActivity(save, plot.id, selectedIndustryId, customUnitName);
     onToast(res.ok ? 'ok' : 'err', res.message);
     if (res.ok) {
@@ -147,9 +158,17 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
     if (res.ok) onUpdateSave(res.nextState);
   };
 
+  if (!plot) return null;
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-      <div className="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-700/80 bg-slate-950 text-slate-100 shadow-2xl overflow-hidden">
+    <AnimatedFinancialModal
+      isOpen={Boolean(isOpen && plotProp)}
+      onClose={onClose}
+      zIndexClass="z-50"
+      backdropClassName="bg-slate-950/85 backdrop-blur-sm p-2 sm:p-4"
+      panelClassName="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-700/80 bg-slate-950 text-slate-100 shadow-2xl overflow-hidden"
+      ariaLabel={plot.name}
+    >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-800 bg-slate-900/75 shrink-0">
           <div className="min-w-0">
@@ -1064,7 +1083,6 @@ export const LiveBusinessPlotModal: React.FC<LiveBusinessPlotModalProps> = ({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </AnimatedFinancialModal>
   );
 };

@@ -97,6 +97,7 @@ import {
   formatServiceDuration,
   getBrandWarrantySpec,
   getCarWarrantyStatus,
+  hasCarCollisionOrMechanicalDamage,
   isCarInWorkshopQueue,
   quoteRepairForCar,
 } from '../game/carService';
@@ -2165,14 +2166,8 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                       );
                     })()}
 
-                    {/* Mechanic Repair Panel for Used Cars with Faults or Lower Condition */}
-                    {((activeOwnedCar.faults && activeOwnedCar.faults.length > 0) ||
-                      (activeOwnedCar.technicalCondition &&
-                        activeOwnedCar.technicalCondition !== 'Idealny' &&
-                        activeOwnedCar.technicalCondition !== 'Bardzo dobry') ||
-                      (activeOwnedCar.visualCondition &&
-                        activeOwnedCar.visualCondition !== 'Idealny' &&
-                        activeOwnedCar.visualCondition !== 'Bardzo dobry')) && (() => {
+                    {/* Mechanic Repair Panel for Used Cars, Collision DamageState, Faults or Lower Condition */}
+                    {hasCarCollisionOrMechanicalDamage(activeOwnedCar) && (() => {
                       const repairQuote = quoteRepairForCar(
                         activeOwnedCar,
                         activeOwnedCar.faults || [],

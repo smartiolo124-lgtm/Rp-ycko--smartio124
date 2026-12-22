@@ -6,6 +6,8 @@ import {
   getRoadZoneInfoAtPoint,
   getWorldStaticObstacleRects,
   isPointInBlockedWater,
+  MAIN_REGION_BOUNDS,
+  SEA_BEACH_Y_BOTTOM,
   type Rect,
   type Vec2,
   WORLD_H,
@@ -1140,11 +1142,16 @@ export function evaluateLandPlotPlacement(
   const pricePerM2Pln = Math.round((240 + roadAccessScore * 2.2) * zoneMult * (hasDemolitionRuin ? 0.78 : 1.0));
   const totalPricePln = Math.round(areaM2 * pricePerM2Pln);
 
-  // 1. World boundaries
-  if (rect.x < 120 || rect.y < 120 || rect.x + rect.w > WORLD_W - 120 || rect.y + rect.h > WORLD_H - 120) {
+  // 1. Main Polish region boundaries (excludes foreign border corridors & Baltic Sea)
+  if (
+    rect.x < MAIN_REGION_BOUNDS.x + 120 ||
+    rect.y < SEA_BEACH_Y_BOTTOM + 40 ||
+    rect.x + rect.w > MAIN_REGION_BOUNDS.x + MAIN_REGION_BOUNDS.w - 120 ||
+    rect.y + rect.h > WORLD_H - 120
+  ) {
     return {
       valid: false,
-      reason: 'Poza granicami mapy gry.',
+      reason: 'Poza głównym obszarem regionu (granica lub pas nadmorski).',
       zoneKind,
       districtLabel: zoneInfo.roadName,
       nearestRoadDistPx: Math.round(minRoadDist),

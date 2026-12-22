@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -14,6 +14,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { AnimatedFinancialModal } from './ui/AnimatedFinancialModal';
 import { OwnedCar } from '../game/cars';
 import { formatPLN } from '../game/catalog';
 import {
@@ -379,11 +380,13 @@ export function HomeFridgeModal({
 }
 
 export function UnderBedCashModal({
+  isOpen = true,
   save,
   onUpdateSave,
   onClose,
   onToast,
 }: {
+  isOpen?: boolean;
   save: SaveGame;
   onUpdateSave: (next: SaveGame) => void;
   onClose: () => void;
@@ -477,8 +480,14 @@ export function UnderBedCashModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+    <AnimatedFinancialModal
+      isOpen={isOpen}
+      onClose={onClose}
+      zIndexClass="z-50"
+      backdropClassName="bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm p-4"
+      panelClassName="w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+      ariaLabel="Skrytka pod łóżkiem w sypialni"
+    >
         {/* Header */}
         <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-950/60 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -913,34 +922,41 @@ export function UnderBedCashModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </AnimatedFinancialModal>
   );
 }
 
 export function CarCashStashModal({
+  isOpen = true,
   save,
-  car,
+  car: carProp,
   onUpdateSave,
   onClose,
   onToast,
 }: {
+  isOpen?: boolean;
   save: SaveGame;
-  car: OwnedCar;
+  car: OwnedCar | null;
   onUpdateSave: (next: SaveGame) => void;
   onClose: () => void;
   onToast: (type: 'ok' | 'err', text: string) => void;
 }) {
+  const lastCarRef = useRef<OwnedCar | null>(carProp);
+  if (carProp) {
+    lastCarRef.current = carProp;
+  }
+  const car = carProp ?? lastCarRef.current;
+
   const [activeTab, setActiveTab] = useState<'cash' | 'trunk'>('cash');
   const walletCash = Math.max(0, save.cashBalance || 0);
-  const carStash = getCarStashedCash(car);
+  const carStash = car ? getCarStashedCash(car) : 0;
   const freeSpace = Math.max(0, MAX_CAR_STASH_CASH - carStash);
   const fillCap = Math.min(walletCash, freeSpace);
   const stashPct = Math.min(100, Math.round((carStash / MAX_CAR_STASH_CASH) * 100));
-  const trunkItems = getCarTrunkItems(car);
-  const trunkCount = getCarTrunkItemCount(car);
+  const trunkItems = car ? getCarTrunkItems(car) : [];
+  const trunkCount = car ? getCarTrunkItemCount(car) : 0;
   const backpackStacks = getPlayerBackpack(save);
-  const isVehicleUnlocked = !car.keyProfile?.isLocked;
+  const isVehicleUnlocked = !car?.keyProfile?.isLocked;
 
   const [amountInput, setAmountInput] = useState<string>(
     fillCap > 0 ? String(Math.floor(fillCap)) : carStash > 0 ? String(Math.floor(carStash)) : '2000'
@@ -948,6 +964,7 @@ export function CarCashStashModal({
   const parsedAmount = Number(amountInput.replace(',', '.').trim());
 
   const handleDeposit = (explicitAmount?: number) => {
+    if (!car) return;
     const val = typeof explicitAmount === 'number' ? explicitAmount : parsedAmount;
     const res = depositCashInCar(save, car.id, val);
     if (res.error) {
@@ -961,6 +978,7 @@ export function CarCashStashModal({
   };
 
   const handleWithdraw = (explicitAmount?: number) => {
+    if (!car) return;
     const val = typeof explicitAmount === 'number' ? explicitAmount : parsedAmount;
     const res = withdrawCashFromCar(save, car.id, val);
     if (res.error) {
@@ -973,9 +991,17 @@ export function CarCashStashModal({
     onToast('ok', res.message ?? 'Wyjęto gotówkę ze schowka auta.');
   };
 
+  if (!car) return null;
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+    <AnimatedFinancialModal
+      isOpen={Boolean(isOpen && carProp)}
+      onClose={onClose}
+      zIndexClass="z-50"
+      backdropClassName="bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm p-4"
+      panelClassName="w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+      ariaLabel="Schowek i bagażnik auta"
+    >
         <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-950/60 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-500/40 flex items-center justify-center shrink-0">
@@ -1269,17 +1295,18 @@ export function CarCashStashModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </AnimatedFinancialModal>
   );
 }
 
 export function HomeTableCashModal({
+  isOpen = true,
   save,
   onUpdateSave,
   onClose,
   onToast,
 }: {
+  isOpen?: boolean;
   save: SaveGame;
   onUpdateSave: (next: SaveGame) => void;
   onClose: () => void;
@@ -1335,8 +1362,14 @@ export function HomeTableCashModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+    <AnimatedFinancialModal
+      isOpen={isOpen}
+      onClose={onClose}
+      zIndexClass="z-50"
+      backdropClassName="bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm p-4"
+      panelClassName="w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+      ariaLabel="Stół w salonie — gotówka na widoku"
+    >
         <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-950/60 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center shrink-0">
@@ -1470,8 +1503,7 @@ export function HomeTableCashModal({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </AnimatedFinancialModal>
   );
 }
 

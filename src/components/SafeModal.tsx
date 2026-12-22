@@ -10,6 +10,7 @@ import {
   withdrawCashFromSafe,
 } from '../game/nightMuggingAndSafes';
 import type { SafeTierId, SaveGame } from '../game/types';
+import { AnimatedFinancialModal } from './ui/AnimatedFinancialModal';
 
 interface SafeModalProps {
   isOpen: boolean;
@@ -28,8 +29,6 @@ export const SafeModal: React.FC<SafeModalProps> = ({
 }) => {
   const [payMethod, setPayMethod] = useState<'bank' | 'cash'>('bank');
   const [amountInput, setAmountInput] = useState('1000');
-
-  if (!isOpen) return null;
 
   const safeState = getPlayerSafeState(save);
   const ownedSpec = getOwnedSafeSpec(save);
@@ -72,14 +71,14 @@ export const SafeModal: React.FC<SafeModalProps> = ({
   const parsedAmount = Math.max(0, Math.floor(Number(amountInput) || 0));
 
   return (
-    <div
-      className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-3 sm:p-4"
-      onClick={onClose}
+    <AnimatedFinancialModal
+      isOpen={isOpen}
+      onClose={onClose}
+      zIndexClass="z-[90]"
+      backdropClassName="bg-slate-950/85 backdrop-blur-sm p-3 sm:p-4"
+      panelClassName="w-full max-w-2xl rounded-2xl border border-emerald-500/45 bg-slate-950 text-slate-100 shadow-2xl max-h-[90vh] overflow-y-auto"
+      ariaLabel="Sejf domowy i ochrona gotówki"
     >
-      <div
-        className="w-full max-w-2xl rounded-2xl border border-emerald-500/45 bg-slate-950 text-slate-100 shadow-2xl max-h-[90vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
         <div className="flex items-start justify-between gap-3 border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center">
@@ -283,7 +282,6 @@ export const SafeModal: React.FC<SafeModalProps> = ({
             </div>
           </div>
         </div>
-      </div>
-    </div>
+    </AnimatedFinancialModal>
   );
 };

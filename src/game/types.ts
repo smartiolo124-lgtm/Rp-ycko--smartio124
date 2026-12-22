@@ -2429,6 +2429,8 @@ export interface PlayerAppearance {
   eyeHex: string;
 }
 
+export type StartSchoolMode = 'later' | 'enroll' | 'graduated' | 'skip';
+
 export interface CharacterStartPreferences {
   education: EducationBackgroundId;
   familyRelation: FamilyRelationId;
@@ -2440,6 +2442,8 @@ export interface CharacterStartPreferences {
   parentsVehicles?: ParentsVehicleSpec[];
   autoDrivingLicenseEnabled?: boolean;
   autoDrivingLicenseCategory?: import('./catalog').DrivingLicenseCategoryCode;
+  startSchoolMode?: StartSchoolMode;
+  startSchoolProgramId?: string | null;
 }
 
 export interface EducationBackgroundOption {

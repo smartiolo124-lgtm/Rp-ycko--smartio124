@@ -14,11 +14,50 @@ export interface VehicleCameraSettings {
   pitchDeg: number;
 }
 
+export type ThrottleResponseMode = 'gentle' | 'medium' | 'high';
+
+export const THROTTLE_RESPONSE_META: Record<
+  ThrottleResponseMode,
+  { id: ThrottleResponseMode; label: string; pct: number; scale: number; hint: string }
+> = {
+  gentle: {
+    id: 'gentle',
+    label: 'Łagodny',
+    pct: 30,
+    scale: 0.3,
+    hint: 'Delikatne dodawanie gazu',
+  },
+  medium: {
+    id: 'medium',
+    label: 'Średni',
+    pct: 55,
+    scale: 0.55,
+    hint: 'Ok. połowy gazu',
+  },
+  high: {
+    id: 'high',
+    label: 'Wysoki',
+    pct: 100,
+    scale: 1.0,
+    hint: 'Pełny gaz (100%)',
+  },
+};
+
+export const THROTTLE_RESPONSE_ORDER: ThrottleResponseMode[] = ['gentle', 'medium', 'high'];
+
+export function getThrottleResponseScale(mode?: ThrottleResponseMode): number {
+  if (mode === 'gentle') return THROTTLE_RESPONSE_META.gentle.scale;
+  if (mode === 'medium') return THROTTLE_RESPONSE_META.medium.scale;
+  return THROTTLE_RESPONSE_META.high.scale;
+}
+
 export interface DrivingControlsSettings {
   /** 0.75 .. 1.30 scale factor for steering arrows & pedals */
   buttonSize: number;
   /** 0.30 .. 0.95 backdrop opacity for touch buttons */
   buttonOpacity: number;
+  /** Throttle pedal responsiveness preset */
+  throttleResponse: ThrottleResponseMode;
 }
 
 const VEHICLE_CAM_STORAGE_PREFIX = 'polskie_zycie_vehicle_cam_v2_';
@@ -99,12 +138,18 @@ export function resetVehicleCameraSettings(carId: string, car?: OwnedCar | null)
 export const DEFAULT_DRIVING_CONTROLS_SETTINGS: DrivingControlsSettings = {
   buttonSize: 1.0,
   buttonOpacity: 0.78,
+  throttleResponse: 'high',
 };
 
 export function clampDrivingControlsSettings(raw: Partial<DrivingControlsSettings>): DrivingControlsSettings {
+  const tr: ThrottleResponseMode =
+    raw.throttleResponse === 'gentle' || raw.throttleResponse === 'medium' || raw.throttleResponse === 'high'
+      ? raw.throttleResponse
+      : 'high';
   return {
     buttonSize: Math.round(clampNum(raw.buttonSize ?? 1.0, 0.75, 1.3) * 100) / 100,
     buttonOpacity: Math.round(clampNum(raw.buttonOpacity ?? 0.78, 0.3, 0.95) * 100) / 100,
+    throttleResponse: tr,
   };
 }
 

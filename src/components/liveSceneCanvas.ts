@@ -17,6 +17,13 @@ import {
   getIntersectionSignalState,
   type SignalColor,
 } from '../game/trafficSignals';
+import {
+  HECTOMETER_CORRIDORS,
+  HECTOMETER_SPACING_PX,
+  POLISH_CONFIRMATION_BOARDS,
+  POLISH_EXTRA_VERTICAL_SIGNS,
+  ROAD_POTHOLES,
+} from '../game/polishRoadDetails';
 import { getBorderQueueVisualVehicles } from '../game/borderAndWholesale';
 import {
   RACE_TRACK_ACCESS_ROAD_RECT,
@@ -231,13 +238,22 @@ import {
   WORLD_POLICE_RADAR_SPOTS,
   WORLD_ROAD_EVENTS,
   WORLD_ROADSIDE_LAYBYS,
-  WORLD_ROUNDABOUTS,
+  FORMER_ROUNDABOUT_JUNCTIONS,
   WORLD_SPEED_CAMERAS,
   WORLD_W,
   ZABKA_RECT,
+  A4_EB_LANES,
+  A4_MAIN_RECT,
+  A4_WB_LANES,
+  A4_Y_BOTTOM,
+  A4_Y_TOP,
+  MAIN_REGION_X_MAX,
+  MAIN_REGION_X_MIN,
   MC_DX,
   MC_DY,
+  SEA_BEACH_Y_BOTTOM,
   SEA_BEACH_Y_TOP,
+  SEA_WATER_Y_BOTTOM,
   SEA_WATER_Y_TOP,
   WORLD_MOUNTAIN_MASSIFS,
   MTN_TUNNEL_WEST_RECT,
@@ -5207,11 +5223,12 @@ function drawExpresswaysAndHighway(
     }
     ctx.setLineDash([]);
 
-    // Central grassy/steel median barrier (with exact openings at all interchanges across 45 km)
+    // Central grassy/steel median barrier (with exact openings at all interchanges across 200 km)
     const medianSegments: Array<[number, number]> = [
-      [120, 2680],
-      [2920, 6680],
-      [6980, 92 + MC_DX],
+      [120, 11060],
+      [11340, 15600],
+      [16000, 22060],
+      [22340, MC_DX - 40],
       [92 + MC_DX, 4432 + MC_DX],
       [4544 + MC_DX, 6456 + MC_DX],
       [6744 + MC_DX, 11696 + MC_DX],
@@ -5220,16 +5237,61 @@ function drawExpresswaysAndHighway(
       [16224 + MC_DX, 20096 + MC_DX],
       [20224 + MC_DX, 23196 + MC_DX],
       [23324 + MC_DX, 25476 + MC_DX],
-      [25604 + MC_DX, 36320],
-      [36680, 41680],
-      [41920, 44880],
+      [25604 + MC_DX, 56000],
+      [56400, 63060],
+      [63340, MAIN_REGION_X_MAX - 80],
     ];
     for (const [x1, x2] of medianSegments) {
+      if (x2 <= x1) continue;
       ctx.fillStyle = '#365314';
       ctx.fillRect(x1, A2_Y_TOP + 140, x2 - x1, 40);
       ctx.fillStyle = '#94a3b8';
       ctx.fillRect(x1, A2_Y_TOP + 146, x2 - x1, 4);
       ctx.fillRect(x1, A2_Y_TOP + 170, x2 - x1, 4);
+    }
+
+    // 1b. SOUTHERN AUTOSTRADA A4 (6-lane divided motorway extending NIEMCY <-> SŁOWACJA)
+    {
+      const a4 = A4_MAIN_RECT;
+      ctx.fillStyle = '#57534e';
+      ctx.fillRect(a4.x, a4.y - 14, a4.w, a4.h + 28);
+      ctx.fillStyle = '#1f2937';
+      ctx.fillRect(a4.x, a4.y, a4.w, a4.h);
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+      ctx.fillRect(a4.x, a4.y + 10, a4.w, 3);
+      ctx.fillRect(a4.x, a4.y + a4.h - 13, a4.w, 3);
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.56)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([28, 22]);
+      for (const ly of [
+        (A4_WB_LANES[0] + A4_WB_LANES[1]) / 2,
+        (A4_EB_LANES[0] + A4_EB_LANES[1]) / 2,
+      ]) {
+        ctx.beginPath();
+        ctx.moveTo(a4.x + 30, ly);
+        ctx.lineTo(a4.x + a4.w - 30, ly);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      const a4Medians: Array<[number, number]> = [
+        [120, 11060],
+        [11340, 15600],
+        [16000, 18380],
+        [18780, 22060],
+        [22340, 34380],
+        [34820, 40760],
+        [41240, 56000],
+        [56400, 63060],
+        [63340, A4_MAIN_RECT.w - 120],
+      ];
+      for (const [x1, x2] of a4Medians) {
+        if (x2 <= x1) continue;
+        ctx.fillStyle = '#365314';
+        ctx.fillRect(x1, A4_Y_TOP + 140, x2 - x1, 40);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(x1, A4_Y_TOP + 146, x2 - x1, 4);
+        ctx.fillRect(x1, A4_Y_BOTTOM - 150, x2 - x1, 4);
+      }
     }
 
     // Acoustic Noise Barriers (Ekrany Akustyczne z sylwetkami ptaków) along A2
@@ -6534,10 +6596,14 @@ function drawExpresswaysAndHighway(
       ctx.setLineDash([]);
 
       // Median strip (broken open inside plaza & turnaround)
+      const plStart = BORDER_PLAZA_RECT.x;
+      const plEnd = BORDER_PLAZA_RECT.x + BORDER_PLAZA_RECT.w;
+      const trStart = BORDER_TURNAROUND_RECT.x;
       for (const [m1, m2] of [
-        [bh.x, 51260],
-        [53640, 55660],
+        [bh.x, plStart - 40],
+        [plEnd + 40, trStart - 40],
       ]) {
+        if (m2 <= m1) continue;
         ctx.fillStyle = '#365314';
         ctx.fillRect(m1, bh.y + 140, m2 - m1, 40);
         ctx.fillStyle = '#94a3b8';
@@ -6546,21 +6612,20 @@ function drawExpresswaysAndHighway(
       }
 
       // Red/white approach rumble strips before border queue
-      for (let rx = 49600; rx < 51240; rx += 90) {
-        ctx.fillStyle = rx % 180 === 0 ? 'rgba(239,68,68,0.5)' : 'rgba(248,250,252,0.45)';
+      for (let rx = plStart - 1660; rx < plStart - 60; rx += 90) {
+        ctx.fillStyle = Math.floor(rx) % 180 === 0 ? 'rgba(239,68,68,0.5)' : 'rgba(248,250,252,0.45)';
         ctx.fillRect(rx, bh.y + 150, 48, 20);
       }
 
-      // Road stencils / distance paint along straight road
+      // Road stencils / distance paint along straight border corridor (SŁOWACJA / E30)
       ctx.fillStyle = 'rgba(255,255,255,0.42)';
       ctx.font = '900 18px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       for (const [sx, txt] of [
-        [46200, '→ GRANICA 6 km'],
-        [47800, '→ GRANICA 4,5 km'],
-        [49300, '→ GRANICA 3 km · ZWOLNIJ'],
-        [50650, 'KOLEJKA GRANICZNA · 30'],
-        [53920, 'STREFA ZAGRANICZNA · E30'],
+        [bh.x + 560, '→ SŁOWACJA · GRANICA'],
+        [plStart - 1100, '→ ODPRAWA CELNA · ZWOLNIJ'],
+        [plStart - 420, 'KOLEJKA GRANICZNA · 30'],
+        [plEnd + 580, 'SŁOWACJA · STREFA E30'],
       ] as Array<[number, string]>) {
         ctx.fillText(txt, sx, bh.y + 245);
       }
@@ -6986,49 +7051,31 @@ function drawExpresswaysAndHighway(
     ctx.fillRect(mtnNs.x, MOUNTAIN_PASS_ROAD_RECT.y - 34, mtnNs.w, MOUNTAIN_PASS_ROAD_RECT.h + 68);
   }
 
-  // RONDA DROGOWE (Polish Roundabouts with circular asphalt apron, brick collar & C-12 Rondo sign)
-  for (const rb of WORLD_ROUNDABOUTS) {
+  // FORMER ROUNDABOUTS CONVERTED TO FLAT SIGNALIZED INTERSECTION APRONS (zero circular islands!)
+  for (const jn of FORMER_ROUNDABOUT_JUNCTIONS) {
     ctx.save();
-    ctx.translate(rb.x, rb.y);
-    // Outer circular asphalt roundabout apron
+    ctx.translate(jn.x, jn.y);
+    const half = Math.round(jn.outerRadius * 0.92);
+    // Flat rectangular asphalt junction pad
     ctx.fillStyle = '#242f40';
-    ctx.beginPath();
-    ctx.arc(0, 0, rb.outerRadius, 0, Math.PI * 2);
+    drawRoundedRect(ctx, -half, -half, half * 2, half * 2, 18);
     ctx.fill();
-    // Dashed circulatory yield line around outer edge
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([12, 10]);
+    // Subtle corner curb arcs
+    ctx.strokeStyle = 'rgba(203, 213, 225, 0.55)';
+    ctx.lineWidth = 2.2;
+    drawRoundedRect(ctx, -half + 3, -half + 3, half * 2 - 6, half * 2 - 6, 16);
+    ctx.stroke();
+    // Faint dashed interior intersection guide cross lines
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.36)';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([10, 10]);
     ctx.beginPath();
-    ctx.arc(0, 0, rb.outerRadius - 6, 0, Math.PI * 2);
+    ctx.moveTo(-half + 12, 0);
+    ctx.lineTo(half - 12, 0);
+    ctx.moveTo(0, -half + 12);
+    ctx.lineTo(0, half - 12);
     ctx.stroke();
     ctx.setLineDash([]);
-    // Cobblestone truck apron collar around central island
-    ctx.fillStyle = '#9a3412';
-    ctx.beginPath();
-    ctx.arc(0, 0, rb.islandRadius + 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    // Central green roundabout island
-    ctx.fillStyle = '#15803d';
-    ctx.beginPath();
-    ctx.arc(0, 0, rb.islandRadius, 0, Math.PI * 2);
-    ctx.fill();
-    // Polish C-12 Blue Circular Roundabout Sign in center
-    ctx.fillStyle = '#1d4ed8';
-    ctx.beginPath();
-    ctx.arc(0, 0, 14, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 13px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('↺', 0, 1);
     ctx.restore();
   }
 
@@ -7547,6 +7594,346 @@ function drawRoadSpeedSigns(
     ctx.font = '700 6.8px "Plus Jakarta Sans", sans-serif';
     ctx.fillText(ds.subtitle, 22, -35);
     ctx.restore();
+  }
+
+  // =========================================================================
+  // POLSKIE TABLICE PRZEDDROGOWSKAZOWE I POTWIERDZENIA (A2 / A4 / A1 / S8 / DK62)
+  // =========================================================================
+  for (const cb of POLISH_CONFIRMATION_BOARDS) {
+    ctx.save();
+    ctx.translate(cb.x, cb.y);
+    // Support posts
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(-52, -16, 4, 20);
+    ctx.fillRect(48, -16, 4, 20);
+
+    const bw = cb.exitRoad ? 196 : 164;
+    const bh = cb.exitRoad ? 58 : Math.max(42, 22 + cb.rows.length * 11.5);
+    const bx = -bw / 2;
+    const by = -bh - 12;
+
+    // Blue (motorway A1/A2/A4) vs Green (expressway S / national DK)
+    ctx.fillStyle = cb.isMotorway ? '#1d4ed8' : '#15803d';
+    drawRoundedRect(ctx, bx, by, bw, bh, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Exit number tab on top right (just like Polish E-1 / exit plaques 39, 12, 23)
+    if (cb.exitNumber) {
+      ctx.fillStyle = cb.isMotorway ? '#1d4ed8' : '#15803d';
+      drawRoundedRect(ctx, bx + bw - 54, by - 14, 52, 15, 2.5);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 8px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`↱ ${cb.exitNumber}`, bx + bw - 28, by - 4);
+    }
+
+    // Road number red badge + green E-road badge
+    ctx.fillStyle = '#dc2626';
+    drawRoundedRect(ctx, bx + 7, by + 6, 30, 13, 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 8px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(cb.roadCode, bx + 22, by + 15.5);
+
+    if (cb.eCode) {
+      ctx.fillStyle = '#15803d';
+      drawRoundedRect(ctx, bx + 41, by + 6, 32, 13, 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 7.5px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(cb.eCode, bx + 57, by + 15.5);
+    }
+
+    if (cb.exitRoad && cb.exitName) {
+      // Main straight-ahead arrow & destination
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 8.5px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(cb.rows[0]?.name || '', bx + (cb.eCode ? 79 : 44), by + 15.5);
+
+      // Diverging arrow diagram on left
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(bx + 18, by + bh - 8);
+      ctx.lineTo(bx + 18, by + 24);
+      ctx.moveTo(bx + 18, by + 40);
+      ctx.quadraticCurveTo(bx + 20, by + 32, bx + 34, by + 31);
+      ctx.stroke();
+
+      // Secondary green exit inset band (like Siedlce / 92 or Łeba / 214)
+      ctx.fillStyle = '#15803d';
+      drawRoundedRect(ctx, bx + 42, by + 24, bw - 49, 17, 2.5);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      const isYellowDw = cb.exitRoad === '214' || cb.exitRoad === '426';
+      ctx.fillStyle = isYellowDw ? '#facc15' : '#dc2626';
+      drawRoundedRect(ctx, bx + 46, by + 27, 26, 11, 2);
+      ctx.fill();
+      ctx.fillStyle = isYellowDw ? '#0f172a' : '#ffffff';
+      ctx.font = '900 7px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(cb.exitRoad, bx + 59, by + 35);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 7.8px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(cb.exitName, bx + 77, by + 35.5);
+
+      if (cb.distLabel) {
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        ctx.font = '800 7.5px monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(cb.distLabel, bx + bw - 8, by + bh - 5);
+      }
+    } else {
+      // Distance confirmation rows (e.g. Konin 17 / Poznań 111 / Świecko PL|D 293)
+      ctx.font = '800 8px "Plus Jakarta Sans", sans-serif';
+      cb.rows.forEach((row, ri) => {
+        const ry = by + 29 + ri * 11;
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.fillText(row.name, bx + 9, ry);
+        if (row.intlBadge) {
+          ctx.fillStyle = '#ffffff';
+          drawRoundedRect(ctx, bx + bw - 62, ry - 7.5, 32, 9.5, 4);
+          ctx.fill();
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+          ctx.fillStyle = '#0f172a';
+          ctx.font = '900 5.5px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(row.intlBadge, bx + bw - 46, ry - 0.5);
+          ctx.font = '800 8px "Plus Jakarta Sans", sans-serif';
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'right';
+        ctx.fillText(row.km, bx + bw - 8, ry);
+      });
+    }
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // BOGATE POLSKIE ZNAKI PIONOWE (D-6 fluo, B-20 STOP, A-7, D-1, A-11, F-24, B-33, Granica PL/D/SK)
+  // =========================================================================
+  const drawSmallVerticalSign = (
+    sx: number,
+    sy: number,
+    kind: (typeof POLISH_EXTRA_VERTICAL_SIGNS)[number]['kind'],
+    value?: string,
+    plate?: string
+  ) => {
+    ctx.save();
+    ctx.translate(sx, sy);
+    // Pole shadow + metallic pole
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.beginPath();
+    ctx.ellipse(2, 2, 6, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -24);
+    ctx.stroke();
+
+    // Optional T-1 distance / road badge sub-plate
+    if (plate) {
+      const isRoad = /^[AS]\d+$|^\d+$/.test(plate);
+      ctx.fillStyle = isRoad && (plate.startsWith('A') || plate.startsWith('S') || plate === '92' || plate === '50' || plate === '15')
+        ? '#dc2626'
+        : isRoad
+          ? '#facc15'
+          : '#f8fafc';
+      drawRoundedRect(ctx, -16, -15, 32, 10, 2);
+      ctx.fill();
+      ctx.strokeStyle = isRoad ? '#ffffff' : '#0f172a';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle =
+        isRoad && (plate.startsWith('A') || plate.startsWith('S') || plate === '92' || plate === '50' || plate === '15')
+          ? '#ffffff'
+          : '#0f172a';
+      ctx.font = '900 6.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(plate, 0, -7.8);
+    }
+
+    const headY = plate ? -27 : -23;
+
+    if (kind === 'd6_pedestrian') {
+      // Fluorescent yellow-green backing frame matching IMG_b058b60d
+      ctx.fillStyle = '#eaff00';
+      drawRoundedRect(ctx, -12, headY - 12, 24, 24, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#4d7c0f';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#1d4ed8';
+      drawRoundedRect(ctx, -9, headY - 9, 18, 18, 1.5);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(0, headY - 7);
+      ctx.lineTo(7, headY + 6.5);
+      ctx.lineTo(-7, headY + 6.5);
+      ctx.closePath();
+      ctx.fill();
+      // Pedestrian silhouette
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(0, headY - 2, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(-1, headY, 2, 4);
+      ctx.fillRect(-4, headY + 4.5, 8, 1);
+    } else if (kind === 'stop_b20') {
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4 + Math.PI / 8;
+        const px = Math.cos(a) * 11;
+        const py = headY + Math.sin(a) * 11;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 5.8px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('STOP', 0, headY + 0.5);
+    } else if (kind === 'yield_a7') {
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(-11, headY - 8);
+      ctx.lineTo(11, headY - 8);
+      ctx.lineTo(0, headY + 11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    } else if (kind === 'priority_d1') {
+      ctx.save();
+      ctx.translate(0, headY);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(-9, -9, 18, 18);
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-9, -9, 18, 18);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-6, -6, 12, 12);
+      ctx.restore();
+    } else if (kind === 'uneven_a11' || kind === 'curve_a1') {
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(0, headY - 11);
+      ctx.lineTo(12, headY + 9);
+      ctx.lineTo(-12, headY + 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      if (kind === 'uneven_a11') {
+        // Two bumps silhouette (A-11)
+        ctx.beginPath();
+        ctx.arc(-3.5, headY + 6, 3.2, Math.PI, 0);
+        ctx.arc(3.5, headY + 6, 3.2, Math.PI, 0);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-3, headY + 6.5);
+        ctx.quadraticCurveTo(-3, headY - 2, 4, headY - 3);
+        ctx.stroke();
+      }
+    } else if (kind === 'wrong_way_f24') {
+      ctx.fillStyle = '#eaff00';
+      drawRoundedRect(ctx, -13, headY - 16, 26, 30, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '900 5.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('STOP', 0, headY - 9);
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.arc(0, headY + 1, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-4.5, headY - 0.5, 9, 3);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '800 4px sans-serif';
+      ctx.fillText('ZŁY KIER.', 0, headY + 11);
+    } else if (kind === 'speed_limit_b33') {
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(0, headY, 11.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 2.8;
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      ctx.font = (value?.length ?? 0) >= 3 ? '900 7.5px sans-serif' : '900 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(value || '50', 0, headY + 0.5);
+    } else if (kind === 'border_pl_d' || kind === 'border_pl_sk') {
+      ctx.fillStyle = '#1d4ed8';
+      drawRoundedRect(ctx, -38, headY - 18, 76, 30, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.arc(0, headY - 6, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 6px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('GRANICA PAŃSTWA', 0, headY + 4);
+      ctx.font = '800 5.5px sans-serif';
+      ctx.fillText(kind === 'border_pl_d' ? 'PL  →  NIEMCY (D)' : 'PL  →  SŁOWACJA (SK)', 0, headY + 10);
+    }
+    ctx.restore();
+  };
+
+  for (const es of POLISH_EXTRA_VERTICAL_SIGNS) {
+    drawSmallVerticalSign(es.x, es.y, es.kind, es.value, es.plate);
+  }
+  // Place fluorescent D-6 pedestrian crossing signs right beside EVERY city crosswalk!
+  for (const cx of CROSSWALK_XS) {
+    drawSmallVerticalSign(cx - 34, STREET_Y_TOP - 8, 'd6_pedestrian');
+    drawSmallVerticalSign(cx + 34, STREET_Y_BOTTOM + 8, 'd6_pedestrian');
+    drawSmallVerticalSign(cx - 32, SOUTH_BLVD_Y_TOP - 8, 'd6_pedestrian');
   }
 
   // =========================================================================
@@ -9113,33 +9500,36 @@ function drawVillageAndCountryside(
   }
 
   // =========================================================================
-  // 15. WYBRZEŻE BAŁTYCKIE NA DOLE MAPY (y: 39600..45000) — USTKA, GDAŃSK-PORT, HEL
+  // 15. WYBRZEŻE BAŁTYCKIE NA PÓŁNOCY MAPY (y: 0..5180) — MIASTO PÓŁNOCNE
   // =========================================================================
   {
-    // Golden Baltic sandy beach & dunes (y: 39600..41150)
-    ctx.fillStyle = '#fde68a';
-    ctx.fillRect(0, SEA_BEACH_Y_TOP, WORLD_W, SEA_WATER_Y_TOP - SEA_BEACH_Y_TOP);
+    const seaX = MAIN_REGION_X_MIN;
+    const seaW = MAIN_REGION_X_MAX - MAIN_REGION_X_MIN;
 
-    // Baltic Sea water across bottom of map (y: 41150..45000)
-    const seaGrad = ctx.createLinearGradient(0, SEA_WATER_Y_TOP, 0, WORLD_H);
+    // Golden Baltic sandy beach & dunes (y: 4200..5180)
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(seaX, SEA_BEACH_Y_TOP, seaW, SEA_BEACH_Y_BOTTOM - SEA_BEACH_Y_TOP);
+
+    // Baltic Sea water across top of Poland baseplate (y: 0..4200)
+    const seaGrad = ctx.createLinearGradient(0, SEA_WATER_Y_BOTTOM, 0, SEA_WATER_Y_TOP);
     seaGrad.addColorStop(0, '#0284c7');
     seaGrad.addColorStop(0.35, '#0369a1');
     seaGrad.addColorStop(1, '#0c4a6e');
     ctx.fillStyle = seaGrad;
-    ctx.fillRect(0, SEA_WATER_Y_TOP, WORLD_W, WORLD_H - SEA_WATER_Y_TOP);
+    ctx.fillRect(seaX, SEA_WATER_Y_TOP, seaW, SEA_WATER_Y_BOTTOM - SEA_WATER_Y_TOP);
 
-    // Animated white foam waves along the southern Baltic shoreline
+    // Animated white foam waves along the northern Baltic shoreline
     ctx.strokeStyle = 'rgba(224, 242, 254, 0.78)';
     ctx.lineWidth = 3;
-    for (let wx = 120; wx < WORLD_W - 120; wx += 220) {
+    for (let wx = seaX + 120; wx < MAIN_REGION_X_MAX - 120; wx += 220) {
       const waveShift = Math.sin(nowSec * 2.4 + wx * 0.02) * 14;
       ctx.beginPath();
-      ctx.moveTo(wx, SEA_WATER_Y_TOP + 12 + waveShift);
-      ctx.lineTo(wx + 110, SEA_WATER_Y_TOP + 18 + waveShift);
+      ctx.moveTo(wx, SEA_WATER_Y_BOTTOM - 16 + waveShift);
+      ctx.lineTo(wx + 110, SEA_WATER_Y_BOTTOM - 22 + waveShift);
       ctx.stroke();
     }
 
-    // Wooden Molo Spacero-Widokowe in Ustka-Morska extending south into Baltic Sea
+    // Wooden Molo Spacero-Widokowe in Miasto Północne extending north into Baltic Sea
     const cp = USTKA_PIER_RECT;
     ctx.fillStyle = '#78350f';
     drawRoundedRect(ctx, cp.x, cp.y, cp.w, cp.h, 8);
@@ -12553,9 +12943,24 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
   // ========================
   // 1. EXTERIOR GROUND & LAWN
   // ========================
-  // Lush open countryside backdrop across entire 45x45 km world
-  ctx.fillStyle = seasonPalette?.countryGrassHex ?? '#42713b';
+  // Open international void outside Poland baseplate (foreign roads float beyond borders)
+  ctx.fillStyle = '#0c131d';
   ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+  // Lush open Polish countryside baseplate across the 200 km main region (x: 8000..68000)
+  ctx.fillStyle = seasonPalette?.countryGrassHex ?? '#42713b';
+  ctx.fillRect(MAIN_REGION_X_MIN, 0, MAIN_REGION_X_MAX - MAIN_REGION_X_MIN, WORLD_H);
+  // Dashed country border lines on West (NIEMCY) and East (SŁOWACJA)
+  ctx.save();
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
+  ctx.lineWidth = 6;
+  ctx.setLineDash([40, 28]);
+  ctx.beginPath();
+  ctx.moveTo(MAIN_REGION_X_MIN, 0);
+  ctx.lineTo(MAIN_REGION_X_MIN, WORLD_H);
+  ctx.moveTo(MAIN_REGION_X_MAX, 0);
+  ctx.lineTo(MAIN_REGION_X_MAX, WORLD_H);
+  ctx.stroke();
+  ctx.restore();
 
   // Main City urban lawn backdrop
   ctx.fillStyle = seasonPalette?.cityGrassHex ?? '#4c7c44';
@@ -12840,36 +13245,72 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       ctx.fillText('→', px + 12.5, py + 9.5);
     };
 
+    const visHalfW = (ctx.canvas.width / Math.max(0.25, ctx.getTransform().a || 1)) * 0.65 + 260;
     for (const jn of CITY_TRAFFIC_INTERSECTIONS) {
+      // Quick distance cull against nearby active area / origin isn't available directly, so keep loop lean
+      void visHalfW;
       const sig = getIntersectionSignalState(jn, nowSec);
       const halfW = (jn.xRight - jn.xLeft) / 2;
       const halfH = (jn.yBot - jn.yTop) / 2;
 
-      // White stop lines (P-12) for EW lanes
-      ctx.fillStyle = 'rgba(248,250,252,0.85)';
-      ctx.fillRect(jn.xLeft - 14, jn.yTop + 8, 4, halfH - 12);
-      ctx.fillRect(jn.xRight + 10, jn.yCenter + 4, 4, halfH - 12);
-      // White stop lines (P-12) for NS lanes
-      ctx.fillRect(jn.xLeft + 8, jn.yTop - 14, halfW - 12, 4);
-      ctx.fillRect(jn.xCenter + 4, jn.yBot + 10, halfW - 12, 4);
+      // P-10 Zebra Crosswalks on all 4 approaches of EVERY signalized intersection
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.78)';
+      for (let py = jn.yTop + 12; py < jn.yBot - 12; py += 20) {
+        ctx.fillRect(jn.xLeft - 36, py, 20, 9);
+        ctx.fillRect(jn.xRight + 16, py, 20, 9);
+      }
+      for (let px = jn.xLeft + 12; px < jn.xRight - 12; px += 20) {
+        ctx.fillRect(px, jn.yTop - 36, 9, 20);
+        ctx.fillRect(px, jn.yBot + 16, 9, 20);
+      }
+
+      // P-4 Double solid white centerlines on approaches before stop bars
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
+      ctx.fillRect(jn.xLeft - 110, jn.yCenter - 3.5, 68, 2);
+      ctx.fillRect(jn.xLeft - 110, jn.yCenter + 1.5, 68, 2);
+      ctx.fillRect(jn.xRight + 42, jn.yCenter - 3.5, 68, 2);
+      ctx.fillRect(jn.xRight + 42, jn.yCenter + 1.5, 68, 2);
+      ctx.fillRect(jn.xCenter - 3.5, jn.yTop - 110, 2, 68);
+      ctx.fillRect(jn.xCenter + 1.5, jn.yTop - 110, 2, 68);
+      ctx.fillRect(jn.xCenter - 3.5, jn.yBot + 42, 2, 68);
+      ctx.fillRect(jn.xCenter + 1.5, jn.yBot + 42, 2, 68);
+
+      // P-8 directional arrows painted on approach lanes (↑ ↰ ↱)
+      ctx.save();
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+      ctx.font = '900 18px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('→', jn.xLeft - 74, jn.yTop + halfH * 0.5);
+      ctx.fillText('←', jn.xRight + 74, jn.yBot - halfH * 0.5);
+      ctx.fillText('↓', jn.xLeft + halfW * 0.5, jn.yTop - 74);
+      ctx.fillText('↑', jn.xRight - halfW * 0.5, jn.yBot + 74);
+      ctx.restore();
+
+      // White stop lines (P-14) for EW & NS lanes
+      ctx.fillStyle = 'rgba(248,250,252,0.92)';
+      ctx.fillRect(jn.xLeft - 14, jn.yTop + 8, 4.5, halfH - 12);
+      ctx.fillRect(jn.xRight + 10, jn.yCenter + 4, 4.5, halfH - 12);
+      ctx.fillRect(jn.xLeft + 8, jn.yTop - 14, halfW - 12, 4.5);
+      ctx.fillRect(jn.xCenter + 4, jn.yBot + 10, halfW - 12, 4.5);
 
       // Subtle glowing light pool on asphalt for active EW & NS stop lines
       ctx.save();
       const ewGlow =
         sig.ew === 'green'
-          ? 'rgba(34,197,94,0.16)'
+          ? 'rgba(34,197,94,0.18)'
           : sig.ew === 'yellow' || sig.ew === 'red_yellow'
-            ? 'rgba(250,204,21,0.16)'
-            : 'rgba(239,68,68,0.16)';
+            ? 'rgba(250,204,21,0.18)'
+            : 'rgba(239,68,68,0.18)';
       ctx.fillStyle = ewGlow;
       ctx.fillRect(jn.xLeft - 18, jn.yTop + 6, 8, halfH - 8);
       ctx.fillRect(jn.xRight + 10, jn.yCenter + 2, 8, halfH - 8);
       const nsGlow =
         sig.ns === 'green'
-          ? 'rgba(34,197,94,0.16)'
+          ? 'rgba(34,197,94,0.18)'
           : sig.ns === 'yellow' || sig.ns === 'red_yellow'
-            ? 'rgba(250,204,21,0.16)'
-            : 'rgba(239,68,68,0.16)';
+            ? 'rgba(250,204,21,0.18)'
+            : 'rgba(239,68,68,0.18)';
       ctx.fillStyle = nsGlow;
       ctx.fillRect(jn.xLeft + 6, jn.yTop - 18, halfW - 8, 8);
       ctx.fillRect(jn.xCenter + 2, jn.yBot + 10, halfW - 8, 8);
@@ -16149,67 +16590,126 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
   const visMinY = camY - halfVisH;
   const visMaxY = camY + halfVisH;
 
-  // Biało-czerwone słupki pikietażowe co 100 m (U-1a) — culled to viewport for 60 FPS
-  const drawHectometerPost = (hx: number, hy: number, kmLabel: string) => {
+  // Ubytki w drodze / dziury (potholes) — culled to viewport for 60 FPS
+  for (let i = 0; i < ROAD_POTHOLES.length; i++) {
+    const ph = ROAD_POTHOLES[i];
+    if (ph.x < visMinX || ph.x > visMaxX || ph.y < visMinY || ph.y > visMaxY) continue;
+    ctx.save();
+    ctx.translate(ph.x, ph.y);
+    ctx.rotate(ph.angle);
+    // Cracked lighter asphalt rim
+    ctx.fillStyle = ph.depth === 'deep' ? 'rgba(100,116,139,0.55)' : 'rgba(148,163,184,0.42)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, ph.rx + 2.4, ph.ry + 2.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Dark asphalt crater cavity
+    ctx.fillStyle = ph.depth === 'deep' ? '#090d16' : ph.depth === 'medium' ? '#111827' : '#1e293b';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, ph.rx, ph.ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Optional puddle sheen inside deeper potholes
+    if (ph.hasPuddle) {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.24)';
+      ctx.beginPath();
+      ctx.ellipse(-ph.rx * 0.14, -ph.ry * 0.1, ph.rx * 0.62, ph.ry * 0.56, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Radiating crack lines
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(ph.rx * 0.85, 0);
+    ctx.lineTo(ph.rx + 5, -3);
+    ctx.moveTo(-ph.rx * 0.8, 1);
+    ctx.lineTo(-ph.rx - 4, 3.5);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Biało-czerwone słupki pikietażowe co 100 m (U-1a) z numerem drogi (wzór IMG_b3d6ecd4) — culled to viewport for 60 FPS
+  const drawHectometerPost = (
+    hx: number,
+    hy: number,
+    roadCode: string,
+    badgeColor: string,
+    badgeTextColor: string,
+    kmNum: number,
+    hectoDigit: number
+  ) => {
     if (hx < visMinX || hx > visMaxX || hy < visMinY || hy > visMaxY) return;
     ctx.save();
     ctx.translate(hx, hy);
+    // White U-1a post body
     ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(-2.5, -14, 5, 14);
+    ctx.fillRect(-3.5, -24, 7, 24);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 0.6;
+    ctx.strokeRect(-3.5, -24, 7, 24);
+    // Diagonal red reflector stripe
     ctx.fillStyle = '#dc2626';
-    ctx.fillRect(-2.5, -14, 5, 4.5);
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(-1.5, -7, 3, 2);
-    if (scale >= 0.48) {
-      ctx.fillStyle = 'rgba(248,250,252,0.85)';
-      ctx.font = '700 6.5px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(kmLabel, 0, 8);
+    ctx.beginPath();
+    ctx.moveTo(-3.5, -16);
+    ctx.lineTo(3.5, -18.5);
+    ctx.lineTo(3.5, -12.5);
+    ctx.lineTo(-3.5, -10);
+    ctx.closePath();
+    ctx.fill();
+    // Road number badge plaque at top (e.g. A2, S8, 92, 214)
+    ctx.fillStyle = badgeColor;
+    ctx.fillRect(-5.5, -31, 11, 7.5);
+    ctx.strokeStyle = badgeTextColor === '#0f172a' ? '#0f172a' : '#ffffff';
+    ctx.lineWidth = 0.7;
+    ctx.strokeRect(-5.5, -31, 11, 7.5);
+    ctx.fillStyle = badgeTextColor;
+    ctx.font = '900 4.6px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(roadCode, 0, -27.1);
+    // Km + hectometer readout on post when zoomed in
+    if (scale >= 0.44) {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '900 3.7px monospace';
+      ctx.fillText(String(kmNum), 0, -6.5);
+      ctx.font = '900 5px monospace';
+      ctx.fillText(String(hectoDigit), 0, -2);
     }
     ctx.restore();
   };
 
-  // Every 200 px (~100m world scale) along A2, S8, S7, DK92, DK50, Rural Link & Villages
-  const startA2X = Math.max(200, Math.floor(visMinX / 220) * 220);
-  const endA2X = Math.min(A2_X_RIGHT - 120, visMaxX);
-  if (A2_Y_TOP - 28 >= visMinY && A2_Y_BOTTOM + 28 <= visMaxY) {
-    for (let px = startA2X; px <= endA2X; px += 220) {
-      const idx = Math.round(px / 220);
-      const km = 240 + Math.floor(idx / 10);
-      const hecto = idx % 10;
-      drawHectometerPost(px, A2_Y_BOTTOM + 8, `${km}/${hecto}`);
-    }
-  }
-  if (S8_Y_BOTTOM + 24 >= visMinY && S8_Y_TOP - 24 <= visMaxY) {
-    const startS8X = Math.max(S8_X_LEFT + 80, Math.floor(visMinX / 220) * 220);
-    const endS8X = Math.min(S8_X_RIGHT - 80, visMaxX);
-    for (let px = startS8X; px <= endS8X; px += 220) {
-      const idx = Math.round((px - S8_X_LEFT) / 220);
-      drawHectometerPost(px, S8_Y_BOTTOM + 7, `${14 + Math.floor(idx / 10)}/${idx % 10}`);
-    }
-  }
-  if (S7_X_LEFT - 24 <= visMaxX && S7_X_RIGHT + 24 >= visMinX) {
-    const startS7Y = Math.max(S7_Y_TOP + 80, Math.floor(visMinY / 220) * 220);
-    const endS7Y = Math.min(S7_Y_BOTTOM - 80, visMaxY);
-    for (let py = startS7Y; py <= endS7Y; py += 220) {
-      const idx = Math.round((py - S7_Y_TOP) / 220);
-      drawHectometerPost(S7_X_LEFT - 7, py, `${310 + Math.floor(idx / 10)}/${idx % 10}`);
-    }
-  }
-  for (const dk of [DK92_RECT, DK50_RECT]) {
-    if (dk.x - 24 <= visMaxX && dk.x + dk.w + 24 >= visMinX) {
-      const sY = Math.max(dk.y + 80, Math.floor(visMinY / 220) * 220);
-      const eY = Math.min(dk.y + dk.h - 80, visMaxY);
-      for (let py = sY; py <= eY; py += 220) {
-        const idx = Math.round((py - dk.y) / 220);
-        drawHectometerPost(dk.x - 7, py, `${45 + Math.floor(idx / 10)}/${idx % 10}`);
+  // Place U-1a posts strictly every ~100 m along ALL major highways, expressways, DK & DW corridors
+  for (const cor of HECTOMETER_CORRIDORS) {
+    if (cor.orientation === 'h') {
+      if (cor.fixedCoord < visMinY - 40 || cor.fixedCoord > visMaxY + 40) continue;
+      const sx = Math.max(cor.start, Math.floor(visMinX / HECTOMETER_SPACING_PX) * HECTOMETER_SPACING_PX);
+      const ex = Math.min(cor.end, visMaxX);
+      for (let px = sx; px <= ex; px += HECTOMETER_SPACING_PX) {
+        const idx = Math.max(0, Math.round((px - cor.start) / HECTOMETER_SPACING_PX));
+        drawHectometerPost(
+          px,
+          cor.fixedCoord,
+          cor.roadCode,
+          cor.badgeColor,
+          cor.badgeTextColor,
+          cor.baseKm + Math.floor(idx / 10),
+          idx % 10
+        );
       }
-    }
-  }
-  if (RURAL_NORTH_LINK_RECT.y - 24 <= visMaxY && RURAL_NORTH_LINK_RECT.y + RURAL_NORTH_LINK_RECT.h + 24 >= visMinY) {
-    for (let px = Math.max(RURAL_NORTH_LINK_RECT.x + 80, Math.floor(visMinX / 220) * 220); px <= Math.min(RURAL_NORTH_LINK_RECT.x + RURAL_NORTH_LINK_RECT.w - 80, visMaxX); px += 220) {
-      const idx = Math.round((px - RURAL_NORTH_LINK_RECT.x) / 220);
-      drawHectometerPost(px, RURAL_NORTH_LINK_RECT.y + RURAL_NORTH_LINK_RECT.h + 7, `8/${idx % 10}`);
+    } else {
+      if (cor.fixedCoord < visMinX - 40 || cor.fixedCoord > visMaxX + 40) continue;
+      const sy = Math.max(cor.start, Math.floor(visMinY / HECTOMETER_SPACING_PX) * HECTOMETER_SPACING_PX);
+      const ey = Math.min(cor.end, visMaxY);
+      for (let py = sy; py <= ey; py += HECTOMETER_SPACING_PX) {
+        const idx = Math.max(0, Math.round((py - cor.start) / HECTOMETER_SPACING_PX));
+        drawHectometerPost(
+          cor.fixedCoord,
+          py,
+          cor.roadCode,
+          cor.badgeColor,
+          cor.badgeTextColor,
+          cor.baseKm + Math.floor(idx / 10),
+          idx % 10
+        );
+      }
     }
   }
 

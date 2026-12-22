@@ -1,0 +1,388 @@
+import {
+  A2_X_RIGHT,
+  A2_Y_BOTTOM,
+  A2_Y_TOP,
+  DK50_RECT,
+  DK92_RECT,
+  FAR_SOUTH_Y_BOTTOM,
+  FAR_SOUTH_Y_TOP,
+  MC_DX,
+  MC_DY,
+  RURAL_NORTH_LINK_RECT,
+  S7_X_LEFT,
+  S7_X_RIGHT,
+  S7_Y_BOTTOM,
+  S7_Y_TOP,
+  S8_X_LEFT,
+  S8_X_RIGHT,
+  S8_Y_BOTTOM,
+  S8_Y_TOP,
+  SOUTH_BLVD_Y_BOTTOM,
+  SOUTH_BLVD_Y_TOP,
+  STREET_Y_BOTTOM,
+  STREET_Y_TOP,
+} from './liveWorld';
+import {
+  A1_RECT,
+  A4_MAIN_RECT,
+  COAST_DW214_RECT,
+  DK15_MIDLAND_RECT,
+  DW305_MID_RECT,
+  DW400_SOUTH_MID_RECT,
+  DW721_FOOTHILLS_RECT,
+  S11_RECT,
+  S17_RECT,
+  S8_WEST_VERT_RECT,
+} from './worldRegionData';
+
+// Spacing in world px for Polish U-1a hectometer posts ("co 100 m" visually clean & crisp)
+export const HECTOMETER_SPACING_PX = 160;
+
+export interface HectometerCorridor {
+  id: string;
+  roadCode: string; // Badge displayed inside the red rectangle on U-1a post
+  badgeColor: string; // '#dc2626' (A/S/DK) or '#facc15' (DW)
+  badgeTextColor: string;
+  orientation: 'h' | 'v';
+  start: number;
+  end: number;
+  fixedCoord: number; // y for 'h', x for 'v'
+  baseKm: number;
+  isMotorwayOrExpress: boolean;
+}
+
+export const HECTOMETER_CORRIDORS: HectometerCorridor[] = [
+  { id: 'a2', roadCode: 'A2', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'h', start: 200, end: A2_X_RIGHT - 160, fixedCoord: A2_Y_BOTTOM + 10, baseKm: 234, isMotorwayOrExpress: true },
+  { id: 'a4', roadCode: 'A4', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'h', start: 200, end: A4_MAIN_RECT.x + A4_MAIN_RECT.w - 160, fixedCoord: A4_MAIN_RECT.y + A4_MAIN_RECT.h + 10, baseKm: 182, isMotorwayOrExpress: true },
+  { id: 'a1', roadCode: 'A1', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'v', start: A1_RECT.y + 120, end: A1_RECT.y + A1_RECT.h - 120, fixedCoord: A1_RECT.x - 10, baseKm: 312, isMotorwayOrExpress: true },
+  { id: 's8', roadCode: 'S8', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'h', start: S8_X_LEFT + 80, end: S8_X_RIGHT - 80, fixedCoord: S8_Y_BOTTOM + 9, baseKm: 17, isMotorwayOrExpress: true },
+  { id: 's8w', roadCode: 'S8', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'v', start: S8_WEST_VERT_RECT.y + 80, end: S8_WEST_VERT_RECT.y + S8_WEST_VERT_RECT.h - 80, fixedCoord: S8_WEST_VERT_RECT.x - 9, baseKm: 64, isMotorwayOrExpress: true },
+  { id: 's7', roadCode: 'S7', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'v', start: S7_Y_TOP + 80, end: S7_Y_BOTTOM - 80, fixedCoord: S7_X_LEFT - 9, baseKm: 310, isMotorwayOrExpress: true },
+  { id: 's11', roadCode: 'S11', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'v', start: S11_RECT.y + 120, end: S11_RECT.y + S11_RECT.h - 120, fixedCoord: S11_RECT.x - 9, baseKm: 88, isMotorwayOrExpress: true },
+  { id: 's17', roadCode: 'S17', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'v', start: S17_RECT.y + 120, end: S17_RECT.y + S17_RECT.h - 120, fixedCoord: S17_RECT.x + S17_RECT.w + 9, baseKm: 41, isMotorwayOrExpress: true },
+  { id: 'dk92', roadCode: '92', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'v', start: DK92_RECT.y + 80, end: DK92_RECT.y + DK92_RECT.h - 80, fixedCoord: DK92_RECT.x - 8, baseKm: 45, isMotorwayOrExpress: false },
+  { id: 'dk50', roadCode: '50', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'v', start: DK50_RECT.y + 80, end: DK50_RECT.y + DK50_RECT.h - 80, fixedCoord: DK50_RECT.x - 8, baseKm: 28, isMotorwayOrExpress: false },
+  { id: 'dk15', roadCode: '15', badgeColor: '#dc2626', badgeTextColor: '#ffffff', orientation: 'h', start: DK15_MIDLAND_RECT.x + 80, end: DK15_MIDLAND_RECT.x + DK15_MIDLAND_RECT.w - 80, fixedCoord: DK15_MIDLAND_RECT.y + DK15_MIDLAND_RECT.h + 8, baseKm: 112, isMotorwayOrExpress: false },
+  { id: 'dw214', roadCode: '214', badgeColor: '#facc15', badgeTextColor: '#0f172a', orientation: 'h', start: COAST_DW214_RECT.x + 80, end: COAST_DW214_RECT.x + COAST_DW214_RECT.w - 80, fixedCoord: COAST_DW214_RECT.y + COAST_DW214_RECT.h + 8, baseKm: 62, isMotorwayOrExpress: false },
+  { id: 'dw305', roadCode: '305', badgeColor: '#facc15', badgeTextColor: '#0f172a', orientation: 'v', start: DW305_MID_RECT.y + 120, end: DW305_MID_RECT.y + DW305_MID_RECT.h - 120, fixedCoord: DW305_MID_RECT.x - 8, baseKm: 14, isMotorwayOrExpress: false },
+  { id: 'dw400', roadCode: '400', badgeColor: '#facc15', badgeTextColor: '#0f172a', orientation: 'h', start: DW400_SOUTH_MID_RECT.x + 80, end: DW400_SOUTH_MID_RECT.x + DW400_SOUTH_MID_RECT.w - 80, fixedCoord: DW400_SOUTH_MID_RECT.y + DW400_SOUTH_MID_RECT.h + 8, baseKm: 23, isMotorwayOrExpress: false },
+  { id: 'dw721', roadCode: '721', badgeColor: '#facc15', badgeTextColor: '#0f172a', orientation: 'h', start: DW721_FOOTHILLS_RECT.x + 80, end: DW721_FOOTHILLS_RECT.x + DW721_FOOTHILLS_RECT.w - 80, fixedCoord: DW721_FOOTHILLS_RECT.y + DW721_FOOTHILLS_RECT.h + 8, baseKm: 5, isMotorwayOrExpress: false },
+  { id: 'rural_link', roadCode: '631', badgeColor: '#facc15', badgeTextColor: '#0f172a', orientation: 'h', start: RURAL_NORTH_LINK_RECT.x + 80, end: RURAL_NORTH_LINK_RECT.x + RURAL_NORTH_LINK_RECT.w - 80, fixedCoord: RURAL_NORTH_LINK_RECT.y + RURAL_NORTH_LINK_RECT.h + 8, baseKm: 8, isMotorwayOrExpress: false },
+];
+
+export type PolishSignKind =
+  | 'd6_pedestrian' // Blue pedestrian crossing sign with fluorescent yellow-green backing
+  | 'stop_b20' // Red octagon STOP
+  | 'yield_a7' // Inverted yellow/red yield triangle
+  | 'priority_d1' // Yellow diamond priority road
+  | 'uneven_a11' // Yellow triangle warning — bumps/potholes (nierówna droga)
+  | 'curve_a1' // Yellow triangle warning — dangerous curve
+  | 'wrong_way_f24' // Fluorescent yellow STOP Zły kierunek
+  | 'speed_limit_b33' // Extra speed limit disc with optional T-1 distance plate
+  | 'border_pl_d' // Blue border crossing plaque PL | D (Niemcy)
+  | 'border_pl_sk' // Blue border crossing plaque PL | SK (Słowacja)
+  | 'road_badge_pl'; // Compact road number plaque (A2/S8/S7/DK92/DW721)
+
+export interface PolishExtraSign {
+  x: number;
+  y: number;
+  kind: PolishSignKind;
+  value?: string; // e.g. '50', '70', '100 m', 'A2', 'S8'
+  plate?: string; // Optional T-1 sub-plate text e.g. '100 m', '500 m'
+}
+
+export interface PolishConfirmationBoard {
+  x: number;
+  y: number;
+  isMotorway: boolean; // blue (A1/A2/A4) vs green (S7/S8/DK)
+  roadCode: string; // 'A2', 'A4', 'A1', 'S8', 'S7', '62'
+  eCode?: string; // 'E 30', 'E 40', 'E 28', 'E 67'
+  exitNumber?: string; // e.g. '39', '12', '23'
+  rows: Array<{ name: string; km: string; intlBadge?: string }>;
+  exitRoad?: string;
+  exitName?: string;
+  distLabel?: string;
+}
+
+export interface RoadPothole {
+  id: string;
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+  angle: number;
+  depth: 'shallow' | 'medium' | 'deep';
+  hasPuddle: boolean;
+}
+
+// Deterministic pseudo-random helper so potholes never flicker or shift across reloads
+function detHash(n: number): number {
+  const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+
+function generateCorridorPotholes(
+  prefix: string,
+  orientation: 'h' | 'v',
+  start: number,
+  end: number,
+  centerCoord: number,
+  laneSpread: number,
+  stepPx: number,
+  probability: number,
+  deepChance: number
+): RoadPothole[] {
+  const out: RoadPothole[] = [];
+  let idx = 0;
+  for (let p = start; p < end; p += stepPx) {
+    idx++;
+    const h1 = detHash(p * 0.013 + centerCoord * 0.017 + idx);
+    if (h1 > probability) continue;
+    const h2 = detHash(p * 0.031 + centerCoord * 0.011 + idx * 3);
+    const h3 = detHash(p * 0.071 + centerCoord * 0.029 + idx * 7);
+    const h4 = detHash(p * 0.053 + centerCoord * 0.043 + idx * 11);
+    const jitterAlong = (h2 - 0.5) * stepPx * 0.45;
+    const laneOffset = (h3 - 0.5) * 2 * laneSpread;
+    const rx = 9 + h4 * 12;
+    const ry = 6 + h2 * 7;
+    const depth: 'shallow' | 'medium' | 'deep' =
+      h4 < deepChance ? 'deep' : h4 < deepChance + 0.4 ? 'medium' : 'shallow';
+    out.push({
+      id: `${prefix}_${idx}`,
+      x: orientation === 'h' ? p + jitterAlong : centerCoord + laneOffset,
+      y: orientation === 'h' ? centerCoord + laneOffset : p + jitterAlong,
+      rx,
+      ry,
+      angle: (h2 - 0.5) * 1.4,
+      depth,
+      hasPuddle: h3 > 0.55 && depth !== 'shallow',
+    });
+  }
+  return out;
+}
+
+export const ROAD_POTHOLES: RoadPothole[] = [
+  // City avenues (occasional realistic urban potholes)
+  ...generateCorridorPotholes('city_st', 'h', MC_DX + 180, MC_DX + 6250, (STREET_Y_TOP + STREET_Y_BOTTOM) / 2, 56, 460, 0.58, 0.25),
+  ...generateCorridorPotholes('city_sb', 'h', MC_DX + 200, MC_DX + 6200, (SOUTH_BLVD_Y_TOP + SOUTH_BLVD_Y_BOTTOM) / 2, 46, 520, 0.52, 0.22),
+  ...generateCorridorPotholes('city_fs', 'h', MC_DX + 200, MC_DX + 6200, (FAR_SOUTH_Y_TOP + FAR_SOUTH_Y_BOTTOM) / 2, 46, 480, 0.62, 0.3),
+  // Provincial & national roads (more frequent wear & deep potholes!)
+  ...generateCorridorPotholes('dk92', 'v', DK92_RECT.y + 180, DK92_RECT.y + DK92_RECT.h - 180, DK92_RECT.x + DK92_RECT.w / 2, 34, 340, 0.65, 0.38),
+  ...generateCorridorPotholes('dk50', 'v', DK50_RECT.y + 180, DK50_RECT.y + DK50_RECT.h - 180, DK50_RECT.x + DK50_RECT.w / 2, 34, 360, 0.62, 0.35),
+  ...generateCorridorPotholes('dk15', 'h', DK15_MIDLAND_RECT.x + 250, DK15_MIDLAND_RECT.x + DK15_MIDLAND_RECT.w - 250, DK15_MIDLAND_RECT.y + 60, 34, 720, 0.56, 0.32),
+  ...generateCorridorPotholes('dw214', 'h', COAST_DW214_RECT.x + 260, COAST_DW214_RECT.x + COAST_DW214_RECT.w - 260, COAST_DW214_RECT.y + 80, 44, 760, 0.55, 0.3),
+  ...generateCorridorPotholes('dw305', 'v', DW305_MID_RECT.y + 260, DW305_MID_RECT.y + DW305_MID_RECT.h - 260, DW305_MID_RECT.x + 60, 34, 680, 0.65, 0.4),
+  ...generateCorridorPotholes('dw400', 'h', DW400_SOUTH_MID_RECT.x + 260, DW400_SOUTH_MID_RECT.x + DW400_SOUTH_MID_RECT.w - 260, DW400_SOUTH_MID_RECT.y + 60, 34, 700, 0.64, 0.38),
+  ...generateCorridorPotholes('dw721', 'h', DW721_FOOTHILLS_RECT.x + 260, DW721_FOOTHILLS_RECT.x + DW721_FOOTHILLS_RECT.w - 260, DW721_FOOTHILLS_RECT.y + 60, 34, 680, 0.68, 0.42),
+  ...generateCorridorPotholes('rlink', 'h', RURAL_NORTH_LINK_RECT.x + 120, RURAL_NORTH_LINK_RECT.x + RURAL_NORTH_LINK_RECT.w - 120, RURAL_NORTH_LINK_RECT.y + 60, 32, 240, 0.78, 0.45),
+  // Occasional repaired/weathered patches on expressways S8 & S7 (rarer)
+  ...generateCorridorPotholes('s8', 'h', S8_X_LEFT + 320, S8_X_RIGHT - 320, S8_Y_TOP + 54, 24, 1100, 0.42, 0.14),
+  ...generateCorridorPotholes('s8b', 'h', S8_X_LEFT + 540, S8_X_RIGHT - 320, S8_Y_TOP + 186, 24, 1150, 0.4, 0.14),
+  ...generateCorridorPotholes('s7', 'v', S7_Y_TOP + 240, S7_Y_BOTTOM - 240, S7_X_LEFT + 66, 24, 820, 0.38, 0.15),
+  // Very rare expansion bumps on motorways A2 / A4 / A1
+  ...generateCorridorPotholes('a2', 'h', 1200, A2_X_RIGHT - 1200, A2_Y_TOP + 80, 32, 2600, 0.3, 0.08),
+  ...generateCorridorPotholes('a4', 'h', 1800, A4_MAIN_RECT.x + A4_MAIN_RECT.w - 1800, A4_MAIN_RECT.y + 230, 32, 2600, 0.3, 0.08),
+];
+
+// Fast bucket lookup index by 400px grid cell for 60 FPS driving physics
+const POTHOLE_CELL = 400;
+const POTHOLE_GRID = new Map<string, RoadPothole[]>();
+for (const ph of ROAD_POTHOLES) {
+  const key = `${Math.floor(ph.x / POTHOLE_CELL)},${Math.floor(ph.y / POTHOLE_CELL)}`;
+  const arr = POTHOLE_GRID.get(key);
+  if (arr) arr.push(ph);
+  else POTHOLE_GRID.set(key, [ph]);
+}
+
+export function getPotholeAtPoint(x: number, y: number, wheelRadius = 11): RoadPothole | null {
+  const cx = Math.floor(x / POTHOLE_CELL);
+  const cy = Math.floor(y / POTHOLE_CELL);
+  for (let gx = cx - 1; gx <= cx + 1; gx++) {
+    for (let gy = cy - 1; gy <= cy + 1; gy++) {
+      const list = POTHOLE_GRID.get(`${gx},${gy}`);
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const ph = list[i];
+        const dx = x - ph.x;
+        const dy = y - ph.y;
+        const hitR = Math.max(ph.rx, ph.ry) + wheelRadius * 0.6;
+        if (dx * dx + dy * dy <= hitR * hitR) {
+          return ph;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// Rich Polish confirmation & motorway advance boards (matching user's attached reference images)
+export const POLISH_CONFIRMATION_BOARDS: PolishConfirmationBoard[] = [
+  {
+    x: 4200 + MC_DX,
+    y: A2_Y_TOP - 54,
+    isMotorway: true,
+    roadCode: 'A2',
+    eCode: 'E 30',
+    rows: [
+      { name: 'Konin', km: '17' },
+      { name: 'Poznań', km: '111' },
+      { name: 'Świecko', km: '293', intlBadge: 'PL | D' },
+    ],
+  },
+  {
+    x: 11200 + MC_DX,
+    y: A2_Y_TOP - 54,
+    isMotorway: true,
+    roadCode: 'A2',
+    eCode: 'E 30',
+    exitNumber: '39',
+    exitRoad: '92',
+    exitName: 'Siedlce / Miasto',
+    distLabel: '1500 m',
+    rows: [{ name: 'Warszawa', km: '' }],
+  },
+  {
+    x: 20500,
+    y: A4_MAIN_RECT.y - 54,
+    isMotorway: true,
+    roadCode: 'A4',
+    eCode: 'E 40',
+    exitNumber: '23',
+    exitRoad: '426',
+    exitName: 'Miasto Górskie',
+    distLabel: '500 m',
+    rows: [{ name: 'Wrocław', km: '' }],
+  },
+  {
+    x: 43200,
+    y: A4_MAIN_RECT.y - 54,
+    isMotorway: true,
+    roadCode: 'A4',
+    eCode: 'E 40',
+    rows: [
+      { name: 'Kraków', km: '42' },
+      { name: 'Rzeszów', km: '168' },
+      { name: 'Barwinek', km: '264', intlBadge: 'PL | SK' },
+    ],
+  },
+  {
+    x: 10200 + MC_DX,
+    y: S8_Y_TOP - 54,
+    isMotorway: false,
+    roadCode: 'S8',
+    eCode: 'E 67',
+    exitNumber: '12',
+    exitRoad: '214',
+    exitName: 'Wieś Lipowa',
+    distLabel: '500 m',
+    rows: [{ name: 'Warszawa / Gdańsk', km: '' }],
+  },
+  {
+    x: 14900 + MC_DX,
+    y: S8_Y_TOP - 54,
+    isMotorway: false,
+    roadCode: 'S8',
+    eCode: 'E 28',
+    exitNumber: '14',
+    exitRoad: '50',
+    exitName: 'Brzozówka',
+    distLabel: '500 m',
+    rows: [{ name: 'Nowe Miasto', km: '' }],
+  },
+  {
+    x: DK92_RECT.x + DK92_RECT.w + 78,
+    y: DK92_RECT.y + 720,
+    isMotorway: false,
+    roadCode: '62',
+    rows: [
+      { name: 'Zakroczym', km: '2' },
+      { name: 'Wyszogród', km: '34' },
+      { name: 'Płock', km: '71' },
+      { name: 'Włocławek', km: '115' },
+    ],
+  },
+  {
+    x: A1_RECT.x + A1_RECT.w + 88,
+    y: 12000,
+    isMotorway: true,
+    roadCode: 'A1',
+    eCode: 'E 75',
+    rows: [
+      { name: 'Toruń', km: '58' },
+      { name: 'Gdańsk', km: '194' },
+      { name: 'Góry / Słowacja', km: '82', intlBadge: 'PL | SK' },
+    ],
+  },
+];
+
+// Extra dense vertical Polish road signs (D-6 yellow-green, B-20 STOP, A-7, D-1, A-11, B-33, F-24, border signs)
+export const POLISH_EXTRA_VERTICAL_SIGNS: PolishExtraSign[] = [
+  // Border crossing plaques on West (NIEMCY) & East (SŁOWACJA) exits
+  { x: 340, y: A2_Y_TOP - 28, kind: 'border_pl_d', value: 'NIEMCY' },
+  { x: 340, y: A4_MAIN_RECT.y - 28, kind: 'border_pl_d', value: 'NIEMCY' },
+  { x: A2_X_RIGHT - 340, y: A2_Y_TOP - 28, kind: 'border_pl_sk', value: 'SŁOWACJA' },
+  { x: A4_MAIN_RECT.x + A4_MAIN_RECT.w - 340, y: A4_MAIN_RECT.y - 28, kind: 'border_pl_sk', value: 'SŁOWACJA' },
+
+  // Motorway F-24 "STOP Zły kierunek" warning plaques at key ramps
+  { x: S7_X_LEFT - 26, y: A2_Y_TOP - 28, kind: 'wrong_way_f24' },
+  { x: S7_X_RIGHT + 26, y: A2_Y_BOTTOM + 28, kind: 'wrong_way_f24' },
+  { x: A1_RECT.x - 26, y: A2_Y_TOP - 28, kind: 'wrong_way_f24' },
+  { x: S11_RECT.x - 26, y: A4_MAIN_RECT.y - 28, kind: 'wrong_way_f24' },
+
+  // Priority (D-1) & Stop (B-20) & Yield (A-7) signs at major city & rural junctions
+  { x: MC_DX + 240, y: STREET_Y_TOP - 16, kind: 'priority_d1' },
+  { x: MC_DX + 1680, y: STREET_Y_TOP - 16, kind: 'priority_d1' },
+  { x: MC_DX + 3450, y: STREET_Y_TOP - 16, kind: 'priority_d1' },
+  { x: MC_DX + 5020, y: STREET_Y_TOP - 16, kind: 'priority_d1' },
+  { x: MC_DX + 1320, y: SOUTH_BLVD_Y_BOTTOM + 16, kind: 'yield_a7', plate: '100 m' },
+  { x: MC_DX + 3320, y: SOUTH_BLVD_Y_BOTTOM + 16, kind: 'stop_b20' },
+  { x: MC_DX + 1500, y: FAR_SOUTH_Y_TOP - 16, kind: 'priority_d1' },
+  { x: MC_DX + 3720, y: FAR_SOUTH_Y_BOTTOM + 16, kind: 'yield_a7' },
+  { x: DK92_RECT.x - 20, y: S8_Y_TOP - 40, kind: 'yield_a7', plate: '100 m' },
+  { x: DK50_RECT.x - 20, y: S8_Y_TOP - 40, kind: 'stop_b20' },
+  { x: 15740, y: 35600 - 110, kind: 'priority_d1' },
+  { x: 18520, y: 35600 - 110, kind: 'priority_d1' },
+  { x: 40940, y: 31740 - 110, kind: 'yield_a7', plate: '100 m' },
+  { x: 40940, y: 6060 - 110, kind: 'priority_d1' },
+
+  // A-11 "Nierówna droga" warning signs ahead of pothole clusters
+  { x: MC_DX + 820, y: FAR_SOUTH_Y_TOP - 22, kind: 'uneven_a11', plate: '500 m' },
+  { x: MC_DX + 2680, y: FAR_SOUTH_Y_BOTTOM + 22, kind: 'uneven_a11', plate: '400 m' },
+  { x: DK92_RECT.x - 24, y: DK92_RECT.y + 420, kind: 'uneven_a11', plate: '1,2 km' },
+  { x: DK92_RECT.x + DK92_RECT.w + 24, y: DK92_RECT.y + 1860, kind: 'uneven_a11', plate: '800 m' },
+  { x: DK50_RECT.x - 24, y: DK50_RECT.y + 520, kind: 'uneven_a11', plate: '1 km' },
+  { x: RURAL_NORTH_LINK_RECT.x + 140, y: RURAL_NORTH_LINK_RECT.y - 22, kind: 'uneven_a11', plate: '600 m' },
+  { x: DW721_FOOTHILLS_RECT.x + 1800, y: DW721_FOOTHILLS_RECT.y - 22, kind: 'uneven_a11', plate: '2 km' },
+  { x: DW721_FOOTHILLS_RECT.x + 14800, y: DW721_FOOTHILLS_RECT.y - 22, kind: 'curve_a1', plate: '100 m' },
+  { x: DW400_SOUTH_MID_RECT.x + 4200, y: DW400_SOUTH_MID_RECT.y - 22, kind: 'uneven_a11', plate: '1,5 km' },
+  { x: DW305_MID_RECT.x - 22, y: 12000, kind: 'uneven_a11', plate: '900 m' },
+  { x: DK15_MIDLAND_RECT.x + 5600, y: DK15_MIDLAND_RECT.y - 22, kind: 'uneven_a11', plate: '1 km' },
+
+  // Extra B-33 speed limits with T-1 distance sub-plates along major corridors
+  { x: MC_DX + 1120, y: STREET_Y_TOP - 22, kind: 'speed_limit_b33', value: '50' },
+  { x: MC_DX + 2780, y: STREET_Y_BOTTOM + 22, kind: 'speed_limit_b33', value: '40', plate: '100 m' },
+  { x: MC_DX + 4480, y: STREET_Y_TOP - 22, kind: 'speed_limit_b33', value: '50' },
+  { x: MC_DX + 2020, y: SOUTH_BLVD_Y_TOP - 22, kind: 'speed_limit_b33', value: '50' },
+  { x: MC_DX + 4120, y: SOUTH_BLVD_Y_BOTTOM + 22, kind: 'speed_limit_b33', value: '30', plate: '100 m' },
+  { x: MC_DX + 1060, y: FAR_SOUTH_Y_TOP - 22, kind: 'speed_limit_b33', value: '40' },
+  { x: MC_DX + 4940, y: FAR_SOUTH_Y_BOTTOM + 22, kind: 'speed_limit_b33', value: '50' },
+  { x: S8_X_LEFT + 950, y: S8_Y_TOP - 22, kind: 'speed_limit_b33', value: '120', plate: 'S8' },
+  { x: S8_X_LEFT + 3400, y: S8_Y_BOTTOM + 22, kind: 'speed_limit_b33', value: '100', plate: '500 m' },
+  { x: S8_X_LEFT + 5800, y: S8_Y_TOP - 22, kind: 'speed_limit_b33', value: '120', plate: 'S8' },
+  { x: A2_Y_TOP + 2, y: A2_Y_TOP - 26, kind: 'speed_limit_b33', value: '140', plate: 'A2' },
+  { x: MC_DX + 2200, y: A2_Y_TOP - 26, kind: 'speed_limit_b33', value: '140', plate: 'A2' },
+  { x: MC_DX + 9200, y: A2_Y_BOTTOM + 26, kind: 'speed_limit_b33', value: '140', plate: 'A2' },
+  { x: MC_DX + 14800, y: A2_Y_TOP - 26, kind: 'speed_limit_b33', value: '100', plate: '100 m' },
+  { x: 16500, y: A4_MAIN_RECT.y - 26, kind: 'speed_limit_b33', value: '140', plate: 'A4' },
+  { x: 32500, y: A4_MAIN_RECT.y + A4_MAIN_RECT.h + 26, kind: 'speed_limit_b33', value: '140', plate: 'A4' },
+  { x: A1_RECT.x - 26, y: 15800, kind: 'speed_limit_b33', value: '140', plate: 'A1' },
+  { x: A1_RECT.x + A1_RECT.w + 26, y: 26800, kind: 'speed_limit_b33', value: '140', plate: 'A1' },
+  { x: S11_RECT.x - 24, y: 18500, kind: 'speed_limit_b33', value: '120', plate: 'S11' },
+  { x: S17_RECT.x + S17_RECT.w + 24, y: 21500, kind: 'speed_limit_b33', value: '120', plate: 'S17' },
+  { x: DK92_RECT.x - 22, y: DK92_RECT.y + 920, kind: 'speed_limit_b33', value: '90', plate: '92' },
+  { x: DK50_RECT.x - 22, y: DK50_RECT.y + 920, kind: 'speed_limit_b33', value: '90', plate: '50' },
+  { x: DK15_MIDLAND_RECT.x + 8400, y: DK15_MIDLAND_RECT.y - 22, kind: 'speed_limit_b33', value: '90', plate: '15' },
+  { x: DW721_FOOTHILLS_RECT.x + 7400, y: DW721_FOOTHILLS_RECT.y - 22, kind: 'speed_limit_b33', value: '70', plate: '721' },
+  { x: DW400_SOUTH_MID_RECT.x + 8400, y: DW400_SOUTH_MID_RECT.y - 22, kind: 'speed_limit_b33', value: '70', plate: '400' },
+  { x: COAST_DW214_RECT.x + 6200, y: COAST_DW214_RECT.y - 22, kind: 'speed_limit_b33', value: '70', plate: '214' },
+];

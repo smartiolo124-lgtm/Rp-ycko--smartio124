@@ -11,6 +11,7 @@ import {
   ChevronRight,
   ChevronUp,
   DoorOpen,
+  Eye,
   Flame,
   Fuel,
   Gauge,
@@ -49,10 +50,14 @@ import { resolveVehiclePhysicsSpec } from '../game/vehiclePhysics';
 import { AmbientLedStylePanel } from './AmbientLedStylePanel';
 import { AudioMixerPanel } from './AudioMixerPanel';
 import { drawRoundedRect } from './liveSceneCanvas';
-import type {
-  DrivingCameraViewMode,
-  DrivingControlsSettings,
-  VehicleCameraSettings,
+import {
+  DEFAULT_DRIVING_CONTROLS_SETTINGS,
+  THROTTLE_RESPONSE_META,
+  THROTTLE_RESPONSE_ORDER,
+  type DrivingCameraViewMode,
+  type DrivingControlsSettings,
+  type ThrottleResponseMode,
+  type VehicleCameraSettings,
 } from './drivingCameraPrefs';
 
 export type GearboxPosition = 'P' | 'R' | 'N' | 'D' | 'S';
@@ -2077,7 +2082,317 @@ export interface DrivingBottomCockpitDockProps {
   seatbeltProgressPct?: number;
   onToggleSeatbelt?: () => void;
   carMeetAppeal?: CarMeetAppealSummary | null;
+  currentDate?: string;
 }
+
+export type DashboardWarningId =
+  | 'wrench_red'
+  | 'check_engine'
+  | 'fuel_reserve'
+  | 'temp_high'
+  | 'oil'
+  | 'battery'
+  | 'tires'
+  | 'inspection';
+
+export interface DashboardWarningLight {
+  id: DashboardWarningId;
+  severity: 'critical' | 'warning';
+  shortLabel: string;
+  title: string;
+  detail: string;
+  blink?: boolean;
+}
+
+export function computeVehicleDashboardWarnings(params: {
+  car: OwnedCar;
+  fuelPct: number;
+  techPct?: number;
+  engineTempC?: number;
+  currentDate?: string;
+}): DashboardWarningLight[] {
+  const { car, fuelPct, engineTempC = 90, currentDate } = params;
+  const resolvedTech = Math.max(0, Math.min(100, Math.round(params.techPct ?? car.techPct ?? 100)));
+  const dmg = car.damageState;
+  const faults = Array.isArray(car.faults) ? car.faults : [];
+  const isElectric = Boolean(car.motoSpec?.isElectric || car.fuelType === 'Elektryczny');
+  const warnings: DashboardWarningLight[] = [];
+
+  // 1. RED WRENCH — Vehicle unfit to drive / critical breakdown
+  const unroadworthyReasons: string[] = [];
+  if (dmg?.immobilized) unroadworthyReasons.push('unieruchomiony po kolizji');
+  if (dmg?.engineDisabled) unroadworthyReasons.push('silnik niesprawny');
+  if (dmg?.rolledOver) unroadworthyReasons.push('pojazd po dachowaniu');
+  if (dmg?.needsFireBrigade) unroadworthyReasons.push('zagrożenie pożarem / dym');
+  if (car.immobilizedForNonPayment) unroadworthyReasons.push('blokada za zaległości');
+  if (car.drivingProhibited) unroadworthyReasons.push('zakaz dalszej jazdy / awaria');
+  if (resolvedTech <= 25) unroadworthyReasons.push(`krytyczny stan techniczny (${resolvedTech}%)`);
+  if (fuelPct <= 0.5) unroadworthyReasons.push(isElectric ? 'rozładowana bateria (0%)' : 'brak paliwa (0%)');
+
+  if (unroadworthyReasons.length > 0) {
+    warnings.push({
+      id: 'wrench_red',
+      severity: 'critical',
+      shortLabel: 'NIESPRAWNY',
+      title: 'Czerwony kluczyk — pojazd niesprawny do jazdy!',
+      detail: unroadworthyReasons.join(' · '),
+      blink: true,
+    });
+  }
+
+  // 2. CHECK ENGINE — Any mechanical fault, wear (<90%), structural/window damage, or overheat
+  const issueReasons: string[] = [];
+  if (faults.length > 0) {
+    issueReasons.push(
+      faults.length === 1
+        ? `usterka (${faults[0].area}): ${faults[0].description}`
+        : `${faults.length} usterki mechaniczne`
+    );
+  }
+  if (resolvedTech < 90) {
+    issueReasons.push(`stan techniczny ${resolvedTech}%`);
+  }
+  if (
+    (dmg?.frontCrushPct ?? 0) > 0 ||
+    (dmg?.rearCrushPct ?? 0) > 0 ||
+    (dmg?.sideCrushPct ?? 0) > 0 ||
+    dmg?.bodyDeformed ||
+    dmg?.windowsBroken ||
+    dmg?.engineDisabled ||
+    dmg?.immobilized ||
+    dmg?.rolledOver
+  ) {
+    issueReasons.push(dmg?.windowsBroken && !dmg?.bodyDeformed ? 'uszkodzone szyby / nadwozie' : 'uszkodzenia po kolizji');
+  }
+  if (car.hasTrackUninsuredDamage) {
+    issueReasons.push('szkoda torowa do naprawy');
+  }
+  if (engineTempC > 106) {
+    issueReasons.push(`przegrzanie silnika (${Math.round(engineTempC)}°C)`);
+  }
+
+  if (issueReasons.length > 0) {
+    warnings.push({
+      id: 'check_engine',
+      severity: resolvedTech <= 35 || dmg?.engineDisabled || dmg?.immobilized ? 'critical' : 'warning',
+      shortLabel: 'CHECK',
+      title: 'Check Engine — wykryto uszkodzenie / usterkę',
+      detail: issueReasons.join(' · '),
+      blink: resolvedTech <= 35 || Boolean(dmg?.engineDisabled),
+    });
+  }
+
+  // 3. FUEL RESERVE — Low fuel / empty tank
+  if (fuelPct <= 15) {
+    const isEmpty = fuelPct <= 0.5;
+    warnings.push({
+      id: 'fuel_reserve',
+      severity: isEmpty ? 'critical' : 'warning',
+      shortLabel: isEmpty ? 'BRAK' : `${Math.round(fuelPct)}%`,
+      title: isEmpty
+        ? isElectric
+          ? 'Rozładowana bateria (0%)'
+          : 'Brak paliwa (0%)'
+        : isElectric
+          ? `Niski poziom baterii (${Math.round(fuelPct)}%)`
+          : `Rezerwa paliwa (${Math.round(fuelPct)}%)`,
+      detail: isEmpty
+        ? 'Pojazd nie pojedzie — wezwij pomoc drogową z paliwem.'
+        : 'Zjedź na najbliższą stację paliw lub wezwij pomoc.',
+      blink: isEmpty || fuelPct <= 5,
+    });
+  }
+
+  // 4. COOLANT / ENGINE TEMP
+  if (engineTempC >= 102) {
+    const isHotCrit = engineTempC >= 108;
+    warnings.push({
+      id: 'temp_high',
+      severity: isHotCrit ? 'critical' : 'warning',
+      shortLabel: `${Math.round(engineTempC)}°C`,
+      title: isHotCrit ? 'Przegrzanie silnika!' : 'Wysoka temperatura silnika',
+      detail: `Temperatura płynu: ${Math.round(engineTempC)}°C. Zwolnij i ostudź silnik.`,
+      blink: isHotCrit,
+    });
+  }
+
+  // 5. OIL PRESSURE (combustion engines only)
+  const hasCriticalEngineFault = faults.some((f) => f.area === 'Silnik' && f.severity === 'wysoka');
+  if (!isElectric && (resolvedTech < 45 || dmg?.engineDisabled || hasCriticalEngineFault)) {
+    warnings.push({
+      id: 'oil',
+      severity: 'critical',
+      shortLabel: 'OLEJ',
+      title: 'Kontrolka ciśnienia oleju',
+      detail: 'Niskie ciśnienie / stan silnika — udaj się do warsztatu.',
+      blink: resolvedTech <= 30 || Boolean(dmg?.engineDisabled),
+    });
+  }
+
+  // 6. BATTERY / CHARGING
+  const hasElectricalFault = faults.some((f) => f.area === 'Elektryka');
+  if (dmg?.engineDisabled || resolvedTech < 40 || hasElectricalFault) {
+    warnings.push({
+      id: 'battery',
+      severity: dmg?.engineDisabled || resolvedTech < 35 ? 'critical' : 'warning',
+      shortLabel: 'AKU',
+      title: 'Kontrolka akumulatora / elektryki',
+      detail: 'Problem z układem elektrycznym, ładowaniem lub rozruchem.',
+    });
+  }
+
+  // 7. TIRES / WHEELS (TPMS)
+  const tireHealth = typeof car.tireHealthPct === 'number' ? car.tireHealthPct : 100;
+  if (dmg?.wheelsDamaged || tireHealth < 60) {
+    const critTires = Boolean(dmg?.wheelsDamaged) || tireHealth < 35;
+    warnings.push({
+      id: 'tires',
+      severity: critTires ? 'critical' : 'warning',
+      shortLabel: 'KOŁA',
+      title: 'Uszkodzenie kół / ciśnienie opon (TPMS)',
+      detail: dmg?.wheelsDamaged
+        ? 'Koła uszkodzone po uderzeniu — wymagana wizyta w serwisie.'
+        : `Niski stan opon (${Math.round(tireHealth)}%) — wymagana wymiana lub serwis.`,
+      blink: critTires,
+    });
+  }
+
+  // 8. TECHNICAL INSPECTION OVERDUE
+  if (currentDate && car.inspectionValidUntilDate && car.inspectionValidUntilDate < currentDate) {
+    warnings.push({
+      id: 'inspection',
+      severity: 'warning',
+      shortLabel: 'BT',
+      title: 'Brak ważnego przeglądu technicznego',
+      detail: `Przegląd wygasł: ${car.inspectionValidUntilDate}. Ryzyko mandatu.`,
+    });
+  }
+
+  return warnings;
+}
+
+const DashboardWarningIcon: React.FC<{ id: DashboardWarningId; className?: string }> = ({
+  id,
+  className = 'w-3.5 h-3.5',
+}) => {
+  switch (id) {
+    case 'wrench_red':
+      return <Wrench className={className} />;
+    case 'check_engine':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M8 6h6" />
+          <path d="M11 6v2" />
+          <path d="M4 11h2v5H4" />
+          <path d="M6 10h2l1.5-2h5l1.5 2h2v2h2v4h-2v2h-9l-1.5-2H6z" />
+        </svg>
+      );
+    case 'fuel_reserve':
+      return <Fuel className={className} />;
+    case 'temp_high':
+      return <Thermometer className={className} />;
+    case 'oil':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 15l2-5h8l2 2 5-2-2 5-3 3H6z" />
+          <path d="M7 10V7h4" />
+          <path d="M20.5 14.5c0 1 .9 2 .9 2s.9-1 .9-2a.9.9 0 0 0-1.8 0z" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case 'battery':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="8" width="18" height="11" rx="1.8" />
+          <path d="M7 8V6M17 8V6" />
+          <path d="M7 13.5h3M15.5 12v3M14 13.5h3" />
+        </svg>
+      );
+    case 'tires':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M6 18c-1.8-1.6-2.5-4-2-6.5.5-2.7 2.4-4.9 4.5-6" />
+          <path d="M18 18c1.8-1.6 2.5-4 2-6.5-.5-2.7-2.4-4.9-4.5-6" />
+          <path d="M6 18h12" />
+          <path d="M12 8.5v4.5M12 15.5h.01" />
+        </svg>
+      );
+    case 'inspection':
+      return <OctagonAlert className={className} />;
+  }
+};
+
+export const DashboardWarningLightsStrip: React.FC<{
+  warnings: DashboardWarningLight[];
+  compact?: boolean;
+  onClickFuel?: () => void;
+  className?: string;
+}> = ({ warnings, compact = false, onClickFuel, className = '' }) => {
+  const [selectedId, setSelectedId] = useState<DashboardWarningId | null>(null);
+  if (warnings.length === 0) return null;
+
+  const selected = warnings.find((w) => w.id === selectedId) ?? null;
+
+  return (
+    <div className={`pointer-events-auto flex flex-col items-center gap-1 ${className}`}>
+      <div
+        className={`inline-flex flex-wrap items-center justify-center gap-1 rounded-full border border-white/[0.16] bg-[#090d14]/88 backdrop-blur-md shadow-[0_6px_18px_rgba(0,0,0,0.55)] ${
+          compact ? 'px-1.5 py-0.5' : 'px-2 py-1'
+        }`}
+        role="status"
+        aria-label="Kontrolki ostrzegawcze pojazdu"
+      >
+        {warnings.map((w) => {
+          const isCrit = w.severity === 'critical';
+          return (
+            <button
+              key={w.id}
+              type="button"
+              onClick={() => {
+                if (w.id === 'fuel_reserve' && onClickFuel) {
+                  onClickFuel();
+                  return;
+                }
+                setSelectedId((prev) => (prev === w.id ? null : w.id));
+              }}
+              title={`${w.title} — ${w.detail}`}
+              aria-label={`${w.title}: ${w.detail}`}
+              className={`inline-flex items-center gap-1 rounded-full border transition-all cursor-pointer active:scale-95 ${
+                compact ? 'px-1.5 py-0.5 text-[8px]' : 'px-2 py-0.5 text-[9.5px]'
+              } font-black tracking-wide uppercase whitespace-nowrap ${
+                isCrit
+                  ? `border-red-500/85 bg-red-600/25 text-red-400 shadow-[0_0_10px_rgba(239,68,68,0.45)] ${
+                      w.blink ? 'animate-pulse' : ''
+                    }`
+                  : `border-amber-400/80 bg-amber-500/20 text-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.35)] ${
+                      w.blink ? 'animate-pulse' : ''
+                    }`
+              }`}
+            >
+              <DashboardWarningIcon
+                id={w.id}
+                className={compact ? 'w-3 h-3 shrink-0' : 'w-3.5 h-3.5 shrink-0'}
+              />
+              {!compact && <span>{w.shortLabel}</span>}
+            </button>
+          );
+        })}
+      </div>
+
+      {selected && (
+        <div
+          className={`max-w-[min(320px,calc(100vw-24px))] rounded-xl border px-2.5 py-1.5 text-[10px] leading-snug backdrop-blur-md shadow-xl ${
+            selected.severity === 'critical'
+              ? 'border-red-500/75 bg-[#1b0b0e]/94 text-red-100'
+              : 'border-amber-400/70 bg-[#18130a]/94 text-amber-100'
+          }`}
+        >
+          <div className="font-bold">{selected.title}</div>
+          <div className="text-[9.5px] opacity-90">{selected.detail}</div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> = ({
   car,
@@ -2158,7 +2473,15 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   seatbeltProgressPct = 0,
   onToggleSeatbelt,
   carMeetAppeal = null,
+  currentDate,
 }) => {
+  const dashWarnings = computeVehicleDashboardWarnings({
+    car,
+    fuelPct,
+    techPct,
+    engineTempC,
+    currentDate,
+  });
   const [localTouchUi, setLocalTouchUi] = useState({
     left: false,
     right: false,
@@ -2166,6 +2489,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
     down: false,
   });
   const [toolsDrawerOpen, setToolsDrawerOpen] = useState(false);
+  const [throttleMenuOpen, setThrottleMenuOpen] = useState(false);
+  const activeThrottleMode: ThrottleResponseMode =
+    controlsSettings?.throttleResponse ?? 'high';
+  const activeThrottleMeta = THROTTLE_RESPONSE_META[activeThrottleMode];
 
   const driveSystem =
     driveSystemProp || modeSystem || brandSystem || getBrandDriveModeSystem(car);
@@ -2298,6 +2625,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   const curCtrl: DrivingControlsSettings = controlsSettings ?? {
     buttonSize: 1,
     buttonOpacity: 0.68,
+    throttleResponse: 'high',
   };
 
   const activeCameraTab: DrivingCameraViewMode | 'top_down' =
@@ -2940,8 +3268,14 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           - Phone (<sm): 2-tier layout (compact centered ignition/seatbelt/toolbar row above full-width steering left + pedals/gearbox right) so < > and HAM / GAZ are always 100% visible with zero overflow.
           - Tablet/Desktop (sm+): single-row 3-column dock via sm:contents. */}
       <div className="pointer-events-none absolute inset-x-1.5 sm:inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] sm:bottom-2 z-30 flex flex-col gap-1.5 sm:flex-row sm:items-end sm:justify-between sm:gap-2">
-        {/* CENTER UTILITIES: Ignition + Seatbelt + Quick Icon Toolbar (top row on mobile, center column on sm+) */}
+        {/* CENTER UTILITIES: Dashboard Warnings + Ignition + Seatbelt + Quick Camera & Icon Toolbar */}
         <div className="order-1 sm:order-2 pointer-events-none w-full sm:w-auto flex flex-col items-center gap-1 min-w-0">
+          {dashWarnings.length > 0 && (
+            <DashboardWarningLightsStrip
+              warnings={dashWarnings}
+              onClickFuel={onOpenRoadsideFuel}
+            />
+          )}
           {fuelPct <= 15 && onOpenRoadsideFuel && (
             <button
               type="button"
@@ -3095,6 +3429,50 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                 </button>
               )}
 
+              {/* Direct one-tap camera switchers: Widok z kokpitu & Kamera 2D od góry */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (onSelectCameraView) {
+                    onSelectCameraView('cockpit');
+                  } else {
+                    if (cameraMode === 'top_down') onToggleCameraMode?.();
+                    onChangeCameraSettings?.({ ...curCam, viewMode: 'cockpit' });
+                  }
+                }}
+                title="Widok z kokpitu (wnętrze pojazdu)"
+                aria-pressed={activeCameraTab === 'cockpit'}
+                className={`h-6.5 sm:h-8 px-1.5 sm:px-2 rounded-xl inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-black uppercase tracking-tight transition-all active:scale-95 cursor-pointer whitespace-nowrap ${
+                  activeCameraTab === 'cockpit'
+                    ? 'bg-sky-600 text-white border border-sky-300/70 shadow-[0_0_10px_rgba(2,132,199,0.5)]'
+                    : 'text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <Eye className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <span>Kokpit</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (onSelectCameraView) {
+                    onSelectCameraView('top_down');
+                  } else if (cameraMode !== 'top_down') {
+                    onToggleCameraMode?.();
+                  }
+                }}
+                title="Kamera 2D od góry"
+                aria-pressed={activeCameraTab === 'top_down'}
+                className={`h-6.5 sm:h-8 px-1.5 sm:px-2 rounded-xl inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-black uppercase tracking-tight transition-all active:scale-95 cursor-pointer whitespace-nowrap ${
+                  activeCameraTab === 'top_down'
+                    ? 'bg-emerald-600 text-white border border-emerald-300/70 shadow-[0_0_10px_rgba(16,185,129,0.5)]'
+                    : 'text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <MapIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <span>2D</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -3236,38 +3614,140 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                 <span className="text-[9px] font-black tracking-tight uppercase drop-shadow">HAM</span>
               </button>
 
-              {/* GAZ / COFAJ */}
-              <button
-                type="button"
-                {...bindMultiTouchButton('up')}
-                aria-label="Gaz"
-                style={{
-                  width: pedalW + 2,
-                  height: gasH,
-                  backgroundColor: touchState.up
-                    ? 'rgba(16, 185, 129, 0.9)'
-                    : `rgba(12, 28, 22, ${Math.max(0.6, btnOpacity)})`,
-                  touchAction: 'none',
-                  userSelect: 'none',
-                  WebkitUserSelect: 'none',
-                }}
-                className={`relative overflow-hidden rounded-xl border flex flex-col items-center justify-center gap-1 backdrop-blur-md transition-transform duration-100 cursor-pointer select-none shadow-[0_6px_18px_rgba(0,0,0,0.6)] ring-1 ring-black/45 ${
-                  touchState.up
-                    ? 'border-emerald-300 text-slate-950 scale-95 shadow-[0_0_18px_rgba(16,185,129,0.6)]'
-                    : 'border-emerald-400/65 text-emerald-50 hover:border-emerald-300'
-                }`}
-              >
-                <div className="w-5 space-y-1 opacity-70 pointer-events-none" aria-hidden="true">
-                  <div className="h-[2px] rounded-full bg-current" />
-                  <div className="h-[2px] rounded-full bg-current" />
-                  <div className="h-[2px] rounded-full bg-current" />
-                  <div className="h-[2px] rounded-full bg-current" />
-                  <div className="h-[2px] rounded-full bg-current" />
-                </div>
-                <span className="text-[9.5px] font-black tracking-tight uppercase drop-shadow">
-                  {gearbox === 'P' || gearbox === 'N' ? 'REV' : gearbox === 'R' ? 'COF' : 'GAZ'}
-                </span>
-              </button>
+              {/* GAZ / COFAJ + Throttle Responsiveness Dropdown directly above */}
+              <div className="relative flex flex-col items-end gap-1">
+                {throttleMenuOpen && (
+                  <div
+                    className="absolute right-0 bottom-full mb-1.5 z-50 w-44 rounded-xl border border-white/[0.18] bg-[#0b1018]/96 p-1.5 shadow-[0_14px_34px_rgba(0,0,0,0.8)] backdrop-blur-xl space-y-1"
+                    role="listbox"
+                    aria-label="Responsywność gazu"
+                  >
+                    <div className="px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                      Responsywność gazu
+                    </div>
+                    {THROTTLE_RESPONSE_ORDER.map((modeId) => {
+                      const meta = THROTTLE_RESPONSE_META[modeId];
+                      const selected = activeThrottleMode === modeId;
+                      return (
+                        <button
+                          key={modeId}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          onClick={() => {
+                            const base = controlsSettings ?? DEFAULT_DRIVING_CONTROLS_SETTINGS;
+                            onChangeControlsSettings?.({
+                              ...base,
+                              throttleResponse: modeId,
+                            });
+                            setThrottleMenuOpen(false);
+                          }}
+                          className={`w-full text-left rounded-lg border px-2 py-1.5 transition-all cursor-pointer active:scale-95 ${
+                            selected
+                              ? modeId === 'gentle'
+                                ? 'border-sky-400/80 bg-sky-600/30 text-sky-100'
+                                : modeId === 'medium'
+                                  ? 'border-amber-400/80 bg-amber-500/25 text-amber-100'
+                                  : 'border-emerald-400/80 bg-emerald-600/30 text-emerald-100'
+                              : 'border-white/[0.06] bg-white/[0.03] text-slate-200 hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[10.5px] font-black">
+                            <span>{meta.label}</span>
+                            <span className="font-mono text-[9.5px] tabular-nums opacity-85">
+                              {meta.pct}%
+                            </span>
+                          </div>
+                          <div className="text-[9px] text-slate-300/85 leading-tight mt-0.5">
+                            {meta.hint}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setThrottleMenuOpen((v) => !v)}
+                  aria-expanded={throttleMenuOpen}
+                  aria-haspopup="listbox"
+                  title={`Responsywność gazu: ${activeThrottleMeta.label} (${activeThrottleMeta.pct}%) — kliknij, aby zmienić`}
+                  style={{
+                    minWidth: pedalW + 2,
+                    backgroundColor: `rgba(10, 14, 21, ${Math.max(0.76, btnOpacity)})`,
+                  }}
+                  className={`h-6 px-1.5 rounded-lg border inline-flex items-center justify-center gap-0.5 text-[8.5px] font-black uppercase tracking-tight backdrop-blur-md transition-all active:scale-95 cursor-pointer whitespace-nowrap shadow-[0_4px_12px_rgba(0,0,0,0.45)] ${
+                    activeThrottleMode === 'gentle'
+                      ? 'border-sky-400/70 text-sky-200'
+                      : activeThrottleMode === 'medium'
+                        ? 'border-amber-400/75 text-amber-200'
+                        : 'border-emerald-400/70 text-emerald-200'
+                  }`}
+                >
+                  <span>{activeThrottleMeta.label}</span>
+                  <ChevronUp
+                    className={`w-2.5 h-2.5 shrink-0 transition-transform ${
+                      throttleMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  {...bindMultiTouchButton('up')}
+                  aria-label={`Gaz (${activeThrottleMeta.label} ${activeThrottleMeta.pct}%)`}
+                  style={{
+                    width: pedalW + 2,
+                    height: gasH,
+                    backgroundColor: touchState.up
+                      ? activeThrottleMode === 'gentle'
+                        ? 'rgba(14, 165, 233, 0.85)'
+                        : activeThrottleMode === 'medium'
+                          ? 'rgba(245, 158, 11, 0.88)'
+                          : 'rgba(16, 185, 129, 0.9)'
+                      : `rgba(12, 28, 22, ${Math.max(0.6, btnOpacity)})`,
+                    touchAction: 'none',
+                    userSelect: 'none',
+                    WebkitUserSelect: 'none',
+                  }}
+                  className={`relative overflow-hidden rounded-xl border flex flex-col items-center justify-center gap-0.5 backdrop-blur-md transition-transform duration-100 cursor-pointer select-none shadow-[0_6px_18px_rgba(0,0,0,0.6)] ring-1 ring-black/45 ${
+                    touchState.up
+                      ? activeThrottleMode === 'gentle'
+                        ? 'border-sky-300 text-white scale-95 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
+                        : activeThrottleMode === 'medium'
+                          ? 'border-amber-200 text-slate-950 scale-95 shadow-[0_0_16px_rgba(245,158,11,0.55)]'
+                          : 'border-emerald-300 text-slate-950 scale-95 shadow-[0_0_18px_rgba(16,185,129,0.6)]'
+                      : 'border-emerald-400/65 text-emerald-50 hover:border-emerald-300'
+                  }`}
+                >
+                  {/* Visual pedal travel indicator */}
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-x-0 bottom-0 transition-all duration-150 ${
+                      activeThrottleMode === 'gentle'
+                        ? 'bg-sky-400/20'
+                        : activeThrottleMode === 'medium'
+                          ? 'bg-amber-400/20'
+                          : 'bg-emerald-400/20'
+                    }`}
+                    style={{ height: `${activeThrottleMeta.pct}%` }}
+                  />
+                  <div className="relative z-10 w-5 space-y-1 opacity-70 pointer-events-none" aria-hidden="true">
+                    <div className="h-[2px] rounded-full bg-current" />
+                    <div className="h-[2px] rounded-full bg-current" />
+                    <div className="h-[2px] rounded-full bg-current" />
+                    <div className="h-[2px] rounded-full bg-current" />
+                    <div className="h-[2px] rounded-full bg-current" />
+                  </div>
+                  <span className="relative z-10 text-[9.5px] font-black tracking-tight uppercase drop-shadow leading-none">
+                    {gearbox === 'P' || gearbox === 'N' ? 'REV' : gearbox === 'R' ? 'COF' : 'GAZ'}
+                  </span>
+                  <span className="relative z-10 font-mono text-[8px] font-bold opacity-85 tabular-nums leading-none">
+                    {activeThrottleMeta.pct}%
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -3394,6 +3874,7 @@ export interface TopCarSpeedometerClusterProps {
   compactPillOnly?: boolean;
   onOpenRoadsideFuel?: () => void;
   carMeetAppeal?: CarMeetAppealSummary | null;
+  currentDate?: string;
   className?: string;
 }
 
@@ -3424,9 +3905,18 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
   compactPillOnly = false,
   onOpenRoadsideFuel,
   carMeetAppeal = null,
+  currentDate,
   className = '',
 }) => {
   const [collapsed, setCollapsed] = useState(false);
+
+  const dashWarnings = computeVehicleDashboardWarnings({
+    car,
+    fuelPct,
+    techPct: car.techPct,
+    engineTempC,
+    currentDate,
+  });
 
   const driveSystem = getBrandDriveModeSystem(car);
   const physSpec = !car.motoSpec ? resolveVehiclePhysicsSpec({ car }) : null;
@@ -3537,6 +4027,13 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
             {isFuelEmpty ? 'BRAK' : 'REZERWA'}
           </span>
         )}
+        {dashWarnings.length > 0 && (
+          <DashboardWarningLightsStrip
+            warnings={dashWarnings}
+            compact
+            onClickFuel={onOpenRoadsideFuel}
+          />
+        )}
         {isFuelReserve && onOpenRoadsideFuel && (
           <button
             type="button"
@@ -3578,7 +4075,7 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
 
   if (collapsed) {
     return (
-      <div className={`pointer-events-auto select-none ${className}`}>
+      <div className={`pointer-events-auto select-none flex flex-col items-center gap-1 ${className}`}>
         <button
           type="button"
           onClick={() => setCollapsed(false)}
@@ -3597,6 +4094,13 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
           </span>
           <ChevronDown className="w-3 h-3 text-slate-300 shrink-0" />
         </button>
+        {dashWarnings.length > 0 && (
+          <DashboardWarningLightsStrip
+            warnings={dashWarnings}
+            compact
+            onClickFuel={onOpenRoadsideFuel}
+          />
+        )}
       </div>
     );
   }
@@ -3814,6 +4318,14 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
           transparent
         />
       </div>
+
+      {dashWarnings.length > 0 && (
+        <DashboardWarningLightsStrip
+          warnings={dashWarnings}
+          onClickFuel={onOpenRoadsideFuel}
+          className="mt-1"
+        />
+      )}
 
       {onSelectSpeedPreset && (
         <div

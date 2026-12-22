@@ -28,8 +28,12 @@ import {
   WORLD_H_45,
   MC_DX,
   MC_DY,
+  MAIN_REGION_X_MIN,
+  MAIN_REGION_X_MAX,
   SEA_BEACH_Y_TOP,
+  SEA_BEACH_Y_BOTTOM,
   SEA_WATER_Y_TOP,
+  SEA_WATER_Y_BOTTOM,
   A2_FULL_Y_TOP,
   A2_FULL_Y_BOTTOM,
   A2_WEST_EXT_RECT,
@@ -65,7 +69,18 @@ import {
   S17_SB_LANES,
   S17_NB_LANES,
   S17_RECT,
+  A4_Y_TOP,
+  A4_Y_BOTTOM,
+  A4_MAIN_RECT,
   S7_NORTH_EXT_RECT,
+  S7_SOUTH_EXT_RECT,
+  S8_WEST_VERT_RECT,
+  S8_WEST_HORIZ_RECT,
+  S8_WEST_APPROACH_RECT,
+  S8_EAST_TO_CITY_RECT,
+  S8_EAST_NORTH_SPUR_RECT,
+  DK92_WEST_GERMANY_RECT,
+  WIES_ZIELONA_ROAD_RECT,
   DK11_WEST_RECT,
   DK11_CENTER_X,
   DW305_MID_RECT,
@@ -221,12 +236,12 @@ export * from './railwaySystem';
 
 export const WORLD_W = WORLD_W_45;
 export const WORLD_H = WORLD_H_45;
-export const CITY_WEST_EDGE_X = MC_DX; // 9500
-export const CITY_EAST_EDGE_X = MC_DX + 5620; // 15120
-export const EAST_CITY_WEST_X = MC_DX + 19600; // 29100
-export const EAST_CITY_EAST_X = MC_DX + 25600; // 35100
-export const COAST_WEST_X = 2740;
-export const COAST_EAST_X = 42920;
+export const CITY_WEST_EDGE_X = MC_DX;
+export const CITY_EAST_EDGE_X = MC_DX + 5620;
+export const EAST_CITY_WEST_X = MC_DX + 19600;
+export const EAST_CITY_EAST_X = MC_DX + 25600;
+export const COAST_WEST_X = 11140;
+export const COAST_EAST_X = 63260;
 
 export interface Rect {
   x: number;
@@ -1046,10 +1061,10 @@ export const S5_RECT: Rect = sRect(4440, 1824, 96, 1596);
 export const S5_SB_LANE_X = MC_DX + 4464;
 export const S5_NB_LANE_X = MC_DX + 4512;
 
-// Autostrada A2 (Coast-to-Coast East-West 6-lane paid motorway: x=40 .. 44960, y=12420..12740)
-export const A2_X_LEFT = 40;
-export const A2_X_RIGHT = 44960;
-export const A2_Y_TOP = A2_FULL_Y_TOP; // 12420
+// Autostrada A2 (Coast-to-Coast East-West 6-lane paid motorway: NIEMCY x=0 .. SŁOWACJA x=68000)
+export const A2_X_LEFT = 0;
+export const A2_X_RIGHT = MAIN_REGION_X_MAX;
+export const A2_Y_TOP = A2_FULL_Y_TOP; // 21920
 export const A2_Y_BOTTOM = A2_FULL_Y_BOTTOM; // 12740
 export const A2_WB_LANES = [MC_DY + 3450, MC_DY + 3492, MC_DY + 3534] as const;
 export const A2_EB_LANES = [MC_DY + 3626, MC_DY + 3668, MC_DY + 3710] as const;
@@ -1460,33 +1475,38 @@ export const COASTAL_PROMENADE_CONNECTOR_1_RECT: Rect = COAST_LOOP_USTKA_W_RECT;
 export const COASTAL_PROMENADE_CONNECTOR_2_RECT: Rect = COAST_LOOP_HEL_E_RECT;
 export const A2_COASTAL_EXTENSION_RECT: Rect = A2_EAST_EXT_RECT;
 
-export const COASTAL_BEACH_RECT: Rect = { x: 0, y: SEA_BEACH_Y_TOP, w: WORLD_W_45, h: SEA_WATER_Y_TOP - SEA_BEACH_Y_TOP };
+export const COASTAL_BEACH_RECT: Rect = {
+  x: MAIN_REGION_X_MIN,
+  y: SEA_BEACH_Y_TOP,
+  w: MAIN_REGION_X_MAX - MAIN_REGION_X_MIN,
+  h: SEA_BEACH_Y_BOTTOM - SEA_BEACH_Y_TOP,
+};
 export const COASTAL_PIER_RECT: Rect = USTKA_PIER_RECT;
 export const COASTAL_LIGHTHOUSE_RECT: Rect = HEL_LIGHTHOUSE_RECT;
 export const COASTAL_FISH_TAVERN_RECT: Rect = USTKA_FISH_TAVERN_RECT;
 export const GAS_STATION_COAST_RECT: Rect = GAS_STATION_USTKA_RECT;
 export const COASTAL_HOTEL_BALTIC_RECT: Rect = USTKA_HOTEL_BALTIC_RECT;
 
-// 3. Północne Pasmo Górskie (Karkonosze NW, Tatry NE, Gryfów-Zdrój, Podgórzyn & Zakopane at y: 0..5500)
-export const DK47_MOUNTAIN_WEST_RECT: Rect = { x: 2740, y: 2300, w: 120, h: 3020 };
-export const DK47_SB_LANE_X = 2772;
-export const DK47_NB_LANE_X = 2828;
+// 3. Południowe Pasmo Górskie (Sudety SW, Beskidy, Tatry SE, Miasto Górskie at y: 37500..46000)
+export const DK47_MOUNTAIN_WEST_RECT: Rect = { x: 11140, y: 37900, w: 120, h: 2860 };
+export const DK47_SB_LANE_X = 11172;
+export const DK47_NB_LANE_X = 11228;
 
-export const DW960_MOUNTAIN_EAST_RECT: Rect = { x: 41740, y: 2300, w: 120, h: 3020 };
-export const DW960_SB_LANE_X = 41772;
-export const DW960_NB_LANE_X = 41828;
+export const DW960_MOUNTAIN_EAST_RECT: Rect = { x: 63140, y: 37900, w: 120, h: 2860 };
+export const DW960_SB_LANE_X = 63172;
+export const DW960_NB_LANE_X = 63228;
 
 export const GRYFOW_MAIN_STREET_RECT: Rect = DW721_FOOTHILLS_RECT;
-export const GRYFOW_WB_LANE_Y = 5232;
-export const GRYFOW_EB_LANE_Y = 5288;
+export const GRYFOW_WB_LANE_Y = DW721_CENTER_Y - 28;
+export const GRYFOW_EB_LANE_Y = DW721_CENTER_Y + 28;
 
-export const MOUNTAIN_SWITCHBACK_MID_RECT: Rect = { x: S7_X_LEFT, y: 2300, w: 280, h: 3020 };
+export const MOUNTAIN_SWITCHBACK_MID_RECT: Rect = { x: S7_X_LEFT, y: 37900, w: 280, h: 2860 };
 export const MOUNTAIN_MID_SB_LANE_X = S7_SB_LANE_1;
 export const MOUNTAIN_MID_NB_LANE_X = S7_NB_LANE_1;
 
 export const MOUNTAIN_PASS_ROAD_RECT: Rect = DK28_MOUNTAIN_PASS_RECT;
-export const MOUNTAIN_PASS_WB_LANE_Y = 2332;
-export const MOUNTAIN_PASS_EB_LANE_Y = 2388;
+export const MOUNTAIN_PASS_WB_LANE_Y = DK28_CENTER_Y - 28;
+export const MOUNTAIN_PASS_EB_LANE_Y = DK28_CENTER_Y + 28;
 
 export const GRYFOW_MARKET_RECT: Rect = GRYFOW_V2_MARKET_RECT;
 export const GRYFOW_ZABKA_RECT: Rect = GRYFOW_V2_ZABKA_RECT;
@@ -1517,7 +1537,7 @@ export function isPointInMountainTunnel(x: number, y: number): boolean {
   );
 }
 
-// Roundabouts (Ronda) at key regional intersections across the 45×45 km world
+// Former roundabouts converted into flat signalized 4-way intersections (no circular islands!)
 export interface WorldRoundaboutSpec {
   id: string;
   name: string;
@@ -1527,21 +1547,26 @@ export interface WorldRoundaboutSpec {
   outerRadius: number;
 }
 
-export const WORLD_ROUNDABOUTS: WorldRoundaboutSpec[] = [
-  { id: 'rondo_s8_dk92', name: 'Rondo Lipowe (S8 / DK-92)', x: MC_DX + 11760, y: MC_DY + 1120, islandRadius: 28, outerRadius: 118 },
-  { id: 'rondo_s8_dk50', name: 'Rondo Brzozowe (S8 / DK-50)', x: MC_DX + 16160, y: MC_DY + 1120, islandRadius: 28, outerRadius: 118 },
-  { id: 'rondo_gryfow_w', name: 'Rondo Zdrojowe (DK-47 / DW-721)', x: 2800, y: 5260, islandRadius: 26, outerRadius: 110 },
-  { id: 'rondo_gryfow_s11', name: 'Rondo Karkonoskie (S11 / DW-721)', x: 6840, y: 5260, islandRadius: 28, outerRadius: 120 },
-  { id: 'rondo_podgorzyn_s7', name: 'Rondo Podgórzyn (S7 / DW-721)', x: 16100, y: 5260, islandRadius: 28, outerRadius: 125 },
-  { id: 'rondo_zakopane_s17', name: 'Rondo Tatrzańskie (S17 / DW-721)', x: 36500, y: 5260, islandRadius: 28, outerRadius: 120 },
-  { id: 'rondo_torun_s11', name: 'Rondo Kopernika (S11 / DK-15)', x: 6840, y: 25800, islandRadius: 28, outerRadius: 120 },
-  { id: 'rondo_zlotopolice', name: 'Rondo Złotopolice (DW-305 / DK-15)', x: 14200, y: 25800, islandRadius: 26, outerRadius: 112 },
-  { id: 'rondo_katowice_w', name: 'Rondo Spodek Zachód (DK-15 / Katowice)', x: 32960, y: 25800, islandRadius: 26, outerRadius: 115 },
-  { id: 'rondo_sosnowa_a1', name: 'Węzeł Sosnowa (A1 / DW-400)', x: 22500, y: 31800, islandRadius: 30, outerRadius: 132 },
-  { id: 'rondo_ustka_coast', name: 'Rondo Nadmorskie (S11 / DW-214 Ustka)', x: 6840, y: 38520, islandRadius: 28, outerRadius: 120 },
-  { id: 'rondo_gdansk_port', name: 'Rondo Portowe (A1 / DW-214 Gdańsk)', x: 22500, y: 38520, islandRadius: 30, outerRadius: 132 },
-  { id: 'rondo_hel_coast', name: 'Rondo Bursztynowe (S17 / DW-214 Hel)', x: 36500, y: 38520, islandRadius: 28, outerRadius: 120 },
+export const FORMER_ROUNDABOUT_JUNCTIONS: WorldRoundaboutSpec[] = [
+  { id: 'skrz_s8_dk92', name: 'Skrzyżowanie Wschodnie S8 / DK-92', x: MC_DX + 11760, y: MC_DY + 1120, islandRadius: 0, outerRadius: 120 },
+  { id: 'skrz_s8_dk50', name: 'Skrzyżowanie S8 / DK-50', x: MC_DX + 16160, y: MC_DY + 1120, islandRadius: 0, outerRadius: 120 },
+  { id: 'skrz_miasto_gorskie_w', name: 'Skrzyżowanie Górskie Zachód (DK-11 / DW-721)', x: 11200, y: 37960, islandRadius: 0, outerRadius: 112 },
+  { id: 'skrz_miasto_gorskie_s11', name: 'Skrzyżowanie Miasto Górskie (S11 / A4)', x: 15800, y: 35660, islandRadius: 0, outerRadius: 132 },
+  { id: 'skrz_miasto_gorskie_s8', name: 'Skrzyżowanie Miasto Górskie (S8 / A4)', x: 18580, y: 35660, islandRadius: 0, outerRadius: 132 },
+  { id: 'skrz_podgorskie_s7', name: 'Skrzyżowanie Podgórskie (S7 / DW-721)', x: 34600, y: 37960, islandRadius: 0, outerRadius: 125 },
+  { id: 'skrz_wschodnie_poludnie', name: 'Skrzyżowanie Południowo-Wschodnie (S17 / DW-721)', x: 56200, y: 37960, islandRadius: 0, outerRadius: 120 },
+  { id: 'skrz_zachodnie_s11', name: 'Skrzyżowanie Miasto Zachodnie (S11 / DK-15)', x: 15800, y: 15200, islandRadius: 0, outerRadius: 128 },
+  { id: 'skrz_zielona', name: 'Skrzyżowanie Wieś Zielona (DW-305)', x: 22200, y: 19400, islandRadius: 0, outerRadius: 112 },
+  { id: 'skrz_lesna', name: 'Skrzyżowanie Wieś Leśna (DK-15)', x: 47200, y: 15200, islandRadius: 0, outerRadius: 112 },
+  { id: 'skrz_wschodnie_s17', name: 'Skrzyżowanie Miasto Wschodnie (S17 / DK-15)', x: 56200, y: 15200, islandRadius: 0, outerRadius: 128 },
+  { id: 'skrz_dolna_a1', name: 'Skrzyżowanie Wieś Dolna (A1 / DW-400)', x: 41000, y: 31800, islandRadius: 0, outerRadius: 132 },
+  { id: 'skrz_polnocne_s11', name: 'Skrzyżowanie Nadmorskie Zachód (S11 / DW-214)', x: 15800, y: 6120, islandRadius: 0, outerRadius: 120 },
+  { id: 'skrz_polnocne_port', name: 'Skrzyżowanie Miasto Północne (A1 / DW-214)', x: 41000, y: 6120, islandRadius: 0, outerRadius: 132 },
+  { id: 'skrz_polnocne_east', name: 'Skrzyżowanie Bursztynowe (S17 / DW-214)', x: 56200, y: 6120, islandRadius: 0, outerRadius: 120 },
 ];
+
+// All roundabouts removed per user request — replaced by signalized intersections
+export const WORLD_ROUNDABOUTS: WorldRoundaboutSpec[] = [];
 
 // Roadside Lay-bys (Zatoczki drogowe i pobocza kontrolne)
 export const WORLD_ROADSIDE_LAYBYS: Rect[] = [
@@ -1552,14 +1577,17 @@ export const WORLD_ROADSIDE_LAYBYS: Rect[] = [
   sRect(15100, 780, 190, 42),
   sRect(16220, 1850, 46, 210),
   sRect(22650, 564, 190, 42),
-  { x: 4600, y: 5320, w: 210, h: 44 },
-  { x: 18600, y: 5320, w: 210, h: 44 },
-  { x: 35400, y: 5320, w: 210, h: 44 },
-  { x: 11800, y: 25860, w: 220, h: 46 },
-  { x: 28400, y: 25860, w: 220, h: 46 },
-  { x: 18400, y: 31860, w: 210, h: 44 },
-  { x: 14600, y: 38600, w: 220, h: 46 },
-  { x: 31200, y: 38600, w: 220, h: 46 },
+  { x: 18200, y: 37900, w: 220, h: 46 },
+  { x: 35000, y: 37900, w: 220, h: 46 },
+  { x: 54000, y: 37900, w: 220, h: 46 },
+  { x: 16800, y: 15220, w: 220, h: 46 },
+  { x: 47200, y: 15220, w: 220, h: 46 },
+  { x: 56800, y: 15220, w: 220, h: 46 },
+  { x: 41600, y: 31820, w: 210, h: 44 },
+  { x: 24000, y: 35780, w: 220, h: 46 },
+  { x: 52000, y: 35780, w: 220, h: 46 },
+  { x: 36800, y: 6160, w: 220, h: 46 },
+  { x: 41200, y: 6160, w: 220, h: 46 },
 ];
 
 // Dense Forest Blocks (Tereny leśne — blokują również linię wzroku do patrolu Policji!)
@@ -1595,14 +1623,15 @@ export const WORLD_SPEED_CAMERAS: SpeedCameraSpec[] = [
   { id: 'cam_s8_east', name: 'Fotoradar #10 · Trasa S8 Wschód', roadName: 'Droga Ekspresowa S8', x: MC_DX + 17850, y: MC_DY + 1260, limitKmh: 120, detectionRadiusPx: 135, facingAngle: Math.PI },
   { id: 'cam_vil_sloneczna', name: 'Fotoradar #11 · Wieś Słoneczna (Jezioro)', roadName: 'Wieś Słoneczna', x: MC_DX + 17120, y: MC_DY + 2300, limitKmh: 50, detectionRadiusPx: 95, facingAngle: 0 },
   { id: 'cam_east_city_1', name: 'Fotoradar #12 · Nowe Miasto (Amber Mall)', roadName: 'Nowe Miasto · Aleja Bursztynowa', x: MC_DX + 21450, y: MC_DY + 366, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
-  { id: 'cam_coast_dw214', name: 'Fotoradar #13 · Trasa Nadmorska DW-214 (Ustka)', roadName: 'Wybrzeże · Kurort Ustka-Morska', x: 7820, y: 38420, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
-  { id: 'cam_gryfow_town', name: 'Fotoradar #14 · Miasteczko Gryfów-Zdrój', roadName: 'Gryfów-Zdrój · Aleja Zdrojowa (DW-721)', x: 6420, y: 5180, limitKmh: 50, detectionRadiusPx: 95, facingAngle: 0 },
-  { id: 'cam_zakopane_town', name: 'Fotoradar #15 · Zakopane-Podhale', roadName: 'Zakopane · DW-721', x: 35800, y: 5180, limitKmh: 50, detectionRadiusPx: 95, facingAngle: 0 },
-  { id: 'cam_mtn_pass', name: 'Fotoradar #16 · Przełęcz Górska DK-28', roadName: 'Trasa Górska DK-28', x: 18400, y: 2280, limitKmh: 70, detectionRadiusPx: 105, facingAngle: 0 },
-  { id: 'cam_torun_dk15', name: 'Fotoradar #17 · Stary Toruń (DK-15)', roadName: 'Stary Toruń · ul. Szosa Bydgoska', x: 8250, y: 25720, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
-  { id: 'cam_zlotopolice_dk15', name: 'Fotoradar #18 · Wieś Złotopolice (DK-15)', roadName: 'Wieś Złotopolice · Obszar zabudowany', x: 17200, y: 25720, limitKmh: 50, detectionRadiusPx: 95, facingAngle: 0 },
-  { id: 'cam_katowice_dk15', name: 'Fotoradar #19 · Katowice-Południe (Centrum)', roadName: 'Katowice-Południe · Aleja Spodka', x: 34680, y: 25720, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
-  { id: 'cam_gdansk_dw214', name: 'Fotoradar #20 · Gdańsk-Port (DW-214)', roadName: 'Gdańsk-Port · Trasa Nadmorska', x: 21450, y: 38420, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
+  { id: 'cam_coast_dw214', name: 'Fotoradar #13 · Miasto Północne (DW-214)', roadName: 'Miasto Północne · Wybrzeże Bałtyku', x: 37400, y: 6040, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
+  { id: 'cam_gryfow_town', name: 'Fotoradar #14 · Miasto Górskie (DW-721)', roadName: 'Miasto Górskie · Aleja Podgórska', x: 18600, y: 37900, limitKmh: 50, detectionRadiusPx: 95, facingAngle: 0 },
+  { id: 'cam_zakopane_town', name: 'Fotoradar #15 · Przełęcz Wschodnia (DW-721)', roadName: 'Podnóże Gór · DW-721 Wschód', x: 56200, y: 37900, limitKmh: 50, detectionRadiusPx: 95, facingAngle: 0 },
+  { id: 'cam_mtn_pass', name: 'Fotoradar #16 · Przełęcz Górska DK-28', roadName: 'Trasa Górska DK-28', x: 38400, y: 40640, limitKmh: 70, detectionRadiusPx: 105, facingAngle: 0 },
+  { id: 'cam_torun_dk15', name: 'Fotoradar #17 · Miasto Zachodnie (DK-15)', roadName: 'Miasto Zachodnie · DK-15 / S11', x: 15800, y: 15140, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
+  { id: 'cam_zlotopolice_dk15', name: 'Fotoradar #18 · Wieś Leśna (DK-15)', roadName: 'Wieś Leśna · Obszar zabudowany', x: 47200, y: 15140, limitKmh: 50, detectionRadiusPx: 95, facingAngle: 0 },
+  { id: 'cam_katowice_dk15', name: 'Fotoradar #19 · Miasto Wschodnie (DK-15)', roadName: 'Miasto Wschodnie · Centrum', x: 56200, y: 15140, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
+  { id: 'cam_gdansk_dw214', name: 'Fotoradar #20 · Port Północny (A1 / DW-214)', roadName: 'Miasto Północne · Węzeł A1', x: 41000, y: 6040, limitKmh: 50, detectionRadiusPx: 105, facingAngle: 0 },
+  { id: 'cam_a4_mid', name: 'Fotoradar #21 · Autostrada A4 (Południe)', roadName: 'Autostrada A4', x: 31000, y: 35500, limitKmh: 120, detectionRadiusPx: 135, facingAngle: 0 },
 ];
 
 export function calculateSpeedCameraFinePLN(speedKmh: number, limitKmh: number): {
@@ -1873,16 +1902,49 @@ export interface RoadZoneInfo {
 }
 
 export function getRoadZoneInfoAtPoint(x: number, y: number): RoadZoneInfo {
-  // 0. Far-East Border Approach, Border Crossing Plaza & Foreign Territory
-  if (x >= BORDER_ROAD_START_X && x <= BORDER_ROAD_END_X + 80 && y >= A2_Y_TOP - 320 && y <= A2_Y_BOTTOM + 320) {
-    if (x >= 51650 && x <= 53100 && y >= BORDER_PLAZA_RECT.y - 20 && y <= BORDER_PLAZA_RECT.y + BORDER_PLAZA_RECT.h + 20) {
+  // 0A. West Foreign Exit Corridor -> NIEMCY (outside Poland baseplate x < 8000)
+  if (x < MAIN_REGION_X_MIN) {
+    if (y >= A4_Y_TOP - 80 && y <= A4_Y_BOTTOM + 80) {
+      return {
+        zoneId: 'highway_a2',
+        roadName: 'Terytorium Zagraniczne · A4 kierunek NIEMCY (Drezno)',
+        badge: 'D/A4',
+        speedLimitKmh: 130,
+        inBuiltUpArea: false,
+      };
+    }
+    if (y >= 16050 && y <= 16350) {
+      return {
+        zoneId: 'dk92',
+        roadName: 'Terytorium Zagraniczne · DK-92 kierunek NIEMCY',
+        badge: 'D',
+        speedLimitKmh: 90,
+        inBuiltUpArea: false,
+      };
+    }
+    return {
+      zoneId: 'highway_a2',
+      roadName: 'Terytorium Zagraniczne · A2 kierunek NIEMCY (Berlin)',
+      badge: 'D/A2',
+      speedLimitKmh: 130,
+      inBuiltUpArea: false,
+    };
+  }
+  // 0B. East Foreign Exit Corridor -> SŁOWACJA & E30 Border Plaza (x >= 68000)
+  if (x >= BORDER_ROAD_START_X && x <= BORDER_ROAD_END_X + 200 && y >= A2_Y_TOP - 360 && y <= A2_Y_BOTTOM + 360) {
+    if (
+      x >= BORDER_PLAZA_RECT.x &&
+      x <= BORDER_PLAZA_RECT.x + BORDER_PLAZA_RECT.w &&
+      y >= BORDER_PLAZA_RECT.y - 20 &&
+      y <= BORDER_PLAZA_RECT.y + BORDER_PLAZA_RECT.h + 20
+    ) {
       return {
         zoneId: 'highway_a2',
         roadName:
           y < A2_Y_TOP
             ? 'Przejście Graniczne Wschód · Zatoka Kontroli Szczegółowej'
-            : 'Przejście Graniczne Wschód · Odprawa Dokumentów i Celna',
-        badge: 'PL/BY',
+            : 'Przejście Graniczne SŁOWACJA / E30 · Odprawa Dokumentów',
+        badge: 'PL/SK',
         speedLimitKmh: 30,
         inBuiltUpArea: true,
       };
@@ -1891,33 +1953,65 @@ export function getRoadZoneInfoAtPoint(x: number, y: number): RoadZoneInfo {
       return {
         zoneId: 'highway_a2',
         roadName:
-          x >= 54400 && x <= 55500
-            ? 'Terytorium Zagraniczne · Magazyn Odbioru Towaru'
-            : 'Terytorium Zagraniczne · Trasa E30 Wschód',
-        badge: 'E30',
-        speedLimitKmh: 90,
+          x >= BORDER_DROPOFF_COMPOUND_RECT.x && x <= BORDER_DROPOFF_COMPOUND_RECT.x + BORDER_DROPOFF_COMPOUND_RECT.w
+            ? 'SŁOWACJA · Magazyn Odbioru Towaru'
+            : 'SŁOWACJA · Trasa Międzynarodowa E30 / A2',
+        badge: 'SK',
+        speedLimitKmh: 110,
         inBuiltUpArea: false,
       };
     }
     return {
       zoneId: 'highway_a2',
-      roadName: 'Prosta Graniczna E30 / A2 — Dojazd do Przejścia Granicznego',
-      badge: 'E30',
+      roadName: 'Dojazd Graniczny A2 / E30 → SŁOWACJA',
+      badge: 'SK/E30',
       speedLimitKmh: 120,
       inBuiltUpArea: false,
     };
   }
-  // 1. Paid Motorways A2 & A1
+  if (x >= MAIN_REGION_X_MAX && y >= A4_Y_TOP - 80 && y <= A4_Y_BOTTOM + 80) {
+    return {
+      zoneId: 'highway_a2',
+      roadName: 'Terytorium Zagraniczne · A4 kierunek SŁOWACJA (Koszyce)',
+      badge: 'SK/A4',
+      speedLimitKmh: 130,
+      inBuiltUpArea: false,
+    };
+  }
+  if (x >= MAIN_REGION_X_MAX && y >= 40560 && y <= 40840) {
+    return {
+      zoneId: 'mountains',
+      roadName: 'Przejście Górskie DK-28 → SŁOWACJA',
+      badge: 'SK',
+      speedLimitKmh: 70,
+      inBuiltUpArea: false,
+    };
+  }
+  // 1. Paid Motorways A2, A4 & A1
   if (x >= A2_X_LEFT - 40 && x <= A2_X_RIGHT + 40 && y >= A2_Y_TOP - 25 && y <= A2_Y_BOTTOM + 25) {
     return {
       zoneId: 'highway_a2',
       roadName:
         x < MC_DX
-          ? 'Autostrada A2 (Odcinek Zachodni · Płatna)'
+          ? 'Autostrada A2 (Odcinek Zachodni · kierunek NIEMCY)'
           : x > EAST_CITY_EAST_X
-            ? 'Autostrada A2 (Odcinek Wschodni · Płatna)'
-            : 'Autostrada A2 (Bursztynowa · Płatna)',
+            ? 'Autostrada A2 (Odcinek Wschodni · kierunek SŁOWACJA)'
+            : 'Autostrada A2 (Warszawa · Płatna)',
       badge: 'A2',
+      speedLimitKmh: 140,
+      inBuiltUpArea: false,
+    };
+  }
+  if (y >= A4_Y_TOP - 25 && y <= A4_Y_BOTTOM + 25) {
+    return {
+      zoneId: 'highway_a2',
+      roadName:
+        x < 22000
+          ? 'Autostrada A4 (NIEMCY ↔ Miasto Górskie)'
+          : x > 50000
+            ? 'Autostrada A4 (Podhale ↔ SŁOWACJA)'
+            : 'Autostrada A4 (Południowa · Płatna)',
+      badge: 'A4',
       speedLimitKmh: 140,
       inBuiltUpArea: false,
     };
@@ -1925,35 +2019,35 @@ export function getRoadZoneInfoAtPoint(x: number, y: number): RoadZoneInfo {
   if (x >= A1_X_LEFT - 25 && x <= A1_X_RIGHT + 25 && y >= A1_Y_TOP - 25 && y <= A1_Y_BOTTOM + 25) {
     return {
       zoneId: 'highway_a2',
-      roadName: 'Autostrada A1 Północ–Południe (Góry ↔ Bałtyk · Płatna)',
+      roadName: 'Autostrada A1 (Miasto Północne ↔ Warszawa ↔ Góry)',
       badge: 'A1',
       speedLimitKmh: 140,
       inBuiltUpArea: false,
     };
   }
   // 2. Free Expressways S11, S17, S7, S8, S5
-  if (x >= S11_X_LEFT - 20 && x <= S11_X_RIGHT + 20 && y >= 2300 && y <= 38600) {
+  if (x >= S11_X_LEFT - 20 && x <= S11_X_RIGHT + 20 && y >= 5400 && y <= 40760) {
     return {
       zoneId: 'expressway_s7',
-      roadName: 'Droga Ekspresowa S11 (Karkonosze ↔ Toruń ↔ Ustka)',
+      roadName: 'Droga Ekspresowa S11 (Bałtyk ↔ Miasto Zachodnie ↔ Góry)',
       badge: 'S11',
       speedLimitKmh: 120,
       inBuiltUpArea: false,
     };
   }
-  if (x >= S17_X_LEFT - 20 && x <= S17_X_RIGHT + 20 && y >= 2300 && y <= 38600) {
+  if (x >= S17_X_LEFT - 20 && x <= S17_X_RIGHT + 20 && y >= 5400 && y <= 40760) {
     return {
       zoneId: 'expressway_s7',
-      roadName: 'Droga Ekspresowa S17 (Tatry ↔ Katowice ↔ Hel)',
+      roadName: 'Droga Ekspresowa S17 (Bałtyk ↔ Miasto Wschodnie ↔ A4)',
       badge: 'S17',
       speedLimitKmh: 120,
       inBuiltUpArea: false,
     };
   }
-  if (x >= S7_X_LEFT - 20 && x <= S7_X_RIGHT + 20 && y >= 2300 && y <= S7_Y_BOTTOM + 20) {
+  if (x >= S7_X_LEFT - 20 && x <= S7_X_RIGHT + 20 && y >= 5400 && y <= 40760) {
     return {
       zoneId: 'expressway_s7',
-      roadName: 'Droga Ekspresowa S7 (Góry ↔ Metropolia ↔ A2)',
+      roadName: 'Droga Ekspresowa S7 (Bałtyk ↔ Warszawa ↔ A4 / Góry)',
       badge: 'S7',
       speedLimitKmh: 120,
       inBuiltUpArea: false,
@@ -1977,10 +2071,14 @@ export function getRoadZoneInfoAtPoint(x: number, y: number): RoadZoneInfo {
       inBuiltUpArea: false,
     };
   }
-  if (x >= S8_X_LEFT - 20 && x <= S8_X_RIGHT + 20 && y >= S8_Y_TOP - 20 && y <= S8_Y_BOTTOM + 20) {
+  if (
+    (x >= S8_X_LEFT - 20 && x <= S8_X_RIGHT + 20 && y >= S8_Y_TOP - 20 && y <= S8_Y_BOTTOM + 20) ||
+    (x >= S8_WEST_VERT_RECT.x - 20 && x <= S8_WEST_VERT_RECT.x + S8_WEST_VERT_RECT.w + 20 && y >= S8_WEST_VERT_RECT.y && y <= S8_WEST_VERT_RECT.y + S8_WEST_VERT_RECT.h) ||
+    (x >= S8_EAST_TO_CITY_RECT.x && x <= S8_EAST_TO_CITY_RECT.x + S8_EAST_TO_CITY_RECT.w + 20 && y >= S8_EAST_TO_CITY_RECT.y - 20 && y <= S8_EAST_TO_CITY_RECT.y + S8_EAST_TO_CITY_RECT.h + 20)
+  ) {
     return {
       zoneId: 'expressway_s8',
-      roadName: 'Droga Ekspresowa S8 (Metropolia ↔ Nowe Miasto)',
+      roadName: 'Droga Ekspresowa S8 (Miasto Górskie ↔ Warszawa ↔ Miasto Wschodnie)',
       badge: 'S8',
       speedLimitKmh: 120,
       inBuiltUpArea: false,
@@ -2000,126 +2098,115 @@ export function getRoadZoneInfoAtPoint(x: number, y: number): RoadZoneInfo {
       inBuiltUpArea: false,
     };
   }
-  // 3. Northern Mountain Belt (y <= 5600)
-  if (y <= 3800) {
+  // 3. Northern Baltic Coast (y <= 6400)
+  if (y <= 6400) {
+    const inNorthCity = x >= 34400 && x <= 43000;
+    return {
+      zoneId: 'coastal',
+      roadName: inNorthCity
+        ? 'Miasto Północne · Port & Promenada Bałtycka'
+        : 'Trasa Nadmorska DW-214 · Wybrzeże Bałtyckie',
+      badge: inNorthCity ? 'PÓŁNOC' : 'DW214',
+      speedLimitKmh: inNorthCity ? 50 : 70,
+      inBuiltUpArea: inNorthCity,
+    };
+  }
+  // 4. Southern Mountain Range & Foothills (y >= 37200)
+  if (y >= 39800) {
     return {
       zoneId: 'mountains',
       roadName:
-        x < 16000
-          ? 'Karkonosze · Przełęcz pod Śnieżką (DK-28)'
-          : x > 30000
+        x < 25000
+          ? 'Sudety & Karkonosze · Przełęcz Górska (DK-28)'
+          : x > 50000
             ? 'Tatry Wschodnie · Trasa Górska (DK-28)'
-            : 'Północny Grzbiet Górski (DK-28)',
+            : 'Beskidy & Podhale · Pasmo Południowe (DK-28)',
       badge: 'GÓRY',
       speedLimitKmh: 70,
       inBuiltUpArea: false,
     };
   }
-  if (y > 3800 && y <= 5650) {
-    const inGryfow = x >= 2900 && x <= 9200;
-    const inPodgorzyn = x >= 18000 && x <= 21200;
-    const inZakopane = x >= 34600 && x <= 39200;
-    if (inGryfow || inPodgorzyn || inZakopane) {
-      return {
-        zoneId: 'small_town',
-        roadName: inZakopane
-          ? 'Kurort Górski „Zakopane-Podhale” · DW-721'
-          : inPodgorzyn
-            ? 'Wieś Górska „Podgórzyn” · DW-721'
-            : 'Miasteczko „Gryfów-Zdrój” · Aleja Zdrojowa DW-721',
-        badge: inPodgorzyn ? 'WIEŚ' : 'KURORT',
-        speedLimitKmh: 50,
-        inBuiltUpArea: true,
-      };
-    }
+  if (y >= 37200) {
+    const inMountainCity = x >= 15600 && x <= 21200;
     return {
-      zoneId: 'mountains',
-      roadName: 'Trasa Podgórska DW-721 (Pogórze)',
-      badge: 'DW721',
-      speedLimitKmh: 90,
-      inBuiltUpArea: false,
+      zoneId: inMountainCity ? 'small_town' : 'mountains',
+      roadName: inMountainCity
+        ? 'Miasto Górskie · Aleja Podgórska (DW-721)'
+        : 'Trasa Podgórska DW-721 (Podnóże Gór)',
+      badge: inMountainCity ? 'GÓRSKIE' : 'DW721',
+      speedLimitKmh: inMountainCity ? 50 : 90,
+      inBuiltUpArea: inMountainCity,
     };
   }
-  // 4. South Baltic Coast (y >= 38200)
-  if (y >= 38200) {
-    const inUstka = x >= 5100 && x <= 10400;
-    const inGdansk = x >= 20500 && x <= 24500;
-    const inHel = x >= 36800 && x <= 43000;
-    const builtUp = inUstka || inGdansk || inHel;
-    return {
-      zoneId: 'coastal',
-      roadName: inUstka
-        ? 'Kurort Nadmorski „Ustka-Morska” · Promenada Bałtycka'
-        : inGdansk
-          ? 'Miasto Portowe „Gdańsk-Port” · Nabrzeże DW-214'
-          : inHel
-            ? 'Półwysep „Hel-Bursztyn” · Latarnia Morska'
-            : 'Trasa Nadmorska DW-214 · Wybrzeże Bałtyckie',
-      badge: builtUp ? 'WYBRZEŻE' : 'DW214',
-      speedLimitKmh: builtUp ? 50 : 70,
-      inBuiltUpArea: builtUp,
-    };
-  }
-  // 5. Stary Toruń, Wieś Złotopolice, Katowice-Południe & Wieś Sosnowa (Midlands y: 24200..32400)
-  if (x >= 6600 && x <= 11200 && y >= 24400 && y <= 27800) {
+  // 5. Small Cities & Villages across the 200 km region
+  if (x >= 14000 && x <= 18300 && y >= 13900 && y <= 17400) {
     return {
       zoneId: 'small_town',
-      roadName: 'Miasto „Stary Toruń” · Starówka & ul. Kopernika',
-      badge: 'TORUŃ',
+      roadName: 'Miasto Zachodnie · Centrum & Rynek',
+      badge: 'ZACHÓD',
       speedLimitKmh: 50,
       inBuiltUpArea: true,
     };
   }
-  if (x >= 32700 && x <= 38700 && y >= 24300 && y <= 27900) {
+  if (x >= 53700 && x <= 59200 && y >= 13900 && y <= 17100) {
     return {
       zoneId: 'east_city',
-      roadName: 'Miasto „Katowice-Południe” · Aleja Spodka',
-      badge: 'KATOWICE',
+      roadName: 'Miasto Wschodnie · Centrum & Strefa Biznesu',
+      badge: 'WSCHÓD',
       speedLimitKmh: 50,
       inBuiltUpArea: true,
     };
   }
-  if (x >= 16100 && x <= 19400 && y >= 25200 && y <= 27900) {
+  if (x >= 21600 && x <= 23200 && y >= 18800 && y <= 20100) {
     return {
       zoneId: 'village',
-      roadName: 'Wieś „Złotopolice” · Obszar zabudowany (DK-15)',
+      roadName: 'Wieś Zielona · Obszar zabudowany',
       badge: 'WIEŚ',
       speedLimitKmh: 50,
       inBuiltUpArea: true,
     };
   }
-  if (x >= 26600 && x <= 30100 && y >= 29700 && y <= 32200) {
+  if (x >= 46200 && x <= 48900 && y >= 14600 && y <= 17200) {
     return {
       zoneId: 'village',
-      roadName: 'Wieś Leśna „Sosnowa” · Obszar zabudowany (DW-400)',
+      roadName: 'Wieś Leśna · Obszar zabudowany (DK-15)',
       badge: 'WIEŚ',
       speedLimitKmh: 50,
       inBuiltUpArea: true,
     };
   }
-  if (Math.abs(y - DK15_CENTER_Y) <= 95 && x >= 2740 && x <= 41860) {
+  if (x >= 40400 && x <= 43900 && y >= 29700 && y <= 32200) {
+    return {
+      zoneId: 'village',
+      roadName: 'Wieś Dolna · Obszar zabudowany (DW-400)',
+      badge: 'WIEŚ',
+      speedLimitKmh: 50,
+      inBuiltUpArea: true,
+    };
+  }
+  if (Math.abs(y - DK15_CENTER_Y) <= 95 && x >= 11140 && x <= 63260) {
     return {
       zoneId: 'dk92',
-      roadName: 'Droga Krajowa DK-15 (Stary Toruń ↔ A1 ↔ Katowice)',
+      roadName: 'Droga Krajowa DK-15 (Miasto Zachodnie ↔ Wieś Leśna ↔ Miasto Wschodnie)',
       badge: 'DK15',
       speedLimitKmh: 90,
       inBuiltUpArea: false,
     };
   }
-  if (Math.abs(y - DW400_CENTER_Y) <= 95 && x >= 2740 && x <= 41860) {
+  if (Math.abs(y - DW400_CENTER_Y) <= 95 && x >= 11140 && x <= 63260) {
     return {
       zoneId: 'dk92',
-      roadName: 'Droga Wojewódzka DW-400 (Trasa Leśna Południe)',
+      roadName: 'Droga Wojewódzka DW-400 (Południowa Trasa Leśna)',
       badge: 'DW400',
       speedLimitKmh: 90,
       inBuiltUpArea: false,
     };
   }
-  // 6. Heartland Industrial Zone, Main City, Villages Lipowa/Brzozówka/Słoneczna & Nowe Miasto
+  // 6. Warszawa Industrial Zone & Heartland Districts
   if (x >= MC_DX && x <= MC_DX + 4560 && y >= MC_DY + 2280 && y < A2_Y_TOP - 25) {
     return {
       zoneId: 'industrial',
-      roadName: 'Strefa Przemysłowa „Żerań-Logistyk” · Aleja Magazynowa',
+      roadName: 'Warszawa · Strefa Przemysłowa',
       badge: 'STREFA',
       speedLimitKmh: 70,
       inBuiltUpArea: true,
@@ -2493,9 +2580,16 @@ export const CITY_ROAD_RECTS: Rect[] = [
   S5_RECT,
   { x: S7_X_LEFT, y: S7_Y_TOP, w: S7_X_RIGHT - S7_X_LEFT, h: S7_Y_BOTTOM - S7_Y_TOP },
   S7_NORTH_EXT_RECT,
+  S7_SOUTH_EXT_RECT,
   { x: S8_X_LEFT, y: S8_Y_TOP, w: S8_X_RIGHT - S8_X_LEFT, h: S8_Y_BOTTOM - S8_Y_TOP },
-  // Full Coast-to-Coast Autostrada A2 (x: 40..44960), Border Straight (x: 44960..56400) & North-South Autostrada A1
+  S8_WEST_VERT_RECT,
+  S8_WEST_HORIZ_RECT,
+  S8_WEST_APPROACH_RECT,
+  S8_EAST_TO_CITY_RECT,
+  S8_EAST_NORTH_SPUR_RECT,
+  // Full 200 km Autostrada A2 (NIEMCY x=0..68000), Border Straight (68000..75800), A4 & A1
   { x: A2_X_LEFT, y: A2_Y_TOP, w: A2_X_RIGHT - A2_X_LEFT, h: A2_Y_BOTTOM - A2_Y_TOP },
+  A4_MAIN_RECT,
   BORDER_HIGHWAY_RECT,
   BORDER_PLAZA_RECT,
   BORDER_INSPECTION_BAY_RECT,
@@ -2512,9 +2606,11 @@ export const CITY_ROAD_RECTS: Rect[] = [
   DK11_WEST_RECT,
   DW305_MID_RECT,
   DK58_EAST_RECT,
+  DK92_WEST_GERMANY_RECT,
+  WIES_ZIELONA_ROAD_RECT,
   DK92_RECT,
   DK50_RECT,
-  // Mountain & Foothill East-West Corridors
+  // Southern Mountain & Foothill East-West Corridors
   DK28_MOUNTAIN_PASS_RECT,
   DW721_FOOTHILLS_RECT,
   // Midland East-West Corridors & City Grids (Stary Toruń, Katowice-Południe)
@@ -2590,7 +2686,7 @@ export function isPointOnBridge(x: number, y: number, pad = 0): boolean {
 }
 
 export function isPointInBlockedWater(x: number, y: number, margin = 0, allowPierForPedestrian = false): boolean {
-  if (y >= SEA_WATER_Y_TOP - margin) {
+  if (y <= SEA_WATER_Y_BOTTOM + margin) {
     if (
       allowPierForPedestrian &&
       x >= USTKA_PIER_RECT.x &&
@@ -2619,10 +2715,10 @@ export function getDistanceToNearestRoad(x: number, y: number): number {
     const d = distancePointToRect(x, y, r);
     if (d < minDist) minDist = d;
   }
-  for (const rb of WORLD_ROUNDABOUTS) {
-    const dCenter = Math.hypot(x - rb.x, y - rb.y);
-    const dRing = dCenter <= rb.outerRadius ? 0 : dCenter - rb.outerRadius;
-    if (dRing < minDist) minDist = dRing;
+  for (const jn of FORMER_ROUNDABOUT_JUNCTIONS) {
+    const dCenter = Math.hypot(x - jn.x, y - jn.y);
+    const dApron = dCenter <= jn.outerRadius ? 0 : dCenter - jn.outerRadius;
+    if (dApron < minDist) minDist = dApron;
   }
   return minDist;
 }
@@ -2720,9 +2816,9 @@ export function isPointOnDrivableRoadOrLot(x: number, y: number, shoulderAllowan
   }
   if (isPointOnBridge(x, y, 8)) return true;
 
-  for (const rb of WORLD_ROUNDABOUTS) {
-    const d = Math.hypot(x - rb.x, y - rb.y);
-    if (d <= rb.outerRadius + shoulderAllowancePx) return true;
+  for (const jn of FORMER_ROUNDABOUT_JUNCTIONS) {
+    const d = Math.hypot(x - jn.x, y - jn.y);
+    if (d <= jn.outerRadius + shoulderAllowancePx) return true;
   }
   for (const layby of WORLD_ROADSIDE_LAYBYS) {
     if (distancePointToRect(x, y, layby) <= 14) return true;
@@ -4920,210 +5016,210 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     carParkSpot: { x: MC_DX + 3960, y: MC_DY + 2598, angle: 0 },
     icon: '🏍️',
   },
-  // PÓŁNOC — Góry Karkonosze, Gryfów-Zdrój, Podgórzyn & Tatry Wschodnie (Zakopane-Podhale)
+  // POŁUDNIE — Pasmo Górskie, Miasto Górskie (SW), Podnóże Gór & Przełęcz DK-28 (y ≈ 35600..40760)
   {
     id: 'gas_station_mountain',
-    name: 'Stacja Paliw ORLEN Góry / Gryfów-Zdrój (DW-721)',
-    shortName: '⛽ ORLEN Góry (Gryfów-Zdrój)',
+    name: 'Stacja Paliw ORLEN Miasto Górskie (DW-721 / A4)',
+    shortName: '⛽ ORLEN Miasto Górskie',
     category: 'service',
     side: 'north',
     buildingRect: GAS_STATION_MOUNTAIN_RECT,
-    walkPoint: { x: 4320, y: 5225 },
-    curbPoint: { x: 4320, y: DW721_WB_Y },
-    carParkSpot: { x: 4320, y: 5230, angle: 0 },
+    walkPoint: { x: GAS_STATION_MOUNTAIN_RECT.x + 160, y: 37885 },
+    curbPoint: { x: GAS_STATION_MOUNTAIN_RECT.x + 160, y: DW721_WB_Y },
+    carParkSpot: { x: GAS_STATION_MOUNTAIN_RECT.x + 160, y: 37890, angle: 0 },
     icon: '⛽',
   },
   {
     id: 'gryfow_market',
-    name: 'Rynek Zdrojowy & Ratusz (Miasteczko Gryfów-Zdrój · Północ)',
-    shortName: '🏛️ Rynek Gryfów-Zdrój',
+    name: 'Rynek Zdrojowy & Ratusz (Miasto Górskie · Południe)',
+    shortName: '🏛️ Rynek Miasto Górskie',
     category: 'service',
     side: 'north',
     buildingRect: GRYFOW_MARKET_RECT,
-    walkPoint: { x: 4860, y: 5225 },
-    curbPoint: { x: 4860, y: DW721_WB_Y },
-    carParkSpot: { x: 4860, y: 5235, angle: 0 },
+    walkPoint: { x: GRYFOW_MARKET_RECT.x + 220, y: 37885 },
+    curbPoint: { x: GRYFOW_MARKET_RECT.x + 220, y: DW721_WB_Y },
+    carParkSpot: { x: GRYFOW_MARKET_RECT.x + 220, y: 37895, angle: 0 },
     icon: '🏛️',
   },
   {
     id: 'gryfow_inn',
-    name: 'Restauracja Zdrojowa „Gryf” (Gryfów-Zdrój · Północ)',
-    shortName: '🍲 Restauracja Gryf (Gryfów)',
+    name: 'Restauracja Górska „Gryf” (Miasto Górskie)',
+    shortName: '🍲 Restauracja Miasto Górskie',
     category: 'service',
     side: 'north',
     buildingRect: GRYFOW_INN_RECT,
-    walkPoint: { x: 5280, y: 5225 },
-    curbPoint: { x: 5280, y: DW721_WB_Y },
-    carParkSpot: { x: 5280, y: 5235, angle: 0 },
+    walkPoint: { x: GRYFOW_INN_RECT.x + 160, y: 37885 },
+    curbPoint: { x: GRYFOW_INN_RECT.x + 160, y: DW721_WB_Y },
+    carParkSpot: { x: GRYFOW_INN_RECT.x + 160, y: 37895, angle: 0 },
     icon: '🍲',
   },
   {
     id: 'pharmacy_gryfow',
-    name: 'Apteka Zdrojowa „Pod Śnieżką” (Gryfów-Zdrój)',
-    shortName: '💊 Apteka Gryfów-Zdrój',
+    name: 'Apteka Górska „Pod Śnieżką” (Miasto Górskie)',
+    shortName: '💊 Apteka Miasto Górskie',
     category: 'service',
     side: 'north',
     buildingRect: GRYFOW_PHARMACY_RECT,
-    walkPoint: { x: 5620, y: 5225 },
-    curbPoint: { x: 5620, y: DW721_WB_Y },
-    carParkSpot: { x: 5620, y: 5235, angle: 0 },
+    walkPoint: { x: GRYFOW_PHARMACY_RECT.x + 88, y: 37885 },
+    curbPoint: { x: GRYFOW_PHARMACY_RECT.x + 88, y: DW721_WB_Y },
+    carParkSpot: { x: GRYFOW_PHARMACY_RECT.x + 88, y: 37895, angle: 0 },
     icon: '💊',
   },
   {
     id: 'workshop_gryfow',
-    name: 'Warsztat Samochodowy „Auto-Góry” (Gryfów-Zdrój)',
-    shortName: '🔧 Warsztat Auto-Góry',
+    name: 'Warsztat Samochodowy „Auto-Góry” (Miasto Górskie)',
+    shortName: '🔧 Warsztat Miasto Górskie',
     category: 'service',
     side: 'south',
     buildingRect: GRYFOW_WORKSHOP_RECT,
-    walkPoint: { x: 5300, y: 5425 },
-    curbPoint: { x: 5300, y: DW721_EB_Y },
-    carParkSpot: { x: 5300, y: 5415, angle: 0 },
+    walkPoint: { x: GRYFOW_WORKSHOP_RECT.x + 145, y: 37885 },
+    curbPoint: { x: GRYFOW_WORKSHOP_RECT.x + 145, y: DW721_EB_Y },
+    carParkSpot: { x: GRYFOW_WORKSHOP_RECT.x + 145, y: 37895, angle: 0 },
     icon: '🔧',
   },
   {
     id: 'podgorzyn_inn',
-    name: 'Karczma Góralska „Bacówka w Podgórzynie” (Wieś Podgórzyn)',
-    shortName: '🧀 Karczma Podgórzyn (Góry)',
+    name: 'Karczma Góralska „Bacówka” (Podnóże Gór · DW-721)',
+    shortName: '🧀 Karczma Podnóże Gór',
     category: 'service',
     side: 'north',
     buildingRect: PODGORZYN_INN_RECT,
-    walkPoint: { x: 18520, y: 5225 },
-    curbPoint: { x: 18520, y: DW721_WB_Y },
-    carParkSpot: { x: 18520, y: 5235, angle: 0 },
+    walkPoint: { x: PODGORZYN_INN_RECT.x + 170, y: 37885 },
+    curbPoint: { x: PODGORZYN_INN_RECT.x + 170, y: DW721_WB_Y },
+    carParkSpot: { x: PODGORZYN_INN_RECT.x + 170, y: 37895, angle: 0 },
     icon: '🧀',
   },
   {
     id: 'zakopane_inn',
-    name: 'Karczma Tatrzańska „Pod Giewontem” (Zakopane-Podhale)',
-    shortName: '🏔️ Karczma Zakopane-Podhale',
+    name: 'Karczma Tatrzańska „Pod Giewontem” (Tatry · DW-721 Wschód)',
+    shortName: '🏔️ Karczma Tatrzańska (Wschód)',
     category: 'service',
     side: 'north',
     buildingRect: ZAKOPANE_INN_RECT,
-    walkPoint: { x: 37460, y: 5225 },
-    curbPoint: { x: 37460, y: DW721_WB_Y },
-    carParkSpot: { x: 37460, y: 5235, angle: 0 },
+    walkPoint: { x: ZAKOPANE_INN_RECT.x + 160, y: 37885 },
+    curbPoint: { x: ZAKOPANE_INN_RECT.x + 160, y: DW721_WB_Y },
+    carParkSpot: { x: ZAKOPANE_INN_RECT.x + 160, y: 37895, angle: 0 },
     icon: '🏔️',
   },
   {
     id: 'pharmacy_zakopane',
-    name: 'Apteka Górska „Tatry 24h” (Zakopane-Podhale)',
-    shortName: '💊 Apteka Zakopane',
+    name: 'Apteka Górska „Tatry 24h” (DW-721 Wschód)',
+    shortName: '💊 Apteka Tatry 24h',
     category: 'service',
     side: 'north',
     buildingRect: ZAKOPANE_PHARMACY_RECT,
-    walkPoint: { x: 38190, y: 5225 },
-    curbPoint: { x: 38190, y: DW721_WB_Y },
-    carParkSpot: { x: 38190, y: 5235, angle: 0 },
+    walkPoint: { x: ZAKOPANE_PHARMACY_RECT.x + 88, y: 37885 },
+    curbPoint: { x: ZAKOPANE_PHARMACY_RECT.x + 88, y: DW721_WB_Y },
+    carParkSpot: { x: ZAKOPANE_PHARMACY_RECT.x + 88, y: 37895, angle: 0 },
     icon: '💊',
   },
   {
     id: 'workshop_zakopane',
-    name: 'Serwis & Warsztat 4x4 „Podhale Auto” (Zakopane)',
-    shortName: '🔧 Warsztat Zakopane 4x4',
+    name: 'Serwis & Warsztat 4x4 „Podhale Auto” (DW-721 Wschód)',
+    shortName: '🔧 Warsztat 4x4 Podhale',
     category: 'service',
     side: 'south',
     buildingRect: ZAKOPANE_WORKSHOP_RECT,
-    walkPoint: { x: 37830, y: 5425 },
-    curbPoint: { x: 37830, y: DW721_EB_Y },
-    carParkSpot: { x: 37830, y: 5415, angle: 0 },
+    walkPoint: { x: ZAKOPANE_WORKSHOP_RECT.x + 145, y: 37885 },
+    curbPoint: { x: ZAKOPANE_WORKSHOP_RECT.x + 145, y: DW721_EB_Y },
+    carParkSpot: { x: ZAKOPANE_WORKSHOP_RECT.x + 145, y: 37895, angle: 0 },
     icon: '🔧',
   },
   {
     id: 'mountain_chalet',
-    name: 'Schronisko Górskie „Pod Śnieżką” (Karkonosze · DK-28 Północ)',
+    name: 'Schronisko Górskie „Pod Śnieżką” (Przełęcz DK-28 Zachód)',
     shortName: '🏔️ Schronisko Pod Śnieżką',
     category: 'service',
     side: 'north',
     buildingRect: MOUNTAIN_CHALET_RECT,
-    walkPoint: { x: 8630, y: 2325 },
-    curbPoint: { x: 8630, y: DK28_MOUNTAIN_WB_Y },
-    carParkSpot: { x: 8630, y: 2335, angle: 0 },
+    walkPoint: { x: MOUNTAIN_CHALET_RECT.x + 220, y: 40620 },
+    curbPoint: { x: MOUNTAIN_CHALET_RECT.x + 220, y: DK28_MOUNTAIN_WB_Y },
+    carParkSpot: { x: MOUNTAIN_CHALET_RECT.x + 220, y: 40630, angle: 0 },
     icon: '🏔️',
   },
   {
     id: 'mountain_east_chalet',
-    name: 'Schronisko Tatrzańskie „Morskie Oko VIP” (Tatry Wschodnie · DK-28)',
+    name: 'Schronisko Tatrzańskie „Morskie Oko” (Przełęcz DK-28 Wschód)',
     shortName: '⛰️ Schronisko Morskie Oko',
     category: 'service',
     side: 'north',
     buildingRect: MOUNTAIN_EAST_CHALET_RECT,
-    walkPoint: { x: 38430, y: 2325 },
-    curbPoint: { x: 38430, y: DK28_MOUNTAIN_WB_Y },
-    carParkSpot: { x: 38430, y: 2335, angle: 0 },
+    walkPoint: { x: MOUNTAIN_EAST_CHALET_RECT.x + 230, y: 40620 },
+    curbPoint: { x: MOUNTAIN_EAST_CHALET_RECT.x + 230, y: DK28_MOUNTAIN_WB_Y },
+    carParkSpot: { x: MOUNTAIN_EAST_CHALET_RECT.x + 230, y: 40630, angle: 0 },
     icon: '⛰️',
   },
-  // ŚRODKOWY PAS — Stary Toruń, Wieś Złotopolice, Autostrada A1, Wieś Sosnowa, Katowice-Południe
+  // ŚRODKOWY PAS — Miasto Zachodnie, Wieś Zielona, Wieś Leśna, Autostrada A1, Wieś Dolna, Miasto Wschodnie
   {
     id: 'torun_market',
-    name: 'Ratusz Staromiejski & Rynek (Miasto Stary Toruń · DK-15)',
-    shortName: '🏰 Rynek Stary Toruń',
+    name: 'Ratusz & Rynek (Miasto Zachodnie · DK-15 / S11)',
+    shortName: '🏰 Rynek Miasto Zachodnie',
     category: 'service',
     side: 'north',
     buildingRect: TORUN_MARKET_RECT,
-    walkPoint: { x: 6320, y: 25765 },
-    curbPoint: { x: 6320, y: DK15_WB_Y },
-    carParkSpot: { x: 6320, y: 25775, angle: 0 },
+    walkPoint: { x: TORUN_MARKET_RECT.x + 180, y: 15120 },
+    curbPoint: { x: TORUN_MARKET_RECT.x + 180, y: DK15_WB_Y },
+    carParkSpot: { x: TORUN_MARKET_RECT.x + 180, y: 15130, angle: 0 },
     icon: '🏰',
   },
   {
     id: 'pharmacy_torun',
-    name: 'Apteka Kopernikańska 24h (Stary Toruń)',
-    shortName: '💊 Apteka Stary Toruń',
+    name: 'Apteka Miejska 24h (Miasto Zachodnie)',
+    shortName: '💊 Apteka Miasto Zachodnie',
     category: 'service',
     side: 'north',
     buildingRect: TORUN_PHARMACY_RECT,
-    walkPoint: { x: 5890, y: 25765 },
-    curbPoint: { x: 5890, y: DK15_WB_Y },
-    carParkSpot: { x: 5890, y: 25775, angle: 0 },
+    walkPoint: { x: TORUN_PHARMACY_RECT.x + 88, y: 15120 },
+    curbPoint: { x: TORUN_PHARMACY_RECT.x + 88, y: DK15_WB_Y },
+    carParkSpot: { x: TORUN_PHARMACY_RECT.x + 88, y: 15130, angle: 0 },
     icon: '💊',
   },
   {
     id: 'workshop_torun',
-    name: 'Centrum Serwisowe „Auto-Toruń” (Mechanik & Naprawy)',
-    shortName: '🔧 Warsztat Stary Toruń',
+    name: 'Centrum Serwisowe „Auto-Zachód” (Miasto Zachodnie)',
+    shortName: '🔧 Warsztat Miasto Zachodnie',
     category: 'service',
     side: 'south',
     buildingRect: TORUN_WORKSHOP_RECT,
-    walkPoint: { x: 5910, y: 25965 },
-    curbPoint: { x: 5910, y: DK15_EB_Y },
-    carParkSpot: { x: 5910, y: 25955, angle: 0 },
+    walkPoint: { x: TORUN_WORKSHOP_RECT.x + 145, y: 15120 },
+    curbPoint: { x: TORUN_WORKSHOP_RECT.x + 145, y: DK15_EB_Y },
+    carParkSpot: { x: TORUN_WORKSHOP_RECT.x + 145, y: 15130, angle: 0 },
     icon: '🔧',
   },
   {
     id: 'gas_station_torun',
-    name: 'Stacja Paliw ORLEN Stary Toruń (DK-15 / S11)',
-    shortName: '⛽ ORLEN Stary Toruń',
+    name: 'Stacja Paliw ORLEN Miasto Zachodnie (DK-15 / S11)',
+    shortName: '⛽ ORLEN Miasto Zachodnie',
     category: 'service',
     side: 'north',
     buildingRect: TORUN_GAS_RECT,
-    walkPoint: { x: 4720, y: 25765 },
-    curbPoint: { x: 4720, y: DK15_WB_Y },
-    carParkSpot: { x: 4720, y: 25775, angle: 0 },
+    walkPoint: { x: TORUN_GAS_RECT.x + 165, y: 15120 },
+    curbPoint: { x: TORUN_GAS_RECT.x + 165, y: DK15_WB_Y },
+    carParkSpot: { x: TORUN_GAS_RECT.x + 165, y: 15130, angle: 0 },
     icon: '⛽',
   },
   {
     id: 'zlotopolice_shop',
-    name: 'Sklep Wiejski & Młyn „Złotopolice” (Wieś Złotopolice · DK-15)',
-    shortName: '🌾 Sklep Wieś Złotopolice',
+    name: 'Sklep Wiejski & Młyn (Wieś Leśna · DK-15)',
+    shortName: '🌾 Sklep Wieś Leśna',
     category: 'service',
     side: 'north',
     buildingRect: ZLOTOPOLICE_SHOP_RECT,
-    walkPoint: { x: 15810, y: 25765 },
-    curbPoint: { x: 15810, y: DK15_WB_Y },
-    carParkSpot: { x: 15810, y: 25775, angle: 0 },
+    walkPoint: { x: ZLOTOPOLICE_SHOP_RECT.x + 110, y: 15120 },
+    curbPoint: { x: ZLOTOPOLICE_SHOP_RECT.x + 110, y: DK15_WB_Y },
+    carParkSpot: { x: ZLOTOPOLICE_SHOP_RECT.x + 110, y: 15130, angle: 0 },
     icon: '🌾',
   },
   {
     id: 'a1_mop_north',
-    name: 'MOP A1 „Wisła” — ORLEN 24/7 & Zajazd Autostradowy (Autostrada A1)',
-    shortName: '🛣️ MOP A1 Wisła (ORLEN)',
+    name: 'MOP A1 Północ — ORLEN 24/7 & Zajazd Autostradowy (Autostrada A1)',
+    shortName: '🛣️ MOP A1 Północ (ORLEN)',
     category: 'service',
     side: 'north',
     buildingRect: A1_MOP_NORTH_RECT,
-    walkPoint: { x: 22320, y: 18590 },
-    curbPoint: { x: 22360, y: 18590 },
-    carParkSpot: { x: 22310, y: 18590, angle: Math.PI / 2 },
+    walkPoint: { x: A1_MOP_NORTH_RECT.x - 40, y: A1_MOP_NORTH_RECT.y + 120 },
+    curbPoint: { x: A1_MOP_NORTH_RECT.x - 80, y: A1_MOP_NORTH_RECT.y + 120 },
+    carParkSpot: { x: A1_MOP_NORTH_RECT.x - 50, y: A1_MOP_NORTH_RECT.y + 120, angle: Math.PI / 2 },
     icon: '🛣️',
   },
   {
@@ -5133,202 +5229,202 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     category: 'service',
     side: 'south',
     buildingRect: A1_MOP_SOUTH_RECT,
-    walkPoint: { x: 22840, y: 33590 },
-    curbPoint: { x: 22800, y: 33590 },
-    carParkSpot: { x: 22850, y: 33590, angle: -Math.PI / 2 },
+    walkPoint: { x: A1_MOP_SOUTH_RECT.x - 40, y: A1_MOP_SOUTH_RECT.y + 120 },
+    curbPoint: { x: A1_MOP_SOUTH_RECT.x - 80, y: A1_MOP_SOUTH_RECT.y + 120 },
+    carParkSpot: { x: A1_MOP_SOUTH_RECT.x - 50, y: A1_MOP_SOUTH_RECT.y + 120, angle: -Math.PI / 2 },
     icon: '🛣️',
   },
   {
     id: 'sosnowa_shop',
-    name: 'Sklep Leśny & Tartak „Sosnowa” (Wieś Sosnowa · DW-400)',
-    shortName: '🌲 Sklep Wieś Sosnowa',
+    name: 'Sklep Wiejski „Dolna” (Wieś Dolna · DW-400)',
+    shortName: '🌲 Sklep Wieś Dolna',
     category: 'service',
     side: 'north',
     buildingRect: SOSNOWA_SHOP_RECT,
-    walkPoint: { x: 11210, y: 31765 },
-    curbPoint: { x: 11210, y: DW400_WB_Y },
-    carParkSpot: { x: 11210, y: 31775, angle: 0 },
+    walkPoint: { x: SOSNOWA_SHOP_RECT.x + 105, y: 31720 },
+    curbPoint: { x: SOSNOWA_SHOP_RECT.x + 105, y: DW400_WB_Y },
+    carParkSpot: { x: SOSNOWA_SHOP_RECT.x + 105, y: 31730, angle: 0 },
     icon: '🌲',
   },
   {
     id: 'workshop_sosnowa',
-    name: 'Warsztat Mechaniczny „Leśny Serwis” (Wieś Sosnowa · DW-400)',
-    shortName: '🔧 Warsztat Wieś Sosnowa',
+    name: 'Warsztat Mechaniczny „Dolny Serwis” (Wieś Dolna · DW-400)',
+    shortName: '🔧 Warsztat Wieś Dolna',
     category: 'service',
     side: 'south',
     buildingRect: SOSNOWA_WORKSHOP_RECT,
-    walkPoint: { x: 12120, y: 31965 },
-    curbPoint: { x: 12120, y: DW400_EB_Y },
-    carParkSpot: { x: 12120, y: 31955, angle: 0 },
+    walkPoint: { x: SOSNOWA_WORKSHOP_RECT.x + 140, y: 31720 },
+    curbPoint: { x: SOSNOWA_WORKSHOP_RECT.x + 140, y: DW400_EB_Y },
+    carParkSpot: { x: SOSNOWA_WORKSHOP_RECT.x + 140, y: 31730, angle: 0 },
     icon: '🔧',
   },
   {
     id: 'katowice_sky',
-    name: 'Centrum Biznesowe „Silesia Sky” (Miasto Katowice-Południe · DK-15 / S17)',
-    shortName: '🏙️ Katowice-Południe Centrum',
+    name: 'Centrum Usługowe (Miasto Wschodnie · DK-15 / S17)',
+    shortName: '🏙️ Miasto Wschodnie Centrum',
     category: 'service',
     side: 'north',
     buildingRect: KATOWICE_SKY_RECT,
-    walkPoint: { x: 35570, y: 25765 },
-    curbPoint: { x: 35570, y: DK15_WB_Y },
-    carParkSpot: { x: 35570, y: 25775, angle: 0 },
+    walkPoint: { x: KATOWICE_SKY_RECT.x + 195, y: 15120 },
+    curbPoint: { x: KATOWICE_SKY_RECT.x + 195, y: DK15_WB_Y },
+    carParkSpot: { x: KATOWICE_SKY_RECT.x + 195, y: 15130, angle: 0 },
     icon: '🏙️',
   },
   {
     id: 'pharmacy_katowice',
-    name: 'Apteka Śląska „Silesia Med 24h” (Katowice-Południe)',
-    shortName: '💊 Apteka Katowice-Południe',
+    name: 'Apteka Miejska 24h (Miasto Wschodnie)',
+    shortName: '💊 Apteka Miasto Wschodnie',
     category: 'service',
     side: 'north',
     buildingRect: KATOWICE_PHARMACY_RECT,
-    walkPoint: { x: 35050, y: 25765 },
-    curbPoint: { x: 35050, y: DK15_WB_Y },
-    carParkSpot: { x: 35050, y: 25775, angle: 0 },
+    walkPoint: { x: KATOWICE_PHARMACY_RECT.x + 88, y: 15120 },
+    curbPoint: { x: KATOWICE_PHARMACY_RECT.x + 88, y: DK15_WB_Y },
+    carParkSpot: { x: KATOWICE_PHARMACY_RECT.x + 88, y: 15130, angle: 0 },
     icon: '💊',
   },
   {
     id: 'workshop_katowice',
-    name: 'ASO & Tuning „Silesia Motors” (Katowice-Południe)',
-    shortName: '🔧 Warsztat Katowice-Południe',
+    name: 'ASO & Tuning „Wschód Motors” (Miasto Wschodnie)',
+    shortName: '🔧 Warsztat Miasto Wschodnie',
     category: 'service',
     side: 'south',
     buildingRect: KATOWICE_WORKSHOP_RECT,
-    walkPoint: { x: 35070, y: 25965 },
-    curbPoint: { x: 35070, y: DK15_EB_Y },
-    carParkSpot: { x: 35070, y: 25955, angle: 0 },
+    walkPoint: { x: KATOWICE_WORKSHOP_RECT.x + 145, y: 15120 },
+    curbPoint: { x: KATOWICE_WORKSHOP_RECT.x + 145, y: DK15_EB_Y },
+    carParkSpot: { x: KATOWICE_WORKSHOP_RECT.x + 145, y: 15130, angle: 0 },
     icon: '🔧',
   },
   {
     id: 'gas_station_katowice',
-    name: 'Stacja Paliw ORLEN Silesia (Katowice-Południe · DK-15)',
-    shortName: '⛽ ORLEN Katowice-Południe',
+    name: 'Stacja Paliw ORLEN Miasto Wschodnie (DK-15 / S17)',
+    shortName: '⛽ ORLEN Miasto Wschodnie',
     category: 'service',
     side: 'north',
     buildingRect: KATOWICE_GAS_RECT,
-    walkPoint: { x: 33860, y: 25765 },
-    curbPoint: { x: 33860, y: DK15_WB_Y },
-    carParkSpot: { x: 33860, y: 25775, angle: 0 },
+    walkPoint: { x: KATOWICE_GAS_RECT.x + 165, y: 15120 },
+    curbPoint: { x: KATOWICE_GAS_RECT.x + 165, y: DK15_WB_Y },
+    carParkSpot: { x: KATOWICE_GAS_RECT.x + 165, y: 15130, angle: 0 },
     icon: '⛽',
   },
-  // POŁUDNIE — Wybrzeże Morza Bałtyckiego: Ustka-Morska, Gdańsk-Port & Hel-Bursztyn (y ≈ 38500..41200)
+  // PÓŁNOC — Wybrzeże Morza Bałtyckiego: Miasto Północne, Port A1 & Latarnia Morska (y ≈ 5340..6200)
   {
     id: 'coastal_fish_tavern',
-    name: 'Smażalnia Ryb & Tawerna „Kuter Bałtycki” (Ustka-Morska · Wybrzeże)',
-    shortName: '🐟 Smażalnia Bałtyk (Ustka)',
+    name: 'Smażalnia Ryb & Tawerna „Kuter Bałtycki” (Miasto Północne)',
+    shortName: '🐟 Smażalnia Bałtyk (Miasto Północne)',
     category: 'service',
     side: 'north',
     buildingRect: COASTAL_FISH_TAVERN_RECT,
-    walkPoint: { x: 6430, y: 39230 },
-    curbPoint: { x: 6430, y: DW216_PROMENADE_WB_Y },
-    carParkSpot: { x: 6430, y: 39240, angle: 0 },
+    walkPoint: { x: COASTAL_FISH_TAVERN_RECT.x + 170, y: 5495 },
+    curbPoint: { x: COASTAL_FISH_TAVERN_RECT.x + 170, y: DW216_PROMENADE_EB_Y },
+    carParkSpot: { x: COASTAL_FISH_TAVERN_RECT.x + 170, y: 5485, angle: 0 },
     icon: '🐟',
   },
   {
     id: 'coastal_pier',
-    name: 'Molo Spacerowe & Plaża Bałtycka „Ustka-Morska” (Morze Bałtyckie)',
+    name: 'Molo Spacerowe & Plaża Bałtycka (Miasto Północne · Morze Bałtyckie)',
     shortName: '🏖️ Molo & Plaża (Morze Bałtyckie)',
     category: 'service',
-    side: 'south',
+    side: 'north',
     buildingRect: COASTAL_PIER_RECT,
-    walkPoint: { x: 7420, y: 39480 },
-    curbPoint: { x: 7420, y: DW216_PROMENADE_EB_Y },
-    carParkSpot: { x: 7420, y: 39435, angle: 0 },
+    walkPoint: { x: COASTAL_PIER_RECT.x + 240, y: 5300 },
+    curbPoint: { x: COASTAL_PIER_RECT.x + 240, y: DW216_PROMENADE_WB_Y },
+    carParkSpot: { x: COASTAL_PIER_RECT.x + 240, y: 5360, angle: 0 },
     icon: '🏖️',
   },
   {
     id: 'pharmacy_ustka',
-    name: 'Apteka Nadmorska „Bałtycka” (Ustka-Morska)',
-    shortName: '💊 Apteka Ustka-Morska',
+    name: 'Apteka Nadmorska „Bałtycka” (Miasto Północne)',
+    shortName: '💊 Apteka Miasto Północne',
     category: 'service',
     side: 'north',
     buildingRect: USTKA_PHARMACY_RECT,
-    walkPoint: { x: 7670, y: 39230 },
-    curbPoint: { x: 7670, y: DW216_PROMENADE_WB_Y },
-    carParkSpot: { x: 7670, y: 39240, angle: 0 },
+    walkPoint: { x: USTKA_PHARMACY_RECT.x + 88, y: 5495 },
+    curbPoint: { x: USTKA_PHARMACY_RECT.x + 88, y: DW216_PROMENADE_EB_Y },
+    carParkSpot: { x: USTKA_PHARMACY_RECT.x + 88, y: 5485, angle: 0 },
     icon: '💊',
   },
   {
     id: 'workshop_ustka',
-    name: 'Warsztat Nadmorski „Auto-Bałtyk” (Ustka-Morska · DW-214)',
-    shortName: '🔧 Warsztat Ustka-Morska',
+    name: 'Warsztat Nadmorski „Auto-Bałtyk” (Miasto Północne · DW-214)',
+    shortName: '🔧 Warsztat Miasto Północne',
     category: 'service',
     side: 'north',
     buildingRect: USTKA_WORKSHOP_RECT,
-    walkPoint: { x: 8410, y: 38490 },
-    curbPoint: { x: 8410, y: DW214_COASTAL_WB_Y },
-    carParkSpot: { x: 8410, y: 38500, angle: 0 },
+    walkPoint: { x: USTKA_WORKSHOP_RECT.x + 145, y: 6025 },
+    curbPoint: { x: USTKA_WORKSHOP_RECT.x + 145, y: DW214_COASTAL_WB_Y },
+    carParkSpot: { x: USTKA_WORKSHOP_RECT.x + 145, y: 6035, angle: 0 },
     icon: '🔧',
   },
   {
     id: 'gas_station_coast',
-    name: 'Stacja Paliw ORLEN Nadmorski 24/7 (Ustka-Morska · DW-214)',
-    shortName: '⛽ ORLEN Ustka-Morska',
+    name: 'Stacja Paliw ORLEN Nadmorski 24/7 (Miasto Północne · DW-214)',
+    shortName: '⛽ ORLEN Miasto Północne',
     category: 'service',
     side: 'north',
     buildingRect: GAS_STATION_COAST_RECT,
-    walkPoint: { x: 5560, y: 38490 },
-    curbPoint: { x: 5560, y: DW214_COASTAL_WB_Y },
-    carParkSpot: { x: 5560, y: 38500, angle: 0 },
+    walkPoint: { x: GAS_STATION_COAST_RECT.x + 165, y: 6025 },
+    curbPoint: { x: GAS_STATION_COAST_RECT.x + 165, y: DW214_COASTAL_WB_Y },
+    carParkSpot: { x: GAS_STATION_COAST_RECT.x + 165, y: 6035, angle: 0 },
     icon: '⛽',
   },
   {
     id: 'gdansk_port',
-    name: 'Terminal Kontenerowy & Żurawie Portowe (Miasto Gdańsk-Port · Morze Bałtyckie)',
-    shortName: '⚓ Port Morski Gdańsk-Port',
+    name: 'Terminal Portowy & Żurawie (Miasto Północne · Koniec A1)',
+    shortName: '⚓ Port Morski (A1)',
     category: 'service',
     side: 'north',
     buildingRect: GDANSK_PORT_CRANES_RECT,
-    walkPoint: { x: 21520, y: 39230 },
-    curbPoint: { x: 21520, y: DW216_PROMENADE_WB_Y },
-    carParkSpot: { x: 21520, y: 39240, angle: 0 },
+    walkPoint: { x: GDANSK_PORT_CRANES_RECT.x + 95, y: 6025 },
+    curbPoint: { x: GDANSK_PORT_CRANES_RECT.x + 95, y: DW214_COASTAL_WB_Y },
+    carParkSpot: { x: GDANSK_PORT_CRANES_RECT.x + 95, y: 6035, angle: 0 },
     icon: '⚓',
   },
   {
     id: 'pharmacy_gdansk',
-    name: 'Apteka Portowa „Neptun 24h” (Gdańsk-Port)',
-    shortName: '💊 Apteka Gdańsk-Port',
+    name: 'Apteka Portowa „Neptun 24h” (Węzeł A1)',
+    shortName: '💊 Apteka Portowa',
     category: 'service',
     side: 'north',
     buildingRect: GDANSK_PHARMACY_RECT,
-    walkPoint: { x: 22990, y: 39230 },
-    curbPoint: { x: 22990, y: DW216_PROMENADE_WB_Y },
-    carParkSpot: { x: 22990, y: 39240, angle: 0 },
+    walkPoint: { x: GDANSK_PHARMACY_RECT.x + 88, y: 6025 },
+    curbPoint: { x: GDANSK_PHARMACY_RECT.x + 88, y: DW214_COASTAL_WB_Y },
+    carParkSpot: { x: GDANSK_PHARMACY_RECT.x + 88, y: 6035, angle: 0 },
     icon: '💊',
   },
   {
     id: 'workshop_gdansk',
-    name: 'Serwis Portowy & Tuning „Stocznia Auto” (Gdańsk-Port)',
-    shortName: '🔧 Warsztat Gdańsk-Port',
+    name: 'Serwis Portowy & Tuning „Stocznia Auto” (Węzeł A1)',
+    shortName: '🔧 Warsztat Portowy',
     category: 'service',
     side: 'north',
     buildingRect: GDANSK_WORKSHOP_RECT,
-    walkPoint: { x: 23510, y: 38490 },
-    curbPoint: { x: 23510, y: DW214_COASTAL_WB_Y },
-    carParkSpot: { x: 23510, y: 38500, angle: 0 },
+    walkPoint: { x: GDANSK_WORKSHOP_RECT.x + 145, y: 6025 },
+    curbPoint: { x: GDANSK_WORKSHOP_RECT.x + 145, y: DW214_COASTAL_WB_Y },
+    carParkSpot: { x: GDANSK_WORKSHOP_RECT.x + 145, y: 6035, angle: 0 },
     icon: '🔧',
   },
   {
     id: 'gas_station_gdansk',
-    name: 'Stacja Paliw ORLEN Port Morski (Gdańsk-Port · DW-214 / A1)',
-    shortName: '⛽ ORLEN Gdańsk-Port',
+    name: 'Stacja Paliw ORLEN Port Morski (DW-214 / A1)',
+    shortName: '⛽ ORLEN Port Morski',
     category: 'service',
     side: 'north',
     buildingRect: GDANSK_GAS_RECT,
-    walkPoint: { x: 19960, y: 38490 },
-    curbPoint: { x: 19960, y: DW214_COASTAL_WB_Y },
-    carParkSpot: { x: 19960, y: 38500, angle: 0 },
+    walkPoint: { x: GDANSK_GAS_RECT.x + 165, y: 6025 },
+    curbPoint: { x: GDANSK_GAS_RECT.x + 165, y: DW214_COASTAL_WB_Y },
+    carParkSpot: { x: GDANSK_GAS_RECT.x + 165, y: 6035, angle: 0 },
     icon: '⛽',
   },
   {
     id: 'coastal_lighthouse',
-    name: 'Latarnia Morska „Hel-Bursztyn” & Klif Widokowy nad Bałtykiem',
-    shortName: '🚨 Latarnia Morska Hel-Bursztyn',
+    name: 'Latarnia Morska & Klif Widokowy nad Bałtykiem (Północny Wschód)',
+    shortName: '🚨 Latarnia Morska nad Bałtykiem',
     category: 'service',
     side: 'north',
     buildingRect: COASTAL_LIGHTHOUSE_RECT,
-    walkPoint: { x: 38910, y: 39230 },
-    curbPoint: { x: 38910, y: DW216_PROMENADE_WB_Y },
-    carParkSpot: { x: 38910, y: 39240, angle: 0 },
+    walkPoint: { x: COASTAL_LIGHTHOUSE_RECT.x + 115, y: 5340 },
+    curbPoint: { x: COASTAL_LIGHTHOUSE_RECT.x + 115, y: DW216_PROMENADE_WB_Y },
+    carParkSpot: { x: COASTAL_LIGHTHOUSE_RECT.x + 115, y: 5400, angle: 0 },
     icon: '🚨',
   },
   {
@@ -5338,9 +5434,9 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     category: 'service',
     side: 'north',
     buildingRect: PRISON_GATEHOUSE_RECT,
-    walkPoint: { x: 39700, y: 30696 },
-    curbPoint: { x: 39700, y: 30715 },
-    carParkSpot: { x: 39590, y: 30730, angle: -Math.PI / 2 },
+    walkPoint: { x: PRISON_GATEHOUSE_RECT.x + 180, y: PRISON_GATEHOUSE_RECT.y + 236 },
+    curbPoint: { x: PRISON_GATEHOUSE_RECT.x + 180, y: PRISON_GATEHOUSE_RECT.y + 255 },
+    carParkSpot: { x: PRISON_GATEHOUSE_RECT.x + 70, y: PRISON_GATEHOUSE_RECT.y + 270, angle: -Math.PI / 2 },
     icon: '⛓️',
   },
   {
@@ -5643,7 +5739,7 @@ export interface RoadSpeedSignSpec {
   x: number;
   y: number;
   limitKmh: 50 | 90 | 120 | 140;
-  zoneBadge?: 'MIASTO' | 'WIEŚ' | 'DK92' | 'S5' | 'S7' | 'S8' | 'A2' | 'A1' | 'S11' | 'S17' | 'DK15' | 'DK28';
+  zoneBadge?: 'MIASTO' | 'WIEŚ' | 'DK92' | 'S5' | 'S7' | 'S8' | 'A2' | 'A1' | 'A4' | 'S11' | 'S17' | 'DK15' | 'DK28';
 }
 
 const BASE_HEARTLAND_SPEED_SIGNS: RoadSpeedSignSpec[] = [
@@ -5748,25 +5844,30 @@ const BASE_HEARTLAND_SPEED_SIGNS: RoadSpeedSignSpec[] = [
 
 export const ROAD_SPEED_SIGNS: RoadSpeedSignSpec[] = [
   ...BASE_HEARTLAND_SPEED_SIGNS.map((s) => ({ ...s, x: MC_DX + s.x, y: MC_DY + s.y })),
-  // Regional Polish Road Speed Signs across the 45x45 km map
-  { id: 'sign_dk28_w', x: 4500, y: 2450, limitKmh: 90, zoneBadge: 'DK28' },
-  { id: 'sign_dk28_e', x: 35000, y: 2450, limitKmh: 90, zoneBadge: 'DK28' },
-  { id: 'sign_gryfow_50', x: 4100, y: 5240, limitKmh: 50, zoneBadge: 'MIASTO' },
-  { id: 'sign_zakopane_50', x: 36700, y: 5240, limitKmh: 50, zoneBadge: 'MIASTO' },
-  { id: 'sign_a2_west', x: 4200, y: 12760, limitKmh: 140, zoneBadge: 'A2' },
-  { id: 'sign_a2_east', x: 39200, y: 12760, limitKmh: 140, zoneBadge: 'A2' },
-  { id: 'sign_a1_n', x: 22400, y: 8000, limitKmh: 140, zoneBadge: 'A1' },
-  { id: 'sign_a1_m', x: 22400, y: 22000, limitKmh: 140, zoneBadge: 'A1' },
-  { id: 'sign_a1_s', x: 22400, y: 34000, limitKmh: 140, zoneBadge: 'A1' },
-  { id: 'sign_s11_m', x: 6750, y: 18500, limitKmh: 120, zoneBadge: 'S11' },
-  { id: 'sign_s17_m', x: 36410, y: 18500, limitKmh: 120, zoneBadge: 'S17' },
-  { id: 'sign_torun_50', x: 4300, y: 25780, limitKmh: 50, zoneBadge: 'MIASTO' },
-  { id: 'sign_dk15_90', x: 19500, y: 25780, limitKmh: 90, zoneBadge: 'DK15' },
-  { id: 'sign_katowice_50', x: 33400, y: 25780, limitKmh: 50, zoneBadge: 'MIASTO' },
-  { id: 'sign_sosnowa_50', x: 10900, y: 31780, limitKmh: 50, zoneBadge: 'WIEŚ' },
-  { id: 'sign_ustka_50', x: 6100, y: 39240, limitKmh: 50, zoneBadge: 'MIASTO' },
-  { id: 'sign_gdansk_50', x: 19600, y: 39240, limitKmh: 50, zoneBadge: 'MIASTO' },
-  { id: 'sign_hel_50', x: 36600, y: 39240, limitKmh: 50, zoneBadge: 'MIASTO' },
+  // Regional Polish Road Speed Signs across the 200 km region
+  { id: 'sign_dk28_w', x: 18400, y: 40610, limitKmh: 90, zoneBadge: 'DK28' },
+  { id: 'sign_dk28_e', x: 58400, y: 40610, limitKmh: 90, zoneBadge: 'DK28' },
+  { id: 'sign_gryfow_50', x: 18600, y: 37870, limitKmh: 50, zoneBadge: 'MIASTO' },
+  { id: 'sign_zakopane_50', x: 56200, y: 37870, limitKmh: 50, zoneBadge: 'MIASTO' },
+  { id: 'sign_a2_west', x: 12000, y: 22260, limitKmh: 140, zoneBadge: 'A2' },
+  { id: 'sign_a2_east', x: 64000, y: 22260, limitKmh: 140, zoneBadge: 'A2' },
+  { id: 'sign_a4_west', x: 12000, y: 35840, limitKmh: 140, zoneBadge: 'A4' },
+  { id: 'sign_a4_mid', x: 38000, y: 35840, limitKmh: 140, zoneBadge: 'A4' },
+  { id: 'sign_a4_east', x: 64000, y: 35840, limitKmh: 140, zoneBadge: 'A4' },
+  { id: 'sign_a1_n', x: 41180, y: 9200, limitKmh: 140, zoneBadge: 'A1' },
+  { id: 'sign_a1_m', x: 41180, y: 24500, limitKmh: 140, zoneBadge: 'A1' },
+  { id: 'sign_a1_s', x: 41180, y: 34200, limitKmh: 140, zoneBadge: 'A1' },
+  { id: 'sign_s11_m', x: 15940, y: 24000, limitKmh: 120, zoneBadge: 'S11' },
+  { id: 'sign_s17_m', x: 56340, y: 24000, limitKmh: 120, zoneBadge: 'S17' },
+  { id: 'sign_torun_50', x: 15800, y: 15110, limitKmh: 50, zoneBadge: 'MIASTO' },
+  { id: 'sign_dk15_90', x: 38000, y: 15110, limitKmh: 90, zoneBadge: 'DK15' },
+  { id: 'sign_katowice_50', x: 56200, y: 15110, limitKmh: 50, zoneBadge: 'MIASTO' },
+  { id: 'sign_lesna_50', x: 47200, y: 15110, limitKmh: 50, zoneBadge: 'WIEŚ' },
+  { id: 'sign_zielona_50', x: 22200, y: 19310, limitKmh: 50, zoneBadge: 'WIEŚ' },
+  { id: 'sign_dolna_50', x: 41000, y: 31710, limitKmh: 50, zoneBadge: 'WIEŚ' },
+  { id: 'sign_ustka_50', x: 36800, y: 6010, limitKmh: 50, zoneBadge: 'MIASTO' },
+  { id: 'sign_gdansk_50', x: 41000, y: 6010, limitKmh: 50, zoneBadge: 'MIASTO' },
+  { id: 'sign_hel_50', x: 56800, y: 6010, limitKmh: 50, zoneBadge: 'MIASTO' },
 ];
 
 const BASE_HEARTLAND_TREES: Array<{ x: number; y: number; r: number }> = [
@@ -6822,30 +6923,30 @@ export const ENTERABLE_BUILDINGS: EnterableBuildingSpec[] = [
       actionLabel: `🚘 Doradca ${dealer.brand} — Zakup od ręki i Zamówienia`,
     })
   ),
-  // Regional Inns, Shops, Pharmacies & Auto Workshops across the 45x45 km map
+  // Regional Inns, Shops, Pharmacies & Auto Workshops across the 200 km region
   makeEnterableSpec({
     id: 'gryfow_inn',
-    name: 'Restauracja Zdrojowa „Gryf” (Gryfów-Zdrój)',
+    name: 'Restauracja Górska „Gryf” (Miasto Górskie)',
     theme: 'restaurant',
     serviceKey: 'village_inn',
     rect: GRYFOW_INN_RECT,
     doorSide: 'south',
-    clerkLabel: 'Szef Kuchni Zdrojowej',
-    actionLabel: '🍲 Obiad zdrojowy i odpoczynek — Restauracja Gryf',
+    clerkLabel: 'Szef Kuchni Górskiej',
+    actionLabel: '🍲 Obiad górski i odpoczynek — Restauracja Gryf',
   }),
   makeEnterableSpec({
     id: 'pharmacy_gryfow',
-    name: 'Apteka Zdrojowa „Pod Śnieżką” (Gryfów-Zdrój)',
+    name: 'Apteka Górska „Pod Śnieżką” (Miasto Górskie)',
     theme: 'pharmacy',
     serviceKey: 'pharmacy',
     rect: GRYFOW_PHARMACY_RECT,
     doorSide: 'south',
-    clerkLabel: 'Mgr Farmacji (Gryfów)',
+    clerkLabel: 'Mgr Farmacji (Miasto Górskie)',
     actionLabel: '💊 Okienko Apteki — Leki i e-Recepty',
   }),
   makeEnterableSpec({
     id: 'workshop_gryfow',
-    name: 'Warsztat Samochodowy „Auto-Góry” (Gryfów-Zdrój)',
+    name: 'Warsztat Samochodowy „Auto-Góry” (Miasto Górskie)',
     theme: 'shop_tech',
     serviceKey: 'auto_centrum_a2',
     rect: GRYFOW_WORKSHOP_RECT,
@@ -6855,17 +6956,17 @@ export const ENTERABLE_BUILDINGS: EnterableBuildingSpec[] = [
   }),
   makeEnterableSpec({
     id: 'podgorzyn_inn',
-    name: 'Karczma Góralska „Bacówka w Podgórzynie”',
+    name: 'Karczma Góralska „Bacówka” (Podnóże Gór)',
     theme: 'restaurant',
     serviceKey: 'village_inn',
     rect: PODGORZYN_INN_RECT,
     doorSide: 'south',
-    clerkLabel: 'Baca z Podgórzyna',
-    actionLabel: '🧀 Kwaśnica, oscypek i pieczeń — Bacówka Podgórzyn',
+    clerkLabel: 'Baca z Podgórza',
+    actionLabel: '🧀 Kwaśnica, oscypek i pieczeń — Bacówka',
   }),
   makeEnterableSpec({
     id: 'zakopane_inn',
-    name: 'Karczma Tatrzańska „Pod Giewontem” (Zakopane)',
+    name: 'Karczma Tatrzańska „Pod Giewontem” (Tatry Wschód)',
     theme: 'restaurant',
     serviceKey: 'village_inn',
     rect: ZAKOPANE_INN_RECT,
@@ -6875,17 +6976,17 @@ export const ENTERABLE_BUILDINGS: EnterableBuildingSpec[] = [
   }),
   makeEnterableSpec({
     id: 'pharmacy_zakopane',
-    name: 'Apteka Górska „Tatry 24h” (Zakopane)',
+    name: 'Apteka Górska „Tatry 24h” (DW-721 Wschód)',
     theme: 'pharmacy',
     serviceKey: 'pharmacy',
     rect: ZAKOPANE_PHARMACY_RECT,
     doorSide: 'south',
-    clerkLabel: 'Mgr Farmacji (Zakopane)',
+    clerkLabel: 'Mgr Farmacji (Tatry)',
     actionLabel: '💊 Okienko Apteki — Leki i e-Recepty',
   }),
   makeEnterableSpec({
     id: 'workshop_zakopane',
-    name: 'Serwis & Warsztat 4x4 „Podhale Auto” (Zakopane)',
+    name: 'Serwis & Warsztat 4x4 „Podhale Auto” (DW-721 Wschód)',
     theme: 'shop_tech',
     serviceKey: 'auto_centrum_a2',
     rect: ZAKOPANE_WORKSHOP_RECT,
@@ -6895,7 +6996,7 @@ export const ENTERABLE_BUILDINGS: EnterableBuildingSpec[] = [
   }),
   makeEnterableSpec({
     id: 'mountain_chalet',
-    name: 'Schronisko Górskie „Pod Śnieżką” (1240 m n.p.m.)',
+    name: 'Schronisko Górskie „Pod Śnieżką” (Przełęcz DK-28)',
     theme: 'restaurant',
     serviceKey: 'village_inn',
     rect: MOUNTAIN_CHALET_RECT,
@@ -6905,7 +7006,7 @@ export const ENTERABLE_BUILDINGS: EnterableBuildingSpec[] = [
   }),
   makeEnterableSpec({
     id: 'mountain_east_chalet',
-    name: 'Schronisko Tatrzańskie „Morskie Oko VIP”',
+    name: 'Schronisko Tatrzańskie „Morskie Oko VIP” (Przełęcz DK-28)',
     theme: 'restaurant',
     serviceKey: 'village_inn',
     rect: MOUNTAIN_EAST_CHALET_RECT,
@@ -6915,77 +7016,77 @@ export const ENTERABLE_BUILDINGS: EnterableBuildingSpec[] = [
   }),
   makeEnterableSpec({
     id: 'pharmacy_torun',
-    name: 'Apteka Kopernikańska 24h (Stary Toruń)',
+    name: 'Apteka Miejska 24h (Miasto Zachodnie)',
     theme: 'pharmacy',
     serviceKey: 'pharmacy',
     rect: TORUN_PHARMACY_RECT,
     doorSide: 'south',
-    clerkLabel: 'Mgr Farmacji (Toruń)',
+    clerkLabel: 'Mgr Farmacji (Miasto Zachodnie)',
     actionLabel: '💊 Okienko Apteki — Leki i e-Recepty',
   }),
   makeEnterableSpec({
     id: 'workshop_torun',
-    name: 'Centrum Serwisowe „Auto-Toruń”',
+    name: 'Centrum Serwisowe „Auto-Zachód” (Miasto Zachodnie)',
     theme: 'shop_tech',
     serviceKey: 'auto_centrum_a2',
     rect: TORUN_WORKSHOP_RECT,
     doorSide: 'north',
-    clerkLabel: 'Szef Serwisu Auto-Toruń',
-    actionLabel: '🔧 Mechanik, Przeglądy i Tuning — Auto-Toruń',
+    clerkLabel: 'Szef Serwisu Auto-Zachód',
+    actionLabel: '🔧 Mechanik, Przeglądy i Tuning — Auto-Zachód',
   }),
   makeEnterableSpec({
     id: 'zlotopolice_shop',
-    name: 'Sklep Wiejski & Młyn „Złotopolice”',
+    name: 'Sklep Wiejski & Młyn (Wieś Leśna)',
     theme: 'zabka',
     serviceKey: 'zabka',
     rect: ZLOTOPOLICE_SHOP_RECT,
     doorSide: 'south',
-    clerkLabel: 'Sołtys Złotopolic',
-    actionLabel: '🌾 Zakupy spożywcze — Sklep Wiejski Złotopolice',
+    clerkLabel: 'Sołtys Wsi Leśnej',
+    actionLabel: '🌾 Zakupy spożywcze — Sklep Wieś Leśna',
   }),
   makeEnterableSpec({
     id: 'sosnowa_shop',
-    name: 'Sklep Leśny „Sosnowa”',
+    name: 'Sklep Wiejski „Dolna” (Wieś Dolna)',
     theme: 'zabka',
     serviceKey: 'zabka',
     rect: SOSNOWA_SHOP_RECT,
     doorSide: 'south',
-    clerkLabel: 'Leśniczy z Sosnowej',
-    actionLabel: '🌲 Zakupy w Sklepie Leśnym „Sosnowa”',
+    clerkLabel: 'Sołtys Wsi Dolnej',
+    actionLabel: '🌲 Zakupy w Sklepie „Wieś Dolna”',
   }),
   makeEnterableSpec({
     id: 'workshop_sosnowa',
-    name: 'Warsztat Mechaniczny „Leśny Serwis” (Sosnowa)',
+    name: 'Warsztat Mechaniczny „Dolny Serwis” (Wieś Dolna)',
     theme: 'shop_tech',
     serviceKey: 'auto_centrum_a2',
     rect: SOSNOWA_WORKSHOP_RECT,
     doorSide: 'north',
-    clerkLabel: 'Mechanik z Sosnowej',
-    actionLabel: '🔧 Naprawa i części — Leśny Serwis Sosnowa',
+    clerkLabel: 'Mechanik z Wsi Dolnej',
+    actionLabel: '🔧 Naprawa i części — Dolny Serwis',
   }),
   makeEnterableSpec({
     id: 'pharmacy_katowice',
-    name: 'Apteka Śląska „Silesia Med 24h” (Katowice-Południe)',
+    name: 'Apteka Miejska 24h (Miasto Wschodnie)',
     theme: 'pharmacy',
     serviceKey: 'pharmacy',
     rect: KATOWICE_PHARMACY_RECT,
     doorSide: 'south',
-    clerkLabel: 'Mgr Farmacji (Katowice)',
+    clerkLabel: 'Mgr Farmacji (Miasto Wschodnie)',
     actionLabel: '💊 Okienko Apteki — Leki i e-Recepty',
   }),
   makeEnterableSpec({
     id: 'workshop_katowice',
-    name: 'ASO & Tuning „Silesia Motors” (Katowice-Południe)',
+    name: 'ASO & Tuning „Wschód Motors” (Miasto Wschodnie)',
     theme: 'shop_tech',
     serviceKey: 'auto_centrum_a2',
     rect: KATOWICE_WORKSHOP_RECT,
     doorSide: 'north',
-    clerkLabel: 'Inżynier Tuningowy Silesia',
-    actionLabel: '🔧 ASO, Hamownia i Tuning — Silesia Motors',
+    clerkLabel: 'Inżynier Tuningowy Wschód',
+    actionLabel: '🔧 ASO, Hamownia i Tuning — Wschód Motors',
   }),
   makeEnterableSpec({
     id: 'coastal_fish_tavern',
-    name: 'Smażalnia Ryb & Tawerna „Kuter Bałtycki” (Ustka-Morska)',
+    name: 'Smażalnia Ryb & Tawerna „Kuter Bałtycki” (Miasto Północne)',
     theme: 'restaurant',
     serviceKey: 'village_inn',
     rect: COASTAL_FISH_TAVERN_RECT,
@@ -6995,17 +7096,17 @@ export const ENTERABLE_BUILDINGS: EnterableBuildingSpec[] = [
   }),
   makeEnterableSpec({
     id: 'pharmacy_ustka',
-    name: 'Apteka Nadmorska „Bałtycka” (Ustka-Morska)',
+    name: 'Apteka Nadmorska „Bałtycka” (Miasto Północne)',
     theme: 'pharmacy',
     serviceKey: 'pharmacy',
     rect: USTKA_PHARMACY_RECT,
     doorSide: 'south',
-    clerkLabel: 'Mgr Farmacji (Ustka)',
+    clerkLabel: 'Mgr Farmacji (Miasto Północne)',
     actionLabel: '💊 Okienko Apteki — Leki i e-Recepty',
   }),
   makeEnterableSpec({
     id: 'workshop_ustka',
-    name: 'Warsztat Nadmorski „Auto-Bałtyk” (Ustka-Morska)',
+    name: 'Warsztat Nadmorski „Auto-Bałtyk” (Miasto Północne)',
     theme: 'shop_tech',
     serviceKey: 'auto_centrum_a2',
     rect: USTKA_WORKSHOP_RECT,
@@ -7015,23 +7116,23 @@ export const ENTERABLE_BUILDINGS: EnterableBuildingSpec[] = [
   }),
   makeEnterableSpec({
     id: 'pharmacy_gdansk',
-    name: 'Apteka Portowa „Neptun 24h” (Gdańsk-Port)',
+    name: 'Apteka Portowa „Neptun 24h” (Węzeł A1)',
     theme: 'pharmacy',
     serviceKey: 'pharmacy',
     rect: GDANSK_PHARMACY_RECT,
     doorSide: 'south',
-    clerkLabel: 'Mgr Farmacji (Gdańsk-Port)',
+    clerkLabel: 'Mgr Farmacji (Port Północny)',
     actionLabel: '💊 Okienko Apteki — Leki i e-Recepty',
   }),
   makeEnterableSpec({
     id: 'workshop_gdansk',
-    name: 'Serwis Portowy & Tuning „Stocznia Auto” (Gdańsk-Port)',
+    name: 'Serwis Portowy & Tuning „Stocznia Auto” (Węzeł A1)',
     theme: 'shop_tech',
     serviceKey: 'auto_centrum_a2',
     rect: GDANSK_WORKSHOP_RECT,
     doorSide: 'south',
     clerkLabel: 'Mistrz Stoczniowy Auto',
-    actionLabel: '🔧 ASO, Naprawa i Tuning — Stocznia Auto Gdańsk',
+    actionLabel: '🔧 ASO, Naprawa i Tuning — Stocznia Auto',
   }),
   makeEnterableSpec({
     id: 'prison_complex',
@@ -7303,10 +7404,7 @@ export function isVehiclePositionBlocked(x: number, y: number, radius = 24): boo
     }
   }
 
-  // Roundabout central grass islands are solid curbs
-  for (const rb of WORLD_ROUNDABOUTS) {
-    if (Math.hypot(x - rb.x, y - rb.y) < rb.islandRadius + radius * 0.5) return true;
-  }
+  // Roundabout islands removed — all junctions are now flat signalized intersections.
 
   // Strictly block driving onto open grass, fields, forests, or pedestrian sidewalks!
   if (!isPointOnDrivableRoadOrLot(x, y, 24)) {
@@ -7675,75 +7773,98 @@ const BASE_HEARTLAND_ROAD_GRAPH_NODES: RoadGraphNode[] = [
 ];
 
 const REGIONAL_45K_ROAD_GRAPH_NODES: RoadGraphNode[] = [
-  // NORTH MOUNTAIN CORRIDOR DK-28 (y = 2360)
-  { id: 'dk28_dk11', x: 2800, y: 2360, neighbors: ['dk28_s11', 'foothill_dk11'] },
-  { id: 'dk28_s11', x: 6840, y: 2360, neighbors: ['dk28_dk11', 'dk28_s7', 'foothill_s11'] },
-  { id: 'dk28_s7', x: 16100, y: 2360, neighbors: ['dk28_s11', 'dk28_a1', 's7_foothill'] },
-  { id: 'dk28_a1', x: 22500, y: 2360, neighbors: ['dk28_s7', 'dk28_s17', 'a1_foothill'] },
-  { id: 'dk28_s17', x: 36500, y: 2360, neighbors: ['dk28_a1', 'dk28_dk58', 'foothill_s17'] },
-  { id: 'dk28_dk58', x: 41800, y: 2360, neighbors: ['dk28_s17', 'foothill_dk58'] },
+  // NORTH BALTIC COAST DW-214 (y = 6120) & PROMENADE DW-216 (y = 5410)
+  { id: 'coast214_dk11', x: 11200, y: 6120, neighbors: ['dk15_dk11', 'coast214_s11'] },
+  { id: 'coast214_s11', x: 15800, y: 6120, neighbors: ['coast214_dk11', 'coast214_dw305', 'dk15_s11', 'prom_s11'] },
+  { id: 'coast214_dw305', x: 22200, y: 6120, neighbors: ['coast214_s11', 'coast214_s7', 'dk15_dw305'] },
+  { id: 'coast214_s7', x: 34600, y: 6120, neighbors: ['coast214_dw305', 'coast214_ustka_w', 's7_main'] },
+  { id: 'coast214_ustka_w', x: 35155, y: 6120, neighbors: ['coast214_s7', 'coast214_polnocne', 'prom_ustka_w'] },
+  { id: 'coast214_polnocne', x: 36800, y: 6120, neighbors: ['coast214_ustka_w', 'coast214_ustka_e'] },
+  { id: 'coast214_ustka_e', x: 38655, y: 6120, neighbors: ['coast214_polnocne', 'coast214_gdansk_w', 'prom_ustka_e'] },
+  { id: 'coast214_gdansk_w', x: 40055, y: 6120, neighbors: ['coast214_ustka_e', 'coast214_a1', 'prom_gdansk_w'] },
+  { id: 'coast214_a1', x: 41000, y: 6120, neighbors: ['coast214_gdansk_w', 'coast214_gdansk_e', 'dk15_a1'] },
+  { id: 'coast214_gdansk_e', x: 42555, y: 6120, neighbors: ['coast214_a1', 'coast214_s17', 'prom_gdansk_e'] },
+  { id: 'coast214_s17', x: 56200, y: 6120, neighbors: ['coast214_gdansk_e', 'coast214_dk58', 'dk15_s17'] },
+  { id: 'coast214_dk58', x: 63200, y: 6120, neighbors: ['coast214_s17', 'dk15_dk58', 'prom_hel_e'] },
 
-  // FOOTHILL CORRIDOR DW-721 (y = 5260: Gryfów-Zdrój, Podgórzyn, Zakopane-Podhale)
-  { id: 'foothill_dk11', x: 2800, y: 5260, neighbors: ['dk28_dk11', 'foothill_gryfow', 'a2_dk11'] },
-  { id: 'foothill_gryfow', x: 4800, y: 5260, neighbors: ['foothill_dk11', 'foothill_s11'] },
-  { id: 'foothill_s11', x: 6840, y: 5260, neighbors: ['dk28_s11', 'foothill_gryfow', 's7_foothill', 'a2_s11'] },
-  { id: 's7_foothill', x: 16100, y: 5260, neighbors: ['dk28_s7', 'foothill_s11', 'a1_foothill', 's7_main'] },
-  { id: 'a1_foothill', x: 22500, y: 5260, neighbors: ['dk28_a1', 's7_foothill', 'foothill_podgorzyn', 's8_a1'] },
-  { id: 'foothill_podgorzyn', x: 28000, y: 5260, neighbors: ['a1_foothill', 'foothill_s17'] },
-  { id: 'foothill_s17', x: 36500, y: 5260, neighbors: ['dk28_s17', 'foothill_podgorzyn', 'foothill_zakopane', 'a2_s17'] },
-  { id: 'foothill_zakopane', x: 38800, y: 5260, neighbors: ['foothill_s17', 'foothill_dk58'] },
-  { id: 'foothill_dk58', x: 41800, y: 5260, neighbors: ['dk28_dk58', 'foothill_zakopane', 'a2_dk58'] },
+  { id: 'prom_s11', x: 15800, y: 5410, neighbors: ['coast214_s11', 'prom_ustka_w'] },
+  { id: 'prom_ustka_w', x: 35155, y: 5410, neighbors: ['prom_s11', 'coast214_ustka_w', 'prom_ustka_e'] },
+  { id: 'prom_ustka_e', x: 38655, y: 5410, neighbors: ['prom_ustka_w', 'coast214_ustka_e', 'prom_gdansk_w'] },
+  { id: 'prom_gdansk_w', x: 40055, y: 5410, neighbors: ['prom_ustka_e', 'coast214_gdansk_w', 'prom_gdansk_e'] },
+  { id: 'prom_gdansk_e', x: 42555, y: 5410, neighbors: ['prom_gdansk_w', 'coast214_gdansk_e', 'prom_hel_e'] },
+  { id: 'prom_hel_e', x: 63200, y: 5410, neighbors: ['prom_gdansk_e', 'coast214_dk58'] },
 
-  // WEST & EAST EXTENSIONS OF AUTOSTRADA A2 (y = 12580)
-  { id: 'a2_dk11', x: 2800, y: 12580, neighbors: ['foothill_dk11', 'a2_s11', 'dk15_dk11'] },
-  { id: 'a2_s11', x: 6840, y: 12580, neighbors: ['foothill_s11', 'a2_dk11', 'a2_w', 'dk15_s11'] },
-  { id: 'a2_s17', x: 36500, y: 12580, neighbors: ['foothill_s17', 'a2_far_e', 'a2_dk58', 'dk15_s17'] },
-  { id: 'a2_dk58', x: 41800, y: 12580, neighbors: ['foothill_dk58', 'a2_s17', 'dk15_dk58', 'a2_border_approach'] },
-  { id: 'a2_border_approach', x: 48000, y: 12580, neighbors: ['a2_dk58', 'a2_border_plaza'] },
-  { id: 'a2_border_plaza', x: 52280, y: 12580, neighbors: ['a2_border_approach', 'a2_border_dropoff'] },
-  { id: 'a2_border_dropoff', x: 54900, y: 12580, neighbors: ['a2_border_plaza', 'a2_border_end'] },
-  { id: 'a2_border_end', x: 56000, y: 12580, neighbors: ['a2_border_dropoff'] },
+  // MIDLANDS CORRIDOR DK-15 (y = 15200: Miasto Zachodnie, Wieś Leśna, Miasto Wschodnie)
+  { id: 'dk15_dk11', x: 11200, y: 15200, neighbors: ['coast214_dk11', 'dk15_s11', 'a2_dk11'] },
+  { id: 'dk15_s11', x: 15800, y: 15200, neighbors: ['coast214_s11', 'dk15_dk11', 'dk15_dw305', 'dk92_germany', 'a2_s11'] },
+  { id: 'dk92_germany', x: 2000, y: 16200, neighbors: ['dk15_s11'] },
+  { id: 'dk15_dw305', x: 22200, y: 15200, neighbors: ['coast214_dw305', 'dk15_s11', 'dk15_s7', 'zielona_dw305'] },
+  { id: 'dk15_s7', x: 34600, y: 15200, neighbors: ['dk15_dw305', 'dk15_a1', 's7_main'] },
+  { id: 'dk15_a1', x: 41000, y: 15200, neighbors: ['coast214_a1', 'dk15_s7', 'dk15_lesna', 's8_a1'] },
+  { id: 'dk15_lesna', x: 47200, y: 15200, neighbors: ['dk15_a1', 'dk15_s17'] },
+  { id: 'dk15_s17', x: 56200, y: 15200, neighbors: ['coast214_s17', 'dk15_lesna', 'dk15_dk58', 's8_east_spur'] },
+  { id: 'dk15_dk58', x: 63200, y: 15200, neighbors: ['coast214_dk58', 'dk15_s17', 'a2_dk58'] },
+  { id: 's8_east_spur', x: 56200, y: 19630, neighbors: ['dk15_s17', 'ec_blvd_far_e'] },
 
-  // MIDLANDS CORRIDOR DK-15 (y = 25800: Stary Toruń, Wieś Złotopolice, Katowice-Południe)
-  { id: 'dk15_dk11', x: 2800, y: 25800, neighbors: ['a2_dk11', 'dk15_s11', 'dw400_dk11'] },
-  { id: 'dk15_s11', x: 6840, y: 25800, neighbors: ['a2_s11', 'dk15_dk11', 'dk15_torun', 'dw400_s11'] },
-  { id: 'dk15_torun', x: 9500, y: 25800, neighbors: ['dk15_s11', 'dw305_dk15'] },
-  { id: 'dw305_dk15', x: 14200, y: 25800, neighbors: ['dw305_a2', 'dk15_torun', 'dk15_zlotopolice', 'dw400_dw305'] },
-  { id: 'dk15_zlotopolice', x: 17600, y: 25800, neighbors: ['dw305_dk15', 'a1_dk15'] },
-  { id: 'a1_dk15', x: 22500, y: 25800, neighbors: ['a1_a2', 'dk15_zlotopolice', 'dk15_katowice', 'dw400_a1'] },
-  { id: 'dk15_katowice', x: 33200, y: 25800, neighbors: ['a1_dk15', 'dk15_s17'] },
-  { id: 'dk15_s17', x: 36500, y: 25800, neighbors: ['a2_s17', 'dk15_katowice', 'dk15_dk58', 'dw400_s17'] },
-  { id: 'dk15_dk58', x: 41800, y: 25800, neighbors: ['a2_dk58', 'dk15_s17', 'dw400_dk58'] },
+  // WIEŚ ZIELONA LINK (y = 19400)
+  { id: 'zielona_dw305', x: 22200, y: 19400, neighbors: ['dk15_dw305', 'zielona_warszawa', 'a2_dw305'] },
+  { id: 'zielona_warszawa', x: 28045, y: 19400, neighbors: ['zielona_dw305', 'main_w', 'blvd_ring_w'] },
 
-  // FOREST CORRIDOR DW-400 (y = 31800: Wieś Sosnowa + Off-City Race Track junction)
-  { id: 'dw400_dk11', x: 2800, y: 31800, neighbors: ['dk15_dk11', 'dw400_racetrack', 'coast214_dk11'] },
-  { id: 'dw400_racetrack', x: 4610, y: 31800, neighbors: ['dw400_dk11', 'dw400_s11', 'racetrack_paddock'] },
-  { id: 'racetrack_paddock', x: 4610, y: 32510, neighbors: ['dw400_racetrack'] },
-  { id: 'dw400_s11', x: 6840, y: 31800, neighbors: ['dk15_s11', 'dw400_racetrack', 'dw400_dw305', 'coast214_s11'] },
-  { id: 'dw400_dw305', x: 14200, y: 31800, neighbors: ['dw305_dk15', 'dw400_s11', 'dw400_a1', 'coast214_dw305'] },
-  { id: 'dw400_a1', x: 22500, y: 31800, neighbors: ['a1_dk15', 'dw400_dw305', 'dw400_sosnowa', 'coast214_a1'] },
-  { id: 'dw400_sosnowa', x: 29200, y: 31800, neighbors: ['dw400_a1', 'dw400_s17'] },
-  { id: 'dw400_s17', x: 36500, y: 31800, neighbors: ['dk15_s17', 'dw400_sosnowa', 'dw400_dk58', 'coast214_s17'] },
-  { id: 'dw400_dk58', x: 41800, y: 31800, neighbors: ['dk15_dk58', 'dw400_s17', 'coast214_dk58'] },
+  // AUTOSTRADA A2 (y = 22080: NIEMCY -> Warszawa -> SŁOWACJA / E30)
+  { id: 'a2_germany', x: 600, y: 22080, neighbors: ['a2_dk11'] },
+  { id: 'a2_dk11', x: 11200, y: 22080, neighbors: ['a2_germany', 'dk15_dk11', 'a2_s11', 'dw400_dk11'] },
+  { id: 'a2_s11', x: 15800, y: 22080, neighbors: ['dk15_s11', 'a2_dk11', 'a2_dw305', 'dw400_s11'] },
+  { id: 'a2_dw305', x: 22200, y: 22080, neighbors: ['zielona_dw305', 'a2_s11', 'a2_w', 'dw400_dw305'] },
+  { id: 'a2_s17', x: 56200, y: 22080, neighbors: ['a2_far_e', 'a2_dk58', 'dw400_s17'] },
+  { id: 'a2_dk58', x: 63200, y: 22080, neighbors: ['dk15_dk58', 'a2_s17', 'dw400_dk58', 'a2_border_approach'] },
+  { id: 'a2_border_approach', x: 68800, y: 22080, neighbors: ['a2_dk58', 'a2_border_plaza'] },
+  { id: 'a2_border_plaza', x: 72000, y: 22080, neighbors: ['a2_border_approach', 'a2_border_dropoff'] },
+  { id: 'a2_border_dropoff', x: 74300, y: 22080, neighbors: ['a2_border_plaza', 'a2_border_end'] },
+  { id: 'a2_border_end', x: 75600, y: 22080, neighbors: ['a2_border_dropoff'] },
 
-  // SOUTH BALTIC COAST DW-214 (y = 38520) & PROMENADE DW-216 (y = 39330) connected ONLY via real COAST_LOOP_* roads!
-  { id: 'coast214_dk11', x: 2800, y: 38520, neighbors: ['dw400_dk11', 'coast214_ustka_w'] },
-  { id: 'coast214_ustka_w', x: 5255, y: 38520, neighbors: ['coast214_dk11', 'coast214_s11', 'prom_ustka_w'] },
-  { id: 'coast214_s11', x: 6840, y: 38520, neighbors: ['dw400_s11', 'coast214_ustka_w', 'coast214_ustka_e'] },
-  { id: 'coast214_ustka_e', x: 10255, y: 38520, neighbors: ['coast214_s11', 'coast214_dw305', 'prom_ustka_e'] },
-  { id: 'coast214_dw305', x: 14200, y: 38520, neighbors: ['dw400_dw305', 'coast214_ustka_e', 'coast214_gdansk_w'] },
-  { id: 'coast214_gdansk_w', x: 20755, y: 38520, neighbors: ['coast214_dw305', 'coast214_a1', 'prom_gdansk_w'] },
-  { id: 'coast214_a1', x: 22500, y: 38520, neighbors: ['dw400_a1', 'coast214_gdansk_w', 'coast214_gdansk_e'] },
-  { id: 'coast214_gdansk_e', x: 24255, y: 38520, neighbors: ['coast214_a1', 'coast214_s17', 'prom_gdansk_e'] },
-  { id: 'coast214_s17', x: 36500, y: 38520, neighbors: ['dw400_s17', 'coast214_gdansk_e', 'coast214_dk58'] },
-  { id: 'coast214_dk58', x: 41800, y: 38520, neighbors: ['dw400_dk58', 'coast214_s17', 'coast214_hel_e'] },
-  { id: 'coast214_hel_e', x: 42860, y: 38520, neighbors: ['coast214_dk58', 'prom_hel_e'] },
+  // S8 WEST CONNECTOR (Warszawa <-> Miasto Górskie)
+  { id: 's8_west_top', x: 28045, y: 25060, neighbors: ['a2_w', 's8_west_corner'] },
+  { id: 's8_west_corner', x: 18580, y: 25060, neighbors: ['s8_west_top', 'a4_gorskie'] },
 
-  { id: 'prom_ustka_w', x: 5255, y: 39330, neighbors: ['coast214_ustka_w', 'prom_ustka_e'] },
-  { id: 'prom_ustka_e', x: 10255, y: 39330, neighbors: ['coast214_ustka_e', 'prom_ustka_w', 'prom_gdansk_w'] },
-  { id: 'prom_gdansk_w', x: 20755, y: 39330, neighbors: ['coast214_gdansk_w', 'prom_ustka_e', 'prom_gdansk_e'] },
-  { id: 'prom_gdansk_e', x: 24255, y: 39330, neighbors: ['coast214_gdansk_e', 'prom_gdansk_w', 'prom_hel_e'] },
-  { id: 'prom_hel_e', x: 42860, y: 39330, neighbors: ['coast214_hel_e', 'prom_gdansk_e'] },
+  // LOWER MIDLAND DW-400 (y = 31800: Wieś Dolna & Prison access)
+  { id: 'dw400_dk11', x: 11200, y: 31800, neighbors: ['a2_dk11', 'dw400_s11', 'a4_dk11'] },
+  { id: 'dw400_s11', x: 15800, y: 31800, neighbors: ['a2_s11', 'dw400_dk11', 'dw400_dw305', 'a4_s11'] },
+  { id: 'dw400_dw305', x: 22200, y: 31800, neighbors: ['a2_dw305', 'dw400_s11', 'dw400_s7', 'a4_dw305'] },
+  { id: 'dw400_s7', x: 34600, y: 31800, neighbors: ['a2_s7', 'dw400_dw305', 'dw400_a1', 'a4_s7'] },
+  { id: 'dw400_a1', x: 41000, y: 31800, neighbors: ['a1_a2', 'dw400_s7', 'dw400_s17', 'a4_a1'] },
+  { id: 'dw400_s17', x: 56200, y: 31800, neighbors: ['a2_s17', 'dw400_a1', 'dw400_dk58', 'a4_s17'] },
+  { id: 'dw400_dk58', x: 63200, y: 31800, neighbors: ['a2_dk58', 'dw400_s17', 'a4_dk58'] },
+
+  // AUTOSTRADA A4 (y = 35660: NIEMCY -> Miasto Górskie -> A1 -> SŁOWACJA)
+  { id: 'a4_germany', x: 600, y: 35660, neighbors: ['a4_dk11'] },
+  { id: 'a4_dk11', x: 11200, y: 35660, neighbors: ['a4_germany', 'dw400_dk11', 'a4_s11', 'foothill_dk11'] },
+  { id: 'a4_s11', x: 15800, y: 35660, neighbors: ['dw400_s11', 'a4_dk11', 'a4_gorskie', 'foothill_s11'] },
+  { id: 'a4_gorskie', x: 18580, y: 35660, neighbors: ['s8_west_corner', 'a4_s11', 'a4_dw305', 'foothill_gorskie'] },
+  { id: 'a4_dw305', x: 22200, y: 35660, neighbors: ['dw400_dw305', 'a4_gorskie', 'a4_s7', 'foothill_dw305'] },
+  { id: 'a4_s7', x: 34600, y: 35660, neighbors: ['dw400_s7', 'a4_dw305', 'a4_a1', 'foothill_s7'] },
+  { id: 'a4_a1', x: 41000, y: 35660, neighbors: ['dw400_a1', 'a4_s7', 'a4_s17', 'foothill_a1'] },
+  { id: 'a4_s17', x: 56200, y: 35660, neighbors: ['dw400_s17', 'a4_a1', 'a4_dk58', 'foothill_s17'] },
+  { id: 'a4_dk58', x: 63200, y: 35660, neighbors: ['dw400_dk58', 'a4_s17', 'a4_slovakia', 'foothill_dk58'] },
+  { id: 'a4_slovakia', x: 75400, y: 35660, neighbors: ['a4_dk58'] },
+
+  // SOUTHERN FOOTHILLS DW-721 (y = 37960) & MOUNTAIN PASS DK-28 (y = 40700 -> SŁOWACJA)
+  { id: 'foothill_dk11', x: 11200, y: 37960, neighbors: ['a4_dk11', 'foothill_s11', 'dk28_dk11'] },
+  { id: 'foothill_s11', x: 15800, y: 37960, neighbors: ['a4_s11', 'foothill_dk11', 'foothill_gorskie', 'dk28_s11'] },
+  { id: 'foothill_gorskie', x: 18580, y: 37960, neighbors: ['a4_gorskie', 'foothill_s11', 'foothill_dw305'] },
+  { id: 'foothill_dw305', x: 22200, y: 37960, neighbors: ['a4_dw305', 'foothill_gorskie', 'foothill_s7', 'dk28_dw305'] },
+  { id: 'foothill_s7', x: 34600, y: 37960, neighbors: ['a4_s7', 'foothill_dw305', 'foothill_a1', 'dk28_s7'] },
+  { id: 'foothill_a1', x: 41000, y: 37960, neighbors: ['a4_a1', 'foothill_s7', 'foothill_s17', 'dk28_a1'] },
+  { id: 'foothill_s17', x: 56200, y: 37960, neighbors: ['a4_s17', 'foothill_a1', 'foothill_dk58', 'dk28_s17'] },
+  { id: 'foothill_dk58', x: 63200, y: 37960, neighbors: ['a4_dk58', 'foothill_s17', 'dk28_dk58'] },
+
+  { id: 'dk28_dk11', x: 11200, y: 40700, neighbors: ['foothill_dk11', 'dk28_s11'] },
+  { id: 'dk28_s11', x: 15800, y: 40700, neighbors: ['foothill_s11', 'dk28_dk11', 'dk28_dw305'] },
+  { id: 'dk28_dw305', x: 22200, y: 40700, neighbors: ['foothill_dw305', 'dk28_s11', 'dk28_s7'] },
+  { id: 'dk28_s7', x: 34600, y: 40700, neighbors: ['foothill_s7', 'dk28_dw305', 'dk28_a1'] },
+  { id: 'dk28_a1', x: 41000, y: 40700, neighbors: ['foothill_a1', 'dk28_s7', 'dk28_s17'] },
+  { id: 'dk28_s17', x: 56200, y: 40700, neighbors: ['foothill_s17', 'dk28_a1', 'dk28_dk58'] },
+  { id: 'dk28_dk58', x: 63200, y: 40700, neighbors: ['foothill_dk58', 'dk28_s17', 'dk28_slovakia'] },
+  { id: 'dk28_slovakia', x: 74000, y: 40700, neighbors: ['dk28_dk58'] },
 ];
 
 const ROAD_GRAPH_NODES: RoadGraphNode[] = [
@@ -8617,13 +8738,13 @@ export const SHOP_STANDING_CAR_SPOTS: ShopStandingCarSpot[] = [
   { id: 'shop_stand_ec_zabka', x: MC_DX + 20914, y: MC_DY + 332, angle: 0, buildingName: 'Żabka Nowe Miasto', defaultKind: 'idling_unattended' },
   { id: 'shop_stand_ec_mall', x: MC_DX + 21770, y: MC_DY + 332, angle: 0, buildingName: 'Galeria Amber Mall', defaultKind: 'occupied_waiting' },
   { id: 'shop_stand_ec_rest', x: MC_DX + 22460, y: MC_DY + 332, angle: 0, buildingName: 'Restauracja Bursztynowa', defaultKind: 'idling_unattended' },
-  // Regionalne miasta & miejscowości (Gryfów, Zakopane, Toruń, Katowice, Ustka, Gdańsk)
-  { id: 'shop_stand_gryfow', x: 4880, y: 5204, angle: 0, buildingName: 'Żabka Gryfów-Zdrój', defaultKind: 'idling_unattended' },
-  { id: 'shop_stand_zakopane', x: 37480, y: 5204, angle: 0, buildingName: 'Żabka Zakopane-Podhale', defaultKind: 'occupied_waiting' },
-  { id: 'shop_stand_torun', x: 6320, y: 25744, angle: 0, buildingName: 'Żabka Stary Toruń', defaultKind: 'idling_unattended' },
-  { id: 'shop_stand_katowice', x: 35580, y: 25744, angle: 0, buildingName: 'Żabka Katowice-Południe', defaultKind: 'occupied_waiting' },
-  { id: 'shop_stand_ustka', x: 7420, y: 39204, angle: 0, buildingName: 'Żabka Ustka-Morska', defaultKind: 'idling_unattended' },
-  { id: 'shop_stand_gdansk', x: 21520, y: 39204, angle: 0, buildingName: 'Żabka Gdańsk-Port', defaultKind: 'occupied_waiting' },
+  // Regionalne miasta (Miasto Górskie, Zachodnie, Wschodnie, Północne)
+  { id: 'shop_stand_gryfow', x: 18915, y: 37890, angle: 0, buildingName: 'Żabka Miasto Górskie', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_zakopane', x: 56615, y: 37890, angle: 0, buildingName: 'Żabka Tatry Wschód', defaultKind: 'occupied_waiting' },
+  { id: 'shop_stand_torun', x: 14545, y: 15130, angle: 0, buildingName: 'Żabka Miasto Zachodnie', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_katowice', x: 54415, y: 15130, angle: 0, buildingName: 'Żabka Miasto Wschodnie', defaultKind: 'occupied_waiting' },
+  { id: 'shop_stand_ustka', x: 37355, y: 6035, angle: 0, buildingName: 'Żabka Miasto Północne', defaultKind: 'idling_unattended' },
+  { id: 'shop_stand_gdansk', x: 40295, y: 6035, angle: 0, buildingName: 'Żabka Port Północny', defaultKind: 'occupied_waiting' },
 ];
 
 export function getLiveTrafficCarAngle(car: Pick<LiveTrafficCar, 'customAngle' | 'axis' | 'lane'>): number {
@@ -8994,7 +9115,7 @@ export function getTrafficRoadBounds(roadId: NonNullable<LiveTrafficCar['roadId'
       return { axis: 'ns', min: WEST_RING_RECT.y - 60, max: WEST_RING_RECT.y + WEST_RING_RECT.h + 60 };
     case 's7':
     case 's7_north':
-      return { axis: 'ns', min: 2300, max: S7_Y_BOTTOM + 40 };
+      return { axis: 'ns', min: 5420, max: 40740 };
     case 's5':
       return { axis: 'ns', min: S5_RECT.y - 60, max: S5_RECT.y + S5_RECT.h + 60 };
     case 'dk92':
@@ -9010,22 +9131,22 @@ export function getTrafficRoadBounds(roadId: NonNullable<LiveTrafficCar['roadId'
     case 'ec_art3':
       return { axis: 'ns', min: EAST_CITY_ARTERIAL_3_RECT.y - 60, max: EAST_CITY_ARTERIAL_3_RECT.y + EAST_CITY_ARTERIAL_3_RECT.h + 60 };
     case 'a1':
-      return { axis: 'ns', min: 2300, max: 39440 };
+      return { axis: 'ns', min: 5420, max: 40740 };
     case 's11':
-      return { axis: 'ns', min: 2300, max: 39440 };
+      return { axis: 'ns', min: 5420, max: 40740 };
     case 's17':
-      return { axis: 'ns', min: 2300, max: 39440 };
+      return { axis: 'ns', min: 5420, max: 40740 };
     case 'dk11':
     case 'dk47_mtn':
-      return { axis: 'ns', min: 2300, max: 39440 };
+      return { axis: 'ns', min: 5420, max: 40740 };
     case 'dk58':
     case 'dw960_mtn':
-      return { axis: 'ns', min: 2300, max: 39440 };
+      return { axis: 'ns', min: 5420, max: 40740 };
     case 'dw305':
     case 'mtn_mid':
     case 'coast_conn1':
     case 'coast_ring_e':
-      return { axis: 'ns', min: 5200, max: 39440 };
+      return { axis: 'ns', min: 5420, max: 40740 };
     case 'a2':
       return { axis: 'ew', min: 40, max: BORDER_ROAD_END_X };
     case 's8':
@@ -9042,18 +9163,18 @@ export function getTrafficRoadBounds(roadId: NonNullable<LiveTrafficCar['roadId'
       return { axis: 'ew', min: INDUSTRIAL_AVE_RECT.x - 40, max: INDUSTRIAL_AVE_RECT.x + INDUSTRIAL_AVE_RECT.w + 40 };
     case 'dk28_mtn':
     case 'mtn_pass':
-      return { axis: 'ew', min: 400, max: 44600 };
+      return { axis: 'ew', min: 11200, max: 74000 };
     case 'dw721_foothill':
     case 'gryfow_main':
-      return { axis: 'ew', min: 400, max: 44600 };
+      return { axis: 'ew', min: 11200, max: 63200 };
     case 'dk15_mid':
-      return { axis: 'ew', min: 400, max: 44600 };
+      return { axis: 'ew', min: 11200, max: 63200 };
     case 'dw400_mid':
-      return { axis: 'ew', min: 2740, max: 41860 };
+      return { axis: 'ew', min: 11200, max: 63200 };
     case 'coast_dw214_n':
-      return { axis: 'ew', min: 400, max: 44600 };
+      return { axis: 'ew', min: 11200, max: 63200 };
     case 'coast_dw214_s':
-      return { axis: 'ew', min: 400, max: 44600 };
+      return { axis: 'ew', min: 15800, max: 63200 };
     case 'ec_main':
     case 'ec_blvd':
     case 'ec_south':
@@ -9071,18 +9192,21 @@ export function spawnTrafficCar(
   focusY?: number
 ): LiveTrafficCar | null {
   let roadPool: NonNullable<LiveTrafficCar['roadId']>[];
-  if (typeof focusY === 'number' && focusY < 7500) {
-    // Player is in Northern Mountain & Foothill Region (DK-28, DW-721 Gryfów, Podgórzyn, Zakopane)
+  if (typeof focusY === 'number' && focusY >= 34000) {
+    // Player is in Southern Mountain & Foothill Region (A4, DK-28, DW-721 Miasto Górskie)
     roadPool = ['dk28_mtn', 'dw721_foothill', 'dw721_foothill', 'dk11', 's11', 's7_north', 'a1', 's17', 'dk58'];
-  } else if (typeof focusY === 'number' && focusY >= 35500) {
-    // Player is in South Baltic Coastal Region (DW-214, DW-216 Ustka, Gdańsk-Port, Hel)
+  } else if (typeof focusY === 'number' && focusY <= 9500) {
+    // Player is in North Baltic Coastal Region (DW-214, DW-216 Miasto Północne)
     roadPool = ['coast_dw214_n', 'coast_dw214_s', 'coast_dw214_s', 'dk11', 's11', 'dw305', 'a1', 's17', 'dk58'];
-  } else if (typeof focusY === 'number' && focusY >= 16500) {
-    // Player is in Midlands (DK-15 Stary Toruń, Złotopolice, Katowice-Południe, DW-400 Sosnowa, A1)
-    roadPool = ['dk15_mid', 'dk15_mid', 'dw400_mid', 'a1', 'a1', 's11', 's17', 'dw305', 'dk11', 'dk58'];
+  } else if (typeof focusY === 'number' && focusY >= 25500) {
+    // Player is in Southern Midlands (DW-400 Wieś Dolna, A1, S11, S17)
+    roadPool = ['dw400_mid', 'dw400_mid', 'a1', 'a1', 's11', 's17', 'dw305', 'dk11', 'dk58'];
   } else if (typeof focusY === 'number' && focusY >= A2_Y_TOP - 420) {
     // Player is on or approaching Autostrada A2: dense multi-lane motorway traffic + connectors
     roadPool = ['a2', 'a2', 'a2', 'a2', 'a2', 'a1', 'a1', 's11', 's7', 's17', 'dk92', 'dk50', 's5', 'industrial_ave'];
+  } else if (typeof focusY === 'number' && focusY <= 17200) {
+    // Player is in Northern Midlands (DK-15 Miasto Zachodnie, Wieś Leśna, Miasto Wschodnie)
+    roadPool = ['dk15_mid', 'dk15_mid', 'a1', 's11', 's17', 'dw305', 'dk11', 'dk58'];
   } else if (typeof focusX === 'number' && focusX < MC_DX - 400) {
     roadPool = ['s11', 'dk11', 'a2', 'a2', 'dw721_foothill', 'dk15_mid'];
   } else if (typeof focusX === 'number' && focusX >= EAST_CITY_WEST_X - 900) {
@@ -9479,12 +9603,12 @@ const BASE_ATM_CANDIDATE_SPOTS: Array<{ x: number; y: number; locationLabel: str
 
 const ATM_CANDIDATE_SPOTS: Array<{ x: number; y: number; locationLabel: string }> = [
   ...BASE_ATM_CANDIDATE_SPOTS.map((s) => ({ ...s, x: s.x + MC_DX, y: s.y + MC_DY })),
-  { x: 4290, y: 5190, locationLabel: 'Gryfów-Zdrój · Rynek Zdrojowy' },
-  { x: 39320, y: 5190, locationLabel: 'Zakopane-Podhale · Krupówki' },
-  { x: 9380, y: 25730, locationLabel: 'Stary Toruń · Rynek Staromiejski' },
-  { x: 32940, y: 25730, locationLabel: 'Katowice-Południe · Aleja Śląska' },
-  { x: 5000, y: 39250, locationLabel: 'Ustka-Morska · Promenada Nadmorska' },
-  { x: 20120, y: 39250, locationLabel: 'Gdańsk-Port · Bulwar Portowy' },
+  { x: 17650, y: 37870, locationLabel: 'Miasto Górskie · Rynek Zdrojowy' },
+  { x: 55420, y: 37870, locationLabel: 'Tatry Wschód · Przełęcz DW-721' },
+  { x: 15800, y: 15110, locationLabel: 'Miasto Zachodnie · Rynek' },
+  { x: 56200, y: 15110, locationLabel: 'Miasto Wschodnie · Centrum' },
+  { x: 36800, y: 5460, locationLabel: 'Miasto Północne · Promenada Nadmorska' },
+  { x: 40300, y: 6025, locationLabel: 'Miasto Północne · Bulwar Portowy A1' },
 ];
 
 export function generateRandomMapAtms(count = 14): LiveAtmKiosk[] {
@@ -10657,7 +10781,7 @@ export function detectFootstepSurfaceAtPoint(
   isInsideBuilding: boolean
 ): FootstepSurfaceKind {
   if (isInsideBuilding) return 'indoor';
-  if (y >= SEA_BEACH_Y_TOP && y < SEA_WATER_Y_TOP + 30) {
+  if (y >= SEA_BEACH_Y_TOP - 30 && y <= SEA_BEACH_Y_BOTTOM + 20) {
     if (
       x >= COASTAL_PIER_RECT.x &&
       x <= COASTAL_PIER_RECT.x + COASTAL_PIER_RECT.w &&
@@ -11703,14 +11827,14 @@ export function updateLiveAmbientAudio(params: {
       nodes.tireGain.gain.setTargetAtTime(0, now, 0.12);
     }
 
-    // 3. Nature atmosphere: Baltic sea waves on the southern coast, or gentle breeze & birds in parks/mountains
-    const nearBalticSea = params.playerY >= SEA_BEACH_Y_TOP - 950;
+    // 3. Nature atmosphere: Baltic sea waves on the northern coast, or gentle breeze & birds in parks/southern mountains
+    const nearBalticSea = params.playerY <= SEA_BEACH_Y_BOTTOM + 950;
     const inMountainsOrRural =
-      params.playerY <= 6200 ||
+      params.playerY >= 36500 ||
       (!params.isInsideBuilding && params.nearbyTrafficCount <= 2);
 
     if (nearBalticSea) {
-      const seaProximity = clamp((params.playerY - (SEA_BEACH_Y_TOP - 950)) / 1200, 0.1, 1);
+      const seaProximity = clamp((SEA_BEACH_Y_BOTTOM + 950 - params.playerY) / 1200, 0.1, 1);
       // Gentle rhythmic wave swell (every ~5.5 seconds)
       const waveLfo = 0.55 + 0.45 * Math.sin(now * 1.15);
       nodes.natureFilter.frequency.setTargetAtTime(240 + waveLfo * 290, now, 0.2);

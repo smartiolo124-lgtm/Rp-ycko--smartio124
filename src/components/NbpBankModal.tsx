@@ -10,8 +10,10 @@ import {
   getCurrentBankAmlDisplayStatus,
 } from '../game/bankAmlSystem';
 import type { NbpPendingDeposit, SaveGame } from '../game/types';
+import { AnimatedFinancialModal, AnimatedNoticeBanner } from './ui/AnimatedFinancialModal';
 
 interface Props {
+  isOpen?: boolean;
   save: SaveGame;
   onUpdateSave: (next: SaveGame) => void;
   onToast: (type: 'ok' | 'err', text: string) => void;
@@ -27,6 +29,7 @@ function formatMinutesPL(mins: number): string {
 }
 
 export const NbpBankModal: React.FC<Props> = ({
+  isOpen = true,
   save,
   onUpdateSave,
   onToast,
@@ -40,12 +43,16 @@ export const NbpBankModal: React.FC<Props> = ({
   const [feedback, setFeedback] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+    if (isOpen) {
+      setFeedback(null);
+      const avail =
+        mode === 'deposit'
+          ? Math.max(0, Math.floor(save.cashBalance))
+          : Math.max(0, Math.floor(save.bankBalance));
+      setRawAmount(avail > 0 ? String(avail) : '');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   const maxAvailable =
     mode === 'deposit'
@@ -125,14 +132,14 @@ export const NbpBankModal: React.FC<Props> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-2.5 sm:p-4"
-      onClick={onClose}
+    <AnimatedFinancialModal
+      isOpen={isOpen}
+      onClose={onClose}
+      zIndexClass="z-50"
+      backdropClassName="bg-black/75 backdrop-blur-sm p-2.5 sm:p-4"
+      panelClassName="w-full max-w-md max-h-[88dvh] flex flex-col rounded-2xl border-2 border-amber-500/70 bg-gradient-to-b from-slate-900 via-slate-950 to-slate-950 shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden"
+      ariaLabel="Narodowy Bank Polski (NBP)"
     >
-      <div
-        className="w-full max-w-md max-h-[88dvh] flex flex-col rounded-2xl border-2 border-amber-500/70 bg-gradient-to-b from-slate-900 via-slate-950 to-slate-950 shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Pinned Header */}
         <div className="shrink-0 px-3.5 py-3 border-b border-amber-500/30 bg-gradient-to-r from-blue-950 via-slate-900 to-amber-950/50 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -334,19 +341,24 @@ export const NbpBankModal: React.FC<Props> = ({
             </div>
           )}
 
-          {feedback && (
-            <div
-              className={`rounded-xl px-3 py-2 text-xs font-bold border leading-snug ${
-                feedback.type === 'success'
-                  ? 'bg-emerald-950/75 border-emerald-500/50 text-emerald-200'
-                  : feedback.type === 'warning'
-                    ? 'bg-amber-950/75 border-amber-500/50 text-amber-200'
-                    : 'bg-red-950/75 border-red-500/50 text-red-200'
-              }`}
-            >
-              {feedback.text}
-            </div>
-          )}
+          <AnimatedNoticeBanner
+            show={Boolean(feedback)}
+            bannerKey={feedback ? `${feedback.type}-${feedback.text}` : 'none'}
+          >
+            {feedback && (
+              <div
+                className={`rounded-xl px-3 py-2 text-xs font-bold border leading-snug ${
+                  feedback.type === 'success'
+                    ? 'bg-emerald-950/75 border-emerald-500/50 text-emerald-200'
+                    : feedback.type === 'warning'
+                      ? 'bg-amber-950/75 border-amber-500/50 text-amber-200'
+                      : 'bg-red-950/75 border-red-500/50 text-red-200'
+                }`}
+              >
+                {feedback.text}
+              </div>
+            )}
+          </AnimatedNoticeBanner>
 
           {/* Primary Actions */}
           <div className="space-y-2 pt-0.5">
@@ -463,7 +475,6 @@ export const NbpBankModal: React.FC<Props> = ({
             ⏏ Wyjdź z NBP
           </button>
         </div>
-      </div>
-    </div>
+    </AnimatedFinancialModal>
   );
 };

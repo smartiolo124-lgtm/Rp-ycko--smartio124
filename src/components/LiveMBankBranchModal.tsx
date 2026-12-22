@@ -10,6 +10,7 @@ import {
   Shuffle,
   X,
 } from 'lucide-react';
+import { AnimatedFinancialModal, AnimatedViewTransition } from './ui/AnimatedFinancialModal';
 import {
   BUSINESS_INDUSTRIES,
   BUSINESS_LEGAL_FORMS,
@@ -57,6 +58,7 @@ import {
 } from '../game/types';
 
 interface LiveMBankBranchModalProps {
+  isOpen?: boolean;
   save: SaveGame;
   onUpdateSave: (next: SaveGame) => void;
   onClose: () => void;
@@ -65,6 +67,7 @@ interface LiveMBankBranchModalProps {
 }
 
 export const LiveMBankBranchModal: React.FC<LiveMBankBranchModalProps> = ({
+  isOpen = true,
   save,
   onUpdateSave,
   onClose,
@@ -195,8 +198,14 @@ export const LiveMBankBranchModal: React.FC<LiveMBankBranchModalProps> = ({
   const selectedTax = getTaxFormSpec(biz?.taxForm || taxForm);
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-      <div className="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-700/80 bg-slate-950 text-slate-100 shadow-2xl overflow-hidden">
+    <AnimatedFinancialModal
+      isOpen={isOpen}
+      onClose={onClose}
+      zIndexClass="z-50"
+      backdropClassName="bg-slate-950/85 backdrop-blur-sm p-2 sm:p-4"
+      panelClassName="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-700/80 bg-slate-950 text-slate-100 shadow-2xl overflow-hidden"
+      ariaLabel="Placówka mBank S.A."
+    >
         {/* mBank signature multi-color top stripe */}
         <div className="h-1 flex w-full shrink-0">
           <div className="w-[34%] bg-[#e30613]" />
@@ -272,7 +281,8 @@ export const LiveMBankBranchModal: React.FC<LiveMBankBranchModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+        <div className="flex-1 overflow-y-auto p-5">
+          <AnimatedViewTransition viewKey={branchDesk} className="space-y-6">
           {/* DESK A: KASA GOTÓWKOWA I WERYFIKACJA AML */}
           {branchDesk === 'kasa_aml' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -1066,8 +1076,8 @@ export const LiveMBankBranchModal: React.FC<LiveMBankBranchModalProps> = ({
           )}
           </>
           )}
+          </AnimatedViewTransition>
         </div>
-      </div>
-    </div>
+    </AnimatedFinancialModal>
   );
 };

@@ -16,8 +16,7 @@ function createFirestoreInstance() {
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
-        experimentalLongPollingOptions: { timeoutSeconds: 25 },
+        experimentalAutoDetectLongPolling: true,
         localCache: memoryLocalCache(),
       },
       firebaseConfig.firestoreDatabaseId
@@ -93,10 +92,25 @@ export async function testFirestoreConnection(): Promise<void> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
+    // Permission-denied proves the Firestore backend IS reachable; only warn if truly offline.
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
+      } catch (retryError) {
+        if (retryError instanceof Error && retryError.message.includes('the client is offline')) {
+          console.warn(
+            'Firestore backend is currently unreachable; continuing in offline mode until connection resumes.'
+          );
+        }
+      }
     }
   }
 }
 
-void testFirestoreConnection();
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    void testFirestoreConnection();
+  }, 1500);
+}

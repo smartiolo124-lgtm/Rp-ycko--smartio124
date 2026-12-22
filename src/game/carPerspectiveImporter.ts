@@ -59,50 +59,86 @@ export interface ImportedCarBoardResult {
 
 const IMPORTED_BOARDS_STORAGE_KEY = 'kz_car_imported_perspective_boards_v2';
 const CUSTOM_GALLERY_STORAGE_KEY = 'kz_car_custom_perspectives_gallery_v2';
+const MAX_STORED_BOARDS = 4;
 const boardAnalysisResultCache = new Map<string, any>();
 const boardAnalysisInFlight = new Map<string, Promise<any>>();
+let memoryImportedBoards: ImportedCarBoardResult[] | null = null;
+let memoryCustomGallery: Record<string, ImportedCarBoardResult> | null = null;
+
+function stripHeavyBoardFields(result: ImportedCarBoardResult): ImportedCarBoardResult {
+  // Avoid persisting redundant full source sheet base64 once slices are extracted
+  const slimSource =
+    typeof result.sourceImageUrl === 'string' && result.sourceImageUrl.startsWith('data:')
+      ? ''
+      : result.sourceImageUrl;
+  return {
+    ...result,
+    sourceImageUrl: slimSource,
+  };
+}
 
 export function getStoredImportedBoards(): ImportedCarBoardResult[] {
+  if (memoryImportedBoards) return memoryImportedBoards;
   if (typeof window === 'undefined') return [];
   try {
     const raw = localStorage.getItem(IMPORTED_BOARDS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const list = Array.isArray(parsed) ? parsed : [];
+    memoryImportedBoards = list;
+    return list;
   } catch {
     return [];
   }
 }
 
 export function getCustomPerspectivesGallery(): Record<string, ImportedCarBoardResult> {
+  if (memoryCustomGallery) return memoryCustomGallery;
   if (typeof window === 'undefined') return {};
   try {
     const raw = localStorage.getItem(CUSTOM_GALLERY_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    const map = parsed && typeof parsed === 'object' ? parsed : {};
+    memoryCustomGallery = map;
+    return map;
   } catch {
     return {};
   }
 }
 
 export function saveImportedBoardResult(result: ImportedCarBoardResult): void {
+  const slimResult = stripHeavyBoardFields(result);
+  const nextList = getStoredImportedBoards()
+    .filter((b) => b.boardId !== slimResult.boardId);
+  nextList.unshift(slimResult);
+  const cappedList = nextList.slice(0, MAX_STORED_BOARDS);
+  memoryImportedBoards = cappedList;
+
+  if (slimResult.matchedModelId) {
+    const nextGallery = {
+      ...getCustomPerspectivesGallery(),
+      [slimResult.matchedModelId]: slimResult,
+    };
+    memoryCustomGallery = nextGallery;
+    // Also dynamically update in-memory MODEL_VIEW_PHOTO_CROPS
+    updateModelPhotoCropsWithImportedResult(slimResult);
+  }
+
   if (typeof window === 'undefined') return;
   try {
-    const list = getStoredImportedBoards().filter((b) => b.boardId !== result.boardId);
-    list.unshift(result);
-    localStorage.setItem(IMPORTED_BOARDS_STORAGE_KEY, JSON.stringify(list));
-
-    if (result.matchedModelId) {
-      const galleryMap = getCustomPerspectivesGallery();
-      galleryMap[result.matchedModelId] = result;
-      localStorage.setItem(CUSTOM_GALLERY_STORAGE_KEY, JSON.stringify(galleryMap));
-
-      // Also dynamically update in-memory MODEL_VIEW_PHOTO_CROPS
-      updateModelPhotoCropsWithImportedResult(result);
+    localStorage.setItem(IMPORTED_BOARDS_STORAGE_KEY, JSON.stringify(cappedList));
+    if (slimResult.matchedModelId && memoryCustomGallery) {
+      localStorage.setItem(CUSTOM_GALLERY_STORAGE_KEY, JSON.stringify(memoryCustomGallery));
     }
-  } catch (err) {
-    console.error('Failed to save imported car board result:', err);
+  } catch {
+    // Keep boards in runtime memory so localStorage quota remains reserved for game saves.
+    try {
+      localStorage.removeItem(IMPORTED_BOARDS_STORAGE_KEY);
+      localStorage.removeItem(CUSTOM_GALLERY_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -180,23 +216,17 @@ export function applyImportedPerspectivesToSave(
           ...car.config,
           photoUrl: result.mainPhotoDataUrl,
         },
-        // Dedicated custom gallery attached to this specific car
+        // Dedicated custom gallery attached to this specific car (avoid duplicating into unused perspectivesGallery)
         customPerspectives: result.items,
-        perspectivesGallery: result.items.map((it) => ({
-          id: it.id,
-          perspective: it.perspective,
-          label: it.label,
-          dataUrl: it.dataUrl,
-          isMain: it.isMain,
-        })),
       };
     }
     // Do not touch other models
     return car;
   });
 
-  // Also add items to smartphone Gallery app photos if not already present
+  // Also add items to smartphone Gallery app photos if not already present (deduplicated & capped)
   const existingGallery = save.galleryPhotos || [];
+  const newIds = new Set(result.items.map((it) => `photo_${it.id}`));
   const newGalleryPhotos = result.items.map((it) => ({
     id: `photo_${it.id}`,
     title: `${result.brand} ${result.modelName} · ${it.label}`,
@@ -208,7 +238,10 @@ export function applyImportedPerspectivesToSave(
   const nextSave: SaveGame = {
     ...save,
     ownedCars: anyModified ? updatedOwnedCars : save.ownedCars,
-    galleryPhotos: [...newGalleryPhotos, ...existingGallery].slice(0, 50),
+    galleryPhotos: [
+      ...newGalleryPhotos,
+      ...existingGallery.filter((p) => !newIds.has(p.id)),
+    ].slice(0, 25),
   };
 
   saveImportedBoardResult(result);

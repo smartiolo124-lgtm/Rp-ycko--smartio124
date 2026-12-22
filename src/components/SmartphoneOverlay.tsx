@@ -5,6 +5,7 @@ import {
   BatteryLow,
   BatteryMedium,
   BatteryWarning,
+  BriefcaseBusiness,
   Building2,
   Calculator,
   Camera,
@@ -42,6 +43,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { formatGameTime, formatPLN, formatShortDatePL } from '../game/catalog';
 import { OlxCarListing } from '../game/cars';
 import {
@@ -111,6 +113,8 @@ import { CarRentalHostModal } from './CarRentalHostModal';
 import { ensureP2PRentalState } from '../game/p2pCarRentalEngine';
 import { PhonePlayStoreApp, PlayStoreAppEntry } from './phone/PhonePlayStoreApp';
 import { PhonePropertiesApp } from './phone/PhonePropertiesApp';
+import { PhoneMyCompanyApp } from './phone/PhoneMyCompanyApp';
+import { getBusinessObligationsSummary } from '../game/businessCompliance';
 import { computePsychoactiveSceneFx } from '../game/psychoactiveVisuals';
 import { PsychoactiveSceneFxLayer } from './PsychoactiveSceneFxLayer';
 import { VISION_CAPTION_BY_STYLE } from './psychoactiveVisionsRenderer';
@@ -133,6 +137,7 @@ export type PhoneAppId =
   | 'my_vehicles'
   | 'autoshare'
   | 'properties'
+  | 'my_company'
   | 'store'
   | 'weather'
   | 'calculator'
@@ -228,6 +233,12 @@ const APP_GRID: Array<{
     tileBg: 'bg-gradient-to-br from-amber-500 to-orange-600 text-slate-950 border border-amber-300/60',
   },
   {
+    id: 'my_company',
+    label: 'Moja Firma',
+    icon: BriefcaseBusiness,
+    tileBg: 'bg-gradient-to-br from-emerald-600 to-teal-900 text-white border border-emerald-400/45',
+  },
+  {
     id: 'uber',
     label: 'Uber',
     icon: Car,
@@ -288,6 +299,7 @@ const CORE_SYSTEM_APP_IDS = new Set<PhoneAppId>([
   'calculator',
   'weather',
   'properties',
+  'my_company',
   'playstore',
 ]);
 
@@ -557,6 +569,7 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
   onOpenShowroomConfigurator,
   onOpenHealthPanel,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const [appHistory, setAppHistory] = useState<PhoneAppId[]>(['home']);
   const activeApp = appHistory[appHistory.length - 1] ?? 'home';
   const [unfolded, setUnfolded] = useState(false);
@@ -1330,16 +1343,54 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
           </div>
         )}
 
-        {!isBatteryDead && lagging && (
-          <div className="absolute inset-0 z-30 bg-slate-950/70 flex flex-col items-center justify-center text-white px-4 text-center">
-            <div className="h-6 w-6 rounded-full border-2 border-white/30 border-t-white animate-spin mb-2" />
-            <p className="text-[11px] font-mono">Ładowanie ({phone.name})...</p>
-            <p className="text-[10px] text-slate-300 mt-0.5 tabular-nums">
-              Mikrolag · {phone.openLagMs} ms · {phone.ramGb} GB RAM / {phone.refreshHz} Hz
-            </p>
-          </div>
-        )}
+        <AnimatePresence>
+          {!isBatteryDead && lagging && (
+            <motion.div
+              key="phone-lagging-overlay"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1, transition: { duration: 0.12 } }}
+              exit={{ opacity: 0, transition: { duration: 0.12 } }}
+              className="absolute inset-0 z-30 bg-slate-950/70 flex flex-col items-center justify-center text-white px-4 text-center"
+            >
+              <div className="h-6 w-6 rounded-full border-2 border-white/30 border-t-white animate-spin mb-2" />
+              <p className="text-[11px] font-mono">Ładowanie ({phone.name})...</p>
+              <p className="text-[10px] text-slate-300 mt-0.5 tabular-nums">
+                Mikrolag · {phone.openLagMs} ms · {phone.ramGb} GB RAM / {phone.refreshHz} Hz
+              </p>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={activeApp}
+            initial={
+              prefersReducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, scale: 0.985, y: 8 }
+            }
+            animate={
+              prefersReducedMotion
+                ? { opacity: 1, transition: { duration: 0.08 } }
+                : {
+                    opacity: 1,
+                    scale: 1,
+                    y: 0,
+                    transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] },
+                  }
+            }
+            exit={
+              prefersReducedMotion
+                ? { opacity: 0, transition: { duration: 0.06 } }
+                : {
+                    opacity: 0,
+                    scale: 0.985,
+                    y: -6,
+                    transition: { duration: 0.12, ease: [0.4, 0, 1, 1] },
+                  }
+            }
+            className="h-full"
+          >
         {activeApp === 'home' && (
           <div
             className="relative h-full overflow-y-auto p-4 flex flex-col justify-between"
@@ -1490,6 +1541,12 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                         return hw.activeSymptoms.length + todayAppts;
                       })()
                     : 0;
+                  const myCompanyAlertCount =
+                    app.id === 'my_company'
+                      ? (save.business?.status === 'pending_branch_signing' ? 1 : 0) +
+                        (save.business?.activeCrisis ? 1 : 0) +
+                        getBusinessObligationsSummary(save.business).unpaidCount
+                      : 0;
                   return (
                       <button
                         key={app.id}
@@ -1597,6 +1654,11 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                           {unreadDatingCount > 0 && (
                             <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-white text-[10px] font-extrabold text-rose-600 flex items-center justify-center shadow ring-2 ring-rose-600">
                               {unreadDatingCount}
+                            </span>
+                          )}
+                          {myCompanyAlertCount > 0 && (
+                            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-[10px] font-extrabold text-slate-950 flex items-center justify-center shadow ring-2 ring-slate-900">
+                              {myCompanyAlertCount > 9 ? '9+' : myCompanyAlertCount}
                             </span>
                           )}
                         </div>
@@ -1754,6 +1816,14 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
           />
         )}
 
+        {activeApp === 'my_company' && (
+          <PhoneMyCompanyApp
+            save={save}
+            onUpdateSave={onUpdateSave}
+            playerPos={save.parkedVehiclePos ?? { x: 20400, y: 19780 }}
+          />
+        )}
+
         {activeApp === 'browser' && (
           <PhoneBrowserShowroomApp
             save={save}
@@ -1871,6 +1941,8 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
             }}
           />
         )}
+          </motion.div>
+        </AnimatePresence>
         </div>
       </div>
 
@@ -1914,20 +1986,28 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
     </div>
   );
 
-  // Completely hide & confiscate smartphone while serving sentence in Zakład Karny
-  if (confiscated) {
-    return null;
-  }
+  const isInCar = playerZone === 'auto' || Boolean(save.activeDrive?.isDriving);
 
-  // Compact floating corner smartphone icon (shows standby battery % or active charging + 1-click charger toggle in home/car only)
-  if (!isOpen) {
-    const isInCar = playerZone === 'auto' || Boolean(save.activeDrive?.isDriving);
-    return (
-      <div
-        className={`fixed z-40 flex flex-col items-end gap-1 ${
-          isInCar ? 'bottom-[178px] sm:bottom-[192px] right-1.5 sm:right-2' : 'bottom-3 right-2.5'
-        }`}
-      >
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      {confiscated ? null : !isOpen ? (
+        <motion.div
+          key="phone-dock-closed"
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9, y: 8 }}
+          animate={
+            prefersReducedMotion
+              ? { opacity: 1, transition: { duration: 0.1 } }
+              : { opacity: 1, scale: 1, y: 0, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } }
+          }
+          exit={
+            prefersReducedMotion
+              ? { opacity: 0, transition: { duration: 0.08 } }
+              : { opacity: 0, scale: 0.9, y: 8, transition: { duration: 0.13, ease: [0.4, 0, 1, 1] } }
+          }
+          className={`fixed z-40 flex flex-col items-end gap-1 ${
+            isInCar ? 'bottom-[178px] sm:bottom-[192px] right-1.5 sm:right-2' : 'bottom-3 right-2.5'
+          }`}
+        >
         {canChargeHere && playerZone !== 'auto' && batteryRounded < maxChargeCap && (
           <button
             type="button"
@@ -2059,15 +2139,22 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
             </span>
           )}
         </button>
-      </div>
-    );
-  }
-
-  // Minimized, live-running, freely draggable floating mini-phone window
-  if (isMinimized) {
-    return (
-      <div
-        className="fixed z-50 rounded-2xl border-[2.5px] bg-slate-900 shadow-2xl overflow-hidden flex flex-col"
+        </motion.div>
+      ) : isMinimized ? (
+        <motion.div
+          key="phone-minimized"
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92, y: 12 }}
+          animate={
+            prefersReducedMotion
+              ? { opacity: 1, transition: { duration: 0.1 } }
+              : { opacity: 1, scale: 1, y: 0, transition: { duration: 0.2, ease: [0.16, 1, 0.3, 1] } }
+          }
+          exit={
+            prefersReducedMotion
+              ? { opacity: 0, transition: { duration: 0.08 } }
+              : { opacity: 0, scale: 0.92, y: 10, transition: { duration: 0.14, ease: [0.4, 0, 1, 1] } }
+          }
+          className="fixed z-50 rounded-2xl border-[2.5px] bg-slate-900 shadow-2xl overflow-hidden flex flex-col"
         style={{
           left: `${miniPos.x}px`,
           top: `${miniPos.y}px`,
@@ -2169,18 +2256,30 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
             {renderInnerDisplay(true)}
           </div>
         </div>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2 transition-transform duration-200"
-      style={{
-        transform: phoneScaleFactor < 1 ? `scale(${phoneScaleFactor})` : undefined,
-        transformOrigin: 'bottom right',
-      }}
-    >
+        </motion.div>
+      ) : (
+        <motion.div
+          key="phone-open"
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 20 }}
+          animate={
+            prefersReducedMotion
+              ? { opacity: 1, transition: { duration: 0.1 } }
+              : { opacity: 1, y: 0, transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] } }
+          }
+          exit={
+            prefersReducedMotion
+              ? { opacity: 0, transition: { duration: 0.08 } }
+              : { opacity: 0, y: 16, transition: { duration: 0.16, ease: [0.4, 0, 1, 1] } }
+          }
+          className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2"
+        >
+          <div
+            className="flex flex-col items-end gap-2 transition-transform duration-200"
+            style={{
+              transform: phoneScaleFactor < 1 ? `scale(${phoneScaleFactor})` : undefined,
+              transformOrigin: 'bottom right',
+            }}
+          >
       {/* Top Quick Controls above Phone Bezel */}
       <div className="flex flex-wrap items-center justify-end gap-1.5">
         {phone.foldable && (
@@ -2285,6 +2384,9 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
           onClose={() => setOpenVictimPhoneOverlay(false)}
         />
       )}
-    </div>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

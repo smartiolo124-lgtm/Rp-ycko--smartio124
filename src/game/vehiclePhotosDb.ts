@@ -76,14 +76,31 @@ export function requestPersistentPhotoStorage(): void {
   }
 }
 
-function writeLocalBackupRecord(record: VehiclePhotoRecord): void {
-  if (record.slot === 'extra' || typeof window === 'undefined') return;
+export function purgeVehiclePhotoLocalBackups(): number {
+  if (typeof window === 'undefined') return 0;
+  let removed = 0;
   try {
-    const key = `${LOCAL_BACKUP_PREFIX}${record.id}`;
-    window.localStorage.setItem(key, JSON.stringify(record));
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(LOCAL_BACKUP_PREFIX)) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      window.localStorage.removeItem(k);
+      removed += 1;
+    }
   } catch {
-    // Ignore quota errors on localStorage backup; IndexedDB holds full library
+    // Ignore localStorage errors
   }
+  return removed;
+}
+
+function writeLocalBackupRecord(_record: VehiclePhotoRecord): void {
+  // Intentionally disabled: IndexedDB holds the full photo library.
+  // Duplicating base64 image data into localStorage exhausts the ~5 MB quota
+  // and causes QuotaExceededError when saving game slots.
 }
 
 function removeLocalBackupRecord(photoId: string): void {

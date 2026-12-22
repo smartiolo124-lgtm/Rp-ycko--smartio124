@@ -1893,6 +1893,17 @@ export function normalizeSaveGame(
       rawPrefs?.autoDrivingLicenseCategory === 'D'
         ? rawPrefs.autoDrivingLicenseCategory
         : 'B',
+    startSchoolMode:
+      rawPrefs?.startSchoolMode === 'later' ||
+      rawPrefs?.startSchoolMode === 'enroll' ||
+      rawPrefs?.startSchoolMode === 'graduated' ||
+      rawPrefs?.startSchoolMode === 'skip'
+        ? rawPrefs.startSchoolMode
+        : undefined,
+    startSchoolProgramId:
+      typeof rawPrefs?.startSchoolProgramId === 'string' && rawPrefs.startSchoolProgramId.trim().length > 0
+        ? rawPrefs.startSchoolProgramId
+        : null,
   };
 
   const normalizedPlayerName =
@@ -2872,7 +2883,7 @@ export function normalizeSaveGame(
             updatedDate: raw.currentDate || '2026-09-01',
           },
         ],
-    galleryPhotos: Array.isArray(raw.galleryPhotos) ? raw.galleryPhotos : [],
+    galleryPhotos: Array.isArray(raw.galleryPhotos) ? raw.galleryPhotos.slice(0, 50) : [],
     restrainedCaptives: Array.isArray(raw.restrainedCaptives)
       ? (raw.restrainedCaptives as Partial<RestrainedCaptiveRecord>[])
           .filter(
@@ -3403,11 +3414,221 @@ export function loadSlotsStore(): SaveSlotsStore {
   }
 }
 
-export function persistSlotsStore(store: SaveSlotsStore): void {
+let lastQuotaWarnAt = 0;
+
+function isQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; code?: number };
+  return (
+    e.name === 'QuotaExceededError' ||
+    e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    e.code === 22 ||
+    e.code === 1014
+  );
+}
+
+function removeLocalStorageKeysByPrefix(prefixes: string[], exactKeys: string[]): number {
+  let removed = 0;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || k === STORAGE_KEY) continue;
+      if (exactKeys.includes(k) || prefixes.some((p) => k.startsWith(p))) {
+        toRemove.push(k);
+      }
+    }
+    for (const k of toRemove) {
+      localStorage.removeItem(k);
+      removed += 1;
+    }
+  } catch {
+    // ignore storage iteration errors
+  }
+  return removed;
+}
+
+function compactSaveForQuota(save: SaveGame, level: 'light' | 'aggressive'): SaveGame {
+  const isAggressive = level === 'aggressive';
+  const rec = save as unknown as Record<string, unknown>;
+  const clone: Record<string, unknown> = { ...rec };
+
+  // Trim bulky chronological logs while preserving balances, inventory, vehicles, and progression
+  const arrayCaps: Record<string, number> = isAggressive
+    ? {
+        transactions: 60,
+        casinoHistory: 20,
+        repaymentHistory: 30,
+        bikHistory: 25,
+        creditApplications: 15,
+        collectionNotices: 15,
+        militariaPurchaseHistory: 15,
+        notifications: 20,
+        events: 30,
+        galleryPhotos: 5,
+      }
+    : {
+        transactions: 150,
+        casinoHistory: 50,
+        repaymentHistory: 60,
+        bikHistory: 40,
+        creditApplications: 30,
+        collectionNotices: 25,
+        militariaPurchaseHistory: 30,
+        notifications: 40,
+        events: 60,
+        galleryPhotos: 15,
+      };
+
+  for (const [key, maxLen] of Object.entries(arrayCaps)) {
+    const val = clone[key];
+    if (Array.isArray(val) && val.length > maxLen) {
+      clone[key] = val.slice(0, maxLen);
+    }
+  }
+
+  // Strip unused duplicate perspectivesGallery arrays and, aggressively, inline base64 slices on owned cars
+  if (Array.isArray(clone.ownedCars)) {
+    clone.ownedCars = clone.ownedCars.map((carRaw) => {
+      if (!carRaw || typeof carRaw !== 'object') return carRaw;
+      const car = { ...(carRaw as Record<string, unknown>) };
+      delete car.perspectivesGallery;
+      if (isAggressive) {
+        delete car.customPerspectives;
+        if (car.config && typeof car.config === 'object') {
+          const cfg = { ...(car.config as Record<string, unknown>) };
+          if (typeof cfg.photoUrl === 'string' && cfg.photoUrl.startsWith('data:image/') && cfg.photoUrl.length > 20000) {
+            delete cfg.photoUrl;
+          }
+          car.config = cfg;
+        }
+      }
+      return car;
+    });
+  }
+
+  // Trim oversized inline base64 image URLs from gallery photos on aggressive compaction
+  if (isAggressive && Array.isArray(clone.galleryPhotos)) {
+    clone.galleryPhotos = clone.galleryPhotos.filter((p) => {
+      if (!p || typeof p !== 'object') return false;
+      const dataUrl = (p as { dataUrl?: unknown }).dataUrl;
+      return !(typeof dataUrl === 'string' && dataUrl.startsWith('data:image/') && dataUrl.length > 40000);
+    });
+  }
+
+  // Trim Instagram post media arrays so inline images never choke save slots
+  if (clone.instagram && typeof clone.instagram === 'object') {
+    const ig = { ...(clone.instagram as Record<string, unknown>) };
+    if (Array.isArray(ig.posts)) {
+      const maxPosts = isAggressive ? 8 : 16;
+      ig.posts = ig.posts.slice(0, maxPosts).map((pRaw) => {
+        if (!pRaw || typeof pRaw !== 'object') return pRaw;
+        const p = { ...(pRaw as Record<string, unknown>) };
+        if (
+          isAggressive &&
+          typeof p.imageDataUrl === 'string' &&
+          p.imageDataUrl.startsWith('data:image/') &&
+          p.imageDataUrl.length > 60000
+        ) {
+          p.imageDataUrl = '';
+        }
+        return p;
+      });
+    }
+    clone.instagram = ig;
+  }
+
+  // Strip massive inline base64 custom phone wallpaper only on aggressive compaction
+  if (
+    isAggressive &&
+    typeof clone.phoneWallpaper === 'string' &&
+    clone.phoneWallpaper.startsWith('data:image/') &&
+    clone.phoneWallpaper.length > 60000
+  ) {
+    clone.phoneWallpaper = 'default';
+  }
+
+  return clone as unknown as SaveGame;
+}
+
+function compactStoreForQuota(store: SaveSlotsStore, level: 'light' | 'aggressive'): SaveSlotsStore {
+  const nextSlots: Record<SlotId, SaveGame | null> = { 1: null, 2: null, 3: null };
+  for (const sid of [1, 2, 3] as SlotId[]) {
+    const slot = store.slots[sid];
+    if (!slot) {
+      nextSlots[sid] = null;
+      continue;
+    }
+    // Compact inactive slots more strictly when hitting storage limits
+    const slotLevel = level === 'aggressive' || sid !== store.activeSlotId ? level : 'light';
+    nextSlots[sid] = compactSaveForQuota(slot, slotLevel);
+  }
+  return {
+    activeSlotId: store.activeSlotId,
+    slots: nextSlots,
+  };
+}
+
+export function persistSlotsStore(store: SaveSlotsStore): void {
+  const tryWrite = (payload: SaveSlotsStore): boolean => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    return true;
+  };
+
+  try {
+    tryWrite(store);
+    lastQuotaWarnAt = 0;
+    return;
   } catch (err) {
-    console.error('Failed to persist save slots to localStorage:', err);
+    if (!isQuotaExceededError(err)) {
+      console.error('Failed to persist save slots to localStorage:', err);
+      return;
+    }
+  }
+
+  // Stage 1: Evict redundant localStorage caches (vehicle photo backups are already in IndexedDB)
+  removeLocalStorageKeysByPrefix(['zs_veh_photo_bak_v1__'], ['moto_wiki_photo_cache_v1']);
+  try {
+    tryWrite(store);
+    lastQuotaWarnAt = 0;
+    return;
+  } catch (err) {
+    if (!isQuotaExceededError(err)) return;
+  }
+
+  // Stage 2: Evict bulky imported car perspective caches (kept in memory)
+  removeLocalStorageKeysByPrefix(
+    [],
+    ['kz_car_imported_perspective_boards_v2', 'kz_car_custom_perspectives_gallery_v2']
+  );
+  try {
+    tryWrite(store);
+    lastQuotaWarnAt = 0;
+    return;
+  } catch (err) {
+    if (!isQuotaExceededError(err)) return;
+  }
+
+  // Stage 3: Write a lightly compacted clone (never mutates live React state)
+  try {
+    tryWrite(compactStoreForQuota(store, 'light'));
+    lastQuotaWarnAt = 0;
+    return;
+  } catch (err) {
+    if (!isQuotaExceededError(err)) return;
+  }
+
+  // Stage 4: Write an aggressively compacted clone stripping oversized inline images & old logs
+  try {
+    tryWrite(compactStoreForQuota(store, 'aggressive'));
+    lastQuotaWarnAt = 0;
+    return;
+  } catch (err) {
+    const now = Date.now();
+    if (now - lastQuotaWarnAt > 30000) {
+      lastQuotaWarnAt = now;
+      console.warn('localStorage quota exceeded even after cleanup and compaction; save deferred.', err);
+    }
   }
 }
 

@@ -112,15 +112,20 @@ import {
 import {
   AC_INSURANCE_TIERS,
   applyCompletedServiceOrderToCar,
+  applyVehicleSpontaneousBreakdown,
   buildInitialCarWarranty,
   calculateLeasingQuote,
   calculateMechanicQueueInfo,
+  clearCarDamageAndRestoreCondition,
+  computeDamageStateRepairCost,
+  evaluateSpontaneousBreakdownRisk,
   formatServiceDuration,
   generateRandomVehicleFault,
   getCarWarrantyStatus,
   getEffectiveMonthlyAcPremium,
   getNextWorkshopOrderStatus,
   getWarrantyExtensionOffers,
+  hasCarCollisionOrMechanicalDamage,
   isCarInWorkshopQueue,
   quoteRepairForCar,
 } from './carService';
@@ -534,6 +539,8 @@ export function createNewSaveGame(
     autoDrivingLicenseCategory:
       startPreferences?.autoDrivingLicenseCategory ??
       DEFAULT_START_PREFERENCES.autoDrivingLicenseCategory,
+    startSchoolMode: startPreferences?.startSchoolMode ?? 'later',
+    startSchoolProgramId: startPreferences?.startSchoolProgramId ?? null,
   };
   const preview = computeStartingPreview(startingAge, prefs);
   const eduOpt = getEducationOption(prefs.education);
@@ -911,7 +918,87 @@ export function createNewSaveGame(
     lastSummary: null,
   };
 
-  const initialAutoLicense = autoGrantDrivingLicenseIfEligible(initialSaveWithAutoCheck);
+  let preparedSave: SaveGame = initialSaveWithAutoCheck;
+  const chosenSchoolMode = prefs.startSchoolMode ?? 'later';
+  const chosenProgramId = prefs.startSchoolProgramId ?? null;
+  const chosenProgram = chosenProgramId ? getSecondarySchoolProgramById(chosenProgramId) : null;
+
+  if (chosenSchoolMode === 'enroll' && chosenProgram) {
+    preparedSave = enrollInSecondarySchool(preparedSave, chosenProgram.id).nextState;
+  } else if (chosenSchoolMode === 'skip') {
+    preparedSave = choosePrimaryOnlyEducation(preparedSave).nextState;
+  } else if (chosenSchoolMode === 'graduated' && chosenProgram) {
+    const mappedEducation =
+      chosenProgram.track === 'zawodowka'
+        ? 'zawodowa'
+        : chosenProgram.track === 'technikum'
+          ? 'technikum'
+          : 'liceum';
+    const trackTitle =
+      chosenProgram.track === 'zawodowka'
+        ? 'Szkoła Branżowa (Zawodówka)'
+        : chosenProgram.track === 'technikum'
+          ? 'Technikum'
+          : 'Liceum Ogólnokształcące';
+
+    const boostedKnowledge = clamp(preparedSave.knowledge + chosenProgram.knowledgeBonus, 0, 100);
+    const boostedCreditScore = clamp(preparedSave.creditScore + chosenProgram.bikBonus, 300, 850);
+    const baseGpaGrades = generateYearGrades(68);
+
+    const preDiplomaState: SaveGame = {
+      ...preparedSave,
+      startPreferences: {
+        ...(preparedSave.startPreferences ?? prefs),
+        education: mappedEducation,
+        startSchoolMode: 'graduated',
+        startSchoolProgramId: chosenProgram.id,
+      },
+      hasCompletedPrimarySchool: true,
+      schoolEnrollmentPending: false,
+      schoolRecruitmentFirstPromptDone: true,
+      secondarySchoolTrack: chosenProgram.track as SecondarySchoolTrackId,
+      secondarySchoolProgramId: chosenProgram.id,
+      secondarySchoolProgramName: chosenProgram.name,
+      secondarySchoolDurationYears: chosenProgram.durationYears,
+      inSchool: false,
+      schoolYear: chosenProgram.durationYears,
+      schoolAttendanceDaysLeftInYear: 0,
+      graduatedHighSchool: true,
+      schoolSubjectGrades: baseGpaGrades,
+      knowledge: boostedKnowledge,
+      creditScore: boostedCreditScore,
+      trust: clamp(preparedSave.trust + 5, 0, 100),
+    };
+
+    const diploma = generateSchoolDiploma(preDiplomaState);
+    const historyRecord: SchoolHistoryRecord = {
+      schoolId: chosenProgram.id,
+      schoolName: diploma.schoolName,
+      trackLabel: diploma.trackLabel,
+      startedDate: startDate,
+      completedDate: startDate,
+      finalGpa: diploma.gpa,
+      status: 'completed',
+      diplomaId: diploma.id,
+    };
+
+    preparedSave = addEvent(
+      {
+        ...preDiplomaState,
+        grades: diploma.gpa,
+        schoolDiplomas: [diploma, ...(preDiplomaState.schoolDiplomas || [])],
+        schoolHistory: [historyRecord, ...(preDiplomaState.schoolHistory || [])],
+      },
+      {
+        date: startDate,
+        title: `Ukończona szkoła: ${chosenProgram.shortName}`,
+        description: `Pominięto etap szkolny — zaczynasz jako absolwent szkoły: ${trackTitle} (${chosenProgram.name}). Dyplom ukończenia czeka w aplikacji Dokumenty.`,
+        tone: 'positive',
+      }
+    );
+  }
+
+  const initialAutoLicense = autoGrantDrivingLicenseIfEligible(preparedSave);
   if (initialAutoLicense.changed && initialAutoLicense.targetCategory) {
     const targetCat = initialAutoLicense.targetCategory;
     const targetLabel = formatLicenseCategoryCode(targetCat);
@@ -925,7 +1012,7 @@ export function createNewSaveGame(
       tone: 'positive',
     });
   }
-  return initialSaveWithAutoCheck;
+  return preparedSave;
 }
 
 export function isBankAccountBlocked(state: SaveGame): {
@@ -6724,10 +6811,7 @@ export function repairOwnedCar(
     };
   }
 
-  const needsRepair =
-    (car.faults && car.faults.length > 0) ||
-    (car.technicalCondition && car.technicalCondition !== 'Idealny' && car.technicalCondition !== 'Bardzo dobry') ||
-    (car.visualCondition && car.visualCondition !== 'Idealny' && car.visualCondition !== 'Bardzo dobry');
+  const needsRepair = hasCarCollisionOrMechanicalDamage(car);
 
   if (!needsRepair) {
     return { nextState: state, error: 'Ten samochód jest już w bardzo dobrym lub idealnym stanie.' };
@@ -6761,23 +6845,28 @@ export function repairOwnedCar(
   const maxCap = car.maxModelPrice ? Math.round(car.maxModelPrice * 1.05) : Math.round(car.currentValue * 1.6);
   const newValue = Math.min(maxCap, car.currentValue + valueBoost);
 
+  const repairedCars = (next.ownedCars || []).map((c) =>
+    c.id === carId
+      ? {
+          ...clearCarDamageAndRestoreCondition(c, { restoreTechTo100: true, clearFaults: true }),
+          currentValue: newValue,
+        }
+      : c
+  );
+  const repairedTarget = repairedCars.find((c) => c.id === carId);
+  const nextParentsAfterRepair =
+    repairedTarget?.isFamilyLoaner && next.parentsVehicle?.hasCar
+      ? { ...next.parentsVehicle, techPct: 100 }
+      : next.parentsVehicle;
+
   next = {
     ...next,
-    ownedCars: (next.ownedCars || []).map((c) =>
-      c.id === carId
-        ? {
-            ...c,
-            technicalCondition: 'Bardzo dobry',
-            visualCondition: 'Bardzo dobry',
-            faults: [],
-            estimatedRepairCost: 0,
-            techPct: 100,
-            hasTrackUninsuredDamage: false,
-            trackUninsuredDamageCostPln: 0,
-            currentValue: newValue,
-          }
-        : c
-    ),
+    ownedCars: repairedCars,
+    parentsVehicle: nextParentsAfterRepair,
+    startPreferences:
+      nextParentsAfterRepair && next.startPreferences
+        ? { ...next.startPreferences, parentsVehicle: nextParentsAfterRepair }
+        : next.startPreferences,
     trucking: (() => {
       const repairTruckUid =
         car.linkedTruckUid || (carId.startsWith('truck_key_') ? carId.slice('truck_key_'.length) : null);
@@ -6786,7 +6875,7 @@ export function repairOwnedCar(
         ...next.trucking,
         ownedTrucks: next.trucking.ownedTrucks.map((tr) =>
           tr.uid === repairTruckUid
-            ? { ...tr, conditionPct: 100, lastServicedDate: next.currentDate }
+            ? { ...tr, conditionPct: 100, minorFaults: [], lastServicedDate: next.currentDate }
             : tr
         ),
       };
@@ -17600,11 +17689,14 @@ export function serviceOwnedCarTech(
   }
   const curTech = typeof car.techPct === 'number' ? car.techPct : 100;
   const missing = Math.max(0, 100 - curTech);
-  if (missing < 1) {
+  const hasAnyDamage = hasCarCollisionOrMechanicalDamage(car);
+  if (missing < 1 && !hasAnyDamage) {
     return { nextState: state, error: 'Stan techniczny auta wynosi już 100%.' };
   }
 
-  const cost = Math.max(120, Math.round(missing * 28));
+  const dmgExtraCost = computeDamageStateRepairCost(car);
+  const faultsExtraCost = (car.faults || []).reduce((s, f) => s + f.repairCost, 0);
+  const cost = Math.max(120, Math.round(missing * 28 + faultsExtraCost * 0.45 + dmgExtraCost * 0.45));
   const curBank = typeof state.bankBalance === 'number' ? state.bankBalance : state.balance;
   if (curBank < cost) {
     return { nextState: state, error: `Brak środków w banku na serwis (${formatPLN(cost)}).` };
@@ -17619,13 +17711,7 @@ export function serviceOwnedCarTech(
 
   const servicedCars = (next.ownedCars || []).map((c) =>
     c.id === carId
-      ? {
-          ...c,
-          techPct: 100,
-          tireHealthPct: 100,
-          drivingProhibited: false,
-          drivingProhibitedReason: undefined,
-        }
+      ? clearCarDamageAndRestoreCondition(c, { restoreTechTo100: true, clearFaults: true })
       : c
   );
   const servicedTarget = servicedCars.find((c) => c.id === carId);
@@ -17642,6 +17728,19 @@ export function serviceOwnedCarTech(
       nextParentsAfterService && next.startPreferences
         ? { ...next.startPreferences, parentsVehicle: nextParentsAfterService }
         : next.startPreferences,
+    trucking: (() => {
+      const repairTruckUid =
+        car.linkedTruckUid || (carId.startsWith('truck_key_') ? carId.slice('truck_key_'.length) : null);
+      if (!repairTruckUid || !next.trucking) return next.trucking;
+      return {
+        ...next.trucking,
+        ownedTrucks: next.trucking.ownedTrucks.map((tr) =>
+          tr.uid === repairTruckUid
+            ? { ...tr, conditionPct: 100, minorFaults: [], lastServicedDate: next.currentDate }
+            : tr
+        ),
+      };
+    })(),
   };
 
   return {
@@ -21575,24 +21674,29 @@ export function consumeHighwayDriveKm(
       const prevFuel = typeof c.fuelPct === 'number' ? c.fuelPct : 100;
       const prevTech = typeof c.techPct === 'number' ? c.techPct : 100;
       const nextTech = clamp(round2(prevTech - techWear), 10, 100);
-      // Realistic breakdown chance if tech drops or aggressive driving
-      let nextFaults = c.faults ? [...c.faults] : [];
-      const breakThresholdHit =
-        (prevTech >= 82 && nextTech < 82) ||
-        (prevTech >= 65 && nextTech < 65) ||
-        (prevTech >= 45 && nextTech < 45) ||
-        (normStyle === 'aggressive' && kmDelta >= 0.4 && Math.random() < 0.015 && nextTech < 88);
-      if (breakThresholdHit && nextFaults.length < 3) {
-        const fault = generateRandomVehicleFault(c);
-        nextFaults = [...nextFaults, fault];
+      // Very rare spontaneous breakdown only in extreme neglect/over-stress scenarios
+      const preRiskCar = { ...c, techPct: nextTech };
+      const risk = evaluateSpontaneousBreakdownRisk({
+        car: preRiskCar,
+        engineTempC: normStyle === 'aggressive' && nextTech <= 35 ? 113 : 90,
+        speedKmh: speedRef,
+        throttle: normStyle === 'aggressive' ? 0.92 : 0.65,
+        dtSec: clamp((kmDelta / Math.max(30, speedRef)) * 3600, 1, 5),
+        driveStyle: normStyle,
+      });
+      if (risk.eligible && risk.reason && Math.random() < risk.probability) {
+        const outcome = applyVehicleSpontaneousBreakdown(preRiskCar, risk.reason);
+        return {
+          ...outcome.nextCar,
+          mileageKm: round2(c.mileageKm + kmDelta),
+          fuelPct: clamp(round2(prevFuel - fuelBurn), 0, 100),
+        };
       }
       return {
         ...c,
         mileageKm: round2(c.mileageKm + kmDelta),
         fuelPct: clamp(round2(prevFuel - fuelBurn), 0, 100),
         techPct: nextTech,
-        faults: nextFaults,
-        estimatedRepairCost: nextFaults.reduce((s, f) => s + f.repairCost, 0),
       };
     }),
   };
@@ -21637,24 +21741,66 @@ export function callRoadsideAssistance(
     }
   }
 
+  const updatedCars = (next.ownedCars || []).map((c) => {
+    if (c.id !== carId) return c;
+    const restoredTech = Math.max(c.techPct ?? 100, 48);
+    // Emergency roadside recovery restores driveability (clears immobilization/engine stall)
+    // while preserving visible structural/wheel flags so dashboard warning lights remind to visit a mechanic.
+    const nextDmg = c.damageState
+      ? {
+          ...c.damageState,
+          immobilized: false,
+          engineDisabled: false,
+          rolledOver: false,
+          needsFireBrigade: false,
+        }
+      : undefined;
+    return {
+      ...c,
+      fuelPct: Math.max(c.fuelPct ?? 0, 28),
+      techPct: restoredTech,
+      tireHealthPct: Math.max(c.tireHealthPct ?? 100, 55),
+      damageState: nextDmg,
+      drivingProhibited: false,
+      drivingProhibitedReason: undefined,
+    };
+  });
+  const touchedCar = updatedCars.find((c) => c.id === carId);
+  const nextParents =
+    touchedCar?.isFamilyLoaner && next.parentsVehicle?.hasCar
+      ? {
+          ...next.parentsVehicle,
+          fuelPct: touchedCar.fuelPct,
+          techPct: touchedCar.techPct,
+        }
+      : next.parentsVehicle;
+
   next = {
     ...next,
-    ownedCars: (next.ownedCars || []).map((c) =>
-      c.id === carId
-        ? {
-            ...c,
-            fuelPct: Math.max(c.fuelPct ?? 0, 28),
-            techPct: Math.max(c.techPct ?? 100, 45),
-          }
-        : c
-    ),
+    ownedCars: updatedCars,
+    parentsVehicle: nextParents,
+    startPreferences:
+      nextParents && next.startPreferences
+        ? { ...next.startPreferences, parentsVehicle: nextParents }
+        : next.startPreferences,
+    trucking: (() => {
+      const repairTruckUid =
+        car.linkedTruckUid || (carId.startsWith('truck_key_') ? carId.slice('truck_key_'.length) : null);
+      if (!repairTruckUid || !next.trucking) return next.trucking;
+      return {
+        ...next.trucking,
+        ownedTrucks: next.trucking.ownedTrucks.map((tr) =>
+          tr.uid === repairTruckUid ? { ...tr, conditionPct: Math.max(tr.conditionPct, 48) } : tr
+        ),
+      };
+    })(),
   };
 
   return {
     nextState: next,
     message: freeTow
-      ? `Assistance ${acSpec.shortName}: Darmowe holowanie & rozruch (0 PLN) przywróciły sprawność auta!`
-      : `Pomoc drogowa dowiozła paliwo (28%) i przywróciła sprawność auta (-${formatPLN(cost)}).`,
+      ? `Assistance ${acSpec.shortName}: Darmowe holowanie & rozruch awaryjny (0 PLN) przywróciły ruchomość auta! Odwiedź warsztat, by usunąć usterki.`
+      : `Pomoc drogowa dowiozła paliwo (28%) i przywróciła rozruch awaryjny (-${formatPLN(cost)}). Kontrolki znikną po pełnej naprawie w warsztacie.`,
   };
 }
 

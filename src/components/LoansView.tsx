@@ -14,6 +14,7 @@ import {
   Wallet,
   XCircle,
 } from 'lucide-react';
+import { AnimatedNoticeBanner } from './ui/AnimatedFinancialModal';
 import {
   BANK_FINANCING_OFFERS,
   BANK_INSTITUTIONS,
@@ -498,24 +499,29 @@ export const LoansView: React.FC<LoansViewProps> = ({ save, onUpdateSave, onNavi
         </div>
       )}
 
-      {notice && (
-        <div
-          className={`rounded-xl border px-4 py-3 text-sm flex items-start justify-between gap-3 ${
-            notice.type === 'ok'
-              ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-200'
-              : 'border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-950 dark:text-red-200'
-          }`}
-        >
-          <span>{notice.text}</span>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="text-xs font-semibold opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+      <AnimatedNoticeBanner
+        show={Boolean(notice)}
+        bannerKey={notice ? `${notice.type}-${notice.text}` : 'none'}
+      >
+        {notice && (
+          <div
+            className={`rounded-xl border px-4 py-3 text-sm flex items-start justify-between gap-3 ${
+              notice.type === 'ok'
+                ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-200'
+                : 'border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-950 dark:text-red-200'
+            }`}
           >
-            Zamknij
-          </button>
-        </div>
-      )}
+            <span>{notice.text}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="text-xs font-semibold opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+            >
+              Zamknij
+            </button>
+          </div>
+        )}
+      </AnimatedNoticeBanner>
 
       {/* Segmented Navigation Tabs */}
       <div className="flex flex-wrap gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-3">
