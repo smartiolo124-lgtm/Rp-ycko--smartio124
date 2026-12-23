@@ -43,6 +43,7 @@ import {
   PARENTS_HOME_WORLD_LAYOUT,
   CITY_ROAD_RECTS,
   FORMER_ROUNDABOUT_JUNCTIONS,
+  WORLD_ROUNDABOUTS,
   FOREST_OBSTACLE_RECTS,
   WORLD_SPEED_CAMERAS,
   WORLD_POLICE_RADAR_SPOTS,
@@ -65,6 +66,34 @@ import {
   normalizeInPostParcelCoords,
   type InPostParcelItem,
 } from '../game/interactiveJobs';
+import {
+  MAP_CATEGORY_OPTIONS,
+  addSavedMapPin,
+  clearMapCategories,
+  getAllCategoryMarkers,
+  getMapPreferences,
+  removeSavedMapPin,
+  resetMinimapAppearance,
+  subscribeMapPreferences,
+  toggleMapCategory,
+  updateMapPreferences,
+  type MapCategoryFilterId,
+  type MapCategoryMarker,
+  type MapPreferencesState,
+  type MinimapAnchor,
+  type MinimapBgTheme,
+} from '../game/mapPreferences';
+import {
+  Bookmark,
+  Hand,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  Search,
+  Settings,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { SaveGame } from '../game/types';
 import type { CompanyLiveTruckDrawable } from './liveSceneCanvas';
 
@@ -109,6 +138,7 @@ interface WorldMapGpsModalProps {
   onStartAutopilotExtraInPost?: () => void;
   isAutopilotExtraActive?: boolean;
   companyLiveTrucks?: CompanyLiveTruckDrawable[];
+  onStartMinimapReposition?: () => void;
 }
 
 type RegionFilter =
@@ -274,11 +304,23 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
   onStartAutopilotExtraInPost,
   isAutopilotExtraActive = false,
   companyLiveTrucks = [],
+  onStartMinimapReposition,
 }) => {
+  const [mapPrefs, setMapPrefs] = useState<MapPreferencesState>(() => getMapPreferences());
+  useEffect(() => {
+    const unsub = subscribeMapPreferences((next) => setMapPrefs(next));
+    return unsub;
+  }, []);
+
   const [regionFilter, setRegionFilter] = useState<RegionFilter>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [isFullScreenMap, setIsFullScreenMap] = useState<boolean>(false);
+  const [savePinDraftOpen, setSavePinDraftOpen] = useState<boolean>(false);
+  const [savePinLabel, setSavePinLabel] = useState<string>('');
   const [showSpeedCams, setShowSpeedCams] = useState(true);
-  const [showPoliceRadars, setShowPoliceRadars] = useState(true);
-  const [showRoadEvents, setShowRoadEvents] = useState(true);
+  const [showPoliceRadars] = useState(false);
+  const [showRoadEvents] = useState(false);
   const [showRailway, setShowRailway] = useState(true);
   const [showInPostParcels, setShowInPostParcels] = useState(true);
   const [hoveredInPostId, setHoveredInPostId] = useState<string | null>(null);
@@ -312,12 +354,14 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
   const worldCenterY = (WORLD_Y_MIN + WORLD_H) / 2;
 
   // Interactive zoom & pan state across Baltic Sea (North), Germany (West), Poland & Slovakia (South)
-  const [mapZoom, setMapZoom] = useState<number>(1);
+  const [mapZoom, setMapZoom] = useState<number>(3.2);
   const [viewCenter, setViewCenter] = useState<{ x: number; y: number }>({
-    x: worldCenterX,
-    y: worldCenterY,
+    x: playerX,
+    y: playerY,
   });
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ initialDist: number; initialZoom: number } | null>(null);
   const dragRef = useRef<{
     pointerId: number;
     startClientX: number;
@@ -330,6 +374,12 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setPendingCustomDest(null);
+      setSettingsOpen(false);
+      setIsFullScreenMap(false);
+      setSavePinDraftOpen(false);
+      setSavePinLabel('');
+      setViewCenter({ x: playerX, y: playerY });
+      setMapZoom((z) => (z < 2.4 ? 3.2 : z));
     }
   }, [isOpen]);
 
@@ -429,14 +479,45 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
     return { distanceKm, etaMinutes };
   }, [gpsRoutePoints, playerX, playerY, inVehicle]);
 
+  const allCategoryMarkers = useMemo(() => getAllCategoryMarkers(save), [save]);
+  const selectedCategorySet = useMemo(
+    () => new Set<MapCategoryFilterId>(mapPrefs.selectedCategories),
+    [mapPrefs.selectedCategories]
+  );
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+
+  const visibleCategoryMarkers = useMemo(() => {
+    if (selectedCategorySet.size === 0 && !normalizedSearch) return [] as MapCategoryMarker[];
+    return allCategoryMarkers.filter((m) => {
+      const catOk = selectedCategorySet.size === 0 || selectedCategorySet.has(m.category);
+      if (!catOk) return false;
+      if (!normalizedSearch) return true;
+      return `${m.label} ${m.subtitle || ''}`.toLowerCase().includes(normalizedSearch);
+    });
+  }, [allCategoryMarkers, selectedCategorySet, normalizedSearch]);
+
   const filteredLocations = useMemo(() => {
     if (regionFilter === 'inpost') return [];
-    if (regionFilter === 'all') return resolvedLocations;
-    if (regionFilter === 'railways') {
-      return resolvedLocations.filter((l) => l.id.startsWith('station_'));
-    }
-    return resolvedLocations.filter((l) => classifyLocationRegion(l) === regionFilter);
-  }, [regionFilter, resolvedLocations]);
+    const base =
+      selectedCategorySet.size > 0
+        ? []
+        : regionFilter === 'all'
+          ? resolvedLocations
+          : regionFilter === 'railways'
+            ? resolvedLocations.filter((l) => l.id.startsWith('station_'))
+            : resolvedLocations.filter((l) => classifyLocationRegion(l) === regionFilter);
+
+    if (!normalizedSearch) return base;
+    return base.filter((l) =>
+      `${l.name} ${l.shortName}`.toLowerCase().includes(normalizedSearch)
+    );
+  }, [regionFilter, resolvedLocations, selectedCategorySet, normalizedSearch]);
+
+  const filteredSavedPins = useMemo(() => {
+    if (!normalizedSearch) return mapPrefs.savedPins;
+    return mapPrefs.savedPins.filter((p) => p.label.toLowerCase().includes(normalizedSearch));
+  }, [mapPrefs.savedPins, normalizedSearch]);
 
   const handleSelectParcelDestination = (parcel: InPostParcelItem, idx: number, focusMap = true) => {
     const dest: CustomMapDestination = {
@@ -486,6 +567,16 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
 
   const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values()) as { x: number; y: number }[];
+      pinchRef.current = {
+        initialDist: Math.max(20, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)),
+        initialZoom: mapZoom,
+      };
+      dragRef.current = null;
+      return;
+    }
     dragRef.current = {
       pointerId: e.pointerId,
       startClientX: e.clientX,
@@ -497,6 +588,17 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
   };
 
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (activePointersRef.current.size === 2 && pinchRef.current) {
+      const pts = Array.from(activePointersRef.current.values()) as { x: number; y: number }[];
+      const dist = Math.max(20, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const scale = dist / pinchRef.current.initialDist;
+      const nextZoom = Math.max(1, Math.min(28, +(pinchRef.current.initialZoom * scale).toFixed(2)));
+      setMapZoom(nextZoom);
+      return;
+    }
     const d = dragRef.current;
     if (!d || d.pointerId !== e.pointerId) return;
     const dxPx = e.clientX - d.startClientX;
@@ -517,6 +619,10 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
   };
 
   const handleSvgPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
     const d = dragRef.current;
     dragRef.current = null;
     if (!d || d.pointerId !== e.pointerId || d.moved) return;
@@ -537,6 +643,15 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
     };
     setPendingCustomDest(customDest);
     onSelectCustomDestination?.(customDest);
+    if (!isFullScreenMap) {
+      // Allow immediate inline pin save or open fullscreen via badge
+    }
+  };
+
+  const handleSvgWheel = (e: React.WheelEvent<SVGSVGElement>) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.25 : 1 / 1.25;
+    setMapZoom((z) => Math.max(1, Math.min(28, +(z * factor).toFixed(2))));
   };
 
   const handleZoomIn = () => {
@@ -565,9 +680,37 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
     setMapZoom((z) => (z < 6 ? 8 : z));
   };
 
+  const handleFocusCountry = (country: 'pl' | 'de' | 'sk' | 'all') => {
+    if (country === 'all') {
+      setMapZoom(1);
+      setViewCenter({ x: worldCenterX, y: worldCenterY });
+      return;
+    }
+    if (country === 'pl') {
+      setViewCenter({ x: (MAIN_REGION_X_MIN + MAIN_REGION_X_MAX) / 2, y: MC_DY + 2000 });
+      setMapZoom(3.8);
+      return;
+    }
+    if (country === 'de') {
+      setViewCenter({ x: -3800 + DE_DX, y: 22000 });
+      setMapZoom(4.2);
+      return;
+    }
+    setViewCenter({ x: 79900 + SK_DX, y: 22100 + SK_DY });
+    setMapZoom(4.2);
+  };
+
   const handleResetView = () => {
     setMapZoom(1);
     setViewCenter({ x: worldCenterX, y: worldCenterY });
+  };
+
+  const handleSaveCurrentTargetPin = () => {
+    const pt = activeTargetPoint ?? { x: playerX, y: playerY, label: 'Moja pozycja' };
+    const finalLabel = savePinLabel.trim() || pt.label;
+    addSavedMapPin(finalLabel, pt.x, pt.y);
+    setSavePinLabel('');
+    setSavePinDraftOpen(false);
   };
 
   if (!isOpen) return null;
@@ -602,9 +745,12 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => setActiveTab('map')}
+              onClick={() => {
+                setActiveTab('map');
+                setSettingsOpen(false);
+              }}
               className={`px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap transition cursor-pointer ${
-                activeTab === 'map'
+                activeTab === 'map' && !settingsOpen
                   ? 'bg-sky-500 text-slate-950'
                   : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
               }`}
@@ -613,14 +759,31 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('fines')}
+              onClick={() => {
+                setActiveTab('fines');
+                setSettingsOpen(false);
+              }}
               className={`px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap transition cursor-pointer ${
-                activeTab === 'fines'
+                activeTab === 'fines' && !settingsOpen
                   ? 'bg-amber-500 text-slate-950'
                   : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
               }`}
             >
               📸 Mandaty ({totalFinesCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen((o) => !o)}
+              aria-label="Ustawienia mini mapki"
+              title="Ustawienia dodatkowe mini mapki"
+              className={`inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                settingsOpen
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Ustawienia</span>
             </button>
             <button
               type="button"
@@ -631,6 +794,213 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Minimap Settings Drawer */}
+        {settingsOpen && (
+          <div className="shrink-0 border-b border-emerald-500/30 bg-slate-950/95 px-3 py-3 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-black text-emerald-300">
+                <Settings className="w-4 h-4" />
+                <span>Ustawienia mini mapki w scenerii</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {onStartMinimapReposition && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      onStartMinimapReposition();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 text-[11px] font-black text-slate-950 cursor-pointer transition"
+                  >
+                    <Hand className="w-3.5 h-3.5" />
+                    Przesuwaj palcem po scenerii
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => resetMinimapAppearance()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 text-[11px] font-bold text-slate-200 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Domyślne
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {/* Position anchor */}
+              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5 space-y-2">
+                <div className="text-[11px] font-bold text-slate-300">Pozycja mini mapki</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      ['top-left', 'Lewy górny'],
+                      ['top-right', 'Prawy górny'],
+                      ['bottom-left', 'Lewy dolny'],
+                      ['bottom-right', 'Prawy dolny'],
+                    ] as [MinimapAnchor, string][]
+                  ).map(([anchorId, label]) => (
+                    <button
+                      key={anchorId}
+                      type="button"
+                      onClick={() => updateMapPreferences({ anchor: anchorId })}
+                      className={`rounded-lg px-2 py-1.5 text-[11px] font-bold border transition cursor-pointer ${
+                        mapPrefs.anchor === anchorId
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                          : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {mapPrefs.anchor === 'custom' && (
+                  <div className="text-[10px] text-emerald-300 font-semibold">
+                    Własna pozycja ({Math.round(mapPrefs.customXPct)}% × {Math.round(mapPrefs.customYPct)}%)
+                  </div>
+                )}
+              </div>
+
+              {/* Size Width x Height */}
+              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5 space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-300">
+                  <span>Rozmiar (Szer. × Wys.)</span>
+                  <span className="font-mono tabular-nums text-sky-300">
+                    {mapPrefs.widthPx} × {mapPrefs.heightPx} px
+                  </span>
+                </div>
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[10px] text-slate-400">
+                    <span>Szerokość</span>
+                    <span className="font-mono tabular-nums">{mapPrefs.widthPx} px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={72}
+                    max={240}
+                    step={2}
+                    value={mapPrefs.widthPx}
+                    onChange={(e) => updateMapPreferences({ widthPx: Number(e.target.value) })}
+                    className="w-full accent-emerald-400"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[10px] text-slate-400">
+                    <span>Wysokość</span>
+                    <span className="font-mono tabular-nums">{mapPrefs.heightPx} px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={72}
+                    max={220}
+                    step={2}
+                    value={mapPrefs.heightPx}
+                    onChange={(e) => updateMapPreferences({ heightPx: Number(e.target.value) })}
+                    className="w-full accent-sky-400"
+                  />
+                </label>
+              </div>
+
+              {/* Background Theme & Opacity */}
+              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5 space-y-2">
+                <div className="text-[11px] font-bold text-slate-300">Tło i przezroczystość</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      ['dark', 'Ciemne'],
+                      ['gray', 'Szare'],
+                      ['light', 'Białe'],
+                      ['transparent', 'Bez tła'],
+                    ] as [MinimapBgTheme, string][]
+                  ).map(([themeId, label]) => (
+                    <button
+                      key={themeId}
+                      type="button"
+                      onClick={() => updateMapPreferences({ bgTheme: themeId })}
+                      className={`rounded-lg px-2 py-1.5 text-[11px] font-bold border transition cursor-pointer ${
+                        mapPrefs.bgTheme === themeId
+                          ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                          : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[10px] text-slate-400">
+                    <span>Przezroczystość tła</span>
+                    <span className="font-mono tabular-nums">{mapPrefs.bgOpacityPct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    disabled={mapPrefs.bgTheme === 'transparent'}
+                    value={mapPrefs.bgTheme === 'transparent' ? 0 : mapPrefs.bgOpacityPct}
+                    onChange={(e) => updateMapPreferences({ bgOpacityPct: Number(e.target.value) })}
+                    className="w-full accent-sky-400 disabled:opacity-40"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Street Names Toggles */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() =>
+                  updateMapPreferences({
+                    showStreetNamesOnMinimap: !mapPrefs.showStreetNamesOnMinimap,
+                  })
+                }
+                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] font-bold transition cursor-pointer ${
+                  mapPrefs.showStreetNamesOnMinimap
+                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                    : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                <span>🛣️ Nazwy ulic na mini mapce</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-black ${
+                    mapPrefs.showStreetNamesOnMinimap
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'bg-slate-800 text-slate-400'
+                  }`}
+                >
+                  {mapPrefs.showStreetNamesOnMinimap ? 'WŁ' : 'WYŁ'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  updateMapPreferences({
+                    showStreetNamesInScene: !mapPrefs.showStreetNamesInScene,
+                  })
+                }
+                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] font-bold transition cursor-pointer ${
+                  mapPrefs.showStreetNamesInScene
+                    ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                    : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                <span>📍 Nazwy ulic w scenerii</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-black ${
+                    mapPrefs.showStreetNamesInScene
+                      ? 'bg-sky-500 text-slate-950'
+                      : 'bg-slate-800 text-slate-400'
+                  }`}
+                >
+                  {mapPrefs.showStreetNamesInScene ? 'WŁ' : 'WYŁ'}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {activeTab === 'fines' ? (
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
@@ -737,28 +1107,6 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShowPoliceRadars((v) => !v)}
-                    className={`px-2 py-1 rounded text-[11px] font-bold border transition whitespace-nowrap cursor-pointer ${
-                      showPoliceRadars
-                        ? 'bg-blue-500/20 border-blue-400 text-blue-200'
-                        : 'bg-slate-900 border-slate-700 text-slate-400'
-                    }`}
-                  >
-                    🚓 Patrole ({WORLD_POLICE_RADAR_SPOTS.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowRoadEvents((v) => !v)}
-                    className={`px-2 py-1 rounded text-[11px] font-bold border transition whitespace-nowrap cursor-pointer ${
-                      showRoadEvents
-                        ? 'bg-orange-500/20 border-orange-400 text-orange-200'
-                        : 'bg-slate-900 border-slate-700 text-slate-400'
-                    }`}
-                  >
-                    🚧 Zdarzenia ({WORLD_ROAD_EVENTS.length})
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setShowRailway((v) => !v)}
                     className={`px-2 py-1 rounded text-[11px] font-bold border transition whitespace-nowrap cursor-pointer ${
                       showRailway
@@ -793,6 +1141,14 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                   >
                     {showLegend ? '✕ Ukryj legendę' : '📋 Legenda'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsFullScreenMap(true)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold border border-emerald-400/60 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 whitespace-nowrap cursor-pointer"
+                  >
+                    <Maximize2 className="w-3 h-3" />
+                    Pełny ekran
+                  </button>
                 </div>
 
                 {activeTargetPoint ? (
@@ -805,7 +1161,18 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                         {routeMetrics.distanceKm} km · ~{routeMetrics.etaMinutes} min
                       </span>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSavePinLabel(activeTargetPoint.label);
+                          setSavePinDraftOpen((v) => !v);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/45 text-rose-200 text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        <Bookmark className="w-3 h-3" />
+                        Zapisz pinezkę
+                      </button>
                       {onStartAutopilotToDestination && (
                         <button
                           type="button"
@@ -824,7 +1191,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                           }}
                           className="px-2 py-0.5 rounded bg-yellow-400 hover:bg-yellow-300 text-slate-950 text-[10px] font-black cursor-pointer whitespace-nowrap"
                         >
-                          🤖 Jedź autopilotem
+                          🤖 Autopilot
                         </button>
                       )}
                       <button
@@ -838,23 +1205,75 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                         type="button"
                         onClick={() => {
                           setPendingCustomDest(null);
+                          setSavePinDraftOpen(false);
                           onClearDestination();
                         }}
                         className="px-2 py-0.5 rounded bg-rose-500/30 hover:bg-rose-500/50 text-rose-200 text-[10px] font-bold cursor-pointer whitespace-nowrap"
                       >
-                        Usuń cel
+                        Usuń
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <span className="text-[11px] text-slate-400">
-                    Dotknij dowolny punkt na mapie albo POI, aby wyznaczyć trasę GPS
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] text-slate-400">
+                      Dotknij mapę, aby zaznaczyć cel lub powiększyć na cały ekran
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSavePinLabel('Moja pozycja');
+                        setSavePinDraftOpen((v) => !v);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-rose-400/45 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 text-[10px] font-bold cursor-pointer"
+                    >
+                      <Bookmark className="w-3 h-3" />
+                      Zapisz moją pozycję
+                    </button>
+                  </div>
                 )}
               </div>
 
-              {/* Enlarged SVG Full World Map View (full-width square/tall on mobile, fills column on desktop) */}
-              <div className="relative w-full h-[54vh] min-h-[360px] sm:h-[58vh] sm:min-h-[430px] lg:h-auto lg:min-h-0 lg:flex-1 rounded-xl border border-slate-800 bg-[#0b1520] overflow-hidden">
+              {/* Inline Save Pin form (no window.prompt) */}
+              {savePinDraftOpen && (
+                <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-950/35 px-2.5 py-1.5">
+                  <Bookmark className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+                  <input
+                    type="text"
+                    value={savePinLabel}
+                    onChange={(e) => setSavePinLabel(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSaveCurrentTargetPin();
+                    }}
+                    placeholder="Nazwa pinezki..."
+                    className="flex-1 min-w-0 rounded bg-slate-950/90 border border-slate-700 px-2 py-1 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-rose-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveCurrentTargetPin}
+                    className="rounded bg-emerald-500 hover:bg-emerald-400 px-2.5 py-1 text-[11px] font-black text-slate-950 cursor-pointer shrink-0"
+                  >
+                    Zapisz
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSavePinDraftOpen(false)}
+                    className="rounded bg-slate-800 hover:bg-slate-700 p-1 text-slate-300 cursor-pointer shrink-0"
+                    aria-label="Anuluj"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Enlarged SVG Full World Map View (expands fullscreen when clicked!) */}
+              <div
+                className={
+                  isFullScreenMap
+                    ? 'fixed inset-0 z-[150] bg-[#080e17] overflow-hidden'
+                    : 'relative w-full h-[54vh] min-h-[360px] sm:h-[58vh] sm:min-h-[430px] lg:h-auto lg:min-h-0 lg:flex-1 rounded-xl border border-slate-800 bg-[#0b1520] overflow-hidden'
+                }
+              >
                 <svg
                   ref={svgRef}
                   viewBox={`${viewBoxParams.x} ${viewBoxParams.y} ${viewBoxParams.w} ${viewBoxParams.h}`}
@@ -862,7 +1281,10 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                   onPointerDown={handleSvgPointerDown}
                   onPointerMove={handleSvgPointerMove}
                   onPointerUp={handleSvgPointerUp}
-                  onPointerCancel={() => {
+                  onWheel={handleSvgWheel}
+                  onPointerCancel={(e) => {
+                    activePointersRef.current.delete(e.pointerId);
+                    pinchRef.current = null;
                     dragRef.current = null;
                   }}
                   className={`w-full h-full touch-none ${mapZoom > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'}`}
@@ -1302,7 +1724,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                     </text>
                   </g>
 
-                  {/* Signalized intersections (former roundabouts converted to traffic lights) */}
+                  {/* Signalized intersections (flat crossroads converted to traffic lights) */}
                   {FORMER_ROUNDABOUT_JUNCTIONS.map((jn) => (
                     <g key={jn.id}>
                       <rect
@@ -1318,6 +1740,29 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                       <circle cx={jn.x} cy={jn.y - 48} r={24} fill="#ef4444" />
                       <circle cx={jn.x} cy={jn.y} r={24} fill="#facc15" />
                       <circle cx={jn.x} cy={jn.y + 48} r={24} fill="#22c55e" />
+                    </g>
+                  ))}
+
+                  {/* Operational Roundabouts (C-12 + A-7) */}
+                  {WORLD_ROUNDABOUTS.map((rbt) => (
+                    <g key={rbt.id}>
+                      <circle
+                        cx={rbt.x}
+                        cy={rbt.y}
+                        r={rbt.outerRadius * 1.25}
+                        fill="#334155"
+                        stroke="#38bdf8"
+                        strokeWidth={28}
+                      />
+                      <circle
+                        cx={rbt.x}
+                        cy={rbt.y}
+                        r={rbt.islandRadius * 1.15}
+                        fill="#15803d"
+                        stroke="#e2e8f0"
+                        strokeWidth={18}
+                      />
+                      <circle cx={rbt.x} cy={rbt.y} r={26} fill="#1d4ed8" />
                     </g>
                   ))}
 
@@ -1658,6 +2103,99 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                     );
                   })()}
 
+                  {/* Multi-select Filtered Category Markers */}
+                  {visibleCategoryMarkers.map((m) => {
+                    const zScale = Math.sqrt(mapZoom);
+                    const rBase = m.category === 'countries' ? 620 : m.category === 'big_cities' ? 480 : 370;
+                    return (
+                      <g
+                        key={m.id}
+                        data-poi-pin="true"
+                        className="cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const customDest: CustomMapDestination = {
+                            x: m.x,
+                            y: m.y,
+                            label: `${m.icon} ${m.label}`,
+                          };
+                          setPendingCustomDest(customDest);
+                          onSelectCustomDestination?.(customDest);
+                        }}
+                      >
+                        <circle
+                          cx={m.x}
+                          cy={m.y}
+                          r={rBase / zScale}
+                          fill={m.colorHex}
+                          fillOpacity={0.9}
+                          stroke="#090d16"
+                          strokeWidth={70 / zScale}
+                        />
+                        <text
+                          x={m.x}
+                          y={m.y - (rBase + 220) / zScale}
+                          fill="#f8fafc"
+                          stroke="#090d16"
+                          strokeWidth={110 / zScale}
+                          paintOrder="stroke"
+                          fontSize={290 / zScale}
+                          fontWeight={900}
+                          textAnchor="middle"
+                        >
+                          {`${m.icon} ${m.label}`}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {/* Saved User Map Pins */}
+                  {mapPrefs.savedPins.map((pin) => {
+                    const zScale = Math.sqrt(mapZoom);
+                    const sz = 420 / zScale;
+                    return (
+                      <g
+                        key={pin.id}
+                        data-poi-pin="true"
+                        className="cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const customDest: CustomMapDestination = {
+                            x: pin.x,
+                            y: pin.y,
+                            label: `📌 ${pin.label}`,
+                          };
+                          setPendingCustomDest(customDest);
+                          onSelectCustomDestination?.(customDest);
+                        }}
+                      >
+                        <rect
+                          x={pin.x - sz / 2}
+                          y={pin.y - sz / 2}
+                          width={sz}
+                          height={sz}
+                          transform={`rotate(45 ${pin.x} ${pin.y})`}
+                          fill="#f43f5e"
+                          stroke="#ffffff"
+                          strokeWidth={75 / zScale}
+                        />
+                        <text
+                          x={pin.x}
+                          y={pin.y - 520 / zScale}
+                          fill="#fda4af"
+                          stroke="#090d16"
+                          strokeWidth={115 / zScale}
+                          paintOrder="stroke"
+                          fontSize={290 / zScale}
+                          fontWeight={900}
+                          textAnchor="middle"
+                        >
+                          {`📌 ${pin.label}`}
+                        </text>
+                      </g>
+                    );
+                  })}
+
                   {/* Custom Arbitrary Map Point Pin */}
                   {displayedCustomDest && (
                     <g pointerEvents="none">
@@ -1759,6 +2297,51 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                   </g>
                 </svg>
 
+                {/* Top-left Quick Country Focus + Fullscreen Toggle */}
+                <div className="absolute top-2 left-2 z-10 flex flex-wrap items-center gap-1 max-w-[72%]">
+                  <button
+                    type="button"
+                    onClick={() => handleFocusCountry('pl')}
+                    className="px-2 py-1 rounded-lg border border-slate-700 bg-slate-950/90 hover:bg-slate-800 text-[10px] font-bold text-slate-200 shadow cursor-pointer"
+                  >
+                    🇵🇱 PL
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleFocusCountry('de')}
+                    className="px-2 py-1 rounded-lg border border-slate-700 bg-slate-950/90 hover:bg-slate-800 text-[10px] font-bold text-slate-200 shadow cursor-pointer"
+                  >
+                    🇩🇪 DE
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleFocusCountry('sk')}
+                    className="px-2 py-1 rounded-lg border border-slate-700 bg-slate-950/90 hover:bg-slate-800 text-[10px] font-bold text-slate-200 shadow cursor-pointer"
+                  >
+                    🇸🇰 SK
+                  </button>
+                  {isFullScreenMap ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsFullScreenMap(false)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-400/60 bg-rose-600/90 hover:bg-rose-500 text-[11px] font-black text-white shadow cursor-pointer"
+                    >
+                      <Minimize2 className="w-3.5 h-3.5" />
+                      Zwiń
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setIsFullScreenMap(true)}
+                      title="Otwórz mapę w pełnym rozmiarze"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-400/60 bg-slate-950/90 hover:bg-emerald-950 text-[10px] font-black text-emerald-300 shadow cursor-pointer"
+                    >
+                      <Maximize2 className="w-3 h-3" />
+                      Powiększ
+                    </button>
+                  )}
+                </div>
+
                 {/* Map Zoom & Focus Controls (top-right inside map canvas) */}
                 <div className="absolute top-2 right-2 z-10 flex flex-col gap-1.5">
                   <button
@@ -1797,9 +2380,89 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                   )}
                 </div>
 
-                {/* Removable Legend Overlay on Full Map (can be removed via X or toggled via toolbar) */}
-                {showLegend && (
-                  <div className="absolute bottom-2 left-2 z-10 max-w-[240px] rounded-xl border border-slate-700/90 bg-slate-950/90 backdrop-blur-sm px-2.5 py-2 shadow-xl">
+                {/* Fullscreen bottom action bar with live distance in km and pin saving */}
+                {isFullScreenMap && (
+                  <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[94%] max-w-xl rounded-2xl border border-sky-500/45 bg-slate-950/92 backdrop-blur-md px-3 py-2.5 shadow-2xl space-y-2">
+                    {activeTargetPoint ? (
+                      <>
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-black text-sky-300 truncate">
+                            🧭 {activeTargetPoint.label}
+                          </span>
+                          <span className="font-mono tabular-nums font-black text-emerald-300 shrink-0">
+                            {routeMetrics.distanceKm} km · ~{routeMetrics.etaMinutes} min
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={savePinLabel}
+                            onChange={(e) => setSavePinLabel(e.target.value)}
+                            placeholder="Nazwa pinezki (np. Ulubiona stacja)"
+                            className="flex-1 min-w-[140px] rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-rose-400"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleSaveCurrentTargetPin}
+                            className="inline-flex items-center gap-1 rounded-lg bg-rose-500 hover:bg-rose-400 px-2.5 py-1.5 text-[11px] font-black text-white cursor-pointer"
+                          >
+                            <Bookmark className="w-3.5 h-3.5" />
+                            Zapisz pinezkę
+                          </button>
+                          {onStartAutopilotToDestination && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onStartAutopilotToDestination({
+                                  id: pendingCustomDest
+                                    ? 'custom'
+                                    : selectedLoc
+                                      ? selectedLoc.id
+                                      : 'custom',
+                                  label: activeTargetPoint.label,
+                                  x: activeTargetPoint.x,
+                                  y: activeTargetPoint.y,
+                                  angle: selectedLoc?.carParkSpot.angle ?? 0,
+                                });
+                              }}
+                              className="rounded-lg bg-yellow-400 hover:bg-yellow-300 px-2.5 py-1.5 text-[11px] font-black text-slate-950 cursor-pointer"
+                            >
+                              🤖 Autopilot
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsFullScreenMap(false);
+                              onClose();
+                            }}
+                            className="rounded-lg bg-emerald-500 hover:bg-emerald-400 px-2.5 py-1.5 text-[11px] font-black text-slate-950 cursor-pointer"
+                          >
+                            Prowadź
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+                        <span>Dotknij dowolny punkt na mapie, aby zobaczyć odległość w km i zapisać pinezkę.</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            addSavedMapPin('Moja pozycja', playerX, playerY);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-rose-500 hover:bg-rose-400 px-2.5 py-1 text-[11px] font-black text-white cursor-pointer shrink-0"
+                        >
+                          <Bookmark className="w-3.5 h-3.5" />
+                          Zapisz tu gdzie jestem
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Removable Legend Overlay on Full Map (cleaned: no Patrole/Zdarzenia rows) */}
+                {showLegend && !isFullScreenMap && (
+                  <div className="absolute bottom-2 left-2 z-10 max-w-[235px] rounded-xl border border-slate-700/90 bg-slate-950/90 backdrop-blur-sm px-2.5 py-2 shadow-xl">
                     <div className="flex items-center justify-between gap-3 mb-1.5 pb-1 border-b border-slate-800">
                       <span className="text-[11px] font-black text-sky-300">Legenda mapy</span>
                       <button
@@ -1834,16 +2497,8 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                         <span>Fotoradar</span>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-blue-500 border border-red-500 shrink-0" />
-                        <span>Policja</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-orange-500 border border-white shrink-0" />
-                        <span>Zdarzenie</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-xs bg-amber-500 border border-white shrink-0" />
-                        <span>Bramki A1/A2</span>
+                        <span className="w-2.5 h-2.5 rotate-45 bg-rose-500 border border-white shrink-0" />
+                        <span>Pinezka</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="w-2.5 h-2.5 rounded-xs bg-blue-700 border border-white shrink-0" />
@@ -1866,47 +2521,182 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
               </div>
             </div>
 
-            {/* Right Sidebar (Desktop) / Below Map (Mobile): Region Filters & Destination List */}
+            {/* Right Sidebar (Desktop) / Below Map (Mobile): Search, Multi-select Categories & Saved Pins */}
             <div className="w-full lg:w-80 border-t lg:border-t-0 lg:border-l border-slate-800 bg-slate-900/90 flex flex-col shrink-0 lg:min-h-0">
-              <div className="p-2.5 border-b border-slate-800">
-                <div className="text-xs font-black text-slate-300 mb-1.5">FILTRUJ REGION ŚWIATA (45×45 KM):</div>
-                <div className="flex flex-wrap gap-1">
-                  {[
-                    ...(inpostParcels.length > 0
-                      ? ([['inpost', `📦 Paczki (${inpostParcels.length})`]] as [RegionFilter, string][])
-                      : []),
-                    ['all', '🌍 Cały Region'],
-                    ['main_city', '🏙️ Centrum'],
-                    ['mountains', '🏔️ Góry Płn.'],
-                    ['midlands', '🌉 Toruń & Śląsk'],
-                    ['coast', '🌊 Bałtyk Płd.'],
-                    ['east_city', '🌆 Bursztynowe'],
-                    ['villages', '🌾 Wsie'],
-                    ['industrial', '🏭 Przemysł'],
-                    ['railways', '🚆 Dworce PKP'],
-                  ].map(([id, label]) => (
+              <div className="p-2.5 border-b border-slate-800 space-y-2">
+                {/* Manual search input */}
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Szukaj miasta, kraju, Żabki, stacji, urzędu..."
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-8 pr-8 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                  {searchQuery && (
                     <button
-                      key={id}
                       type="button"
-                      onClick={() => setRegionFilter(id as RegionFilter)}
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Wyczyść wyszukiwanie"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-black text-slate-300">
+                    KATEGORIE (WIELOKROTNY WYBÓR):
+                  </div>
+                  {mapPrefs.selectedCategories.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => clearMapCategories()}
+                      className="text-[10px] font-bold text-sky-300 hover:text-sky-200 cursor-pointer"
+                    >
+                      Wyczyść ({mapPrefs.selectedCategories.length})
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-1">
+                  {inpostParcels.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRegionFilter((cur) => (cur === 'inpost' ? 'all' : 'inpost'))
+                      }
                       className={`px-2 py-1 rounded text-[11px] font-bold transition cursor-pointer ${
-                        regionFilter === id
-                          ? id === 'inpost'
-                            ? 'bg-yellow-400 text-slate-950'
-                            : 'bg-sky-500 text-slate-950'
-                          : id === 'inpost'
-                            ? 'bg-yellow-400/20 border border-yellow-400/50 text-yellow-200 hover:bg-yellow-400/30'
-                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        regionFilter === 'inpost'
+                          ? 'bg-yellow-400 text-slate-950'
+                          : 'bg-yellow-400/20 border border-yellow-400/50 text-yellow-200 hover:bg-yellow-400/30'
                       }`}
                     >
-                      {label}
+                      📦 Paczki ({inpostParcels.length})
                     </button>
-                  ))}
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearMapCategories();
+                      setRegionFilter('all');
+                    }}
+                    className={`px-2 py-1 rounded text-[11px] font-bold transition cursor-pointer ${
+                      mapPrefs.selectedCategories.length === 0 && regionFilter === 'all'
+                        ? 'bg-sky-500 text-slate-950'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    🌍 Wszystkie
+                  </button>
+                  {MAP_CATEGORY_OPTIONS.map((cat) => {
+                    const active = selectedCategorySet.has(cat.id);
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          setRegionFilter('all');
+                          toggleMapCategory(cat.id);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold border transition cursor-pointer ${
+                          active
+                            ? 'bg-slate-100 text-slate-950 border-white shadow-sm'
+                            : 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
+                        }`}
+                      >
+                        <span>{cat.icon}</span>
+                        <span>{cat.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
               <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
-                {inpostParcels.length > 0 && (regionFilter === 'all' || regionFilter === 'inpost') && (
+                {/* Saved User Pins Section */}
+                {filteredSavedPins.length > 0 && (
+                  <div className="space-y-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 p-2">
+                    <div className="flex items-center justify-between px-0.5">
+                      <span className="text-[11px] font-black text-rose-300">
+                        📌 ZAPISANE PINEZKI ({filteredSavedPins.length})
+                      </span>
+                    </div>
+                    {filteredSavedPins.map((pin) => {
+                      const distPx = Math.hypot(pin.x - playerX, pin.y - playerY);
+                      const approxKm = +worldPxToKm(distPx).toFixed(1);
+                      const approxMin = Math.max(1, Math.round(distPx / (inVehicle ? 115 : 34) / 60));
+                      return (
+                        <div
+                          key={pin.id}
+                          className="rounded-lg border border-rose-400/30 bg-slate-950/75 p-2 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const customDest: CustomMapDestination = {
+                                  x: pin.x,
+                                  y: pin.y,
+                                  label: `📌 ${pin.label}`,
+                                };
+                                setPendingCustomDest(customDest);
+                                onSelectCustomDestination?.(customDest);
+                                setViewCenter({ x: pin.x, y: pin.y });
+                                setMapZoom((z) => (z < 4 ? 5 : z));
+                              }}
+                              className="min-w-0 flex-1 text-left cursor-pointer"
+                            >
+                              <div className="text-xs font-extrabold text-rose-200 truncate">
+                                📌 {pin.label}
+                              </div>
+                            </button>
+                            <div className="text-right shrink-0">
+                              <div className="text-[11px] font-black font-mono tabular-nums text-sky-300">
+                                {approxKm} km
+                              </div>
+                              <div className="text-[10px] text-emerald-400">~{approxMin} min</div>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between gap-1.5">
+                            {onStartAutopilotToDestination ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onStartAutopilotToDestination({
+                                    id: 'custom',
+                                    label: `📌 ${pin.label}`,
+                                    x: pin.x,
+                                    y: pin.y,
+                                    angle: 0,
+                                  })
+                                }
+                                className="rounded-md border border-yellow-400/50 bg-yellow-400/15 hover:bg-yellow-400/30 px-2 py-0.5 text-[10px] font-bold text-yellow-200 cursor-pointer"
+                              >
+                                🤖 Autopilot
+                              </button>
+                            ) : (
+                              <span />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => removeSavedMapPin(pin.id)}
+                              aria-label="Usuń pinezkę"
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Usuń
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {inpostParcels.length > 0 && (regionFilter === 'all' || regionFilter === 'inpost') && selectedCategorySet.size === 0 && !normalizedSearch && (
                   <div className="space-y-1.5 rounded-xl border border-yellow-400/45 bg-yellow-400/10 p-2">
                     <div className="flex items-center justify-between gap-2 px-0.5">
                       <span className="text-[11px] font-black text-yellow-300">
@@ -1936,7 +2726,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                     <div className="space-y-1.5">
                       {inpostParcels.map((parcel, idx) => {
                         const distPx = Math.hypot(parcel.x - playerX, parcel.y - playerY);
-                        const approxKm = +(distPx / 1000).toFixed(1);
+                        const approxKm = +worldPxToKm(distPx).toFixed(1);
                         const approxMin = Math.max(1, Math.round(distPx / 115 / 60));
                         const isSelectedParcel =
                           Boolean(activeTargetPoint) &&
@@ -1964,7 +2754,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                                 <div className="text-[11px] font-black text-emerald-300">
                                   +{parcel.payoutPln} zł
                                 </div>
-                                <div className="text-[10px] text-sky-300">
+                                <div className="text-[10px] font-mono tabular-nums text-sky-300">
                                   {approxKm} km · ~{approxMin}m
                                 </div>
                               </div>
@@ -1991,7 +2781,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                                   }
                                   className="flex-1 rounded-lg bg-yellow-400 hover:bg-yellow-300 px-2 py-1 text-[10px] font-black text-slate-950 cursor-pointer"
                                 >
-                                  🤖 Jedź autopilotem
+                                  🤖 Autopilot
                                 </button>
                               )}
                             </div>
@@ -2002,11 +2792,97 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                   </div>
                 )}
 
-                {filteredLocations.map((loc) => {
+                {/* Filtered Category Results (when multi-select categories or search active) */}
+                {visibleCategoryMarkers.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-black uppercase tracking-wide text-slate-400 px-0.5">
+                      Wyniki na mapie i mini mapce ({visibleCategoryMarkers.length})
+                    </div>
+                    {visibleCategoryMarkers.map((m) => {
+                      const distPx = Math.hypot(m.x - playerX, m.y - playerY);
+                      const approxKm = +worldPxToKm(distPx).toFixed(1);
+                      const approxMin = Math.max(1, Math.round(distPx / (inVehicle ? 115 : 34) / 60));
+                      return (
+                        <div
+                          key={m.id}
+                          className="w-full rounded-xl border border-slate-800/80 hover:border-sky-500/60 bg-slate-950/60 p-2 space-y-1.5 transition"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const customDest: CustomMapDestination = {
+                                x: m.x,
+                                y: m.y,
+                                label: `${m.icon} ${m.label}`,
+                              };
+                              setPendingCustomDest(customDest);
+                              onSelectCustomDestination?.(customDest);
+                              setViewCenter({ x: m.x, y: m.y });
+                              setMapZoom((z) => (z < 4 ? 5.2 : z));
+                            }}
+                            className="w-full text-left flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold text-slate-100 truncate flex items-center gap-1.5">
+                                <span
+                                  className="inline-block w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: m.colorHex }}
+                                />
+                                <span className="truncate">
+                                  {m.icon} {m.label}
+                                </span>
+                              </div>
+                              {m.subtitle && (
+                                <div className="text-[10px] text-slate-400 truncate pl-3.5">
+                                  {m.subtitle}
+                                </div>
+                              )}
+                            </div>
+                            <div className="text-right shrink-0">
+                              <div className="text-[11px] font-black font-mono tabular-nums text-sky-300">
+                                {approxKm} km
+                              </div>
+                              <div className="text-[10px] text-emerald-400">~{approxMin} min</div>
+                            </div>
+                          </button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => addSavedMapPin(m.label, m.x, m.y)}
+                              className="rounded-md border border-rose-400/40 bg-rose-500/15 hover:bg-rose-500/30 px-2 py-0.5 text-[10px] font-bold text-rose-200 cursor-pointer"
+                            >
+                              📌 Zapisz
+                            </button>
+                            {onStartAutopilotToDestination && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPendingCustomDest(null);
+                                  onStartAutopilotToDestination({
+                                    id: m.locationId ?? 'custom',
+                                    label: m.label,
+                                    x: m.x,
+                                    y: m.y,
+                                    angle: 0,
+                                  });
+                                }}
+                                className="rounded-md border border-yellow-400/50 bg-yellow-400/15 hover:bg-yellow-400/30 px-2 py-0.5 text-[10px] font-bold text-yellow-200 cursor-pointer"
+                              >
+                                🤖 Autopilot
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {selectedCategorySet.size === 0 && filteredLocations.map((loc) => {
                   const isActive = !displayedCustomDest && loc.id === activeDestinationId;
                   const distPx = Math.hypot(loc.carParkSpot.x - playerX, loc.carParkSpot.y - playerY);
-                  const approxKm = +(distPx / 1000).toFixed(1);
-                  const approxMin = Math.max(1, Math.round(distPx / 115 / 60));
+                  const approxKm = +worldPxToKm(distPx).toFixed(1);
+                  const approxMin = Math.max(1, Math.round(distPx / (inVehicle ? 115 : 34) / 60));
 
                   return (
                     <div
@@ -2022,7 +2898,8 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                         onClick={() => {
                           setPendingCustomDest(null);
                           onSelectDestination(loc);
-                          onClose();
+                          setViewCenter({ x: loc.carParkSpot.x, y: loc.carParkSpot.y });
+                          setMapZoom((z) => (z < 4 ? 5 : z));
                         }}
                         className="w-full text-left flex items-center justify-between gap-2 cursor-pointer"
                       >
@@ -2033,12 +2910,19 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                           <div className="text-[10px] text-slate-400 truncate">{loc.shortName}</div>
                         </div>
                         <div className="text-right shrink-0">
-                          <div className="text-[11px] font-black text-sky-300">{approxKm} km</div>
+                          <div className="text-[11px] font-black font-mono tabular-nums text-sky-300">{approxKm} km</div>
                           <div className="text-[10px] text-emerald-400">~{approxMin} min</div>
                         </div>
                       </button>
-                      {onStartAutopilotToDestination && (
-                        <div className="flex justify-end">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => addSavedMapPin(loc.name, loc.carParkSpot.x, loc.carParkSpot.y)}
+                          className="rounded-md border border-rose-400/40 bg-rose-500/15 hover:bg-rose-500/30 px-2 py-0.5 text-[10px] font-bold text-rose-200 cursor-pointer"
+                        >
+                          📌 Zapisz
+                        </button>
+                        {onStartAutopilotToDestination && (
                           <button
                             type="button"
                             onClick={() => {
@@ -2055,11 +2939,17 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                           >
                             🤖 Autopilot
                           </button>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
                   );
                 })}
+
+                {visibleCategoryMarkers.length === 0 && filteredLocations.length === 0 && filteredSavedPins.length === 0 && (
+                  <div className="py-8 text-center text-xs text-slate-400">
+                    Brak wyników dla podanych filtrów lub wyszukiwania.
+                  </div>
+                )}
               </div>
             </div>
           </div>

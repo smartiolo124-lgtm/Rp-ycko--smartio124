@@ -251,6 +251,7 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
   const driveStyle: DriveStyle = activeMode.style;
   const [driverStress, setDriverStress] = useState<number>(initialStress);
   const [isParkedStop, setIsParkedStop] = useState<boolean>(false);
+  const [cityPedestriansEnabled, setCityPedestriansEnabled] = useState<boolean>(true);
   const [radioPlaying, setRadioPlaying] = useState<boolean>(false);
   const [radioStationIdx, setRadioStationIdx] = useState<number>(1);
   const [keysUi, setKeysUi] = useState({ left: false, right: false, up: false, down: false });
@@ -301,6 +302,8 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
 
   const cruiseSpeedRef = useRef<number>(cruiseSpeedKmh);
   const isParkedStopRef = useRef<boolean>(isParkedStop);
+  const cityPedestriansEnabledRef = useRef<boolean>(cityPedestriansEnabled);
+  cityPedestriansEnabledRef.current = cityPedestriansEnabled;
   const finishedRef = useRef(false);
   const saveRef = useRef<SaveGame | undefined>(save);
   saveRef.current = save;
@@ -629,20 +632,51 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
         }
       }
 
-      // Gravel shoulders / City Sidewalks / Village Drainage Ditches
+      // Gravel shoulders / City & Village Paved Sidewalks (Chodniki dla pieszych z krawężnikiem i kostką brukową)
       if (isCity) {
-        ctx.fillStyle = atmo.isNight ? '#334155' : '#64748b';
-        ctx.fillRect(roadLeft - 38, 0, roadW + 76, h);
-        ctx.fillStyle = '#94a3b8';
+        const swW = 40;
+        ctx.fillStyle = atmo.isNight ? '#3f4d63' : '#94a3b8';
+        ctx.fillRect(roadLeft - swW, 0, roadW + swW * 2, h);
+        // Paving stone horizontal seams scrolling smoothly
+        const tileCycle = 32;
+        const tileOff = (distM * pxPerM) % tileCycle;
+        ctx.strokeStyle = atmo.isNight ? 'rgba(15, 23, 42, 0.45)' : 'rgba(51, 65, 85, 0.32)';
+        ctx.lineWidth = 1;
+        for (let ty = -tileCycle + tileOff; ty < h + tileCycle; ty += tileCycle) {
+          ctx.beginPath();
+          ctx.moveTo(roadLeft - swW, ty);
+          ctx.lineTo(roadLeft - 4, ty);
+          ctx.moveTo(roadLeft + roadW + 4, ty);
+          ctx.lineTo(roadLeft + roadW + swW, ty);
+          ctx.stroke();
+        }
+        // Raised concrete curbs
+        ctx.fillStyle = atmo.isNight ? '#64748b' : '#cbd5e1';
         ctx.fillRect(roadLeft - 4, 0, 4, h);
         ctx.fillRect(roadLeft + roadW, 0, 4, h);
       } else if (isVillage) {
-        // Przydrożne rowy (drainage ditches) + narrow gravel shoulder
+        // Przydrożne rowy (drainage ditches) + paved village pedestrian sidewalks (chodnik wiejski)
+        const swW = 26;
         ctx.fillStyle = atmo.isNight ? '#111d13' : '#263d21';
-        ctx.fillRect(roadLeft - 28, 0, 14, h);
-        ctx.fillRect(roadLeft + roadW + 14, 0, 14, h);
-        ctx.fillStyle = '#475569';
-        ctx.fillRect(roadLeft - 14, 0, roadW + 28, h);
+        ctx.fillRect(roadLeft - swW - 14, 0, 14, h);
+        ctx.fillRect(roadLeft + roadW + swW, 0, 14, h);
+        ctx.fillStyle = atmo.isNight ? '#3b485c' : '#8b9ab0';
+        ctx.fillRect(roadLeft - swW, 0, roadW + swW * 2, h);
+        const tileCycle = 28;
+        const tileOff = (distM * pxPerM) % tileCycle;
+        ctx.strokeStyle = atmo.isNight ? 'rgba(15, 23, 42, 0.42)' : 'rgba(51, 65, 85, 0.28)';
+        ctx.lineWidth = 1;
+        for (let ty = -tileCycle + tileOff; ty < h + tileCycle; ty += tileCycle) {
+          ctx.beginPath();
+          ctx.moveTo(roadLeft - swW, ty);
+          ctx.lineTo(roadLeft - 3, ty);
+          ctx.moveTo(roadLeft + roadW + 3, ty);
+          ctx.lineTo(roadLeft + roadW + swW, ty);
+          ctx.stroke();
+        }
+        ctx.fillStyle = atmo.isNight ? '#64748b' : '#cbd5e1';
+        ctx.fillRect(roadLeft - 3, 0, 3, h);
+        ctx.fillRect(roadLeft + roadW, 0, 3, h);
       } else {
         ctx.fillStyle = isHighway ? '#2b3648' : '#334155';
         ctx.fillRect(roadLeft - (isHighway ? 26 : 16), 0, roadW + (isHighway ? 52 : 32), h);
@@ -715,40 +749,165 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
         }
       }
 
-      // Periodic Zebra Crosswalk & Traffic Signal in City
+      // Polish Horizontal Pavement Markings (BUS lane, P-8 directional arrows, P-21 hatch zones, P-13 yield triangles)
       if (isCity) {
-        const crossAnchorM = Math.floor(distM / 420) * 420 + 260;
-        const crossScreenY = h * 0.7 - (crossAnchorM - distM) * pxPerM;
-        if (crossScreenY > -60 && crossScreenY < h + 60) {
+        const busAnchorM = Math.floor(distM / 520) * 520 + 180;
+        const busY = h * 0.7 - (busAnchorM - distM) * pxPerM;
+        if (busY > -110 && busY < h + 110) {
+          const laneW = Math.max(26, roadW * 0.22);
+          const bx = roadLeft + roadW - laneW - 5;
+          ctx.fillStyle = 'rgba(180, 83, 9, 0.16)';
+          ctx.fillRect(bx, busY - 65, laneW, 130);
+          // Podwójna żółta linia oddzielająca pas autobusowy
+          ctx.fillStyle = 'rgba(250, 204, 21, 0.92)';
+          ctx.fillRect(bx - 3, busY - 65, 2, 130);
+          ctx.fillRect(bx + 1, busY - 65, 2, 130);
           ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
-          for (let zx = roadLeft + 12; zx < roadLeft + roadW - 16; zx += 16) {
-            ctx.fillRect(zx, crossScreenY - 14, 9, 28);
+          ctx.font = '900 10px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('BUS', bx + laneW * 0.5, busY - 12);
+          ctx.fillText('↑', bx + laneW * 0.5, busY + 14);
+          ctx.textAlign = 'left';
+        }
+        const hatchAnchorM = Math.floor(distM / 640) * 640 + 480;
+        const hy = h * 0.7 - (hatchAnchorM - distM) * pxPerM;
+        if (hy > -60 && hy < h + 60) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(248, 250, 252, 0.84)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(w / 2 - 14, hy - 34, 28, 68);
+          ctx.beginPath();
+          ctx.rect(w / 2 - 13, hy - 33, 26, 66);
+          ctx.clip();
+          for (let dy = hy - 54; dy < hy + 54; dy += 11) {
+            ctx.beginPath();
+            ctx.moveTo(w / 2 - 16, dy);
+            ctx.lineTo(w / 2 + 16, dy + 16);
+            ctx.stroke();
           }
-          // Stop line P-12
-          ctx.fillRect(w / 2 + 4, crossScreenY + 24, roadW / 2 - 12, 4);
-          // Polish traffic light gantry on right curb with S-2 conditional arrow
-          const sigX = roadLeft + roadW + 10;
-          ctx.fillStyle = '#0f172a';
-          ctx.fillRect(sigX, crossScreenY - 20, 18, 40);
-          ctx.fillStyle = currentLight === 'red' ? '#ef4444' : '#3f1d1d';
-          ctx.beginPath();
-          ctx.arc(sigX + 9, crossScreenY - 11, 4, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = currentLight === 'yellow' ? '#facc15' : '#423812';
-          ctx.beginPath();
-          ctx.arc(sigX + 9, crossScreenY, 4, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = currentLight === 'green' ? '#22c55e' : '#14331d';
-          ctx.beginPath();
-          ctx.arc(sigX + 9, crossScreenY + 11, 4, 0, Math.PI * 2);
-          ctx.fill();
-          if (currentLight === 'red') {
-            // S-2 conditional right green arrow
+          ctx.restore();
+        }
+      }
+
+      // Periodic Polish Crosswalks in City (rotating: signalized S-1/S-5, smart LED red anti-slip, school yellow-white P-10, classic D-6)
+      if (isCity) {
+        const crossIndex = Math.floor(distM / 420);
+        const crossAnchorM = crossIndex * 420 + 260;
+        const crossScreenY = h * 0.7 - (crossAnchorM - distM) * pxPerM;
+        if (crossScreenY > -75 && crossScreenY < h + 75) {
+          const variantMod = ((crossIndex % 4) + 4) % 4;
+          const cwMode: 'signalized' | 'unsignalized_smart' | 'school' | 'unsignalized_classic' =
+            variantMod === 0
+              ? 'signalized'
+              : variantMod === 1
+                ? 'unsignalized_smart'
+                : variantMod === 2
+                  ? 'school'
+                  : 'unsignalized_classic';
+
+          if (cwMode === 'unsignalized_smart') {
+            ctx.fillStyle = 'rgba(220, 38, 38, 0.84)';
+            ctx.fillRect(roadLeft + 6, crossScreenY - 18, roadW - 12, 36);
+          }
+
+          let stripeIdx = 0;
+          for (let zx = roadLeft + 12; zx < roadLeft + roadW - 16; zx += 16) {
+            ctx.fillStyle =
+              cwMode === 'school' && stripeIdx % 2 === 0
+                ? 'rgba(250, 204, 21, 0.96)'
+                : 'rgba(248, 250, 252, 0.9)';
+            ctx.fillRect(zx, crossScreenY - 14, 9, 28);
+            stripeIdx++;
+          }
+
+          // P-8 directional lane arrows ahead of crossing
+          ctx.fillStyle = 'rgba(248, 250, 252, 0.78)';
+          ctx.font = '900 13px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('↑↱', w / 2 + roadW * 0.24, crossScreenY + 46);
+          ctx.textAlign = 'left';
+
+          if (cwMode === 'unsignalized_smart') {
+            const pulse = 0.55 + 0.45 * Math.sin(nowMs / 160);
+            for (let lx = roadLeft + 12; lx <= roadLeft + roadW - 12; lx += 18) {
+              ctx.fillStyle = `rgba(255, 255, 255, ${pulse})`;
+              ctx.beginPath();
+              ctx.arc(lx, crossScreenY - 17, 2.2, 0, Math.PI * 2);
+              ctx.arc(lx, crossScreenY + 17, 2.2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            // Central refuge island + yellow bollard + C-9 blue keep-right arrow
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(w / 2 - 6, crossScreenY - 12, 12, 24);
+            ctx.fillStyle = '#f59e0b';
+            ctx.fillRect(w / 2 - 3, crossScreenY - 8, 6, 16);
+            ctx.fillStyle = '#1d4ed8';
+            ctx.beginPath();
+            ctx.arc(w / 2, crossScreenY, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+            // Red speed cushions ahead of crossing
+            ctx.fillStyle = '#b91c1c';
+            ctx.fillRect(w / 2 + roadW * 0.14, crossScreenY + 26, 22, 16);
+            ctx.fillRect(roadLeft + 16, crossScreenY - 42, 22, 16);
+          }
+
+          if (cwMode === 'signalized') {
+            // Stop line P-12 + S-1 + S-2 + S-5 countdown & yellow push button
+            ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+            ctx.fillRect(w / 2 + 4, crossScreenY + 24, roadW / 2 - 12, 4);
+            const sigX = roadLeft + roadW + 10;
             ctx.fillStyle = '#0f172a';
-            ctx.fillRect(sigX + 18, crossScreenY + 5, 13, 13);
-            ctx.fillStyle = '#22c55e';
-            ctx.font = 'bold 10px sans-serif';
-            ctx.fillText('→', sigX + 19, crossScreenY + 15);
+            ctx.fillRect(sigX, crossScreenY - 22, 18, 40);
+            ctx.fillStyle = currentLight === 'red' ? '#ef4444' : '#3f1d1d';
+            ctx.beginPath();
+            ctx.arc(sigX + 9, crossScreenY - 13, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = currentLight === 'yellow' ? '#facc15' : '#423812';
+            ctx.beginPath();
+            ctx.arc(sigX + 9, crossScreenY - 2, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = currentLight === 'green' ? '#22c55e' : '#14331d';
+            ctx.beginPath();
+            ctx.arc(sigX + 9, crossScreenY + 9, 4, 0, Math.PI * 2);
+            ctx.fill();
+            if (currentLight === 'red') {
+              ctx.fillStyle = '#0f172a';
+              ctx.fillRect(sigX + 18, crossScreenY + 4, 13, 13);
+              ctx.fillStyle = '#22c55e';
+              ctx.font = 'bold 10px sans-serif';
+              ctx.fillText('→', sigX + 19, crossScreenY + 14);
+            }
+            // S-5 pedestrian light + yellow push-button box
+            ctx.fillStyle = '#facc15';
+            ctx.fillRect(sigX + 3, crossScreenY + 20, 8, 8);
+            ctx.fillStyle = currentLight === 'red' ? '#22c55e' : '#ef4444';
+            ctx.font = 'bold 8px monospace';
+            ctx.fillText(currentLight === 'red' ? '🚶' : '✋', sigX + 13, crossScreenY + 27);
+          } else {
+            // Fluorescent yellow-green D-6 sign (+ amber flashers for smart / school)
+            const sigX = roadLeft + roadW + 10;
+            ctx.fillStyle = '#eaff00';
+            ctx.fillRect(sigX, crossScreenY - 11, 20, 20);
+            ctx.fillStyle = '#1d4ed8';
+            ctx.fillRect(sigX + 2.5, crossScreenY - 8.5, 15, 15);
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.moveTo(sigX + 10, crossScreenY - 7);
+            ctx.lineTo(sigX + 16, crossScreenY + 5);
+            ctx.lineTo(sigX + 4, crossScreenY + 5);
+            ctx.closePath();
+            ctx.fill();
+            if (cwMode === 'unsignalized_smart' || cwMode === 'school') {
+              const blink = Math.floor(nowMs / 280) % 2 === 0;
+              ctx.fillStyle = blink ? '#facc15' : '#78350f';
+              ctx.beginPath();
+              ctx.arc(sigX + 5, crossScreenY - 15, 3, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = !blink ? '#facc15' : '#78350f';
+              ctx.beginPath();
+              ctx.arc(sigX + 15, crossScreenY - 15, 3, 0, Math.PI * 2);
+              ctx.fill();
+            }
           }
         }
       }
@@ -994,7 +1153,7 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
       }
 
       // 6b. Sidewalk Pedestrians (NPC) reacting to sports/luxury cars, revving, Pops & Bangs, or fast driving
-      if (!isHighway) {
+      if (!isHighway && (!isCity || cityPedestriansEnabledRef.current)) {
         drawTopDownPedestrians(
           ctx,
           pedestrians,
@@ -1002,7 +1161,8 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
           roadLeft,
           roadW,
           pxPerM,
-          nowMs
+          nowMs,
+          { isNight: atmo.isNight, maxVisible: atmo.isNight ? 3 : 12 }
         );
       }
 
@@ -1049,6 +1209,7 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
         plateNumber: activeCar.plateNumber,
         blinkerDir,
         blinkerOn: hazardActive ? true : blinkerBlink,
+        crush: activeCar.damageState ?? null,
       });
 
       // Twin exhaust Pops & Bangs flames + open trunk lid indicator
@@ -1203,15 +1364,58 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
         ctx.fill();
       }
 
-      // Shoulders / Sidewalks
-      ctx.fillStyle = isCity ? (atmo.isNight ? '#334155' : '#64748b') : '#475569';
-      ctx.beginPath();
-      ctx.moveTo(hx - topHalfW * 1.3, horizonY);
-      ctx.lineTo(hx + topHalfW * 1.3, horizonY);
-      ctx.lineTo(bx + botHalfW * 1.16, roadBaseY);
-      ctx.lineTo(bx - botHalfW * 1.16, roadBaseY);
-      ctx.closePath();
-      ctx.fill();
+      // Paved Pedestrian Sidewalks & Curbs in City & Village (Chodniki dla pieszych 2.5D)
+      if (isCity || isVillage) {
+        const swMultTop = isCity ? 1.44 : 1.28;
+        const swMultBot = isCity ? 1.32 : 1.22;
+        ctx.fillStyle = atmo.isNight ? '#3f4d63' : '#94a3b8';
+        ctx.beginPath();
+        ctx.moveTo(hx - topHalfW * swMultTop, horizonY);
+        ctx.lineTo(hx + topHalfW * swMultTop, horizonY);
+        ctx.lineTo(bx + botHalfW * swMultBot, roadBaseY);
+        ctx.lineTo(bx - botHalfW * swMultBot, roadBaseY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Perspective sidewalk paving slab seams
+        const slabPhase = (((distM * 0.09) % 1) + 1) % 1;
+        ctx.strokeStyle = atmo.isNight ? 'rgba(15, 23, 42, 0.42)' : 'rgba(51, 65, 85, 0.28)';
+        ctx.lineWidth = 1.2;
+        for (let i = 0; i < 9; i++) {
+          const t0 = Math.max(0.03, (i + (1 - slabPhase)) / 9);
+          const d0 = t0 * t0;
+          const sy = horizonY + (roadBaseY - horizonY) * d0;
+          const scx = hx + (bx - hx) * d0;
+          const roadHw = topHalfW + (botHalfW - topHalfW) * d0;
+          const outerHw = topHalfW * swMultTop + (botHalfW * swMultBot - topHalfW * swMultTop) * d0;
+          ctx.beginPath();
+          ctx.moveTo(scx - outerHw, sy);
+          ctx.lineTo(scx - roadHw, sy);
+          ctx.moveTo(scx + roadHw, sy);
+          ctx.lineTo(scx + outerHw, sy);
+          ctx.stroke();
+        }
+
+        // Crisp concrete curbs separating sidewalk from asphalt
+        ctx.strokeStyle = atmo.isNight ? '#64748b' : '#cbd5e1';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(hx - topHalfW * 1.03, horizonY);
+        ctx.lineTo(bx - botHalfW * 1.03, roadBaseY);
+        ctx.moveTo(hx + topHalfW * 1.03, horizonY);
+        ctx.lineTo(bx + botHalfW * 1.03, roadBaseY);
+        ctx.stroke();
+      } else {
+        // Highway / National shoulders
+        ctx.fillStyle = '#475569';
+        ctx.beginPath();
+        ctx.moveTo(hx - topHalfW * 1.3, horizonY);
+        ctx.lineTo(hx + topHalfW * 1.3, horizonY);
+        ctx.lineTo(bx + botHalfW * 1.16, roadBaseY);
+        ctx.lineTo(bx - botHalfW * 1.16, roadBaseY);
+        ctx.closePath();
+        ctx.fill();
+      }
 
       // Asphalt surface
       ctx.fillStyle = '#1e293b';
@@ -1337,9 +1541,10 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
         }
       }
 
-      // 6. 2.5D City Zebra Crosswalk & Polish Traffic Signal
+      // 6. 2.5D City Polish Crosswalks (alternating signalized S-1/S-2, smart LED red carpet + solar D-6, school yellow-white P-10, classic D-6)
       if (isCity) {
-        const crossAnchorM = Math.floor(distM / 420) * 420 + 260;
+        const crossIndex = Math.floor(distM / 420);
+        const crossAnchorM = crossIndex * 420 + 260;
         const relM = crossAnchorM - distM;
         if (relM > 3 && relM < 135) {
           const p = 1 - relM / 135;
@@ -1348,36 +1553,66 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
           const ccx = hx + (bx - hx) * t;
           const hw = topHalfW + (botHalfW - topHalfW) * t;
           const sc = 0.25 + t * 0.95;
+          const variantMod = ((crossIndex % 4) + 4) % 4;
+          const cwMode = variantMod === 0 ? 'signalized' : variantMod === 1 ? 'smart' : variantMod === 2 ? 'school' : 'classic';
 
-          ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
+          if (cwMode === 'smart') {
+            ctx.fillStyle = 'rgba(220, 38, 38, 0.84)';
+            ctx.fillRect(ccx - hw * 0.92, cy - 4.5 * sc, hw * 1.84, 11 * sc);
+          }
+
+          let sIdx = 0;
           for (let s = -4; s <= 4; s++) {
             const sx = ccx + (s / 5) * hw * 0.86;
+            ctx.fillStyle = cwMode === 'school' && sIdx % 2 === 0 ? 'rgba(250, 204, 21, 0.95)' : 'rgba(248, 250, 252, 0.9)';
             ctx.fillRect(sx - 3 * sc, cy - 3 * sc, 6 * sc, 8 * sc);
+            sIdx++;
           }
 
           const tx = ccx + hw * 1.12;
           ctx.fillStyle = '#475569';
           ctx.fillRect(tx - 2 * sc, cy - 52 * sc, 4 * sc, 52 * sc);
-          ctx.fillStyle = '#0f172a';
-          ctx.fillRect(tx - 8 * sc, cy - 54 * sc, 16 * sc, 34 * sc);
-          ctx.fillStyle = currentLight === 'red' ? '#ef4444' : '#3f1d1d';
-          ctx.beginPath();
-          ctx.arc(tx, cy - 46 * sc, 3.5 * sc, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = currentLight === 'yellow' ? '#facc15' : '#423812';
-          ctx.beginPath();
-          ctx.arc(tx, cy - 37 * sc, 3.5 * sc, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = currentLight === 'green' ? '#22c55e' : '#14331d';
-          ctx.beginPath();
-          ctx.arc(tx, cy - 28 * sc, 3.5 * sc, 0, Math.PI * 2);
-          ctx.fill();
-          if (currentLight === 'red') {
+
+          if (cwMode === 'signalized') {
+            ctx.fillStyle = '#facc15';
+            ctx.fillRect(tx - 2.5 * sc, cy - 22 * sc, 5 * sc, 6 * sc);
             ctx.fillStyle = '#0f172a';
-            ctx.fillRect(tx + 9 * sc, cy - 34 * sc, 12 * sc, 12 * sc);
-            ctx.fillStyle = '#22c55e';
-            ctx.font = `bold ${Math.max(8, Math.round(10 * sc))}px sans-serif`;
-            ctx.fillText('→', tx + 11 * sc, cy - 24 * sc);
+            ctx.fillRect(tx - 8 * sc, cy - 54 * sc, 16 * sc, 34 * sc);
+            ctx.fillStyle = currentLight === 'red' ? '#ef4444' : '#3f1d1d';
+            ctx.beginPath();
+            ctx.arc(tx, cy - 46 * sc, 3.5 * sc, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = currentLight === 'yellow' ? '#facc15' : '#423812';
+            ctx.beginPath();
+            ctx.arc(tx, cy - 37 * sc, 3.5 * sc, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = currentLight === 'green' ? '#22c55e' : '#14331d';
+            ctx.beginPath();
+            ctx.arc(tx, cy - 28 * sc, 3.5 * sc, 0, Math.PI * 2);
+            ctx.fill();
+            if (currentLight === 'red') {
+              ctx.fillStyle = '#0f172a';
+              ctx.fillRect(tx + 9 * sc, cy - 34 * sc, 12 * sc, 12 * sc);
+              ctx.fillStyle = '#22c55e';
+              ctx.font = `bold ${Math.max(8, Math.round(10 * sc))}px sans-serif`;
+              ctx.fillText('→', tx + 11 * sc, cy - 24 * sc);
+            }
+          } else {
+            ctx.fillStyle = '#eaff00';
+            ctx.fillRect(tx - 9 * sc, cy - 50 * sc, 18 * sc, 18 * sc);
+            ctx.fillStyle = '#1d4ed8';
+            ctx.fillRect(tx - 6.5 * sc, cy - 47.5 * sc, 13 * sc, 13 * sc);
+            if (cwMode === 'smart' || cwMode === 'school') {
+              const blink = Math.floor(nowMs / 280) % 2 === 0;
+              ctx.fillStyle = blink ? '#facc15' : '#422006';
+              ctx.beginPath();
+              ctx.arc(tx - 4 * sc, cy - 54 * sc, 2.6 * sc, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = !blink ? '#facc15' : '#422006';
+              ctx.beginPath();
+              ctx.arc(tx + 4 * sc, cy - 54 * sc, 2.6 * sc, 0, Math.PI * 2);
+              ctx.fill();
+            }
           }
         }
       }
@@ -1539,7 +1774,7 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
       }
 
       // 7b. 2.5D Pedestrians on sidewalks reacting to the car
-      if (!isHighway) {
+      if (!isHighway && (!isCity || cityPedestriansEnabledRef.current)) {
         draw25DPedestrians(
           ctx,
           pedestrians,
@@ -1549,7 +1784,10 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
           roadBaseY,
           topHalfW,
           botHalfW,
-          nowMs
+          nowMs,
+          nowMs,
+          false,
+          { isNight: atmo.isNight, maxVisible: atmo.isNight ? 3 : 12 }
         );
       }
 
@@ -2346,6 +2584,21 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
                 <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 <span>Brak Kat. B</span>
               </div>
+            )}
+
+            {roadType === 'city' && (
+              <button
+                type="button"
+                onClick={() => setCityPedestriansEnabled((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold cursor-pointer transition-colors ${
+                  cityPedestriansEnabled
+                    ? 'border-sky-400/50 bg-sky-950/75 text-sky-200 hover:bg-sky-900/80'
+                    : 'border-slate-600 bg-slate-800/85 text-slate-400 hover:bg-slate-700'
+                }`}
+                title="Włącz/wyłącz pieszych i dzieci w mieście"
+              >
+                <span>🚶 Piesi: {cityPedestriansEnabled ? 'WŁ' : 'WYŁ'}</span>
+              </button>
             )}
 
             <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#151a24] px-2.5 py-0.5 text-[11px]">

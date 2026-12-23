@@ -1265,8 +1265,11 @@ const RANDOM_POLISH_SURNAMES: Array<[string, string]> = [
   ['Tomaszewski', 'Tomaszewska'],
 ];
 
-export function generateRandomPolishName(): { firstName: string; lastName: string } {
-  const isFemale = Math.random() < 0.45;
+export function generateRandomPolishName(gender?: 'male' | 'female'): {
+  firstName: string;
+  lastName: string;
+} {
+  const isFemale = gender ? gender === 'female' : Math.random() < 0.45;
   const firstPool = isFemale ? RANDOM_FEMALE_FIRST_NAMES : RANDOM_MALE_FIRST_NAMES;
   const firstName = firstPool[Math.floor(Math.random() * firstPool.length)];
   const surnamePair = RANDOM_POLISH_SURNAMES[Math.floor(Math.random() * RANDOM_POLISH_SURNAMES.length)];

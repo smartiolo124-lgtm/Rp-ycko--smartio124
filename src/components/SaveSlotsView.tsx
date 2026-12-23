@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Briefcase, Building2, Car, Check, Dices, Download, GraduationCap, MapPin, Palette, Play, Plus, RefreshCw, RotateCcw, Save, Sparkles, Upload, Users } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Briefcase, Building2, Car, Check, Dices, Download, GraduationCap, Heart, Loader2, MapPin, Palette, Play, Plus, RefreshCw, RotateCcw, Save, Settings, Sparkles, Upload, Users } from 'lucide-react';
 import {
   computeStartingPreview,
   DRIVING_LICENSE_CATEGORIES,
@@ -32,7 +32,7 @@ import {
   PARENT_EMPLOYMENT_STATUS_LABELS,
 } from '../game/familySystem';
 import { getNetWorth, getTotalBankDebt, getTotalFamilyDebt } from '../game/engine';
-import { STARTING_MOOD_OPTIONS } from '../game/happiness';
+import { getHappinessStageInfo, STARTING_MOOD_OPTIONS } from '../game/happiness';
 import { MODULAR_BOTTOMS, MODULAR_SHOES, MODULAR_TOPS } from '../game/mallAndWardrobe';
 import { exportSlotToJson, parseImportedSlotJson } from '../game/storage';
 import { getDeathReasonLabelPL, loadDeathArchive } from '../game/deathArchive';
@@ -78,6 +78,7 @@ interface SaveSlotsViewProps {
   onImportSlot: (slotId: SlotId, save: SaveGame) => void;
   onResetSlot: (slotId: SlotId) => void;
   onManualSave?: () => void;
+  onOpenSettings?: () => void;
 }
 
 const MONTHS_PL = [
@@ -107,8 +108,12 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
   onImportSlot,
   onResetSlot,
   onManualSave,
+  onOpenSettings,
 }) => {
   const [creatingSlot, setCreatingSlot] = useState<SlotId | null>(null);
+  const [startSection, setStartSection] = useState<'all' | 'continue' | 'new'>('all');
+  const [isLaunching, setIsLaunching] = useState(false);
+  const launchTimerRef = useRef<number | null>(null);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [familyRelation, setFamilyRelation] = useState<FamilyRelationId>('normalne');
@@ -150,9 +155,18 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     return appearanceFromPreset(chosen.id);
   };
 
-  const rollStartFate = (alsoRollName = false) => {
+  useEffect(() => {
+    return () => {
+      if (launchTimerRef.current !== null) {
+        window.clearTimeout(launchTimerRef.current);
+      }
+    };
+  }, []);
+
+  const rollStartFate = (alsoRollName = false, preferredGender?: 'male' | 'female') => {
     const rolled = randomizeStartProfileSetup();
-    const generated = alsoRollName ? generateRandomPolishName() : null;
+    const targetGender = preferredGender ?? appearance.gender;
+    const generated = alsoRollName ? generateRandomPolishName(targetGender) : null;
     const targetName = generated
       ? `${generated.firstName} ${generated.lastName}`
       : `${firstName.trim()} ${lastName.trim()}`.trim();
@@ -172,9 +186,32 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     if (generated) {
       setFirstName(generated.firstName);
       setLastName(generated.lastName);
-      setAppearance(pickPresetMatchingName(generated.firstName));
+      const genderPool = CHARACTER_PRESETS.filter((p) => p.gender === targetGender);
+      const chosenPreset =
+        genderPool[Math.floor(Math.random() * genderPool.length)] ?? CHARACTER_PRESETS[0];
+      setAppearance(appearanceFromPreset(chosenPreset.id));
     }
     setNotice(null);
+  };
+
+  const handleSelectGender = (gender: 'male' | 'female') => {
+    setAppearance((prev) => {
+      if (prev.gender === gender) return prev;
+      const pool = CHARACTER_PRESETS.filter((p) => p.gender === gender);
+      const fallback = pool[0];
+      if (fallback) {
+        return {
+          ...prev,
+          gender,
+          presetId: fallback.id,
+          hairStyle: fallback.hairStyle,
+        };
+      }
+      return { ...prev, gender };
+    });
+    const generated = generateRandomPolishName(gender);
+    setFirstName(generated.firstName);
+    setLastName(generated.lastName);
   };
 
   const handleStartCreate = (slotId: SlotId) => {
@@ -186,14 +223,13 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     setStartSchoolMode('later');
     setSelectedSchoolTrack('technikum');
     setSelectedSchoolProgramId(getSecondaryProgramsByTrack('technikum')[0]?.id ?? '');
-    rollStartFate(true);
+    rollStartFate(true, appearance.gender);
   };
 
   const handleRandomizeName = () => {
-    const generated = generateRandomPolishName();
+    const generated = generateRandomPolishName(appearance.gender);
     setFirstName(generated.firstName);
     setLastName(generated.lastName);
-    setAppearance(pickPresetMatchingName(generated.firstName));
     const famGen = generateRandomFamilyProfile({
       playerAge: FIXED_STARTING_AGE,
       playerName: `${generated.firstName} ${generated.lastName}`,
@@ -246,7 +282,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
 
   const handleSubmitCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!creatingSlot) return;
+    if (!creatingSlot || isLaunching) return;
     const trimmedFirst = firstName.trim();
     const trimmedLast = lastName.trim();
     if (!trimmedFirst) {
@@ -276,21 +312,35 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
             : trimmedLast,
       },
     };
-    onCreateSlot(
-      creatingSlot,
-      fullName,
-      FIXED_STARTING_AGE,
-      {
-        ...currentPreferences,
-        familyProfile: alignedFamily,
-      },
-      9,
-      birthMonth,
-      birthDay,
-      startingMood
-    );
-    setCreatingSlot(null);
+    const slotToLaunch = creatingSlot;
+    const prefsToLaunch: CharacterStartPreferences = {
+      ...currentPreferences,
+      familyProfile: alignedFamily,
+    };
+    const birthM = birthMonth;
+    const birthD = birthDay;
+    const moodToLaunch = startingMood;
+
     setNotice(null);
+    setIsLaunching(true);
+    if (launchTimerRef.current !== null) {
+      window.clearTimeout(launchTimerRef.current);
+    }
+    launchTimerRef.current = window.setTimeout(() => {
+      launchTimerRef.current = null;
+      setIsLaunching(false);
+      onCreateSlot(
+        slotToLaunch,
+        fullName,
+        FIXED_STARTING_AGE,
+        prefsToLaunch,
+        9,
+        birthM,
+        birthD,
+        moodToLaunch
+      );
+      setCreatingSlot(null);
+    }, 1800);
   };
 
   const handleExport = (save: SaveGame) => {
@@ -325,12 +375,14 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
   };
 
   const slotIds: SlotId[] = [1, 2, 3];
+  const savedSlotsCount = slotIds.filter((id) => Boolean(store.slots[id])).length;
+  const firstEmptySlot = slotIds.find((id) => !store.slots[id]) ?? 1;
 
   return (
     <div
       className={
         isFullScreen
-          ? 'min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-6 py-10 md:px-12'
+          ? 'min-h-screen bg-[#070b0a] text-slate-100 px-4 py-7 sm:px-8 lg:px-12'
           : 'space-y-8'
       }
     >
@@ -342,26 +394,40 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
         onChange={handleFileChange}
       />
 
-      <div className={isFullScreen ? 'mx-auto max-w-6xl space-y-10' : 'space-y-8'}>
+      <div className={isFullScreen ? 'mx-auto max-w-6xl space-y-8' : 'space-y-8'}>
         {/* Header */}
-        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between border-b border-slate-200 dark:border-slate-800 pb-6">
-          <div className="space-y-2 max-w-2xl">
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between border-b border-slate-800/90 pb-5">
+          <div className="space-y-1.5 max-w-2xl">
+            <p className="text-xs font-medium text-emerald-400">
               {isFullScreen
-                ? 'Kapitał Życia · Symulator Dorastania, Finansów i Motoryzacji 3D'
-                : 'Zarządzanie zapisami · Pamięć przeglądarki (localStorage)'}
+                ? 'MY LIFE LAB · Symulator Życia'
+                : 'Zarządzanie zapisami · Pamięć przeglądarki'}
             </p>
-            <h1 className="font-display text-3xl md:text-4xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-              {isFullScreen ? 'Wybierz slot i stwórz własną historię od zera' : 'Zapisy gry i 3 niezależne sloty'}
+            <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-white">
+              {isFullScreen
+                ? creatingSlot
+                  ? `Nowa kariera · Slot ${creatingSlot}`
+                  : 'Kontynuuj życie lub rozpocznij nową karierę'
+                : 'Zapisy gry i 3 niezależne sloty'}
             </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Każda nowa postać zaczyna w wieku 14 lat świeżo po ukończeniu 8. klasy, z wylosowanymi relacjami rodzinnymi, majątkiem domu, autem rodziców, ekipą znajomych oraz nastrojem. Wybór szkoły średniej i kierunku otwiera się przy pierwszym podejściu do szkoły na mapie.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {onChangeTheme && (
-              <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1">
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="Ustawienia ogólne"
+                title="Ustawienia ogólne"
+                className="inline-flex h-11 items-center gap-2 rounded-xl border border-emerald-500/40 bg-slate-900/90 hover:bg-slate-800 hover:border-emerald-400 px-4 py-2 text-xs font-semibold text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Settings className="w-4 h-4 text-emerald-400" />
+                <span>Ustawienia</span>
+              </button>
+            )}
+
+            {onChangeTheme && !onOpenSettings && (
+              <div className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 p-1">
                 <Palette className="w-3.5 h-3.5 text-slate-400 ml-1.5" />
                 {THEME_OPTIONS.map((opt) => (
                   <button
@@ -370,8 +436,8 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                     onClick={() => onChangeTheme(opt.id)}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                       theme === opt.id
-                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-400 hover:text-slate-100'
                     }`}
                   >
                     {opt.label}
@@ -387,7 +453,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                   onManualSave();
                   setNotice({ type: 'ok', text: 'Zapisano aktualny stan gry ręcznie.' });
                 }}
-                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 dark:bg-slate-100 px-4 py-2 text-xs font-medium text-white dark:text-slate-900 hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Save className="w-4 h-4" />
                 Zapisz teraz
@@ -395,6 +461,70 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
             )}
           </div>
         </div>
+
+        {/* Full-screen primary two-choice hub */}
+        {isFullScreen && !creatingSlot && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <button
+              type="button"
+              onClick={() => {
+                setStartSection('continue');
+                const firstAlive = slotIds.find((id) => {
+                  const s = store.slots[id];
+                  return s && !s.careerEnded;
+                });
+                if (firstAlive && savedSlotsCount === 1) {
+                  onSelectSlot(firstAlive);
+                }
+              }}
+              className={`group text-left rounded-2xl border p-6 transition-all cursor-pointer flex flex-col justify-between gap-4 ${
+                startSection === 'continue'
+                  ? 'border-emerald-400 bg-emerald-950/30'
+                  : 'border-slate-800 bg-slate-900/80 hover:border-emerald-500/60 hover:bg-slate-900'
+              }`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-2 text-emerald-400 font-semibold text-sm">
+                    <Play className="w-4 h-4" />
+                    Kontynuuj zapisane życie
+                  </span>
+                  <span className="font-mono text-xs text-slate-400 tabular-nums">
+                    {savedSlotsCount} / 3
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Wróć do istniejącej postaci — podgląd wieku, ukończonej szkoły, majątku, aktualnej pracy i stanu emocji poniżej.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-emerald-300 group-hover:translate-x-0.5 transition-transform">
+                {savedSlotsCount > 0 ? 'Wybierz zapisaną postać poniżej →' : 'Brak zapisanych postaci'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setStartSection('new');
+                handleStartCreate(firstEmptySlot);
+              }}
+              className="group text-left rounded-2xl border border-emerald-500/50 bg-gradient-to-br from-emerald-950/70 via-slate-900/90 to-slate-900 p-6 hover:border-emerald-400 transition-all cursor-pointer flex flex-col justify-between gap-4"
+            >
+              <div className="space-y-1.5">
+                <span className="inline-flex items-center gap-2 text-white font-semibold text-sm">
+                  <Plus className="w-4 h-4 text-emerald-400" />
+                  Rozpocznij nową karierę
+                </span>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Wybierz płeć, imię i nazwisko, wygląd postaci, szkołę, prawo jazdy, relacje rodzinne oraz startowe samopoczucie.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-emerald-300 group-hover:translate-x-0.5 transition-transform">
+                Otwórz kreator postaci (Slot {firstEmptySlot}) →
+              </span>
+            </button>
+          </div>
+        )}
 
         {notice && (
           <div
@@ -462,30 +592,36 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
             const eduLabel = save.secondarySchoolProgramName
               ? save.secondarySchoolProgramName
               : getEducationOption(save.startPreferences?.education).shortLabel;
-            const statusText = save.schoolEnrollmentPending
-              ? 'Po 8. klasie · rekrutacja do szkoły'
+            const schoolStatusLabel = save.inSchool
+              ? `W trakcie: ${eduLabel} (kl. ${save.schoolYear})`
+              : save.graduatedHighSchool
+                ? `Ukończona: ${eduLabel}`
+                : save.schoolEnrollmentPending
+                  ? 'Po 8. klasie (wybór szkoły)'
+                  : 'Bez ukończonej szkoły średniej';
+            const jobStatusLabel = job
+              ? job.title
               : save.inSchool
-                ? `${eduLabel} (klasa ${save.schoolYear}) · śr. ${save.grades.toFixed(2)}`
-                : job
-                  ? job.title
-                  : `${eduLabel} · szuka pracy`;
+                ? 'Uczeń (brak pracy)'
+                : 'Bezrobotny';
+            const moodInfo = getHappinessStageInfo(save.happiness ?? 50);
 
             return (
               <div
                 key={slotId}
-                className={`flex flex-col justify-between rounded-xl border bg-white dark:bg-slate-900 p-6 transition-colors ${
+                className={`flex flex-col justify-between rounded-2xl border bg-slate-900/90 p-5 sm:p-6 transition-colors ${
                   isActive
-                    ? 'border-slate-900 dark:border-slate-100'
-                    : 'border-slate-200 dark:border-slate-800'
+                    ? 'border-emerald-500/80'
+                    : 'border-slate-800 hover:border-slate-700'
                 }`}
               >
-                <div className="space-y-5">
-                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                    <span className="font-mono font-medium text-slate-900 dark:text-slate-100">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between text-xs text-slate-400">
+                    <span className="font-mono font-medium text-emerald-400">
                       Slot {slotId} {isActive ? '· Aktywny' : ''}
                     </span>
                     <span className="font-mono tabular-nums">
-                      Zapis: {new Date(save.lastSavedAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}
+                      {new Date(save.lastSavedAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}
                     </span>
                   </div>
 
@@ -493,61 +629,72 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                     <SaveCharacterAvatar
                       save={save}
                       variant="portrait"
-                      className="h-12 w-12 rounded-lg border border-slate-200 dark:border-slate-700"
+                      className="h-14 w-14 rounded-xl border border-slate-700 shrink-0"
                     />
                     <div className="min-w-0">
-                      <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      <h2 className="font-display text-xl font-semibold text-white truncate">
                         {save.playerName}
                       </h2>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      <p className="text-xs text-slate-400 truncate font-mono tabular-nums">
                         {age.years} lat, {age.months} mies. · {formatDatePL(save.currentDate)}
+                      </p>
+                      <p className="text-[11px] font-medium text-emerald-300 mt-0.5 truncate">
+                        {moodInfo.emoji} {moodInfo.label} ({Math.round(save.happiness ?? 50)}%)
                       </p>
                     </div>
                   </div>
 
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-b border-slate-100 dark:border-slate-800 text-sm">
-                    <div className="flex items-center justify-between py-2.5">
-                      <span className="text-slate-500 dark:text-slate-400">Konto w Banku</span>
-                      <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                        {formatPLN(typeof save.bankBalance === 'number' ? save.bankBalance : save.balance)}
+                  <div className="divide-y divide-slate-800 border-t border-b border-slate-800 text-xs sm:text-[13px]">
+                    <div className="flex items-center justify-between py-2 gap-3">
+                      <span className="text-slate-400 inline-flex items-center gap-1.5 shrink-0">
+                        <GraduationCap className="w-3.5 h-3.5 text-amber-400" />
+                        Szkoła
+                      </span>
+                      <span className="text-right font-medium text-slate-200 truncate">
+                        {schoolStatusLabel}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between py-2.5">
-                      <span className="text-slate-500 dark:text-slate-400">Gotówka w portfelu</span>
-                      <span className="font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                        {formatPLN(save.cashBalance ?? 0)}
+                    <div className="flex items-center justify-between py-2 gap-3">
+                      <span className="text-slate-400 inline-flex items-center gap-1.5 shrink-0">
+                        <Briefcase className="w-3.5 h-3.5 text-sky-400" />
+                        Praca
+                      </span>
+                      <span className="text-right font-medium text-slate-200 truncate">
+                        {jobStatusLabel}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between py-2.5">
-                      <span className="text-slate-500 dark:text-slate-400">Majątek netto</span>
+                    <div className="flex items-center justify-between py-2">
+                      <span className="text-slate-400">Majątek netto</span>
                       <span
-                        className={`font-mono font-medium tabular-nums ${
-                          netWorth >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
+                        className={`font-mono font-semibold tabular-nums ${
+                          netWorth >= 0 ? 'text-emerald-400' : 'text-rose-400'
                         }`}
                       >
                         {formatPLN(netWorth)}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between py-2.5">
-                      <span className="text-slate-500 dark:text-slate-400">Zadłużenie</span>
-                      <span
-                        className={`font-mono tabular-nums ${
-                          totalDebt > 0 ? 'text-red-600 dark:text-red-400 font-medium' : 'text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        {formatPLN(totalDebt)}
+                    <div className="flex items-center justify-between py-2">
+                      <span className="text-slate-400">Bank / Gotówka</span>
+                      <span className="font-mono text-xs tabular-nums text-slate-300">
+                        {formatPLN(typeof save.bankBalance === 'number' ? save.bankBalance : save.balance)} / {formatPLN(save.cashBalance ?? 0)}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between py-2.5 gap-3">
-                      <span className="text-slate-500 dark:text-slate-400 shrink-0">Status</span>
-                      {save.careerEnded ? (
-                        <span className="text-right font-bold text-rose-600 dark:text-rose-400 truncate">
-                          ☠️ ZGON — {save.careerEnded.causeLabel || getDeathReasonLabelPL(save.careerEnded.reason)}
+                    {totalDebt > 0 && (
+                      <div className="flex items-center justify-between py-2">
+                        <span className="text-slate-400">Zadłużenie</span>
+                        <span className="font-mono tabular-nums text-rose-400 font-medium">
+                          {formatPLN(totalDebt)}
                         </span>
-                      ) : (
-                        <span className="text-right text-slate-800 dark:text-slate-200 truncate">{statusText}</span>
-                      )}
-                    </div>
+                      </div>
+                    )}
+                    {save.careerEnded && (
+                      <div className="flex items-center justify-between py-2 gap-3">
+                        <span className="text-slate-400 shrink-0">Status</span>
+                        <span className="text-right font-bold text-rose-400 truncate">
+                          ZGON — {save.careerEnded.causeLabel || getDeathReasonLabelPL(save.careerEnded.reason)}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -799,10 +946,10 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                           <button
                             key={g.id}
                             type="button"
-                            onClick={() => setAppearance((prev) => ({ ...prev, gender: g.id }))}
-                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                            onClick={() => handleSelectGender(g.id)}
+                            className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
                               appearance.gender === g.id
-                                ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                                ? 'bg-emerald-600 text-white'
                                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                             }`}
                           >
@@ -1095,11 +1242,25 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                     </div>
 
                     {selectedSchoolProgram && (
-                      <p className="text-xs font-medium text-amber-800 dark:text-amber-300">
-                        {startSchoolMode === 'graduated'
-                          ? `Pominięto naukę — zaczynasz jako absolwent: ${selectedSchoolProgram.trackLabel} · ${selectedSchoolProgram.name}. Dyplom pojawi się od razu w aplikacji Dokumenty.`
-                          : `Startujesz od razu w 1. klasie: ${selectedSchoolProgram.trackLabel} · ${selectedSchoolProgram.name}.`}
-                      </p>
+                      <div className="rounded-xl border border-emerald-500/40 bg-gradient-to-r from-emerald-950/60 via-slate-900 to-slate-900 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div className="space-y-0.5 min-w-0">
+                          <p className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                            <GraduationCap className="w-4 h-4 shrink-0" />
+                            Sceneria szkoły: {selectedSchoolProgram.trackLabel} · {selectedSchoolProgram.name}
+                          </p>
+                          <p className="text-xs text-slate-300">
+                            {startSchoolMode === 'graduated'
+                              ? 'Ukończona od razu — dyplom trafi do Dokumentów bez konieczności chodzenia na lekcje.'
+                              : 'Rozpoczynasz naukę w 1. klasie wybranego kierunku.'}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-right shrink-0">
+                          <span className="block text-[10px] text-slate-400">Wiek gracza w scenerii</span>
+                          <span className="font-mono text-sm font-bold text-white tabular-nums">
+                            {FIXED_STARTING_AGE} lat
+                          </span>
+                        </div>
+                      </div>
                     )}
                   </div>
                 )}
@@ -1417,27 +1578,46 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-1.5 md:col-span-2">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2.5 md:col-span-2">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Wylosowane samopoczucie startowe
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                      <Heart className="w-3.5 h-3.5 text-emerald-500" />
+                      Wybierz samopoczucie startowe (od depresji do uśmiechniętego)
                     </p>
-                    <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                      {moodOpt.initialValue ?? 35}%
+                    <span className="font-mono text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                      {moodOpt.emoji} {moodOpt.title}
                     </span>
                   </div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    {moodOpt.emoji} {moodOpt.title}
-                  </p>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{moodOpt.subtitle}</p>
-                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800">
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-sky-500 transition-all"
-                        style={{ width: `${moodOpt.initialValue ?? 35}%` }}
-                      />
-                    </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
+                    {STARTING_MOOD_OPTIONS.filter((m) => m.id !== 'random').map((m) => {
+                      const active = startingMood === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() =>
+                            setStartingMood(m.id as Exclude<StartingHappinessMood, 'random'>)
+                          }
+                          className={`rounded-lg border px-2 py-2 text-center transition-all cursor-pointer ${
+                            active
+                              ? 'border-emerald-500 bg-emerald-600/20 text-slate-900 dark:text-white ring-1 ring-emerald-500'
+                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:border-slate-400'
+                          }`}
+                        >
+                          <span className="block text-base leading-none">{m.emoji}</span>
+                          <span className="block text-[10px] font-semibold mt-1 truncate">
+                            {m.title.split(' (')[0]}
+                          </span>
+                          <span className="block font-mono text-[10px] text-slate-500 tabular-nums">
+                            {m.initialValue}%
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
+                    {moodOpt.subtitle}
+                  </p>
                 </div>
               </div>
             </section>
@@ -1481,28 +1661,42 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => rollStartFate(true)}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-              >
-                <RefreshCw className="w-4 h-4" />
-                Wylosuj wszystko od nowa
-              </button>
-              <div className="flex flex-wrap items-center gap-3">
+            <div className="space-y-4 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <button
                   type="button"
+                  disabled={isLaunching}
+                  onClick={() => rollStartFate(true, appearance.gender)}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Wylosuj wszystko od nowa
+                </button>
+                <button
+                  type="button"
+                  disabled={isLaunching}
                   onClick={() => setCreatingSlot(null)}
-                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                  className="rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 >
                   Anuluj
                 </button>
+              </div>
+
+              {/* Centered Green Launch Button with small white spinner (1.8s) */}
+              <div className="flex justify-center pt-2 pb-1">
                 <button
                   type="submit"
-                  className="rounded-lg bg-slate-900 dark:bg-slate-100 px-5 py-2.5 text-sm font-medium text-white dark:text-slate-900 hover:opacity-90 cursor-pointer whitespace-nowrap"
+                  disabled={isLaunching}
+                  className="inline-flex min-w-[240px] min-h-[52px] items-center justify-center gap-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] disabled:bg-emerald-700 disabled:cursor-wait px-8 py-3.5 text-base font-bold text-white shadow-lg shadow-emerald-950/50 transition-all cursor-pointer whitespace-nowrap"
                 >
-                  Stwórz 14-latka i zacznij grę
+                  {isLaunching ? (
+                    <>
+                      <Loader2 className="h-5 w-5 animate-spin text-white" />
+                      <span>Rozpoczynanie...</span>
+                    </>
+                  ) : (
+                    <span>Rozpocznij Karierę</span>
+                  )}
                 </button>
               </div>
             </div>

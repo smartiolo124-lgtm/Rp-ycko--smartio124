@@ -22,7 +22,6 @@ import {
   Image,
   KeyRound,
   Landmark,
-  Lock,
   Maximize2,
   MessageCircle,
   Minimize2,
@@ -53,7 +52,6 @@ import {
   getPendingCourtCases,
   getPlayerLocationZone,
   getUnpaidCourtFines,
-  getUnreadSmugglingOffersCount,
   isPhoneConfiscatedInPrison,
   setPhoneChargingState,
 } from '../game/engine';
@@ -80,7 +78,6 @@ import { getUnreadBankAmlCount } from '../game/bankAmlSystem';
 import { PhoneBankApp } from './phone/PhoneBankApp';
 import { PhoneBrowserShowroomApp, PhoneOlxApp } from './phone/PhoneCarsApps';
 import { PhoneCommsApp, ActiveContactTarget } from './phone/PhoneCommsApp';
-import { PhoneEncryptedChatApp } from './phone/PhoneEncryptedChatApp';
 import { PhoneInstagramApp } from './phone/PhoneInstagramApp';
 import { PhoneCameraApp } from './phone/PhoneCameraApp';
 import { PhoneMObywatelApp } from './phone/PhoneMObywatelApp';
@@ -131,7 +128,6 @@ export type PhoneAppId =
   | 'casino'
   | 'phone'
   | 'messages'
-  | 'encrypted_chat'
   | 'browser'
   | 'olx'
   | 'my_vehicles'
@@ -207,12 +203,6 @@ const APP_GRID: Array<{
   },
   { id: 'phone', label: 'Telefon', icon: Phone, tileBg: 'bg-green-600 text-white' },
   { id: 'messages', label: 'Czaty AI', icon: MessageCircle, tileBg: 'bg-sky-600 text-white' },
-  {
-    id: 'encrypted_chat',
-    label: 'Szyfrowany',
-    icon: Lock,
-    tileBg: 'bg-gradient-to-br from-[#064e3b] to-[#022c22] text-emerald-300 border border-emerald-400/50',
-  },
   { id: 'olx', label: 'OLX', icon: ShoppingBag, tileBg: 'bg-teal-700 text-white' },
   {
     id: 'my_vehicles',
@@ -290,6 +280,12 @@ const CORE_SYSTEM_APP_IDS = new Set<PhoneAppId>([
   'messages',
   'bank',
   'mobywatel',
+  'mord',
+  'msad',
+  'olx',
+  'my_vehicles',
+  'instagram',
+  'news',
   'health',
   'browser',
   'gallery',
@@ -310,20 +306,6 @@ const APP_GRID_BY_ID = Object.fromEntries(APP_GRID.map((a) => [a.id, a])) as Rec
 
 const PLAY_STORE_CATALOG: PlayStoreAppEntry[] = [
   {
-    id: 'encrypted_chat',
-    label: 'Szyfrowany',
-    developer: 'CipherNet Labs',
-    category: 'komunikacja',
-    categoryLabel: 'Komunikacja',
-    description: 'Szyfrowany czat E2E i anonimowe zlecenia międzynarodowe od baronów.',
-    sizeMb: '19 MB',
-    rating: '4.6',
-    downloads: '500 tys.+',
-    ageRating: '18+',
-    icon: APP_GRID_BY_ID.encrypted_chat.icon,
-    tileBg: APP_GRID_BY_ID.encrypted_chat.tileBg,
-  },
-  {
     id: 'dating',
     label: 'Blisko.pl',
     developer: 'Blisko Media Sp. z o.o.',
@@ -336,20 +318,6 @@ const PLAY_STORE_CATALOG: PlayStoreAppEntry[] = [
     ageRating: '18+',
     icon: APP_GRID_BY_ID.dating.icon,
     tileBg: APP_GRID_BY_ID.dating.tileBg,
-  },
-  {
-    id: 'instagram',
-    label: 'Instagram',
-    developer: 'SocialPixel Inc.',
-    category: 'komunikacja',
-    categoryLabel: 'Społeczność',
-    description: 'Zdjęcia, relacje, komentarze i budowanie zasięgów w sieci.',
-    sizeMb: '68 MB',
-    rating: '4.5',
-    downloads: '1 mld+',
-    ageRating: '13+',
-    icon: APP_GRID_BY_ID.instagram.icon,
-    tileBg: APP_GRID_BY_ID.instagram.tileBg,
   },
   {
     id: 'substances',
@@ -392,63 +360,6 @@ const PLAY_STORE_CATALOG: PlayStoreAppEntry[] = [
     ageRating: '18+',
     icon: APP_GRID_BY_ID.casino.icon,
     tileBg: APP_GRID_BY_ID.casino.tileBg,
-  },
-  {
-    id: 'mord',
-    label: 'MORD',
-    developer: 'Małopolski Ośrodek Ruchu',
-    category: 'moto_urzedy',
-    categoryLabel: 'Auto i urzędy',
-    description: 'Zapisy na egzaminy na prawo jazdy, teoria i wyniki jazd.',
-    sizeMb: '24 MB',
-    rating: '4.0',
-    downloads: '500 tys.+',
-    ageRating: '12+',
-    icon: APP_GRID_BY_ID.mord.icon,
-    tileBg: APP_GRID_BY_ID.mord.tileBg,
-    imageIconSrc: MORD_APP_ICON_SRC,
-  },
-  {
-    id: 'msad',
-    label: 'mSĄD',
-    developer: 'Ministerstwo Sprawiedliwości',
-    category: 'moto_urzedy',
-    categoryLabel: 'Auto i urzędy',
-    description: 'Podgląd spraw sądowych, wezwań, wyroków i terminów rozpraw.',
-    sizeMb: '21 MB',
-    rating: '3.8',
-    downloads: '1 mln+',
-    ageRating: '16+',
-    icon: APP_GRID_BY_ID.msad.icon,
-    tileBg: APP_GRID_BY_ID.msad.tileBg,
-  },
-  {
-    id: 'olx',
-    label: 'OLX',
-    developer: 'OLX Polska',
-    category: 'moto_urzedy',
-    categoryLabel: 'Ogłoszenia',
-    description: 'Kupuj i sprzedawaj używane samochody oraz lokalne ogłoszenia.',
-    sizeMb: '39 MB',
-    rating: '4.6',
-    downloads: '10 mln+',
-    ageRating: '12+',
-    icon: APP_GRID_BY_ID.olx.icon,
-    tileBg: APP_GRID_BY_ID.olx.tileBg,
-  },
-  {
-    id: 'my_vehicles',
-    label: 'Moje Pojazdy',
-    developer: 'AutoLog Poland',
-    category: 'moto_urzedy',
-    categoryLabel: 'Motoryzacja',
-    description: 'Szybki dostęp do garażu, przebiegu, przeglądów i stanu pojazdów.',
-    sizeMb: '27 MB',
-    rating: '4.7',
-    downloads: '2 mln+',
-    ageRating: '3+',
-    icon: APP_GRID_BY_ID.my_vehicles.icon,
-    tileBg: APP_GRID_BY_ID.my_vehicles.tileBg,
   },
   {
     id: 'autoshare',
@@ -519,20 +430,6 @@ const PLAY_STORE_CATALOG: PlayStoreAppEntry[] = [
     ageRating: '3+',
     icon: APP_GRID_BY_ID.radio.icon,
     tileBg: APP_GRID_BY_ID.radio.tileBg,
-  },
-  {
-    id: 'news',
-    label: 'Newsy',
-    developer: 'Fakty24 Media',
-    category: 'rozrywka',
-    categoryLabel: 'Wiadomości',
-    description: 'Najważniejsze informacje z kraju, gospodarki i Twojego miasta.',
-    sizeMb: '22 MB',
-    rating: '4.2',
-    downloads: '5 mln+',
-    ageRating: '12+',
-    icon: APP_GRID_BY_ID.news.icon,
-    tileBg: APP_GRID_BY_ID.news.tileBg,
   },
 ];
 
@@ -1503,22 +1400,17 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                   const isMord = app.id === 'mord';
                   const isMSad = app.id === 'msad';
                   const isHealth = app.id === 'health';
-                  const isEncryptedChat = app.id === 'encrypted_chat';
                   const isAutoShare = app.id === 'autoshare';
                   const isDating = app.id === 'dating';
                   const isPlayStore = app.id === 'playstore';
                   const uninstalledPlayAlerts = isPlayStore
-                    ? (!installedOptionalApps.has('encrypted_chat') ? getUnreadSmugglingOffersCount(save) : 0) +
-                      (!installedOptionalApps.has('dating') ? getUnreadDatingMatchesCount(save) : 0) +
-                      (!installedOptionalApps.has('mord') ? getUnreadMordNotificationsCount(save) : 0) +
-                      (!installedOptionalApps.has('msad') ? getPendingCourtCases(save).length : 0) +
+                    ? (!installedOptionalApps.has('dating') ? getUnreadDatingMatchesCount(save) : 0) +
                       (!installedOptionalApps.has('autoshare') ? ensureP2PRentalState(save).inquiries.length : 0)
                     : 0;
                   const unpaidFineCount = isMObywatel ? getUnpaidCourtFines(save).length : 0;
                   const unreadMordCount = isMord ? getUnreadMordNotificationsCount(save) : 0;
                   const unreadBankAmlCount = isMBank ? getUnreadBankAmlCount(save) : 0;
                   const pendingCourtCount = isMSad ? getPendingCourtCases(save).length : 0;
-                  const unreadEncryptedCount = isEncryptedChat ? getUnreadSmugglingOffersCount(save) : 0;
                   const unreadDatingCount = isDating ? getUnreadDatingMatchesCount(save) : 0;
                   const p2pInquiriesCount = isAutoShare ? ensureP2PRentalState(save).inquiries.length : 0;
                   const unreadRentalCount =
@@ -1629,11 +1521,6 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
                           {pendingCourtCount > 0 && (
                             <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#dc143c] text-[10px] font-extrabold text-white flex items-center justify-center shadow ring-2 ring-slate-900">
                               {pendingCourtCount}
-                            </span>
-                          )}
-                          {unreadEncryptedCount > 0 && (
-                            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-400 text-[10px] font-extrabold text-slate-950 flex items-center justify-center shadow ring-2 ring-slate-900 animate-pulse">
-                              {unreadEncryptedCount}
                             </span>
                           )}
                           {unreadRentalCount > 0 && (
@@ -1770,14 +1657,6 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
             onUpdateSave={onUpdateSave}
             initialTarget={pendingTarget}
             onClearInitialTarget={() => setPendingTarget(null)}
-          />
-        )}
-
-        {activeApp === 'encrypted_chat' && (
-          <PhoneEncryptedChatApp
-            save={save}
-            onUpdateSave={onUpdateSave}
-            onRunStarted={handleClosePhone}
           />
         )}
 
@@ -1924,10 +1803,7 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
             catalog={PLAY_STORE_CATALOG}
             highlightAppId={playStoreHighlightApp}
             unreadCountsByApp={{
-              encrypted_chat: getUnreadSmugglingOffersCount(save),
               dating: getUnreadDatingMatchesCount(save),
-              mord: getUnreadMordNotificationsCount(save),
-              msad: getPendingCourtCases(save).length,
               autoshare: ensureP2PRentalState(save).inquiries.length,
             }}
             onClearHighlight={() => setPlayStoreHighlightApp(null)}

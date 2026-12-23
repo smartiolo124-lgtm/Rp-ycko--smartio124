@@ -30,7 +30,12 @@ import {
   Smartphone,
   Wallet,
 } from 'lucide-react';
-import { AnimatedNoticeBanner, AnimatedViewTransition } from '../ui/AnimatedFinancialModal';
+import {
+  AnimatedNoticeBanner,
+  AnimatedTransactionList,
+  AnimatedTransactionRow,
+  AnimatedViewTransition,
+} from '../ui/AnimatedFinancialModal';
 import {
   BUSINESS_INDUSTRIES,
   BUSINESS_LEGAL_FORMS,
@@ -1230,10 +1235,12 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                 </button>
               </div>
 
-              <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 shadow-[0_2px_8px_rgba(15,23,42,0.04)] divide-y divide-slate-100 dark:divide-slate-800">
-                {save.transactions.slice(0, 6).map((tx) => (
-                  <div
+              <AnimatedTransactionList className="rounded-xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 shadow-[0_2px_8px_rgba(15,23,42,0.04)] divide-y divide-slate-100 dark:divide-slate-800">
+                {save.transactions.slice(0, 6).map((tx, idx) => (
+                  <AnimatedTransactionRow
                     key={tx.id}
+                    amount={tx.amount}
+                    index={idx}
                     className="px-3 py-2.5 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
@@ -1258,9 +1265,9 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                     >
                       {formatPLN(tx.amount, true)}
                     </span>
-                  </div>
+                  </AnimatedTransactionRow>
                 ))}
-              </div>
+              </AnimatedTransactionList>
             </div>
           </>
         )}
@@ -2017,46 +2024,50 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                 </select>
               </div>
 
-              <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
                 {filteredTx.length === 0 ? (
                   <p className="p-4 text-center text-xs text-slate-500 dark:text-slate-400">
                     Brak pasujących operacji.
                   </p>
                 ) : (
-                  filteredTx.slice(0, 60).map((tx) => (
-                    <div
-                      key={tx.id}
-                      className="px-3 py-2.5 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
-                          {tx.title}
-                        </p>
-                        <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                          {formatShortDatePL(tx.date)} · {tx.counterparty}
-                        </p>
-                        {tx.flaggedSuspicious && (
-                          <span className="mt-1 inline-block rounded bg-amber-500/15 border border-amber-500/40 px-1.5 py-0.5 text-[9px] font-bold text-amber-700 dark:text-amber-300">
-                            ⚠️ Podejrzana transakcja (Brak udokumentowanego źródła dochodu)
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-right shrink-0 tabular-nums">
-                        <p
-                          className={`text-xs font-bold ${
-                            tx.amount >= 0
-                              ? 'text-[#008520] dark:text-emerald-400'
-                              : 'text-slate-900 dark:text-slate-100'
-                          }`}
-                        >
-                          {formatPLN(tx.amount, true)}
-                        </p>
-                        <p className="text-[10px] font-mono text-slate-400">
-                          {formatPLN(tx.balanceAfter)}
-                        </p>
-                      </div>
-                    </div>
-                  ))
+                  <AnimatedTransactionList className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredTx.slice(0, 60).map((tx, idx) => (
+                      <AnimatedTransactionRow
+                        key={tx.id}
+                        amount={tx.amount}
+                        index={idx}
+                        className="px-3 py-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {tx.title}
+                          </p>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                            {formatShortDatePL(tx.date)} · {tx.counterparty}
+                          </p>
+                          {tx.flaggedSuspicious && (
+                            <span className="mt-1 inline-block rounded bg-amber-500/15 border border-amber-500/40 px-1.5 py-0.5 text-[9px] font-bold text-amber-700 dark:text-amber-300">
+                              ⚠️ Podejrzana transakcja (Brak udokumentowanego źródła dochodu)
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-right shrink-0 tabular-nums">
+                          <p
+                            className={`text-xs font-bold ${
+                              tx.amount >= 0
+                                ? 'text-[#008520] dark:text-emerald-400'
+                                : 'text-slate-900 dark:text-slate-100'
+                            }`}
+                          >
+                            {formatPLN(tx.amount, true)}
+                          </p>
+                          <p className="text-[10px] font-mono text-slate-400">
+                            {formatPLN(tx.balanceAfter)}
+                          </p>
+                        </div>
+                      </AnimatedTransactionRow>
+                    ))}
+                  </AnimatedTransactionList>
                 )}
               </div>
             </div>
@@ -3082,9 +3093,14 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                       <p className="text-xs font-bold text-slate-900 dark:text-white">
                         Historia konta firmowego mBiznes
                       </p>
-                      <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-40 overflow-y-auto">
-                        {biz.ledger.slice(0, 15).map((tx) => (
-                          <div key={tx.id} className="py-1.5 flex items-center justify-between gap-2 text-[10px]">
+                      <AnimatedTransactionList className="divide-y divide-slate-100 dark:divide-slate-800 max-h-40 overflow-y-auto">
+                        {biz.ledger.slice(0, 15).map((tx, idx) => (
+                          <AnimatedTransactionRow
+                            key={tx.id}
+                            amount={tx.amount}
+                            index={idx}
+                            className="py-1.5 flex items-center justify-between gap-2 text-[10px]"
+                          >
                             <div className="min-w-0">
                               <p className="text-slate-800 dark:text-slate-200 truncate">{tx.title}</p>
                               <p className="text-slate-400">{formatShortDatePL(tx.date)}</p>
@@ -3096,9 +3112,9 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                             >
                               {formatPLN(tx.amount, true)}
                             </span>
-                          </div>
+                          </AnimatedTransactionRow>
                         ))}
-                      </div>
+                      </AnimatedTransactionList>
                     </div>
                   )}
                 </div>

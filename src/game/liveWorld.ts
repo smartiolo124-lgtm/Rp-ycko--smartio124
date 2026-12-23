@@ -12,6 +12,8 @@ import { BIKE_SHOP_CATALOG, getPropertyById } from './realEstate';
 import { AtmMachineId, BikeModelId, CarMeetPrestigeTier, PropertyId } from './types';
 import { USED_CAR_MODELS, UsedCarModelDef } from './usedCars';
 import { AUTO_LOTS, type AutoLotSpec } from './usedCarMarketSystem';
+import type { VehicleDamageState } from './roadAccidentSystem';
+import { generateCornerFilletArc, generateRoundaboutArcPoints } from './roadGeometryCurves';
 export const KOMIS_AND_PARKING_LOTS: AutoLotSpec[] = AUTO_LOTS;
 import {
   RACE_TRACK_ACCESS_ROAD_RECT,
@@ -668,6 +670,11 @@ export type TrafficRoadId =
   | 'south_blvd'
   | 'far_south'
   | 'west_ring'
+  | 'cross_1'
+  | 'cross_2'
+  | 'cross_3'
+  | 'west_side'
+  | 'east_side'
   | 's5'
   | 's7'
   | 's8'
@@ -793,10 +800,31 @@ export interface LiveTrafficCar {
   headlightSeed?: number;
   /** Halogen warm vs Xenon/LED cool headlamp color signature */
   headlightStyle?: 'halogen' | 'xenon_led';
+  /** Proportional vehicle crash deformation state after accident impact */
+  damageState?: VehicleDamageState;
+  /** Active smooth curved turn or roundabout maneuver plan at an upcoming junction */
+  turnPlan?: {
+    id: string;
+    waypoints: Array<{ x: number; y: number }>;
+    wpIndex: number;
+    targetRoadId: TrafficRoadId;
+    targetAxis: 'ew' | 'ns';
+    targetLane: 0 | 1;
+    turnKind: 'left' | 'right' | 'straight' | 'roundabout';
+    junctionId: string;
+    junctionX: number;
+    junctionY: number;
+    waitingYieldSec?: number;
+  } | null;
+  /** Remaining mandatory pause seconds at a B-20 STOP line */
+  stopHoldTimerSec?: number;
+  /** IDs of recently cleared STOP approaches so car pulls away smoothly */
+  clearedStopIds?: string[];
 }
 
 export type WeirdoArchetypeId =
   | 'citizen'
+  | 'child'
   | 'car_spotter'
   | 'shaman'
   | 'sketchy_borrower'
@@ -806,7 +834,7 @@ export type WeirdoArchetypeId =
 
 export interface LivePedestrianNpc {
   id: string;
-  kind: 'citizen' | 'weirdo' | 'spotter';
+  kind: 'citizen' | 'weirdo' | 'spotter' | 'child';
   archetypeId: WeirdoArchetypeId;
   name: string;
   subtitle: string;
@@ -818,6 +846,9 @@ export interface LivePedestrianNpc {
   shirtHex: string;
   headHex: string;
   accentHex: string;
+  isChild?: boolean;
+  childScale?: number;
+  backpackHex?: string;
   speechLines: string[];
   currentSpeech: string | null;
   speechTimerSec: number;
@@ -848,6 +879,15 @@ export interface LivePedestrianNpc {
   datingProfileId?: string;
   isActiveCompanion?: boolean;
   companionMode?: 'standing' | 'walking' | 'holding_hands' | 'hugging' | 'in_car';
+  // Live crosswalk crossing state for realistic AI driver yielding
+  crosswalkState?: {
+    crosswalkId: string;
+    phase: 'approaching' | 'waiting' | 'crossing' | 'cooldown';
+    targetX: number;
+    targetY: number;
+    resumeY: number;
+    cooldownSec: number;
+  };
   // Road accident pedestrian hit state (remains downed on asphalt until EMS arrives)
   injuredState?: {
     outcome: import('./roadAccidentSystem').PedestrianInjuryOutcome;
@@ -932,8 +972,8 @@ export const CROSS_STREET_3_RECT: Rect = sRect(4440, 564, 96, 1116);
 export const WEST_SIDE_STREET_RECT: Rect = sRect(518, 1178, 74, 502);
 export const EAST_SIDE_STREET_RECT: Rect = sRect(5380, 564, 72, 1116);
 
-// 14 Zebra crosswalks connecting avenues
-export const CROSSWALK_XS = [272, 615, 1000, 1385, 1770, 2155, 2546, 2900, 3360, 3820, 4220, 4660, 5080, 5420].map(
+// 5 realistically spaced mid-block Zebra crosswalk positions across Main City (~920-1340 px apart)
+export const CROSSWALK_XS = [720, 1640, 2980, 4050, 4920].map(
   (x) => MC_DX + x
 );
 
@@ -1626,25 +1666,26 @@ export interface WorldRoundaboutSpec {
 }
 
 export const FORMER_ROUNDABOUT_JUNCTIONS: WorldRoundaboutSpec[] = [
-  { id: 'skrz_s8_dk92', name: 'Skrzyżowanie Wschodnie S8 / DK-92', x: MC_DX + 11760, y: MC_DY + 1120, islandRadius: 0, outerRadius: 120 },
-  { id: 'skrz_s8_dk50', name: 'Skrzyżowanie S8 / DK-50', x: MC_DX + 16160, y: MC_DY + 1120, islandRadius: 0, outerRadius: 120 },
   { id: 'skrz_miasto_gorskie_w', name: 'Skrzyżowanie Górskie Zachód (DK-11 / DW-721)', x: 11200, y: 37960, islandRadius: 0, outerRadius: 112 },
   { id: 'skrz_miasto_gorskie_s11', name: 'Skrzyżowanie Miasto Górskie (S11 / A4)', x: 15800, y: 35660, islandRadius: 0, outerRadius: 132 },
   { id: 'skrz_miasto_gorskie_s8', name: 'Skrzyżowanie Miasto Górskie (S8 / A4)', x: 18580, y: 35660, islandRadius: 0, outerRadius: 132 },
   { id: 'skrz_podgorskie_s7', name: 'Skrzyżowanie Podgórskie (S7 / DW-721)', x: 34600, y: 37960, islandRadius: 0, outerRadius: 125 },
   { id: 'skrz_wschodnie_poludnie', name: 'Skrzyżowanie Południowo-Wschodnie (S17 / DW-721)', x: 56200, y: 37960, islandRadius: 0, outerRadius: 120 },
   { id: 'skrz_zachodnie_s11', name: 'Skrzyżowanie Miasto Zachodnie (S11 / DK-15)', x: 15800, y: 15200, islandRadius: 0, outerRadius: 128 },
-  { id: 'skrz_zielona', name: 'Skrzyżowanie Wieś Zielona (DW-305)', x: 22200, y: 19400, islandRadius: 0, outerRadius: 112 },
-  { id: 'skrz_lesna', name: 'Skrzyżowanie Wieś Leśna (DK-15)', x: 47200, y: 15200, islandRadius: 0, outerRadius: 112 },
   { id: 'skrz_wschodnie_s17', name: 'Skrzyżowanie Miasto Wschodnie (S17 / DK-15)', x: 56200, y: 15200, islandRadius: 0, outerRadius: 128 },
-  { id: 'skrz_dolna_a1', name: 'Skrzyżowanie Wieś Dolna (A1 / DW-400)', x: 41000, y: 31800, islandRadius: 0, outerRadius: 132 },
   { id: 'skrz_polnocne_s11', name: 'Skrzyżowanie Nadmorskie Zachód (S11 / DW-214)', x: 15800, y: 6120 + NORTH_DY, islandRadius: 0, outerRadius: 120 },
   { id: 'skrz_polnocne_port', name: 'Skrzyżowanie Miasto Północne (A1 / DW-214)', x: 41000, y: 6120 + NORTH_DY, islandRadius: 0, outerRadius: 132 },
   { id: 'skrz_polnocne_east', name: 'Skrzyżowanie Bursztynowe (S17 / DW-214)', x: 56200, y: 6120 + NORTH_DY, islandRadius: 0, outerRadius: 120 },
 ];
 
-// All roundabouts removed per user request — replaced by signalized intersections
-export const WORLD_ROUNDABOUTS: WorldRoundaboutSpec[] = [];
+// Genuine operational Polish roundabouts (ronda z ruchem okrężnym C-12 + A-7, wyspa centralna, opaska z kostki)
+export const WORLD_ROUNDABOUTS: WorldRoundaboutSpec[] = [
+  { id: 'skrz_s8_dk92', name: 'Rondo Wschodnie S8 / DK-92', x: MC_DX + 11760, y: MC_DY + 1120, islandRadius: 50, outerRadius: 132 },
+  { id: 'skrz_s8_dk50', name: 'Rondo S8 / DK-50', x: MC_DX + 16160, y: MC_DY + 1120, islandRadius: 50, outerRadius: 132 },
+  { id: 'skrz_zielona', name: 'Rondo Wieś Zielona (DW-305)', x: 22200, y: 19400, islandRadius: 46, outerRadius: 124 },
+  { id: 'skrz_lesna', name: 'Rondo Wieś Leśna (DK-15)', x: 47200, y: 15200, islandRadius: 46, outerRadius: 124 },
+  { id: 'skrz_dolna_a1', name: 'Rondo Wieś Dolna (A1 / DW-400)', x: 41000, y: 31800, islandRadius: 52, outerRadius: 136 },
+];
 
 // Roadside Lay-bys (Zatoczki drogowe i pobocza kontrolne)
 export const WORLD_ROADSIDE_LAYBYS: Rect[] = [
@@ -2842,6 +2883,11 @@ export function getDistanceToNearestRoad(x: number, y: number): number {
     const dApron = dCenter <= jn.outerRadius ? 0 : dCenter - jn.outerRadius;
     if (dApron < minDist) minDist = dApron;
   }
+  for (const rbt of WORLD_ROUNDABOUTS) {
+    const dCenter = Math.hypot(x - rbt.x, y - rbt.y);
+    const dApron = dCenter <= rbt.outerRadius ? 0 : dCenter - rbt.outerRadius;
+    if (dApron < minDist) minDist = dApron;
+  }
   return minDist;
 }
 
@@ -2929,6 +2975,12 @@ export function syncCustomPropertyLotsToWorld(lots: Rect[]): void {
 
 export function isPointOnDrivableRoadOrLot(x: number, y: number, shoulderAllowancePx = 24): boolean {
   if (isPointInBlockedWater(x, y, 2, false)) return false;
+
+  for (const rbt of WORLD_ROUNDABOUTS) {
+    const d = Math.hypot(x - rbt.x, y - rbt.y);
+    if (d < Math.max(8, rbt.islandRadius - 4)) return false;
+    if (d <= rbt.outerRadius + shoulderAllowancePx) return true;
+  }
 
   const nearbyRoads = CITY_ROAD_GRID.query(x, y, shoulderAllowancePx + 24);
   for (const r of nearbyRoads) {
@@ -3098,6 +3150,178 @@ export function isPointOnDrivableRoadOrLot(x: number, y: number, shoulderAllowan
 export function isPointOnPavedSurface(x: number, y: number): boolean {
   if (isPointOnDirtTrack(x, y)) return false;
   return isPointOnDrivableRoadOrLot(x, y, 16);
+}
+
+export const ROAD_BARRIER_CROSSING_SPEED_MULT = 0.34;
+
+const A2_BARRIER_SEGMENTS: ReadonlyArray<readonly [number, number]> = [
+  [120, 11060],
+  [11340, 15600],
+  [16000, 22060],
+  [22340, MC_DX - 40],
+  [92 + MC_DX, 4432 + MC_DX],
+  [4544 + MC_DX, 6456 + MC_DX],
+  [6744 + MC_DX, 11696 + MC_DX],
+  [11824 + MC_DX, 12820 + MC_DX],
+  [13180 + MC_DX, 16096 + MC_DX],
+  [16224 + MC_DX, 20096 + MC_DX],
+  [20224 + MC_DX, 23196 + MC_DX],
+  [23324 + MC_DX, 25476 + MC_DX],
+  [25604 + MC_DX, 56000],
+  [56400, 63060],
+  [63340, MAIN_REGION_X_MAX - 80],
+];
+
+const S8_BARRIER_SEGMENTS: ReadonlyArray<readonly [number, number]> = [
+  [S8_X_LEFT + 10, 9296 + MC_DX],
+  [9412 + MC_DX, 11696 + MC_DX],
+  [11824 + MC_DX, 12800 + MC_DX],
+  [13200 + MC_DX, 14446 + MC_DX],
+  [14562 + MC_DX, 16096 + MC_DX],
+  [16224 + MC_DX, S8_X_RIGHT - 60],
+];
+
+const S7_MEDIAN_BARRIER_Y_SEGMENTS: ReadonlyArray<readonly [number, number]> = [
+  [568 + MC_DY, 996 + MC_DY],
+  [1244 + MC_DY, 1676 + MC_DY],
+  [1828 + MC_DY, 3416 + MC_DY],
+];
+
+function isInAnyInterval(v: number, segs: ReadonlyArray<readonly [number, number]>, pad = 0): boolean {
+  for (let i = 0; i < segs.length; i++) {
+    if (v >= segs[i][0] - pad && v <= segs[i][1] + pad) return true;
+  }
+  return false;
+}
+
+/**
+ * Returns true when a pedestrian at (x, y) is stepping over/climbing across
+ * a physical road barrier (steel W-beam guardrail, divided median barrier, or
+ * highway acoustic barrier). Openings at intersections, roundabouts, MOPs,
+ * and toll plazas return false.
+ */
+export function isPointCrossingRoadBarrier(x: number, y: number, padPx = 10): boolean {
+  // Never penalize inside operational roundabout circulatory/approach zones
+  for (let i = 0; i < WORLD_ROUNDABOUTS.length; i++) {
+    const rbt = WORLD_ROUNDABOUTS[i];
+    if (Math.hypot(x - rbt.x, y - rbt.y) <= rbt.outerRadius + 24) return false;
+  }
+
+  // 1. Autostrada A2 central divided median + outer guardrails (+ western DE extension median)
+  const inA2MedianX =
+    isInAnyInterval(x, A2_BARRIER_SEGMENTS, 4) ||
+    (x >= A2_WEST_EXT_RECT.x + 40 && x <= MAIN_REGION_X_MIN - 40);
+  if (inA2MedianX && y >= A2_Y_TOP + 140 - padPx && y <= A2_Y_TOP + 180 + padPx) {
+    return true;
+  }
+  if (isInAnyInterval(x, A2_BARRIER_SEGMENTS, 2)) {
+    const inNorthServiceOpening =
+      (x >= HIGHWAY_MOP_RECT.x - 95 && x <= HIGHWAY_MOP_RECT.x + HIGHWAY_MOP_RECT.w + 95) ||
+      (x >= HIGHWAY_MOP_EAST_RECT.x - 95 && x <= HIGHWAY_MOP_EAST_RECT.x + HIGHWAY_MOP_EAST_RECT.w + 95) ||
+      (x >= AUTO_CENTRUM_RECT.x - 90 && x <= AUTO_CENTRUM_RECT.x + AUTO_CENTRUM_RECT.w + 90) ||
+      (x >= A2_TOLL_RECT.x - 40 && x <= A2_TOLL_RECT.x + A2_TOLL_RECT.w + 40) ||
+      (x >= A2_TOLL_EAST_RECT.x - 40 && x <= A2_TOLL_EAST_RECT.x + A2_TOLL_EAST_RECT.w + 40);
+    if (!inNorthServiceOpening && y >= A2_Y_TOP - 10 - padPx && y <= A2_Y_TOP + 2 + padPx) {
+      return true;
+    }
+    const inTollCutout =
+      (x >= A2_TOLL_RECT.x - 40 && x <= A2_TOLL_RECT.x + A2_TOLL_RECT.w + 40) ||
+      (x >= A2_TOLL_EAST_RECT.x - 40 && x <= A2_TOLL_EAST_RECT.x + A2_TOLL_EAST_RECT.w + 40);
+    if (!inTollCutout && y >= A2_Y_BOTTOM - 2 - padPx && y <= A2_Y_BOTTOM + 10 + padPx) {
+      return true;
+    }
+  }
+
+  // 2. Expressway S8 central median + outer steel guardrails / acoustic noise barriers
+  if (isInAnyInterval(x, S8_BARRIER_SEGMENTS, 4)) {
+    if (y >= S8_Y_TOP + 104 - padPx && y <= S8_Y_TOP + 136 + padPx) {
+      return true;
+    }
+    const inS8NorthAccess =
+      (x >= CAR_MEET_ACCESS_ROAD_RECT.x - 24 && x <= CAR_MEET_ACCESS_ROAD_RECT.x + CAR_MEET_ACCESS_ROAD_RECT.w + 24) ||
+      (x >= INPOST_YARD_RECT.x - 24 && x <= INPOST_YARD_RECT.x + INPOST_YARD_RECT.w + 24);
+    if (!inS8NorthAccess && y >= S8_Y_TOP - 18 - padPx && y <= S8_Y_TOP + 2 + padPx) {
+      return true;
+    }
+    if (y >= S8_Y_BOTTOM - 2 - padPx && y <= S8_Y_BOTTOM + 18 + padPx) {
+      return true;
+    }
+  }
+
+  // 3. Expressway S7 central steel W-beam median inside city
+  if (
+    x >= S7_X_LEFT + 124 - padPx &&
+    x <= S7_X_LEFT + 156 + padPx &&
+    isInAnyInterval(y, S7_MEDIAN_BARRIER_Y_SEGMENTS, 4)
+  ) {
+    return true;
+  }
+
+  // Exclude horizontal corridor crossings when evaluating vertical N-S highway guardrails
+  const nearEwCorridorOpening =
+    (y >= A2_Y_TOP - 36 && y <= A2_Y_BOTTOM + 36) ||
+    (y >= A4_Y_TOP - 36 && y <= A4_Y_BOTTOM + 36) ||
+    (y >= S8_Y_TOP - 36 && y <= S8_Y_BOTTOM + 36) ||
+    (y >= VILLAGE_STREET_RECT.y - 30 && y <= VILLAGE_STREET_RECT.y + VILLAGE_STREET_RECT.h + 30) ||
+    (y >= DK15_MIDLAND_RECT.y - 36 && y <= DK15_MIDLAND_RECT.y + DK15_MIDLAND_RECT.h + 36) ||
+    (y >= DW400_SOUTH_MID_RECT.y - 36 && y <= DW400_SOUTH_MID_RECT.y + DW400_SOUTH_MID_RECT.h + 36) ||
+    (y >= DW721_FOOTHILLS_RECT.y - 36 && y <= DW721_FOOTHILLS_RECT.y + DW721_FOOTHILLS_RECT.h + 36) ||
+    (y >= DK28_MOUNTAIN_PASS_RECT.y - 36 && y <= DK28_MOUNTAIN_PASS_RECT.y + DK28_MOUNTAIN_PASS_RECT.h + 36) ||
+    (y >= COAST_DW214_RECT.y - 36 && y <= COAST_DW214_RECT.y + COAST_DW214_RECT.h + 36) ||
+    (y >= COAST_PROMENADE_DW216_RECT.y - 36 && y <= COAST_PROMENADE_DW216_RECT.y + COAST_PROMENADE_DW216_RECT.h + 36) ||
+    (y >= SK_D1_Y_TOP - 36 && y <= SK_D1_Y_BOTTOM + 36);
+
+  if (!nearEwCorridorOpening) {
+    // 4. Expressways S11 & S17 central double guardrails + outer guardrails
+    for (const ns of [S11_RECT, S17_RECT]) {
+      if (y >= ns.y + 40 && y <= ns.y + ns.h - 40) {
+        const midX = ns.x + ns.w / 2;
+        if (
+          (x >= midX - 10 - padPx && x <= midX + 10 + padPx) ||
+          (x >= ns.x - 8 - padPx && x <= ns.x + 2 + padPx) ||
+          (x >= ns.x + ns.w - 2 - padPx && x <= ns.x + ns.w + 8 + padPx)
+        ) {
+          return true;
+        }
+      }
+    }
+
+    // 5. National & mountain highway outer steel guardrails (S5, DK92, DK50, DK47, DW960, mountain mid)
+    for (const r of [
+      S5_RECT,
+      DK92_RECT,
+      DK50_RECT,
+      DK47_MOUNTAIN_WEST_RECT,
+      DW960_MOUNTAIN_EAST_RECT,
+      MOUNTAIN_SWITCHBACK_MID_RECT,
+    ]) {
+      if (y >= r.y + 40 && y <= r.y + r.h - 40) {
+        if (
+          (x >= r.x - 8 - padPx && x <= r.x + 2 + padPx) ||
+          (x >= r.x + r.w - 2 - padPx && x <= r.x + r.w + 8 + padPx)
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+
+  // 6. Slovakia Border Highway D1/E30 central median barrier (open at plaza & turnaround)
+  const bh = BORDER_HIGHWAY_RECT;
+  if (
+    y >= bh.y + 140 - padPx &&
+    y <= bh.y + 180 + padPx &&
+    ((x >= bh.x && x <= BORDER_PLAZA_RECT.x - 40) ||
+      (x >= BORDER_PLAZA_RECT.x + BORDER_PLAZA_RECT.w + 40 && x <= BORDER_TURNAROUND_RECT.x - 40))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function getPedestrianRoadBarrierSpeedMultiplier(x: number, y: number): number {
+  return isPointCrossingRoadBarrier(x, y) ? ROAD_BARRIER_CROSSING_SPEED_MULT : 1;
 }
 
 export interface RoadSnapResult {
@@ -7565,7 +7789,12 @@ export function isVehiclePositionBlocked(x: number, y: number, radius = 24): boo
     }
   }
 
-  // Roundabout islands removed — all junctions are now flat signalized intersections.
+  // Block central raised islands of genuine roundabouts (circulatory lane around them remains drivable)
+  for (const rbt of WORLD_ROUNDABOUTS) {
+    if (rbt.islandRadius > 0 && Math.hypot(x - rbt.x, y - rbt.y) < Math.max(18, rbt.islandRadius - 6) + radius * 0.45) {
+      return true;
+    }
+  }
 
   // Strictly block driving onto open grass, fields, forests, or pedestrian sidewalks!
   if (!isPointOnDrivableRoadOrLot(x, y, 24)) {
@@ -8354,12 +8583,61 @@ export function buildRoadDrivePath(from: Vec2, to: Vec2): Vec2[] {
     centerline.push({ x: endProj.point.x, y: endProj.point.y });
   }
 
-  // Offset every segment cleanly into its Polish right-hand lane
+  // Offset segments cleanly into Polish right-hand lanes with curved fillets at turns & roundabouts
+  const findRoundaboutAtNode = (nx: number, ny: number): WorldRoundaboutSpec | undefined =>
+    WORLD_ROUNDABOUTS.find((r) => Math.hypot(r.x - nx, r.y - ny) <= 36);
+
   const path: Vec2[] = [];
   for (let i = 0; i < centerline.length; i++) {
     const cur = centerline[i];
     const next = centerline[i + 1];
     const prevPt = centerline[i - 1];
+
+    // Check if an interior corner node is a roundabout or regular curve turn
+    if (prevPt && next) {
+      const prevOff = getDirectionalRoadLaneOffset(prevPt, cur);
+      const nextOff = getDirectionalRoadLaneOffset(cur, next);
+      const pPrevLane: Vec2 = { x: prevPt.x + prevOff.dx, y: prevPt.y + prevOff.dy };
+      const pNextLane: Vec2 = { x: next.x + nextOff.dx, y: next.y + nextOff.dy };
+
+      const rbt = findRoundaboutAtNode(cur.x, cur.y);
+      if (rbt && rbt.islandRadius > 0) {
+        const entryAngle = Math.atan2(prevPt.y - rbt.y, prevPt.x - rbt.x);
+        const exitAngle = Math.atan2(next.y - rbt.y, next.x - rbt.x);
+        const ringRadius = (rbt.islandRadius + rbt.outerRadius) * 0.5;
+        const rbtArc = generateRoundaboutArcPoints(
+          rbt.x,
+          rbt.y,
+          ringRadius,
+          entryAngle,
+          exitAngle,
+          rbt.outerRadius - 10
+        );
+        path.push(...rbtArc);
+        continue;
+      }
+
+      const vInX = cur.x - prevPt.x;
+      const vInY = cur.y - prevPt.y;
+      const vOutX = next.x - cur.x;
+      const vOutY = next.y - cur.y;
+      const lIn = Math.hypot(vInX, vInY);
+      const lOut = Math.hypot(vOutX, vOutY);
+      if (lIn > 12 && lOut > 12) {
+        const dot = (vInX * vOutX + vInY * vOutY) / (lIn * lOut);
+        if (dot < 0.94) {
+          // Intersect incoming lane line and outgoing lane line (approx corner vertex cur + average/combined offset)
+          const cornerLane: Vec2 = {
+            x: cur.x + (prevOff.dx + nextOff.dx) * 0.58,
+            y: cur.y + (prevOff.dy + nextOff.dy) * 0.58,
+          };
+          const arcPts = generateCornerFilletArc(pPrevLane, cornerLane, pNextLane, 72, 6);
+          path.push(...arcPts);
+          continue;
+        }
+      }
+    }
+
     const refA = next ? cur : prevPt ?? cur;
     const refB = next ? next : cur;
     const off = getDirectionalRoadLaneOffset(refA, refB);
@@ -9261,6 +9539,11 @@ export const ACTIVE_TRAFFIC_CORRIDORS: ActiveTrafficCorridor[] = [
   { roadId: 'far_south', axis: 'ew', category: 'metro_city', min: MC_DX + 20, max: S7_X_LEFT - 20, lane0Coords: [FAR_SOUTH_LANE_0_Y], lane1Coords: [FAR_SOUTH_LANE_1_Y], weight: 1.5, country: 'PL' },
   { roadId: 'industrial_ave', axis: 'ew', category: 'metro_city', min: INDUSTRIAL_AVE_RECT.x + 40, max: INDUSTRIAL_AVE_RECT.x + INDUSTRIAL_AVE_RECT.w - 40, lane0Coords: [2680 + MC_DY - 28], lane1Coords: [2680 + MC_DY + 28], weight: 1.3, country: 'PL' },
   { roadId: 'west_ring', axis: 'ns', category: 'metro_city', min: WEST_RING_RECT.y, max: WEST_RING_RECT.y + WEST_RING_RECT.h, lane0Coords: [WEST_RING_RECT.x + 54], lane1Coords: [WEST_RING_RECT.x + 20], weight: 1.4, country: 'PL' },
+  { roadId: 'cross_1', axis: 'ns', category: 'metro_city', min: CROSS_STREET_1_RECT.y, max: CROSS_STREET_1_RECT.y + CROSS_STREET_1_RECT.h, lane0Coords: [CROSS_STREET_1_RECT.x + 72], lane1Coords: [CROSS_STREET_1_RECT.x + 24], weight: 0.55, country: 'PL' },
+  { roadId: 'cross_2', axis: 'ns', category: 'metro_city', min: CROSS_STREET_2_RECT.y, max: CROSS_STREET_2_RECT.y + CROSS_STREET_2_RECT.h, lane0Coords: [CROSS_STREET_2_RECT.x + 72], lane1Coords: [CROSS_STREET_2_RECT.x + 24], weight: 0.55, country: 'PL' },
+  { roadId: 'cross_3', axis: 'ns', category: 'metro_city', min: CROSS_STREET_3_RECT.y, max: CROSS_STREET_3_RECT.y + CROSS_STREET_3_RECT.h, lane0Coords: [CROSS_STREET_3_RECT.x + 72], lane1Coords: [CROSS_STREET_3_RECT.x + 24], weight: 0.55, country: 'PL' },
+  { roadId: 'west_side', axis: 'ns', category: 'metro_city', min: WEST_SIDE_STREET_RECT.y, max: WEST_SIDE_STREET_RECT.y + WEST_SIDE_STREET_RECT.h, lane0Coords: [WEST_SIDE_STREET_RECT.x + 54], lane1Coords: [WEST_SIDE_STREET_RECT.x + 20], weight: 0.35, country: 'PL' },
+  { roadId: 'east_side', axis: 'ns', category: 'metro_city', min: EAST_SIDE_STREET_RECT.y, max: EAST_SIDE_STREET_RECT.y + EAST_SIDE_STREET_RECT.h, lane0Coords: [EAST_SIDE_STREET_RECT.x + 52], lane1Coords: [EAST_SIDE_STREET_RECT.x + 20], weight: 0.4, country: 'PL' },
   { roadId: 'ec_main', axis: 'ew', category: 'metro_city', min: EAST_CITY_WEST_X, max: EAST_CITY_EAST_X, lane0Coords: [LANE_0_Y], lane1Coords: [LANE_1_Y], weight: 1.8, country: 'PL' },
   { roadId: 'ec_blvd', axis: 'ew', category: 'metro_city', min: EAST_CITY_WEST_X, max: EAST_CITY_EAST_X, lane0Coords: [SOUTH_LANE_0_Y], lane1Coords: [SOUTH_LANE_1_Y], weight: 1.5, country: 'PL' },
   { roadId: 'ec_south', axis: 'ew', category: 'metro_city', min: EAST_CITY_WEST_X, max: EAST_CITY_EAST_X, lane0Coords: [FAR_SOUTH_LANE_0_Y], lane1Coords: [FAR_SOUTH_LANE_1_Y], weight: 1.3, country: 'PL' },
@@ -10188,6 +10471,77 @@ const CITIZEN_ARCHETYPES: Array<{
   },
 ];
 
+const CHILD_ARCHETYPES: Array<{
+  name: string;
+  subtitle: string;
+  shirtHex: string;
+  backpackHex: string;
+  headHex: string;
+  speechLines: string[];
+}> = [
+  {
+    name: 'Kubuś (Uczeń)',
+    subtitle: 'Dziecko z plecakiem · W drodze ze szkoły',
+    shirtHex: '#f97316',
+    backpackHex: '#1d4ed8',
+    headHex: '#451a03',
+    speechLines: [
+      '„Rozglądam się w lewo i w prawo przed przejściem!”',
+      '„Dostałem piątkę z matematyki!”',
+      '„Idę na lody po lekcjach!”',
+    ],
+  },
+  {
+    name: 'Zuzia (Uczennica)',
+    subtitle: 'Dziecko · Spacer po chodniku',
+    shirtHex: '#f43f5e',
+    backpackHex: '#a855f7',
+    headHex: '#78350f',
+    speechLines: [
+      '„Zielone światło dla pieszych! Można bezpiecznie przejść.”',
+      '„Zaraz wracam do domu odrobić lekcje!”',
+      '„Ale fajne auta jeżdżą po alei!”',
+    ],
+  },
+  {
+    name: 'Antoś (Młody Odkrywca)',
+    subtitle: 'Dziecko · Spacer po osiedlu',
+    shirtHex: '#0ea5e9',
+    backpackHex: '#facc15',
+    headHex: '#92400e',
+    speechLines: [
+      '„Nacisnąłem przycisk na przejściu dla pieszych!”',
+      '„Idę z tatą do parku na plac zabaw!”',
+    ],
+  },
+  {
+    name: 'Maja (Uczennica SP)',
+    subtitle: 'Dziecko z tornistrem',
+    shirtHex: '#a855f7',
+    backpackHex: '#ec4899',
+    headHex: '#451a03',
+    speechLines: [
+      '„Na pasach przy szkole samochody zawsze zwalniają!”',
+      '„Dzień dobry! Ładna dzisiaj pogoda!”',
+    ],
+  },
+  {
+    name: 'Filip (Uczeń)',
+    subtitle: 'Dziecko · Spacer w mieście',
+    shirtHex: '#10b981',
+    backpackHex: '#ef4444',
+    headHex: '#1e293b',
+    speechLines: [
+      '„Fajna fura! Chcę kiedyś takim jeździć!”',
+      '„Spieszę się na trening piłki nożnej!”',
+    ],
+  },
+];
+
+export function isChildPedestrian(ped: Pick<LivePedestrianNpc, 'kind' | 'isChild'> | null | undefined): boolean {
+  return Boolean(ped && (ped.kind === 'child' || ped.isChild));
+}
+
 const SPOTTER_ARCHETYPES: Array<{
   name: string;
   subtitle: string;
@@ -10394,8 +10748,26 @@ export function isParkedCarEligibleForSpotters(pc: LiveParkedCar): boolean {
 
 export function isEveningOrNightForWeirdos(currentTimeMinutes: number): boolean {
   const m = ((Math.floor(currentTimeMinutes) % 1440) + 1440) % 1440;
-  // From 18:30 (1110) until 05:30 (330) strange people come out in force!
+  // From 18:30 (1110) until 05:30 (330)
   return m >= 1110 || m < 330;
+}
+
+export function isDeepNightForPedestrians(currentTimeMinutes: number): boolean {
+  const m = ((Math.floor(currentTimeMinutes) % 1440) + 1440) % 1440;
+  // Deep night: 21:30 (1290) -> 05:30 (330) — very few pedestrians in Polish cities!
+  return m >= 1290 || m < 330;
+}
+
+export function isChildrenOutHours(currentTimeMinutes: number): boolean {
+  const m = ((Math.floor(currentTimeMinutes) % 1440) + 1440) % 1440;
+  // Children walk outside between 07:00 (420) and 20:00 (1200)
+  return m >= 420 && m <= 1200;
+}
+
+export function getTargetPedestrianCap(currentTimeMinutes: number): number {
+  if (isDeepNightForPedestrians(currentTimeMinutes)) return 4;
+  if (isEveningOrNightForWeirdos(currentTimeMinutes)) return 12;
+  return 24;
 }
 
 export function createInitialCityPedestriansAndSpotters(): LivePedestrianNpc[] {
@@ -10403,25 +10775,29 @@ export function createInitialCityPedestriansAndSpotters(): LivePedestrianNpc[] {
     x: number;
     baseY: number;
     direction: 1 | -1;
-    isSpotter: boolean;
+    role: 'citizen' | 'spotter' | 'child';
   }> = [
     // Near Aleja Salonów (Audi, BMW, Mercedes, Porsche)
-    { x: 560 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: 1, isSpotter: false },
-    { x: 1480 + MC_DX, baseY: NORTH_SIDEWALK_Y - 12, direction: -1, isSpotter: true },
-    { x: 2420 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: 1, isSpotter: false },
+    { x: 560 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: 1, role: 'citizen' },
+    { x: 1480 + MC_DX, baseY: NORTH_SIDEWALK_Y - 12, direction: -1, role: 'spotter' },
+    { x: 2420 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: 1, role: 'citizen' },
+    { x: 3060 + MC_DX, baseY: NORTH_SIDEWALK_Y - 12, direction: -1, role: 'child' }, // near City Park
     // Near Kasyno Royal, Hotel Royal 5★ & Bulwar Południowy
-    { x: 1620 + MC_DX, baseY: SOUTH_BLVD_NORTH_WALK_Y, direction: 1, isSpotter: false },
-    { x: 2740 + MC_DX, baseY: SOUTH_BLVD_SOUTH_WALK_Y, direction: -1, isSpotter: true },
-    { x: 4080 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: -1, isSpotter: false },
-    // Near Aleja Parkowa & Wille VIP
-    { x: 2380 + MC_DX, baseY: FAR_SOUTH_SOUTH_WALK_Y, direction: 1, isSpotter: false },
-    // Nowe Miasto „Bursztynowe” (Galeria Amber Mall & Restauracja Amber Gold 5★)
-    { x: 21720 + MC_DX, baseY: NORTH_SIDEWALK_Y - 12, direction: 1, isSpotter: true },
-    { x: 22460 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: -1, isSpotter: false },
+    { x: 1620 + MC_DX, baseY: SOUTH_BLVD_NORTH_WALK_Y, direction: 1, role: 'citizen' },
+    { x: 2740 + MC_DX, baseY: SOUTH_BLVD_SOUTH_WALK_Y, direction: -1, role: 'spotter' },
+    { x: 4080 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: -1, role: 'citizen' },
+    // Near Aleja Parkowa & Szkoła Podstawowa
+    { x: 2380 + MC_DX, baseY: FAR_SOUTH_SOUTH_WALK_Y, direction: 1, role: 'citizen' },
+    { x: 5680 + MC_DX, baseY: FAR_SOUTH_SOUTH_WALK_Y, direction: 1, role: 'child' },
+    { x: 6040 + MC_DX, baseY: FAR_SOUTH_NORTH_WALK_Y, direction: -1, role: 'child' },
+    // Nowe Miasto „Bursztynowe” (Galeria Amber Mall & Park Bursztynowy)
+    { x: 21720 + MC_DX, baseY: NORTH_SIDEWALK_Y - 12, direction: 1, role: 'spotter' },
+    { x: 22460 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: -1, role: 'citizen' },
+    { x: 21940 + MC_DX, baseY: SOUTH_BLVD_NORTH_WALK_Y, direction: 1, role: 'child' },
   ];
 
   return hotspotPositions.map((pos, idx) => {
-    if (pos.isSpotter) {
+    if (pos.role === 'spotter') {
       const arch = SPOTTER_ARCHETYPES[idx % SPOTTER_ARCHETYPES.length];
       return {
         id: `ped_spotter_init_${idx}_${Math.random().toString(36).slice(2, 6)}`,
@@ -10445,6 +10821,33 @@ export function createInitialCityPedestriansAndSpotters(): LivePedestrianNpc[] {
         photoFlashTimerSec: 0,
         photoPoseTimerSec: 0,
         photoCooldownSec: 6.0 + idx * 3.5,
+      };
+    }
+
+    if (pos.role === 'child') {
+      const kid = CHILD_ARCHETYPES[idx % CHILD_ARCHETYPES.length];
+      return {
+        id: `ped_child_init_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'child',
+        archetypeId: 'child',
+        name: kid.name,
+        subtitle: kid.subtitle,
+        x: pos.x,
+        y: pos.baseY,
+        baseY: pos.baseY,
+        direction: pos.direction,
+        speedPxPerSec: 46 + (idx % 3) * 5,
+        shirtHex: kid.shirtHex,
+        headHex: kid.headHex,
+        accentHex: kid.backpackHex,
+        isChild: true,
+        childScale: 0.72,
+        backpackHex: kid.backpackHex,
+        speechLines: kid.speechLines,
+        currentSpeech: Math.random() < 0.45 ? pickRandom(kid.speechLines) : null,
+        speechTimerSec: 4.0,
+        erraticPhase: idx * 0.8,
+        interacted: false,
       };
     }
 
@@ -10475,39 +10878,68 @@ export function createInitialCityPedestriansAndSpotters(): LivePedestrianNpc[] {
 export function spawnLivePedestrianNpc(
   existing: LivePedestrianNpc[],
   currentTimeMinutes: number,
-  playerX?: number
+  playerX?: number,
+  options?: { pedestriansEnabled?: boolean }
 ): LivePedestrianNpc | null {
+  if (options?.pedestriansEnabled === false) return null;
+
+  const isDeepNight = isDeepNightForPedestrians(currentTimeMinutes);
   const isWeirdoHours = isEveningOrNightForWeirdos(currentTimeMinutes);
-  const maxPeds = isWeirdoHours ? 22 : 20;
+  const kidsAllowed = isChildrenOutHours(currentTimeMinutes);
+  const maxPeds = getTargetPedestrianCap(currentTimeMinutes);
   if (existing.length >= maxPeds) return null;
 
+  // At night, spawn sporadically so streets feel authentically quiet
+  if (isDeepNight && Math.random() < 0.55) return null;
+
   const currentSpottersCount = existing.filter((p) => p.kind === 'spotter').length;
-  const shouldSpawnSpotter = currentSpottersCount < 3 && Math.random() < 0.12;
+  const shouldSpawnSpotter = !isDeepNight && currentSpottersCount < 3 && Math.random() < 0.12;
 
-  // High frequency of "dziwni ludzie" from evening to morning when not spawning a car spotter
-  const spawnWeirdo = !shouldSpawnSpotter && Math.random() < (isWeirdoHours ? 0.82 : 0.1);
+  const currentChildrenCount = existing.filter((p) => isChildPedestrian(p)).length;
+  const shouldSpawnChild =
+    !shouldSpawnSpotter &&
+    kidsAllowed &&
+    currentChildrenCount < 7 &&
+    Math.random() < 0.32;
 
-  const sidewalkYs = [
-    NORTH_SIDEWALK_Y - 12,
-    SOUTH_SIDEWALK_Y + 14,
-    SOUTH_BLVD_NORTH_WALK_Y,
-    SOUTH_BLVD_SOUTH_WALK_Y,
-    FAR_SOUTH_NORTH_WALK_Y,
-    FAR_SOUTH_SOUTH_WALK_Y,
-  ];
+  // Weirdos mainly come out in evening/night (while overall count at deep night remains sparse)
+  const spawnWeirdo =
+    !shouldSpawnSpotter &&
+    !shouldSpawnChild &&
+    Math.random() < (isDeepNight ? 0.65 : isWeirdoHours ? 0.45 : 0.08);
+
+  const sidewalkYs = shouldSpawnChild
+    ? [
+        NORTH_SIDEWALK_Y - 12,
+        SOUTH_SIDEWALK_Y + 14,
+        FAR_SOUTH_NORTH_WALK_Y,
+        FAR_SOUTH_SOUTH_WALK_Y,
+        FAR_SOUTH_SOUTH_WALK_Y,
+        SOUTH_BLVD_NORTH_WALK_Y,
+      ]
+    : [
+        NORTH_SIDEWALK_Y - 12,
+        SOUTH_SIDEWALK_Y + 14,
+        SOUTH_BLVD_NORTH_WALK_Y,
+        SOUTH_BLVD_SOUTH_WALK_Y,
+        FAR_SOUTH_NORTH_WALK_Y,
+        FAR_SOUTH_SOUTH_WALK_Y,
+      ];
   const baseY = pickRandom(sidewalkYs);
   const direction: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
 
-  // Spawn either in Miasto Centrum (MC_DX+140..MC_DX+5400) or Nowe Miasto „Bursztynowe” (EAST_CITY_WEST_X..EAST_CITY_EAST_X),
-  // biasing toward whichever city the player is currently in
+  // Spawn either in Miasto Centrum (MC_DX+140..MC_DX+6100) or Nowe Miasto „Bursztynowe” (EAST_CITY_WEST_X..EAST_CITY_EAST_X),
+  // biasing toward whichever city the player is currently in (and school/park zones for children)
   const playerInEastCity = typeof playerX === 'number' && playerX >= EAST_CITY_WEST_X - 600;
   const spawnInEastCity = playerInEastCity ? Math.random() < 0.75 : Math.random() < 0.22;
   const x = spawnInEastCity
     ? EAST_CITY_WEST_X + 120 + Math.random() * (EAST_CITY_EAST_X - EAST_CITY_WEST_X - 240)
-    : MC_DX + 140 + Math.random() * 5250;
+    : shouldSpawnChild && Math.random() < 0.42
+      ? MC_DX + 4650 + Math.random() * 1550
+      : MC_DX + 140 + Math.random() * 5650;
 
   for (const p of existing) {
-    if (Math.abs(p.y - baseY) < 40 && Math.abs(p.x - x) < 190) {
+    if (Math.abs(p.y - baseY) < 40 && Math.abs(p.x - x) < 175) {
       return null;
     }
   }
@@ -10536,6 +10968,33 @@ export function spawnLivePedestrianNpc(
       photoFlashTimerSec: 0,
       photoPoseTimerSec: 0,
       photoCooldownSec: 8.0 + Math.random() * 10.0,
+    };
+  }
+
+  if (shouldSpawnChild) {
+    const kid = pickRandom(CHILD_ARCHETYPES);
+    return {
+      id: `ped_child_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'child',
+      archetypeId: 'child',
+      name: kid.name,
+      subtitle: kid.subtitle,
+      x,
+      y: baseY,
+      baseY,
+      direction,
+      speedPxPerSec: 44 + Math.random() * 16,
+      shirtHex: kid.shirtHex,
+      headHex: kid.headHex,
+      accentHex: kid.backpackHex,
+      isChild: true,
+      childScale: 0.72,
+      backpackHex: kid.backpackHex,
+      speechLines: kid.speechLines,
+      currentSpeech: Math.random() < 0.45 ? pickRandom(kid.speechLines) : null,
+      speechTimerSec: 4.0,
+      erraticPhase: Math.random() * Math.PI * 2,
+      interacted: false,
     };
   }
 

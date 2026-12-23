@@ -3074,6 +3074,9 @@ export interface SaveGame {
   // Garages, safe vehicle storage, workshop equipment & tuning parts store
   garageWorkshop?: import('./garageWorkshopSystem').GarageWorkshopState;
 
+  // Crime system activation, accepted terms & per-profile toggle (disabled by default)
+  crimeSystem?: import('./crimeActivation').CrimeSystemActivationState;
+
   // Events & Last Skip Summary
   events: LifeEventItem[];
   lastSummary: TimeSummary | null;

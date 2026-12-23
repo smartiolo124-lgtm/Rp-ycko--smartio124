@@ -30,6 +30,7 @@ import {
   Palette,
   ReceiptText,
   Rewind,
+  Settings,
   SlidersHorizontal,
   Smartphone,
   TrendingDown,
@@ -44,7 +45,11 @@ import {
   X,
 } from 'lucide-react';
 import { AudioMixerPanel } from './components/AudioMixerPanel';
+import { CharacterBubbleSheet } from './components/CharacterBubbleSheet';
 import { ExportGameProjectModal } from './components/ExportGameProjectModal';
+import { GeneralSettingsModal } from './components/GeneralSettingsModal';
+import { SplashScreen } from './components/SplashScreen';
+import { applyGeneralSettingsToDocument, getGeneralSettings } from './game/generalSettings';
 import { gameAudio } from './game/audio';
 import {
   getAudioVolumeSettings,
@@ -95,6 +100,7 @@ import {
   ASSETS_IMAGES,
   clampTimeSpeed,
   formatDatePL,
+  formatGameTime,
   formatJobScheduleHours,
   formatPLN,
   formatShortDatePL,
@@ -103,6 +109,10 @@ import {
   MAX_TIME_SPEED,
   TIME_SPEED_PRESETS,
 } from './game/catalog';
+import {
+  hasAcceptedCrimeTerms,
+  isCrimeSystemEnabled,
+} from './game/crimeActivation';
 import { processExpiredVehicleRentals, VehicleRentalContract } from './game/automotiveWebPortals';
 import { OlxCarListing } from './game/cars';
 import {
@@ -119,7 +129,6 @@ import {
   getBackpackCount,
   getMinRewindDate,
   getPlayerLocationZone,
-  getUnreadSmugglingOffersCount,
   isPhoneConfiscatedInPrison,
   isPlayerInPrison,
   setPhoneChargingState,
@@ -189,6 +198,27 @@ function formatHeaderPLN(amount: number): string {
   })} PLN`;
 }
 
+function formatCompactPLN(amount: number): string {
+  const abs = Math.abs(amount);
+  const sign = amount < 0 ? '-' : '';
+  const trim = (n: number) => {
+    const fixed = n >= 100 ? Math.round(n).toString() : n.toFixed(1).replace(/\.0$/, '');
+    return fixed;
+  };
+  if (abs >= 1_000_000_000) return `${sign}${trim(abs / 1_000_000_000)}B`;
+  if (abs >= 1_000_000) return `${sign}${trim(abs / 1_000_000)}M`;
+  if (abs >= 1_000) return `${sign}${trim(abs / 1_000)}k`;
+  const rounded = Math.round(abs);
+  return `${sign}${rounded} PLN`;
+}
+
+function formatWeekdayPL(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.toLocaleDateString('pl-PL', { weekday: 'long', timeZone: 'UTC' });
+}
+
 export default function App() {
   const [store, setStore] = useState<SaveSlotsStore>(() => {
     const loaded = loadSlotsStore();
@@ -232,6 +262,14 @@ export default function App() {
   const [currentTrack, setCurrentTrack] = useState<'none' | 'calm' | 'aggressive'>('none');
   const [isMuted, setIsMuted] = useState(() => getAudioVolumeSettings().masterMuted);
   const [audioMixerOpen, setAudioMixerOpen] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
+  const [generalSettingsOpen, setGeneralSettingsOpen] = useState(false);
+  const [pendingCloudDive, setPendingCloudDive] = useState(false);
+  const [characterBubbleOpen, setCharacterBubbleOpen] = useState(false);
+
+  useEffect(() => {
+    applyGeneralSettingsToDocument(getGeneralSettings());
+  }, []);
 
   useEffect(() => {
     return subscribeAudioVolumeSettings((s) => {
@@ -1012,7 +1050,8 @@ export default function App() {
         [slotId]: fresh,
       },
     }));
-    setActiveTab('overview');
+    setPendingCloudDive(true);
+    setActiveTab('live');
   };
 
   const handleImportSlot = (slotId: SlotId, save: SaveGame) => {
@@ -1066,24 +1105,46 @@ export default function App() {
     handleUpdateActiveSave(nextSave);
   };
 
+  // Initial 6-second MY LIFE LAB splash screen (skippable immediately)
+  if (showSplash) {
+    return (
+      <SplashScreen
+        durationMs={6000}
+        onComplete={() => setShowSplash(false)}
+      />
+    );
+  }
+
   // Full-screen 3-Slot Selector when no slot is active
   if (!activeSave) {
     return (
-      <div className="min-h-screen flex flex-col bg-[#F1F5F9] dark:bg-[#0B1120]">
-        <header className="sticky top-0 z-30 bg-white dark:bg-[#111827] border-b border-[#E2E8F0] dark:border-slate-800 px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div className="min-h-screen flex flex-col bg-[#070b0a] text-slate-100">
+        <header className="sticky top-0 z-30 bg-[#0b1210]/95 backdrop-blur border-b border-emerald-500/20 px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <h1 className="font-display text-base font-semibold text-[#0F172A] dark:text-white truncate whitespace-nowrap">
-              MY LIFE LAB
+            <h1 className="font-display text-base font-bold tracking-wide text-white truncate whitespace-nowrap">
+              MY LIFE <span className="text-emerald-400">LAB</span>
             </h1>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                gameAudio.playClick();
+                setGeneralSettingsOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-emerald-300 hover:text-emerald-200 px-3 py-2 text-xs font-semibold border border-emerald-500/30 transition-all cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+              <span className="hidden sm:inline">Ustawienia</span>
+            </button>
             <a
               href="/api/download-project-zip"
               download="Kapital_Zycia_Pelny_Projekt.zip"
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white px-4 py-2 text-xs font-bold shadow-md transition-all cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white px-3.5 sm:px-4 py-2 text-xs font-bold shadow-md transition-all cursor-pointer"
             >
               <Download className="w-4 h-4" />
-              <span>Pobierz w 1 pliku ZIP (62.5 MB)</span>
+              <span className="hidden sm:inline">Pobierz w 1 pliku ZIP (62.5 MB)</span>
+              <span className="sm:hidden">ZIP</span>
             </a>
             <button
               type="button"
@@ -1091,7 +1152,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white px-3 py-2 text-xs font-semibold border border-slate-700 transition-all cursor-pointer"
             >
               <FolderArchive className="w-4 h-4 text-emerald-400" />
-              <span>Instrukcja</span>
+              <span className="hidden sm:inline">Instrukcja</span>
             </button>
           </div>
         </header>
@@ -1101,6 +1162,7 @@ export default function App() {
             isFullScreen
             theme={theme}
             onChangeTheme={setTheme}
+            onOpenSettings={() => setGeneralSettingsOpen(true)}
             onSelectSlot={handleSelectSlot}
             onCreateSlot={handleCreateSlot}
             onImportSlot={handleImportSlot}
@@ -1110,6 +1172,12 @@ export default function App() {
         <ExportGameProjectModal
           isOpen={exportProjectModalOpen}
           onClose={() => setExportProjectModalOpen(false)}
+        />
+        <GeneralSettingsModal
+          isOpen={generalSettingsOpen}
+          theme={theme}
+          onChangeTheme={setTheme}
+          onClose={() => setGeneralSettingsOpen(false)}
         />
       </div>
     );
@@ -1234,9 +1302,7 @@ export default function App() {
     onSelect?: () => void;
     isActive?: boolean;
   }> = [
-    { key: 'me', id: 'me', label: 'JA', icon: User },
     { key: 'live', id: 'live', label: 'Na żywo', icon: Video },
-    { key: 'overview', id: 'overview', label: 'CZAS', icon: LayoutDashboard },
     {
       key: 'garage',
       id: 'garage',
@@ -1646,6 +1712,18 @@ export default function App() {
           </div>
         </div>
 
+        <button
+          type="button"
+          onClick={() => {
+            gameAudio.playClick();
+            setGeneralSettingsOpen(true);
+          }}
+          className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-500/35 bg-emerald-950/25 hover:bg-emerald-900/40 px-3 py-2 text-xs font-semibold text-emerald-300 transition-colors cursor-pointer"
+        >
+          <Settings className="w-3.5 h-3.5" />
+          <span>Ogólne ustawienia</span>
+        </button>
+
         <div className="text-xs text-slate-500 dark:text-slate-400 space-y-0.5">
           <p className="font-medium text-slate-700 dark:text-slate-300">Autozapis aktywny</p>
           <p className="font-mono tabular-nums text-[11px]">
@@ -1689,16 +1767,32 @@ export default function App() {
         <header
           className={`${
             isLiveTab
-              ? 'absolute top-0 inset-x-0 z-30 bg-white/70 dark:bg-[#141d26]/70 backdrop-blur-sm border-b border-[#E2E8F0]/70 dark:border-[#243241]/70'
-              : 'sticky top-0 z-30 bg-white dark:bg-[#141d26] border-b border-[#E2E8F0] dark:border-[#243241]'
+              ? 'absolute top-0 inset-x-0 z-30 bg-white/75 dark:bg-[#141d26]/75 backdrop-blur-sm border-b border-[#E2E8F0]/70 dark:border-[#243241]/70'
+              : 'sticky top-0 z-30 relative bg-white dark:bg-[#141d26] border-b border-[#E2E8F0] dark:border-[#243241]'
           } text-[#0F172A] dark:text-white flex items-center justify-between gap-2 transition-colors ${
             compactMobileDriveChrome
-              ? 'px-2.5 sm:px-5 lg:px-7 h-11 sm:h-12'
-              : 'px-3 sm:px-5 lg:px-7 h-14'
+              ? 'px-2 sm:px-4 lg:px-6 h-[56px]'
+              : 'px-2.5 sm:px-4 lg:px-6 h-[58px] sm:h-[62px]'
           }`}
         >
-          {/* Left: Clean Hamburger Menu + 2-Line Character Profile */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+          {/* Top-center Player Name & Bottom-center Live Time across the header bar */}
+          {activeSave && (
+            <>
+              <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-0.5 z-10 max-w-[52%] text-center">
+                <span className="block truncate text-[12px] sm:text-[13px] font-bold leading-tight tracking-tight text-[#0F172A] dark:text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
+                  {activeSave.playerName}
+                </span>
+              </div>
+              <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-0.5 z-10 flex items-center gap-1.5">
+                <span className="font-mono tabular-nums text-[11px] sm:text-[12px] font-black leading-none text-slate-800 dark:text-slate-100 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
+                  {formatGameTime(activeSave.currentTimeMinutes)}
+                </span>
+              </div>
+            </>
+          )}
+
+          {/* Left: Hamburger Menu + Portrait with Symmetric Rising Mood Emojis + Age & Weekday */}
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 pt-2">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -1709,351 +1803,222 @@ export default function App() {
             </button>
 
             {activeSave ? (
-              <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('me');
-                    gameAudio.playClick();
-                  }}
-                  title="Otwórz zakładkę Ja (Twoja postać i szafa)"
-                  aria-label={`Postać ${activeSave.playerName} — otwórz zakładkę Ja`}
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                <div
+                  ref={moodPopoverRef}
                   className={`${
-                    isLiveTab ? 'inline-flex' : 'inline-flex lg:hidden'
-                  } shrink-0 items-center justify-center bg-transparent border-0 shadow-none p-0 hover:scale-105 transition-transform cursor-pointer`}
+                    isLiveTab ? 'relative flex' : 'relative flex lg:hidden'
+                  } items-center justify-center shrink-0 px-3`}
                 >
-                  <SaveCharacterAvatar
-                    save={activeSave}
-                    variant="full"
-                    transparent
-                    className={
-                      compactMobileDriveChrome
-                        ? 'h-10 w-6 sm:h-11 sm:w-7'
-                        : 'h-12 w-7 sm:h-[52px] sm:w-8'
-                    }
-                  />
-                </button>
-                <div className="flex flex-col justify-center leading-tight min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-[14px] sm:text-[15px] font-bold tracking-tight text-[#0F172A] dark:text-white truncate">
-                      {activeSave.playerName}
-                    </span>
-                  <div ref={moodPopoverRef} className="relative inline-flex items-center shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoodPopoverOpen((o) => !o);
-                        setAddictionPopoverOpen(false);
-                        setDateSpeedPopoverOpen(false);
-                        setSchoolPopoverOpen(false);
-                        gameAudio.playClick();
-                      }}
-                      title={`${headerMoodInfo.emoji} ${headerMoodInfo.displayLabel} (${headerMoodInfo.value}%) — ${headerMoodInfo.gameplayEffect}`}
-                      aria-label={`Nastrój: ${headerMoodInfo.displayLabel} (${headerMoodInfo.value}%)`}
-                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] sm:text-xs font-semibold leading-none whitespace-nowrap transition-all hover:brightness-95 dark:hover:brightness-110 cursor-pointer ${headerMoodInfo.badgeBorderClass} ${headerMoodInfo.badgeBgClass} ${headerMoodInfo.badgeTextClass}`}
-                    >
-                      <span role="img" aria-hidden="true" className="text-[12px] sm:text-[13px] leading-none">
-                        {headerMoodInfo.emoji}
-                      </span>
-                      <span>{headerMoodInfo.displayLabel}</span>
-                      <span className="hidden sm:inline font-mono tabular-nums opacity-80">
-                        {headerMoodInfo.value}%
-                      </span>
-                    </button>
+                  {/* Symmetrical rising mood emojis around portrait: tiny & solid at bottom -> larger & transparent at top */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoodPopoverOpen((o) => !o);
+                      setAddictionPopoverOpen(false);
+                      setDateSpeedPopoverOpen(false);
+                      setSchoolPopoverOpen(false);
+                      gameAudio.playClick();
+                    }}
+                    title={`${headerMoodInfo.displayLabel} (${headerMoodInfo.value}%) — kliknij, aby sprawdzić nastrój`}
+                    aria-label={`Nastrój: ${headerMoodInfo.displayLabel} (${headerMoodInfo.value}%)`}
+                    data-ui-no-scale="true"
+                    className="pointer-events-auto absolute inset-0 bg-transparent border-0 p-0 cursor-pointer"
+                  >
+                    {[
+                      { bottom: '4%', x: '6px', size: '5px', opacity: 0.96 },
+                      { bottom: '20%', x: '1px', size: '6px', opacity: 0.85 },
+                      { bottom: '38%', x: '5px', size: '7px', opacity: 0.72 },
+                      { bottom: '56%', x: '0px', size: '8px', opacity: 0.56 },
+                      { bottom: '73%', x: '4px', size: '9px', opacity: 0.38 },
+                      { bottom: '89%', x: '1px', size: '10px', opacity: 0.22 },
+                    ].map((p, i) => (
+                      <React.Fragment key={i}>
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            bottom: p.bottom,
+                            left: p.x,
+                            fontSize: p.size,
+                            opacity: p.opacity,
+                          }}
+                          className="absolute leading-none select-none drop-shadow-[0_1px_1px_rgba(0,0,0,0.45)]"
+                        >
+                          {headerMoodInfo.emoji}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            bottom: p.bottom,
+                            right: p.x,
+                            fontSize: p.size,
+                            opacity: p.opacity,
+                          }}
+                          className="absolute leading-none select-none drop-shadow-[0_1px_1px_rgba(0,0,0,0.45)]"
+                        >
+                          {headerMoodInfo.emoji}
+                        </span>
+                      </React.Fragment>
+                    ))}
+                  </button>
 
-                    {moodPopoverOpen && (
-                      <div className="absolute left-0 top-full mt-2 z-50 w-72 sm:w-80 rounded-2xl border border-[#E2E8F0] dark:border-[#2e3e50] bg-white dark:bg-[#18232e]/98 backdrop-blur p-3.5 shadow-2xl space-y-3 text-left">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                              Szczęście i samopoczucie
-                            </p>
-                            <p className="text-sm font-extrabold text-slate-950 dark:text-white flex items-center gap-1.5 mt-0.5">
-                              <span>{headerMoodInfo.emoji}</span>
-                              <span>{headerMoodInfo.displayLabel}</span>
-                              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                                ({headerMoodInfo.displaySublabel})
-                              </span>
-                            </p>
-                          </div>
-                          <span className="font-mono text-base font-black tabular-nums text-slate-950 dark:text-white">
-                            {headerMoodInfo.value}%
-                          </span>
-                        </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoodPopoverOpen(false);
+                      setDateSpeedPopoverOpen(false);
+                      setCharacterBubbleOpen(true);
+                      gameAudio.playClick();
+                    }}
+                    title="Otwórz panel postaci"
+                    aria-label={`Postać ${activeSave.playerName} — otwórz panel postaci`}
+                    data-ui-no-scale="true"
+                    className="relative z-10 inline-flex shrink-0 items-center justify-center bg-transparent border-0 shadow-none p-0 hover:scale-105 transition-transform cursor-pointer"
+                  >
+                    <SaveCharacterAvatar
+                      save={activeSave}
+                      variant="portrait"
+                      transparent
+                      className={
+                        compactMobileDriveChrome
+                          ? 'h-9 w-9 sm:h-10 sm:w-10'
+                          : 'h-10 w-10 sm:h-11 sm:w-11'
+                      }
+                    />
+                  </button>
 
-                        <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#101821] overflow-hidden">
-                          <div
-                            className={`h-full transition-all duration-300 ${headerMoodInfo.barClass}`}
-                            style={{ width: `${Math.max(3, headerMoodInfo.value)}%` }}
-                          />
-                        </div>
-
-                        <div className="space-y-1 text-[11px]">
-                          <p className="text-slate-700 dark:text-slate-300 leading-snug">
-                            {headerMoodInfo.description}
-                          </p>
-                          <p className="font-semibold text-sky-700 dark:text-sky-300">
-                            Wpływ: {headerMoodInfo.gameplayEffect}
-                          </p>
-                          {headerMoodInfo.isSyntheticEuphoria && (
-                            <p className="rounded-lg bg-fuchsia-500/15 border border-fuchsia-500/40 px-2 py-1 text-[10px] font-bold text-fuchsia-700 dark:text-fuchsia-200">
-                              Sztuczna euforia (efekt używek) — po zakończeniu fazy nastąpi gwałtowny spadek nastroju.
-                            </p>
-                          )}
-                          {hasStimulantTolerance && (
-                            <p className="rounded-lg bg-amber-500/15 border border-amber-500/40 px-2 py-1 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
-                              Wieloletnia tolerancja (4+ mies. stymulantów) ogranicza naturalną regenerację nastroju na trzeźwo.
-                            </p>
-                          )}
-                        </div>
-
-                        {(activeSave.happinessHistory || []).length > 0 && (
-                          <div className="border-t border-slate-200 dark:border-[#2a3948] pt-2 space-y-1.5">
-                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                              Ostatnie zmiany nastroju
-                            </p>
-                            <div className="space-y-1 max-h-32 overflow-y-auto pr-0.5">
-                              {(activeSave.happinessHistory || []).slice(0, 6).map((entry) => (
-                                <div
-                                  key={entry.id}
-                                  className="flex items-center justify-between gap-2 text-[11px]"
-                                >
-                                  <span className="truncate text-slate-700 dark:text-slate-300">
-                                    {entry.stageEmoji} {entry.reason}
-                                  </span>
-                                  <span
-                                    className={`font-mono font-bold tabular-nums shrink-0 ${
-                                      entry.delta > 0
-                                        ? 'text-emerald-600 dark:text-emerald-400'
-                                        : entry.delta < 0
-                                          ? 'text-rose-600 dark:text-rose-400'
-                                          : 'text-slate-500'
-                                    }`}
-                                  >
-                                    {entry.delta > 0 ? `+${entry.delta}%` : `${entry.delta}%`}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="border-t border-slate-200 dark:border-[#2a3948] pt-2 space-y-1">
+                  {moodPopoverOpen && (
+                    <div className="absolute left-0 top-full mt-2 z-50 w-72 sm:w-80 rounded-2xl border border-[#E2E8F0] dark:border-[#2e3e50] bg-white dark:bg-[#18232e]/98 backdrop-blur p-3.5 shadow-2xl space-y-3 text-left">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
                           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                            9-stopniowa skala (0–100%) + Emocje
+                            Szczęście i samopoczucie
                           </p>
-                          <div className="grid grid-cols-3 gap-1">
-                            {HAPPINESS_STAGES.map((st) => {
-                              const isCurrent = headerMoodInfo.id === st.id;
-                              return (
-                                <div
-                                  key={st.id}
-                                  className={`rounded-md px-1.5 py-1 text-[9px] leading-tight border ${
-                                    isCurrent
-                                      ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/60 font-bold text-sky-900 dark:text-sky-100'
-                                      : 'border-slate-200/80 dark:border-[#2a3948] text-slate-500 dark:text-slate-400'
-                                  }`}
-                                >
-                                  <div className="truncate">
-                                    {st.emoji} {st.label}
-                                  </div>
-                                  <div className="font-mono tabular-nums opacity-80">
-                                    {st.min}–{st.max}%
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                          <div
-                            className={`mt-1.5 flex items-center justify-between rounded-md px-2 py-1 text-[9.5px] border ${
-                              headerMoodInfo.id === 'excited'
-                                ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/60 font-bold text-rose-900 dark:text-rose-100'
-                                : (activeSave.arousalLevel || 0) > 0
-                                  ? 'border-rose-400/50 bg-rose-50/50 dark:bg-rose-950/25 text-rose-700 dark:text-rose-200'
-                                  : 'border-slate-200/80 dark:border-[#2a3948] text-slate-500 dark:text-slate-400'
-                            }`}
-                          >
-                            <span>
-                              {EXCITED_EMOTION_STAGE.emoji} {EXCITED_EMOTION_STAGE.label} (bliskość i chemia)
+                          <p className="text-sm font-extrabold text-slate-950 dark:text-white flex items-center gap-1.5 mt-0.5">
+                            <span>{headerMoodInfo.emoji}</span>
+                            <span>{headerMoodInfo.displayLabel}</span>
+                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                              ({headerMoodInfo.displaySublabel})
                             </span>
-                            <span className="font-mono font-bold tabular-nums">
-                              {Math.round(activeSave.arousalLevel || 0)}%
-                            </span>
-                          </div>
+                          </p>
                         </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {(() => {
-                    const liveVitals = computeLiveHealthVitals(activeSave);
-                    const cls =
-                      liveVitals.currentThreatLevel === 'krytyczny'
-                        ? 'border-rose-500/70 bg-rose-500/15 text-rose-700 dark:text-rose-200'
-                        : liveVitals.currentThreatLevel === 'wysoki'
-                          ? 'border-amber-500/70 bg-amber-500/15 text-amber-800 dark:text-amber-200'
-                          : 'border-emerald-500/45 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200';
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMyHealthModalOpen(true);
-                          setMoodPopoverOpen(false);
-                          setAddictionPopoverOpen(false);
-                          setDateSpeedPopoverOpen(false);
-                          setSchoolPopoverOpen(false);
-                          gameAudio.playClick();
-                        }}
-                        title={`MOJE ZDROWIE: ${liveVitals.overallHealthPct}% — ${liveVitals.currentThreatLabel}`}
-                        aria-label={`Moje zdrowie: ${liveVitals.overallHealthPct}%`}
-                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] sm:text-xs font-semibold leading-none whitespace-nowrap transition-all hover:brightness-95 dark:hover:brightness-110 cursor-pointer shrink-0 ${cls}`}
-                      >
-                        <Activity className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                        <span>MOJE ZDROWIE</span>
-                        <span className="hidden sm:inline font-mono tabular-nums opacity-85">
-                          {liveVitals.overallHealthPct}%
-                        </span>
-                      </button>
-                    );
-                  })()}
-                </div>
-                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] mt-0.5 min-w-0">
-                  <span className="text-[#475569] dark:text-slate-400 font-medium whitespace-nowrap shrink-0">
-                    {formatAgeYearsPL(age.years)}
-                  </span>
-
-                  <div ref={addictionPopoverRef} className="relative inline-flex items-center shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAddictionPopoverOpen((o) => !o);
-                        setMoodPopoverOpen(false);
-                        setDateSpeedPopoverOpen(false);
-                        setSchoolPopoverOpen(false);
-                        gameAudio.playClick();
-                      }}
-                      title={`Uzależnienie: ${headerAddictionInfo.label} (${headerAddictionInfo.level}%)${
-                        activeAddictionIcons.length > 0
-                          ? ` — ${activeAddictionIcons.map((i) => `${i.icon} ${i.label}`).join(', ')}`
-                          : ''
-                      }`}
-                      aria-label={`Uzależnienie: ${headerAddictionInfo.label} (${headerAddictionInfo.level}%)`}
-                      className="group flex flex-col items-start justify-center leading-none rounded-md px-1 py-0.5 hover:bg-slate-200/70 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-                    >
-                      <div className="flex items-center gap-1 text-[9px] font-bold leading-none whitespace-nowrap">
-                        <span
-                          className={`inline-block h-1.5 w-1.5 rounded-full border shrink-0 ${addictionScaleMeta.swatchClass}`}
-                        />
-                        <span className={addictionScaleMeta.textClass}>
-                          {addictionScaleMeta.word} {headerAddictionInfo.level}%
+                        <span className="font-mono text-base font-black tabular-nums text-slate-950 dark:text-white">
+                          {headerMoodInfo.value}%
                         </span>
                       </div>
-                      <div className="relative mt-[3px] h-[5px] w-[72px] sm:w-[92px] rounded-full border border-slate-400/70 dark:border-slate-500/80 bg-[linear-gradient(to_right,#ffffff_0%,#facc15_26%,#ef4444_54%,#9333ea_79%,#09090b_100%)] overflow-visible">
-                        <span
-                          className={`absolute -top-[3px] h-[9px] w-[5px] -translate-x-1/2 rounded-[2px] border shadow-sm transition-all duration-300 ${addictionScaleMeta.pointerClass}`}
-                          style={{ left: `${addictionPct}%` }}
+
+                      <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#101821] overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-300 ${headerMoodInfo.barClass}`}
+                          style={{ width: `${Math.max(3, headerMoodInfo.value)}%` }}
                         />
                       </div>
-                      {activeAddictionIcons.length > 0 && (
-                        <div className="mt-[2px] flex items-center gap-0.5 text-[9px] leading-none">
-                          {activeAddictionIcons.slice(0, 5).map((item) => (
-                            <span
-                              key={item.id}
-                              role="img"
-                              aria-label={item.label}
-                              title={`${item.label} (${item.points} pkt)`}
-                              className="inline-flex items-center justify-center rounded-[3px] bg-white/80 dark:bg-slate-900/80 px-[1px] leading-none shadow-[0_0_0_0.5px_rgba(100,116,139,0.35)]"
-                            >
-                              {item.icon}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </button>
 
-                    {addictionPopoverOpen && (
-                      <div className="absolute left-0 top-full mt-2 z-50 w-72 rounded-2xl border border-[#E2E8F0] dark:border-[#2e3e50] bg-white dark:bg-[#18232e]/98 backdrop-blur p-3.5 shadow-2xl space-y-2.5 text-left">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                              Stan uzależnienia
-                            </p>
-                            <p className={`text-sm font-extrabold flex items-center gap-1.5 mt-0.5 ${addictionScaleMeta.textClass}`}>
-                              <span
-                                className={`inline-block h-2.5 w-2.5 rounded-full border shrink-0 ${addictionScaleMeta.swatchClass}`}
-                              />
-                              <span className="truncate">{headerAddictionInfo.label}</span>
-                            </p>
-                          </div>
-                          <span className="font-mono text-base font-black tabular-nums text-slate-950 dark:text-white shrink-0">
-                            {headerAddictionInfo.level}%
-                          </span>
-                        </div>
-
-                        <div>
-                          <div className="relative h-2.5 w-full rounded-full border border-slate-400/70 dark:border-slate-500/80 bg-[linear-gradient(to_right,#ffffff_0%,#facc15_26%,#ef4444_54%,#9333ea_79%,#09090b_100%)] overflow-visible">
-                            <span
-                              className={`absolute -top-1 h-4 w-1.5 -translate-x-1/2 rounded-[2px] border shadow-md transition-all duration-300 ${addictionScaleMeta.pointerClass}`}
-                              style={{ left: `${addictionPct}%` }}
-                            />
-                          </div>
-                          <div className="mt-1 flex items-center justify-between text-[9px] font-semibold text-slate-500 dark:text-slate-400">
-                            <span>Czysty</span>
-                            <span>Nawyki</span>
-                            <span>Średnie</span>
-                            <span>Silne</span>
-                            <span>Krytyczne</span>
-                          </div>
-                        </div>
-
-                        <div className="rounded-lg bg-slate-100/90 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/70 px-2.5 py-2 text-[11px] leading-snug">
-                          <p className="font-bold text-slate-800 dark:text-slate-100">
-                            {headerAddictionInfo.hintTitle}
+                      <div className="space-y-1 text-[11px]">
+                        <p className="text-slate-700 dark:text-slate-300 leading-snug">
+                          {headerMoodInfo.description}
+                        </p>
+                        <p className="font-semibold text-sky-700 dark:text-sky-300">
+                          Wpływ: {headerMoodInfo.gameplayEffect}
+                        </p>
+                        {headerMoodInfo.isSyntheticEuphoria && (
+                          <p className="rounded-lg bg-fuchsia-500/15 border border-fuchsia-500/40 px-2 py-1 text-[10px] font-bold text-fuchsia-700 dark:text-fuchsia-200">
+                            Sztuczna euforia (efekt używek) — po zakończeniu fazy nastąpi gwałtowny spadek nastroju.
                           </p>
-                          <p className="text-slate-600 dark:text-slate-300 mt-0.5">
-                            {headerAddictionInfo.hintText}
+                        )}
+                        {hasStimulantTolerance && (
+                          <p className="rounded-lg bg-amber-500/15 border border-amber-500/40 px-2 py-1 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
+                            Wieloletnia tolerancja (4+ mies. stymulantów) ogranicza naturalną regenerację nastroju na trzeźwo.
                           </p>
-                        </div>
+                        )}
+                      </div>
 
+                      {(activeSave.happinessHistory || []).length > 0 && (
                         <div className="border-t border-slate-200 dark:border-[#2a3948] pt-2 space-y-1.5">
                           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                            Aktywne źródła nałogu
+                            Ostatnie zmiany nastroju
                           </p>
-                          {activeAddictionIcons.length > 0 ? (
-                            <div className="space-y-1">
-                              {activeAddictionIcons.map((item) => (
-                                <div
-                                  key={item.id}
-                                  className="flex items-center justify-between gap-2 text-[11px]"
+                          <div className="space-y-1 max-h-32 overflow-y-auto pr-0.5">
+                            {(activeSave.happinessHistory || []).slice(0, 6).map((entry) => (
+                              <div
+                                key={entry.id}
+                                className="flex items-center justify-between gap-2 text-[11px]"
+                              >
+                                <span className="truncate text-slate-700 dark:text-slate-300">
+                                  {entry.stageEmoji} {entry.reason}
+                                </span>
+                                <span
+                                  className={`font-mono font-bold tabular-nums shrink-0 ${
+                                    entry.delta > 0
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : entry.delta < 0
+                                        ? 'text-rose-600 dark:text-rose-400'
+                                        : 'text-slate-500'
+                                  }`}
                                 >
-                                  <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium truncate">
-                                    <span className="text-sm leading-none">{item.icon}</span>
-                                    <span className="truncate">{item.label}</span>
-                                  </span>
-                                  <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-white shrink-0">
-                                    {item.points} pkt
-                                  </span>
+                                  {entry.delta > 0 ? `+${entry.delta}%` : `${entry.delta}%`}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="border-t border-slate-200 dark:border-[#2a3948] pt-2 space-y-1">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          9-stopniowa skala (0–100%) + Emocje
+                        </p>
+                        <div className="grid grid-cols-3 gap-1">
+                          {HAPPINESS_STAGES.map((st) => {
+                            const isCurrent = headerMoodInfo.id === st.id;
+                            return (
+                              <div
+                                key={st.id}
+                                className={`rounded-md px-1.5 py-1 text-[9px] leading-tight border ${
+                                  isCurrent
+                                    ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/60 font-bold text-sky-900 dark:text-sky-100'
+                                    : 'border-slate-200/80 dark:border-[#2a3948] text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                <div className="truncate">
+                                  {st.emoji} {st.label}
                                 </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              Brak aktywnych uzależnień — postać jest czysta.
-                            </p>
-                          )}
+                                <div className="font-mono tabular-nums opacity-80">
+                                  {st.min}–{st.max}%
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <div
+                          className={`mt-1.5 flex items-center justify-between rounded-md px-2 py-1 text-[9.5px] border ${
+                            headerMoodInfo.id === 'excited'
+                              ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/60 font-bold text-rose-900 dark:text-rose-100'
+                              : (activeSave.arousalLevel || 0) > 0
+                                ? 'border-rose-400/50 bg-rose-50/50 dark:bg-rose-950/25 text-rose-700 dark:text-rose-200'
+                                : 'border-slate-200/80 dark:border-[#2a3948] text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          <span>
+                            {EXCITED_EMOTION_STAGE.emoji} {EXCITED_EMOTION_STAGE.label} (bliskość i chemia)
+                          </span>
+                          <span className="font-mono font-bold tabular-nums">
+                            {Math.round(activeSave.arousalLevel || 0)}%
+                          </span>
                         </div>
                       </div>
-                    )}
-                  </div>
-
-                  <LegalStatusBadge
-                    save={activeSave}
-                    onUpdateSave={handleUpdateActiveSave}
-                    onAdvanceTime={handleAdvanceTime}
-                    onOpenMSad={() => openPhoneTo('msad')}
-                  />
+                    </div>
+                  )}
                 </div>
-              </div>
+
+                <div className="flex flex-col justify-center leading-tight min-w-0">
+                  <span className="text-[12px] sm:text-[13px] text-[#475569] dark:text-slate-300 font-medium whitespace-nowrap">
+                    {formatAgeYearsPL(age.years)}
+                  </span>
+                  <span className="text-[11px] sm:text-[12px] text-[#64748B] dark:text-slate-400 font-normal whitespace-nowrap capitalize">
+                    {formatWeekdayPL(activeSave.currentDate)}
+                  </span>
+                </div>
               </div>
             ) : (
               <h1 className="font-display text-base font-semibold text-[#0F172A] dark:text-white truncate whitespace-nowrap">
@@ -2062,9 +2027,9 @@ export default function App() {
             )}
           </div>
 
-          {/* Right: Clean 2-Line Stacked Date & Emerald Cash Readout + Quick Download */}
+          {/* Right: Clean 2-Line Stacked Date & Compact Emerald Cash Readout */}
           {activeSave && (
-            <div className="shrink-0 flex items-center gap-3">
+            <div className="shrink-0 flex items-center gap-3 pt-2">
               <a
                 href="/api/download-project-zip"
                 download="Kapital_Zycia_Pelny_Projekt.zip"
@@ -2279,29 +2244,57 @@ export default function App() {
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setWalletBalanceHidden((prev) => !prev);
-                  gameAudio.playClick();
-                }}
-                aria-label={
-                  walletBalanceHidden
-                    ? 'Pokaż saldo gotówki w portfelu'
-                    : 'Ukryj saldo gotówki w portfelu'
-                }
-                title={
-                  walletBalanceHidden
-                    ? `Portfel gotówkowy (saldo ukryte: ${formatHeaderPLN(activeSave.cashBalance ?? 0)}) · Kliknij, aby pokazać`
-                    : 'Portfel gotówkowy · Kliknij, aby ukryć saldo'
-                }
-                className="inline-flex items-center gap-1 text-[12px] sm:text-[13px] font-bold text-emerald-600 dark:text-emerald-400 hover:text-emerald-500 dark:hover:text-emerald-300 transition-colors cursor-pointer tabular-nums whitespace-nowrap"
-              >
-                <Wallet className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0" />
-                <span>
-                  {walletBalanceHidden ? '••• PLN' : formatHeaderPLN(activeSave.cashBalance ?? 0)}
-                </span>
-              </button>
+              <div className="flex items-center gap-1 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playClick();
+                    if (activeTab !== 'live') {
+                      setActiveTab('live');
+                      window.setTimeout(() => {
+                        window.dispatchEvent(new CustomEvent('mylifelab:toggle-crime'));
+                      }, 60);
+                    } else {
+                      window.dispatchEvent(new CustomEvent('mylifelab:toggle-crime'));
+                    }
+                  }}
+                  title={
+                    hasAcceptedCrimeTerms(activeSave)
+                      ? 'Włącz lub wyłącz mechaniki kradzieży i przestępstw'
+                      : 'Otwórz regulamin i aktywuj system przestępstw'
+                  }
+                  className={`inline-flex items-center gap-0.5 rounded-md border px-1 sm:px-1.5 py-[1px] text-[8.5px] sm:text-[10.5px] font-bold leading-tight whitespace-nowrap cursor-pointer transition-colors ${
+                    isCrimeSystemEnabled(activeSave)
+                      ? 'border-red-400/60 bg-red-500/15 text-red-300 hover:bg-red-500/25'
+                      : 'border-amber-400/50 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                  }`}
+                >
+                  <span>{isCrimeSystemEnabled(activeSave) ? '⚠️ Kradzieże: ON' : '🛡️ Kradzieże: OFF'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWalletBalanceHidden((prev) => !prev);
+                    gameAudio.playClick();
+                  }}
+                  aria-label={
+                    walletBalanceHidden
+                      ? 'Pokaż saldo gotówki w portfelu'
+                      : 'Ukryj saldo gotówki w portfelu'
+                  }
+                  title={
+                    walletBalanceHidden
+                      ? `Portfel gotówkowy (saldo ukryte: ${formatHeaderPLN(activeSave.cashBalance ?? 0)}) · Kliknij, aby pokazać`
+                      : `Portfel gotówkowy: ${formatHeaderPLN(activeSave.cashBalance ?? 0)} · Kliknij, aby ukryć saldo`
+                  }
+                  className="inline-flex items-center gap-1 text-[12px] sm:text-[13px] font-bold text-emerald-600 dark:text-emerald-400 hover:text-emerald-500 dark:hover:text-emerald-300 transition-colors cursor-pointer tabular-nums whitespace-nowrap"
+                >
+                  <Wallet className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0" />
+                  <span>
+                    {walletBalanceHidden ? '•••' : formatCompactPLN(activeSave.cashBalance ?? 0)}
+                  </span>
+                </button>
+              </div>
             </div>
             </div>
           )}
@@ -2311,66 +2304,23 @@ export default function App() {
           className={
             isLiveTab
               ? `pointer-events-none absolute inset-x-0 z-25 ${
-                  compactMobileDriveChrome ? 'top-11 sm:top-12' : 'top-14'
+                  compactMobileDriveChrome ? 'top-[56px]' : 'top-[58px] sm:top-[62px]'
                 }`
               : ''
           }
         >
-        {/* Discreet Legal Status Notification Bar */}
-        {activeLegalNotice && (
-          <div
-            className={`pointer-events-auto px-3 sm:px-6 lg:px-8 py-2 border-b text-xs flex items-center justify-between gap-3 ${
-              activeLegalNotice.tone === 'success'
-                ? 'bg-emerald-50/95 dark:bg-emerald-950/90 border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-100'
-                : activeLegalNotice.tone === 'warning'
-                  ? 'bg-amber-50/95 dark:bg-amber-950/90 border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-100'
-                  : activeLegalNotice.tone === 'danger'
-                    ? 'bg-red-50/95 dark:bg-red-950/90 border-red-200 dark:border-red-800/70 text-red-900 dark:text-red-100'
-                    : 'bg-white/95 dark:bg-slate-900/90 border-[#E2E8F0] dark:border-slate-800 text-[#0F172A] dark:text-slate-200'
-            }`}
-          >
-            <span className="leading-snug flex-1">{activeLegalNotice.text}</span>
-            {activeLegalNotice.text.includes('mSĄD') && (
-              <button
-                type="button"
-                onClick={() => openPhoneTo('msad')}
-                className="rounded-lg bg-[#0d1b3e] border border-[#eab308]/50 px-2.5 py-1 text-[11px] font-bold text-[#fde047] hover:bg-[#162957] cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                ⚖️ Otwórz mSĄD
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => handleUpdateActiveSave(dismissLegalNotice(activeSave))}
-              className="rounded p-0.5 opacity-75 hover:opacity-100 cursor-pointer shrink-0"
-              aria-label="Zamknij powiadomienie prawne"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
+        {/* Slim centered Legal Status strip directly below top header */}
+        {activeSave && (
+          <LegalStatusBadge
+            variant="banner"
+            save={activeSave}
+            onUpdateSave={handleUpdateActiveSave}
+            onAdvanceTime={handleAdvanceTime}
+            onOpenMSad={() => openPhoneTo('msad')}
+          />
         )}
 
         {/* Incoming Encrypted Stranger Offer Banner */}
-        {!isPhoneConfiscated &&
-          activeSave &&
-          !activeSave.smuggling?.activeRun &&
-          getUnreadSmugglingOffersCount(activeSave) > 0 && (
-            <div className="pointer-events-auto px-3 sm:px-6 lg:px-8 py-1.5 border-b border-emerald-500/35 bg-emerald-950/90 text-emerald-100 text-xs flex items-center justify-between gap-3">
-              <span className="flex items-center gap-2 truncate">
-                <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span className="truncate">
-                  <strong className="text-emerald-300">Nowa wiadomość od nieznajomego:</strong> oferta przewozu towaru za granicę za szybką gotówkę!
-                </span>
-              </span>
-              <button
-                type="button"
-                onClick={() => openPhoneTo('encrypted_chat')}
-                className="rounded-lg bg-emerald-500 hover:bg-emerald-400 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                🔒 Otwórz Szyfrowany Czat
-              </button>
-            </div>
-          )}
         </div>
 
         {/* Main Scrollable Content (full-bleed for 2D Live Scene; persistent PiP across all other tabs) */}
@@ -2406,6 +2356,8 @@ export default function App() {
               setPhoneMinimized(false);
               handleTogglePhoneOpen(true);
             }}
+            cloudDiveIntro={pendingCloudDive && activeTab === 'live'}
+            onCloudDiveComplete={() => setPendingCloudDive(false)}
           />
           {activeTab === 'me' && (
             <MeCharacterView
@@ -2506,6 +2458,7 @@ export default function App() {
               store={store}
               theme={theme}
               onChangeTheme={setTheme}
+              onOpenSettings={() => setGeneralSettingsOpen(true)}
               onSelectSlot={handleSelectSlot}
               onCreateSlot={handleCreateSlot}
               onImportSlot={handleImportSlot}
@@ -3059,6 +3012,21 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+      <GeneralSettingsModal
+        isOpen={generalSettingsOpen}
+        theme={theme}
+        onChangeTheme={setTheme}
+        onClose={() => setGeneralSettingsOpen(false)}
+      />
+      {activeSave && (
+        <CharacterBubbleSheet
+          isOpen={characterBubbleOpen}
+          save={activeSave}
+          onUpdateSave={handleUpdateActiveSave}
+          onClose={() => setCharacterBubbleOpen(false)}
+          onOpenFullProfile={() => setActiveTab('me')}
+        />
       )}
     </div>
   );

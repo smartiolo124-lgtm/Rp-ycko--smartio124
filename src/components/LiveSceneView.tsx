@@ -51,15 +51,47 @@ import { AudioMixerPanel } from './AudioMixerPanel';
 import { gameAudio } from '../game/audio';
 import {
   CITY_TRAFFIC_INTERSECTIONS,
+  findNearestCrosswalkPushButton,
+  getApproachSignalState,
+  getCrosswalkSignalState,
+  getIntersectionPedestrianSignalState,
   getIntersectionSignalState,
+  isPointOnPolishCrosswalk,
+  POLISH_CROSSWALKS,
+  type IntersectionApproach,
 } from '../game/trafficSignals';
 import { computeSmoothTrafficFollowTarget } from '../game/dynamicTrafficSystem';
+import {
+  computePhysicsApproachTargetSpeedPx,
+  computePhysicsStoppingDistancePx,
+  evaluateAiCrosswalkHazard,
+  evaluateAiStopSignControl,
+  getApproachFromAxisDir,
+  getTrafficVehicleBrakingProfile,
+  isTrafficLightRedForMovement,
+  maybePlanAiTurnAtJunction,
+  shouldAiYieldForTurnConflict,
+  stepAiTurnPlanMotion,
+  stepAmbientPedestrianCrosswalk,
+} from '../game/roadTrafficAi';
+import {
+  detectAheadRoadHazards,
+  evaluatePlayerStopSignCompliance,
+  type PlayerStopComplianceState,
+} from '../game/roadHazardDetection';
 import {
   getAudioVolumeSettings,
   setAudioChannelVolume,
   subscribeAudioVolumeSettings,
   updateAudioVolumeSettings,
 } from '../game/audioSettings';
+import {
+  GameGeneralSettings,
+  getGeneralSettings,
+  getSceneryQualityMeta,
+  subscribeGeneralSettings,
+} from '../game/generalSettings';
+import { CloudDiveIntroOverlay } from './CloudDiveIntroOverlay';
 import { AmberMallModal } from './AmberMallModal';
 import {
   CameraViewfinderModal,
@@ -288,6 +320,7 @@ import {
   TRAFFIC_CULL_RADIUS_PX,
   seedInitialTrafficNearPlayer,
   getTrafficRoadBounds,
+  getTargetPedestrianCap,
   createInitialCityPedestriansAndSpotters,
   EAST_CITY_ARTERIAL_1_RECT,
   EAST_CITY_ARTERIAL_2_RECT,
@@ -301,6 +334,9 @@ import {
   HidingAlleySpec,
   HomeWorldLayout,
   isCasinoNightVipWindow,
+  isChildPedestrian,
+  isChildrenOutHours,
+  isDeepNightForPedestrians,
   isLuxuryPlayerCarForSpotters,
   isParkedCarEligibleForSpotters,
   isSportyCarSpec,
@@ -474,6 +510,7 @@ import {
   spawnRaceTrackAiRacers,
 } from '../game/raceTrack';
 import {
+  getPedestrianRoadBarrierSpeedMultiplier,
   isPointInCarMeetLot as isPointInCarMeetLotWorld,
   syncCustomPropertyLotsToWorld,
 } from '../game/liveWorld';
@@ -526,6 +563,22 @@ import {
   type ShopRobberySession,
 } from '../game/shopRobberySystem';
 import { GpsMinimapHud } from './GpsMinimapHud';
+import { CrimeActivationModal } from './CrimeActivationModal';
+import {
+  CAR_THEFT_UNDERAGE_MESSAGE,
+  CRIME_DISABLED_MESSAGE,
+  canStealCars,
+  getPlayerAgeYears,
+  hasAcceptedCrimeTerms,
+  isCrimeSystemEnabled,
+} from '../game/crimeActivation';
+import {
+  getMapPreferences,
+  resetMinimapAppearance,
+  shortenStreetLabel,
+  subscribeMapPreferences,
+  type MapPreferencesState,
+} from '../game/mapPreferences';
 import { CarKeyFobHud } from './CarKeyFobHud';
 import {
   resolveActivePlayerKeyVehicle,
@@ -606,7 +659,10 @@ import {
   ActiveRoadAccidentScene,
   applyPlayerFaultStatement,
   buildRoadAccidentScene,
+  evaluateVehicleCollisionPhysics,
   finalizeRoadAccidentScene,
+  isPlayerHeavilyInjured,
+  killAccidentOtherDriver,
 } from '../game/roadAccidentSystem';
 import {
   ActiveCriticalSituation,
@@ -702,6 +758,7 @@ import { LiveMBankBranchModal } from './LiveMBankBranchModal';
 import {
   renderLiveWorldCanvas,
   renderPrisonWorldCanvas,
+  type AccidentSceneVisual,
   type RenderLiveWorldArgs,
   type WorldParticle,
 } from './liveSceneCanvas';
@@ -824,6 +881,8 @@ interface LiveSceneViewProps {
     locationLabel: string;
   }) => void;
   onOpenPhone?: () => void;
+  cloudDiveIntro?: boolean;
+  onCloudDiveComplete?: () => void;
 }
 
 type CharacterMode =
@@ -1115,9 +1174,25 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   onVehicleTimeModeChange,
   onLiveTruckTelemetryChange,
   onOpenPhone,
+  cloudDiveIntro = false,
+  onCloudDiveComplete,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const generalSettingsRef = useRef<GameGeneralSettings>(getGeneralSettings());
+  const cloudDiveActiveRef = useRef<boolean>(cloudDiveIntro);
+  const cloudDiveProgressRef = useRef<number>(cloudDiveIntro ? 0 : 1);
+  cloudDiveActiveRef.current = cloudDiveIntro;
+  if (!cloudDiveIntro && cloudDiveProgressRef.current < 1) {
+    cloudDiveProgressRef.current = 1;
+  }
+
+  useEffect(() => {
+    generalSettingsRef.current = getGeneralSettings();
+    return subscribeGeneralSettings((next) => {
+      generalSettingsRef.current = next;
+    });
+  }, []);
 
   // Latest save, mode & callback refs for 60fps rAF loop
   const saveRef = useRef<SaveGame>(save);
@@ -1425,7 +1500,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [nearHomeTable, setNearHomeTable] = useState(false);
   const [nearHomeWc, setNearHomeWc] = useState(false);
   const [nearBuildingWc, setNearBuildingWc] = useState(false);
-  const [hideTheftPrompts, setHideTheftPrompts] = useState(false);
+  const [crimeActivationModalOpen, setCrimeActivationModalOpen] = useState(false);
+  const crimeSystemEnabled = isCrimeSystemEnabled(save);
+  const hideTheftPrompts = !crimeSystemEnabled;
+  const playerAgeYearsForCrime = getPlayerAgeYears(save);
   const [pedestrianRestrainOpen, setPedestrianRestrainOpen] = useState(false);
   const topHudWrapperRef = useRef<HTMLDivElement | null>(null);
   const [sceneAnchors, setSceneAnchors] = useState<{
@@ -1455,6 +1533,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     boardableTrain?: { x: number; y: number };
     friendSpot?: { x: number; y: number };
     pedestrian?: { x: number; y: number };
+    crosswalkButton?: { x: number; y: number };
     homeBed?: { x: number; y: number };
     homeFridge?: { x: number; y: number };
     homeTable?: { x: number; y: number };
@@ -1465,8 +1544,17 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     prisonBed?: { x: number; y: number };
   } | null>(null);
 
-  // Expanded city systems: Map ATMs, Pedestrians/Car Spotters/Night Weirdos, Hiding Alleys, Residential Buildings, Friends & Map Zoom
+  // Expanded city systems: Map ATMs, Pedestrians/Car Spotters/Night Weirdos/Children, Hiding Alleys, Residential Buildings, Friends & Map Zoom
   const mapAtmsRef = useRef<LiveAtmKiosk[]>(generateRandomMapAtms(11));
+  const [cityPedestriansEnabled, setCityPedestriansEnabled] = useState<boolean>(true);
+  const cityPedestriansEnabledRef = useRef<boolean>(true);
+  cityPedestriansEnabledRef.current = cityPedestriansEnabled;
+  const lastSimNowSecRef = useRef<number>(0);
+  const crosswalkPushButtonsRef = useRef<Record<string, number>>({});
+  const nearbyCrosswalkButtonPosRef = useRef<{ x: number; y: number } | null>(null);
+  const [nearbyCrosswalkButton, setNearbyCrosswalkButton] = useState<
+    ReturnType<typeof findNearestCrosswalkPushButton>
+  >(null);
   const pedestriansRef = useRef<LivePedestrianNpc[]>(
     syncDatingWorldNpcs(
       syncCarMeetNpcs(
@@ -2097,6 +2185,85 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [activeRoadAccident, setActiveRoadAccident] = useState<ActiveRoadAccidentScene | null>(null);
   const activeRoadAccidentRef = useRef<ActiveRoadAccidentScene | null>(null);
   activeRoadAccidentRef.current = activeRoadAccident;
+  const accidentWorldSceneRef = useRef<AccidentSceneVisual | null>(null);
+  const accidentResolvedAtMsRef = useRef<number | null>(null);
+
+  const spawnAccidentWorldScene = (
+    scene: ActiveRoadAccidentScene,
+    crashX: number,
+    crashY: number,
+    crashAngle: number,
+    otherVehicleId?: string | null
+  ) => {
+    const dirX = Math.cos(crashAngle);
+    const dirY = Math.sin(crashAngle);
+    const rightX = -dirY;
+    const rightY = dirX;
+    const witnessesCount = Math.max(1, Math.min(5, scene.witnessesCount || 2));
+    const shirtPalette = ['#f59e0b', '#38bdf8', '#a855f7', '#ec4899', '#10b981'];
+    const witnesses: AccidentSceneVisual['witnesses'] = Array.from(
+      { length: witnessesCount },
+      (_, idx) => {
+        const side = idx % 2 === 0 ? 1 : -1;
+        const along = (idx - 1) * 34 + (Math.random() - 0.5) * 16;
+        const lat = side * (66 + Math.random() * 26);
+        return {
+          id: `wit_${scene.id}_${idx}`,
+          name: scene.witnessNames[idx] || `Świadek ${idx + 1}`,
+          x: crashX + dirX * along + rightX * lat,
+          y: crashY + dirY * along + rightY * lat,
+          shirtHex: shirtPalette[idx % shirtPalette.length],
+          headHex: '#f1c27d',
+          calling112: idx === 0 || idx === 1,
+          shockedByMurder: false,
+        };
+      }
+    );
+    const responders: AccidentSceneVisual['responders'] = [
+      {
+        kind: 'police',
+        x: crashX - dirX * 520 + rightX * 32,
+        y: crashY - dirY * 520 + rightY * 32,
+        angle: crashAngle,
+        arrived: false,
+        progress: 0,
+      },
+      {
+        kind: 'ambulance',
+        x: crashX - dirX * 680 - rightX * 36,
+        y: crashY - dirY * 680 - rightY * 36,
+        angle: crashAngle,
+        arrived: false,
+        progress: 0,
+      },
+      {
+        kind: 'fire',
+        x: crashX + dirX * 740 + rightX * 28,
+        y: crashY + dirY * 740 + rightY * 28,
+        angle: crashAngle + Math.PI,
+        arrived: false,
+        progress: 0,
+      },
+    ];
+    accidentResolvedAtMsRef.current = null;
+    accidentWorldSceneRef.current = {
+      id: scene.id,
+      x: crashX,
+      y: crashY,
+      angle: crashAngle,
+      severity: scene.severity,
+      obstacleType: scene.obstacleType,
+      startedAtMs: performance.now(),
+      policeCalled: scene.policeCalled,
+      ambulanceCalled: scene.ambulanceCalled,
+      fireCalled: scene.fireCalled,
+      resolved: false,
+      otherVehicleId: otherVehicleId ?? null,
+      otherDriverKilled: scene.otherDriver?.status === 'killed',
+      responders,
+      witnesses,
+    };
+  };
 
   // Autopilot EXTRA: Automated InPost package delivery & autonomous re-routing
   const [autopilotExtraInPost, setAutopilotExtraInPost] = useState<boolean>(false);
@@ -2106,6 +2273,34 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
   // World Map GPS Modal, Active Speed Cameras (Fotoradary) & Line-of-Sight Police Radar Warnings
   const [worldMapModalOpen, setWorldMapModalOpen] = useState<boolean>(false);
+  const [minimapRepositionMode, setMinimapRepositionMode] = useState<boolean>(false);
+  const [mapPrefs, setMapPrefs] = useState<MapPreferencesState>(() => getMapPreferences());
+  const [sceneStreetLabel, setSceneStreetLabel] = useState<string>('');
+  useEffect(() => {
+    const unsub = subscribeMapPreferences((next) => setMapPrefs(next));
+    return unsub;
+  }, []);
+  useEffect(() => {
+    if (!mapPrefs.showStreetNamesInScene) {
+      setSceneStreetLabel('');
+      return;
+    }
+    const updateLabel = () => {
+      if (isPlayerInPrison(saveRef.current) || characterLocation === 'inside') {
+        setSceneStreetLabel('');
+        return;
+      }
+      const drv = activeDriveRef.current;
+      const cx = drv ? drv.x : charRef.current.x;
+      const cy = drv ? drv.y : charRef.current.y;
+      const raw = getRoadZoneInfoAtPoint(cx, cy).roadName;
+      const next = shortenStreetLabel(raw);
+      setSceneStreetLabel((prev) => (prev === next ? prev : next));
+    };
+    updateLabel();
+    const timer = window.setInterval(updateLabel, 350);
+    return () => window.clearInterval(timer);
+  }, [mapPrefs.showStreetNamesInScene, characterLocation]);
   const [speedCameraFlashUntilMs, setSpeedCameraFlashUntilMs] = useState<number>(0);
   const speedCameraCooldownsRef = useRef<Record<string, number>>({});
   const policeRadarFineCooldownsRef = useRef<Record<string, number>>({});
@@ -2374,6 +2569,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [crashFlashActive, setCrashFlashActive] = useState(false);
   const crashFlashTimerRef = useRef<number | null>(null);
   const redLightCooldownsRef = useRef<Record<string, number>>({});
+  const playerStopComplianceRef = useRef<PlayerStopComplianceState>({
+    satisfiedIds: {},
+    violatedCooldowns: {},
+  });
   const lastSeatbeltCheckMsRef = useRef<number>(0);
   const lastSeatbeltBeepMsRef = useRef<number>(0);
   const lastEngineOffHintMsRef = useRef<number>(0);
@@ -3233,6 +3432,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       Boolean(activeCarjackingScene) ||
       Boolean(pendingCollisionOutcome) ||
       Boolean(activeRoadAccident) ||
+      crimeActivationModalOpen ||
       selectedInmateId ||
       Boolean(save.activeDrive?.isDriving && save.activeDrive.isChopShopEscape && !isPlayerInPrison(save))
   );
@@ -5692,22 +5892,20 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         return;
       }
     }
+    const hasDriverInside =
+      !liveCar.abandonedForPlayer &&
+      liveCar.standingKind !== 'idling_unattended' &&
+      liveCar.hasDriverInside !== false;
+    if (hasDriverInside) {
+      showToast('err', 'W pojeździe jest kierowca — nie możesz do niego wsiąść.');
+      return;
+    }
     if (seatId === 'driver') {
       if (liveCar.abandonedForPlayer) {
         handleEnterHijackedCar(liveCar);
       } else {
         showToast('err', 'Fotel kierowcy jest zajęty przez właściciela pojazdu.');
       }
-      return;
-    }
-    if (
-      seatId === 'front_right' &&
-      !liveCar.abandonedForPlayer &&
-      liveCar.standingKind !== 'idling_unattended' &&
-      isCarjackableTrafficCar(liveCar) &&
-      getPlayerRobberyWeapon(saveRef.current)
-    ) {
-      handleStartForcedRide(liveCar, 'front_right');
       return;
     }
     const metrics = getTrafficCarSeatMetrics(liveCar);
@@ -6330,8 +6528,95 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     }
   };
 
-  const handleStartCarjacking = (car: LiveTrafficCar, initialAction?: CarjackingAction) => {
+  const handleToggleCrimeSystemButton = () => {
     const sNow = saveRef.current;
+    if (!hasAcceptedCrimeTerms(sNow)) {
+      setCrimeActivationModalOpen(true);
+      return;
+    }
+    const nextEnabled = !isCrimeSystemEnabled(sNow);
+    const updated: SaveGame = {
+      ...sNow,
+      crimeSystem: {
+        enabled: nextEnabled,
+        termsAccepted: true,
+        acceptedAt: sNow.crimeSystem?.acceptedAt ?? new Date().toISOString(),
+        declinedAt: sNow.crimeSystem?.declinedAt ?? null,
+      },
+    };
+    saveRef.current = updated;
+    onUpdateSaveRef.current(updated);
+    showToast(
+      'ok',
+      nextEnabled
+        ? '⚠️ Tryb przestępstw został WŁĄCZONY.'
+        : '🛡️ Tryb przestępstw został WYŁĄCZONY.'
+    );
+  };
+
+  const handleToggleCrimeRef = useRef(handleToggleCrimeSystemButton);
+  handleToggleCrimeRef.current = handleToggleCrimeSystemButton;
+  useEffect(() => {
+    const onExternalToggleCrime = () => {
+      handleToggleCrimeRef.current();
+    };
+    window.addEventListener('mylifelab:toggle-crime', onExternalToggleCrime);
+    return () => window.removeEventListener('mylifelab:toggle-crime', onExternalToggleCrime);
+  }, []);
+
+  const handleAcceptCrimeActivation = () => {
+    const sNow = saveRef.current;
+    const ageNow = getPlayerAgeYears(sNow);
+    const updated: SaveGame = {
+      ...sNow,
+      crimeSystem: {
+        enabled: true,
+        termsAccepted: true,
+        acceptedAt: new Date().toISOString(),
+        declinedAt: null,
+      },
+    };
+    saveRef.current = updated;
+    onUpdateSaveRef.current(updated);
+    setCrimeActivationModalOpen(false);
+    showToast(
+      'ok',
+      ageNow < 18
+        ? '⚠️ Tryb przestępstw aktywowany! Kradzieże samochodów (§4) odblokują się automatycznie po ukończeniu 18 lat.'
+        : '⚠️ Tryb przestępstw został aktywowany zgodnie z zaakceptowanym regulaminem.'
+    );
+  };
+
+  const handleDeclineCrimeActivation = () => {
+    const sNow = saveRef.current;
+    const updated: SaveGame = {
+      ...sNow,
+      crimeSystem: {
+        enabled: false,
+        termsAccepted: false,
+        acceptedAt: null,
+        declinedAt: new Date().toISOString(),
+      },
+    };
+    saveRef.current = updated;
+    onUpdateSaveRef.current(updated);
+    setCrimeActivationModalOpen(false);
+    showToast('ok', '🛡️ Rezygnacja zapisana. Mechaniki przestępstw pozostają wyłączone.');
+  };
+
+  const handleStartCarjacking = (car: LiveTrafficCar, initialAction?: CarjackingAction) => {
+    const liveCar = trafficCarsRef.current.find((c) => c.id === car.id);
+    if (!liveCar) return;
+    if (!liveCar.abandonedForPlayer && liveCar.hasDriverInside !== false) {
+      showToast('err', 'Nie możesz zaatakować kierowcy ani wsiąść do zajętego pojazdu.');
+      return;
+    }
+    const sNow = saveRef.current;
+    const carTheftGate = canStealCars(sNow);
+    if (!carTheftGate.allowed) {
+      showToast('err', carTheftGate.reason ?? CAR_THEFT_UNDERAGE_MESSAGE);
+      return;
+    }
     const caps = getPlayerWeaponCapabilities(sNow);
     const weapon = caps.primary ?? UNARMED_FISTS_WEAPON;
     const capabilities = {
@@ -6339,8 +6624,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       knifeName: caps.knife?.name ?? null,
       hasGasPistolOnly: Boolean(!caps.lethalFirearm && caps.gasPistol),
     };
-    const liveCar = trafficCarsRef.current.find((c) => c.id === car.id);
-    if (!liveCar) return;
     ensureTrafficCarVehicleIdentity(liveCar);
     liveCar.stoppedByPlayerUntilMs = performance.now() + 65000;
     liveCar.speed = 0;
@@ -6447,9 +6730,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   };
 
   const handleStealIdlingShopCar = (car: LiveTrafficCar) => {
+    const sNow = saveRef.current;
+    const carTheftGate = canStealCars(sNow);
+    if (!carTheftGate.allowed) {
+      showToast('err', carTheftGate.reason ?? CAR_THEFT_UNDERAGE_MESSAGE);
+      return;
+    }
     const targetCar = trafficCarsRef.current.find((c) => c.id === car.id) ?? car;
     ensureTrafficCarVehicleIdentity(targetCar);
-    const sNow = saveRef.current;
     const preTheftLegal = sNow.legal;
     const carAngle = getTrafficCarAngle(targetCar);
     const secluded = evaluateSecludedLocation({
@@ -6685,7 +6973,21 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     desiredSeat: VehicleSeatId = 'front_right',
     options?: { openTab?: 'secluded' | 'atm' | 'addresses' }
   ) => {
+    const liveCar = trafficCarsRef.current.find((c) => c.id === car.id) ?? car;
+    if (liveCar.standingKind === 'idling_unattended' && !liveCar.hasDriverInside) {
+      handleStealIdlingShopCar(liveCar);
+      return;
+    }
+    if (!liveCar.abandonedForPlayer && liveCar.hasDriverInside !== false) {
+      showToast('err', 'W pojeździe jest kierowca — nie możesz do niego wsiąść ani go zaatakować.');
+      return;
+    }
     const sNow = saveRef.current;
+    const carTheftGate = canStealCars(sNow);
+    if (!carTheftGate.allowed) {
+      showToast('err', carTheftGate.reason ?? CAR_THEFT_UNDERAGE_MESSAGE);
+      return;
+    }
     const caps = getPlayerWeaponCapabilities(sNow);
     const weapon = caps.primary ?? UNARMED_FISTS_WEAPON;
     const capabilities = {
@@ -6693,11 +6995,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       knifeName: caps.knife?.name ?? null,
       hasGasPistolOnly: Boolean(!caps.lethalFirearm && caps.gasPistol),
     };
-    const liveCar = trafficCarsRef.current.find((c) => c.id === car.id) ?? car;
-    if (liveCar.standingKind === 'idling_unattended' && !liveCar.hasDriverInside) {
-      handleStealIdlingShopCar(liveCar);
-      return;
-    }
     ensureTrafficCarVehicleIdentity(liveCar);
     const driver = getOrCreateTrafficDriverProfile(liveCar);
     const metrics = getTrafficCarSeatMetrics(liveCar);
@@ -6800,10 +7097,18 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     handleStartForcedRide(car, 'front_right');
 
   const handleStartForcedRideFromSeatedPassenger = (openTab: 'secluded' | 'atm' | 'addresses' = 'secluded') => {
+    const carTheftGate = canStealCars(saveRef.current);
+    if (!carTheftGate.allowed) {
+      showToast('err', carTheftGate.reason ?? CAR_THEFT_UNDERAGE_MESSAGE);
+      return;
+    }
     const ctx = passengerCarContextRef.current;
     if (!ctx || ctx.kind !== 'traffic_car' || ctx.canTakeDriverSeat) return;
     const liveCar = trafficCarsRef.current.find((c) => c.id === ctx.carId);
-    if (!liveCar) return;
+    if (!liveCar || (!liveCar.abandonedForPlayer && liveCar.hasDriverInside !== false)) {
+      showToast('err', 'Atakowanie kierowcy z tego miejsca zostało wyłączone.');
+      return;
+    }
     handleStartForcedRide(liveCar, currentSeatIdRef.current, { openTab });
   };
 
@@ -7558,6 +7863,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     targetLoc: RestrainedCaptiveLocation
   ) => {
     const sNow = saveRef.current;
+    if (!isCrimeSystemEnabled(sNow)) {
+      showToast('err', CRIME_DISABLED_MESSAGE);
+      return;
+    }
     const ownCar = activeOwnedCarRef.current;
     const activeHomeLayout = enteredHomeLayoutState ?? getActiveHomeWorldLayout(sNow);
     const homePropertyId = activeHomeLayout.propertyId ?? activeHomeLayout.key;
@@ -8252,6 +8561,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     serviceKey: string;
   }) => {
     const sNow = saveRef.current;
+    if (!isCrimeSystemEnabled(sNow)) {
+      showToast('err', CRIME_DISABLED_MESSAGE);
+      return;
+    }
     if (isPlayerInPrison(sNow)) {
       showToast('err', 'Nie możesz napadać na sklepy podczas odbywania wyroku.');
       return;
@@ -9484,7 +9797,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       }
     }
 
-    // Check if player clicked on a passing or stopped traffic car on the road (to stop & rob it)
+    // Check if player clicked on an unoccupied (abandoned or idling unattended) traffic car to enter/steal it
     if (
       !curEnteredBld &&
       !isPlayerIndoors &&
@@ -9492,7 +9805,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       ch.mode !== 'manual_drive'
     ) {
       for (const tCar of trafficCarsRef.current) {
-        if (!tCar.abandonedForPlayer && !isCarjackableTrafficCar(tCar)) continue;
+        const isUnoccupiedTrafficCar =
+          Boolean(tCar.abandonedForPlayer) ||
+          (tCar.standingKind === 'idling_unattended' && tCar.hasDriverInside === false);
+        if (!isUnoccupiedTrafficCar) continue;
         if (Math.hypot(worldX - tCar.x, worldY - tCar.y) < 48) {
           ensureTrafficCarVehicleIdentity(tCar);
           if (tCar.abandonedForPlayer) {
@@ -9515,24 +9831,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               ch.waypoints = [doorSpot];
               showToast('ok', `🔑 Podchodzisz do odpalonego ${tCar.brand} ${tCar.modelName} pod sklepem...`);
             }
-            return;
-          }
-          if (Math.hypot(ch.x - tCar.x, ch.y - tCar.y) < 260) {
-            tCar.stoppedByPlayerUntilMs = performance.now() + 10500;
-            tCar.braking = true;
-            tCar.speed = Math.min(tCar.speed, 35);
-            const doorSpot = getDriverDoorSpotForTrafficCar(tCar);
-            ch.mode = 'auto_walk';
-            ch.waypoints = [doorSpot];
-            if (!tCar.isShopStanding) {
-              playLiveSfx('horn');
-            }
-            showToast(
-              'ok',
-              tCar.isShopStanding
-                ? `👤 Podchodzisz do stojącego auta (${tCar.brand} ${tCar.modelName})...`
-                : `✋ Zatrzymałeś ${tCar.brand} ${tCar.modelName} [${tCar.plateNumber}] — podchodzisz do drzwi kierowcy.`
-            );
             return;
           }
         }
@@ -10038,6 +10336,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       simNowSec: number,
       hudSyncDt: number
     ) => {
+      lastSimNowSecRef.current = simNowSec;
       const ch = charRef.current;
       const sNow = saveRef.current;
       const inPrisonNow = isPlayerInPrison(sNow);
@@ -10453,6 +10752,70 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         return;
       }
 
+      // Tick live road accident emergency services (Police, Ambulance, Fire Truck driving to crash site)
+      {
+        const accVis = accidentWorldSceneRef.current;
+        if (accVis) {
+          const curAcc = activeRoadAccidentRef.current;
+          if (curAcc && curAcc.id === accVis.id) {
+            accVis.policeCalled = curAcc.policeCalled;
+            accVis.ambulanceCalled = curAcc.ambulanceCalled;
+            accVis.fireCalled = curAcc.fireCalled;
+            accVis.otherDriverKilled = curAcc.otherDriver?.status === 'killed';
+          }
+          const dirX = Math.cos(accVis.angle);
+          const dirY = Math.sin(accVis.angle);
+          const rightX = -dirY;
+          const rightY = dirX;
+          for (const resp of accVis.responders) {
+            const dispatched =
+              (resp.kind === 'police' && accVis.policeCalled) ||
+              (resp.kind === 'ambulance' && accVis.ambulanceCalled) ||
+              (resp.kind === 'fire' && accVis.fireCalled);
+            if (!dispatched || resp.arrived) continue;
+            const targetX =
+              resp.kind === 'police'
+                ? accVis.x - dirX * 105 + rightX * 34
+                : resp.kind === 'ambulance'
+                  ? accVis.x - dirX * 145 - rightX * 36
+                  : accVis.x + dirX * 145 + rightX * 30;
+            const targetY =
+              resp.kind === 'police'
+                ? accVis.y - dirY * 105 + rightY * 34
+                : resp.kind === 'ambulance'
+                  ? accVis.y - dirY * 145 - rightY * 36
+                  : accVis.y + dirY * 145 + rightY * 30;
+            const dxR = targetX - resp.x;
+            const dyR = targetY - resp.y;
+            const distR = Math.hypot(dxR, dyR);
+            const speedR = resp.kind === 'police' ? 165 : resp.kind === 'ambulance' ? 148 : 130;
+            if (distR <= 10) {
+              resp.x = targetX;
+              resp.y = targetY;
+              resp.arrived = true;
+              resp.progress = 1;
+            } else {
+              const stepR = Math.min(distR, speedR * dt);
+              resp.x += (dxR / distR) * stepR;
+              resp.y += (dyR / distR) * stepR;
+              resp.angle = Math.atan2(dyR, dxR);
+              const totalStart = resp.kind === 'police' ? 420 : resp.kind === 'ambulance' ? 540 : 610;
+              resp.progress = clamp(1 - distR / totalStart, 0.08, 0.96);
+            }
+          }
+          if (accVis.resolved) {
+            const elapsedSinceResolve = accidentResolvedAtMsRef.current
+              ? nowMs - accidentResolvedAtMsRef.current
+              : 0;
+            const distAway = Math.hypot(charRef.current.x - accVis.x, charRef.current.y - accVis.y);
+            if (elapsedSinceResolve > 28000 || distAway > 1050) {
+              accidentWorldSceneRef.current = null;
+              accidentResolvedAtMsRef.current = null;
+            }
+          }
+        }
+      }
+
       // Dynamic realistic cannabis intensity smoothing (gradual onset, variable peak, smooth comedown)
       {
         const dynCannabis = computeCannabisDynamicIntensity(sNow.substances);
@@ -10838,6 +11201,39 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   }
                 }
               }
+            }
+          }
+
+          // Signalized & unsignalized mid-block Polish crosswalks (both EW & NS roads) + NPC/player pedestrians
+          if (!braking && (Math.abs(fwdX) > 0.7 || Math.abs(fwdY) > 0.7)) {
+            const cwAxis: 'ew' | 'ns' = isHoriz ? 'ew' : 'ns';
+            const cwEval = evaluateAiCrosswalkHazard({
+              x: params.x,
+              y: params.y,
+              axis: cwAxis,
+              dir: dirSign,
+              currentSpeedPx: params.cruiseSpeedPx,
+              maxSpeedPx: params.cruiseSpeedPx,
+              nowSec: simNowSec,
+              pushButtons: crosswalkPushButtonsRef.current,
+              pedestrians: params.yieldToPedestrian ? pedestriansRef.current : [],
+              playerPed: params.yieldToPedestrian
+                ? {
+                    x: ch.x,
+                    y: ch.y,
+                    activeOnFoot:
+                      params.ignoreSelf !== 'player' &&
+                      ch.mode !== 'manual_drive' &&
+                      ch.mode !== 'auto_drive' &&
+                      ch.mode !== 'in_uber' &&
+                      ch.mode !== 'in_bus' &&
+                      ch.mode !== 'car_passenger',
+                  }
+                : null,
+            });
+            if (cwEval.mustYield && cwEval.targetSpeedPx < targetSpeed) {
+              targetSpeed = Math.min(targetSpeed, cwEval.targetSpeedPx);
+              braking = true;
             }
           }
         }
@@ -11744,6 +12140,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 }
                 if (wallRes.scene) {
                   playLiveSfx('alarm');
+                  spawnAccidentWorldScene(wallRes.scene, drv.x, drv.y, drv.angle, null);
                   setActiveRoadAccident(wallRes.scene);
                   showToast('err', `🚨 WYPADEK (${Math.round(wallImpactKmh)} km/h) — służby 112 wezwane automatycznie!`);
                 }
@@ -11825,8 +12222,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           let hitHeadOn = false;
           let hitObstacleType: AccidentObstacleType = 'vehicle';
           let hitAngleDeg = 18;
+          let hitSideHitSide: 'left' | 'right' = 'right';
+          let hitTrafficCarRef: LiveTrafficCar | null = null;
           const pFwdX = Math.cos(drv.angle);
           const pFwdY = Math.sin(drv.angle);
+          const pRightX = -pFwdY;
+          const pRightY = pFwdX;
 
           for (const tc of trafficCarsRef.current) {
             const d = Math.hypot(drv.x - tc.x, drv.y - tc.y);
@@ -11848,12 +12249,31 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 drv.x += nx * push;
                 drv.y += ny * push;
               }
+              const toTcX = tc.x - drv.x;
+              const toTcY = tc.y - drv.y;
+              hitSideHitSide = toTcX * pRightX + toTcY * pRightY >= 0 ? 'right' : 'left';
+              hitTrafficCarRef = tc;
               hitVehicleAny = true;
-              hitObstacleType = 'vehicle';
+              hitObstacleType = tc.vehicleKind === 'semi_truck' ? 'truck' : tc.vehicleKind === 'bus' ? 'bus' : 'vehicle';
               hitRelSpeedKmh = Math.max(relKmh, impactSpeedKmh);
               hitHeadOn = isHeadOnNow;
               hitAngleDeg = isHeadOnNow ? 8 : Math.max(15, angDeg);
+              if (hitRelSpeedKmh >= 24) {
+                const npcPhys = evaluateVehicleCollisionPhysics({
+                  speedKmh: hitRelSpeedKmh,
+                  relativeSpeedKmh: hitRelSpeedKmh,
+                  impactAngleDeg: isHeadOnNow ? 12 : 78,
+                  obstacleType: 'vehicle',
+                  isHeadOn: isHeadOnNow,
+                  sideHitSide: hitSideHitSide === 'left' ? 'right' : 'left',
+                });
+                tc.damageState = npcPhys.damageState;
+              }
               tc.speed *= hitRelSpeedKmh >= 35 ? 0 : 0.2;
+              if (hitRelSpeedKmh >= 35) {
+                tc.braking = true;
+                tc.stoppedByPlayerUntilMs = nowMs + 120000;
+              }
               drv.speed *= hitRelSpeedKmh < 18 ? 0.35 : isHeadOnNow ? -0.14 : 0.22;
               break;
             }
@@ -11915,6 +12335,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               (saveRef.current.intoxicationLevel ?? 0) >= 20 ||
               subWalk.cannabisPhaseMinutesLeft > 0 ||
               subWalk.powderPhaseMinutesLeft > 0;
+            const nearbyWitnessPeds = pedestriansRef.current.filter(
+              (p) => Math.hypot(p.x - drv.x, p.y - drv.y) < 340
+            ).length;
 
             const crashRes = buildRoadAccidentScene({
               save: saveRef.current,
@@ -11928,6 +12351,18 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               speedLimitKmh: zoneCrash.speedLimitKmh,
               obstacleType: hitObstacleType,
               isHeadOn: hitHeadOn,
+              sideHitSide: hitSideHitSide,
+              witnessesCount: Math.max(1, Math.min(4, nearbyWitnessPeds + 1)),
+              otherDriverInput: hitTrafficCarRef
+                ? {
+                    gender: hitTrafficCarRef.driverGender,
+                    brand: hitTrafficCarRef.brand,
+                    modelName: hitTrafficCarRef.modelName,
+                    plateNumber: hitTrafficCarRef.plateNumber,
+                    marketValue: hitTrafficCarRef.marketValue,
+                    hasDriverInside: !hitTrafficCarRef.abandonedForPlayer && hitTrafficCarRef.hasDriverInside !== false,
+                  }
+                : undefined,
               isIntoxicated: isIntoxCrash,
               seatbeltFastened: seatbeltFastenedRef.current,
               hasPassenger: hasPassengerCrash,
@@ -12009,6 +12444,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               }
               if (crashRes.scene) {
                 playLiveSfx('alarm');
+                spawnAccidentWorldScene(
+                  crashRes.scene,
+                  drv.x,
+                  drv.y,
+                  drv.angle,
+                  hitTrafficCarRef?.id ?? null
+                );
                 setActiveRoadAccident(crashRes.scene);
                 showToast(
                   'err',
@@ -12580,9 +13022,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   if (nowMs - lastPedHit > 8000 && activeCarNow) {
                     offenseCooldownsRef.current['ped_hit_modal'] = nowMs;
                     const zonePed = getRoadZoneInfoAtPoint(drv.x, drv.y);
-                    const onCrosswalk = CITY_TRAFFIC_INTERSECTIONS.some(
-                      (ix) => Math.hypot(ped.x - ix.xCenter, ped.y - ix.yCenter) < 120
-                    );
+                    const onCrosswalk =
+                      CITY_TRAFFIC_INTERSECTIONS.some(
+                        (ix) => Math.hypot(ped.x - ix.xCenter, ped.y - ix.yCenter) < 120
+                      ) || Boolean(isPointOnPolishCrosswalk(ped.x, ped.y, 26));
                     const jaywalking = !onCrosswalk && Math.random() < 0.72;
                     const suddenEntry = jaywalking ? Math.random() < 0.68 : Math.random() < 0.25;
                     const lowVis =
@@ -12650,6 +13093,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       setCrashFlashActive(true);
                       if (crashFlashTimerRef.current) window.clearTimeout(crashFlashTimerRef.current);
                       crashFlashTimerRef.current = window.setTimeout(() => setCrashFlashActive(false), 320);
+                      spawnAccidentWorldScene(pedRes.scene, drv.x, drv.y, drv.angle, null);
                       setActiveRoadAccident(pedRes.scene);
                       showToast(
                         'err',
@@ -12704,11 +13148,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             }
           }
 
-          // Red-light violation enforcement (S-1 / S-3 / respects active S-2 conditional green right-turn arrow!)
+          // Red-light violation enforcement (per-approach S-1 / S-3 directional + S-2 conditional right arrow)
           if (drv.speedKmh > 12) {
             const pCos = Math.cos(drv.angle);
             const pSin = Math.sin(drv.angle);
             const isEwTravel = Math.abs(pCos) >= Math.abs(pSin);
+            const pDir: 1 | -1 = isEwTravel ? (pCos >= 0 ? 1 : -1) : pSin >= 0 ? 1 : -1;
+            const approach: IntersectionApproach = getApproachFromAxisDir(isEwTravel ? 'ew' : 'ns', pDir);
             for (const jn of CITY_TRAFFIC_INTERSECTIONS) {
               if (
                 drv.x >= jn.xLeft + 8 &&
@@ -12718,11 +13164,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               ) {
                 const lastRlMs = redLightCooldownsRef.current[jn.id] ?? 0;
                 if (nowMs - lastRlMs > 26000) {
-                  const sig = getIntersectionSignalState(jn, simNowSec);
-                  const isRedNow = isEwTravel ? sig.ew === 'red' : sig.ns === 'red';
-                  const s2ArrowOk = isEwTravel ? sig.ewS2RightArrow : sig.nsS2RightArrow;
-                  const turningRight = drv.steerInput > 0.25 && drv.speedKmh <= 48;
-                  if (isRedNow && !(s2ArrowOk && turningRight)) {
+                  const appSig = getApproachSignalState(jn, simNowSec, approach);
+                  const turningRight = drv.steerInput > 0.25 && drv.speedKmh <= 52;
+                  const turningLeft = drv.steerInput < -0.25;
+                  const activeSigForMove = turningLeft
+                    ? appSig.left
+                    : turningRight
+                      ? appSig.right
+                      : appSig.straight;
+                  const isRedNow = activeSigForMove === 'red';
+                  if (isRedNow && !(appSig.s2RightArrow && turningRight)) {
                     redLightCooldownsRef.current[jn.id] = nowMs;
                     const finedSave = issueCourtFine(
                       saveRef.current,
@@ -12745,6 +13196,35 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 }
                 break;
               }
+            }
+
+            // B-20 STOP compliance enforcement on controlled minor streets
+            const stopComp = evaluatePlayerStopSignCompliance({
+              x: drv.x,
+              y: drv.y,
+              angle: drv.angle,
+              speedKmh: drv.speedKmh,
+              nowMs,
+              state: playerStopComplianceRef.current,
+            });
+            if (stopComp.violatedApproach) {
+              const finedSave = issueCourtFine(
+                saveRef.current,
+                `Niezastosowanie się do znaku B-20 STOP — ${stopComp.violatedApproach.label} (Art. 92 § 1 KW)`,
+                300,
+                {
+                  authority: 'Policja / Kontrola Ruchu',
+                  penaltyPoints: 8,
+                  location: stopComp.violatedApproach.label,
+                }
+              );
+              saveRef.current = finedSave;
+              onUpdateSaveRef.current(finedSave);
+              playLiveSfx('alarm');
+              showToast(
+                'err',
+                `🛑 Mandat 300 zł (+8 pkt karnych)! Brak zatrzymania przed znakiem STOP (${stopComp.violatedApproach.label}).`
+              );
             }
           }
 
@@ -13695,6 +14175,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         // ========================
         // C. PEDESTRIAN MOVEMENT
         // ========================
+        const barrierSpeedMult = isPrisonWorldNow
+          ? 1
+          : getPedestrianRoadBarrierSpeedMultiplier(ch.x, ch.y);
+        const EFFECTIVE_WALK_SPEED = Math.max(24, Math.round(WALK_SPEED * barrierSpeedMult));
+
         if (moveX !== 0 || moveY !== 0) {
           if (ch.mode === 'seated') {
             const seatHl = getHomeLayoutAtPoint(ch.x, ch.y) ?? activeHomeLayoutTick;
@@ -13712,8 +14197,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           const walkSway = intoxWalk >= 30 ? Math.sin((simNowSec * 1000) / 210) * Math.min(0.45, intoxWalk / 170) : 0;
           const baseDirX = moveX / len;
           const baseDirY = moveY / len;
-          const vx = (baseDirX - baseDirY * walkSway) * WALK_SPEED * manualDt;
-          const vy = (baseDirY + baseDirX * walkSway) * WALK_SPEED * manualDt;
+          const vx = (baseDirX - baseDirY * walkSway) * EFFECTIVE_WALK_SPEED * manualDt;
+          const vy = (baseDirY + baseDirX * walkSway) * EFFECTIVE_WALK_SPEED * manualDt;
 
           const tryX = ch.x + vx;
           const tryY = ch.y + vy;
@@ -13747,7 +14232,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           while (diff < -Math.PI) diff += Math.PI * 2;
           const walkTurnRate = 14 - cannabisSmoothIntensityRef.current * 7.4;
           ch.angle += diff * Math.min(1, manualDt * walkTurnRate);
-          ch.walkPhase += manualDt;
+          ch.walkPhase += manualDt * (barrierSpeedMult < 1 ? 0.6 : 1);
           ch.isMoving = true;
         } else if (
           !pausedForModal &&
@@ -13787,7 +14272,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               ch.y = nextWp.y;
               ch.waypoints.shift();
             } else {
-              const stepDist = Math.min(dist, WALK_SPEED * dt);
+              const stepDist = Math.min(dist, EFFECTIVE_WALK_SPEED * dt);
               const intoxWalk = sNow.intoxicationLevel || 0;
               const walkSway =
                 intoxWalk >= 30 && ch.mode === 'auto_walk'
@@ -13828,7 +14313,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               while (diff < -Math.PI) diff += Math.PI * 2;
               const autoWalkTurnRate = 14 - cannabisSmoothIntensityRef.current * 7.4;
               ch.angle += diff * Math.min(1, dt * autoWalkTurnRate);
-              ch.walkPhase += dt;
+              ch.walkPhase += dt * (barrierSpeedMult < 1 ? 0.6 : 1);
               ch.isMoving = true;
             }
           }
@@ -15318,7 +15803,15 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         const isNs = car.axis === 'ns';
         const roadId = car.roadId ?? 'main';
         const isCarInActiveRobbery = Boolean(activeCj && activeCj.carId === car.id);
+        const brakingProfile = getTrafficVehicleBrakingProfile(car.vehicleKind);
+        const effectiveMaxSpeed = car.fleeingAfterRobbery ? car.maxSpeed * 1.48 : car.maxSpeed;
+        let adaptiveTargetSpeed = effectiveMaxSpeed;
         let mustStop = false;
+
+        // Plan curved intersection turn, mandatory T-junction turn, or roundabout circulation when approaching node
+        if (!car.turnPlan && !car.fleeingAfterRobbery) {
+          car.turnPlan = maybePlanAiTurnAtJunction(car);
+        }
 
         if (car.abandonedForPlayer) {
           mustStop = true;
@@ -15343,32 +15836,47 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           ) {
             if (isNs && ch.x > car.x - 42 && ch.x < car.x + 42) {
               const forwardDist = (ch.y - car.y) * dir;
-              if (forwardDist > 12 && forwardDist < 125) {
-                mustStop = true;
-                if (isCarjackableTrafficCar(car)) {
-                  car.stoppedByPlayerUntilMs = Math.max(car.stoppedByPlayerUntilMs || 0, nowMs + 8500);
-                }
+              if (forwardDist > 12 && forwardDist < 145) {
+                const approachPed = computePhysicsApproachTargetSpeedPx({
+                  distToStopPx: forwardDist,
+                  currentSpeedPx: car.speed,
+                  maxSpeedPx: effectiveMaxSpeed,
+                  vehicleKind: car.vehicleKind,
+                  stopBufferPx: 38,
+                });
+                adaptiveTargetSpeed = Math.min(adaptiveTargetSpeed, approachPed.targetSpeedPx);
+                if (approachPed.targetSpeedPx <= 4) mustStop = true;
               }
             } else if (!isNs && ch.y > car.y - 42 && ch.y < car.y + 42) {
               const forwardDist = (ch.x - car.x) * dir;
-              if (forwardDist > 12 && forwardDist < 125) {
-                mustStop = true;
-                if (isCarjackableTrafficCar(car)) {
-                  car.stoppedByPlayerUntilMs = Math.max(car.stoppedByPlayerUntilMs || 0, nowMs + 8500);
-                }
+              if (forwardDist > 12 && forwardDist < 145) {
+                const approachPed = computePhysicsApproachTargetSpeedPx({
+                  distToStopPx: forwardDist,
+                  currentSpeedPx: car.speed,
+                  maxSpeedPx: effectiveMaxSpeed,
+                  vehicleKind: car.vehicleKind,
+                  stopBufferPx: 38,
+                });
+                adaptiveTargetSpeed = Math.min(adaptiveTargetSpeed, approachPed.targetSpeedPx);
+                if (approachPed.targetSpeedPx <= 4) mustStop = true;
               }
             }
           }
 
-          // 2. Yield to player's own car blocking the lane (roadblock carjacking)
+          // 2. Yield to player's own car blocking the lane
           if (!mustStop && ownParkedPos) {
             const forwardDist = isNs ? (ownParkedPos.y - car.y) * dir : (ownParkedPos.x - car.x) * dir;
             const lateralDist = isNs ? Math.abs(ownParkedPos.x - car.x) : Math.abs(ownParkedPos.y - car.y);
-            if (lateralDist < 46 && forwardDist > 14 && forwardDist < 145) {
-              mustStop = true;
-              if (isCarjackableTrafficCar(car)) {
-                car.stoppedByPlayerUntilMs = Math.max(car.stoppedByPlayerUntilMs || 0, nowMs + 8500);
-              }
+            if (lateralDist < 46 && forwardDist > 14 && forwardDist < 165) {
+              const res = computePhysicsApproachTargetSpeedPx({
+                distToStopPx: forwardDist,
+                currentSpeedPx: car.speed,
+                maxSpeedPx: effectiveMaxSpeed,
+                vehicleKind: car.vehicleKind,
+                stopBufferPx: 42,
+              });
+              adaptiveTargetSpeed = Math.min(adaptiveTargetSpeed, res.targetSpeedPx);
+              if (res.targetSpeedPx <= 4) mustStop = true;
             }
           }
 
@@ -15376,43 +15884,142 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           if (!mustStop && drv) {
             const forwardDist = isNs ? (drv.y - car.y) * dir : (drv.x - car.x) * dir;
             const lateralDist = isNs ? Math.abs(drv.x - car.x) : Math.abs(drv.y - car.y);
-            if (lateralDist < 54 && forwardDist > 8 && forwardDist < 185) {
-              mustStop = true;
-              // Emergency match/clamp if already very close behind player
+            if (lateralDist < 54 && forwardDist > 8 && forwardDist < 220) {
+              const res = computePhysicsApproachTargetSpeedPx({
+                distToStopPx: Math.max(0, forwardDist - 36),
+                currentSpeedPx: car.speed,
+                maxSpeedPx: effectiveMaxSpeed,
+                vehicleKind: car.vehicleKind,
+                stopBufferPx: 36,
+              });
+              adaptiveTargetSpeed = Math.min(adaptiveTargetSpeed, res.targetSpeedPx);
               if (forwardDist < 72 && car.speed > 20) {
                 car.speed = Math.max(0, car.speed - 780 * dt);
               }
+              if (res.targetSpeedPx <= 4) mustStop = true;
             }
           }
 
-          // 2c. Stop cleanly at RED traffic lights (P-12 stop line)
+          // 2c. Physics-based progressive braking at RED directional traffic lights (P-12 stop line)
           if (!mustStop) {
+            const approach = getApproachFromAxisDir(isNs ? 'ns' : 'ew', dir);
+            const intendedTurn: 'straight' | 'left' | 'right' =
+              car.turnPlan && car.turnPlan.turnKind !== 'roundabout'
+                ? car.turnPlan.turnKind
+                : 'straight';
+            const lightLookAhead = Math.max(
+              180,
+              computePhysicsStoppingDistancePx(Math.max(car.speed, effectiveMaxSpeed), car.vehicleKind, 100)
+            );
             for (const jn of CITY_TRAFFIC_INTERSECTIONS) {
               if (isNs) {
                 if (Math.abs(car.x - jn.xCenter) < 62) {
-                  const stopDist =
-                    dir === 1 ? jn.yTop - 14 - car.y : car.y - (jn.yBot + 14);
-                  if (stopDist > 14 && stopDist < 112) {
-                    const sig = getIntersectionSignalState(jn, simNowSec);
-                    if (sig.ns === 'red' || sig.ns === 'red_yellow' || (sig.ns === 'yellow' && stopDist > 38)) {
-                      mustStop = true;
+                  const stopDist = dir === 1 ? jn.yTop - 14 - car.y : car.y - (jn.yBot + 14);
+                  if (stopDist > 4 && stopDist < lightLookAhead) {
+                    if (
+                      isTrafficLightRedForMovement({
+                        jn,
+                        nowSec: simNowSec,
+                        approach,
+                        intendedTurn,
+                        distToStopPx: stopDist,
+                        speedPxPerSec: car.speed,
+                      })
+                    ) {
+                      const res = computePhysicsApproachTargetSpeedPx({
+                        distToStopPx: stopDist,
+                        currentSpeedPx: car.speed,
+                        maxSpeedPx: effectiveMaxSpeed,
+                        vehicleKind: car.vehicleKind,
+                        stopBufferPx: 14,
+                      });
+                      adaptiveTargetSpeed = Math.min(adaptiveTargetSpeed, res.targetSpeedPx);
+                      if (res.targetSpeedPx <= 4) mustStop = true;
                       break;
                     }
                   }
                 }
               } else {
                 if (Math.abs(car.y - jn.yCenter) < 76) {
-                  const stopDist =
-                    dir === 1 ? jn.xLeft - 14 - car.x : car.x - (jn.xRight + 14);
-                  if (stopDist > 14 && stopDist < 112) {
-                    const sig = getIntersectionSignalState(jn, simNowSec);
-                    if (sig.ew === 'red' || sig.ew === 'red_yellow' || (sig.ew === 'yellow' && stopDist > 38)) {
-                      mustStop = true;
+                  const stopDist = dir === 1 ? jn.xLeft - 14 - car.x : car.x - (jn.xRight + 14);
+                  if (stopDist > 4 && stopDist < lightLookAhead) {
+                    if (
+                      isTrafficLightRedForMovement({
+                        jn,
+                        nowSec: simNowSec,
+                        approach,
+                        intendedTurn,
+                        distToStopPx: stopDist,
+                        speedPxPerSec: car.speed,
+                      })
+                    ) {
+                      const res = computePhysicsApproachTargetSpeedPx({
+                        distToStopPx: stopDist,
+                        currentSpeedPx: car.speed,
+                        maxSpeedPx: effectiveMaxSpeed,
+                        vehicleKind: car.vehicleKind,
+                        stopBufferPx: 14,
+                      });
+                      adaptiveTargetSpeed = Math.min(adaptiveTargetSpeed, res.targetSpeedPx);
+                      if (res.targetSpeedPx <= 4) mustStop = true;
                       break;
                     }
                   }
                 }
               }
+            }
+          }
+
+          // 2d. Signalized & unsignalized Polish crosswalks on BOTH EW & NS roads + NPC pedestrians + on-foot player
+          if (!mustStop) {
+            const cwEval = evaluateAiCrosswalkHazard({
+              x: car.x,
+              y: car.y,
+              axis: isNs ? 'ns' : 'ew',
+              dir,
+              currentSpeedPx: car.speed,
+              maxSpeedPx: effectiveMaxSpeed,
+              vehicleKind: car.vehicleKind,
+              nowSec: simNowSec,
+              pushButtons: crosswalkPushButtonsRef.current,
+              pedestrians: pedestriansRef.current,
+              playerPed: {
+                x: ch.x,
+                y: ch.y,
+                activeOnFoot:
+                  !isDrivingNow &&
+                  ch.mode !== 'in_uber' &&
+                  ch.mode !== 'in_bus' &&
+                  ch.mode !== 'car_passenger',
+              },
+            });
+            if (cwEval.mustYield) {
+              adaptiveTargetSpeed = Math.min(adaptiveTargetSpeed, cwEval.targetSpeedPx);
+              if (cwEval.targetSpeedPx <= 4) mustStop = true;
+            }
+          }
+
+          // 2e. Mandatory B-20 STOP compliance on controlled minor approaches
+          if (!mustStop) {
+            const stopEval = evaluateAiStopSignControl(car, dt);
+            if (stopEval.stopApproachId) {
+              adaptiveTargetSpeed = Math.min(adaptiveTargetSpeed, stopEval.targetSpeedPx);
+              if (stopEval.holdingAtStop || stopEval.targetSpeedPx <= 4) {
+                mustStop = true;
+              }
+            }
+          }
+
+          // 2f. Roundabout entry yield (A-7 / C-12) & unprotected left-turn oncoming yield
+          if (!mustStop && car.turnPlan) {
+            if (shouldAiYieldForTurnConflict(car, trafficCarsRef.current, drv)) {
+              car.turnPlan.waitingYieldSec = (car.turnPlan.waitingYieldSec ?? 0) + dt;
+              mustStop = true;
+              adaptiveTargetSpeed = 0;
+            } else {
+              car.turnPlan.waitingYieldSec = 0;
+              const turnCap = car.turnPlan.turnKind === 'roundabout' ? 116 : 108;
+              adaptiveTargetSpeed = Math.min(adaptiveTargetSpeed, turnCap);
             }
           }
 
@@ -15431,9 +16038,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           }
         }
 
-        const effectiveMaxSpeed = car.fleeingAfterRobbery ? car.maxSpeed * 1.48 : car.maxSpeed;
-        let adaptiveTargetSpeed = effectiveMaxSpeed;
-
         if (!mustStop && !car.abandonedForPlayer && !car.fleeingAfterRobbery) {
           // 4. Smooth adaptive car-following (look ahead in same lane and ease speed proportionally)
           let closestLeadDist = Infinity;
@@ -15448,19 +16052,20 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             }
             const forwardDist = isNs ? (other.y - car.y) * dir : (other.x - car.x) * dir;
             const lateralDist = isNs ? Math.abs(other.x - car.x) : Math.abs(other.y - car.y);
-            if (lateralDist < 28 && forwardDist > 0 && forwardDist < 255 && forwardDist < closestLeadDist) {
+            if (lateralDist < 28 && forwardDist > 0 && forwardDist < 275 && forwardDist < closestLeadDist) {
               closestLeadDist = forwardDist;
               closestLeadSpeed = other.speed;
             }
           }
-          if (closestLeadDist < 255) {
-            adaptiveTargetSpeed = computeSmoothTrafficFollowTarget({
+          if (closestLeadDist < 275) {
+            const followTarget = computeSmoothTrafficFollowTarget({
               leadDistPx: closestLeadDist,
               leadSpeed: closestLeadSpeed,
               ownMaxSpeed: effectiveMaxSpeed,
-              safeGapPx: car.vehicleKind === 'semi_truck' || car.vehicleKind === 'bus' ? 116 : 88,
-              lookAheadPx: 255,
+              safeGapPx: car.vehicleKind === 'semi_truck' || car.vehicleKind === 'bus' ? 118 : 90,
+              lookAheadPx: 275,
             });
+            adaptiveTargetSpeed = Math.min(adaptiveTargetSpeed, followTarget);
             if (adaptiveTargetSpeed <= 6) {
               mustStop = true;
             }
@@ -15492,7 +16097,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           : 0;
         const prevPulloverPx = car.pulloverOffsetPx ?? 0;
         let pulloverSteerTilt = 0;
-        let nextBlinkerDir: 'left' | 'right' | null = null;
+        let nextBlinkerDir: 'left' | 'right' | null =
+          car.turnPlan && car.turnPlan.turnKind !== 'roundabout' && car.turnPlan.turnKind !== 'straight'
+            ? car.turnPlan.turnKind
+            : null;
         if (Math.abs(targetPulloverPx - prevPulloverPx) > 0.05) {
           const lateralRate = yieldingToPoliceSiren ? 44 : 26;
           const maxStep = lateralRate * dt;
@@ -15510,7 +16118,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             car.y = candY;
             car.pulloverOffsetPx = candOffset;
             pulloverSteerTilt = clamp((deltaOffset / Math.max(0.001, dt)) * 0.0045, -0.22, 0.22);
-            nextBlinkerDir = deltaOffset > 0.01 ? 'right' : deltaOffset < -0.01 ? 'left' : null;
+            nextBlinkerDir = deltaOffset > 0.01 ? 'right' : deltaOffset < -0.01 ? 'left' : nextBlinkerDir;
           }
         } else if (targetPulloverPx === 0 && prevPulloverPx !== 0) {
           car.pulloverOffsetPx = 0;
@@ -15520,22 +16128,30 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         }
         car.blinkerDir = nextBlinkerDir;
 
-        const targetVisualAngle = baseRoadAngle + pulloverSteerTilt;
-        const prevVisualAngle = car.visualAngle ?? baseRoadAngle;
-        let angDiff = targetVisualAngle - prevVisualAngle;
-        while (angDiff > Math.PI) angDiff -= Math.PI * 2;
-        while (angDiff < -Math.PI) angDiff += Math.PI * 2;
-        car.visualAngle = prevVisualAngle + angDiff * Math.min(1, dt * 8.5);
+        if (!car.turnPlan) {
+          const targetVisualAngle = baseRoadAngle + pulloverSteerTilt;
+          const prevVisualAngle = car.visualAngle ?? baseRoadAngle;
+          let angDiff = targetVisualAngle - prevVisualAngle;
+          while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+          while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+          car.visualAngle = prevVisualAngle + angDiff * Math.min(1, dt * 8.5);
+        }
 
         const prevSpeed = car.speed;
-        const brakeDecel = isCarInActiveRobbery ? 560 : yieldingToPoliceSiren ? 580 : 490;
-        const accelRate = car.fleeingAfterRobbery ? 310 : 190;
+        const brakeDecel = isCarInActiveRobbery
+          ? brakingProfile.maxDecelPxPerSec2
+          : yieldingToPoliceSiren
+            ? brakingProfile.maxDecelPxPerSec2
+            : mustStop
+              ? brakingProfile.maxDecelPxPerSec2 * 0.85
+              : brakingProfile.comfortDecelPxPerSec2;
+        const accelRate = car.fleeingAfterRobbery ? 310 : brakingProfile.accelPxPerSec2;
 
         let nextSpeed: number;
         if (mustStop) {
           nextSpeed = Math.max(0, prevSpeed - brakeDecel * dt);
         } else if (prevSpeed > adaptiveTargetSpeed + 2) {
-          nextSpeed = Math.max(adaptiveTargetSpeed, prevSpeed - brakeDecel * 0.72 * dt);
+          nextSpeed = Math.max(adaptiveTargetSpeed, prevSpeed - brakeDecel * dt);
         } else {
           nextSpeed = Math.min(adaptiveTargetSpeed, prevSpeed + accelRate * dt);
         }
@@ -15543,7 +16159,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         const accelNow = (nextSpeed - prevSpeed) / Math.max(0.001, dt);
         car.braking =
           !car.abandonedForPlayer &&
-          (mustStop || accelNow < -24 || (nextSpeed <= 2 && adaptiveTargetSpeed < 10));
+          (mustStop || accelNow < -20 || (nextSpeed <= 2 && adaptiveTargetSpeed < 10));
 
         // Smooth longitudinal suspension dive / squat and wheel rotation phase
         const targetPitch = car.braking
@@ -15553,11 +16169,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           (car.suspensionPitch ?? 0) + (targetPitch - (car.suspensionPitch ?? 0)) * Math.min(1, dt * 9);
         car.wheelPhase = ((car.wheelPhase ?? 0) + car.speed * dt * 0.09) % (Math.PI * 2);
 
-        const bounds = getTrafficRoadBounds(roadId);
+        const executedTurn = stepAiTurnPlanMotion(car, dt);
+        const curRoadId = car.roadId ?? 'main';
+        const curIsNs = car.axis === 'ns';
+        const curDir = car.lane === 0 ? -1 : 1;
+        const bounds = getTrafficRoadBounds(curRoadId);
         const distFromPlayer = Math.hypot(car.x - ch.x, car.y - ch.y);
         const cullDistance = TRAFFIC_CULL_RADIUS_PX; // 22 km hysteresis buffer around 20 km spawn radius
         const keepProtected =
           isCarInActiveRobbery ||
+          Boolean(car.turnPlan) ||
           Boolean(
             passengerCarContextRef.current?.kind === 'traffic_car' &&
               passengerCarContextRef.current.carId === car.id
@@ -15597,7 +16218,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               passingTrafficWhooshMapRef.current[car.id] = nowMs;
               lastPassingWhooshGlobalMsRef.current = nowMs;
               const stereoPan = clamp((car.x - ch.x) / (isSport ? 420 : 300), -0.82, 0.82);
-              const panDir = isNs ? (car.x >= ch.x ? -1 : 1) : dir;
+              const panDir = curIsNs ? (car.x >= ch.x ? -1 : 1) : curDir;
               const proximity = clamp(1 - distFromPlayer / maxHearDist, 0.3, 1);
               const kind = isSport
                 ? 'sport'
@@ -15626,16 +16247,24 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           }
         }
 
-        const alongCoord = isNs ? car.y + dir * car.speed * dt : car.x + dir * car.speed * dt;
-        if (isNs) {
-          car.y = alongCoord;
-        } else {
-          car.x = alongCoord;
+        const alongCoord = executedTurn
+          ? curIsNs
+            ? car.y
+            : car.x
+          : curIsNs
+            ? car.y + curDir * car.speed * dt
+            : car.x + curDir * car.speed * dt;
+        if (!executedTurn) {
+          if (curIsNs) {
+            car.y = alongCoord;
+          } else {
+            car.x = alongCoord;
+          }
         }
 
         const nearEdgeFade =
           !keepProtected &&
-          ((dir === -1 && alongCoord <= bounds.min + 95) || (dir === 1 && alongCoord >= bounds.max - 95));
+          ((curDir === -1 && alongCoord <= bounds.min + 95) || (curDir === 1 && alongCoord >= bounds.max - 95));
         if (!withinPlayerWindow || nearEdgeFade) {
           car.despawning = true;
         }
@@ -15643,7 +16272,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           car.visualAlpha = Math.max(0, (car.visualAlpha ?? 1) - dt * 1.9);
         }
 
-        const strictlyInsideBounds = alongCoord > bounds.min && alongCoord < bounds.max;
+        const strictlyInsideBounds = executedTurn || (alongCoord > bounds.min && alongCoord < bounds.max);
         const stillVisible = (car.visualAlpha ?? 1) > 0.02;
         if (strictlyInsideBounds && (withinPlayerWindow || stillVisible)) {
           nextTraffic.push(car);
@@ -15759,13 +16388,45 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
         nextPedSpawnRef.current -= dt;
         if (nextPedSpawnRef.current <= 0) {
-          nextPedSpawnRef.current = 1.8 + Math.random() * 2.0;
-          const spawnedPed = spawnLivePedestrianNpc(
-            pedestriansRef.current,
-            sNow.currentTimeMinutes,
-            ch.x
-          );
-          if (spawnedPed) pedestriansRef.current.push(spawnedPed);
+          const isNightQuiet = isDeepNightForPedestrians(sNow.currentTimeMinutes);
+          nextPedSpawnRef.current = (isNightQuiet ? 4.2 : 1.8) + Math.random() * 2.2;
+          if (!cityPedestriansEnabledRef.current) {
+            pedestriansRef.current = pedestriansRef.current.filter(
+              (p) => Boolean(p.injuredState || p.isDatingNpc || p.isCarMeetNpc)
+            );
+          } else {
+            const spawnedPed = spawnLivePedestrianNpc(
+              pedestriansRef.current,
+              sNow.currentTimeMinutes,
+              ch.x,
+              { pedestriansEnabled: true }
+            );
+            if (spawnedPed) pedestriansRef.current.push(spawnedPed);
+
+            // Gently trim excess off-screen ambient pedestrians when transitioning into night or after kids' curfew
+            const targetCap = getTargetPedestrianCap(sNow.currentTimeMinutes);
+            const kidsAllowedNow = isChildrenOutHours(sNow.currentTimeMinutes);
+            if (pedestriansRef.current.length > targetCap || !kidsAllowedNow) {
+              const refX = activeDriveRef.current?.x ?? ch.x;
+              const kept: LivePedestrianNpc[] = [];
+              let removedOne = false;
+              for (const p of pedestriansRef.current) {
+                const isProtected = Boolean(p.injuredState || p.isDatingNpc || p.isCarMeetNpc);
+                const farOffscreen = Math.abs(p.x - refX) > 780;
+                if (
+                  !removedOne &&
+                  !isProtected &&
+                  farOffscreen &&
+                  ((!kidsAllowedNow && isChildPedestrian(p)) || pedestriansRef.current.length > targetCap)
+                ) {
+                  removedOne = true;
+                  continue;
+                }
+                kept.push(p);
+              }
+              pedestriansRef.current = kept;
+            }
+          }
         }
 
         const drvNowForSpotters = activeDriveRef.current;
@@ -16111,7 +16772,15 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 if (ped.y > meetLotBounds.maxY) ped.y = meetLotBounds.maxY;
               }
             } else {
-              ped.x += ped.direction * ped.speedPxPerSec * dt;
+              const crossingCw = stepAmbientPedestrianCrosswalk(
+                ped,
+                simNowSec,
+                crosswalkPushButtonsRef.current,
+                dt
+              );
+              if (!crossingCw) {
+                ped.x += ped.direction * ped.speedPxPerSec * dt;
+              }
             }
             if (ped.kind === 'weirdo') {
               ped.y = ped.baseY + Math.sin(ped.erraticPhase * 2.4) * 5;
@@ -16682,7 +17351,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             ch.mode !== 'manual_drive'
           ) {
             for (const tCar of trafficCarsRef.current) {
-              if (!tCar.abandonedForPlayer && !isCarjackableTrafficCar(tCar)) continue;
+              const isUnoccupied =
+                Boolean(tCar.abandonedForPlayer) ||
+                tCar.standingKind === 'idling_unattended' ||
+                tCar.hasDriverInside === false;
+              if (!isUnoccupied) continue;
               const d = Math.hypot(ch.x - tCar.x, ch.y - tCar.y);
               if (d < closestTrafficDist) {
                 closestTrafficDist = d;
@@ -17294,6 +17967,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           nearbyPedestrianPosRef.current = foundPed ? { x: foundPed.x, y: foundPed.y } : null;
           setNearbyPedestrian((prev) => (prev?.id === foundPed?.id ? prev : foundPed));
 
+          // 3g-cw. Nearby Signalized Crosswalk Push-Button (on foot)
+          const foundCwBtn =
+            !isNowInside && !isDrivingNow && ch.mode !== 'in_uber' && ch.mode !== 'in_bus' && ch.mode !== 'in_train'
+              ? findNearestCrosswalkPushButton(ch.x, ch.y, 95)
+              : null;
+          nearbyCrosswalkButtonPosRef.current = foundCwBtn
+            ? { x: foundCwBtn.buttonX, y: foundCwBtn.buttonY }
+            : null;
+          setNearbyCrosswalkButton((prev) => (prev?.id === foundCwBtn?.id ? prev : foundCwBtn));
+
           // 3h. Nearby MZK Bus Stop + Live Bus Ride HUD sync
           let foundBusStop: CityBusStop | null = null;
           if (!isNowInside && !isDrivingNow && ch.mode !== 'in_uber' && ch.mode !== 'in_bus' && ch.mode !== 'in_train') {
@@ -17743,7 +18426,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       const chH = container.clientHeight;
       if (cw <= 0 || chH <= 0) return;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const qMeta = getSceneryQualityMeta(generalSettingsRef.current.sceneryQuality);
+      const rawDpr = window.devicePixelRatio || 1;
+      const dpr = Math.max(0.6, Math.min(rawDpr * qMeta.dprMultiplier, qMeta.maxDpr));
       const targetW = Math.round(cw * dpr);
       const targetH = Math.round(chH * dpr);
       if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -18040,7 +18725,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         const baseScale = cw < 720 ? 0.78 : cw < 1200 ? 0.88 : 0.96;
         const drivingZoomFactor =
           isPlayerInCarNow && curDriveSpeed > 95 ? 0.68 : isPlayerInCarNow ? 0.82 : 1;
-        scale = clamp(baseScale * drivingZoomFactor * mapZoomRef.current, 0.24, 1.45);
+        const normalScale = clamp(baseScale * drivingZoomFactor * mapZoomRef.current, 0.24, 1.45);
+        if (cloudDiveActiveRef.current && cloudDiveProgressRef.current < 1) {
+          const p = clamp(cloudDiveProgressRef.current, 0, 1);
+          // Exponential swoop from huge bird's-eye altitude down to player
+          const diveEase = 1 - Math.pow(1 - p, 2.8);
+          const aerialStartScale = 0.14;
+          scale = aerialStartScale + (normalScale - aerialStartScale) * diveEase;
+        } else {
+          scale = normalScale;
+        }
       }
 
       const ridingBusNow =
@@ -18304,6 +18998,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             nearbyPedestrianPosRef.current.y
           );
         }
+        if (nearbyCrosswalkButtonPosRef.current) {
+          nextAnchors.crosswalkButton = projPt(
+            nearbyCrosswalkButtonPosRef.current.x,
+            nearbyCrosswalkButtonPosRef.current.y
+          );
+        }
         if (homeHotspotPosRef.current) {
           if (nearHomeBedRef.current) {
             nextAnchors.homeBed = projPt(
@@ -18372,6 +19072,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           'boardableTrain',
           'friendSpot',
           'pedestrian',
+          'crosswalkButton',
           'homeBed',
           'homeFridge',
           'homeTable',
@@ -18718,6 +19419,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     matchedTruck?.companyLiveryLabel ||
                     (trkStateNow.company.founded ? trkStateNow.company.name : undefined),
                   truckBrand: matchedTruck?.brand,
+                  damageState: ownedCar.damageState ?? null,
                 };
               })()
             : null,
@@ -18753,6 +19455,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         nearbyAtmKioskId: nearbyAtmKioskIdRef.current,
         pedestrians: pedestriansRef.current,
         nearbyPedestrianId: nearbyPedestrianIdRef.current,
+        crosswalkPushButtons: crosswalkPushButtonsRef.current,
         nearbyFriendSpotId: nearbyFriendSpotIdRef.current,
         activeDriveWaypoints: (() => {
           if (activeDriveRef.current) {
@@ -18905,6 +19608,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         usedCarMarket: ensureUsedCarMarketState(sNow),
         nearbyAutoLotId: nearbyAutoLotIdRef.current,
         nearbyLotVehicleId: nearbyLotVehicleIdRef.current,
+        accidentSceneVisual: accidentWorldSceneRef.current,
+        aheadRoadHazards:
+          drv && !renderEnteredHomeLayout && !activeInteriorBuildingRef.current
+            ? detectAheadRoadHazards({
+                x: drv.x,
+                y: drv.y,
+                angle: drv.angle,
+                activeGpsWaypoints: drv.waypoints,
+              })
+            : null,
       };
       const lukRenderSess = mordLukSessionRef.current;
       const isDrivingCockpit3D =
@@ -19113,6 +19826,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           customTopDownRotationDeg: lukRenderSess
             ? 0
             : worldRenderArgs.playerVehicle?.customTopDownRotationDeg ?? 0,
+          damageState: lukRenderSess
+            ? null
+            : worldRenderArgs.playerVehicle?.damageState ?? null,
           mordExamCheckpoint,
         });
 
@@ -19220,6 +19936,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     };
 
     const loop = (now: number) => {
+      const targetFps = generalSettingsRef.current.targetFps;
+      if (targetFps > 0) {
+        const minFrameMs = 1000 / targetFps;
+        if (now - lastTs < minFrameMs - 1.5) {
+          rafId = window.requestAnimationFrame(loop);
+          return;
+        }
+      }
       const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
 
@@ -20079,6 +20803,19 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           className="pointer-events-none absolute inset-0 block w-full h-full"
         />
         <PsychoactiveSceneFxLayer save={save} />
+        <CloudDiveIntroOverlay
+          active={Boolean(cloudDiveIntro && mode === 'fullscreen')}
+          playerName={save.playerName}
+          durationMs={2850}
+          onProgress={(p) => {
+            cloudDiveProgressRef.current = p;
+          }}
+          onComplete={() => {
+            cloudDiveProgressRef.current = 1;
+            cloudDiveActiveRef.current = false;
+            onCloudDiveComplete?.();
+          }}
+        />
 
         {/* ON-OBJECT INTERACTIVE ACTION CHIPS (anchored directly onto cars, shops, doors & NPCs) */}
         {sceneAnchors && !anyModalOpenRef.current && !mordLukHud && (() => {
@@ -20420,7 +21157,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   </div>
                 )}
 
-              {/* Traffic Car On-Object Chips */}
+              {/* Traffic Car On-Object Chips (only for unoccupied / abandoned or unattended idling vehicles) */}
               {!inPrison &&
                 sceneAnchors.trafficCar &&
                 nearbyTrafficCar &&
@@ -20428,24 +21165,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 !activeCarjackingScene &&
                 !activeForcedRide &&
                 (() => {
-                  const robberyWeapon = getPlayerRobberyWeapon(save);
-                  const isCarStopped = nearbyTrafficCar.speed <= 26;
                   const isAbandoned = Boolean(nearbyTrafficCar.abandonedForPlayer);
                   const isIdlingUnattended =
                     !isAbandoned && nearbyTrafficCar.standingKind === 'idling_unattended';
-                  const seatMetrics = getTrafficCarSeatMetrics(nearbyTrafficCar);
-                  const seatLayout = getVehicleSeatLayout({
-                    seatsCount: seatMetrics.seatsCount,
-                    doorsCount: seatMetrics.doorsCount,
-                    carClass: nearbyTrafficCar.carClass,
-                    vehicleKind: nearbyTrafficCar.vehicleKind,
-                  });
-                  const rearSeats = seatLayout.filter((s) => s.row === 'rear');
-                  const hasRearSeats = rearSeats.length > 0;
-                  const defaultRearSeat: VehicleSeatId =
-                    rearSeats.find((s) => s.id === 'rear_left')?.id ??
-                    rearSeats[0]?.id ??
-                    'rear_center';
+                  if (!isAbandoned && !isIdlingUnattended) return null;
 
                   return (
                     <div
@@ -20460,111 +21183,15 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         >
                           <span>🔑 Wsiądź do auta</span>
                         </button>
-                      ) : isIdlingUnattended ? (
+                      ) : !hideTheftPrompts ? (
                         <button
                           type="button"
                           onClick={() => handleStealIdlingShopCar(nearbyTrafficCar)}
                           className={`${chipBaseCls} border-emerald-400/85 bg-emerald-950/92 hover:bg-emerald-900 text-emerald-100`}
                         >
-                          <span>🚪 Wsiądź i odjedź</span>
+                          <span>{playerAgeYearsForCrime < 18 ? '🔒 18+ · Wsiądź i odjedź' : '🚪 Wsiądź i odjedź'}</span>
                         </button>
-                      ) : !isCarStopped ? (
-                        <button
-                          type="button"
-                          onClick={() => handleStopTrafficCar(nearbyTrafficCar)}
-                          className={`${chipBaseCls} border-amber-400/85 bg-amber-950/92 hover:bg-amber-900 text-amber-100`}
-                        >
-                          <span>✋ Zatrzymaj</span>
-                        </button>
-                      ) : robberyWeapon ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleStartForcedRideInFrontSeat(nearbyTrafficCar)}
-                            className={`${chipBaseCls} border-rose-400/85 bg-rose-950/92 hover:bg-rose-900 text-rose-100`}
-                          >
-                            <span>{robberyWeapon.icon} Wsiądź i groź</span>
-                          </button>
-                          <div className="pointer-events-none flex items-center justify-center gap-1 flex-wrap max-w-[240px]">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleBoardTrafficCarAsPassenger(
-                                  nearbyTrafficCar,
-                                  hasRearSeats ? defaultRearSeat : 'front_right'
-                                )
-                              }
-                              className={`${chipMiniCls} border-sky-400/80 bg-slate-950/90 hover:bg-sky-950 text-sky-100`}
-                            >
-                              <span>{hasRearSeats ? '🛋️ Tył' : '💺 Wsiądź'}</span>
-                            </button>
-                            {hasRearSeats && (
-                              <button
-                                type="button"
-                                onClick={() => handleStartForcedRide(nearbyTrafficCar, defaultRearSeat)}
-                                className={`${chipMiniCls} border-rose-400/75 bg-rose-950/90 hover:bg-rose-900 text-rose-100`}
-                              >
-                                <span>{robberyWeapon.icon} Z tyłu</span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleStartCarjacking(nearbyTrafficCar, 'press_weapon')}
-                              className={`${chipMiniCls} border-amber-400/75 bg-amber-950/90 hover:bg-amber-900 text-amber-100`}
-                            >
-                              <span>🎯 Napadnij</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleReleaseTrafficCar(nearbyTrafficCar)}
-                              aria-label="Odpuść"
-                              className={`${chipMiniCls} border-slate-600 bg-slate-950/90 hover:bg-slate-800 text-slate-300`}
-                            >
-                              <span>✕</span>
-                            </button>
-                          </div>
-                        </>
-                      ) : (
-                        <div className="pointer-events-none flex items-center justify-center gap-1 flex-wrap max-w-[240px]">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleBoardTrafficCarAsPassenger(nearbyTrafficCar, 'front_right')
-                            }
-                            className={`${chipBaseCls} border-sky-400/85 bg-slate-950/92 hover:bg-sky-950 text-sky-100`}
-                          >
-                            <span>💺 Wsiądź</span>
-                          </button>
-                          {hasRearSeats && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleBoardTrafficCarAsPassenger(nearbyTrafficCar, defaultRearSeat)
-                              }
-                              className={`${chipMiniCls} border-sky-400/75 bg-slate-950/90 hover:bg-sky-950 text-sky-100`}
-                            >
-                              <span>🛋️ Tył</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleStartCarjacking(nearbyTrafficCar)}
-                            className={`${chipMiniCls} border-rose-400/80 bg-rose-950/92 hover:bg-rose-900 text-rose-100`}
-                          >
-                            <span>🥊 Napadnij</span>
-                          </button>
-                          {!nearbyTrafficCar.isShopStanding && (
-                            <button
-                              type="button"
-                              onClick={() => handleReleaseTrafficCar(nearbyTrafficCar)}
-                              aria-label="Odpuść"
-                              className={`${chipMiniCls} border-slate-600 bg-slate-950/90 hover:bg-slate-800 text-slate-300`}
-                            >
-                              <span>✕</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
+                      ) : null}
                     </div>
                   );
                 })()}
@@ -20581,18 +21208,29 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   >
                     <button
                       type="button"
-                      onClick={() => setActiveBreakInCar(nearbyCar)}
+                      onClick={() => {
+                        const carTheftGate = canStealCars(saveRef.current);
+                        if (!carTheftGate.allowed) {
+                          showToast('err', carTheftGate.reason ?? CAR_THEFT_UNDERAGE_MESSAGE);
+                          return;
+                        }
+                        setActiveBreakInCar(nearbyCar);
+                      }}
                       title={`${nearbyCar.carLabel} · ${nearbyCar.difficulty}`}
                       className={`${chipBaseCls} ${
-                        nearbyCar.isCasinoVipCar
-                          ? 'border-amber-400/90 bg-gradient-to-r from-amber-950/92 to-rose-950/92 hover:from-amber-900 hover:to-rose-900 text-amber-100'
-                          : 'border-emerald-400/85 bg-slate-950/90 hover:bg-emerald-950 text-emerald-100'
+                        playerAgeYearsForCrime < 18
+                          ? 'border-amber-400/80 bg-slate-950/90 hover:bg-amber-950 text-amber-200'
+                          : nearbyCar.isCasinoVipCar
+                            ? 'border-amber-400/90 bg-gradient-to-r from-amber-950/92 to-rose-950/92 hover:from-amber-900 hover:to-rose-900 text-amber-100'
+                            : 'border-emerald-400/85 bg-slate-950/90 hover:bg-emerald-950 text-emerald-100'
                       }`}
                     >
                       <span>
-                        {nearbyCar.isCasinoVipCar
-                          ? '💎 VIP · Włam się'
-                          : `🔓 Włam się (${nearbyCar.difficulty})`}
+                        {playerAgeYearsForCrime < 18
+                          ? '🔒 18+ · Włam się'
+                          : nearbyCar.isCasinoVipCar
+                            ? '💎 VIP · Włam się'
+                            : `🔓 Włam się (${nearbyCar.difficulty})`}
                       </span>
                     </button>
                   </div>
@@ -20611,6 +21249,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        if (!isCrimeSystemEnabled(saveRef.current)) {
+                          showToast('err', CRIME_DISABLED_MESSAGE);
+                          return;
+                        }
                         setBikeCutProgress(0);
                         setActiveBikeTheftTarget(nearbyParkedBike);
                       }}
@@ -20633,7 +21275,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   >
                     <button
                       type="button"
-                      onClick={() => setActiveCyclistRobberyTarget(nearbyCyclist)}
+                      onClick={() => {
+                        if (!isCrimeSystemEnabled(saveRef.current)) {
+                          showToast('err', CRIME_DISABLED_MESSAGE);
+                          return;
+                        }
+                        setActiveCyclistRobberyTarget(nearbyCyclist);
+                      }}
                       className={`${chipBaseCls} border-rose-400/85 bg-rose-950/92 hover:bg-rose-900 text-rose-100`}
                     >
                       <span>🚨 Zabierz rower</span>
@@ -21108,6 +21756,67 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 </div>
               )}
 
+              {/* Signalized Crosswalk Push-Button Chip (S-5) */}
+              {!inPrison &&
+                sceneAnchors.crosswalkButton &&
+                nearbyCrosswalkButton &&
+                !isDrivingMode &&
+                characterLocation !== 'inside' && (() => {
+                  const nowS = lastSimNowSecRef.current;
+                  const pressedAt = crosswalkPushButtonsRef.current[nearbyCrosswalkButton.id] ?? null;
+                  const pedSig =
+                    nearbyCrosswalkButton.kind === 'midblock'
+                      ? getCrosswalkSignalState(
+                          nearbyCrosswalkButton.crosswalk,
+                          nowS,
+                          pressedAt,
+                          true
+                        ).ped
+                      : getIntersectionPedestrianSignalState(
+                          nearbyCrosswalkButton.intersection,
+                          nowS,
+                          nearbyCrosswalkButton.axis,
+                          pressedAt
+                        );
+                  const isGreen = pedSig.color === 'green' || pedSig.color === 'green_blink';
+                  return (
+                    <div
+                      className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+                      style={chipStyle(sceneAnchors.crosswalkButton, 68)}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          crosswalkPushButtonsRef.current[nearbyCrosswalkButton.id] =
+                            lastSimNowSecRef.current;
+                          playLiveSfx('lock_hit');
+                          showToast(
+                            'ok',
+                            isGreen
+                              ? `🟢 Masz już zielone światło dla pieszych (${pedSig.countdownSec}s) — przejdź ostrożnie!`
+                              : `🟡 Przycisk na przejściu wciśnięty (${nearbyCrosswalkButton.label}) — za chwilę zapali się zielone światło S-5!`
+                          );
+                        }}
+                        className={`${chipBaseCls} ${
+                          isGreen
+                            ? 'border-emerald-400/90 bg-emerald-950/92 text-emerald-100'
+                            : pedSig.pushButtonQueued
+                              ? 'border-amber-400/90 bg-amber-950/92 text-amber-100'
+                              : 'border-yellow-400/85 bg-slate-950/92 hover:bg-slate-900 text-yellow-200'
+                        }`}
+                      >
+                        <span>
+                          {isGreen
+                            ? `🟢 S-5 Zielone (${pedSig.countdownSec}s)`
+                            : pedSig.pushButtonQueued
+                              ? `🟡 Czekaj... (${pedSig.countdownSec}s)`
+                              : '🔘 Naciśnij przycisk (Przejście)'}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })()}
+
               {/* Pedestrian On-Object Chip + Optional Compact Restraint Popover */}
               {!inPrison &&
                 sceneAnchors.pedestrian &&
@@ -21116,9 +21825,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 characterLocation !== 'inside' &&
                 (nearbyPedestrian.kind === 'weirdo' ||
                   nearbyPedestrian.kind === 'spotter' ||
+                  nearbyPedestrian.kind === 'child' ||
                   nearbyPedestrian.isCarMeetNpc ||
                   nearbyPedestrian.isDatingNpc ||
                   !hideTheftPrompts) && (() => {
+                  const isChildPed = isChildPedestrian(nearbyPedestrian);
                   const ownPosNow = activeOwnedCar ? getOwnCarWorldPos(save) : null;
                   const carNearPed = Boolean(
                     activeOwnedCar &&
@@ -21172,6 +21883,23 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       style={chipStyle(sceneAnchors.pedestrian, pedestrianRestrainOpen ? 132 : 108)}
                     >
                       <div className="pointer-events-none flex items-center gap-1">
+                        {isChildPed && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const line =
+                                nearbyPedestrian.speechLines[
+                                  Math.floor(Math.random() * nearbyPedestrian.speechLines.length)
+                                ] ?? nearbyPedestrian.currentSpeech ?? '„Dzień dobry! Rozglądam się na pasach!”';
+                              nearbyPedestrian.currentSpeech = line;
+                              nearbyPedestrian.speechTimerSec = 4.5;
+                              showToast('ok', `🎒 ${nearbyPedestrian.name}: ${line}`);
+                            }}
+                            className={`${chipBaseCls} border-emerald-400/85 bg-emerald-950/92 hover:bg-emerald-900 text-emerald-100`}
+                          >
+                            <span>🎒 Zagadaj</span>
+                          </button>
+                        )}
                         {nearbyPedestrian.kind === 'weirdo' && (
                           <button
                             type="button"
@@ -21273,7 +22001,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                             </button>
                           );
                         })()}
-                        {!hideTheftPrompts && !nearbyPedestrian.isDatingNpc && (
+                        {!hideTheftPrompts && !nearbyPedestrian.isDatingNpc && !isChildPed && (
                           <button
                             type="button"
                             onClick={() => setPedestrianRestrainOpen((v) => !v)}
@@ -21284,7 +22012,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         )}
                       </div>
 
-                      {!hideTheftPrompts && !nearbyPedestrian.isDatingNpc && pedestrianRestrainOpen && (
+                      {!hideTheftPrompts && !nearbyPedestrian.isDatingNpc && !isChildPed && pedestrianRestrainOpen && (
                         <div className="pointer-events-auto w-[244px] rounded-xl border border-rose-500/70 bg-slate-950/95 backdrop-blur-md p-2 text-white shadow-2xl space-y-1.5">
                           <RobberyTensionBar
                             compact
@@ -21647,7 +22375,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                               </span>
                             </button>
                           )}
-                          {isRobbableShopBuilding(activeInteriorBuilding) && (() => {
+                          {!hideTheftPrompts && isRobbableShopBuilding(activeInteriorBuilding) && (() => {
                             const robWeapon = getPlayerRobberyWeapon(save);
                             return (
                               <button
@@ -21732,18 +22460,18 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       <div
         ref={topHudWrapperRef}
         className={`shrink-0 relative z-25 pointer-events-none ${
-          isDrivingMode ? 'pt-11 sm:pt-12' : 'pt-14'
+          isDrivingMode ? 'pt-[56px]' : 'pt-[58px] sm:pt-[62px]'
         }`}
       >
       {!isCompactCockpitDriving && (
-      <div className="pointer-events-auto bg-transparent px-2 sm:px-4 py-1.5 space-y-1.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
-        <div className="flex items-start justify-between gap-2 min-w-0">
-          {/* Left Column: Row 1 (Weather, Zoom/Home, Sound & Clock) + Row 2 (Wrapped Telemetry) */}
-          <div className="flex-1 min-w-0 space-y-1">
-            {/* Row 1: Unified Day & Weather Chip Left, Contextual Controls, Sound & Live Clock Right */}
-            <div className="flex items-center justify-between gap-1.5 min-w-0">
-              <div className="flex items-center gap-1 min-w-0 flex-1">
-                {/* Combined Weekday + Weather Chip */}
+      <div className="pointer-events-auto bg-transparent px-2 sm:px-3 pt-1 pb-0.5 space-y-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+        <div className="flex items-start justify-between gap-1.5 sm:gap-2 min-w-0">
+          {/* Left Column: Row 1 (Weather, Zoom/Home, Sound) + Row 2 (Small Flush Top-Left Telemetry) */}
+          <div className="flex-1 min-w-0 max-w-full overflow-hidden space-y-0.5">
+            {/* Row 1: Compact Weather Chip Left, Contextual Controls, Sound Right */}
+            <div className="flex flex-wrap items-center justify-between gap-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-1 min-w-0 flex-1">
+                {/* Compact Weather Chip (weekday shown in main top header) */}
                 <div className="relative shrink-0">
                   {!inPrison ? (
                     <button
@@ -21752,24 +22480,20 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         setWeatherMenuOpen((prev) => !prev);
                       }}
                       title={`Pora roku: ${currentWeather.seasonLabel} · Pogoda: ${currentWeather.conditionLabel} (${currentWeather.temperatureC}°C) · Widoczność: ${currentWeather.visibilityLabel}`}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2 h-7 text-[10.5px] sm:text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                      className={`inline-flex items-center gap-1 rounded-md border px-1.5 h-6 text-[10px] sm:text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                         weatherMenuOpen
                           ? 'border-sky-400/80 bg-transparent text-white'
                           : 'border-white/25 bg-transparent hover:bg-white/10 text-slate-100'
                       }`}
                     >
                       <span>{currentWeather.conditionEmoji}</span>
-                      <span className="capitalize">{formatWeekdayPL(save.currentDate)}</span>
-                      <span className="text-[#4a6075]" aria-hidden="true">
-                        |
-                      </span>
                       <span>{currentWeather.seasonEmoji}</span>
                       <span className="font-mono tabular-nums text-sky-200 font-bold">
                         {currentWeather.temperatureC}°C
                       </span>
                     </button>
                   ) : (
-                    <div className="inline-flex items-center rounded-lg border border-white/25 bg-transparent px-2 h-7 text-[11px] sm:text-xs font-semibold text-slate-100 capitalize whitespace-nowrap">
+                    <div className="inline-flex items-center rounded-md border border-white/25 bg-transparent px-1.5 h-6 text-[10px] font-semibold text-slate-100 capitalize whitespace-nowrap">
                       {formatWeekdayPL(save.currentDate)}
                     </div>
                   )}
@@ -21806,6 +22530,52 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         +
                       </button>
                     </div>
+
+                    {/* City Pedestrians Toggle Button (Piesi w miastach WŁ/WYŁ) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCityPedestriansEnabled((prev) => {
+                          const next = !prev;
+                          cityPedestriansEnabledRef.current = next;
+                          if (!next) {
+                            pedestriansRef.current = pedestriansRef.current.filter(
+                              (p) => Boolean(p.injuredState || p.isDatingNpc || p.isCarMeetNpc)
+                            );
+                            showToast('ok', '🚶 Piesi w miastach wyłączeni.');
+                          } else {
+                            const seeded = syncDatingWorldNpcs(
+                              syncCarMeetNpcs(
+                                createInitialCityPedestriansAndSpotters(),
+                                saveRef.current.currentDate,
+                                saveRef.current.currentTimeMinutes
+                              ),
+                              saveRef.current
+                            );
+                            pedestriansRef.current = isDeepNightForPedestrians(
+                              saveRef.current.currentTimeMinutes
+                            )
+                              ? seeded.filter((p) => !isChildPedestrian(p)).slice(0, 4)
+                              : seeded;
+                            showToast('ok', '🚶 Piesi i dzieci w miastach włączeni.');
+                          }
+                          return next;
+                        });
+                      }}
+                      title={
+                        cityPedestriansEnabled
+                          ? 'Wyłącz pieszych w miastach (kliknij aby ukryć)'
+                          : 'Włącz pieszych i dzieci w miastach'
+                      }
+                      className={`shrink-0 inline-flex items-center gap-1 rounded-lg border h-7 px-2 text-[10px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                        cityPedestriansEnabled
+                          ? 'border-emerald-400/60 bg-[#1a2e28]/85 hover:bg-emerald-900/70 text-emerald-200'
+                          : 'border-white/25 bg-[#1e293b]/80 hover:bg-[#273646] text-slate-400'
+                      }`}
+                    >
+                      <Users className="w-3 h-3 shrink-0" />
+                      <span>Piesi: {cityPedestriansEnabled ? 'WŁ' : 'WYŁ'}</span>
+                    </button>
 
                     {characterLocation === 'inside' && !isDrivingMode && (
                       <>
@@ -21963,24 +22733,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   <span className="hidden sm:inline">Głośność</span>
                 </button>
                 {audioMixerPopoverNode}
-                <span className="inline-flex items-center gap-1 font-mono text-xs sm:text-sm font-bold tabular-nums text-slate-100">
-                  <PhaseIcon
-                    className={`w-3.5 h-3.5 shrink-0 hidden sm:inline ${
-                      currentLighting.isNight
-                        ? 'text-sky-400'
-                        : currentLighting.phase === 'day'
-                          ? 'text-amber-400'
-                          : 'text-orange-400'
-                    }`}
-                  />
-                  {formatGameTime(save.currentTimeMinutes)}
-                </span>
               </div>
             </div>
 
-            {/* Row 2: Wrapped Status Telemetry Strip (Never Collides With Top-Right Minimap) */}
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] sm:text-xs font-medium text-slate-200 leading-tight py-0.5">
-          <span className="inline-flex items-center gap-1 shrink-0 font-semibold text-slate-100">
+            {/* Row 2: Small Flush Top-Left Status Telemetry (Never Collides With Docked Minimap) */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] sm:text-[10.5px] font-medium text-slate-200 leading-tight">
+          <span className="inline-flex items-center gap-0.5 shrink-0 font-semibold text-slate-100">
             <span>
               {inPrison
                 ? '⛓️'
@@ -22148,27 +22906,26 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             return null;
           })()}
 
-          <button
-            type="button"
-            onClick={() => setHideTheftPrompts((v) => !v)}
-            className="ml-auto shrink-0 inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer transition-colors"
-            title="Ukryj lub pokaż podpowiedzi kradzieży"
-          >
-            <span className={hideTheftPrompts ? 'text-amber-300 hover:text-amber-200' : 'text-slate-400 hover:text-slate-200'}>
-              {hideTheftPrompts ? '👁️‍🗨️ Kradzieże: OFF' : '👁️ Kradzieże: ON'}
-            </span>
-          </button>
         </div>
+          {mapPrefs.showStreetNamesInScene && sceneStreetLabel && !inPrison && characterLocation !== 'inside' && (
+            <div className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-slate-950/60 backdrop-blur-sm px-1.5 py-0.5 text-[9.5px] sm:text-[10px] font-semibold text-sky-100 max-w-full truncate">
+              <span aria-hidden="true">🛣️</span>
+              <span className="truncate">{sceneStreetLabel}</span>
+            </div>
+          )}
           </div>
 
           {/* Right Column: Docked Tactical Mini-Map GPS */}
           {!inPrison && !mordLukHud && !worldMapModalOpen && !navOpen && (
             <div className="shrink-0 flex flex-col items-end gap-1">
-              <GpsMinimapHud
-                sizeClassName="w-[80px] h-[80px] sm:w-[96px] sm:h-[96px]"
-                onOpenFullMap={() => setWorldMapModalOpen(true)}
-                getSnapshot={getMinimapSnapshot}
-              />
+              {mapPrefs.anchor === 'top-right' && !minimapRepositionMode && (
+                <GpsMinimapHud
+                  save={save}
+                  isDocked
+                  onOpenFullMap={() => setWorldMapModalOpen(true)}
+                  getSnapshot={getMinimapSnapshot}
+                />
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -22620,9 +23377,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
         {/* COMPACT FLOATING TOP HUD OVER LIVE 3D SCENERY (Weather/Clock Top-Left + Minimap/Limit Top-Right) */}
         {isCompactCockpitDriving && (
-          <div className="pointer-events-none absolute top-1.5 inset-x-1.5 sm:inset-x-2.5 z-30 flex items-start justify-between gap-2">
-            {/* Top-Left: Translucent Weather Pill + Audio & Clock */}
-            <div className="pointer-events-auto flex items-center gap-1 min-w-0 relative">
+          <div className="pointer-events-none absolute top-[60px] inset-x-1.5 sm:inset-x-2.5 z-30 flex items-start justify-between gap-2">
+            {/* Top-Left: Translucent Weather Pill + Audio + Street Label */}
+            <div className="pointer-events-auto flex flex-col items-start gap-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-1 min-w-0 relative">
               <div className="relative shrink-0">
                 <button
                   type="button"
@@ -22637,8 +23395,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   }`}
                 >
                   <span>{currentWeather.conditionEmoji}</span>
-                  <span className="capitalize">{formatWeekdayPL(save.currentDate)}</span>
-                  <span className="text-slate-500" aria-hidden="true">|</span>
+                  <span>{currentWeather.seasonEmoji}</span>
                   <span className="font-mono tabular-nums text-sky-200 font-bold">
                     {currentWeather.temperatureC}°C
                   </span>
@@ -22680,9 +23437,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 >
                   <SlidersHorizontal className="w-3 h-3" />
                 </button>
-                <span className="font-mono text-[10.5px] sm:text-xs font-bold tabular-nums text-slate-100 pr-0.5">
-                  {formatGameTime(save.currentTimeMinutes)}
-                </span>
                 {audioMixerOpen && (
                   <div className="fixed sm:absolute left-2 sm:left-0 top-10 sm:top-8 z-50 w-[min(300px,calc(100vw-16px))] rounded-xl border border-[#334659] bg-[#141e29]/97 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
                     <AudioMixerPanel
@@ -22694,18 +23448,69 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   </div>
                 )}
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCityPedestriansEnabled((prev) => {
+                    const next = !prev;
+                    cityPedestriansEnabledRef.current = next;
+                    if (!next) {
+                      pedestriansRef.current = pedestriansRef.current.filter(
+                        (p) => Boolean(p.injuredState || p.isDatingNpc || p.isCarMeetNpc)
+                      );
+                      showToast('ok', '🚶 Piesi w miastach wyłączeni.');
+                    } else {
+                      const seeded = syncDatingWorldNpcs(
+                        syncCarMeetNpcs(
+                          createInitialCityPedestriansAndSpotters(),
+                          saveRef.current.currentDate,
+                          saveRef.current.currentTimeMinutes
+                        ),
+                        saveRef.current
+                      );
+                      pedestriansRef.current = isDeepNightForPedestrians(
+                        saveRef.current.currentTimeMinutes
+                      )
+                        ? seeded.filter((p) => !isChildPedestrian(p)).slice(0, 4)
+                        : seeded;
+                      showToast('ok', '🚶 Piesi i dzieci w miastach włączeni.');
+                    }
+                    return next;
+                  });
+                }}
+                title={cityPedestriansEnabled ? 'Piesi w miastach: WŁ' : 'Piesi w miastach: WYŁ'}
+                className={`inline-flex items-center gap-1 rounded-full border px-2 h-7 text-[10px] font-bold cursor-pointer backdrop-blur-md shadow-[0_4px_14px_rgba(0,0,0,0.45)] ${
+                  cityPedestriansEnabled
+                    ? 'border-emerald-400/55 bg-[#0a0f18]/78 text-emerald-200 hover:bg-[#131c2b]/90'
+                    : 'border-white/[0.14] bg-[#0a0f18]/72 text-slate-400 hover:text-white'
+                }`}
+              >
+                <Users className="w-3 h-3 shrink-0" />
+                <span>{cityPedestriansEnabled ? 'Piesi WŁ' : 'Piesi WYŁ'}</span>
+              </button>
+            </div>
+            {mapPrefs.showStreetNamesInScene && sceneStreetLabel && (
+              <div className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-[#0a0f18]/72 backdrop-blur-md px-2 py-0.5 text-[9.5px] sm:text-[10px] font-semibold text-sky-100 max-w-full truncate shadow-[0_4px_12px_rgba(0,0,0,0.45)]">
+                <span aria-hidden="true">🛣️</span>
+                <span className="truncate">{sceneStreetLabel}</span>
+              </div>
+            )}
             </div>
 
             {/* Top-Right: Compact GPS Minimap + Road Speed Limit Pill + Nowy cel directly below */}
             {!worldMapModalOpen && !navOpen && (
               <div className="pointer-events-auto shrink-0 flex flex-col items-end gap-1">
-                <GpsMinimapHud
-                  sizeClassName="w-[74px] h-[74px] sm:w-[92px] sm:h-[92px]"
-                  onOpenFullMap={() => {
-                    if (!mordLukHud) setWorldMapModalOpen(true);
-                  }}
-                  getSnapshot={getMinimapSnapshot}
-                />
+                {mapPrefs.anchor === 'top-right' && !minimapRepositionMode && (
+                  <GpsMinimapHud
+                    save={save}
+                    isDocked
+                    onOpenFullMap={() => {
+                      if (!mordLukHud) setWorldMapModalOpen(true);
+                    }}
+                    getSnapshot={getMinimapSnapshot}
+                  />
+                )}
                 {!mordLukHud && activeDrivenCar && (
                   <button
                     type="button"
@@ -23279,7 +24084,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             nearbyTrafficCar &&
             (nearbyTrafficCar.abandonedForPlayer ||
               nearbyTrafficCar.standingKind === 'idling_unattended' ||
-              nearbyTrafficCar.speed <= 26)
+              nearbyTrafficCar.hasDriverInside === false)
           ) {
             const m = getTrafficCarSeatMetrics(nearbyTrafficCar);
             seatHud = {
@@ -23817,6 +24622,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               })()}
               {toast && (
                 <div
+                  data-ui-toast="true"
                   className={`pointer-events-auto flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-medium shadow-xl backdrop-blur ${
                     toast.type === 'ok'
                       ? 'border-emerald-500/50 bg-[#122e27]/95 text-emerald-100'
@@ -24010,6 +24816,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           })()}
           {toast && (
             <div
+              data-ui-toast="true"
               className={`pointer-events-auto flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-medium shadow-xl backdrop-blur ${
                 toast.type === 'ok'
                   ? 'border-emerald-500/50 bg-emerald-950/92 text-emerald-100'
@@ -25104,25 +25911,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         💬 Zapytaj ile osoba ma pieniędzy w banku
                       </button>
                     )}
-
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleStartForcedRideFromSeatedPassenger('secluded')}
-                        className="min-h-[34px] rounded-xl bg-gradient-to-r from-rose-600 to-orange-600 hover:from-rose-500 hover:to-orange-500 px-2.5 py-1.5 text-[10px] font-black text-white cursor-pointer shadow"
-                      >
-                        {robberyWeaponHere
-                          ? `${robberyWeaponHere.icon} Sterroryzuj (${isRearHere ? 'z tyłu' : 'z przodu'})`
-                          : `🥊 Atakuj kierowcę`}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleStartForcedRideFromSeatedPassenger('atm')}
-                        className="min-h-[34px] rounded-xl border border-teal-400/70 bg-teal-700 hover:bg-teal-600 px-2.5 py-1.5 text-[10px] font-black text-white cursor-pointer shadow"
-                      >
-                        🏧 Jedź do bankomatu / pożyczka
-                      </button>
-                    </div>
                   </div>
                 )}
 
@@ -30301,6 +31089,72 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         fineHistory={fineHistory}
         onStartAutopilotExtraInPost={() => handleToggleAutopilotExtraInPost(true)}
         isAutopilotExtraActive={autopilotExtraInPost}
+        onStartMinimapReposition={() => {
+          setWorldMapModalOpen(false);
+          setMinimapRepositionMode(true);
+        }}
+      />
+
+      {/* Floating / Custom-Anchored / Drag-Repositionable Minimap HUD */}
+      {!worldMapModalOpen && !navOpen && !inPrison && (minimapRepositionMode || mapPrefs.anchor !== 'top-right') && (() => {
+        const posStyle: React.CSSProperties =
+          mapPrefs.anchor === 'custom'
+            ? {
+                left: `${mapPrefs.customXPct}%`,
+                top: `${mapPrefs.customYPct}%`,
+              }
+            : mapPrefs.anchor === 'top-left'
+              ? { left: '12px', top: '96px' }
+              : mapPrefs.anchor === 'bottom-left'
+                ? { left: '12px', bottom: '84px' }
+                : mapPrefs.anchor === 'bottom-right'
+                  ? { right: '12px', bottom: '84px' }
+                  : { right: '12px', top: '96px' };
+
+        return (
+          <div className="fixed z-[95] pointer-events-none" style={posStyle}>
+            <GpsMinimapHud
+              save={save}
+              isRepositionMode={minimapRepositionMode}
+              onExitRepositionMode={() => setMinimapRepositionMode(false)}
+              onOpenFullMap={() => {
+                if (!mordLukHud && !minimapRepositionMode) setWorldMapModalOpen(true);
+              }}
+              getSnapshot={getMinimapSnapshot}
+            />
+          </div>
+        );
+      })()}
+
+      {/* Reposition Mode Floating Confirm Bar */}
+      {minimapRepositionMode && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[130] flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-emerald-400/60 bg-slate-950/92 backdrop-blur-md px-3.5 py-2 shadow-2xl text-xs">
+          <span className="font-bold text-emerald-200 whitespace-nowrap">
+            ✋ Przesuń mini mapkę palcem w wybrane miejsce
+          </span>
+          <button
+            type="button"
+            onClick={() => resetMinimapAppearance()}
+            className="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-[11px] font-bold text-slate-200 cursor-pointer"
+          >
+            Domyślne
+          </button>
+          <button
+            type="button"
+            onClick={() => setMinimapRepositionMode(false)}
+            className="rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-1 text-[11px] font-black text-slate-950 cursor-pointer"
+          >
+            Gotowe
+          </button>
+        </div>
+      )}
+
+      {/* Crime System Activation & Mandatory Regulations Modal */}
+      <CrimeActivationModal
+        isOpen={crimeActivationModalOpen}
+        playerAgeYears={playerAgeYearsForCrime}
+        onAccept={handleAcceptCrimeActivation}
+        onDecline={handleDeclineCrimeActivation}
       />
 
       {/* Interactive WC Restroom Cabin Modal (Safe 0% Police Risk Cannabis & White Powder Consumption) */}
@@ -30632,6 +31486,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       {activeRoadAccident && (
         <RoadAccidentModal
           scene={activeRoadAccident}
+          heavilyInjured={isPlayerHeavilyInjured(activeRoadAccident.playerInjury, save.energy)}
+          liveResponders={accidentWorldSceneRef.current?.responders}
+          robberyCapabilities={getPlayerWeaponCapabilities(save)}
           onCallPolice={() => {
             setActiveRoadAccident((prev) => (prev ? { ...prev, policeCalled: true } : null));
             playLiveSfx('turn_tick');
@@ -30653,6 +31510,66 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             setActiveRoadAccident((prev) => (prev ? { ...prev, fireCalled: true } : null));
             playLiveSfx('turn_tick');
             showToast('ok', '🚒 Straż Pożarna została zadysponowana.');
+          }}
+          onKillOtherDriver={(method) => {
+            const sceneNow = activeRoadAccident;
+            if (isPlayerHeavilyInjured(sceneNow.playerInjury, saveRef.current.energy)) {
+              showToast('err', 'Jesteś ciężko ranny i niezdolny do ataku!');
+              return;
+            }
+            const caps = getPlayerWeaponCapabilities(saveRef.current);
+            if (method === 'firearm' && !caps.lethalFirearm) {
+              showToast('err', 'Brak ostrej broni palnej w ekwipunku.');
+              return;
+            }
+            if (method === 'knife' && !caps.knife) {
+              showToast('err', 'Brak noża w ekwipunku.');
+              return;
+            }
+            const weaponName =
+              method === 'firearm'
+                ? caps.lethalFirearm?.name || 'Pistolet'
+                : method === 'knife'
+                  ? caps.knife?.name || 'Nóż'
+                  : 'Gołe pięści (Pobicie)';
+            const policeArrived = Boolean(
+              accidentWorldSceneRef.current?.responders.some((r) => r.kind === 'police' && r.arrived)
+            );
+            const res = killAccidentOtherDriver(saveRef.current, sceneNow, {
+              method,
+              weaponName,
+              policeArrivedOnScene: policeArrived,
+            });
+            playLiveSfx(method === 'firearm' ? 'gunshot' : method === 'knife' ? 'knife_slash' : 'punch');
+            const fxX = accidentWorldSceneRef.current?.x ?? charRef.current.x;
+            const fxY = accidentWorldSceneRef.current?.y ?? charRef.current.y;
+            spawnWorldParticles(fxX, fxY, method === 'firearm' ? 'gunshot' : method === 'knife' ? 'knife' : 'punch');
+            if (accidentWorldSceneRef.current) {
+              accidentWorldSceneRef.current.otherDriverKilled = true;
+              if (res.reportedToPolice) {
+                accidentWorldSceneRef.current.witnesses.forEach((w) => {
+                  w.shockedByMurder = true;
+                  w.calling112 = true;
+                });
+              }
+              if (accidentWorldSceneRef.current.otherVehicleId) {
+                const hitCar = trafficCarsRef.current.find(
+                  (c) => c.id === accidentWorldSceneRef.current?.otherVehicleId
+                );
+                if (hitCar) {
+                  hitCar.hasDriverInside = false;
+                  hitCar.abandonedForPlayer = true;
+                }
+              }
+            }
+            saveRef.current = res.nextState;
+            onUpdateSave(res.nextState);
+            setActiveRoadAccident(res.nextScene);
+            if (res.shouldTriggerPoliceChase) {
+              playLiveSfx('alarm');
+              triggerPolicePatrolAlertNear(fxX, fxY);
+            }
+            showToast(res.reportedToPolice ? 'err' : 'ok', res.message);
           }}
           onAnswerFault={(answer) => {
             setActiveRoadAccident((prev) => (prev ? applyPlayerFaultStatement(prev, answer) : null));
@@ -30682,6 +31599,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             if (sceneNow.pedestrian?.pedId) {
               pedestriansRef.current = pedestriansRef.current.filter((p) => p.id !== sceneNow.pedestrian?.pedId);
             }
+            if (accidentWorldSceneRef.current) {
+              accidentWorldSceneRef.current.resolved = true;
+              accidentResolvedAtMsRef.current = performance.now();
+            }
             saveRef.current = res.nextState;
             onUpdateSave(res.nextState);
             setActiveRoadAccident(null);
@@ -30689,11 +31610,19 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           }}
           onFleeCar={() => {
             const sceneNow = activeRoadAccident;
+            if (isPlayerHeavilyInjured(sceneNow.playerInjury, saveRef.current.energy)) {
+              showToast('err', '⛔ Jesteś ciężko ranny — ucieczka niemożliwa!');
+              return;
+            }
             if (sceneNow.damageState.immobilized) {
               showToast('err', '⛔ Samochód jest unieruchomiony — możesz uciec tylko pieszo!');
               return;
             }
             const res = finalizeRoadAccidentScene(saveRef.current, sceneNow, 'flee_car');
+            if (accidentWorldSceneRef.current) {
+              accidentWorldSceneRef.current.resolved = true;
+              accidentResolvedAtMsRef.current = performance.now();
+            }
             saveRef.current = res.nextState;
             onUpdateSave(res.nextState);
             setActiveRoadAccident(null);
@@ -30709,7 +31638,15 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           }}
           onFleeFoot={() => {
             const sceneNow = activeRoadAccident;
+            if (isPlayerHeavilyInjured(sceneNow.playerInjury, saveRef.current.energy)) {
+              showToast('err', '⛔ Jesteś ciężko ranny — ucieczka niemożliwa!');
+              return;
+            }
             const res = finalizeRoadAccidentScene(saveRef.current, sceneNow, 'flee_foot');
+            if (accidentWorldSceneRef.current) {
+              accidentWorldSceneRef.current.resolved = true;
+              accidentResolvedAtMsRef.current = performance.now();
+            }
             saveRef.current = res.nextState;
             onUpdateSave(res.nextState);
             setActiveRoadAccident(null);

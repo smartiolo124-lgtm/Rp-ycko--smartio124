@@ -55,6 +55,8 @@ export interface VehicleDamageState {
   frontCrushPct: number; // 0..100
   rearCrushPct: number; // 0..100
   sideCrushPct: number; // 0..100
+  sideHitSide?: 'left' | 'right';
+  impactSeed?: number;
   engineDisabled: boolean;
   wheelsDamaged: boolean;
   windowsBroken: boolean;
@@ -65,6 +67,23 @@ export interface VehicleDamageState {
   needsFireBrigade: boolean;
   lastCrashDate?: string;
   lastCrashSummary?: string;
+}
+
+export interface OtherDriverIncidentInfo {
+  present: boolean;
+  name: string;
+  gender: 'male' | 'female';
+  brand: string;
+  modelName: string;
+  plateNumber: string;
+  marketValue: number;
+  cashOnHand: number;
+  phoneValuePln: number;
+  injuryLabel: string;
+  status: 'alive' | 'injured' | 'unconscious' | 'killed';
+  killedMethod?: 'firearm' | 'knife' | 'beating';
+  killedWeaponName?: string;
+  damageState?: VehicleDamageState;
 }
 
 export interface AccidentEvidenceItem {
@@ -162,6 +181,8 @@ export interface AccidentReportRecord {
   driverClaimPayoutPln?: number;
   otherPartyClaimPaidPln?: number;
   otherPartyClaimCoveredByOc?: boolean;
+  otherDriverKilled?: boolean;
+  otherDriverName?: string;
   legalOutcomeSummary: string;
   resolved: boolean;
 }
@@ -206,6 +227,9 @@ export interface ActiveRoadAccidentScene {
   playerInjury: OccupantInjuryResult;
   passengerInjury?: OccupantInjuryResult;
   pedestrian?: PedestrianIncidentInfo;
+  otherDriver?: OtherDriverIncidentInfo;
+  witnessesCount: number;
+  witnessNames: string[];
   fault: FaultDeterminationResult;
   baseFault: FaultDeterminationResult;
   isHeadOn: boolean;
@@ -338,6 +362,7 @@ export function evaluateVehicleCollisionPhysics(params: {
   obstacleType: AccidentObstacleType;
   isHeadOn?: boolean;
   isOffRoad?: boolean;
+  sideHitSide?: 'left' | 'right';
   currentDate?: string;
 }): CollisionPhysicsEvaluation {
   const {
@@ -348,6 +373,7 @@ export function evaluateVehicleCollisionPhysics(params: {
     obstacleType,
     isHeadOn = false,
     isOffRoad = false,
+    sideHitSide,
     currentDate,
   } = params;
 
@@ -390,45 +416,35 @@ export function evaluateVehicleCollisionPhysics(params: {
     severity = 'catastrophic';
   }
 
-  const prev = car?.damageState;
-  const frontAdd =
-    !isSide && !isRear
-      ? severity === 'catastrophic'
-        ? 78
-        : severity === 'severe'
-          ? 52
-          : severity === 'moderate'
-            ? 24
-            : severity === 'minor'
-              ? 8
-              : 2
-      : 0;
-  const rearAdd = isRear
-    ? severity === 'catastrophic'
-      ? 72
+  // Crush scales directly and proportionally with collision force/speed
+  const continuousCrush = clamp(
+    Math.round((Math.max(effectiveDeltaVKmh, absRel * 0.88) / 145) * 86),
+    3,
+    90
+  );
+  const [minBand, maxBand]: [number, number] =
+    severity === 'catastrophic'
+      ? [64, 92]
       : severity === 'severe'
-        ? 46
+        ? [42, 68]
         : severity === 'moderate'
-          ? 20
+          ? [18, 42]
           : severity === 'minor'
-            ? 6
-            : 2
-    : 0;
-  const sideAdd = isSide
-    ? severity === 'catastrophic'
-      ? 74
-      : severity === 'severe'
-        ? 48
-        : severity === 'moderate'
-          ? 22
-          : severity === 'minor'
-            ? 7
-            : 2
-    : 0;
+            ? [6, 20]
+            : [2, 8];
+  const proportionalCrush = clamp(continuousCrush, minBand, maxBand);
 
-  const frontCrushPct = clamp((prev?.frontCrushPct ?? 0) + (obstacleType === 'pedestrian' ? Math.round(frontAdd * 0.45) : frontAdd), 0, 100);
+  const prev = car?.damageState;
+  const frontAdd = !isSide && !isRear ? proportionalCrush : 0;
+  const rearAdd = isRear ? Math.max(2, Math.round(proportionalCrush * 0.92)) : 0;
+  const sideAdd = isSide ? Math.max(2, Math.round(proportionalCrush * 0.95)) : 0;
+
+  const frontCrushPct = clamp((prev?.frontCrushPct ?? 0) + (obstacleType === 'pedestrian' ? Math.round(frontAdd * 0.42) : frontAdd), 0, 100);
   const rearCrushPct = clamp((prev?.rearCrushPct ?? 0) + rearAdd, 0, 100);
   const sideCrushPct = clamp((prev?.sideCrushPct ?? 0) + sideAdd, 0, 100);
+  const resolvedSideHit: 'left' | 'right' | undefined = isSide
+    ? (sideHitSide ?? (angleNorm > 180 ? 'left' : 'right'))
+    : prev?.sideHitSide;
 
   const rolledOver =
     obstacleType !== 'pedestrian' &&
@@ -523,6 +539,8 @@ export function evaluateVehicleCollisionPhysics(params: {
     frontCrushPct,
     rearCrushPct,
     sideCrushPct,
+    sideHitSide: resolvedSideHit,
+    impactSeed: prev?.impactSeed ?? Math.random(),
     engineDisabled,
     wheelsDamaged,
     windowsBroken,
@@ -1295,6 +1313,59 @@ export function applyPlayerFaultStatement(
 // 6. CREATE FULL ACCIDENT SCENE & APPLY IMMEDIATE DAMAGE / DEATH
 // ============================================================================
 
+export function isPlayerHeavilyInjured(
+  injury: OccupantInjuryResult | PlayerInjurySeverity,
+  energyPct?: number
+): boolean {
+  const sev = typeof injury === 'string' ? injury : injury.severity;
+  if (
+    sev === 'severe' ||
+    sev === 'unconscious' ||
+    sev === 'critical' ||
+    sev === 'fatal'
+  ) {
+    return true;
+  }
+  if (typeof injury !== 'string' && injury.cannotDrive && injury.hospitalDays >= 3) {
+    return true;
+  }
+  if (
+    typeof energyPct === 'number' &&
+    energyPct <= 8 &&
+    typeof injury !== 'string' &&
+    injury.hospitalDays > 0
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const ACCIDENT_DRIVER_MALE_NAMES = [
+  'Krzysztof Kowalski',
+  'Marek Zieliński',
+  'Tomasz Wiśniewski',
+  'Piotr Kamiński',
+  'Andrzej Lewandowski',
+  'Michał Dąbrowski',
+];
+const ACCIDENT_DRIVER_FEMALE_NAMES = [
+  'Anna Nowak',
+  'Katarzyna Wójcik',
+  'Magdalena Mazur',
+  'Agnieszka Krawczyk',
+  'Monika Piotrowska',
+];
+const ACCIDENT_WITNESS_NAMES = [
+  'Janina M.',
+  'Tomasz R.',
+  'Karolina P.',
+  'Grzegorz W.',
+  'Patrycja S.',
+  'Rafał D.',
+  'Ewa B.',
+  'Łukasz K.',
+];
+
 export function buildRoadAccidentScene(params: {
   save: SaveGame;
   car?: OwnedCar | null;
@@ -1308,6 +1379,17 @@ export function buildRoadAccidentScene(params: {
   obstacleType: AccidentObstacleType;
   isHeadOn?: boolean;
   isOffRoad?: boolean;
+  sideHitSide?: 'left' | 'right';
+  witnessesCount?: number;
+  otherDriverInput?: {
+    name?: string;
+    gender?: 'male' | 'female';
+    brand?: string;
+    modelName?: string;
+    plateNumber?: string;
+    marketValue?: number;
+    hasDriverInside?: boolean;
+  };
   isIntoxicated: boolean;
   seatbeltFastened: boolean;
   hasPassenger: boolean;
@@ -1339,6 +1421,9 @@ export function buildRoadAccidentScene(params: {
     obstacleType,
     isHeadOn = false,
     isOffRoad = false,
+    sideHitSide,
+    witnessesCount: explicitWitnessesCount,
+    otherDriverInput,
     isIntoxicated,
     seatbeltFastened,
     hasPassenger,
@@ -1354,6 +1439,7 @@ export function buildRoadAccidentScene(params: {
     obstacleType,
     isHeadOn,
     isOffRoad,
+    sideHitSide,
     currentDate: save.currentDate,
   });
 
@@ -1531,6 +1617,82 @@ export function buildRoadAccidentScene(params: {
     isIntoxicated,
   });
 
+  const witnessesCount = clamp(
+    typeof explicitWitnessesCount === 'number'
+      ? explicitWitnessesCount
+      : Math.floor(2 + Math.random() * 2.4),
+    0,
+    5
+  );
+  const witnessNames = Array.from({ length: witnessesCount }, (_, idx) => {
+    return ACCIDENT_WITNESS_NAMES[(idx + Math.floor(Math.random() * ACCIDENT_WITNESS_NAMES.length)) % ACCIDENT_WITNESS_NAMES.length];
+  });
+
+  const hasOtherVehicleDriver =
+    (obstacleType === 'vehicle' || obstacleType === 'bus' || obstacleType === 'truck' || obstacleType === 'parked_car') &&
+    (obstacleType === 'parked_car' ? Boolean(otherDriverInput?.hasDriverInside) : otherDriverInput?.hasDriverInside !== false);
+
+  const otherDriver: OtherDriverIncidentInfo | undefined = hasOtherVehicleDriver
+    ? (() => {
+        const g: 'male' | 'female' =
+          otherDriverInput?.gender ?? (Math.random() < 0.35 ? 'female' : 'male');
+        const pool = g === 'female' ? ACCIDENT_DRIVER_FEMALE_NAMES : ACCIDENT_DRIVER_MALE_NAMES;
+        const name =
+          otherDriverInput?.name || pool[Math.floor(Math.random() * pool.length)];
+        const status: 'alive' | 'injured' | 'unconscious' =
+          physics.severity === 'catastrophic'
+            ? 'unconscious'
+            : physics.severity === 'severe'
+              ? 'injured'
+              : 'alive';
+        const injuryLabel =
+          status === 'unconscious'
+            ? 'Nieprzytomny w kabinie'
+            : status === 'injured'
+              ? 'Ranny, przytomny'
+              : 'Przytomny, lekko potłuczony';
+        const crushVal = clamp(
+          Math.round(Math.max(physics.damageState.frontCrushPct, physics.damageState.sideCrushPct, physics.damageState.rearCrushPct) * 0.85),
+          6,
+          82
+        );
+        return {
+          present: true,
+          name,
+          gender: g,
+          brand:
+            otherDriverInput?.brand ||
+            (obstacleType === 'bus' ? 'Solaris' : obstacleType === 'truck' ? 'MAN' : 'Škoda'),
+          modelName:
+            otherDriverInput?.modelName ||
+            (obstacleType === 'bus' ? 'Urbino 12' : obstacleType === 'truck' ? 'TGX' : 'Octavia'),
+          plateNumber:
+            otherDriverInput?.plateNumber ||
+            `WA ${Math.floor(10000 + Math.random() * 89999)}`,
+          marketValue: otherDriverInput?.marketValue || 58000,
+          cashOnHand: Math.round(180 + Math.random() * 1400),
+          phoneValuePln: Math.round(650 + Math.random() * 1500),
+          injuryLabel,
+          status,
+          damageState: {
+            frontCrushPct: isHeadOn ? crushVal : Math.round(crushVal * 0.35),
+            rearCrushPct: 0,
+            sideCrushPct: !isHeadOn ? crushVal : Math.round(crushVal * 0.25),
+            sideHitSide: Math.random() < 0.5 ? 'left' : 'right',
+            impactSeed: Math.random(),
+            engineDisabled: physics.severity === 'catastrophic' || physics.severity === 'severe',
+            wheelsDamaged: physics.severity === 'catastrophic' || physics.severity === 'severe',
+            windowsBroken: physics.severity === 'catastrophic' || physics.severity === 'severe',
+            bodyDeformed: crushVal >= 24,
+            rolledOver: false,
+            immobilized: physics.severity === 'catastrophic' || physics.severity === 'severe',
+            offRoad: false,
+            needsFireBrigade: physics.damageState.needsFireBrigade,
+          },
+        };
+      })()
+    : undefined;
+
   const scene: ActiveRoadAccidentScene = {
     id: uid('acc'),
     severity: physics.severity,
@@ -1554,6 +1716,9 @@ export function buildRoadAccidentScene(params: {
     playerInjury,
     passengerInjury,
     pedestrian: pedInfo,
+    otherDriver,
+    witnessesCount,
+    witnessNames,
     fault,
     baseFault: fault,
     isHeadOn,
@@ -1599,6 +1764,171 @@ function deriveLegalStatusLocal(legal: LegalState, currentDate: string): LegalSt
   return 'NIEPOSZUKIWANY';
 }
 
+export function killAccidentOtherDriver(
+  save: SaveGame,
+  scene: ActiveRoadAccidentScene,
+  params: {
+    method: 'firearm' | 'knife' | 'beating';
+    weaponName: string;
+    policeArrivedOnScene?: boolean;
+  }
+): {
+  nextState: SaveGame;
+  nextScene: ActiveRoadAccidentScene;
+  reportedToPolice: boolean;
+  shouldTriggerPoliceChase: boolean;
+  message: string;
+} {
+  if (isPlayerHeavilyInjured(scene.playerInjury, save.energy)) {
+    return {
+      nextState: save,
+      nextScene: scene,
+      reportedToPolice: false,
+      shouldTriggerPoliceChase: false,
+      message: 'Jesteś ciężko ranny i niezdolny do ataku na drugiego kierowcę!',
+    };
+  }
+  const od = scene.otherDriver;
+  if (!od || !od.present || od.status === 'killed') {
+    return {
+      nextState: save,
+      nextScene: scene,
+      reportedToPolice: false,
+      shouldTriggerPoliceChase: false,
+      message: 'Na miejscu nie ma żywego kierowcy drugiego pojazdu.',
+    };
+  }
+
+  const { method, weaponName, policeArrivedOnScene = false } = params;
+  const witnessesPresent = Math.max(0, scene.witnessesCount || 0);
+  const gunshotHeard = method === 'firearm';
+  const reportedToPolice = witnessesPresent > 0 || policeArrivedOnScene || gunshotHeard;
+  const cashLoot = Math.max(0, od.cashOnHand || 0) + Math.max(0, od.phoneValuePln || 0);
+  const verb =
+    method === 'firearm'
+      ? 'Zastrzeliłeś drugiego kierowcę'
+      : method === 'knife'
+        ? 'Zadźgałeś drugiego kierowcę nożem'
+        : 'Pobiłeś drugiego kierowcę na śmierć';
+
+  const legal: LegalState = { ...save.legal };
+  if (reportedToPolice) {
+    legal.wantedByPolice = true;
+    legal.wantedLevel = clamp((legal.wantedLevel || 0) + 3, 2, 5);
+    legal.wantedPlates = Array.from(
+      new Set([...(legal.wantedPlates || []), scene.plateNumber].filter(Boolean))
+    ).slice(0, 12);
+    const caseNum = `II K ${Math.floor(100 + Math.random() * 899)}/${save.currentDate.slice(0, 4)}`;
+    const homicideCase: CourtCaseRecord = {
+      id: uid('case_hom'),
+      caseNumber: caseNum,
+      severity: 'homicide',
+      summary: `${verb} (${od.name}, ${od.brand} ${od.modelName}) bezpośrednio po wypadku na ${scene.locationLabel}.`,
+      charges: [
+        'Art. 148 KK — Zabójstwo uczestnika zdarzenia drogowego',
+        `Użyte narzędzie: ${weaponName}`,
+      ],
+      evidenceItems: [
+        ...(witnessesPresent > 0
+          ? [`Zeznania ${witnessesPresent} świadków na miejscu wypadku`]
+          : []),
+        ...(policeArrivedOnScene ? ['Interwencja patrolu Policji obecnego na miejscu'] : []),
+        ...(gunshotHeard ? ['Zgłoszenie strzałów z broni palnej (112)'] : []),
+      ],
+      baseFineAmount: 35000,
+      basePrisonDays: 1825,
+      evidenceStrength: witnessesPresent > 0 || policeArrivedOnScene ? 'strong' : 'weak',
+      filedDate: save.currentDate,
+      victimDamagesPln: 50000,
+      status: 'awaiting_plea',
+    };
+    legal.pendingCourtCases = [homicideCase, ...(legal.pendingCourtCases || [])];
+    legal.status = deriveLegalStatusLocal(legal, save.currentDate);
+  }
+
+  const nextOtherDriver: OtherDriverIncidentInfo = {
+    ...od,
+    status: 'killed',
+    injuryLabel: 'Zabity na miejscu',
+    killedMethod: method,
+    killedWeaponName: weaponName,
+  };
+
+  // Update evidence & fault summary: if unobserved, dead driver can no longer contest fault
+  const updatedEvidence: AccidentEvidenceItem[] = [
+    ...scene.fault.evidence.filter((e) => e.kind !== 'witness'),
+    {
+      id: uid('evd_kill'),
+      kind: 'witness',
+      title: reportedToPolice
+        ? 'Alarm 112: Zabójstwo drugiego kierowcy na miejscu wypadku!'
+        : 'Brak zeznań drugiego uczestnika (nie żyje)',
+      detail: reportedToPolice
+        ? `${witnessesPresent > 0 ? `Świadkowie (${witnessesPresent}) widzieli atak` : 'Patrol/strzały zaalarmowały służby'} na ${od.name}.`
+        : `Kierowca ${od.name} nie żyje — brak świadków mogących podważyć Twoją wersję zdarzeń.`,
+      favors: reportedToPolice ? 'other' : 'driver',
+    },
+  ];
+
+  const nextFault: FaultDeterminationResult = reportedToPolice
+    ? {
+        ...scene.fault,
+        verdict: 'driver_fault',
+        verdictLabel: FAULT_VERDICT_LABELS.driver_fault,
+        summary: `Świadkowie/służby zgłosiły zabójstwo kierowcy ${od.name} po kolizji!`,
+        criminalCase: true,
+        retainLicense: true,
+        estimatedPrisonDays: Math.max(scene.fault.estimatedPrisonDays, 1825),
+        evidence: updatedEvidence,
+      }
+    : {
+        ...scene.fault,
+        evidence: updatedEvidence,
+      };
+
+  const nextScene: ActiveRoadAccidentScene = {
+    ...scene,
+    otherDriver: nextOtherDriver,
+    fault: nextFault,
+    policeCalled: reportedToPolice ? true : scene.policeCalled,
+  };
+
+  const ev: LifeEventItem = {
+    id: uid('ev_acc_kill'),
+    date: save.currentDate,
+    title: `💀 ${verb} po wypadku`,
+    description: `${verb} (${od.name}, ${od.brand} ${od.modelName}) przy użyciu: ${weaponName} na ${scene.locationLabel}. Łup: ${formatPLN(cashLoot)}. ${
+      reportedToPolice ? 'Świadkowie / policja wszczęli pościg!' : 'Brak naocznych świadków ataku.'
+    }`,
+    tone: 'negative',
+    amount: cashLoot > 0 ? cashLoot : undefined,
+  };
+
+  const nextState: SaveGame = {
+    ...save,
+    cashBalance: Math.round(((save.cashBalance || 0) + cashLoot) * 100) / 100,
+    illegalEarningsTotal: Math.round(((save.illegalEarningsTotal || 0) + cashLoot) * 100) / 100,
+    energy: clamp((save.energy || 80) - (method === 'beating' ? 14 : 3), 2, 100),
+    stress: clamp((save.stress || 0) + 26, 0, 100),
+    murderCount: (save.murderCount || 0) + 1,
+    criminalRecordCount: (save.criminalRecordCount || 0) + 1,
+    legal,
+    events: [ev, ...(save.events || [])].slice(0, 140),
+  };
+
+  const message = reportedToPolice
+    ? `💀 ${verb} (+${formatPLN(cashLoot)}). 🚨 Świadkowie/policja widzieli atak — wszczęto pościg i sprawę o zabójstwo!`
+    : `💀 ${verb} (+${formatPLN(cashLoot)}). Brak naocznych świadków — drugi kierowca już nie zezna przeciwko Tobie.`;
+
+  return {
+    nextState,
+    nextScene,
+    reportedToPolice,
+    shouldTriggerPoliceChase: reportedToPolice,
+    message,
+  };
+}
+
 export function finalizeRoadAccidentScene(
   save: SaveGame,
   scene: ActiveRoadAccidentScene,
@@ -1609,8 +1939,13 @@ export function finalizeRoadAccidentScene(
   message: string;
   shouldTriggerPoliceChase: boolean;
 } {
-  const fled = action === 'flee_car' || action === 'flee_foot';
-  const fleeMethod: 'car' | 'foot' | undefined = action === 'flee_car' ? 'car' : action === 'flee_foot' ? 'foot' : undefined;
+  const heavilyInjured = isPlayerHeavilyInjured(scene.playerInjury, save.energy);
+  const fled = !heavilyInjured && (action === 'flee_car' || action === 'flee_foot');
+  const fleeMethod: 'car' | 'foot' | undefined = fled
+    ? action === 'flee_car'
+      ? 'car'
+      : 'foot'
+    : undefined;
   const nowLabel = formatTimeMinutesClock(save.currentTimeMinutes);
   const reportNumber = `WYP-${save.currentDate.slice(2, 4)}/${Math.floor(1000 + Math.random() * 8999)}`;
 
@@ -1844,7 +2179,11 @@ export function finalizeRoadAccidentScene(
     driverClaimPayoutPln,
     otherPartyClaimPaidPln,
     otherPartyClaimCoveredByOc,
-    legalOutcomeSummary: fullSummary,
+    otherDriverKilled: scene.otherDriver?.status === 'killed',
+    otherDriverName: scene.otherDriver?.name,
+    legalOutcomeSummary: heavilyInjured && (action === 'flee_car' || action === 'flee_foot')
+      ? `${fullSummary} Ciężki stan zdrowia uniemożliwił ucieczkę — ZRM zabrał kierowcę do szpitala.`
+      : fullSummary,
     resolved: true,
   };
 

@@ -33,6 +33,7 @@ interface LegalStatusBadgeProps {
   onUpdateSave: (next: SaveGame) => void;
   onAdvanceTime: (days: number, label: string) => void;
   onOpenMSad?: () => void;
+  variant?: 'pill' | 'banner';
 }
 
 const STATUS_STYLE: Record<
@@ -81,6 +82,7 @@ export const LegalStatusBadge: React.FC<LegalStatusBadgeProps> = ({
   onUpdateSave,
   onAdvanceTime,
   onOpenMSad,
+  variant = 'pill',
 }) => {
   const [open, setOpen] = useState(false);
   const [popoverMsg, setPopoverMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -203,23 +205,72 @@ export const LegalStatusBadge: React.FC<LegalStatusBadgeProps> = ({
     return null;
   }
 
+  const bannerDisplayLabel =
+    pillLabel === 'POSZUKIWANY'
+      ? 'Poszukiwany'
+      : pillLabel === 'SKAZANY'
+        ? 'Skazany'
+        : pillLabel === 'PODEJRZANY'
+          ? 'Podejrzany'
+          : pillLabel === 'GRZYWNA DO ZAPŁATY'
+            ? 'Grzywna do zapłaty'
+            : pillLabel === 'PRZEPUSTKA WIĘZIENNA'
+              ? 'Przepustka więzienna'
+              : pillLabel === 'DOZÓR SDE (BRANSOLETKA)'
+                ? 'Dozór SDE'
+                : pillLabel === 'DOZÓR POLICYJNY / OCZEKUJE NA SĄD'
+                  ? 'Dozór policyjny'
+                  : pillLabel;
+
+  const bannerBgClass =
+    legal.status === 'GRZYWNA_DO_ZAPLATY' || (hasDualFineStatus && altFineTick)
+      ? 'bg-purple-950/75 border-purple-500/40 hover:bg-purple-900/80'
+      : legal.status === 'SKAZANY'
+        ? 'bg-red-950/78 border-red-500/45 hover:bg-red-900/80'
+        : legal.status === 'POSZUKIWANY'
+          ? 'bg-orange-950/75 border-orange-500/45 hover:bg-orange-900/80'
+          : 'bg-amber-950/75 border-amber-500/40 hover:bg-amber-900/80';
+
+  const isBanner = variant === 'banner';
+
   return (
-    <div ref={rootRef} className="relative inline-flex items-center">
-      <button
-        type="button"
-        onClick={() => {
-          setOpen((v) => !v);
-          setPopoverMsg(null);
-        }}
-        title="Kliknij, aby zobaczyć szczegóły sytuacji prawnej"
-        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase whitespace-nowrap transition-colors duration-300 cursor-pointer ${pillStyle.pill}`}
-      >
-        <span className={`h-1.5 w-1.5 rounded-full shrink-0 transition-colors duration-300 ${pillStyle.dot}`} />
-        {pillLabel}
-      </button>
+    <div
+      ref={rootRef}
+      className={isBanner ? 'relative w-full pointer-events-auto' : 'relative inline-flex items-center'}
+    >
+      {isBanner ? (
+        <button
+          type="button"
+          onClick={() => {
+            setOpen((v) => !v);
+            setPopoverMsg(null);
+          }}
+          title="Kliknij, aby zobaczyć szczegóły sytuacji prawnej"
+          className={`w-full flex items-center justify-center py-1 px-4 border-b backdrop-blur-sm text-sm font-medium tracking-wide text-white transition-colors duration-300 cursor-pointer ${bannerBgClass}`}
+        >
+          <span className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">{bannerDisplayLabel}</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setOpen((v) => !v);
+            setPopoverMsg(null);
+          }}
+          title="Kliknij, aby zobaczyć szczegóły sytuacji prawnej"
+          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase whitespace-nowrap transition-colors duration-300 cursor-pointer ${pillStyle.pill}`}
+        >
+          <span className={`h-1.5 w-1.5 rounded-full shrink-0 transition-colors duration-300 ${pillStyle.dot}`} />
+          {pillLabel}
+        </button>
+      )}
 
       {open && (
-        <div className="absolute left-0 top-full mt-2 z-50 w-[min(92vw,356px)] rounded-xl border border-[#E2E8F0] dark:border-slate-700/80 bg-white dark:bg-slate-900/95 backdrop-blur p-4 text-left text-[#0F172A] dark:text-slate-100 shadow-2xl space-y-3.5">
+        <div
+          className={`absolute top-full mt-2 z-50 w-[min(92vw,356px)] rounded-xl border border-[#E2E8F0] dark:border-slate-700/80 bg-white dark:bg-slate-900/95 backdrop-blur p-4 text-left text-[#0F172A] dark:text-slate-100 shadow-2xl space-y-3.5 ${
+            isBanner ? 'left-1/2 -translate-x-1/2' : 'left-0'
+          }`}
+        >
           {/* Header */}
           <div className="flex items-start justify-between gap-2 border-b border-[#E2E8F0] dark:border-slate-800 pb-2.5">
             <div className="space-y-0.5 min-w-0">

@@ -1,5 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AnimatedTransactionList,
+  AnimatedTransactionRow,
+} from './ui/AnimatedFinancialModal';
+import {
   AlertTriangle,
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -1978,10 +1982,12 @@ export const ManufacturingCompanyView: React.FC<ManufacturingCompanyViewProps> =
               <TrendingUp className="w-4 h-4 text-emerald-500" />
               Księga rachunkowa firmy (ostatnie operacje)
             </h2>
-            <div className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
-              {(mfg.ledger || []).map((entry) => (
-                <div
+            <AnimatedTransactionList className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
+              {(mfg.ledger || []).map((entry, idx) => (
+                <AnimatedTransactionRow
                   key={entry.id}
+                  amount={entry.amount}
+                  index={idx}
                   className="rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 px-3 py-2 flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0">
@@ -1997,14 +2003,14 @@ export const ManufacturingCompanyView: React.FC<ManufacturingCompanyViewProps> =
                       saldo: {formatPLN(entry.balanceAfter)}
                     </div>
                   </div>
-                </div>
+                </AnimatedTransactionRow>
               ))}
               {(mfg.ledger || []).length === 0 && (
                 <div className="text-xs text-slate-500 flex items-center gap-2 py-4">
                   <TrendingDown className="w-4 h-4" /> Brak zapisów w księdze.
                 </div>
               )}
-            </div>
+            </AnimatedTransactionList>
           </div>
         </div>
       )}

@@ -2,6 +2,8 @@ import {
   A2_X_RIGHT,
   A2_Y_BOTTOM,
   A2_Y_TOP,
+  CROSS_STREET_1_RECT,
+  CROSS_STREET_2_RECT,
   DK50_RECT,
   DK92_RECT,
   FAR_SOUTH_Y_BOTTOM,
@@ -386,20 +388,26 @@ export const POLISH_EXTRA_VERTICAL_SIGNS: PolishExtraSign[] = [
   // Motorway F-24 "STOP Zły kierunek" warning plaques at key ramps
   { x: S11_RECT.x - 26, y: A2_Y_TOP - 28, kind: 'wrong_way_f24' },
 
-  // Priority (D-1) & Stop (B-20) & Yield (A-7) signs at major city & rural junctions
+  // Priority (D-1) & Stop (B-20) & Yield (A-7) signs at major city, controlled minor, roundabout & rural junctions
   { x: MC_DX + 240, y: STREET_Y_TOP - 16, kind: 'priority_d1' },
   { x: MC_DX + 1680, y: STREET_Y_TOP - 16, kind: 'priority_d1' },
   { x: MC_DX + 3450, y: STREET_Y_TOP - 16, kind: 'priority_d1' },
   { x: MC_DX + 5020, y: STREET_Y_TOP - 16, kind: 'priority_d1' },
-  { x: MC_DX + 1320, y: SOUTH_BLVD_Y_BOTTOM + 16, kind: 'yield_a7', plate: '100 m' },
-  { x: MC_DX + 3320, y: SOUTH_BLVD_Y_BOTTOM + 16, kind: 'stop_b20' },
+  { x: MC_DX + 1320, y: SOUTH_BLVD_Y_BOTTOM + 16, kind: 'priority_d1' },
+  { x: MC_DX + 602, y: SOUTH_BLVD_Y_BOTTOM + 22, kind: 'stop_b20' },
+  { x: MC_DX + 5470, y: STREET_Y_BOTTOM + 22, kind: 'stop_b20' },
+  { x: MC_DX + 4415, y: MC_DY + 2735, kind: 'stop_b20' },
+  { x: MC_DX + 4585, y: FAR_SOUTH_Y_BOTTOM + 22, kind: 'stop_b20' },
+  { x: MC_DX + 4445, y: FAR_SOUTH_Y_TOP - 22, kind: 'stop_b20' },
   { x: MC_DX + 1500, y: FAR_SOUTH_Y_TOP - 16, kind: 'priority_d1' },
-  { x: MC_DX + 3720, y: FAR_SOUTH_Y_BOTTOM + 16, kind: 'yield_a7' },
-  { x: DK92_RECT.x - 20, y: S8_Y_TOP - 40, kind: 'yield_a7', plate: '100 m' },
-  { x: DK50_RECT.x - 20, y: S8_Y_TOP - 40, kind: 'stop_b20' },
+  { x: MC_DX + 3720, y: FAR_SOUTH_Y_BOTTOM + 16, kind: 'priority_d1' },
+  { x: DK92_RECT.x - 150, y: S8_Y_TOP - 32, kind: 'yield_a7', plate: 'Rondo' },
+  { x: DK50_RECT.x - 150, y: S8_Y_TOP - 32, kind: 'yield_a7', plate: 'Rondo' },
+  { x: DK50_RECT.x + DK50_RECT.w + 22, y: MC_DY + 2335, kind: 'stop_b20' },
+  { x: MC_DX + 20060, y: MC_DY + 2435, kind: 'stop_b20' },
   { x: 15740, y: 35600 - 110, kind: 'priority_d1' },
   { x: 18520, y: 35600 - 110, kind: 'priority_d1' },
-  { x: 40940, y: 31740 - 110, kind: 'yield_a7', plate: '100 m' },
+  { x: 40940, y: 31740 - 110, kind: 'yield_a7', plate: 'Rondo' },
   { x: 40940, y: 6060 + NORTH_DY - 110, kind: 'priority_d1' },
 
   // A-11 "Nierówna droga" warning signs ahead of pothole clusters
@@ -438,4 +446,86 @@ export const POLISH_EXTRA_VERTICAL_SIGNS: PolishExtraSign[] = [
   { x: DW721_FOOTHILLS_RECT.x + 7400, y: DW721_FOOTHILLS_RECT.y - 22, kind: 'speed_limit_b33', value: '70', plate: '721' },
   { x: DW400_SOUTH_MID_RECT.x + 8400, y: DW400_SOUTH_MID_RECT.y - 22, kind: 'speed_limit_b33', value: '70', plate: '400' },
   { x: COAST_DW214_RECT.x + 6200, y: COAST_DW214_RECT.y - 22, kind: 'speed_limit_b33', value: '70', plate: '214' },
+
+  // Additional fluorescent D-6 school & priority signs in Lipowa, Brzozówka & Nowe Miasto
+  { x: 5890 + MC_DX, y: FAR_SOUTH_Y_TOP - 22, kind: 'd6_pedestrian', plate: 'SZKOŁA' },
+  { x: 5995 + MC_DX, y: FAR_SOUTH_Y_BOTTOM + 22, kind: 'speed_limit_b33', value: '30', plate: 'SZKOŁA' },
+  { x: 21580 + MC_DX, y: STREET_Y_TOP - 22, kind: 'd6_pedestrian', plate: 'AMBER' },
+  { x: 23900 + MC_DX, y: FAR_SOUTH_Y_TOP - 22, kind: 'd6_pedestrian', plate: 'MORD' },
 ];
+
+export type PolishPavementMarkingKind =
+  | 'hatch_diagonal' // Strefa wyłączona z ruchu — ukośne pasy (P-21a)
+  | 'hatch_vertical' // Strefa wyłączona z ruchu — pionowe pasy (P-21b)
+  | 'island_wedge' // Wyspa kanalizacyjna — klin (P-21)
+  | 'island_rounded' // Wyspa kanalizacyjna — zaokrąglona (P-21)
+  | 'bus_lane' // Pas autobusowy BUS z podwójną żółtą linią oddzielającą (P-22)
+  | 'no_stopping_yellow' // Zakaz zatrzymywania — żółta kratka z przekątnymi (P-17 / kratka)
+  | 'disabled_koperta' // Koperta dla niepełnosprawnych (P-20)
+  | 'speed_bump' // Próg zwalniający — trójkąty ostrzegawcze (P-25)
+  | 'yield_triangles' // Linia warunkowego zatrzymania / wjazd z posesji (P-13)
+  | 'double_dashed' // Linia podwójna przerywana (P-5 / pas odwracalny)
+  | 'temp_yellow'; // Tymczasowa żółta linia w strefie robót (P-1f / P-2)
+
+export interface PolishPavementMarking {
+  id: string;
+  kind: PolishPavementMarkingKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  orientation?: 'ew' | 'ns';
+  dir?: 1 | -1; // For wedge direction or arrow flow
+  label?: string;
+}
+
+/**
+ * Authentic Polish horizontal road markings (exclusively on Polish city, school, hospital & expressway roads —
+ * never placed in DE/SK foreign territories).
+ */
+export const POLISH_PAVEMENT_MARKINGS: PolishPavementMarking[] = [
+  // Strefy wyłączone z ruchu (P-21 ukośne i pionowe pasy) przy zjazdach i przed zwężeniami
+  { id: 'pm_hatch_1', kind: 'hatch_diagonal', x: MC_DX + 1930, y: STREET_Y_TOP + 62, w: 120, h: 48, orientation: 'ew' },
+  { id: 'pm_hatch_2', kind: 'hatch_vertical', x: MC_DX + 3720, y: STREET_Y_TOP + 62, w: 112, h: 48, orientation: 'ew' },
+  { id: 'pm_hatch_3', kind: 'hatch_diagonal', x: MC_DX + 21680, y: STREET_Y_TOP + 62, w: 132, h: 48, orientation: 'ew' },
+
+  // Wyspy kanalizacyjne (klin oraz zaokrąglona P-21) na rozjazdach i przy włączaniu do arterii
+  { id: 'pm_isl_wedge_1', kind: 'island_wedge', x: MC_DX + 2180, y: STREET_Y_TOP + 64, w: 100, h: 46, dir: 1 },
+  { id: 'pm_isl_round_1', kind: 'island_rounded', x: MC_DX + 3350, y: SOUTH_BLVD_Y_TOP + 54, w: 108, h: 36, dir: -1 },
+  { id: 'pm_isl_wedge_2', kind: 'island_wedge', x: MC_DX + 23060, y: STREET_Y_TOP + 64, w: 104, h: 46, dir: 1 },
+
+  // Wydzielone pasy autobusowe BUS (P-22) z podwójną żółtą linią oddzielającą
+  { id: 'pm_bus_lane_1', kind: 'bus_lane', x: MC_DX + 1080, y: STREET_Y_BOTTOM - 34, w: 620, h: 30, orientation: 'ew', label: 'BUS' },
+  { id: 'pm_bus_lane_2', kind: 'bus_lane', x: MC_DX + 4480, y: STREET_Y_BOTTOM - 34, w: 580, h: 30, orientation: 'ew', label: 'BUS' },
+  { id: 'pm_bus_lane_3', kind: 'bus_lane', x: MC_DX + 21450, y: STREET_Y_BOTTOM - 34, w: 640, h: 30, orientation: 'ew', label: 'BUS' },
+
+  // Żółty zakaz zatrzymywania / kratka przeciwblokadowa (przed Szpitalem, Komendą Policji i Szkołą)
+  { id: 'pm_nostop_hosp', kind: 'no_stopping_yellow', x: MC_DX + 4675, y: STREET_Y_TOP + 8, w: 120, h: 64 },
+  { id: 'pm_nostop_pol', kind: 'no_stopping_yellow', x: MC_DX + 5095, y: STREET_Y_TOP + 8, w: 112, h: 64 },
+  { id: 'pm_nostop_mord', kind: 'no_stopping_yellow', x: MC_DX + 23760, y: FAR_SOUTH_Y_TOP + 8, w: 108, h: 58 },
+
+  // Koperty dla niepełnosprawnych (P-20) w zatokach przy Urzędach, Szpitalu, Szkole i Galerii Amber
+  { id: 'pm_kop_1', kind: 'disabled_koperta', x: MC_DX + 2750, y: STREET_Y_TOP - 44, w: 54, h: 34 },
+  { id: 'pm_kop_2', kind: 'disabled_koperta', x: MC_DX + 4605, y: STREET_Y_TOP - 44, w: 54, h: 34 },
+  { id: 'pm_kop_3', kind: 'disabled_koperta', x: MC_DX + 5660, y: FAR_SOUTH_Y_BOTTOM + 36, w: 54, h: 34 },
+  { id: 'pm_kop_4', kind: 'disabled_koperta', x: MC_DX + 21660, y: STREET_Y_TOP - 44, w: 54, h: 34 },
+
+  // Progi zwalniające P-25 (białe trójkąty ostrzegawcze przed przejściami i w strefie szkolnej/osiedlowej)
+  { id: 'pm_bump_school_w', kind: 'speed_bump', x: MC_DX + 5810, y: FAR_SOUTH_Y_TOP + 8, w: 28, h: FAR_SOUTH_Y_BOTTOM - FAR_SOUTH_Y_TOP - 16 },
+  { id: 'pm_bump_school_e', kind: 'speed_bump', x: MC_DX + 6085, y: FAR_SOUTH_Y_TOP + 8, w: 28, h: FAR_SOUTH_Y_BOTTOM - FAR_SOUTH_Y_TOP - 16 },
+  { id: 'pm_bump_villa', kind: 'speed_bump', x: MC_DX + 1650, y: FAR_SOUTH_Y_TOP + 8, w: 26, h: FAR_SOUTH_Y_BOTTOM - FAR_SOUTH_Y_TOP - 16 },
+  { id: 'pm_bump_lipowa', kind: 'speed_bump', x: MC_DX + 8890, y: 1580 + MC_DY, w: 26, h: 96 },
+
+  // Linia warunkowego zatrzymania P-13 (odwrócone trójkąty) przy wyjazdach z ulic podporządkowanych i posesji
+  { id: 'pm_yield_c1_n', kind: 'yield_triangles', x: CROSS_STREET_1_RECT.x + 8, y: STREET_Y_BOTTOM + 8, w: CROSS_STREET_1_RECT.w - 16, h: 14, orientation: 'ew', dir: -1 },
+  { id: 'pm_yield_c2_s', kind: 'yield_triangles', x: CROSS_STREET_2_RECT.x + 8, y: SOUTH_BLVD_Y_TOP - 20, w: CROSS_STREET_2_RECT.w - 16, h: 14, orientation: 'ew', dir: 1 },
+  { id: 'pm_yield_wside', kind: 'yield_triangles', x: MC_DX + 522, y: SOUTH_BLVD_Y_BOTTOM + 8, w: 64, h: 14, orientation: 'ew', dir: -1 },
+
+  // Linia podwójna przerywana (P-5) na odcinku wielopasmowym w centrum oraz w Nowym Mieście
+  { id: 'pm_ddash_1', kind: 'double_dashed', x: MC_DX + 2420, y: (STREET_Y_TOP + STREET_Y_BOTTOM) / 2, w: 460, h: 6, orientation: 'ew' },
+  { id: 'pm_ddash_2', kind: 'double_dashed', x: MC_DX + 21840, y: (STREET_Y_TOP + STREET_Y_BOTTOM) / 2, w: 520, h: 6, orientation: 'ew' },
+
+  // Tymczasowa linia żółta (oznakowanie tymczasowe robót drogowych na Alei Parkowej)
+  { id: 'pm_temp_yel_1', kind: 'temp_yellow', x: MC_DX + 2940, y: (FAR_SOUTH_Y_TOP + FAR_SOUTH_Y_BOTTOM) / 2, w: 380, h: 5, orientation: 'ew' },
+];
+

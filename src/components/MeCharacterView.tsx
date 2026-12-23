@@ -273,15 +273,25 @@ export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
         {/* LEFT / CENTER: CHARACTER SILHOUETTE STAGE WITH 3 INTERACTIVE "+" SLOTS */}
         <div className="lg:col-span-7 flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
           {/* Silhouette Canvas Container matching the exact #223747 portrait background */}
-          <div className="relative w-full bg-[#223747] px-3 sm:px-6 pt-5 pb-2 flex items-center justify-center overflow-hidden">
+          <div className="relative w-full bg-[#223747] px-3 sm:px-6 pt-3 pb-3 flex flex-col items-center justify-center overflow-hidden">
             {/* Subtle radial spotlight behind character */}
             <div
               className="pointer-events-none absolute inset-0"
               style={{
                 background:
-                  'radial-gradient(circle at 50% 42%, rgba(56,189,248,0.12) 0%, rgba(34,55,71,0) 64%)',
+                  'radial-gradient(circle at 50% 48%, rgba(56,189,248,0.12) 0%, rgba(34,55,71,0) 64%)',
               }}
             />
+
+            {/* Subtle live mood + energy tag positioned above the character's head */}
+            <div className="pointer-events-none relative z-20 mb-2 inline-flex items-center gap-1.5 rounded-full bg-slate-950/85 border border-white/15 px-3 py-1 text-[10.5px] font-semibold text-slate-100 whitespace-nowrap shadow">
+              <span>{moodInfo.emoji}</span>
+              <span>{equippedGear.balaclavaId ? moodInfo.displayLabel : moodInfo.facialMoodText}</span>
+              <span className="text-slate-500">·</span>
+              <span className="font-mono tabular-nums text-emerald-300">
+                ⚡ {Math.round(save.energy)}%
+              </span>
+            </div>
 
             {/* Interactive Stage Frame */}
             <div className="relative w-full max-w-[470px] aspect-[470/480] flex items-center justify-center">
@@ -411,16 +421,6 @@ export const MeCharacterView: React.FC<MeCharacterViewProps> = ({
                   variant="full"
                   className="w-full h-full"
                 />
-
-                {/* Subtle live mood + energy tag */}
-                <div className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 rounded-lg bg-slate-950/85 border border-white/15 px-2.5 py-0.5 text-[10px] font-semibold text-slate-100 whitespace-nowrap shadow">
-                  <span>{moodInfo.emoji}</span>
-                  <span>{equippedGear.balaclavaId ? moodInfo.displayLabel : moodInfo.facialMoodText}</span>
-                  <span className="text-slate-500">·</span>
-                  <span className="font-mono tabular-nums text-emerald-300">
-                    ⚡ {Math.round(save.energy)}%
-                  </span>
-                </div>
               </div>
 
               {/* 1. HEAD "+" BUTTON (Top-Right) */}

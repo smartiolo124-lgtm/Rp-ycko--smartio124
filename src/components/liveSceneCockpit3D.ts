@@ -8,7 +8,6 @@ import {
   CITY_RESIDENTIAL_BUILDINGS,
   CITY_ROAD_GRID,
   CITY_TUNNEL_RECT,
-  CROSSWALK_XS,
   DIRT_TRACK_RECTS,
   EAST_CITY_PARK_RECT,
   ENTERABLE_BUILDINGS,
@@ -59,19 +58,27 @@ import {
   WORLD_ROAD_EVENTS,
   WORLD_ROADSIDE_LAYBYS,
   FORMER_ROUNDABOUT_JUNCTIONS,
+  WORLD_ROUNDABOUTS,
   WORLD_SPEED_CAMERAS,
   WORLD_TOLL_BOOTHS,
   CAR_MEET_PARKING_RECT,
   CAR_MEET_ACCESS_ROAD_RECT,
+  isChildPedestrian,
   isPointInCityTunnel,
 } from '../game/liveWorld';
 import {
   CITY_TRAFFIC_INTERSECTIONS,
+  getApproachSignalState,
+  getCrosswalkSignalState,
+  getIntersectionPedestrianSignalState,
   getIntersectionSignalState,
+  POLISH_CROSSWALKS,
+  type IntersectionApproach,
 } from '../game/trafficSignals';
 import {
   HECTOMETER_CORRIDORS,
   HECTOMETER_SPACING_PX,
+  POLISH_PAVEMENT_MARKINGS,
   ROAD_POTHOLES,
 } from '../game/polishRoadDetails';
 import { CAR_MEET_BAY_SPECS } from '../game/carMeetSystem';
@@ -88,6 +95,7 @@ import {
   isPointInRaceTrackZone,
 } from '../game/raceTrack';
 import type { MotoVehicleCategory } from '../game/types';
+import type { VehicleDamageState } from '../game/roadAccidentSystem';
 import type { RenderLiveWorldArgs } from './liveSceneCanvas';
 
 export interface Cockpit3DCameraState {
@@ -115,6 +123,7 @@ export interface Cockpit3DCameraState {
   passengerSeatId?: 'driver' | 'front_right' | 'rear_left' | 'rear_center' | 'rear_right';
   customTopDownImg?: HTMLImageElement | null;
   customTopDownRotationDeg?: 0 | 90 | 180 | 270;
+  damageState?: VehicleDamageState | null;
   mordExamCheckpoint?: {
     x: number;
     y: number;
@@ -480,6 +489,7 @@ export function renderLiveWorldCockpit3D(
     policePatrol,
     uber,
     pedestrians = [],
+    crosswalkPushButtons = {},
     cyclists = [],
     cityBuses = [],
     parkedBikes = [],
@@ -490,6 +500,7 @@ export function renderLiveWorldCockpit3D(
     carMeetPhase = 'daytime',
     streetRaceVisual = null,
     raceTrackVisual = null,
+    accidentSceneVisual = null,
   } = args;
 
   const angle = camState.angle;
@@ -823,30 +834,33 @@ export function renderLiveWorldCockpit3D(
 
   const nearbyRoads = CITY_ROAD_GRID.query(camX, camY, MAX_VIEW_DIST);
   const asphaltColor = lighting.phase === 'night' ? '#1c2330' : '#2f3745';
-  const sidewalkColor = lighting.phase === 'night' ? '#334155' : '#94a3b8';
+  const sidewalkColor = lighting.phase === 'night' ? '#475569' : '#cbd5e1';
+  const curbBorderColor = lighting.phase === 'night' ? '#64748b' : '#e2e8f0';
 
   // Sidewalks & road curbs along city avenues and all nearby roads (drawn before asphalt so intersections stay clean)
   if (camX >= MC_DX - 400 && camX <= MC_DX + 6400 && camY >= MC_DY - 400 && camY <= MC_DY + 2900) {
-    drawGroundRect({ x: MC_DX + 8, y: STREET_Y_TOP - 38, w: 6200, h: 38 }, sidewalkColor);
-    drawGroundRect({ x: MC_DX + 8, y: STREET_Y_BOTTOM, w: 6200, h: 38 }, sidewalkColor);
-    drawGroundRect({ x: MC_DX + 8, y: SOUTH_BLVD_Y_TOP - 32, w: 6200, h: 32 }, sidewalkColor);
-    drawGroundRect({ x: MC_DX + 8, y: SOUTH_BLVD_Y_BOTTOM, w: 6200, h: 32 }, sidewalkColor);
-    drawGroundRect({ x: MC_DX + 8, y: FAR_SOUTH_Y_TOP - 30, w: 6200, h: 30 }, sidewalkColor);
-    drawGroundRect({ x: MC_DX + 8, y: FAR_SOUTH_Y_BOTTOM, w: 6200, h: 30 }, sidewalkColor);
-    drawGroundRect({ x: MC_DX + 3670, y: MC_DY + 2564, w: 580, h: 74 }, sidewalkColor);
+    drawGroundRect({ x: MC_DX + 8, y: STREET_Y_TOP - 42, w: 6200, h: 42 }, sidewalkColor, curbBorderColor, 1);
+    drawGroundRect({ x: MC_DX + 8, y: STREET_Y_BOTTOM, w: 6200, h: 42 }, sidewalkColor, curbBorderColor, 1);
+    drawGroundRect({ x: MC_DX + 8, y: SOUTH_BLVD_Y_TOP - 36, w: 6200, h: 36 }, sidewalkColor, curbBorderColor, 1);
+    drawGroundRect({ x: MC_DX + 8, y: SOUTH_BLVD_Y_BOTTOM, w: 6200, h: 36 }, sidewalkColor, curbBorderColor, 1);
+    drawGroundRect({ x: MC_DX + 8, y: FAR_SOUTH_Y_TOP - 34, w: 6200, h: 34 }, sidewalkColor, curbBorderColor, 1);
+    drawGroundRect({ x: MC_DX + 8, y: FAR_SOUTH_Y_BOTTOM, w: 6200, h: 34 }, sidewalkColor, curbBorderColor, 1);
+    drawGroundRect({ x: MC_DX + 3670, y: MC_DY + 2564, w: 580, h: 74 }, sidewalkColor, curbBorderColor, 1);
   }
 
   for (const rd of nearbyRoads) {
-    const isCityStreet = rd.w < 4600 && rd.h < 4600;
-    const curbPad = isCityStreet ? 12 : 7;
+    const isCityOrVillageStreet = rd.w < 5400 && rd.h < 5400;
+    const curbPad = isCityOrVillageStreet ? 22 : 8;
     drawGroundRect(
       { x: rd.x - curbPad, y: rd.y - curbPad, w: rd.w + curbPad * 2, h: rd.h + curbPad * 2 },
-      isCityStreet ? sidewalkColor : lighting.phase === 'night' ? '#334155' : '#64748b'
+      isCityOrVillageStreet ? sidewalkColor : lighting.phase === 'night' ? '#334155' : '#64748b',
+      isCityOrVillageStreet ? curbBorderColor : undefined,
+      isCityOrVillageStreet ? 1 : 0
     );
   }
 
   for (const rd of nearbyRoads) {
-    drawGroundRect(rd, asphaltColor, '#64748b', 1.4);
+    drawGroundRect(rd, asphaltColor, '#94a3b8', 1.6);
   }
 
   for (const lb of WORLD_ROADSIDE_LAYBYS) {
@@ -1139,6 +1153,45 @@ export function renderLiveWorldCockpit3D(
     );
   }
 
+  // Operational roundabouts rendered in 3D ground perspective (circular ring + granite apron + central green island)
+  for (const rbt of WORLD_ROUNDABOUTS) {
+    if (Math.hypot(rbt.x - camX, rbt.y - camY) > MAX_VIEW_DIST + rbt.outerRadius + 60) continue;
+    const cp = toCam(rbt.x, rbt.y);
+    if (cp.fwd < -rbt.outerRadius || cp.fwd > MAX_VIEW_DIST + rbt.outerRadius) continue;
+    const drawCircleGround = (radiusPx: number, fill: string, stroke: string, lw = 1.6) => {
+      ctx.save();
+      ctx.beginPath();
+      let started = false;
+      const segs = 28;
+      for (let i = 0; i <= segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const wx = rbt.x + Math.cos(a) * radiusPx;
+        const wy = rbt.y + Math.sin(a) * radiusPx;
+        const p = toCam(wx, wy);
+        if (p.fwd < 10) continue;
+        const sp = proj(p.lat, 0, p.fwd);
+        if (!started) {
+          ctx.moveTo(sp.x, sp.y);
+          started = true;
+        } else {
+          ctx.lineTo(sp.x, sp.y);
+        }
+      }
+      if (started) {
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = lw;
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+    drawCircleGround(rbt.outerRadius, asphaltColor, 'rgba(226, 232, 240, 0.55)', 1.8);
+    drawCircleGround(rbt.islandRadius + 14, '#475569', '#cbd5e1', 1.4);
+    drawCircleGround(rbt.islandRadius, '#15803d', '#e2e8f0', 2.0);
+  }
+
   // 3D Polish Potholes (ubytki w drodze / dziury) on road surface ahead
   for (let i = 0; i < ROAD_POTHOLES.length; i++) {
     const ph = ROAD_POTHOLES[i];
@@ -1167,11 +1220,24 @@ export function renderLiveWorldCockpit3D(
   for (const jn of CITY_TRAFFIC_INTERSECTIONS) {
     if (Math.hypot(jn.xCenter - camX, jn.yCenter - camY) > 1350) continue;
     const sig = getIntersectionSignalState(jn, nowSec);
-    const corners: Array<{ x: number; y: number; color: 'green' | 'yellow' | 'red' | 'red_yellow' }> = [
-      { x: jn.xLeft - 14, y: jn.yTop - 14, color: sig.ew },
-      { x: jn.xRight + 14, y: jn.yBot + 14, color: sig.ew },
-      { x: jn.xRight + 14, y: jn.yTop - 14, color: sig.ns },
-      { x: jn.xLeft - 14, y: jn.yBot + 14, color: sig.ns },
+    const sigW = getApproachSignalState(jn, nowSec, 'W');
+    const sigE = getApproachSignalState(jn, nowSec, 'E');
+    const sigN = getApproachSignalState(jn, nowSec, 'N');
+    const sigS = getApproachSignalState(jn, nowSec, 'S');
+    const pedEw = getIntersectionPedestrianSignalState(jn, nowSec, 'ew', crosswalkPushButtons[`${jn.id}_ew`]);
+    const pedNs = getIntersectionPedestrianSignalState(jn, nowSec, 'ns', crosswalkPushButtons[`${jn.id}_ns`]);
+    const corners: Array<{
+      x: number;
+      y: number;
+      approach: IntersectionApproach;
+      color: 'green' | 'yellow' | 'red' | 'red_yellow';
+      s2Active: boolean;
+      pedColor: 'red' | 'green' | 'green_blink';
+    }> = [
+      { x: jn.xLeft - 14, y: jn.yBot + 14, approach: 'W', color: sigW.straight, s2Active: sigW.s2RightArrow, pedColor: pedEw.color },
+      { x: jn.xRight + 14, y: jn.yTop - 14, approach: 'E', color: sigE.straight, s2Active: sigE.s2RightArrow, pedColor: pedEw.color },
+      { x: jn.xLeft - 14, y: jn.yTop - 14, approach: 'N', color: sigN.straight, s2Active: sigN.s2RightArrow, pedColor: pedNs.color },
+      { x: jn.xRight + 14, y: jn.yBot + 14, approach: 'S', color: sigS.straight, s2Active: sigS.s2RightArrow, pedColor: pedNs.color },
     ];
     for (const c of corners) {
       const cp = toCam(c.x, c.y);
@@ -1188,6 +1254,26 @@ export function renderLiveWorldCockpit3D(
       ctx.moveTo(base.x, base.y);
       ctx.lineTo(top.x, top.y);
       ctx.stroke();
+
+      // Yellow pedestrian push-button box on pole lower third
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(base.x - boxW * 0.35, base.y - poleH * 0.35, boxW * 0.7, poleH * 0.1);
+
+      // S-5 pedestrian light mid-pole
+      const s5Y = top.y + poleH * 0.42;
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(base.x - boxW * 0.42, s5Y, boxW * 0.84, boxH * 0.55);
+      const s5GreenOn = c.pedColor === 'green' || (c.pedColor === 'green_blink' && Math.floor(nowSec * 5) % 2 === 1);
+      ctx.fillStyle = c.pedColor === 'red' ? '#ef4444' : '#3b0707';
+      ctx.beginPath();
+      ctx.arc(base.x, s5Y + boxH * 0.16, Math.max(1.1, boxW * 0.22), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = s5GreenOn ? '#22c55e' : '#052e16';
+      ctx.beginPath();
+      ctx.arc(base.x, s5Y + boxH * 0.4, Math.max(1.1, boxW * 0.22), 0, Math.PI * 2);
+      ctx.fill();
+
+      // Main S-1 / S-3 signal head
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(top.x - boxW / 2, top.y, boxW, boxH);
       ctx.strokeStyle = '#64748b';
@@ -1209,7 +1295,48 @@ export function renderLiveWorldCockpit3D(
       ctx.beginPath();
       ctx.arc(top.x, top.y + boxH * 0.78, r, 0, Math.PI * 2);
       ctx.fill();
+
+      // S-2 conditional green right-arrow side module
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(top.x + boxW * 0.55, top.y + boxH * 0.64, boxW * 0.7, boxW * 0.7);
+      ctx.fillStyle = c.s2Active ? '#22c55e' : '#052e16';
+      ctx.beginPath();
+      ctx.arc(top.x + boxW * 0.9, top.y + boxH * 0.64 + boxW * 0.35, r * 0.85, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
+    }
+
+    // Cantilevered horizontal overhead S-1 gantry bar
+    if (jn.hasOverheadGantry) {
+      const gp = toCam(jn.xLeft - 14, jn.yCenter - 26);
+      if (gp.fwd > 32 && gp.fwd < 1100) {
+        const gBase = proj(gp.lat, 84, gp.fwd);
+        const boxW = Math.max(10, (140 / gp.fwd) * 18);
+        const boxH = Math.max(4, boxW * 0.38);
+        ctx.save();
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(gBase.x - boxW / 2, gBase.y - boxH / 2, boxW, boxH);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(gBase.x - boxW / 2, gBase.y - boxH / 2, boxW, boxH);
+        const lr = Math.max(1.2, boxH * 0.32);
+        const ewR = sig.ew === 'red' || sig.ew === 'red_yellow';
+        const ewY = sig.ew === 'yellow' || sig.ew === 'red_yellow';
+        const ewG = sig.ew === 'green';
+        ctx.fillStyle = ewR ? '#ef4444' : '#3b0707';
+        ctx.beginPath();
+        ctx.arc(gBase.x - boxW * 0.3, gBase.y, lr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = ewY ? '#facc15' : '#3f2e05';
+        ctx.beginPath();
+        ctx.arc(gBase.x, gBase.y, lr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = ewG ? '#22c55e' : '#052e16';
+        ctx.beginPath();
+        ctx.arc(gBase.x + boxW * 0.3, gBase.y, lr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
     }
   }
 
@@ -1322,19 +1449,196 @@ export function renderLiveWorldCockpit3D(
     }
   }
 
-  // City zebra crosswalks
-  if (Math.abs(camY - (MC_DY + 1000)) < 2200 && camX > MC_DX - 300 && camX < MC_DX + 6200) {
-    const aveBands: Array<[number, number]> = [
-      [STREET_Y_TOP + 12, STREET_Y_BOTTOM - 12],
-      [SOUTH_BLVD_Y_TOP + 10, SOUTH_BLVD_Y_BOTTOM - 10],
-      [FAR_SOUTH_Y_TOP + 10, FAR_SOUTH_Y_BOTTOM - 10],
-    ];
-    for (const cwx of CROSSWALK_XS) {
-      if (Math.abs(cwx - camX) > MAX_VIEW_DIST) continue;
-      for (const [y0, y1] of aveBands) {
-        if (Math.abs((y0 + y1) / 2 - camY) > MAX_VIEW_DIST) continue;
-        for (let zy = y0; zy < y1; zy += 26) {
-          drawGroundRect({ x: cwx - 14, y: zy, w: 28, h: 12 }, 'rgba(248, 250, 252, 0.85)');
+  // Nowe polskie malowania poziome w widoku 3D (P-5, P-13, P-20 koperty, P-21 wyspy, P-22 BUS, P-25 progi, linie żółte)
+  for (const pm of POLISH_PAVEMENT_MARKINGS) {
+    if (Math.hypot(pm.x + pm.w * 0.5 - camX, pm.y + pm.h * 0.5 - camY) > MAX_VIEW_DIST + 200) {
+      continue;
+    }
+    if (pm.kind === 'bus_lane') {
+      drawGroundRect({ x: pm.x, y: pm.y, w: pm.w, h: pm.h }, 'rgba(180, 83, 9, 0.18)');
+      drawGroundRect({ x: pm.x, y: pm.y - 1.5, w: pm.w, h: 2.2 }, 'rgba(250, 204, 21, 0.92)');
+      drawGroundRect({ x: pm.x, y: pm.y + 2.8, w: pm.w, h: 2.2 }, 'rgba(250, 204, 21, 0.92)');
+    } else if (pm.kind === 'no_stopping_yellow') {
+      drawGroundRect({ x: pm.x, y: pm.y, w: pm.w, h: pm.h }, 'rgba(250, 204, 21, 0.1)', 'rgba(250, 204, 21, 0.9)', 2);
+      drawGroundLine(pm.x, pm.y, pm.x + pm.w, pm.y + pm.h, 'rgba(250, 204, 21, 0.9)', 2);
+      drawGroundLine(pm.x + pm.w, pm.y, pm.x, pm.y + pm.h, 'rgba(250, 204, 21, 0.9)', 2);
+    } else if (pm.kind === 'disabled_koperta') {
+      drawGroundRect({ x: pm.x, y: pm.y, w: pm.w, h: pm.h }, 'rgba(37, 99, 235, 0.22)', 'rgba(248, 250, 252, 0.9)', 1.8);
+      drawGroundLine(pm.x, pm.y, pm.x + pm.w, pm.y + pm.h, 'rgba(248, 250, 252, 0.85)', 1.8);
+      drawGroundLine(pm.x + pm.w, pm.y, pm.x, pm.y + pm.h, 'rgba(248, 250, 252, 0.85)', 1.8);
+      drawGroundRect({ x: pm.x + pm.w / 2 - 8, y: pm.y + pm.h / 2 - 8, w: 16, h: 16 }, '#1d4ed8');
+    } else if (
+      pm.kind === 'hatch_diagonal' ||
+      pm.kind === 'hatch_vertical' ||
+      pm.kind === 'island_wedge' ||
+      pm.kind === 'island_rounded'
+    ) {
+      drawGroundRect(
+        { x: pm.x, y: pm.y, w: pm.w, h: pm.h },
+        'rgba(30, 41, 59, 0.42)',
+        'rgba(248, 250, 252, 0.88)',
+        2
+      );
+      const step = 16;
+      for (let hx = pm.x + 6; hx < pm.x + pm.w - 6; hx += step) {
+        drawGroundLine(hx, pm.y + pm.h - 2, Math.min(pm.x + pm.w - 2, hx + 18), pm.y + 2, 'rgba(248,250,252,0.86)', 2.4);
+      }
+    } else if (pm.kind === 'speed_bump') {
+      drawGroundRect({ x: pm.x, y: pm.y, w: pm.w, h: pm.h }, 'rgba(185, 28, 28, 0.48)');
+      for (let ty = pm.y + 6; ty < pm.y + pm.h - 8; ty += 16) {
+        drawGroundRect({ x: pm.x + 4, y: ty, w: pm.w - 8, h: 5 }, 'rgba(248, 250, 252, 0.92)');
+      }
+    } else if (pm.kind === 'yield_triangles') {
+      for (let tx = pm.x + 4; tx < pm.x + pm.w - 10; tx += 15) {
+        drawGroundRect({ x: tx, y: pm.y + 2, w: 8, h: 8 }, 'rgba(248, 250, 252, 0.9)');
+      }
+    } else if (pm.kind === 'double_dashed') {
+      for (let dx = pm.x; dx < pm.x + pm.w; dx += 28) {
+        const wSeg = Math.min(16, pm.x + pm.w - dx);
+        drawGroundRect({ x: dx, y: pm.y - 3, w: wSeg, h: 2 }, 'rgba(248, 250, 252, 0.88)');
+        drawGroundRect({ x: dx, y: pm.y + 1, w: wSeg, h: 2 }, 'rgba(248, 250, 252, 0.88)');
+      }
+    } else if (pm.kind === 'temp_yellow') {
+      for (let dx = pm.x; dx < pm.x + pm.w; dx += 34) {
+        const wSeg = Math.min(20, pm.x + pm.w - dx);
+        drawGroundRect({ x: dx, y: pm.y - 1.5, w: wSeg, h: 3 }, 'rgba(250, 204, 21, 0.95)');
+      }
+    }
+  }
+
+  // Polskie przejścia dla pieszych w 3D (sygnalizowane S-1/S-5, aktywne LED z czerwoną warstwą & wysepką, szkolne biało-żółte P-10, klasyczne D-6)
+  for (const cw of POLISH_CROSSWALKS) {
+    if (Math.hypot(cw.x - camX, (cw.yTop + cw.yBot) * 0.5 - camY) > MAX_VIEW_DIST + 160) continue;
+    const rt = getCrosswalkSignalState(cw, nowSec, crosswalkPushButtons[cw.id], false);
+    const roadH = cw.yBot - cw.yTop;
+    const midY = (cw.yTop + cw.yBot) / 2;
+    const halfW = cw.width / 2;
+
+    if (cw.kind === 'unsignalized_smart') {
+      drawGroundRect(
+        { x: cw.x - halfW - 6, y: cw.yTop + 4, w: cw.width + 12, h: roadH - 8 },
+        'rgba(220, 38, 38, 0.84)'
+      );
+    }
+
+    // P-4 double solid approaches
+    drawGroundRect({ x: cw.x - halfW - 56, y: midY - 3.5, w: 42, h: 2 }, 'rgba(248,250,252,0.88)');
+    drawGroundRect({ x: cw.x - halfW - 56, y: midY + 1.5, w: 42, h: 2 }, 'rgba(248,250,252,0.88)');
+    drawGroundRect({ x: cw.x + halfW + 14, y: midY - 3.5, w: 42, h: 2 }, 'rgba(248,250,252,0.88)');
+    drawGroundRect({ x: cw.x + halfW + 14, y: midY + 1.5, w: 42, h: 2 }, 'rgba(248,250,252,0.88)');
+
+    let stripeIdx = 0;
+    for (let zy = cw.yTop + 12; zy < cw.yBot - 12; zy += 21) {
+      const col =
+        cw.kind === 'school' && stripeIdx % 2 === 0
+          ? 'rgba(250, 204, 21, 0.96)'
+          : 'rgba(248, 250, 252, 0.9)';
+      drawGroundRect({ x: cw.x - halfW, y: zy, w: cw.width, h: 10.5 }, col);
+      stripeIdx++;
+    }
+
+    if (cw.hasSpeedCushions) {
+      drawGroundRect({ x: cw.x - halfW - 42, y: cw.yTop + roadH * 0.24 - 10, w: 24, h: 20 }, '#b91c1c', 'rgba(255,255,255,0.45)', 1);
+      drawGroundRect({ x: cw.x + halfW + 18, y: cw.yTop + roadH * 0.62 - 10, w: 24, h: 20 }, '#b91c1c', 'rgba(255,255,255,0.45)', 1);
+    }
+
+    if (cw.hasLedStuds) {
+      const pulse = rt.activeDetection ? 0.95 : 0.72;
+      for (let ly = cw.yTop + 10; ly <= cw.yBot - 10; ly += 22) {
+        drawGroundRect({ x: cw.x - halfW - 4, y: ly - 2, w: 4, h: 4 }, `rgba(255,255,255,${pulse})`);
+        drawGroundRect({ x: cw.x + halfW, y: ly - 2, w: 4, h: 4 }, `rgba(255,255,255,${pulse})`);
+      }
+    }
+
+    if (cw.kind === 'signalized') {
+      drawGroundRect({ x: cw.x - halfW - 14, y: cw.yTop + 8, w: 4.5, h: roadH * 0.5 - 12 }, 'rgba(248,250,252,0.94)');
+      drawGroundRect({ x: cw.x + halfW + 10, y: midY + 4, w: 4.5, h: roadH * 0.5 - 12 }, 'rgba(248,250,252,0.94)');
+    }
+
+    // 3D Roadside poles (S-1/S-5 for signalized OR D-6 fluorescent / solar radar OR refuge island bollard)
+    const cwPosts: Array<{ x: number; y: number; mode: 'signal' | 'd6' | 'island' }> = cw.kind === 'signalized'
+      ? [
+          { x: cw.x - halfW - 14, y: cw.yTop - 10, mode: 'signal' },
+          { x: cw.x + halfW + 14, y: cw.yBot + 10, mode: 'signal' },
+        ]
+      : [
+          { x: cw.x - halfW - 8, y: cw.yTop - 8, mode: 'd6' },
+          { x: cw.x + halfW + 8, y: cw.yBot + 8, mode: 'd6' },
+        ];
+    if (cw.hasRefugeIsland) {
+      cwPosts.push({ x: cw.x, y: midY, mode: 'island' });
+    }
+
+    for (const post of cwPosts) {
+      const cp = toCam(post.x, post.y);
+      if (cp.fwd < 18 || cp.fwd > 950) continue;
+      const base = proj(cp.lat, 0, cp.fwd);
+      if (post.mode === 'island') {
+        const top = proj(cp.lat, 24, cp.fwd);
+        const hPx = Math.max(5, base.y - top.y);
+        const wPx = Math.max(3, hPx * 0.45);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(top.x - wPx / 2, top.y, wPx, hPx);
+        ctx.fillStyle = '#1d4ed8';
+        ctx.beginPath();
+        ctx.arc(top.x, top.y + hPx * 0.35, Math.max(2, wPx * 0.48), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (post.mode === 'signal') {
+        const top = proj(cp.lat, 62, cp.fwd);
+        const poleH = Math.max(8, base.y - top.y);
+        const bw = Math.max(4, poleH * 0.14);
+        const bh = Math.max(9, poleH * 0.32);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = Math.max(1.2, bw * 0.32);
+        ctx.beginPath();
+        ctx.moveTo(base.x, base.y);
+        ctx.lineTo(top.x, top.y);
+        ctx.stroke();
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(base.x - bw * 0.35, base.y - poleH * 0.34, bw * 0.7, poleH * 0.1);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(top.x - bw / 2, top.y, bw, bh);
+        const r = Math.max(1.2, bw * 0.3);
+        ctx.fillStyle = rt.vehicleSignal === 'red' || rt.vehicleSignal === 'red_yellow' ? '#ef4444' : '#3b0707';
+        ctx.beginPath();
+        ctx.arc(top.x, top.y + bh * 0.22, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = rt.vehicleSignal === 'yellow' || rt.vehicleSignal === 'red_yellow' ? '#facc15' : '#3f2e05';
+        ctx.beginPath();
+        ctx.arc(top.x, top.y + bh * 0.5, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = rt.vehicleSignal === 'green' ? '#22c55e' : '#052e16';
+        ctx.beginPath();
+        ctx.arc(top.x, top.y + bh * 0.78, r, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const top = proj(cp.lat, 54, cp.fwd);
+        const poleH = Math.max(8, base.y - top.y);
+        const sw = Math.max(5, poleH * 0.28);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = Math.max(1, sw * 0.18);
+        ctx.beginPath();
+        ctx.moveTo(base.x, base.y);
+        ctx.lineTo(top.x, top.y);
+        ctx.stroke();
+        // Fluorescent yellow-green D-6 plaque
+        ctx.fillStyle = '#eaff00';
+        ctx.fillRect(top.x - sw / 2, top.y, sw, sw);
+        ctx.fillStyle = '#1d4ed8';
+        ctx.fillRect(top.x - sw * 0.38, top.y + sw * 0.12, sw * 0.76, sw * 0.76);
+        // Solar radar amber flasher bar above D-6 on smart crossings
+        if (cw.hasRadarBeacons) {
+          const blink = Math.sin(nowSec * 6.5 + cw.phaseOffsetSec) >= 0;
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(top.x - sw * 0.45, top.y - sw * 0.32, sw * 0.9, sw * 0.28);
+          ctx.fillStyle = blink ? '#facc15' : '#422006';
+          ctx.beginPath();
+          ctx.arc(top.x - sw * 0.22, top.y - sw * 0.18, Math.max(1.1, sw * 0.11), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = !blink ? '#facc15' : '#422006';
+          ctx.beginPath();
+          ctx.arc(top.x + sw * 0.22, top.y - sw * 0.18, Math.max(1.1, sw * 0.11), 0, Math.PI * 2);
+          ctx.fill();
         }
       }
     }
@@ -1760,10 +2064,13 @@ export function renderLiveWorldCockpit3D(
     paintHex: string;
     braking?: boolean;
     isPolice?: boolean;
+    isAmbulance?: boolean;
+    isFireTruck?: boolean;
     sirenActive?: boolean;
     isBus?: boolean;
     busLine?: string;
     isTruck?: boolean;
+    damageState?: VehicleDamageState | null;
   }) => {
     const c = toCam(opts.x, opts.y);
     if (c.fwd < 22 || c.fwd > MAX_VIEW_DIST) return;
@@ -1776,13 +2083,26 @@ export function renderLiveWorldCockpit3D(
         const sinV = Math.sin(opts.vehAngle);
         const hl = opts.length * 0.5;
         const hw = opts.width * 0.5;
+        const fCrush = Math.max(0, Math.min(100, opts.damageState?.frontCrushPct ?? 0)) / 100;
+        const rCrush = Math.max(0, Math.min(100, opts.damageState?.rearCrushPct ?? 0)) / 100;
+        const sCrush = Math.max(0, Math.min(100, opts.damageState?.sideCrushPct ?? 0)) / 100;
+        const hitLeft = opts.damageState?.sideHitSide !== 'right';
 
-        // 4 world base corners: front-right, front-left, rear-left, rear-right
+        const frFwd = hl * (1 - fCrush * 0.55);
+        const flFwd = hl * (1 - fCrush * 0.45);
+        const rlFwd = -hl * (1 - rCrush * 0.5);
+        const rrFwd = -hl * (1 - rCrush * 0.42);
+        const frLat = hw * (1 - (!hitLeft ? sCrush * 0.65 : 0));
+        const rrLat = hw * (1 - (!hitLeft ? sCrush * 0.55 : 0));
+        const flLat = -hw * (1 - (hitLeft ? sCrush * 0.65 : 0));
+        const rlLat = -hw * (1 - (hitLeft ? sCrush * 0.55 : 0));
+
+        // 4 world base corners: front-right, front-left, rear-left, rear-right (with proportional crush)
         const cornersWorld: [number, number][] = [
-          [opts.x + cosV * hl - sinV * hw, opts.y + sinV * hl + cosV * hw],
-          [opts.x + cosV * hl + sinV * hw, opts.y + sinV * hl - cosV * hw],
-          [opts.x - cosV * hl + sinV * hw, opts.y - sinV * hl - cosV * hw],
-          [opts.x - cosV * hl - sinV * hw, opts.y - sinV * hl + cosV * hw],
+          [opts.x + cosV * frFwd - sinV * frLat, opts.y + sinV * frFwd + cosV * frLat],
+          [opts.x + cosV * flFwd - sinV * flLat, opts.y + sinV * flFwd + cosV * flLat],
+          [opts.x + cosV * rlFwd - sinV * rlLat, opts.y + sinV * rlFwd + cosV * rlLat],
+          [opts.x + cosV * rrFwd - sinV * rrLat, opts.y + sinV * rrFwd + cosV * rrLat],
         ];
         const camC = cornersWorld.map(([wx, wy]) => toCam(wx, wy));
         if (camC.some((pt) => pt.fwd < NEAR_Z)) return;
@@ -1888,8 +2208,8 @@ export function renderLiveWorldCockpit3D(
         }
 
         // Roof cap
-        const rPts = camC.map((pt) => proj(pt.lat, opts.isBus || opts.isTruck ? bodyH : opts.height, pt.fwd));
-        ctx.fillStyle = opts.isPolice ? '#f8fafc' : bodyPaint;
+        const rPts = camC.map((pt) => proj(pt.lat, opts.isBus || opts.isTruck || opts.isAmbulance || opts.isFireTruck ? bodyH : opts.height, pt.fwd));
+        ctx.fillStyle = opts.isPolice || opts.isAmbulance ? '#f8fafc' : opts.isFireTruck ? '#dc2626' : bodyPaint;
         ctx.beginPath();
         ctx.moveTo(rPts[0].x, rPts[0].y);
         ctx.lineTo(rPts[1].x, rPts[1].y);
@@ -1898,25 +2218,37 @@ export function renderLiveWorldCockpit3D(
         ctx.closePath();
         ctx.fill();
 
-        // Police roof lightbar (flashes only when sirenActive is on; calm unlit bar during normal patrol)
-        if (opts.isPolice) {
-          const pRoof = proj(c.lat, opts.height + 3, c.fwd);
+        // Emergency roof lightbar (Police / Ambulance ZRM / Fire Truck)
+        if (opts.isPolice || opts.isAmbulance || opts.isFireTruck) {
+          const roofY = opts.isAmbulance || opts.isFireTruck ? bodyH + 3 : opts.height + 3;
+          const pRoof = proj(c.lat, roofY, c.fwd);
           const barR = Math.max(2.5, (5 / c.fwd) * focal);
           if (opts.sirenActive) {
             const flash = Math.floor(nowSec * 12) % 2 === 0;
-            ctx.fillStyle = flash ? '#3b82f6' : '#ef4444';
+            ctx.fillStyle = flash ? '#3b82f6' : opts.isPolice ? '#ef4444' : '#93c5fd';
             ctx.beginPath();
-            ctx.arc(pRoof.x - barR * 0.6, pRoof.y, barR * 0.85, 0, Math.PI * 2);
+            ctx.arc(pRoof.x - barR * 0.6, pRoof.y, barR * 0.9, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillStyle = flash ? '#ef4444' : '#3b82f6';
+            ctx.fillStyle = flash ? (opts.isPolice ? '#ef4444' : '#93c5fd') : '#3b82f6';
             ctx.beginPath();
-            ctx.arc(pRoof.x + barR * 0.6, pRoof.y, barR * 0.85, 0, Math.PI * 2);
+            ctx.arc(pRoof.x + barR * 0.6, pRoof.y, barR * 0.9, 0, Math.PI * 2);
             ctx.fill();
           } else {
             ctx.fillStyle = 'rgba(29, 78, 216, 0.75)';
             ctx.fillRect(pRoof.x - barR * 1.15, pRoof.y - barR * 0.38, barR * 2.3, barR * 0.76);
             ctx.fillStyle = '#e2e8f0';
             ctx.fillRect(pRoof.x - barR * 0.45, pRoof.y - barR * 0.32, barR * 0.9, barR * 0.64);
+          }
+          if (opts.isAmbulance && c.fwd < 640) {
+            ctx.font = '800 9px monospace';
+            ctx.fillStyle = '#ef4444';
+            ctx.textAlign = 'center';
+            ctx.fillText('KARETKA ZRM', pRoof.x, pRoof.y - barR - 3);
+          } else if (opts.isFireTruck && c.fwd < 640) {
+            ctx.font = '800 9px monospace';
+            ctx.fillStyle = '#fed7aa';
+            ctx.textAlign = 'center';
+            ctx.fillText('STRAŻ 998', pRoof.x, pRoof.y - barR - 3);
           }
         }
 
@@ -2473,6 +2805,7 @@ export function renderLiveWorldCockpit3D(
         paintHex: camState.playerCarPaintHex || '#ef4444',
         braking: camState.braking,
         isTruck,
+        damageState: camState.damageState ?? null,
       });
     }
   }
@@ -2518,6 +2851,7 @@ export function renderLiveWorldCockpit3D(
       paintHex: tc.paintHex || '#64748b',
       braking: tc.braking,
       isTruck,
+      damageState: tc.damageState ?? null,
     });
   }
 
@@ -2655,18 +2989,90 @@ export function renderLiveWorldCockpit3D(
     }
   }
 
-  // Pedestrians
+  // Live Road Accident Emergency Services & Witnesses in 3D
+  if (accidentSceneVisual) {
+    for (const resp of accidentSceneVisual.responders) {
+      if (resp.kind === 'police' && accidentSceneVisual.policeCalled) {
+        pushVehicle3D({
+          x: resp.x,
+          y: resp.y,
+          vehAngle: resp.angle,
+          length: 54,
+          width: 24,
+          height: 16,
+          paintHex: '#1e3a8a',
+          isPolice: true,
+          sirenActive: true,
+        });
+      } else if (resp.kind === 'ambulance' && accidentSceneVisual.ambulanceCalled) {
+        pushVehicle3D({
+          x: resp.x,
+          y: resp.y,
+          vehAngle: resp.angle,
+          length: 62,
+          width: 26,
+          height: 24,
+          paintHex: '#f8fafc',
+          isAmbulance: true,
+          sirenActive: true,
+        });
+      } else if (resp.kind === 'fire' && accidentSceneVisual.fireCalled) {
+        pushVehicle3D({
+          x: resp.x,
+          y: resp.y,
+          vehAngle: resp.angle,
+          length: 78,
+          width: 28,
+          height: 30,
+          paintHex: '#dc2626',
+          isFireTruck: true,
+          sirenActive: true,
+        });
+      }
+    }
+
+    for (const wit of accidentSceneVisual.witnesses) {
+      const cw = toCam(wit.x, wit.y);
+      if (cw.fwd < 18 || cw.fwd > 760) continue;
+      if (Math.abs(cw.lat) > cw.fwd * 1.1) continue;
+      queue.push({
+        depth: cw.fwd,
+        draw: () => {
+          const pFoot = proj(cw.lat, 0, cw.fwd);
+          const pHead = proj(cw.lat, 14, cw.fwd);
+          const hPx = Math.max(3.5, pFoot.y - pHead.y);
+          const wPx = Math.max(2, hPx * 0.36);
+          ctx.fillStyle = wit.shirtHex;
+          ctx.fillRect(pHead.x - wPx / 2, pHead.y + hPx * 0.25, wPx, hPx * 0.45);
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(pHead.x - wPx * 0.4, pHead.y + hPx * 0.7, wPx * 0.8, hPx * 0.3);
+          ctx.fillStyle = wit.headHex;
+          ctx.beginPath();
+          ctx.arc(pHead.x, pHead.y + hPx * 0.14, Math.max(1.4, wPx * 0.42), 0, Math.PI * 2);
+          ctx.fill();
+        },
+      });
+    }
+  }
+
+  // Pedestrians (adults & daytime walking children with school backpacks)
   for (const ped of pedestrians) {
     const c = toCam(ped.x, ped.y);
     if (c.fwd < 18 || c.fwd > 760) continue;
     if (Math.abs(c.lat) > c.fwd * 1.1) continue;
+    const isChild = isChildPedestrian(ped);
+    const heightUnits = isChild ? 9.4 : 14;
     queue.push({
       depth: c.fwd,
       draw: () => {
         const pFoot = proj(c.lat, 0, c.fwd);
-        const pHead = proj(c.lat, 14, c.fwd);
-        const hPx = Math.max(4, pFoot.y - pHead.y);
-        const wPx = Math.max(2, hPx * 0.36);
+        const pHead = proj(c.lat, heightUnits, c.fwd);
+        const hPx = Math.max(3.5, pFoot.y - pHead.y);
+        const wPx = Math.max(2, hPx * (isChild ? 0.39 : 0.36));
+        if (isChild) {
+          ctx.fillStyle = ped.backpackHex || '#f97316';
+          ctx.fillRect(pHead.x - wPx * 0.65, pHead.y + hPx * 0.27, wPx * 0.32, hPx * 0.34);
+        }
         // Body
         ctx.fillStyle = ped.shirtHex || '#38bdf8';
         ctx.fillRect(pHead.x - wPx / 2, pHead.y + hPx * 0.25, wPx, hPx * 0.45);
@@ -2676,7 +3082,7 @@ export function renderLiveWorldCockpit3D(
         // Head
         ctx.fillStyle = ped.headHex || '#f1c27d';
         ctx.beginPath();
-        ctx.arc(pHead.x, pHead.y + hPx * 0.14, Math.max(1.5, wPx * 0.42), 0, Math.PI * 2);
+        ctx.arc(pHead.x, pHead.y + hPx * 0.14, Math.max(1.4, wPx * 0.42), 0, Math.PI * 2);
         ctx.fill();
       },
     });
@@ -2979,6 +3385,59 @@ export function renderLiveWorldCockpit3D(
   if (inTunnel) {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
     ctx.fillRect(0, 0, cw, chH);
+  }
+
+  // 8. 3D COCKPIT 150m ADVANCE HAZARD BOARDS (aligned with 2D world warnings)
+  const hazards3D = args.aheadRoadHazards;
+  if (hazards3D) {
+    const cards: Array<{ title: string; dist: number; accent: string; badge: string }> = [];
+    if (hazards3D.stopWarning) {
+      cards.push({
+        title: 'ZNAK B-20 · STOP',
+        dist: hazards3D.stopWarning.displayDistanceM,
+        accent: '#f87171',
+        badge: '🛑',
+      });
+    }
+    if (hazards3D.crosswalkWarning) {
+      cards.push({
+        title: hazards3D.crosswalkWarning.isSchoolZone ? 'PRZEJŚCIE SZKOLNE' : 'PRZEJŚCIE D-6',
+        dist: hazards3D.crosswalkWarning.displayDistanceM,
+        accent: hazards3D.crosswalkWarning.isSchoolZone ? '#fde047' : '#60a5fa',
+        badge: hazards3D.crosswalkWarning.isSchoolZone ? '🏫' : '🚶',
+      });
+    }
+    if (hazards3D.intersectionWarning) {
+      cards.push({
+        title: hazards3D.intersectionWarning.warningTitle,
+        dist: hazards3D.intersectionWarning.displayDistanceM,
+        accent: hazards3D.intersectionWarning.warningTitle === 'RONDO' ? '#38bdf8' : '#4ade80',
+        badge: hazards3D.intersectionWarning.warningTitle === 'RONDO' ? '↺' : '▲',
+      });
+    }
+    for (let ci = 0; ci < cards.length; ci++) {
+      const c = cards[ci];
+      const bx = cw - 196;
+      const by = Math.max(82, horizonY - 26) + ci * 36;
+      ctx.save();
+      ctx.fillStyle = 'rgba(9, 13, 24, 0.9)';
+      ctx.strokeStyle = c.accent;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, 180, 30, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '800 10px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${c.badge} ${c.title}`, bx + 8, by + 15);
+      ctx.fillStyle = c.accent;
+      ctx.textAlign = 'right';
+      ctx.font = '900 11px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(`${c.dist} m`, bx + 172, by + 15);
+      ctx.restore();
+    }
   }
 
   ctx.restore();

@@ -700,10 +700,13 @@ export interface SidewalkPedestrianNpc {
   reactionTimerSec: number;
   jumpOffsetPx: number;
   bubbleText: string | null;
+  isChild?: boolean;
+  backpackHex?: string;
 }
 
 const PED_SHIRTS = ['#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#ef4444', '#14b8a6', '#e2e8f0'];
 const PED_HAIRS = ['#1e293b', '#451a03', '#27272a', '#78350f', '#0f172a'];
+const CHILD_BACKPACKS = ['#f97316', '#38bdf8', '#facc15', '#ec4899', '#22c55e'];
 const ADMIRE_BUBBLES = [
   '📸 Ale fura! Robię fotę!',
   '🤩 Słyszysz ten wydech?!',
@@ -721,11 +724,12 @@ const ANGRY_BUBBLES = [
 export function createInitialSidewalkPedestrians(count = 6): SidewalkPedestrianNpc[] {
   const list: SidewalkPedestrianNpc[] = [];
   for (let i = 0; i < count; i++) {
+    const isChild = i % 4 === 2;
     list.push({
       id: `ped_${i + 1}`,
       side: i % 2 === 0 ? 'right' : 'left',
       relDistM: 22 + i * 24,
-      walkSpeedMps: 1.15 + (i % 3) * 0.12,
+      walkSpeedMps: (isChild ? 0.95 : 1.15) + (i % 3) * 0.12,
       walkDir: i % 2 === 0 ? -1 : 1,
       shirtHex: PED_SHIRTS[i % PED_SHIRTS.length],
       hairHex: PED_HAIRS[i % PED_HAIRS.length],
@@ -733,6 +737,8 @@ export function createInitialSidewalkPedestrians(count = 6): SidewalkPedestrianN
       reactionTimerSec: 0,
       jumpOffsetPx: 0,
       bubbleText: null,
+      isChild,
+      backpackHex: isChild ? CHILD_BACKPACKS[i % CHILD_BACKPACKS.length] : undefined,
     });
   }
   return list;
@@ -863,13 +869,20 @@ export function drawTopDownPedestrians(
   roadLeft: number,
   roadW: number,
   pxPerM: number,
-  nowMs: number
+  nowMs: number,
+  options?: { isNight?: boolean; maxVisible?: number }
 ) {
   const playerScreenX = roadLeft + roadW * 0.72;
+  const isNight = Boolean(options?.isNight);
+  const maxVisible = options?.maxVisible ?? peds.length;
+  let rendered = 0;
 
   for (const p of peds) {
+    if (isNight && p.isChild) continue;
+    if (rendered >= maxVisible) break;
     const py = playerScreenY - p.relDistM * pxPerM;
     if (py < -40 || py > ctx.canvas.height + 40) continue;
+    rendered++;
 
     const baseSideX = p.side === 'left' ? roadLeft - 22 - p.jumpOffsetPx : roadLeft + roadW + 22 + p.jumpOffsetPx;
     const walkWobble = p.reaction === 'none' ? Math.sin(nowMs / 180 + p.relDistM) * 2.5 : 0;
@@ -887,12 +900,22 @@ export function drawTopDownPedestrians(
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(bodyAngle);
+    if (p.isChild) {
+      ctx.scale(0.72, 0.72);
+    }
 
     // Shadow
     ctx.fillStyle = 'rgba(0,0,0,0.32)';
     ctx.beginPath();
     ctx.ellipse(1, 2, 7, 8, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // School backpack for walking children
+    if (p.isChild) {
+      ctx.fillStyle = p.backpackHex || '#f97316';
+      drawRoundedRect(ctx, -8.5, -5, 4.5, 10, 1.5);
+      ctx.fill();
+    }
 
     // Shoulders / Torso
     ctx.fillStyle = p.shirtHex;
@@ -972,12 +995,16 @@ export function draw25DPedestrians(
   nearHalfW: number,
   camOffsetX: number,
   nowMs = performance.now(),
-  hasNightVision = false
+  hasNightVision = false,
+  options?: { isNight?: boolean; maxVisible?: number }
 ) {
   const nearCenterX = cw * 0.5 - camOffsetX;
+  const isNight = Boolean(options?.isNight);
+  const maxVisible = options?.maxVisible ?? peds.length;
   const visible = [...peds]
-    .filter((p) => p.relDistM > 3 && p.relDistM < 135)
-    .sort((a, b) => b.relDistM - a.relDistM);
+    .filter((p) => !(isNight && p.isChild) && p.relDistM > 3 && p.relDistM < 135)
+    .sort((a, b) => b.relDistM - a.relDistM)
+    .slice(0, maxVisible);
 
   for (const p of visible) {
     const depth = Math.max(0.04, Math.min(1, 1 - p.relDistM / 135));
@@ -990,8 +1017,8 @@ export function draw25DPedestrians(
     const sideSign = p.side === 'left' ? -1 : 1;
     const px = centerX + sideSign * (halfRoad + (14 + p.jumpOffsetPx) * sc);
 
-    const personH = 28 * sc;
-    const personW = 10 * sc;
+    const personH = (p.isChild ? 19 : 28) * sc;
+    const personW = (p.isChild ? 8 : 10) * sc;
 
     ctx.save();
     if (hasNightVision) {
@@ -1005,6 +1032,13 @@ export function draw25DPedestrians(
     ctx.fillRect(px - personW * 0.38, py - personH * 0.42, personW * 0.32, personH * 0.42);
     ctx.fillRect(px + personW * 0.06, py - personH * 0.42, personW * 0.32, personH * 0.42);
 
+    // Backpack for walking children
+    if (p.isChild) {
+      ctx.fillStyle = p.backpackHex || '#f97316';
+      drawRoundedRect(ctx, px - sideSign * personW * 0.68, py - personH * 0.8, personW * 0.45, personH * 0.34, 2 * sc);
+      ctx.fill();
+    }
+
     // Torso
     ctx.fillStyle = p.shirtHex;
     drawRoundedRect(ctx, px - personW / 2, py - personH * 0.82, personW, personH * 0.44, 3 * sc);
@@ -1013,7 +1047,7 @@ export function draw25DPedestrians(
     // Head
     ctx.fillStyle = '#f1c27d';
     ctx.beginPath();
-    ctx.arc(px, py - personH * 0.92, Math.max(2, 4.2 * sc), 0, Math.PI * 2);
+    ctx.arc(px, py - personH * 0.92, Math.max(2, (p.isChild ? 3.5 : 4.2) * sc), 0, Math.PI * 2);
     ctx.fill();
 
     // Smartphone camera flash when admiring in 2.5D!

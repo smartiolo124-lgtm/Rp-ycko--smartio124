@@ -6,7 +6,10 @@ import { CAMERA_ANGLE_META } from '../phoneCameraBridge';
 import {
   applyPlayerFaultStatement,
   buildRoadAccidentScene,
+  evaluateVehicleCollisionPhysics,
   finalizeRoadAccidentScene,
+  isPlayerHeavilyInjured,
+  killAccidentOtherDriver,
 } from '../roadAccidentSystem';
 
 function makeTestCar(overrides?: Partial<OwnedCar>): OwnedCar {
@@ -219,3 +222,152 @@ describe('Phone Camera Vehicle Angles', () => {
     expect(CAMERA_ANGLE_META.top_down_2d.shortLabel).toBe('2D z góry');
   });
 });
+
+describe('Proportional Vehicle Crush, Heavy Injury Escape Block & Other Driver Kill', () => {
+  it('scales front, side, and rear crush percentages proportionally to collision velocity and impact angle', () => {
+    const car = makeTestCar();
+    const mildFront = evaluateVehicleCollisionPhysics({
+      car,
+      speedKmh: 28,
+      relativeSpeedKmh: 28,
+      impactAngleDeg: 5,
+      obstacleType: 'vehicle',
+      isHeadOn: false,
+    });
+    const heavyFront = evaluateVehicleCollisionPhysics({
+      car,
+      speedKmh: 125,
+      relativeSpeedKmh: 125,
+      impactAngleDeg: 5,
+      obstacleType: 'vehicle',
+      isHeadOn: true,
+    });
+    expect(heavyFront.damageState.frontCrushPct).toBeGreaterThan(
+      mildFront.damageState.frontCrushPct
+    );
+    expect(heavyFront.damageState.frontCrushPct).toBeGreaterThanOrEqual(55);
+
+    const sideImpact = evaluateVehicleCollisionPhysics({
+      car,
+      speedKmh: 76,
+      relativeSpeedKmh: 76,
+      impactAngleDeg: 90,
+      obstacleType: 'vehicle',
+      sideHitSide: 'right',
+    });
+    expect(sideImpact.damageState.sideCrushPct).toBeGreaterThan(
+      sideImpact.damageState.frontCrushPct
+    );
+    expect(sideImpact.damageState.sideHitSide).toBe('right');
+
+    const rearImpact = evaluateVehicleCollisionPhysics({
+      car,
+      speedKmh: 82,
+      relativeSpeedKmh: 82,
+      impactAngleDeg: 175,
+      obstacleType: 'vehicle',
+    });
+    expect(rearImpact.damageState.rearCrushPct).toBeGreaterThan(
+      rearImpact.damageState.frontCrushPct
+    );
+  });
+
+  it('prevents fleeing and blocks driver attack when the player is heavily injured', () => {
+    const save = {
+      ...createNewSaveGame(1, 'Adam Poszkodowany', 29, DEFAULT_START_PREFERENCES),
+      bankBalance: 20000,
+      balance: 20000,
+    };
+    const car = makeTestCar();
+    const built = buildRoadAccidentScene({
+      save,
+      car,
+      carLabel: 'BMW 320d',
+      plateNumber: car.plateNumber!,
+      locationLabel: 'Al. Solidarności',
+      speedKmh: 135,
+      relativeSpeedKmh: 135,
+      impactAngleDeg: 0,
+      speedLimitKmh: 50,
+      obstacleType: 'vehicle',
+      isHeadOn: true,
+      isIntoxicated: false,
+      seatbeltFastened: false,
+      hasPassenger: false,
+      passengerSeatbeltFastened: false,
+      witnessesCount: 2,
+      otherDriverInput: {
+        name: 'Marek Nowak',
+        brand: 'Skoda',
+        modelName: 'Octavia',
+        plateNumber: 'WX 12345',
+      },
+    });
+    expect(built.scene).not.toBeNull();
+    const scene = built.scene!;
+    expect(isPlayerHeavilyInjured(scene.playerInjury)).toBe(true);
+
+    const attemptedFlee = finalizeRoadAccidentScene(built.nextState, scene, 'flee_foot');
+    expect(attemptedFlee.report.fledScene).toBe(false);
+
+    const blockedKill = killAccidentOtherDriver(built.nextState, scene, {
+      method: 'beating',
+      weaponName: 'Gołe pięści',
+      policeArrivedOnScene: false,
+    });
+    expect(blockedKill.nextScene.otherDriver?.status).not.toBe('killed');
+  });
+
+  it('tracks other driver + witnesses and triggers homicide charges if killed in front of witnesses', () => {
+    const save = {
+      ...createNewSaveGame(2, 'Wiktor Brutalny', 31, DEFAULT_START_PREFERENCES),
+      bankBalance: 15000,
+      balance: 15000,
+    };
+    const car = makeTestCar();
+    const built = buildRoadAccidentScene({
+      save,
+      car,
+      carLabel: 'BMW 320d',
+      plateNumber: car.plateNumber!,
+      locationLabel: 'ul. Towarowa',
+      speedKmh: 98,
+      relativeSpeedKmh: 98,
+      impactAngleDeg: 10,
+      speedLimitKmh: 50,
+      obstacleType: 'vehicle',
+      isHeadOn: false,
+      isIntoxicated: false,
+      seatbeltFastened: true,
+      hasPassenger: false,
+      passengerSeatbeltFastened: false,
+      witnessesCount: 3,
+      otherDriverInput: {
+        name: 'Krzysztof Zieliński',
+        brand: 'Volkswagen',
+        modelName: 'Passat',
+        plateNumber: 'WA 90210',
+      },
+    });
+    expect(built.scene).not.toBeNull();
+    const scene = built.scene!;
+    expect(scene.witnessesCount).toBe(3);
+    expect(scene.witnessNames).toHaveLength(3);
+    expect(scene.otherDriver?.name).toBe('Krzysztof Zieliński');
+    expect(isPlayerHeavilyInjured(scene.playerInjury)).toBe(false);
+
+    const killRes = killAccidentOtherDriver(built.nextState, scene, {
+      method: 'knife',
+      weaponName: 'Nóż taktyczny',
+      policeArrivedOnScene: false,
+    });
+    expect(killRes.nextScene.otherDriver?.status).toBe('killed');
+    expect(killRes.reportedToPolice).toBe(true);
+    expect(killRes.shouldTriggerPoliceChase).toBe(true);
+    expect(killRes.nextState.murderCount).toBe(1);
+    expect(
+      killRes.nextState.legal.pendingCourtCases?.some((c) => c.severity === 'homicide')
+    ).toBe(true);
+  });
+});
+

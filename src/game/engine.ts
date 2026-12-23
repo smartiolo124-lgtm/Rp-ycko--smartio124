@@ -3,6 +3,7 @@ import { tickHospitalizationDaily } from './roadAccidentSystem';
 import { tickGaragesAndPartsDaily } from './garageWorkshopSystem';
 import { tickCustomPropertiesDaily } from './customPropertiesEngine';
 import { processPendingVehicleOrdersForDate } from './showroomOrdersSystem';
+import { DEFAULT_CRIME_SYSTEM_STATE } from './crimeActivation';
 import {
   addDaysISO,
   addMonthsISO,
@@ -643,6 +644,7 @@ export function createNewSaveGame(
     createdAt: nowIso,
     playerName: cleanName,
     profileId: 'custom',
+    crimeSystem: { ...DEFAULT_CRIME_SYSTEM_STATE },
     appearance: normalizedAppearance,
     startPreferences: prefs,
     iban: generatePolishIBAN(),

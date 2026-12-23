@@ -12,7 +12,11 @@ import {
   Wallet,
   Zap,
 } from 'lucide-react';
-import { AnimatedNoticeBanner } from './ui/AnimatedFinancialModal';
+import {
+  AnimatedNoticeBanner,
+  AnimatedTransactionList,
+  AnimatedTransactionRow,
+} from './ui/AnimatedFinancialModal';
 import {
   ATM_CATALOG,
   formatGameTime,
@@ -713,9 +717,14 @@ export const AtmView: React.FC<AtmViewProps> = ({ save, onUpdateSave, onOpenBank
             Brak jeszcze wypłat lub wpłat w bankomacie. Każda operacja pojawia się także w „ostatnich operacjach” w Banku w Smartfonie.
           </p>
         ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {recentAtmTx.map((tx) => (
-              <div key={tx.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+          <AnimatedTransactionList className="divide-y divide-slate-100 dark:divide-slate-800">
+            {recentAtmTx.map((tx, idx) => (
+              <AnimatedTransactionRow
+                key={tx.id}
+                amount={tx.amount}
+                index={idx}
+                className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+              >
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
                     {tx.title}
@@ -733,9 +742,9 @@ export const AtmView: React.FC<AtmViewProps> = ({ save, onUpdateSave, onOpenBank
                 >
                   {formatPLN(tx.amount, true)}
                 </span>
-              </div>
+              </AnimatedTransactionRow>
             ))}
-          </div>
+          </AnimatedTransactionList>
         )}
       </section>
     </div>

@@ -148,6 +148,7 @@ import {
   score850ToBik100,
 } from './bankingSystem';
 import type { BankingSystemState, BankLoan } from './types';
+import { normalizeCrimeSystemState } from './crimeActivation';
 
 const STORAGE_KEY = 'kapital_zycia_slots_v1';
 
@@ -2099,6 +2100,7 @@ export function normalizeSaveGame(
     policeTheftReports: normalizedPoliceTheftReports,
     vehicleTheftPolicies: normalizedVehicleTheftPolicies,
     vehicleTheftClaims: normalizedVehicleTheftClaims,
+    crimeSystem: normalizeCrimeSystemState(raw.crimeSystem),
     parentCarPromise: normalizedParentCarPromise,
     hasCompletedPrimarySchool:
       typeof raw.hasCompletedPrimarySchool === 'boolean' ? raw.hasCompletedPrimarySchool : true,

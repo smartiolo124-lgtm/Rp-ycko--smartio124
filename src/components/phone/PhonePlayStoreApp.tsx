@@ -231,7 +231,7 @@ export const PhonePlayStoreApp: React.FC<PhonePlayStoreAppProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Szukaj aplikacji (np. Szyfrowany, Blisko.pl)..."
+            placeholder="Szukaj aplikacji (np. Blisko.pl, Uber)..."
             className="w-full rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 pl-8 pr-7 py-1.5 text-[11px] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
           />
           {query && (

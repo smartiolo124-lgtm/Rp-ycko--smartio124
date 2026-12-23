@@ -5,6 +5,7 @@ import type { VehicleSeatId } from '../game/hitchhikeAndSeatSystem';
 import { InPostParcelItem } from '../game/interactiveJobs';
 import type { TrailerTypeId, TruckBodyTypeId, TruckBrand, TruckLiveStatus } from '../game/truckingTypes';
 import { ParentsVehicleSpec, PoliceOfficerUnit } from '../game/types';
+import type { VehicleDamageState } from '../game/roadAccidentSystem';
 import { ActiveUberDriverRide } from '../game/uberDriverSystem';
 import {
   AUTO_LOTS,
@@ -13,8 +14,24 @@ import {
 } from '../game/usedCarMarketSystem';
 import { LiveWeatherState } from '../game/weatherSeasons';
 import {
+  drawPolishDirtRoad,
+  drawPolishGuardrail,
+  drawPolishRoadWearOverlay,
+  drawPolishSidewalkHorizontal,
+  drawPolishSidewalkVertical,
+  drawPolishUrbanDrainage,
+  ensurePolishRoadTexturesLoaded,
+  fillPolishSurface,
+} from './polishRoadTextures';
+import {
   CITY_TRAFFIC_INTERSECTIONS,
+  getApproachSignalState,
+  getCrosswalkSignalState,
+  getIntersectionPedestrianSignalState,
   getIntersectionSignalState,
+  POLISH_CROSSWALKS,
+  type IntersectionApproach,
+  type PedestrianSignalState,
   type SignalColor,
 } from '../game/trafficSignals';
 import { computeTrafficVehicleLightingState } from '../game/dynamicTrafficSystem';
@@ -23,8 +40,14 @@ import {
   HECTOMETER_SPACING_PX,
   POLISH_CONFIRMATION_BOARDS,
   POLISH_EXTRA_VERTICAL_SIGNS,
+  POLISH_PAVEMENT_MARKINGS,
   ROAD_POTHOLES,
 } from '../game/polishRoadDetails';
+import {
+  ROAD_CONTROLLED_APPROACHES,
+  ROAD_JUNCTION_TOPOLOGIES,
+} from '../game/roadTopology';
+import type { AheadRoadHazardsSnapshot } from '../game/roadHazardDetection';
 import { getBorderQueueVisualVehicles } from '../game/borderAndWholesale';
 import {
   RACE_TRACK_ACCESS_ROAD_RECT,
@@ -88,7 +111,6 @@ import {
   CROSS_STREET_1_RECT,
   CROSS_STREET_2_RECT,
   CROSS_STREET_3_RECT,
-  CROSSWALK_XS,
   CYGAN_ALLEY_PASSAGE_X,
   CYGAN_ALLEY_RECT,
   CYGAN_NPC_POS,
@@ -154,6 +176,7 @@ import {
   PARENTS_HOME_WORLD_LAYOUT,
   getHomeLayoutForBuildingId,
   getHomeLayoutForPropertyId,
+  isChildPedestrian,
   LiveAtmKiosk,
   LiveCityBus,
   LiveCyclistNpc,
@@ -240,6 +263,7 @@ import {
   WORLD_ROAD_EVENTS,
   WORLD_ROADSIDE_LAYBYS,
   FORMER_ROUNDABOUT_JUNCTIONS,
+  WORLD_ROUNDABOUTS,
   WORLD_SPEED_CAMERAS,
   WORLD_X_MIN,
   WORLD_Y_MIN,
@@ -423,6 +447,39 @@ export interface CannabisCanvasVisualParams {
 let cannabisTrailCanvas: HTMLCanvasElement | null = null;
 let cannabisTrailCtx: CanvasRenderingContext2D | null = null;
 let cannabisTrailHasFrame = false;
+
+const NO_NORTH_ARM_JUNCTION_IDS = new Set([
+  'int_main_c1',
+  'int_main_c2',
+  'int_main_c3',
+  'int_east_a1',
+  'int_east_a2',
+]);
+const NO_SOUTH_ARM_JUNCTION_IDS = new Set([
+  'int_farsouth_c1',
+  'int_farsouth_c2',
+]);
+
+function subtractAxisIntervals(
+  minVal: number,
+  maxVal: number,
+  excludedBands: ReadonlyArray<readonly [number, number]>
+): Array<[number, number]> {
+  let intervals: Array<[number, number]> = [[minVal, maxVal]];
+  for (const [exMin, exMax] of excludedBands) {
+    const next: Array<[number, number]> = [];
+    for (const [s, e] of intervals) {
+      if (exMax <= s || exMin >= e) {
+        next.push([s, e]);
+      } else {
+        if (exMin > s) next.push([s, exMin]);
+        if (exMax < e) next.push([exMax, e]);
+      }
+    }
+    intervals = next;
+  }
+  return intervals.filter(([s, e]) => e - s > 2);
+}
 
 function applyCannabisScreenPass(
   ctx: CanvasRenderingContext2D,
@@ -639,6 +696,41 @@ export interface DrawablePlayerVehicle {
     hairHex: string;
     excited?: boolean;
   } | null;
+  damageState?: VehicleDamageState | null;
+}
+
+export interface AccidentSceneVisual {
+  id: string;
+  x: number;
+  y: number;
+  angle: number;
+  severity: string;
+  obstacleType: string;
+  startedAtMs: number;
+  policeCalled: boolean;
+  ambulanceCalled: boolean;
+  fireCalled: boolean;
+  resolved: boolean;
+  otherVehicleId?: string | null;
+  otherDriverKilled?: boolean;
+  responders: Array<{
+    kind: 'police' | 'ambulance' | 'fire';
+    x: number;
+    y: number;
+    angle: number;
+    arrived: boolean;
+    progress: number;
+  }>;
+  witnesses: Array<{
+    id: string;
+    name: string;
+    x: number;
+    y: number;
+    shirtHex: string;
+    headHex: string;
+    calling112: boolean;
+    shockedByMurder?: boolean;
+  }>;
 }
 
 export function drawRoundedRect(
@@ -1077,6 +1169,7 @@ export function drawTopDownCar(
       headHex: string;
       hairHex: string;
     } | null;
+    crush?: VehicleDamageState | null;
   }
 ) {
   const {
@@ -1107,9 +1200,120 @@ export function drawTopDownCar(
     customTopDownImg = null,
     customTopDownRotationDeg = 0,
     passengerCompanion = null,
+    crush = null,
   } = params;
   const hl = length / 2;
   const hw = width / 2;
+
+  const frontPct = Math.max(0, Math.min(100, crush?.frontCrushPct ?? 0));
+  const rearPct = Math.max(0, Math.min(100, crush?.rearCrushPct ?? 0));
+  const sidePct = Math.max(0, Math.min(100, crush?.sideCrushPct ?? 0));
+  const hasVisibleCrush = frontPct >= 4 || rearPct >= 4 || sidePct >= 4 || Boolean(crush?.rolledOver);
+  const seedPhase = ((crush?.impactSeed ?? 0.42) * 17.3) % 1;
+
+  const buildCrushPolygonPts = (pHl: number, pHw: number): Array<[number, number]> => {
+    const fDepth = frontPct >= 4 ? (frontPct / 100) * (pHl * 0.62) : 0;
+    const rDepth = rearPct >= 4 ? (rearPct / 100) * (pHl * 0.56) : 0;
+    const sDepth = sidePct >= 4 ? (sidePct / 100) * (pHw * 0.72) : 0;
+    const hitLeft = crush?.sideHitSide !== 'right';
+    const leftDepth = hitLeft ? sDepth : crush?.rolledOver ? sDepth * 0.35 : 0;
+    const rightDepth = !hitLeft ? sDepth : crush?.rolledOver ? sDepth * 0.35 : 0;
+
+    const frontX = pHl + 4 - fDepth;
+    const rearX = -pHl - 4 + rDepth;
+    const topY = -pHw - 4;
+    const botY = pHw + 4;
+
+    const pts: Array<[number, number]> = [];
+    // Front edge (top-right to bottom-right in car coords: +x is front)
+    if (fDepth > 1.5) {
+      const notch1 = fDepth * (0.28 + seedPhase * 0.2);
+      const notch2 = fDepth * (0.18 + (1 - seedPhase) * 0.16);
+      pts.push([frontX + notch2 * 0.45, topY + leftDepth * 0.4]);
+      pts.push([frontX - notch1 * 0.55, -pHw * 0.42]);
+      pts.push([frontX + notch2 * 0.25, -pHw * 0.08]);
+      pts.push([frontX - notch1 * 0.7, pHw * 0.32]);
+      pts.push([frontX + notch2 * 0.35, botY - rightDepth * 0.4]);
+    } else {
+      pts.push([pHl + 5, topY]);
+      pts.push([pHl + 5, botY]);
+    }
+    // Right side (+y)
+    if (rightDepth > 1.5) {
+      pts.push([pHl * 0.36, botY - rightDepth * 0.55]);
+      pts.push([pHl * 0.04, botY - rightDepth * 1.05]);
+      pts.push([-pHl * 0.24, botY - rightDepth * 0.85]);
+      pts.push([-pHl * 0.52, botY - rightDepth * 0.3]);
+    }
+    // Rear edge (-x)
+    if (rDepth > 1.5) {
+      const rn = rDepth * (0.24 + seedPhase * 0.18);
+      pts.push([rearX - rn * 0.3, botY - rightDepth * 0.4]);
+      pts.push([rearX + rn * 0.65, pHw * 0.32]);
+      pts.push([rearX - rn * 0.15, 0]);
+      pts.push([rearX + rn * 0.5, -pHw * 0.38]);
+      pts.push([rearX - rn * 0.25, topY + leftDepth * 0.4]);
+    } else {
+      pts.push([-pHl - 5, botY]);
+      pts.push([-pHl - 5, topY]);
+    }
+    // Left side (-y)
+    if (leftDepth > 1.5) {
+      pts.push([-pHl * 0.48, topY + leftDepth * 0.32]);
+      pts.push([-pHl * 0.18, topY + leftDepth * 0.92]);
+      pts.push([pHl * 0.12, topY + leftDepth * 1.04]);
+      pts.push([pHl * 0.42, topY + leftDepth * 0.52]);
+    }
+    return pts;
+  };
+
+  const traceCrushOverlay = (pHl: number, pHw: number) => {
+    if (!hasVisibleCrush) return;
+    const pts = buildCrushPolygonPts(pHl, pHw);
+    // Jagged exposed frame edge along the crushed/missing zones
+    ctx.save();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => {
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+    ctx.stroke();
+
+    // Inner crumpled metallic edge highlight where body chunk was sheared off
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.72)';
+    ctx.lineWidth = 1.1;
+    ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Cracked glass marks on windshield/rear window
+    if (crush?.windowsBroken) {
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.78)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pHl * 0.14, -pHw * 0.45);
+      ctx.lineTo(pHl * 0.28, -pHw * 0.08);
+      ctx.lineTo(pHl * 0.16, pHw * 0.32);
+      ctx.moveTo(pHl * 0.25, -pHw * 0.22);
+      ctx.lineTo(pHl * 0.34, -pHw * 0.35);
+      ctx.stroke();
+    }
+
+    // Engine bay smoke/scorch hint if engine disabled or heavily crushed front
+    if (crush?.engineDisabled || frontPct >= 45) {
+      const darkGrad = ctx.createRadialGradient(pHl * 0.55, 0, 2, pHl * 0.55, 0, pHw * 0.85);
+      darkGrad.addColorStop(0, 'rgba(15, 23, 42, 0.78)');
+      darkGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = darkGrad;
+      ctx.beginPath();
+      ctx.arc(pHl * 0.55, 0, pHw * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
 
   ctx.save();
   ctx.translate(x, y);
@@ -1156,11 +1360,24 @@ export function drawTopDownCar(
     }
 
     ctx.save();
+    if (hasVisibleCrush) {
+      const clipPts = buildCrushPolygonPts(thl, thw);
+      ctx.beginPath();
+      clipPts.forEach(([px, py], i) => {
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.clip();
+    }
     if (rotDeg !== 0) {
       ctx.rotate((rotDeg * Math.PI) / 180);
     }
     ctx.drawImage(customTopDownImg, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();
+    if (hasVisibleCrush) {
+      traceCrushOverlay(thl, thw);
+    }
 
     if (headlightsOn) {
       ctx.fillStyle = 'rgba(254, 249, 195, 0.25)';
@@ -1253,6 +1470,17 @@ export function drawTopDownCar(
     carClass === 'sport' ? 11 : carClass === 'suv' ? 6 : carClass === 'compact' ? 8 : 7;
 
   {
+    ctx.save();
+    if (hasVisibleCrush) {
+      const clipPts = buildCrushPolygonPts(hl, hw);
+      ctx.beginPath();
+      clipPts.forEach(([px, py], i) => {
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.clip();
+    }
     // Main body shell tailored by carClass
     ctx.fillStyle = paintHex;
     drawRoundedRect(ctx, -hl, -hw, length, width, cornerRadius);
@@ -1352,6 +1580,10 @@ export function drawTopDownCar(
       ctx.fillStyle = '#94a3b8';
       ctx.fillRect(roofBack + 3, -hw + 5.5, roofFront - roofBack - 6, 1.8);
       ctx.fillRect(roofBack + 3, hw - 7.3, roofFront - roofBack - 6, 1.8);
+    }
+    ctx.restore();
+    if (hasVisibleCrush) {
+      traceCrushOverlay(hl, hw);
     }
   }
 
@@ -2321,6 +2553,313 @@ function drawPoliceCruiser(
   }
   ctx.fillText(badgeLabel, patrol.x, patrol.y - 24);
   ctx.restore();
+}
+
+function drawTopDownAmbulance(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  nowSec: number,
+  headlightsOn: boolean
+) {
+  const len = 92;
+  const wid = 42;
+  const hl = len / 2;
+  const hw = wid / 2;
+  const flash = Math.floor(nowSec * 12) % 2 === 0;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+
+  // Drop shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.36)';
+  drawRoundedRect(ctx, -hl + 3, -hw + 4, len, wid, 7);
+  ctx.fill();
+
+  // White/yellow Polish ZRM ambulance body
+  ctx.fillStyle = '#f8fafc';
+  drawRoundedRect(ctx, -hl, -hw, len, wid, 7);
+  ctx.fill();
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Reflective red-orange side chevrons & hood accent
+  ctx.fillStyle = '#ef4444';
+  ctx.fillRect(-hl + 4, -hw + 1.5, len * 0.68, 4);
+  ctx.fillRect(-hl + 4, hw - 5.5, len * 0.68, 4);
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(-hl + 10, -hw + 1.5, 16, 4);
+  ctx.fillRect(-hl + 10, hw - 5.5, 16, 4);
+
+  // Windshield
+  ctx.fillStyle = '#1e293b';
+  drawRoundedRect(ctx, hl * 0.25, -hw + 5, 14, wid - 10, 3);
+  ctx.fill();
+
+  // Red Star/Cross on roof
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(-14, -3, 14, 6);
+  ctx.fillRect(-10, -7, 6, 14);
+
+  // Blue emergency strobes (front roof + rear roof)
+  for (const bx of [hl * 0.12, -hl * 0.82]) {
+    ctx.fillStyle = flash ? 'rgba(59, 130, 246, 0.55)' : 'rgba(147, 197, 253, 0.32)';
+    ctx.beginPath();
+    ctx.arc(bx, 0, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = flash ? '#3b82f6' : '#93c5fd';
+    drawRoundedRect(ctx, bx - 3, -hw + 6, 6, wid - 12, 2);
+    ctx.fill();
+  }
+
+  if (headlightsOn) {
+    ctx.fillStyle = 'rgba(254, 249, 195, 0.85)';
+    ctx.fillRect(hl - 2, -hw + 5, 3, 6);
+    ctx.fillRect(hl - 2, hw - 11, 3, 6);
+  }
+  ctx.restore();
+
+  // Tag
+  ctx.save();
+  ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(15,23,42,0.92)';
+  drawRoundedRect(ctx, x - 44, y - 38, 88, 16, 5);
+  ctx.fill();
+  ctx.strokeStyle = flash ? '#38bdf8' : '#ef4444';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillText('🚑 KARETKA ZRM', x, y - 26.5);
+  ctx.restore();
+}
+
+function drawTopDownFireTruck(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  nowSec: number,
+  headlightsOn: boolean
+) {
+  const len = 114;
+  const wid = 48;
+  const hl = len / 2;
+  const hw = wid / 2;
+  const flash = Math.floor(nowSec * 11) % 2 === 0;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+
+  // Drop shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  drawRoundedRect(ctx, -hl + 4, -hw + 5, len, wid, 6);
+  ctx.fill();
+
+  // Red Polish fire truck body
+  ctx.fillStyle = '#dc2626';
+  drawRoundedRect(ctx, -hl, -hw, len, wid, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#7f1d1d';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // White reflective stripe + silver equipment shutters
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(-hl + 4, -hw + 2, len - 12, 3.5);
+  ctx.fillRect(-hl + 4, hw - 5.5, len - 12, 3.5);
+  ctx.fillStyle = '#cbd5e1';
+  drawRoundedRect(ctx, -hl + 6, -hw + 7, len * 0.56, wid - 14, 3);
+  ctx.fill();
+
+  // Roof extension ladder
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 1.6;
+  ctx.strokeRect(-hl + 10, -7, len * 0.5, 14);
+  for (let rx = -hl + 14; rx < -hl + 10 + len * 0.5; rx += 7) {
+    ctx.beginPath();
+    ctx.moveTo(rx, -7);
+    ctx.lineTo(rx, 7);
+    ctx.stroke();
+  }
+
+  // Cab windshield
+  ctx.fillStyle = '#0f172a';
+  drawRoundedRect(ctx, hl * 0.56, -hw + 5, 12, wid - 10, 3);
+  ctx.fill();
+
+  // Blue roof strobe bar
+  ctx.fillStyle = flash ? 'rgba(59, 130, 246, 0.58)' : 'rgba(96, 165, 250, 0.3)';
+  ctx.beginPath();
+  ctx.arc(hl * 0.38, 0, 32, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = flash ? '#2563eb' : '#93c5fd';
+  drawRoundedRect(ctx, hl * 0.35, -hw + 6, 6, wid - 12, 2);
+  ctx.fill();
+
+  if (headlightsOn) {
+    ctx.fillStyle = 'rgba(254, 249, 195, 0.9)';
+    ctx.fillRect(hl - 2, -hw + 6, 3, 7);
+    ctx.fillRect(hl - 2, hw - 13, 3, 7);
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(15,23,42,0.94)';
+  drawRoundedRect(ctx, x - 48, y - 42, 96, 16, 5);
+  ctx.fill();
+  ctx.strokeStyle = flash ? '#60a5fa' : '#f97316';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = '#fed7aa';
+  ctx.fillText('🚒 STRAŻ POŻARNA', x, y - 30.5);
+  ctx.restore();
+}
+
+function drawAccidentSceneEntities(
+  ctx: CanvasRenderingContext2D,
+  sceneVis: AccidentSceneVisual,
+  nowSec: number,
+  headlightsOn: boolean
+) {
+  // Warning perimeter cones / flares around the crash spot
+  ctx.save();
+  const coneAngles = [0.4, 1.8, 3.5, 4.9];
+  for (const ca of coneAngles) {
+    const cx = sceneVis.x + Math.cos(ca + sceneVis.angle) * 52;
+    const cy = sceneVis.y + Math.sin(ca + sceneVis.angle) * 52;
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Emergency responder vehicles (Policja, Karetka ZRM, Straż Pożarna) + stepped-out crew
+  for (const resp of sceneVis.responders) {
+    if (resp.kind === 'police' && sceneVis.policeCalled) {
+      drawPoliceCruiser(
+        ctx,
+        {
+          active: true,
+          x: resp.x,
+          y: resp.y,
+          lane: 0,
+          angle: resp.angle,
+          sirenActive: true,
+          vehicleVariant: 'passat',
+          interceptStatusText: resp.arrived ? '🚨 POLICJA NA MIEJSCU' : '🚨 POLICJA W DRODZE',
+        },
+        nowSec,
+        true
+      );
+      if (resp.arrived) {
+        const ox = resp.x + Math.cos(resp.angle + 0.7) * 32;
+        const oy = resp.y + Math.sin(resp.angle + 0.7) * 32;
+        ctx.save();
+        ctx.fillStyle = '#1e3a8a';
+        ctx.beginPath();
+        ctx.arc(ox, oy, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = '#e2e8f0';
+        ctx.beginPath();
+        ctx.arc(ox, oy, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (resp.kind === 'ambulance' && sceneVis.ambulanceCalled) {
+      drawTopDownAmbulance(ctx, resp.x, resp.y, resp.angle, nowSec, headlightsOn || true);
+      if (resp.arrived) {
+        const px = resp.x + (sceneVis.x - resp.x) * 0.38;
+        const py = resp.y + (sceneVis.y - resp.y) * 0.38;
+        ctx.save();
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(px, py, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.arc(px, py, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (resp.kind === 'fire' && sceneVis.fireCalled) {
+      drawTopDownFireTruck(ctx, resp.x, resp.y, resp.angle, nowSec, headlightsOn || true);
+      if (resp.arrived) {
+        const fx = resp.x + (sceneVis.x - resp.x) * 0.34;
+        const fy = resp.y + (sceneVis.y - resp.y) * 0.34;
+        ctx.save();
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 7.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  // Live Eyewitnesses standing around crash perimeter
+  for (const wit of sceneVis.witnesses) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(wit.x + 1.5, wit.y + 3, 7, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = wit.shirtHex;
+    ctx.beginPath();
+    ctx.arc(wit.x, wit.y, 6.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = wit.shockedByMurder ? '#ef4444' : '#f8fafc';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle = wit.headHex;
+    ctx.beginPath();
+    ctx.arc(wit.x, wit.y, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    const bubble = wit.shockedByMurder
+      ? '😱 ZABIŁ GO! 🚨'
+      : wit.calling112
+        ? '📞 112 · Świadek'
+        : `👁️ ${wit.name}`;
+    ctx.font = '800 9px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    const bw = Math.max(66, ctx.measureText(bubble).width + 12);
+    ctx.fillStyle = wit.shockedByMurder ? 'rgba(127, 29, 29, 0.94)' : 'rgba(15, 23, 42, 0.88)';
+    drawRoundedRect(ctx, wit.x - bw / 2, wit.y - 25, bw, 15, 5);
+    ctx.fill();
+    ctx.strokeStyle = wit.shockedByMurder ? '#f87171' : 'rgba(251, 191, 36, 0.65)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = wit.shockedByMurder ? '#fecaca' : '#fef3c7';
+    ctx.fillText(bubble, wit.x, wit.y - 14.5);
+    ctx.restore();
+  }
 }
 
 function drawTopDownBikeGeometry(
@@ -5202,30 +5741,42 @@ function drawCivicAndRestaurantBuildings(
 function drawExpresswaysAndHighway(
   ctx: CanvasRenderingContext2D,
   lighting: DayNightLighting,
-  nowSec: number
+  nowSec: number,
+  visMinX = -100000,
+  visMaxX = 100000,
+  visMinY = -100000,
+  visMaxY = 100000,
+  rainIntensity = 0
 ): void {
-  // 1. AUTOSTRADA A2 (6-lane divided motorway: x: 40..44960, y: 12420..12740)
+  ensurePolishRoadTexturesLoaded();
+  // 1. AUTOSTRADA A2 (6-lane divided motorway: POLAND stretch only)
   {
     const a2RightX = A2_X_RIGHT;
     const w = a2RightX - A2_X_LEFT;
     const h = A2_Y_BOTTOM - A2_Y_TOP;
 
     // Gravel motorway embankment
-    ctx.fillStyle = '#57534e';
-    ctx.fillRect(A2_X_LEFT - 18, A2_Y_TOP - 14, w + 36, h + 28);
+    fillPolishSurface(ctx, A2_X_LEFT - 18, A2_Y_TOP - 14, w + 36, h + 28, 'gravel', visMinX, visMaxX, visMinY, visMaxY);
 
-    // Asphalt bed
-    ctx.fillStyle = '#1f2937';
-    ctx.fillRect(A2_X_LEFT, A2_Y_TOP, w, h);
+    // Realistic dark Polish motorway asphalt (no cobblestone)
+    fillPolishSurface(ctx, A2_X_LEFT, A2_Y_TOP, w, h, 'highway_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+    drawPolishRoadWearOverlay(ctx, A2_X_LEFT, A2_Y_TOP, w, h, true, 'light', visMinX, visMaxX, visMinY, visMaxY);
 
-    // Emergency shoulders (outer white solid lines)
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
-    ctx.fillRect(A2_X_LEFT, A2_Y_TOP + 10, w, 3);
-    ctx.fillRect(A2_X_LEFT, A2_Y_BOTTOM - 13, w, 3);
+    // Emergency shoulders (outer white solid lines + wide asphalt emergency lane)
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.80)';
+    ctx.fillRect(A2_X_LEFT, A2_Y_TOP + 10, w, 3.2);
+    ctx.fillRect(A2_X_LEFT, A2_Y_BOTTOM - 13.2, w, 3.2);
+    // Outer steel W-beam guardrails along Poland A2 embankment
+    const visA2X1 = Math.max(A2_X_LEFT + 20, visMinX - 40);
+    const visA2X2 = Math.min(a2RightX - 20, visMaxX + 40);
+    if (visA2X2 > visA2X1 && A2_Y_TOP <= visMaxY + 30 && A2_Y_BOTTOM >= visMinY - 30) {
+      drawPolishGuardrail(ctx, visA2X1, A2_Y_TOP - 5, visA2X2, A2_Y_TOP - 5, true);
+      drawPolishGuardrail(ctx, visA2X1, A2_Y_BOTTOM + 5, visA2X2, A2_Y_BOTTOM + 5, true);
+    }
 
     // 6-lane dashed lane separators (3 WB + 3 EB)
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.58)';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.68)';
+    ctx.lineWidth = 2.6;
     ctx.setLineDash([28, 22]);
     for (const ly of [
       (A2_WB_LANES[0] + A2_WB_LANES[1]) / 2,
@@ -5259,12 +5810,11 @@ function drawExpresswaysAndHighway(
       [63340, MAIN_REGION_X_MAX - 80],
     ];
     for (const [x1, x2] of medianSegments) {
-      if (x2 <= x1) continue;
-      ctx.fillStyle = '#365314';
+      if (x2 <= x1 || x2 < visMinX - 80 || x1 > visMaxX + 80) continue;
+      ctx.fillStyle = '#3f5c23';
       ctx.fillRect(x1, A2_Y_TOP + 140, x2 - x1, 40);
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(x1, A2_Y_TOP + 146, x2 - x1, 4);
-      ctx.fillRect(x1, A2_Y_TOP + 170, x2 - x1, 4);
+      drawPolishGuardrail(ctx, x1, A2_Y_TOP + 147, x2, A2_Y_TOP + 147, true);
+      drawPolishGuardrail(ctx, x1, A2_Y_TOP + 173, x2, A2_Y_TOP + 173, true);
     }
 
     // 1b. WESTERN AUTOSTRADA A2 EXTENSION INTO GERMANY (Berlin & west border)
@@ -6150,20 +6700,20 @@ function drawExpresswaysAndHighway(
     }
   }
 
-  // 2. WARSZAWA · TRASA WSCHODNIA (inner city connector replacing removed outer S7 highway)
+  // 2. WARSZAWA · TRASA WSCHODNIA (inner city arterial with realistic Polish asphalt & median)
   {
     const w = S7_X_RIGHT - S7_X_LEFT;
     const h = S7_Y_BOTTOM - S7_Y_TOP;
-    ctx.fillStyle = '#57534e';
-    ctx.fillRect(S7_X_LEFT - 10, S7_Y_TOP, w + 20, h);
-    ctx.fillStyle = '#242f40';
-    ctx.fillRect(S7_X_LEFT, S7_Y_TOP, w, h);
+    fillPolishSurface(ctx, S7_X_LEFT - 10, S7_Y_TOP, w + 20, h, 'gravel', visMinX, visMaxX, visMinY, visMaxY);
+    fillPolishSurface(ctx, S7_X_LEFT, S7_Y_TOP, w, h, 'expressway_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+    drawPolishRoadWearOverlay(ctx, S7_X_LEFT, S7_Y_TOP, w, h, false, 'light', visMinX, visMaxX, visMinY, visMaxY);
+    drawPolishUrbanDrainage(ctx, S7_X_LEFT, S7_Y_TOP, w, h, false, visMinX, visMaxX, visMinY, visMaxY);
 
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.65)';
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.70)';
     ctx.fillRect(S7_X_LEFT + 7, S7_Y_TOP, 2.5, h);
     ctx.fillRect(S7_X_RIGHT - 9.5, S7_Y_TOP, 2.5, h);
 
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.56)';
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.64)';
     ctx.lineWidth = 2.5;
     ctx.setLineDash([24, 18]);
     for (const lx of [6522 + MC_DX, 6678 + MC_DX]) {
@@ -6180,10 +6730,10 @@ function drawExpresswaysAndHighway(
       [1244 + MC_DY, 1676 + MC_DY],
       [1828 + MC_DY, 3416 + MC_DY],
     ]) {
-      ctx.fillStyle = '#365314';
+      ctx.fillStyle = '#3f5c23';
       ctx.fillRect(S7_X_LEFT + 124, y1, 32, y2 - y1);
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(S7_X_LEFT + 138, y1, 4, y2 - y1);
+      drawPolishGuardrail(ctx, S7_X_LEFT + 132, y1, S7_X_LEFT + 132, y2, false);
+      drawPolishGuardrail(ctx, S7_X_LEFT + 148, y1, S7_X_LEFT + 148, y2, false);
     }
 
     // Inner city street badges
@@ -6208,20 +6758,19 @@ function drawExpresswaysAndHighway(
     }
   }
 
-  // 3. DROGA EKSPRESOWA S8 (East-West 4-lane: x: 16240..29600, y: 10000..10240 — leads to Nowe Miasto)
+  // 3. DROGA EKSPRESOWA S8 (East-West 4-lane divided expressway)
   {
     const w = S8_X_RIGHT - S8_X_LEFT;
     const h = S8_Y_BOTTOM - S8_Y_TOP;
-    ctx.fillStyle = '#57534e';
-    ctx.fillRect(S8_X_LEFT, S8_Y_TOP - 12, w, h + 24);
-    ctx.fillStyle = '#242f40';
-    ctx.fillRect(S8_X_LEFT, S8_Y_TOP, w, h);
+    fillPolishSurface(ctx, S8_X_LEFT, S8_Y_TOP - 12, w, h + 24, 'gravel', visMinX, visMaxX, visMinY, visMaxY);
+    fillPolishSurface(ctx, S8_X_LEFT, S8_Y_TOP, w, h, 'expressway_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+    drawPolishRoadWearOverlay(ctx, S8_X_LEFT, S8_Y_TOP, w, h, true, 'light', visMinX, visMaxX, visMinY, visMaxY);
 
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.65)';
-    ctx.fillRect(S8_X_LEFT, S8_Y_TOP + 7, w, 2.5);
-    ctx.fillRect(S8_X_LEFT, S8_Y_BOTTOM - 9.5, w, 2.5);
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.74)';
+    ctx.fillRect(S8_X_LEFT, S8_Y_TOP + 7, w, 2.8);
+    ctx.fillRect(S8_X_LEFT, S8_Y_BOTTOM - 9.8, w, 2.8);
 
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.56)';
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.66)';
     ctx.lineWidth = 2.5;
     ctx.setLineDash([24, 18]);
     for (const ly of [S8_Y_TOP + 54, S8_Y_TOP + 186]) {
@@ -6231,6 +6780,14 @@ function drawExpresswaysAndHighway(
       ctx.stroke();
     }
     ctx.setLineDash([]);
+
+    // Outer steel guardrails along S8
+    const visS8X1 = Math.max(S8_X_LEFT + 10, visMinX - 40);
+    const visS8X2 = Math.min(S8_X_RIGHT - 10, visMaxX + 40);
+    if (visS8X2 > visS8X1 && S8_Y_TOP <= visMaxY + 30 && S8_Y_BOTTOM >= visMinY - 30) {
+      drawPolishGuardrail(ctx, visS8X1, S8_Y_TOP - 4, visS8X2, S8_Y_TOP - 4, true);
+      drawPolishGuardrail(ctx, visS8X1, S8_Y_BOTTOM + 4, visS8X2, S8_Y_BOTTOM + 4, true);
+    }
 
     // Acoustic Noise Barriers along S8 (with bird silhouettes)
     for (const [sx1, sx2] of [
@@ -6256,7 +6813,7 @@ function drawExpresswaysAndHighway(
       }
     }
 
-    // Central median barrier
+    // Central grassy median with double steel W-beam guardrails
     for (const [x1, x2] of [
       [S8_X_LEFT + 10, 9296 + MC_DX],
       [9412 + MC_DX, 11696 + MC_DX],
@@ -6265,10 +6822,11 @@ function drawExpresswaysAndHighway(
       [14562 + MC_DX, 16096 + MC_DX],
       [16224 + MC_DX, S8_X_RIGHT - 60],
     ]) {
-      ctx.fillStyle = '#365314';
+      if (x2 < visMinX - 80 || x1 > visMaxX + 80) continue;
+      ctx.fillStyle = '#3f5c23';
       ctx.fillRect(x1, S8_Y_TOP + 104, x2 - x1, 32);
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(x1, S8_Y_TOP + 118, x2 - x1, 4);
+      drawPolishGuardrail(ctx, x1, S8_Y_TOP + 111, x2, S8_Y_TOP + 111, true);
+      drawPolishGuardrail(ctx, x1, S8_Y_TOP + 129, x2, S8_Y_TOP + 129, true);
     }
 
     for (const sx of [
@@ -6304,6 +6862,22 @@ function drawExpresswaysAndHighway(
   }
 
   // 4. ŁĄCZNIK S5, DK-92, DK-50, DK-47, DW-960, FEEDERS, NOWE MIASTO ARTERIALS & COASTAL CONNECTOR ROADS
+  const REGIONAL_HORIZ_ROADS: Array<{ rect: { x: number; y: number; w: number; h: number }; swH: number; hasSidewalks: boolean }> = [
+    { rect: VILLAGE_STREET_RECT, swH: 30, hasSidewalks: true },
+    { rect: VILLAGE2_STREET_RECT, swH: 30, hasSidewalks: true },
+    { rect: VILLAGE3_STREET_RECT, swH: 30, hasSidewalks: true },
+    { rect: EAST_CITY_MAIN_AVE_RECT, swH: 38, hasSidewalks: true },
+    { rect: EAST_CITY_BLVD_RECT, swH: 38, hasSidewalks: true },
+    { rect: EAST_CITY_SOUTH_AVE_RECT, swH: 38, hasSidewalks: true },
+    { rect: INDUSTRIAL_AVE_RECT, swH: 38, hasSidewalks: true },
+    { rect: COASTAL_DW214_NORTH_RECT, swH: 38, hasSidewalks: true },
+    { rect: COASTAL_DW214_SOUTH_RECT, swH: 38, hasSidewalks: true },
+    { rect: GRYFOW_MAIN_STREET_RECT, swH: 30, hasSidewalks: true },
+    { rect: MOUNTAIN_PASS_ROAD_RECT, swH: 30, hasSidewalks: true },
+    { rect: { x: S8_X_LEFT, y: S8_Y_TOP, w: S8_X_RIGHT - S8_X_LEFT, h: S8_Y_BOTTOM - S8_Y_TOP }, swH: 14, hasSidewalks: false },
+    { rect: { x: A2_X_LEFT, y: A2_Y_TOP, w: A2_X_RIGHT - A2_X_LEFT, h: A2_Y_BOTTOM - A2_Y_TOP }, swH: 14, hasSidewalks: false },
+  ];
+
   // Roadside drainage ditches (Przydrożne rowy) along rural DK-92, DK-50, DK-47, DW-960, feeders & Rural North Link
   for (const dr of [
     DK92_RECT,
@@ -6314,15 +6888,25 @@ function drawExpresswaysAndHighway(
     VILLAGE_FEEDER_RECT,
     VILLAGE2_FEEDER_RECT,
   ]) {
-    ctx.fillStyle = '#3f6212';
-    ctx.fillRect(dr.x - 24, dr.y + 30, 12, dr.h - 60);
-    ctx.fillRect(dr.x + dr.w + 12, dr.y + 30, 12, dr.h - 60);
-    ctx.fillStyle = '#451a03';
-    ctx.fillRect(dr.x - 20, dr.y + 30, 4, dr.h - 60);
-    ctx.fillRect(dr.x + dr.w + 16, dr.y + 30, 4, dr.h - 60);
+    const ditchExcludeBands: Array<[number, number]> = REGIONAL_HORIZ_ROADS.filter(
+      (h) => h.rect.x < dr.x + dr.w + 28 && h.rect.x + h.rect.w > dr.x - 28
+    ).map((h) => [h.rect.y - h.swH - 6, h.rect.y + h.rect.h + h.swH + 6]);
+    for (const rbt of WORLD_ROUNDABOUTS) {
+      if (Math.abs(rbt.x - (dr.x + dr.w / 2)) < rbt.outerRadius + 40) {
+        ditchExcludeBands.push([rbt.y - rbt.outerRadius - 12, rbt.y + rbt.outerRadius + 12]);
+      }
+    }
+    for (const [sy, ey] of subtractAxisIntervals(dr.y + 30, dr.y + dr.h - 30, ditchExcludeBands)) {
+      ctx.fillStyle = '#3f6212';
+      ctx.fillRect(dr.x - 24, sy, 12, ey - sy);
+      ctx.fillRect(dr.x + dr.w + 12, sy, 12, ey - sy);
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(dr.x - 20, sy, 4, ey - sy);
+      ctx.fillRect(dr.x + dr.w + 16, sy, 4, ey - sy);
+    }
   }
 
-  for (const r of [
+  const REGIONAL_VERT_ROADS = [
     S5_RECT,
     DK92_RECT,
     DK50_RECT,
@@ -6337,22 +6921,109 @@ function drawExpresswaysAndHighway(
     DK47_MOUNTAIN_WEST_RECT,
     DW960_MOUNTAIN_EAST_RECT,
     MOUNTAIN_SWITCHBACK_MID_RECT,
-  ]) {
-    ctx.fillStyle = '#57534e';
-    ctx.fillRect(r.x - 10, r.y, r.w + 20, r.h);
-    ctx.fillStyle = '#27303f';
-    ctx.fillRect(r.x, r.y - 6, r.w, r.h + 12);
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.52)';
-    ctx.fillRect(r.x + 5, r.y, 2, r.h);
-    ctx.fillRect(r.x + r.w - 7, r.y, 2, r.h);
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.65)';
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([20, 16]);
-    ctx.beginPath();
-    ctx.moveTo(r.x + r.w / 2, r.y + 10);
-    ctx.lineTo(r.x + r.w / 2, r.y + r.h - 10);
-    ctx.stroke();
-    ctx.setLineDash([]);
+  ];
+
+  for (const r of REGIONAL_VERT_ROADS) {
+    const hasUrbanSidewalks =
+      r === EAST_CITY_WEST_RING_RECT ||
+      r === EAST_CITY_ARTERIAL_1_RECT ||
+      r === EAST_CITY_ARTERIAL_2_RECT ||
+      r === EAST_CITY_ARTERIAL_3_RECT ||
+      r === COASTAL_PROMENADE_CONNECTOR_1_RECT ||
+      r === COASTAL_PROMENADE_CONNECTOR_2_RECT;
+    const isVillageFeeder = r === VILLAGE_FEEDER_RECT || r === VILLAGE2_FEEDER_RECT;
+    const isExpressS5 = r === S5_RECT;
+    const crossingHoriz = REGIONAL_HORIZ_ROADS.filter(
+      (h) =>
+        h.rect.x < r.x + r.w + 34 &&
+        h.rect.x + h.rect.w > r.x - 34 &&
+        h.rect.y < r.y + r.h + 44 &&
+        h.rect.y + h.rect.h > r.y - 44
+    );
+    const sidewalkExcludes: Array<[number, number]> = crossingHoriz.map((h) => [
+      h.rect.y - h.swH,
+      h.rect.y + h.rect.h + h.swH,
+    ]);
+    const roadMarkingExcludes: Array<[number, number]> = crossingHoriz.map((h) => [
+      h.rect.y - (hasUrbanSidewalks ? 44 : 18),
+      h.rect.y + h.rect.h + (hasUrbanSidewalks ? 44 : 18),
+    ]);
+    for (const rbt of WORLD_ROUNDABOUTS) {
+      if (Math.abs(rbt.x - (r.x + r.w / 2)) < rbt.outerRadius + 40) {
+        sidewalkExcludes.push([rbt.y - rbt.outerRadius - 8, rbt.y + rbt.outerRadius + 8]);
+        roadMarkingExcludes.push([rbt.y - rbt.outerRadius - 18, rbt.y + rbt.outerRadius + 18]);
+      }
+    }
+    const vertSidewalkSegments = subtractAxisIntervals(r.y, r.y + r.h, sidewalkExcludes);
+    const vertRoadSegments = subtractAxisIntervals(r.y, r.y + r.h, roadMarkingExcludes);
+
+    if (hasUrbanSidewalks) {
+      const swW = 28;
+      for (const [sy, ey] of vertSidewalkSegments) {
+        drawPolishSidewalkVertical(ctx, r.x - swW, sy, swW, ey - sy, 'right', visMinX, visMaxX, visMinY, visMaxY);
+        drawPolishSidewalkVertical(ctx, r.x + r.w, sy, swW, ey - sy, 'left', visMinX, visMaxX, visMinY, visMaxY);
+      }
+    } else {
+      for (const [sy, ey] of vertSidewalkSegments) {
+        fillPolishSurface(ctx, r.x - 12, sy, r.w + 24, ey - sy, 'gravel', visMinX, visMaxX, visMinY, visMaxY);
+      }
+    }
+    const surfKind = isExpressS5
+      ? 'expressway_asphalt'
+      : hasUrbanSidewalks
+        ? 'urban_asphalt'
+        : isVillageFeeder
+          ? 'gravel'
+          : 'national_asphalt';
+    fillPolishSurface(ctx, r.x, r.y - 6, r.w, r.h + 12, surfKind, visMinX, visMaxX, visMinY, visMaxY);
+    if (!isVillageFeeder) {
+      for (const [sy, ey] of vertRoadSegments) {
+        drawPolishRoadWearOverlay(
+          ctx,
+          r.x,
+          sy,
+          r.w,
+          ey - sy,
+          false,
+          hasUrbanSidewalks ? 'medium' : 'light',
+          visMinX,
+          visMaxX,
+          visMinY,
+          visMaxY
+        );
+      }
+    }
+    if (hasUrbanSidewalks) {
+      for (const [sy, ey] of vertRoadSegments) {
+        drawPolishUrbanDrainage(ctx, r.x, sy, r.w, ey - sy, false, visMinX, visMaxX, visMinY, visMaxY);
+      }
+    } else if (!isVillageFeeder) {
+      for (const [sy, ey] of vertRoadSegments) {
+        const gy1 = Math.max(sy + 14, visMinY - 40);
+        const gy2 = Math.min(ey - 14, visMaxY + 40);
+        if (gy2 > gy1 && r.x <= visMaxX + 30 && r.x + r.w >= visMinX - 30) {
+          drawPolishGuardrail(ctx, r.x - 4, gy1, r.x - 4, gy2, false);
+          drawPolishGuardrail(ctx, r.x + r.w + 4, gy1, r.x + r.w + 4, gy2, false);
+        }
+      }
+    }
+    if (!isVillageFeeder) {
+      for (const [sy, ey] of vertRoadSegments) {
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.62)';
+        ctx.fillRect(r.x + 5, sy, 2.2, ey - sy);
+        ctx.fillRect(r.x + r.w - 7.2, sy, 2.2, ey - sy);
+        if (ey - sy > 24) {
+          ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([20, 16]);
+          ctx.beginPath();
+          ctx.moveTo(r.x + r.w / 2, sy + 10);
+          ctx.lineTo(r.x + r.w / 2, ey - 10);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+    }
   }
   ctx.save();
   // Green route shields with red-framed route number (S5, DK92, DK50, DK7, DK47, DW960, DW214)
@@ -6400,14 +7071,13 @@ function drawExpresswaysAndHighway(
       DW214_COASTAL_BYPASS_RECT,
       DW216_SEASIDE_PROMENADE_RECT,
     ]) {
-      ctx.fillStyle = '#57534e';
-      ctx.fillRect(ew.x, ew.y - 10, ew.w, ew.h + 20);
-      ctx.fillStyle = '#27303f';
-      ctx.fillRect(ew.x - 6, ew.y, ew.w + 12, ew.h);
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.56)';
+      fillPolishSurface(ctx, ew.x, ew.y - 10, ew.w, ew.h + 20, 'gravel', visMinX, visMaxX, visMinY, visMaxY);
+      fillPolishSurface(ctx, ew.x - 6, ew.y, ew.w + 12, ew.h, 'national_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+      drawPolishRoadWearOverlay(ctx, ew.x, ew.y, ew.w, ew.h, true, 'light', visMinX, visMaxX, visMinY, visMaxY);
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.66)';
       ctx.fillRect(ew.x, ew.y + 5, ew.w, 2.5);
       ctx.fillRect(ew.x, ew.y + ew.h - 7.5, ew.w, 2.5);
-      ctx.strokeStyle = 'rgba(248, 250, 252, 0.68)';
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.74)';
       ctx.lineWidth = 2.5;
       ctx.setLineDash([22, 18]);
       ctx.beginPath();
@@ -6426,14 +7096,13 @@ function drawExpresswaysAndHighway(
       DK58_FAR_EAST_RECT,
     ]) {
       const isExpress = ns === S11_WEST_EXPRESS_RECT || ns === S17_EAST_EXPRESS_RECT;
-      ctx.fillStyle = '#57534e';
-      ctx.fillRect(ns.x - 10, ns.y, ns.w + 20, ns.h);
-      ctx.fillStyle = isExpress ? '#242f40' : '#27303f';
-      ctx.fillRect(ns.x, ns.y - 6, ns.w, ns.h + 12);
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.56)';
+      fillPolishSurface(ctx, ns.x - 12, ns.y, ns.w + 24, ns.h, 'gravel', visMinX, visMaxX, visMinY, visMaxY);
+      fillPolishSurface(ctx, ns.x, ns.y - 6, ns.w, ns.h + 12, isExpress ? 'expressway_asphalt' : 'national_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+      drawPolishRoadWearOverlay(ctx, ns.x, ns.y, ns.w, ns.h, false, 'light', visMinX, visMaxX, visMinY, visMaxY);
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.66)';
       ctx.fillRect(ns.x + 6, ns.y, 2.5, ns.h);
       ctx.fillRect(ns.x + ns.w - 8.5, ns.y, 2.5, ns.h);
-      ctx.strokeStyle = 'rgba(248, 250, 252, 0.65)';
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
       ctx.lineWidth = 2.5;
       ctx.setLineDash([22, 18]);
       if (isExpress) {
@@ -6443,27 +7112,44 @@ function drawExpresswaysAndHighway(
           ctx.lineTo(lx, ns.y + ns.h - 20);
           ctx.stroke();
         }
+        ctx.setLineDash([]);
+        // Physical grassy central median & double steel guardrails on S11/S17
+        const cy1 = Math.max(ns.y + 40, visMinY - 40);
+        const cy2 = Math.min(ns.y + ns.h - 40, visMaxY + 40);
+        if (cy2 > cy1 && ns.x <= visMaxX + 40 && ns.x + ns.w >= visMinX - 40) {
+          const midX = ns.x + ns.w / 2;
+          ctx.fillStyle = '#3f5c23';
+          ctx.fillRect(midX - 10, cy1, 20, cy2 - cy1);
+          drawPolishGuardrail(ctx, midX - 5, cy1, midX - 5, cy2, false);
+          drawPolishGuardrail(ctx, midX + 5, cy1, midX + 5, cy2, false);
+          drawPolishGuardrail(ctx, ns.x - 4, cy1, ns.x - 4, cy2, false);
+          drawPolishGuardrail(ctx, ns.x + ns.w + 4, cy1, ns.x + ns.w + 4, cy2, false);
+        }
       } else {
         ctx.beginPath();
         ctx.moveTo(ns.x + ns.w / 2, ns.y + 14);
         ctx.lineTo(ns.x + ns.w / 2, ns.y + ns.h - 14);
         ctx.stroke();
+        ctx.setLineDash([]);
       }
-      ctx.setLineDash([]);
     }
 
     // NEW Yellow North Link Road DW-544 (DW-214 <-> DK-15)
     for (const seg of NEW_NORTH_LINK_RECTS) {
       const isHoriz = seg.w >= seg.h;
-      ctx.fillStyle = '#78716c';
-      ctx.fillRect(
+      fillPolishSurface(
+        ctx,
         isHoriz ? seg.x - 6 : seg.x - 12,
         isHoriz ? seg.y - 12 : seg.y - 6,
         isHoriz ? seg.w + 12 : seg.w + 24,
-        isHoriz ? seg.h + 24 : seg.h + 12
+        isHoriz ? seg.h + 24 : seg.h + 12,
+        'gravel',
+        visMinX,
+        visMaxX,
+        visMinY,
+        visMaxY
       );
-      ctx.fillStyle = '#27303f';
-      ctx.fillRect(seg.x, seg.y, seg.w, seg.h);
+      fillPolishSurface(ctx, seg.x, seg.y, seg.w, seg.h, 'national_asphalt', visMinX, visMaxX, visMinY, visMaxY);
       ctx.fillStyle = 'rgba(250, 204, 21, 0.85)';
       if (isHoriz) {
         ctx.fillRect(seg.x, seg.y + 6, seg.w, 3);
@@ -6949,25 +7635,27 @@ function drawExpresswaysAndHighway(
     }
   }
 
-  // Rural North Link connecting Wieś Lipowa (DK-92) <-> Wieś Brzozówka (narrower rural asphalt + roadside ditches!)
+  // Rural North Link connecting Wieś Lipowa (DK-92) <-> Wieś Brzozówka (narrower rural asphalt + pedestrian path + roadside ditches!)
   {
     const rl = RURAL_NORTH_LINK_RECT;
     ctx.fillStyle = '#3f6212';
-    ctx.fillRect(rl.x + 20, rl.y - 24, rl.w - 40, 12);
+    ctx.fillRect(rl.x + 20, rl.y - 40, rl.w - 40, 12);
     ctx.fillRect(rl.x + 20, rl.y + rl.h + 12, rl.w - 40, 12);
     ctx.fillStyle = '#451a03';
-    ctx.fillRect(rl.x + 20, rl.y - 20, rl.w - 40, 4);
+    ctx.fillRect(rl.x + 20, rl.y - 36, rl.w - 40, 4);
     ctx.fillRect(rl.x + 20, rl.y + rl.h + 16, rl.w - 40, 4);
 
-    ctx.fillStyle = '#6b655c';
-    ctx.fillRect(rl.x, rl.y - 8, rl.w, rl.h + 16);
-    ctx.fillStyle = '#2b3342';
-    ctx.fillRect(rl.x, rl.y + 12, rl.w, rl.h - 24);
-    ctx.fillStyle = 'rgba(248,250,252,0.68)';
-    ctx.fillRect(rl.x, rl.y + 16, rl.w, 2.5);
-    ctx.fillRect(rl.x, rl.y + rl.h - 18.5, rl.w, 2.5);
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
-    ctx.lineWidth = 2.5;
+    // Pedestrian sidewalk / ciąg pieszy along north edge of rural connector (Image 1 texture)
+    drawPolishSidewalkHorizontal(ctx, rl.x + 12, rl.y - 24, rl.w - 24, 20, 'bottom', visMinX, visMaxX, visMinY, visMaxY, true);
+
+    fillPolishSurface(ctx, rl.x, rl.y - 4, rl.w, rl.h + 12, 'gravel', visMinX, visMaxX, visMinY, visMaxY);
+    fillPolishSurface(ctx, rl.x, rl.y + 12, rl.w, rl.h - 24, 'worn_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+    drawPolishRoadWearOverlay(ctx, rl.x, rl.y + 12, rl.w, rl.h - 24, true, 'heavy', visMinX, visMaxX, visMinY, visMaxY);
+    ctx.fillStyle = 'rgba(248,250,252,0.58)';
+    ctx.fillRect(rl.x, rl.y + 16, rl.w, 2.2);
+    ctx.fillRect(rl.x, rl.y + rl.h - 18.2, rl.w, 2.2);
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.62)';
+    ctx.lineWidth = 2.4;
     ctx.setLineDash([20, 16]);
     ctx.beginPath();
     ctx.moveTo(rl.x + 12, rl.y + rl.h / 2);
@@ -6979,11 +7667,11 @@ function drawExpresswaysAndHighway(
   // 5. VILLAGE ROADWAYS, NOWE MIASTO AVENUES, INDUSTRIAL AVE, COASTAL DW-214, GRYFÓW-ZDRÓJ & MOUNTAIN PASS
   for (const vs of [VILLAGE_STREET_RECT, VILLAGE2_STREET_RECT, VILLAGE3_STREET_RECT]) {
     ctx.fillStyle = '#3f6212';
-    ctx.fillRect(vs.x + 40, vs.y - 46, vs.w - 80, 10);
-    ctx.fillRect(vs.x + 40, vs.y + vs.h + 36, vs.w - 80, 10);
+    ctx.fillRect(vs.x + 40, vs.y - 52, vs.w - 80, 10);
+    ctx.fillRect(vs.x + 40, vs.y + vs.h + 42, vs.w - 80, 10);
     ctx.fillStyle = '#451a03';
-    ctx.fillRect(vs.x + 40, vs.y - 43, vs.w - 80, 4);
-    ctx.fillRect(vs.x + 40, vs.y + vs.h + 39, vs.w - 80, 4);
+    ctx.fillRect(vs.x + 40, vs.y - 49, vs.w - 80, 4);
+    ctx.fillRect(vs.x + 40, vs.y + vs.h + 45, vs.w - 80, 4);
   }
   for (const vs of [
     VILLAGE_STREET_RECT,
@@ -7004,22 +7692,93 @@ function drawExpresswaysAndHighway(
       vs === VILLAGE3_STREET_RECT ||
       vs === GRYFOW_MAIN_STREET_RECT ||
       vs === MOUNTAIN_PASS_ROAD_RECT;
-    ctx.fillStyle = isVillageRoad ? '#94a3b8' : '#cbd5e1';
-    ctx.fillRect(vs.x, vs.y - (isVillageRoad ? 22 : 32), vs.w, isVillageRoad ? 22 : 32);
-    ctx.fillRect(vs.x, vs.y + vs.h, vs.w, isVillageRoad ? 22 : 32);
-    ctx.fillStyle = '#27303f';
-    ctx.fillRect(vs.x, vs.y + (isVillageRoad ? 8 : 0), vs.w, vs.h - (isVillageRoad ? 16 : 0));
-    ctx.fillStyle = 'rgba(248,250,252,0.58)';
-    ctx.fillRect(vs.x, vs.y + (isVillageRoad ? 12 : 5), vs.w, 2.5);
-    ctx.fillRect(vs.x, vs.y + vs.h - (isVillageRoad ? 14.5 : 7.5), vs.w, 2.5);
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([20, 16]);
-    ctx.beginPath();
-    ctx.moveTo(vs.x + 20, vs.y + vs.h / 2);
-    ctx.lineTo(vs.x + vs.w - 20, vs.y + vs.h / 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    const isIndustrial = vs === INDUSTRIAL_AVE_RECT;
+    const isHistoricMarketRoad = vs === GRYFOW_MAIN_STREET_RECT;
+    const swH = isVillageRoad ? 30 : 38;
+    const crossingVerts = [WEST_RING_RECT, ...REGIONAL_VERT_ROADS].filter(
+      (vr) => vr.x < vs.x + vs.w + 36 && vr.x + vr.w > vs.x - 36 && vr.y < vs.y + vs.h + 44 && vr.y + vr.h > vs.y - 44
+    );
+    const northCutBands: Array<[number, number]> = crossingVerts
+      .filter((vr) => vr.y < vs.y - 4)
+      .map((vr) => [vr.x, vr.x + vr.w]);
+    const southCutBands: Array<[number, number]> = crossingVerts
+      .filter((vr) => vr.y + vr.h > vs.y + vs.h + 4)
+      .map((vr) => [vr.x, vr.x + vr.w]);
+    const roadCutBands: Array<[number, number]> = crossingVerts.map((vr) => [vr.x - 42, vr.x + vr.w + 42]);
+    for (const rbt of WORLD_ROUNDABOUTS) {
+      if (Math.abs(rbt.y - (vs.y + vs.h / 2)) < rbt.outerRadius + 40) {
+        northCutBands.push([rbt.x - rbt.outerRadius - 8, rbt.x + rbt.outerRadius + 8]);
+        southCutBands.push([rbt.x - rbt.outerRadius - 8, rbt.x + rbt.outerRadius + 8]);
+        roadCutBands.push([rbt.x - rbt.outerRadius - 18, rbt.x + rbt.outerRadius + 18]);
+      }
+    }
+    if (vs === INDUSTRIAL_AVE_RECT) {
+      roadCutBands.push([WEST_RING_RECT.x - 16, WEST_RING_RECT.x + WEST_RING_RECT.w + 16]);
+    }
+    const northSidewalkSpans = subtractAxisIntervals(vs.x, vs.x + vs.w, northCutBands);
+    const southSidewalkSpans = subtractAxisIntervals(vs.x, vs.x + vs.w, southCutBands);
+    const horizRoadSpans = subtractAxisIntervals(vs.x, vs.x + vs.w, roadCutBands);
+
+    for (const [sx, ex] of northSidewalkSpans) {
+      drawPolishSidewalkHorizontal(ctx, sx, vs.y - swH, ex - sx, swH, 'bottom', visMinX, visMaxX, visMinY, visMaxY, true);
+    }
+    for (const [sx, ex] of southSidewalkSpans) {
+      drawPolishSidewalkHorizontal(ctx, sx, vs.y + vs.h, ex - sx, swH, 'top', visMinX, visMaxX, visMinY, visMaxY, true);
+    }
+
+    const ry = vs.y + (isVillageRoad ? 8 : 0);
+    const rh = vs.h - (isVillageRoad ? 16 : 0);
+    const surface = isHistoricMarketRoad
+      ? 'cobble_granite'
+      : isIndustrial
+        ? 'concrete_slabs'
+        : isVillageRoad
+          ? 'worn_asphalt'
+          : 'urban_asphalt';
+    fillPolishSurface(ctx, vs.x, ry, vs.w, rh, surface, visMinX, visMaxX, visMinY, visMaxY);
+    if (!isHistoricMarketRoad && !isIndustrial) {
+      for (const [sx, ex] of horizRoadSpans) {
+        drawPolishRoadWearOverlay(
+          ctx,
+          sx,
+          ry,
+          ex - sx,
+          rh,
+          true,
+          isVillageRoad ? 'heavy' : 'medium',
+          visMinX,
+          visMaxX,
+          visMinY,
+          visMaxY
+        );
+      }
+    }
+    if (!isVillageRoad && !isIndustrial) {
+      for (const [sx, ex] of horizRoadSpans) {
+        drawPolishUrbanDrainage(ctx, sx, ry, ex - sx, rh, true, visMinX, visMaxX, visMinY, visMaxY);
+      }
+    }
+    if (!isHistoricMarketRoad) {
+      ctx.fillStyle = isIndustrial ? 'rgba(248,250,252,0.52)' : 'rgba(248,250,252,0.62)';
+      for (const [sx, ex] of northSidewalkSpans) {
+        ctx.fillRect(sx, vs.y + (isVillageRoad ? 12 : 5), ex - sx, 2.5);
+      }
+      for (const [sx, ex] of southSidewalkSpans) {
+        ctx.fillRect(sx, vs.y + vs.h - (isVillageRoad ? 14.5 : 7.5), ex - sx, 2.5);
+      }
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([20, 16]);
+      for (const [sx, ex] of horizRoadSpans) {
+        if (ex - sx > 28) {
+          ctx.beginPath();
+          ctx.moveTo(sx + 12, vs.y + vs.h / 2);
+          ctx.lineTo(ex - 12, vs.y + vs.h / 2);
+          ctx.stroke();
+        }
+      }
+      ctx.setLineDash([]);
+    }
   }
 
   // ZATOCZKI PRZYDROŻNE (Roadside Lay-bys / Zatoczki kontroli i postoju)
@@ -7040,58 +7799,156 @@ function drawExpresswaysAndHighway(
     ctx.restore();
   }
 
-  // Clean asphalt intersection boxes so sidewalks NEVER cut across north-south arterials or expressway merges
-  ctx.fillStyle = '#27303f';
-  ctx.fillRect(S8_X_RIGHT - 18, S8_Y_TOP, 36, S8_Y_BOTTOM - S8_Y_TOP);
-  ctx.fillRect(EAST_CITY_WEST_RING_RECT.x, S8_Y_TOP, EAST_CITY_WEST_RING_RECT.w, S8_Y_BOTTOM - S8_Y_TOP);
+  // Clean textured asphalt intersection boxes so sidewalks NEVER cut across north-south arterials or expressway merges
+  fillPolishSurface(ctx, S8_X_RIGHT - 18, S8_Y_TOP, 36, S8_Y_BOTTOM - S8_Y_TOP, 'expressway_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+  fillPolishSurface(ctx, EAST_CITY_WEST_RING_RECT.x, S8_Y_TOP, EAST_CITY_WEST_RING_RECT.w, S8_Y_BOTTOM - S8_Y_TOP, 'expressway_asphalt', visMinX, visMaxX, visMinY, visMaxY);
   for (const art of [
     EAST_CITY_WEST_RING_RECT,
     EAST_CITY_ARTERIAL_1_RECT,
     EAST_CITY_ARTERIAL_2_RECT,
     EAST_CITY_ARTERIAL_3_RECT,
+  ]) {
+    // T-junction at Main Ave (south arm only — keep north sidewalk unbroken!)
+    fillPolishSurface(ctx, art.x, EAST_CITY_MAIN_AVE_RECT.y, art.w, EAST_CITY_MAIN_AVE_RECT.h + 38, 'urban_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+    fillPolishSurface(ctx, art.x, EAST_CITY_BLVD_RECT.y - 38, art.w, EAST_CITY_BLVD_RECT.h + 76, 'urban_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+  }
+  for (const art of [
     COASTAL_PROMENADE_CONNECTOR_1_RECT,
     COASTAL_PROMENADE_CONNECTOR_2_RECT,
   ]) {
-    ctx.fillRect(art.x, EAST_CITY_MAIN_AVE_RECT.y - 34, art.w, EAST_CITY_MAIN_AVE_RECT.h + 68);
-    ctx.fillRect(art.x, EAST_CITY_BLVD_RECT.y - 34, art.w, EAST_CITY_BLVD_RECT.h + 68);
+    fillPolishSurface(ctx, art.x, COASTAL_DW214_NORTH_RECT.y - 38, art.w, COASTAL_DW214_NORTH_RECT.h + 76, 'urban_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+    fillPolishSurface(ctx, art.x, COASTAL_DW214_SOUTH_RECT.y - 38, art.w, COASTAL_DW214_SOUTH_RECT.h + 76, 'urban_asphalt', visMinX, visMaxX, visMinY, visMaxY);
   }
-  ctx.fillRect(
+  fillPolishSurface(
+    ctx,
     EAST_CITY_WEST_RING_RECT.x,
-    EAST_CITY_SOUTH_AVE_RECT.y - 34,
+    EAST_CITY_SOUTH_AVE_RECT.y - 38,
     EAST_CITY_WEST_RING_RECT.w,
-    EAST_CITY_SOUTH_AVE_RECT.h + 34
+    EAST_CITY_SOUTH_AVE_RECT.h + 38,
+    'urban_asphalt',
+    visMinX,
+    visMaxX,
+    visMinY,
+    visMaxY
   );
   for (const art of [EAST_CITY_ARTERIAL_1_RECT, EAST_CITY_ARTERIAL_2_RECT, EAST_CITY_ARTERIAL_3_RECT]) {
-    ctx.fillRect(art.x, EAST_CITY_SOUTH_AVE_RECT.y - 34, art.w, EAST_CITY_SOUTH_AVE_RECT.h + 68);
+    fillPolishSurface(ctx, art.x, EAST_CITY_SOUTH_AVE_RECT.y - 38, art.w, EAST_CITY_SOUTH_AVE_RECT.h + 76, 'urban_asphalt', visMinX, visMaxX, visMinY, visMaxY);
   }
-  ctx.fillRect(VILLAGE_FEEDER_RECT.x, VILLAGE_STREET_RECT.y, VILLAGE_FEEDER_RECT.w, VILLAGE_STREET_RECT.h + 36);
-  ctx.fillRect(VILLAGE2_FEEDER_RECT.x, VILLAGE2_STREET_RECT.y, VILLAGE2_FEEDER_RECT.w, VILLAGE2_STREET_RECT.h + 36);
-  ctx.fillRect(DK92_RECT.x, VILLAGE_STREET_RECT.y - 4, DK92_RECT.w, VILLAGE_STREET_RECT.h + 40);
-  ctx.fillRect(DK50_RECT.x, VILLAGE2_STREET_RECT.y, DK50_RECT.w, VILLAGE2_STREET_RECT.h + 36);
-  ctx.fillRect(DK50_RECT.x, VILLAGE3_STREET_RECT.y - 34, DK50_RECT.w, VILLAGE3_STREET_RECT.h + 68);
-  ctx.fillRect(
+  fillPolishSurface(ctx, VILLAGE_FEEDER_RECT.x, VILLAGE_STREET_RECT.y, VILLAGE_FEEDER_RECT.w, VILLAGE_STREET_RECT.h + 36, 'gravel', visMinX, visMaxX, visMinY, visMaxY);
+  fillPolishSurface(ctx, VILLAGE2_FEEDER_RECT.x, VILLAGE2_STREET_RECT.y, VILLAGE2_FEEDER_RECT.w, VILLAGE2_STREET_RECT.h + 36, 'gravel', visMinX, visMaxX, visMinY, visMaxY);
+  fillPolishSurface(ctx, DK92_RECT.x, VILLAGE_STREET_RECT.y - 4, DK92_RECT.w, VILLAGE_STREET_RECT.h + 40, 'national_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+  fillPolishSurface(ctx, DK50_RECT.x, VILLAGE2_STREET_RECT.y, DK50_RECT.w, VILLAGE2_STREET_RECT.h + 36, 'national_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+  fillPolishSurface(ctx, DK50_RECT.x, VILLAGE3_STREET_RECT.y - 34, DK50_RECT.w, VILLAGE3_STREET_RECT.h + 68, 'national_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+  fillPolishSurface(
+    ctx,
     EAST_CITY_ARTERIAL_1_RECT.x,
     VILLAGE3_STREET_RECT.y - 34,
     EAST_CITY_ARTERIAL_1_RECT.w,
-    VILLAGE3_STREET_RECT.h + 68
+    VILLAGE3_STREET_RECT.h + 68,
+    'urban_asphalt',
+    visMinX,
+    visMaxX,
+    visMinY,
+    visMaxY
   );
   // Clear intersections for Industrial Ave, Gryfów-Zdrój & Mountain Pass
-  ctx.fillRect(WEST_RING_RECT.x, INDUSTRIAL_AVE_RECT.y - 34, WEST_RING_RECT.w, INDUSTRIAL_AVE_RECT.h + 68);
-  ctx.fillRect(S5_RECT.x, INDUSTRIAL_AVE_RECT.y - 34, S5_RECT.w, INDUSTRIAL_AVE_RECT.h + 68);
+  fillPolishSurface(ctx, WEST_RING_RECT.x, INDUSTRIAL_AVE_RECT.y - 38, WEST_RING_RECT.w, INDUSTRIAL_AVE_RECT.h + 76, 'national_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+  fillPolishSurface(ctx, S5_RECT.x, INDUSTRIAL_AVE_RECT.y - 38, S5_RECT.w, INDUSTRIAL_AVE_RECT.h + 76, 'expressway_asphalt', visMinX, visMaxX, visMinY, visMaxY);
   for (const mtnNs of [DK47_MOUNTAIN_WEST_RECT, MOUNTAIN_SWITCHBACK_MID_RECT, DW960_MOUNTAIN_EAST_RECT]) {
-    ctx.fillRect(mtnNs.x, GRYFOW_MAIN_STREET_RECT.y - 34, mtnNs.w, GRYFOW_MAIN_STREET_RECT.h + 68);
-    ctx.fillRect(mtnNs.x, MOUNTAIN_PASS_ROAD_RECT.y - 34, mtnNs.w, MOUNTAIN_PASS_ROAD_RECT.h + 68);
+    fillPolishSurface(ctx, mtnNs.x, GRYFOW_MAIN_STREET_RECT.y - 34, mtnNs.w, GRYFOW_MAIN_STREET_RECT.h + 68, 'cobble_granite', visMinX, visMaxX, visMinY, visMaxY);
+    fillPolishSurface(ctx, mtnNs.x, MOUNTAIN_PASS_ROAD_RECT.y - 34, mtnNs.w, MOUNTAIN_PASS_ROAD_RECT.h + 68, 'national_asphalt', visMinX, visMaxX, visMinY, visMaxY);
+  }
+
+  // Varied Junction Topologies: rounded curb aprons, channelized islands (P-21), T/Y/skewed accents, grade-separated ramps
+  for (const top of ROAD_JUNCTION_TOPOLOGIES) {
+    if (
+      top.x + top.halfW + 180 < visMinX ||
+      top.x - top.halfW - 180 > visMaxX ||
+      top.y + top.halfH + 180 < visMinY ||
+      top.y - top.halfH - 180 > visMaxY
+    ) {
+      continue;
+    }
+    if (top.kind === 'roundabout') continue;
+    ctx.save();
+    ctx.translate(top.x, top.y);
+    // Corner curb fillets smoothing rectangular intersection transitions (only on existing intersection corners!)
+    const hasNorthCorner = top.arms.includes('N') && !NO_NORTH_ARM_JUNCTION_IDS.has(top.id);
+    const hasSouthCorner = top.arms.includes('S') && !NO_SOUTH_ARM_JUNCTION_IDS.has(top.id);
+    const hasWestCorner = top.arms.includes('W');
+    const hasEastCorner = top.arms.includes('E');
+    const rFill = Math.min(28, top.cornerRadiusPx);
+    if (rFill >= 12) {
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.34)';
+      ctx.lineWidth = 2.0;
+      const hw = top.halfW;
+      const hh = top.halfH;
+      const corners: Array<[number, number]> = [];
+      if (hasWestCorner && hasNorthCorner) corners.push([-1, -1]);
+      if (hasEastCorner && hasNorthCorner) corners.push([1, -1]);
+      if (hasWestCorner && hasSouthCorner) corners.push([-1, 1]);
+      if (hasEastCorner && hasSouthCorner) corners.push([1, 1]);
+      for (const [cxS, cyS] of corners) {
+        ctx.beginPath();
+        ctx.moveTo(cxS * (hw + rFill), cyS * hh);
+        ctx.quadraticCurveTo(cxS * hw, cyS * hh, cxS * hw, cyS * (hh + rFill));
+        ctx.stroke();
+      }
+    }
+    // Channelized islands (P-21 chevron separators) on major expressway / arterial nodes
+    if (top.hasChannelizingIsland) {
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+      ctx.lineWidth = 1.6;
+      for (const side of [-1, 1]) {
+        const ix = side * (top.halfW + 46);
+        drawRoundedRect(ctx, ix - 18, -6, 36, 12, 5);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    if (top.kind === 'skewed_junction' || top.kind === 'y_junction') {
+      const skewRad = ((top.skewAngleDeg ?? 18) * Math.PI) / 180;
+      ctx.rotate(skewRad * 0.5);
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.28)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.moveTo(-top.halfW * 0.85, 0);
+      ctx.lineTo(top.halfW * 0.85, 0);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (top.kind === 'grade_separated_ramp') {
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.35)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-top.halfW, -top.halfH * 0.65);
+      ctx.bezierCurveTo(-20, -top.halfH * 0.65, 20, top.halfH * 0.65, top.halfW, top.halfH * 0.65);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // FORMER ROUNDABOUTS CONVERTED TO FLAT SIGNALIZED INTERSECTION APRONS (zero circular islands!)
   for (const jn of FORMER_ROUNDABOUT_JUNCTIONS) {
+    if (
+      jn.x + jn.outerRadius + 40 < visMinX ||
+      jn.x - jn.outerRadius - 40 > visMaxX ||
+      jn.y + jn.outerRadius + 40 < visMinY ||
+      jn.y - jn.outerRadius - 40 > visMaxY
+    ) {
+      continue;
+    }
     ctx.save();
     ctx.translate(jn.x, jn.y);
     const half = Math.round(jn.outerRadius * 0.92);
-    // Flat rectangular asphalt junction pad
-    ctx.fillStyle = '#242f40';
+    // Flat rectangular textured asphalt junction pad
     drawRoundedRect(ctx, -half, -half, half * 2, half * 2, 18);
-    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    fillPolishSurface(ctx, -half, -half, half * 2, half * 2, 'urban_asphalt');
+    ctx.restore();
     // Subtle corner curb arcs
     ctx.strokeStyle = 'rgba(203, 213, 225, 0.55)';
     ctx.lineWidth = 2.2;
@@ -7111,24 +7968,172 @@ function drawExpresswaysAndHighway(
     ctx.restore();
   }
 
-  // Dirt Farm Track (Droga Polna w Lipowej — S8 connector + east-west loop to DK-92)
+  // OPERATIONAL POLISH ROUNDABOUTS (Ronda z wyspą środkową, pierścieniem granitowym, P-13 i znakami C-12 + A-7)
+  for (const rbt of WORLD_ROUNDABOUTS) {
+    if (
+      rbt.x + rbt.outerRadius + 110 < visMinX ||
+      rbt.x - rbt.outerRadius - 110 > visMaxX ||
+      rbt.y + rbt.outerRadius + 110 < visMinY ||
+      rbt.y - rbt.outerRadius - 110 > visMaxY
+    ) {
+      continue;
+    }
+    ctx.save();
+    ctx.translate(rbt.x, rbt.y);
+
+    // Outer flared asphalt carriageway ring
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, rbt.outerRadius + 6, 0, Math.PI * 2);
+    ctx.clip();
+    fillPolishSurface(
+      ctx,
+      -(rbt.outerRadius + 8),
+      -(rbt.outerRadius + 8),
+      (rbt.outerRadius + 8) * 2,
+      (rbt.outerRadius + 8) * 2,
+      'urban_asphalt'
+    );
+    ctx.restore();
+
+    // Outer circular curb ring (openings blend cleanly at 4 cardinal arms)
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+    ctx.lineWidth = 2.6;
+    for (let q = 0; q < 4; q++) {
+      const a0 = q * (Math.PI / 2) + 0.38;
+      const a1 = (q + 1) * (Math.PI / 2) - 0.38;
+      ctx.beginPath();
+      ctx.arc(0, 0, rbt.outerRadius, a0, a1);
+      ctx.stroke();
+    }
+
+    // Circulatory dashed lane divider + subtle counterclockwise direction arrows
+    const midR = (rbt.islandRadius + 14 + rbt.outerRadius) * 0.5;
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.52)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([12, 12]);
+    ctx.beginPath();
+    ctx.arc(0, 0, midR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.62)';
+    ctx.font = '900 13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let k = 0; k < 4; k++) {
+      const a = k * (Math.PI / 2) + Math.PI / 4;
+      ctx.save();
+      ctx.rotate(a);
+      ctx.translate(0, -midR);
+      ctx.fillText('↺', 0, 0);
+      ctx.restore();
+    }
+
+    // Raised granite / cobblestone mountable truck apron around central island
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(0, 0, rbt.islandRadius + 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    // Central landscaped green island with decorative ornamental tree/flower ring
+    const grassGrad = ctx.createRadialGradient(-8, -8, 6, 0, 0, rbt.islandRadius);
+    grassGrad.addColorStop(0, '#22c55e');
+    grassGrad.addColorStop(0.75, '#15803d');
+    grassGrad.addColorStop(1, '#166534');
+    ctx.fillStyle = grassGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, rbt.islandRadius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    // Center ornamental shrub + C-12 blue circle badge
+    ctx.fillStyle = '#1e3a8a';
+    ctx.beginPath();
+    ctx.arc(0, 0, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 12px sans-serif';
+    ctx.fillText('↺', 0, 0.5);
+
+    // P-13 Yield shark-tooth lines + A-7/C-12 signage at all 4 entries
+    const barR = rbt.outerRadius - 4;
+    for (const [bx, by, rot] of [
+      [-barR, 24, 0],
+      [barR, -24, Math.PI],
+      [-24, -barR, Math.PI / 2],
+      [24, barR, -Math.PI / 2],
+    ] as const) {
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(rot);
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+      for (let ty = -14; ty <= 14; ty += 9) {
+        ctx.beginPath();
+        ctx.moveTo(0, ty - 3.5);
+        ctx.lineTo(0, ty + 3.5);
+        ctx.lineTo(7, ty);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  // P-12 white STOP bars & pavement "STOP" stencils on controlled minor approaches (`stop_b20`)
+  for (const app of ROAD_CONTROLLED_APPROACHES) {
+    if (app.signKind !== 'stop_b20') continue;
+    if (
+      app.stopX + 120 < visMinX ||
+      app.stopX - 120 > visMaxX ||
+      app.stopY + 120 < visMinY ||
+      app.stopY - 120 > visMaxY
+    ) {
+      continue;
+    }
+    ctx.save();
+    ctx.translate(app.stopX, app.stopY);
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
+    if (app.axis === 'ew') {
+      ctx.fillRect(-3, -24, 6, 48);
+      ctx.font = '900 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.78)';
+      ctx.fillText('STOP', -app.dir * 26, 0);
+    } else {
+      ctx.fillRect(-24, -3, 48, 6);
+      ctx.font = '900 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.78)';
+      ctx.fillText('STOP', 0, -app.dir * 22);
+    }
+    ctx.restore();
+  }
+
+  // Dirt Farm Track (Droga Polna / Gruntowa w Lipowej — authentic wheel ruts, center grass & mud when raining)
   {
     const dr = VILLAGE_DIRT_ROAD_RECT;
     const dc = VILLAGE_DIRT_CONNECTOR_RECT;
-    ctx.fillStyle = '#926c44';
-    ctx.fillRect(dc.x, dc.y, dc.w, dc.h);
-    drawRoundedRect(ctx, dr.x, dr.y, dr.w, dr.h, 14);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(120, 75, 34, 0.55)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(dc.x + 22, dc.y + 8);
-    ctx.lineTo(dc.x + 22, dr.y + dr.h - 24);
-    ctx.lineTo(dr.x + dr.w - 10, dr.y + dr.h - 24);
-    ctx.moveTo(dc.x + dc.w - 22, dc.y + 8);
-    ctx.lineTo(dc.x + dc.w - 22, dr.y + 24);
-    ctx.lineTo(dr.x + dr.w - 10, dr.y + 24);
-    ctx.stroke();
+    drawPolishDirtRoad(ctx, dc.x, dc.y, dc.w, dc.h, false);
+    drawPolishDirtRoad(ctx, dr.x, dr.y, dr.w, dr.h, true);
+    if (rainIntensity > 0.15) {
+      const mudAlpha = Math.min(0.42, rainIntensity * 0.4);
+      ctx.fillStyle = `rgba(62, 42, 22, ${mudAlpha})`;
+      ctx.fillRect(dc.x, dc.y, dc.w, dc.h);
+      ctx.fillRect(dr.x, dr.y, dr.w, dr.h);
+    }
   }
 
   // PRZEJAZDY KOLEJOWE (Railway Level Crossings z krzyżem św. Andrzeja i biało-czerwonymi rogatkami)
@@ -8049,12 +9054,6 @@ function drawRoadSpeedSigns(
 
   for (const es of POLISH_EXTRA_VERTICAL_SIGNS) {
     drawSmallVerticalSign(es.x, es.y, es.kind, es.value, es.plate);
-  }
-  // Place fluorescent D-6 pedestrian crossing signs right beside EVERY city crosswalk!
-  for (const cx of CROSSWALK_XS) {
-    drawSmallVerticalSign(cx - 34, STREET_Y_TOP - 8, 'd6_pedestrian');
-    drawSmallVerticalSign(cx + 34, STREET_Y_BOTTOM + 8, 'd6_pedestrian');
-    drawSmallVerticalSign(cx - 32, SOUTH_BLVD_Y_TOP - 8, 'd6_pedestrian');
   }
 
   // =========================================================================
@@ -9532,14 +10531,18 @@ function drawVillageAndCountryside(
   // =========================================================================
   {
     const gm = GRYFOW_MARKET_RECT;
-    ctx.fillStyle = '#334155';
-    drawRoundedRect(ctx, gm.x - 40, gm.y - 30, gm.w + 80, gm.h + 60, 14);
-    ctx.fill();
-    ctx.fillStyle = '#78350f';
+    // Outer stone border & historic granite cobblestone market square (Rynek Zdrojowy — NO flat asphalt!)
+    fillPolishSurface(ctx, gm.x - 40, gm.y - 30, gm.w + 80, gm.h + 60, 'sidewalk_paving');
+    ctx.save();
     drawRoundedRect(ctx, gm.x, gm.y, gm.w, gm.h, 12);
-    ctx.fill();
-    ctx.strokeStyle = '#f59e0b';
+    ctx.clip();
+    fillPolishSurface(ctx, gm.x, gm.y, gm.w, gm.h, 'cobble_granite');
+    ctx.fillStyle = 'rgba(40, 32, 24, 0.25)';
+    ctx.fillRect(gm.x, gm.y, gm.w, gm.h);
+    ctx.restore();
+    ctx.strokeStyle = '#d97706';
     ctx.lineWidth = 3;
+    drawRoundedRect(ctx, gm.x, gm.y, gm.w, gm.h, 12);
     ctx.stroke();
     ctx.fillStyle = '#fef3c7';
     ctx.font = '900 15px "Plus Jakarta Sans", sans-serif';
@@ -10093,6 +11096,7 @@ export interface RenderLiveWorldArgs {
   nearbyAtmKioskId?: string | null;
   pedestrians?: LivePedestrianNpc[];
   nearbyPedestrianId?: string | null;
+  crosswalkPushButtons?: Record<string, number>;
   nearbyFriendSpotId?: string | null;
   activeDriveWaypoints?: Array<{ x: number; y: number }>;
   showMapDestinationBadges?: boolean;
@@ -10250,6 +11254,10 @@ export interface RenderLiveWorldArgs {
   usedCarMarket?: UsedCarMarketState;
   nearbyLotVehicleId?: string | null;
   nearbyAutoLotId?: AutoLotId | null;
+  /** Active accident scenery responders (Police, Ambulance, Fire Brigade) and witnesses */
+  accidentSceneVisual?: AccidentSceneVisual | null;
+  /** Unified 150m advance roadside hazards for the driving player */
+  aheadRoadHazards?: AheadRoadHazardsSnapshot | null;
 }
 
 export interface WorldParticle {
@@ -13039,6 +14047,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     nearbyAtmKioskId = null,
     pedestrians = [],
     nearbyPedestrianId = null,
+    crosswalkPushButtons = {},
     nearbyFriendSpotId = null,
     activeDriveWaypoints = [],
     showMapDestinationBadges = true,
@@ -13091,6 +14100,8 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     usedCarMarket,
     nearbyLotVehicleId = null,
     nearbyAutoLotId = null,
+    accidentSceneVisual = null,
+    aheadRoadHazards = null,
   } = args;
 
   const railVisHalfW = (cw / Math.max(0.12, scale)) * 0.65 + 420;
@@ -13176,15 +14187,34 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.fillRect(gx, 1244 + MC_DY, 24, 996);
   }
 
-  // Central commercial district paved plaza behind dealerships (city only)
-  ctx.fillStyle = '#3f4b5b';
-  ctx.fillRect(WEST_RING_RECT.x + WEST_RING_RECT.w + 16, 636 + MC_DY, CITY_EAST_EDGE_X - MC_DX - 126, 336);
+  // Central historic commercial plaza behind dealerships (granite cobblestone)
+  fillPolishSurface(
+    ctx,
+    WEST_RING_RECT.x + WEST_RING_RECT.w + 16,
+    636 + MC_DY,
+    CITY_EAST_EDGE_X - MC_DX - 126,
+    336,
+    'cobble_granite',
+    railVisMinX,
+    railVisMaxX,
+    railVisMinY,
+    railVisMaxY
+  );
 
   // ========================
   // 2. MULTI-STREET NETWORK + EXPRESSWAYS (S5/S7/S8) + AUTOSTRADA A2/A1 + 45x45 KM REGION
   // ========================
   drawVillageAndCountryside(ctx, lighting, nowSec);
-  drawExpresswaysAndHighway(ctx, lighting, nowSec);
+  drawExpresswaysAndHighway(
+    ctx,
+    lighting,
+    nowSec,
+    railVisMinX,
+    railVisMaxX,
+    railVisMinY,
+    railVisMaxY,
+    weather?.rainIntensity ?? 0
+  );
   drawRailwayNetworkLayer(
     ctx,
     lighting,
@@ -13200,160 +14230,195 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
 
   const cityLeftX = WEST_RING_RECT.x;
 
-  // North sidewalk (Main Avenue extends from Western Ring up to S7 for Titan Mega Gym)
-  ctx.fillStyle = '#c5cfd9';
-  ctx.fillRect(cityLeftX, 312 + MC_DY, S7_X_LEFT - cityLeftX, 74);
-  ctx.strokeStyle = 'rgba(51, 65, 85, 0.28)';
-  ctx.lineWidth = 1;
-  for (let sx = cityLeftX; sx < S7_X_LEFT; sx += 42) {
-    ctx.beginPath();
-    ctx.moveTo(sx, 312 + MC_DY);
-    ctx.lineTo(sx, 384 + MC_DY);
-    ctx.stroke();
+  // Main City horizontal cut-bands where vertical streets meet avenues
+  const mainSouthCutBands: Array<[number, number]> = [
+    WEST_RING_RECT,
+    CROSS_STREET_1_RECT,
+    CROSS_STREET_2_RECT,
+    CROSS_STREET_3_RECT,
+    EAST_SIDE_STREET_RECT,
+  ].map((r) => [r.x, r.x + r.w]);
+  const mainMarkingCutBands: Array<[number, number]> = [
+    [WEST_RING_RECT.x - 16, WEST_RING_RECT.x + WEST_RING_RECT.w + 16],
+    [CROSS_STREET_1_RECT.x - 46, CROSS_STREET_1_RECT.x + CROSS_STREET_1_RECT.w + 46],
+    [CROSS_STREET_2_RECT.x - 46, CROSS_STREET_2_RECT.x + CROSS_STREET_2_RECT.w + 46],
+    [CROSS_STREET_3_RECT.x - 46, CROSS_STREET_3_RECT.x + CROSS_STREET_3_RECT.w + 46],
+    [EAST_SIDE_STREET_RECT.x - 16, EAST_SIDE_STREET_RECT.x + EAST_SIDE_STREET_RECT.w + 16],
+  ];
+
+  // North sidewalk — realistic Polish paving sidewalk with curb & grass edge (Image 1)
+  drawPolishSidewalkHorizontal(ctx, cityLeftX, 312 + MC_DY, S7_X_LEFT - cityLeftX, 74, 'bottom', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY, true);
+
+  // Street 1: ALEJA SALONÓW — realistic Polish urban asphalt + drainage + wear
+  fillPolishSurface(ctx, cityLeftX, STREET_Y_TOP, S7_X_LEFT - cityLeftX, STREET_Y_BOTTOM - STREET_Y_TOP, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX, S7_X_LEFT, mainMarkingCutBands)) {
+    drawPolishRoadWearOverlay(ctx, sx, STREET_Y_TOP, ex - sx, STREET_Y_BOTTOM - STREET_Y_TOP, true, 'medium', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+    drawPolishUrbanDrainage(ctx, sx, STREET_Y_TOP, ex - sx, STREET_Y_BOTTOM - STREET_Y_TOP, true, railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
   }
-  ctx.beginPath();
-  ctx.moveTo(cityLeftX, 348 + MC_DY);
-  ctx.lineTo(S7_X_LEFT, 348 + MC_DY);
-  ctx.stroke();
 
-  // North curb with crisp architectural ink edge
-  ctx.fillStyle = '#9aa8b6';
-  ctx.fillRect(cityLeftX, 382 + MC_DY, S7_X_LEFT - cityLeftX, 6);
-  ctx.fillStyle = '#25313e';
-  ctx.fillRect(cityLeftX, 387 + MC_DY, S7_X_LEFT - cityLeftX, 1.5);
-
-  // Street 1: Asphalt 2-lane avenue (ALEJA SALONÓW -> connects Western Ring into S7)
-  ctx.fillStyle = '#48525e';
-  ctx.fillRect(cityLeftX, STREET_Y_TOP, S7_X_LEFT - cityLeftX, STREET_Y_BOTTOM - STREET_Y_TOP);
-
-  // Shoulder lines
-  ctx.fillStyle = 'rgba(241,245,249,0.62)';
+  // Shoulder lines (continuous north curb, broken at T-junction south arms)
+  ctx.fillStyle = 'rgba(241,245,249,0.72)';
   ctx.fillRect(cityLeftX, STREET_Y_TOP + 5, S7_X_LEFT - cityLeftX, 2.5);
-  ctx.fillRect(cityLeftX, STREET_Y_BOTTOM - 7.5, S7_X_LEFT - cityLeftX, 2.5);
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX, S7_X_LEFT, mainSouthCutBands)) {
+    ctx.fillRect(sx, STREET_Y_BOTTOM - 7.5, ex - sx, 2.5);
+  }
 
-  // Dashed lane divider
+  // Dashed lane divider (breaks cleanly outside intersections & crosswalks)
+  ctx.strokeStyle = 'rgba(248,250,252,0.86)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([24, 18]);
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX + 16, S7_X_LEFT, mainMarkingCutBands)) {
+    if (ex - sx > 28) {
+      ctx.beginPath();
+      ctx.moveTo(sx, (STREET_Y_TOP + STREET_Y_BOTTOM) / 2);
+      ctx.lineTo(ex, (STREET_Y_TOP + STREET_Y_BOTTOM) / 2);
+      ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
+
+  // South wide Aleja Salonów sidewalk (broken cleanly at cross streets)
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX, CITY_EAST_EDGE_X, mainSouthCutBands)) {
+    drawPolishSidewalkHorizontal(ctx, sx, STREET_Y_BOTTOM, ex - sx, 72, 'top', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY, true);
+  }
+
+  // Street 2: BULWAR POŁUDNIOWY / NADMORSKI (y: 1034..1178) + Polish Sidewalks
+  const blvdNorthCutBands = mainSouthCutBands;
+  const blvdSouthCutBands: Array<[number, number]> = [
+    ...mainSouthCutBands,
+    [WEST_SIDE_STREET_RECT.x, WEST_SIDE_STREET_RECT.x + WEST_SIDE_STREET_RECT.w],
+  ];
+  const blvdMarkingCutBands: Array<[number, number]> = [
+    ...mainMarkingCutBands,
+    [WEST_SIDE_STREET_RECT.x - 16, WEST_SIDE_STREET_RECT.x + WEST_SIDE_STREET_RECT.w + 16],
+  ];
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX, CITY_EAST_EDGE_X, blvdNorthCutBands)) {
+    drawPolishSidewalkHorizontal(ctx, sx, SOUTH_BLVD_Y_TOP - 64, ex - sx, 64, 'bottom', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY, true);
+  }
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX, CITY_EAST_EDGE_X, blvdSouthCutBands)) {
+    drawPolishSidewalkHorizontal(ctx, sx, SOUTH_BLVD_Y_BOTTOM, ex - sx, 68, 'top', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY, true);
+  }
+
+  fillPolishSurface(ctx, cityLeftX, SOUTH_BLVD_Y_TOP, S7_X_LEFT - cityLeftX, SOUTH_BLVD_Y_BOTTOM - SOUTH_BLVD_Y_TOP, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX, S7_X_LEFT, blvdMarkingCutBands)) {
+    drawPolishRoadWearOverlay(ctx, sx, SOUTH_BLVD_Y_TOP, ex - sx, SOUTH_BLVD_Y_BOTTOM - SOUTH_BLVD_Y_TOP, true, 'medium', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+    drawPolishUrbanDrainage(ctx, sx, SOUTH_BLVD_Y_TOP, ex - sx, SOUTH_BLVD_Y_BOTTOM - SOUTH_BLVD_Y_TOP, true, railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+  }
+
+  ctx.fillStyle = 'rgba(241,245,249,0.68)';
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX, S7_X_LEFT, blvdNorthCutBands)) {
+    ctx.fillRect(sx, SOUTH_BLVD_Y_TOP + 5, ex - sx, 2.5);
+  }
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX, S7_X_LEFT, blvdSouthCutBands)) {
+    ctx.fillRect(sx, SOUTH_BLVD_Y_BOTTOM - 7.5, ex - sx, 2.5);
+  }
+
   ctx.strokeStyle = 'rgba(248,250,252,0.82)';
   ctx.lineWidth = 3;
   ctx.setLineDash([24, 18]);
-  ctx.beginPath();
-  ctx.moveTo(cityLeftX + 16, (STREET_Y_TOP + STREET_Y_BOTTOM) / 2);
-  ctx.lineTo(S7_X_LEFT, (STREET_Y_TOP + STREET_Y_BOTTOM) / 2);
-  ctx.stroke();
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX + 16, S7_X_LEFT, blvdMarkingCutBands)) {
+    if (ex - sx > 28) {
+      ctx.beginPath();
+      ctx.moveTo(sx, (SOUTH_BLVD_Y_TOP + SOUTH_BLVD_Y_BOTTOM) / 2);
+      ctx.lineTo(ex, (SOUTH_BLVD_Y_TOP + SOUTH_BLVD_Y_BOTTOM) / 2);
+      ctx.stroke();
+    }
+  }
   ctx.setLineDash([]);
 
-  // Zebra Crosswalks + Double Solid White Centerlines (P-4 podwójna ciągła) before crosswalks
-  ctx.fillStyle = 'rgba(248,250,252,0.86)';
-  for (const cx of CROSSWALK_XS) {
-    for (let cy = STREET_Y_TOP + 16; cy < STREET_Y_BOTTOM - 16; cy += 22) {
-      ctx.fillRect(cx - 26, cy, 52, 11);
-    }
-    const midY = (STREET_Y_TOP + STREET_Y_BOTTOM) / 2;
-    ctx.fillRect(cx - 86, midY - 3.5, 48, 2);
-    ctx.fillRect(cx - 86, midY + 1.5, 48, 2);
-    ctx.fillRect(cx + 38, midY - 3.5, 48, 2);
-    ctx.fillRect(cx + 38, midY + 1.5, 48, 2);
+  // Street 3: ALEJA PARKOWA & WILLOWA (y: 1680..1824) + Polish Sidewalks
+  const parkNorthCutBands = blvdSouthCutBands;
+  const parkSouthCutBands: Array<[number, number]> = [
+    [WEST_RING_RECT.x, WEST_RING_RECT.x + WEST_RING_RECT.w],
+    [S5_RECT.x, S5_RECT.x + S5_RECT.w],
+  ];
+  const parkMarkingCutBands = blvdMarkingCutBands;
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX, CITY_EAST_EDGE_X, parkNorthCutBands)) {
+    drawPolishSidewalkHorizontal(ctx, sx, FAR_SOUTH_Y_TOP - 54, ex - sx, 54, 'bottom', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY, true);
+  }
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX, CITY_EAST_EDGE_X, parkSouthCutBands)) {
+    drawPolishSidewalkHorizontal(ctx, sx, FAR_SOUTH_Y_BOTTOM, ex - sx, 62, 'top', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY, true);
   }
 
-  // South curb & wide Aleja Salonów sidewalk
-  ctx.fillStyle = '#25313e';
-  ctx.fillRect(cityLeftX, STREET_Y_BOTTOM - 1, CITY_EAST_EDGE_X - cityLeftX, 1.5);
-  ctx.fillStyle = '#9aa8b6';
-  ctx.fillRect(cityLeftX, STREET_Y_BOTTOM, CITY_EAST_EDGE_X - cityLeftX, 6);
-  ctx.fillStyle = '#c5cfd9';
-  ctx.fillRect(cityLeftX, STREET_Y_BOTTOM + 6, CITY_EAST_EDGE_X - cityLeftX, 66);
+  fillPolishSurface(ctx, cityLeftX, FAR_SOUTH_Y_TOP, S7_X_LEFT - cityLeftX, FAR_SOUTH_Y_BOTTOM - FAR_SOUTH_Y_TOP, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX, S7_X_LEFT, parkMarkingCutBands)) {
+    drawPolishRoadWearOverlay(ctx, sx, FAR_SOUTH_Y_TOP, ex - sx, FAR_SOUTH_Y_BOTTOM - FAR_SOUTH_Y_TOP, true, 'medium', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+    drawPolishUrbanDrainage(ctx, sx, FAR_SOUTH_Y_TOP, ex - sx, FAR_SOUTH_Y_BOTTOM - FAR_SOUTH_Y_TOP, true, railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+  }
 
-  // Street 2: BULWAR POŁUDNIOWY / NADMORSKI (y: 1034..1178) + Sidewalks
-  ctx.fillStyle = '#c5cfd9';
-  ctx.fillRect(cityLeftX, SOUTH_BLVD_Y_TOP - 64, CITY_EAST_EDGE_X - cityLeftX, 58);
-  ctx.fillRect(cityLeftX, SOUTH_BLVD_Y_BOTTOM + 6, CITY_EAST_EDGE_X - cityLeftX, 62);
-  ctx.fillStyle = '#9aa8b6';
-  ctx.fillRect(cityLeftX, SOUTH_BLVD_Y_TOP - 6, CITY_EAST_EDGE_X - cityLeftX, 6);
-  ctx.fillRect(cityLeftX, SOUTH_BLVD_Y_BOTTOM, CITY_EAST_EDGE_X - cityLeftX, 6);
+  ctx.fillStyle = 'rgba(241,245,249,0.68)';
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX, S7_X_LEFT, parkNorthCutBands)) {
+    ctx.fillRect(sx, FAR_SOUTH_Y_TOP + 5, ex - sx, 2.5);
+  }
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX, S7_X_LEFT, parkSouthCutBands)) {
+    ctx.fillRect(sx, FAR_SOUTH_Y_BOTTOM - 7.5, ex - sx, 2.5);
+  }
 
-  ctx.fillStyle = '#48525e';
-  ctx.fillRect(cityLeftX, SOUTH_BLVD_Y_TOP, S7_X_LEFT - cityLeftX, SOUTH_BLVD_Y_BOTTOM - SOUTH_BLVD_Y_TOP);
-  ctx.fillStyle = 'rgba(241,245,249,0.58)';
-  ctx.fillRect(cityLeftX, SOUTH_BLVD_Y_TOP + 5, S7_X_LEFT - cityLeftX, 2.5);
-  ctx.fillRect(cityLeftX, SOUTH_BLVD_Y_BOTTOM - 7.5, S7_X_LEFT - cityLeftX, 2.5);
-
-  ctx.strokeStyle = 'rgba(248,250,252,0.78)';
+  ctx.strokeStyle = 'rgba(248,250,252,0.82)';
   ctx.lineWidth = 3;
   ctx.setLineDash([24, 18]);
-  ctx.beginPath();
-  ctx.moveTo(cityLeftX + 16, (SOUTH_BLVD_Y_TOP + SOUTH_BLVD_Y_BOTTOM) / 2);
-  ctx.lineTo(S7_X_LEFT, (SOUTH_BLVD_Y_TOP + SOUTH_BLVD_Y_BOTTOM) / 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  for (const cx of CROSSWALK_XS) {
-    ctx.fillStyle = 'rgba(248,250,252,0.84)';
-    for (let cy = SOUTH_BLVD_Y_TOP + 14; cy < SOUTH_BLVD_Y_BOTTOM - 14; cy += 22) {
-      ctx.fillRect(cx - 24, cy, 48, 10);
-    }
-    const midY = (SOUTH_BLVD_Y_TOP + SOUTH_BLVD_Y_BOTTOM) / 2;
-    ctx.fillRect(cx - 78, midY - 3.5, 42, 2);
-    ctx.fillRect(cx - 78, midY + 1.5, 42, 2);
-    ctx.fillRect(cx + 36, midY - 3.5, 42, 2);
-    ctx.fillRect(cx + 36, midY + 1.5, 42, 2);
-  }
-
-  // Street 3: ALEJA PARKOWA & WILLOWA (y: 1680..1824) + Sidewalks
-  ctx.fillStyle = '#c5cfd9';
-  ctx.fillRect(cityLeftX, FAR_SOUTH_Y_TOP - 54, CITY_EAST_EDGE_X - cityLeftX, 48);
-  ctx.fillRect(cityLeftX, FAR_SOUTH_Y_BOTTOM + 6, CITY_EAST_EDGE_X - cityLeftX, 56);
-  ctx.fillStyle = '#9aa8b6';
-  ctx.fillRect(cityLeftX, FAR_SOUTH_Y_TOP - 6, CITY_EAST_EDGE_X - cityLeftX, 6);
-  ctx.fillRect(cityLeftX, FAR_SOUTH_Y_BOTTOM, CITY_EAST_EDGE_X - cityLeftX, 6);
-
-  ctx.fillStyle = '#48525e';
-  ctx.fillRect(cityLeftX, FAR_SOUTH_Y_TOP, S7_X_LEFT - cityLeftX, FAR_SOUTH_Y_BOTTOM - FAR_SOUTH_Y_TOP);
-  ctx.fillStyle = 'rgba(241,245,249,0.58)';
-  ctx.fillRect(cityLeftX, FAR_SOUTH_Y_TOP + 5, S7_X_LEFT - cityLeftX, 2.5);
-  ctx.fillRect(cityLeftX, FAR_SOUTH_Y_BOTTOM - 7.5, S7_X_LEFT - cityLeftX, 2.5);
-
-  ctx.strokeStyle = 'rgba(248,250,252,0.78)';
-  ctx.lineWidth = 3;
-  ctx.setLineDash([24, 18]);
-  ctx.beginPath();
-  ctx.moveTo(cityLeftX + 16, (FAR_SOUTH_Y_TOP + FAR_SOUTH_Y_BOTTOM) / 2);
-  ctx.lineTo(S7_X_LEFT, (FAR_SOUTH_Y_TOP + FAR_SOUTH_Y_BOTTOM) / 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  for (const cx of [...CROSSWALK_XS, 4860 + MC_DX, 5240 + MC_DX]) {
-    ctx.fillStyle = 'rgba(248,250,252,0.84)';
-    for (let cy = FAR_SOUTH_Y_TOP + 14; cy < FAR_SOUTH_Y_BOTTOM - 14; cy += 22) {
-      ctx.fillRect(cx - 24, cy, 48, 10);
+  for (const [sx, ex] of subtractAxisIntervals(cityLeftX + 16, S7_X_LEFT, parkMarkingCutBands)) {
+    if (ex - sx > 28) {
+      ctx.beginPath();
+      ctx.moveTo(sx, (FAR_SOUTH_Y_TOP + FAR_SOUTH_Y_BOTTOM) / 2);
+      ctx.lineTo(ex, (FAR_SOUTH_Y_TOP + FAR_SOUTH_Y_BOTTOM) / 2);
+      ctx.stroke();
     }
   }
+  ctx.setLineDash([]);
 
-  // Western Ring Road (Obwodnica Zachodnia: connects Aleja Główna, Bulwar, Aleja Parkowa & Autostrada A2)
+  // Western Ring Road (Obwodnica Zachodnia)
   {
     const wr = WEST_RING_RECT;
-    // East sidewalk along urban blocks
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(wr.x + wr.w, 636 + MC_DY, 16, 970 - 636);
-    ctx.fillRect(wr.x + wr.w, 1246 + MC_DY, 16, 1626 - 1246);
-    // Gravel embankment south of Aleja Parkowa down to A2
-    ctx.fillStyle = '#57534e';
-    ctx.fillRect(Math.max(0, wr.x - 6), 1886 + MC_DY, wr.w + 16, wr.y + wr.h - (1886 + MC_DY));
-    // Road asphalt clearing sidewalks at Aleja Główna, Bulwar, Aleja Parkowa & A2
-    ctx.fillStyle = '#27303f';
-    ctx.fillRect(wr.x, wr.y - 8, wr.w, wr.h + 24);
-    ctx.fillStyle = 'rgba(248,250,252,0.52)';
-    ctx.fillRect(wr.x + 5, wr.y, 2, wr.h);
-    ctx.fillRect(wr.x + wr.w - 7, wr.y, 2, wr.h);
-    ctx.strokeStyle = 'rgba(248,250,252,0.62)';
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([18, 14]);
-    ctx.beginPath();
-    ctx.moveTo(wr.x + wr.w / 2, wr.y + 12);
-    ctx.lineTo(wr.x + wr.w / 2, wr.y + wr.h - 12);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    // East sidewalk along urban blocks (Image 1 texture)
+    drawPolishSidewalkVertical(ctx, wr.x + wr.w, 636 + MC_DY, 26, 970 - 636, 'left', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+    drawPolishSidewalkVertical(ctx, wr.x + wr.w, 1246 + MC_DY, 26, 1626 - 1246, 'left', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+    // Gravel embankment south of Aleja Parkowa down to A2 (broken at Industrial Ave)
+    for (const [sy, ey] of subtractAxisIntervals(1886 + MC_DY, wr.y + wr.h, [
+      [INDUSTRIAL_AVE_RECT.y - 38, INDUSTRIAL_AVE_RECT.y + INDUSTRIAL_AVE_RECT.h + 38],
+      [A2_Y_TOP - 16, A2_Y_BOTTOM + 16],
+    ])) {
+      fillPolishSurface(ctx, Math.max(0, wr.x - 6), sy, wr.w + 16, ey - sy, 'gravel', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+    }
+    // Road asphalt clearing sidewalks at intersections
+    fillPolishSurface(ctx, wr.x, wr.y, wr.w, wr.h, 'national_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+    const wrRoadSegments = subtractAxisIntervals(wr.y, wr.y + wr.h, [
+      [STREET_Y_TOP - 16, STREET_Y_BOTTOM + 16],
+      [SOUTH_BLVD_Y_TOP - 16, SOUTH_BLVD_Y_BOTTOM + 16],
+      [FAR_SOUTH_Y_TOP - 16, FAR_SOUTH_Y_BOTTOM + 16],
+      [INDUSTRIAL_AVE_RECT.y - 16, INDUSTRIAL_AVE_RECT.y + INDUSTRIAL_AVE_RECT.h + 16],
+      [A2_Y_TOP - 16, A2_Y_BOTTOM + 16],
+    ]);
+    for (const [sy, ey] of wrRoadSegments) {
+      drawPolishRoadWearOverlay(ctx, wr.x, sy, wr.w, ey - sy, false, 'light', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+      ctx.fillStyle = 'rgba(248,250,252,0.62)';
+      ctx.fillRect(wr.x + 5, sy, 2, ey - sy);
+      ctx.fillRect(wr.x + wr.w - 7, sy, 2, ey - sy);
+      if (ey - sy > 24) {
+        ctx.strokeStyle = 'rgba(248,250,252,0.72)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([18, 14]);
+        ctx.beginPath();
+        ctx.moveTo(wr.x + wr.w / 2, sy + 12);
+        ctx.lineTo(wr.x + wr.w / 2, ey - 12);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
   }
 
-  // Cross-Streets & Side Streets connecting all 3 East-West Avenues
+  // Cross-Streets & Residential/Side Streets (urban asphalt for main cross streets, concrete slabs & worn asphalt for side streets!)
+  const mainCitySidewalkExcludeBands: Array<readonly [number, number]> = [
+    [STREET_Y_TOP - 76, STREET_Y_BOTTOM + 72],
+    [SOUTH_BLVD_Y_TOP - 64, SOUTH_BLVD_Y_BOTTOM + 68],
+    [FAR_SOUTH_Y_TOP - 54, FAR_SOUTH_Y_BOTTOM + 62],
+  ];
+  const mainCityMarkingExcludeBands: Array<readonly [number, number]> = [
+    [STREET_Y_TOP - 46, STREET_Y_BOTTOM + 46],
+    [SOUTH_BLVD_Y_TOP - 46, SOUTH_BLVD_Y_BOTTOM + 46],
+    [FAR_SOUTH_Y_TOP - 46, FAR_SOUTH_Y_BOTTOM + 46],
+  ];
+
   for (const crossRect of [
     CROSS_STREET_1_RECT,
     CROSS_STREET_2_RECT,
@@ -13361,171 +14426,953 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     WEST_SIDE_STREET_RECT,
     EAST_SIDE_STREET_RECT,
   ]) {
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(crossRect.x - 16, crossRect.y, 16, crossRect.h);
-    ctx.fillRect(crossRect.x + crossRect.w, crossRect.y, 16, crossRect.h);
-    ctx.fillStyle = '#27303f';
-    ctx.fillRect(crossRect.x, crossRect.y - 8, crossRect.w, crossRect.h + 16);
+    const isSideStreet = crossRect === WEST_SIDE_STREET_RECT || crossRect === EAST_SIDE_STREET_RECT;
+    const isEastSlabs = crossRect === EAST_SIDE_STREET_RECT;
+    const blockSidewalkIntervals = subtractAxisIntervals(
+      crossRect.y,
+      crossRect.y + crossRect.h,
+      mainCitySidewalkExcludeBands
+    );
+    const roadMarkingIntervals = subtractAxisIntervals(
+      crossRect.y,
+      crossRect.y + crossRect.h,
+      mainCityMarkingExcludeBands
+    );
 
-    ctx.strokeStyle = 'rgba(248,250,252,0.62)';
+    // Draw vertical sidewalks strictly inside the urban blocks between horizontal avenue sidewalks (NEVER across Bulwar!)
+    for (const [sy, ey] of blockSidewalkIntervals) {
+      drawPolishSidewalkVertical(ctx, crossRect.x - 26, sy, 26, ey - sy, 'right', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+      drawPolishSidewalkVertical(ctx, crossRect.x + crossRect.w, sy, 26, ey - sy, 'left', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+    }
+
+    // Clear horizontal sidewalk throats seamlessly without overwriting Bulwar / Aleja Salonów asphalt with concrete slabs
+    if (isEastSlabs) {
+      for (const [sy, ey] of subtractAxisIntervals(crossRect.y, crossRect.y + crossRect.h, [
+        [STREET_Y_TOP, STREET_Y_BOTTOM],
+        [SOUTH_BLVD_Y_TOP, SOUTH_BLVD_Y_BOTTOM],
+        [FAR_SOUTH_Y_TOP, FAR_SOUTH_Y_BOTTOM],
+      ])) {
+        fillPolishSurface(ctx, crossRect.x, sy, crossRect.w, ey - sy, 'concrete_slabs', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+      }
+    } else {
+      fillPolishSurface(
+        ctx,
+        crossRect.x,
+        crossRect.y,
+        crossRect.w,
+        crossRect.h,
+        isSideStreet ? 'worn_asphalt' : 'urban_asphalt',
+        railVisMinX,
+        railVisMaxX,
+        railVisMinY,
+        railVisMaxY
+      );
+    }
+    if (!isEastSlabs) {
+      for (const [sy, ey] of blockSidewalkIntervals) {
+        drawPolishRoadWearOverlay(
+          ctx,
+          crossRect.x,
+          sy,
+          crossRect.w,
+          ey - sy,
+          false,
+          isSideStreet ? 'heavy' : 'medium',
+          railVisMinX,
+          railVisMaxX,
+          railVisMinY,
+          railVisMaxY
+        );
+        drawPolishUrbanDrainage(ctx, crossRect.x, sy, crossRect.w, ey - sy, false, railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+      }
+    }
+
+    ctx.strokeStyle = 'rgba(248,250,252,0.72)';
     ctx.lineWidth = 2.5;
     ctx.setLineDash([18, 14]);
-    ctx.beginPath();
-    ctx.moveTo(crossRect.x + crossRect.w / 2, crossRect.y + 12);
-    ctx.lineTo(crossRect.x + crossRect.w / 2, crossRect.y + crossRect.h - 12);
-    ctx.stroke();
+    for (const [sy, ey] of roadMarkingIntervals) {
+      if (ey - sy > 24) {
+        ctx.beginPath();
+        ctx.moveTo(crossRect.x + crossRect.w / 2, sy + 6);
+        ctx.lineTo(crossRect.x + crossRect.w / 2, ey - 6);
+        ctx.stroke();
+      }
+    }
     ctx.setLineDash([]);
   }
   // Clear Aleja Parkowa south sidewalk where S5 meets Cross-Street 3
-  ctx.fillStyle = '#27303f';
-  ctx.fillRect(S5_RECT.x, FAR_SOUTH_Y_BOTTOM, S5_RECT.w, 66);
+  fillPolishSurface(ctx, S5_RECT.x, FAR_SOUTH_Y_BOTTOM, S5_RECT.w, 66, 'expressway_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
 
-  // POLSKIE SYGNALIZATORY ŚWIETLNE NA SKRZYŻOWANIACH (S-1 / S-3 kierunkowe oraz warunkowe strzałki S-2!)
+  // NOWE POLSKIE MALOWANIA POZIOME DRÓG (P-5, P-13, P-17, P-20 koperty, P-21 wysepki/strefy, P-22 BUS, P-25 progi, linie żółte)
+  for (const pm of POLISH_PAVEMENT_MARKINGS) {
+    if (
+      pm.x + pm.w < railVisMinX ||
+      pm.x > railVisMaxX ||
+      pm.y + pm.h < railVisMinY ||
+      pm.y > railVisMaxY
+    ) {
+      continue;
+    }
+    ctx.save();
+    if (pm.kind === 'hatch_diagonal' || pm.kind === 'hatch_vertical') {
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.86)';
+      ctx.lineWidth = 2.4;
+      ctx.strokeRect(pm.x, pm.y, pm.w, pm.h);
+      ctx.beginPath();
+      ctx.rect(pm.x + 2, pm.y + 2, pm.w - 4, pm.h - 4);
+      ctx.clip();
+      ctx.lineWidth = pm.kind === 'hatch_diagonal' ? 4.5 : 4;
+      const step = pm.kind === 'hatch_diagonal' ? 14 : 13;
+      const skew = pm.kind === 'hatch_diagonal' ? pm.h : 10;
+      for (let hx = pm.x - pm.h; hx < pm.x + pm.w + pm.h; hx += step) {
+        ctx.beginPath();
+        ctx.moveTo(hx, pm.y + pm.h);
+        ctx.lineTo(hx + skew, pm.y);
+        ctx.stroke();
+      }
+    } else if (pm.kind === 'island_wedge') {
+      const tipX = pm.dir === -1 ? pm.x + pm.w : pm.x;
+      const baseX = pm.dir === -1 ? pm.x : pm.x + pm.w;
+      const midY = pm.y + pm.h / 2;
+      ctx.beginPath();
+      ctx.moveTo(tipX, midY);
+      ctx.lineTo(baseX, pm.y);
+      ctx.lineTo(baseX, pm.y + pm.h);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.45)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.9)';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.clip();
+      ctx.lineWidth = 4;
+      for (let hx = pm.x - pm.h; hx < pm.x + pm.w + pm.h; hx += 13) {
+        ctx.beginPath();
+        ctx.moveTo(hx, pm.y + pm.h);
+        ctx.lineTo(hx + pm.h * 0.85, pm.y);
+        ctx.stroke();
+      }
+    } else if (pm.kind === 'island_rounded') {
+      drawRoundedRect(ctx, pm.x, pm.y, pm.w, pm.h, pm.h / 2);
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.45)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.9)';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.clip();
+      ctx.lineWidth = 4;
+      for (let hx = pm.x - pm.h; hx < pm.x + pm.w + pm.h; hx += 13) {
+        ctx.beginPath();
+        ctx.moveTo(hx, pm.y + pm.h);
+        ctx.lineTo(hx + pm.h * 0.9, pm.y);
+        ctx.stroke();
+      }
+    } else if (pm.kind === 'bus_lane') {
+      ctx.fillStyle = 'rgba(180, 83, 9, 0.14)';
+      ctx.fillRect(pm.x, pm.y, pm.w, pm.h);
+      // Podwójna żółta linia oddzielająca pas autobusowy (wg wzoru PL)
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.92)';
+      ctx.fillRect(pm.x, pm.y - 1.5, pm.w, 2.2);
+      ctx.fillRect(pm.x, pm.y + 3, pm.w, 2.2);
+      // Przerywana krawędź przelotowa przy zatokach
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([16, 12]);
+      ctx.beginPath();
+      ctx.moveTo(pm.x, pm.y + pm.h - 2);
+      ctx.lineTo(pm.x + pm.w, pm.y + pm.h - 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+      ctx.font = '900 15px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let bx = pm.x + 90; bx < pm.x + pm.w - 40; bx += 200) {
+        ctx.fillText(pm.label || 'BUS', bx, pm.y + pm.h * 0.56);
+        ctx.fillText('→', bx + 44, pm.y + pm.h * 0.56);
+      }
+    } else if (pm.kind === 'no_stopping_yellow') {
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.08)';
+      ctx.fillRect(pm.x, pm.y, pm.w, pm.h);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.92)';
+      ctx.lineWidth = 2.6;
+      ctx.strokeRect(pm.x, pm.y, pm.w, pm.h);
+      ctx.beginPath();
+      ctx.moveTo(pm.x, pm.y);
+      ctx.lineTo(pm.x + pm.w, pm.y + pm.h);
+      ctx.moveTo(pm.x + pm.w, pm.y);
+      ctx.lineTo(pm.x, pm.y + pm.h);
+      ctx.stroke();
+    } else if (pm.kind === 'disabled_koperta') {
+      ctx.fillStyle = 'rgba(37, 99, 235, 0.16)';
+      ctx.fillRect(pm.x, pm.y, pm.w, pm.h);
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.88)';
+      ctx.lineWidth = 2.2;
+      ctx.strokeRect(pm.x, pm.y, pm.w, pm.h);
+      ctx.beginPath();
+      ctx.moveTo(pm.x, pm.y);
+      ctx.lineTo(pm.x + pm.w, pm.y + pm.h);
+      ctx.moveTo(pm.x + pm.w, pm.y);
+      ctx.lineTo(pm.x, pm.y + pm.h);
+      ctx.stroke();
+      ctx.fillStyle = '#1d4ed8';
+      drawRoundedRect(ctx, pm.x + pm.w / 2 - 9, pm.y + pm.h / 2 - 9, 18, 18, 3);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('♿', pm.x + pm.w / 2, pm.y + pm.h / 2 + 0.5);
+    } else if (pm.kind === 'speed_bump') {
+      ctx.fillStyle = 'rgba(185, 28, 28, 0.35)';
+      drawRoundedRect(ctx, pm.x, pm.y, pm.w, pm.h, 3);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+      for (let ty = pm.y + 6; ty < pm.y + pm.h - 10; ty += 16) {
+        ctx.beginPath();
+        ctx.moveTo(pm.x + 3, ty + 6);
+        ctx.lineTo(pm.x + pm.w * 0.48, ty + 1);
+        ctx.lineTo(pm.x + pm.w * 0.48, ty + 11);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(pm.x + pm.w - 3, ty + 6);
+        ctx.lineTo(pm.x + pm.w * 0.52, ty + 1);
+        ctx.lineTo(pm.x + pm.w * 0.52, ty + 11);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (pm.kind === 'yield_triangles') {
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+      const pointDir = pm.dir ?? 1;
+      for (let tx = pm.x + 4; tx < pm.x + pm.w - 10; tx += 15) {
+        ctx.beginPath();
+        if (pointDir > 0) {
+          ctx.moveTo(tx, pm.y);
+          ctx.lineTo(tx + 10, pm.y);
+          ctx.lineTo(tx + 5, pm.y + 11);
+        } else {
+          ctx.moveTo(tx, pm.y + 11);
+          ctx.lineTo(tx + 10, pm.y + 11);
+          ctx.lineTo(tx + 5, pm.y);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (pm.kind === 'double_dashed') {
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.88)';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([16, 12]);
+      ctx.beginPath();
+      ctx.moveTo(pm.x, pm.y - 2.5);
+      ctx.lineTo(pm.x + pm.w, pm.y - 2.5);
+      ctx.moveTo(pm.x, pm.y + 2.5);
+      ctx.lineTo(pm.x + pm.w, pm.y + 2.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (pm.kind === 'temp_yellow') {
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.95)';
+      ctx.lineWidth = 3.2;
+      ctx.setLineDash([20, 14]);
+      ctx.beginPath();
+      ctx.moveTo(pm.x, pm.y);
+      ctx.lineTo(pm.x + pm.w, pm.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+  }
+
+  // POLSKIE PRZEJŚCIA DLA PIESZYCH (SYGNALIZOWANE S-5 Z PRZYCISKIEM + KLASYCZNE D-6 + INTELIGENTNE AKTYWNE LED/RADAR + SZKOLNE BIAŁO-ŻÓŁTE)
   {
-    const drawSignalHead = (
+    const drawPedestrianS5Head = (
       px: number,
       py: number,
-      signal: SignalColor,
-      s3Green: boolean,
-      s2ArrowActive: boolean,
-      axisLabel: 'EW' | 'NS'
+      pedSig: PedestrianSignalState,
+      hasPushButton: boolean
     ) => {
-      const isRed = signal === 'red' || signal === 'red_yellow';
-      const isYellow = signal === 'yellow' || signal === 'red_yellow';
-      const isGreen = signal === 'green';
-
+      const isBlinkOff = pedSig.color === 'green_blink' && Math.floor(nowSec * 5) % 2 === 0;
+      const isGreenOn = pedSig.color === 'green' || (pedSig.color === 'green_blink' && !isBlinkOff);
+      const isRedOn = pedSig.color === 'red';
+      ctx.save();
+      ctx.translate(px, py);
+      // Pole & yellow push-button box
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(0, 6);
+      ctx.lineTo(0, -14);
+      ctx.stroke();
+      if (hasPushButton) {
+        ctx.fillStyle = '#facc15';
+        drawRoundedRect(ctx, -4, -3, 8, 9, 1.5);
+        ctx.fill();
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+        ctx.fillStyle = pedSig.pushButtonQueued ? '#ef4444' : '#0f172a';
+        ctx.beginPath();
+        ctx.arc(0, 1.5, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // S-5 double-housing with digital countdown window ("88")
       ctx.fillStyle = '#0f172a';
-      drawRoundedRect(ctx, px - 6, py - 14, 12, 26, 3);
+      drawRoundedRect(ctx, -9, -34, 18, 22, 2.5);
       ctx.fill();
       ctx.strokeStyle = '#64748b';
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      // Red / Yellow / Green lenses
-      ctx.fillStyle = isRed ? '#ef4444' : '#3b0707';
+      // Red figure top
+      ctx.fillStyle = isRedOn ? '#ef4444' : '#3b0707';
       ctx.beginPath();
-      ctx.arc(px, py - 9, 2.5, 0, Math.PI * 2);
+      ctx.arc(-3.2, -29.5, 1.6, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillRect(-4.3, -27.5, 2.2, 4.2);
 
-      ctx.fillStyle = isYellow ? '#facc15' : '#3f2e05';
+      // Green walking figure bottom
+      ctx.fillStyle = isGreenOn ? '#22c55e' : '#052e16';
       ctx.beginPath();
-      ctx.arc(px, py - 1, 2.5, 0, Math.PI * 2);
+      ctx.arc(-3.2, -20.2, 1.6, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillRect(-4.3, -18.2, 2.2, 4.2);
 
-      ctx.fillStyle = isGreen ? '#22c55e' : '#052e16';
+      // Digital countdown readout
+      if (pedSig.countdownSec > 0) {
+        const txt = String(Math.min(99, pedSig.countdownSec)).padStart(2, '0');
+        ctx.font = '900 7px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = isRedOn ? '#f87171' : '#4ade80';
+        ctx.fillText(txt, 4, isRedOn ? -24.5 : -15.5);
+      }
+      ctx.restore();
+    };
+
+    const drawSmartD6Sign = (
+      sx: number,
+      sy: number,
+      isSmart: boolean,
+      isSchool: boolean,
+      activePulse: boolean,
+      beaconPhase: number
+    ) => {
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
       ctx.beginPath();
-      ctx.arc(px, py + 7, 2.5, 0, Math.PI * 2);
+      ctx.ellipse(2, 2, 5.5, 3, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -24);
+      ctx.stroke();
 
-      // Glowing S-3 directional arrow overlay on green lens (↑/←/→)
-      if (isGreen && s3Green) {
-        ctx.fillStyle = '#dcfce7';
+      if (isSchool) {
+        ctx.fillStyle = '#facc15';
+        drawRoundedRect(ctx, -15, -14, 30, 9, 1.5);
+        ctx.fill();
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+        ctx.fillStyle = '#0f172a';
         ctx.font = '900 5.5px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(axisLabel === 'EW' ? '⇄' : '⇅', px, py + 9);
+        ctx.fillText('SZKOŁA', 0, -7.8);
       }
 
-      // S-2 conditional green right-turn arrow box (illuminated during red phase!)
+      const headY = isSchool ? -27 : -23;
+      if (isSmart) {
+        // Solar panel on top
+        ctx.fillStyle = '#1e3a8a';
+        ctx.fillRect(-7, headY - 22, 14, 6);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(-7, headY - 22, 14, 6);
+        // Twin alternating amber beacons bar
+        ctx.fillStyle = '#0f172a';
+        drawRoundedRect(ctx, -11, headY - 16, 22, 6.5, 1.5);
+        ctx.fill();
+        const leftLit = beaconPhase >= 0;
+        const rightLit = beaconPhase < 0;
+        ctx.fillStyle = leftLit ? '#facc15' : '#422006';
+        ctx.beginPath();
+        ctx.arc(-5.5, headY - 12.8, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = rightLit ? '#facc15' : '#422006';
+        ctx.beginPath();
+        ctx.arc(5.5, headY - 12.8, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        if (activePulse) {
+          ctx.fillStyle = 'rgba(250, 204, 21, 0.34)';
+          ctx.beginPath();
+          ctx.arc(leftLit ? -5.5 : 5.5, headY - 12.8, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Fluorescent yellow-green D-6 plaque
+      ctx.fillStyle = '#eaff00';
+      drawRoundedRect(ctx, -11, headY - 10, 22, 20, 2.5);
+      ctx.fill();
+      ctx.strokeStyle = '#4d7c0f';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      ctx.fillStyle = '#1d4ed8';
+      drawRoundedRect(ctx, -8.2, headY - 7.5, 16.4, 15, 1.5);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(0, headY - 5.8);
+      ctx.lineTo(6.2, headY + 5.6);
+      ctx.lineTo(-6.2, headY + 5.6);
+      ctx.closePath();
+      ctx.fill();
       ctx.fillStyle = '#0f172a';
-      drawRoundedRect(ctx, px + 7, py + 1, 11, 11, 2);
+      ctx.beginPath();
+      ctx.arc(0, headY - 1.5, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(-0.9, headY + 0.2, 1.8, 3.6);
+      ctx.fillRect(-3.4, headY + 4, 6.8, 0.9);
+      ctx.restore();
+    };
+
+    for (const cw of POLISH_CROSSWALKS) {
+      if (
+        cw.x + cw.width + 120 < railVisMinX ||
+        cw.x - cw.width - 120 > railVisMaxX ||
+        cw.yBot + 80 < railVisMinY ||
+        cw.yTop - 80 > railVisMaxY
+      ) {
+        continue;
+      }
+
+      const pedNearCw = pedestrians.some(
+        (p) => !p.injuredState && Math.abs(p.x - cw.x) < 110 && p.y >= cw.yTop - 55 && p.y <= cw.yBot + 55
+      );
+      const rt = getCrosswalkSignalState(cw, nowSec, crosswalkPushButtons[cw.id], pedNearCw);
+      const roadH = cw.yBot - cw.yTop;
+      const midY = (cw.yTop + cw.yBot) / 2;
+      const halfW = cw.width / 2;
+
+      const drawMidS1 = (sx: number, sy: number, sigColor: SignalColor) => {
+        const isR = sigColor === 'red' || sigColor === 'red_yellow';
+        const isY = sigColor === 'yellow' || sigColor === 'red_yellow';
+        const isG = sigColor === 'green';
+        ctx.fillStyle = '#0f172a';
+        drawRoundedRect(ctx, sx - 5.5, sy - 12, 11, 24, 2.5);
+        ctx.fill();
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+        ctx.fillStyle = isR ? '#ef4444' : '#3b0707';
+        ctx.beginPath();
+        ctx.arc(sx, sy - 7.5, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = isY ? '#facc15' : '#3f2e05';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = isG ? '#22c55e' : '#052e16';
+        ctx.beginPath();
+        ctx.arc(sx, sy + 7.5, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      };
+
+      if (cw.orientation === 'ew') {
+        // Horizontal pedestrian crossing across a vertical North-South road (vertical P-10 zebra stripes)
+        // Clear clean urban asphalt under zebra stripes & P-4 centerlines so dashed dividers never bleed through
+        fillPolishSurface(ctx, cw.x - halfW + 8, cw.yTop - 6, Math.max(24, cw.width - 16), roadH + 12, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+        fillPolishSurface(ctx, cw.x - 6, cw.yTop - 60, 12, 54, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+        fillPolishSurface(ctx, cw.x - 6, cw.yBot + 6, 12, 54, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+        if (cw.kind === 'unsignalized_smart') {
+          ctx.fillStyle = 'rgba(220, 38, 38, 0.82)';
+          drawRoundedRect(ctx, cw.x - halfW + 2, cw.yTop - 4, cw.width - 4, roadH + 8, 4);
+          ctx.fill();
+        }
+        // P-4 vertical double solid centerlines before crossing
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.86)';
+        ctx.fillRect(cw.x - 3.5, cw.yTop - 58, 2, 44);
+        ctx.fillRect(cw.x + 1.5, cw.yTop - 58, 2, 44);
+        ctx.fillRect(cw.x - 3.5, cw.yBot + 14, 2, 44);
+        ctx.fillRect(cw.x + 1.5, cw.yBot + 14, 2, 44);
+
+        let stripeIdx = 0;
+        for (let cx = cw.x - halfW + 8; cx < cw.x + halfW - 8; cx += 20) {
+          ctx.fillStyle =
+            cw.kind === 'school' && stripeIdx % 2 === 0
+              ? 'rgba(250, 204, 21, 0.96)'
+              : 'rgba(248, 250, 252, 0.9)';
+          ctx.fillRect(cx, cw.yTop + 2, 10, roadH - 4);
+          stripeIdx++;
+        }
+
+        if (cw.hasLedStuds) {
+          const pulse = rt.activeDetection ? 0.65 + 0.35 * Math.sin(nowSec * 9) : 0.48;
+          for (let cx = cw.x - halfW + 10; cx <= cw.x + halfW - 10; cx += 22) {
+            for (const sy of [cw.yTop - 2, cw.yBot + 2]) {
+              ctx.fillStyle = `rgba(255, 255, 255, ${0.42 * pulse})`;
+              ctx.beginPath();
+              ctx.arc(cx, sy, 4.2, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#ffffff';
+              ctx.beginPath();
+              ctx.arc(cx, sy, 1.7, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+
+        if (cw.kind === 'signalized') {
+          ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+          ctx.fillRect(cw.x - halfW + 4, cw.yTop - 14, halfW - 8, 4.5);
+          ctx.fillRect(cw.x + 4, cw.yBot + 10, halfW - 8, 4.5);
+          drawMidS1(cw.x - halfW - 14, cw.yTop - 12, rt.vehicleSignal);
+          drawMidS1(cw.x + halfW + 14, cw.yBot + 12, rt.vehicleSignal);
+          drawPedestrianS5Head(cw.x + halfW + 14, midY - 12, rt.ped, cw.hasPushButton);
+          drawPedestrianS5Head(cw.x - halfW - 14, midY + 12, rt.ped, cw.hasPushButton);
+        } else {
+          const beaconPhase = Math.sin(nowSec * 6.5 + cw.phaseOffsetSec);
+          drawSmartD6Sign(
+            cw.x - halfW - 10,
+            midY,
+            cw.hasRadarBeacons,
+            Boolean(cw.isSchoolZone),
+            rt.activeDetection,
+            beaconPhase
+          );
+          drawSmartD6Sign(
+            cw.x + halfW + 10,
+            midY,
+            cw.hasRadarBeacons,
+            Boolean(cw.isSchoolZone),
+            rt.activeDetection,
+            -beaconPhase
+          );
+        }
+        continue;
+      }
+
+      // Clear clean urban asphalt under N-S mid-block crosswalks & P-4 approaches (preserving edge shoulder lines!)
+      fillPolishSurface(ctx, cw.x - halfW - 6, cw.yTop + 8, cw.width + 12, Math.max(24, roadH - 16), 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+      fillPolishSurface(ctx, cw.x - halfW - 60, midY - 6, 54, 12, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+      fillPolishSurface(ctx, cw.x + halfW + 6, midY - 6, 54, 12, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+
+      // Red anti-slip high-friction pavement under smart crosswalks
+      if (cw.kind === 'unsignalized_smart') {
+        ctx.fillStyle = 'rgba(220, 38, 38, 0.82)';
+        drawRoundedRect(ctx, cw.x - halfW - 6, cw.yTop + 4, cw.width + 12, roadH - 8, 4);
+        ctx.fill();
+      }
+
+      // P-4 double solid centerlines on approaches before crossing
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.86)';
+      ctx.fillRect(cw.x - halfW - 58, midY - 3.5, 44, 2);
+      ctx.fillRect(cw.x - halfW - 58, midY + 1.5, 44, 2);
+      ctx.fillRect(cw.x + halfW + 14, midY - 3.5, 44, 2);
+      ctx.fillRect(cw.x + halfW + 14, midY + 1.5, 44, 2);
+
+      // Zebra stripes: alternating yellow/white for school crossings, crisp white otherwise
+      let stripeIdx = 0;
+      for (let cy = cw.yTop + 12; cy < cw.yBot - 12; cy += 21) {
+        ctx.fillStyle =
+          cw.kind === 'school' && stripeIdx % 2 === 0
+            ? 'rgba(250, 204, 21, 0.96)'
+            : 'rgba(248, 250, 252, 0.9)';
+        ctx.fillRect(cw.x - halfW, cy, cw.width, 10.5);
+        stripeIdx++;
+      }
+
+      // Radar beam overlay & glowing white LED studs along smart crossing edges
+      if (cw.hasLedStuds) {
+        const pulse = rt.activeDetection ? 0.65 + 0.35 * Math.sin(nowSec * 9) : 0.48;
+        if (cw.hasRadarBeacons && (rt.activeDetection || lighting.phase === 'night')) {
+          ctx.save();
+          const coneGrad = ctx.createLinearGradient(cw.x, cw.yTop, cw.x, cw.yBot);
+          coneGrad.addColorStop(0, `rgba(248, 250, 252, ${0.14 * pulse})`);
+          coneGrad.addColorStop(0.5, `rgba(224, 242, 254, ${0.06 * pulse})`);
+          coneGrad.addColorStop(1, `rgba(248, 250, 252, ${0.14 * pulse})`);
+          ctx.fillStyle = coneGrad;
+          ctx.fillRect(cw.x - halfW - 2, cw.yTop + 4, cw.width + 4, roadH - 8);
+          ctx.restore();
+        }
+        for (let cy = cw.yTop + 10; cy <= cw.yBot - 10; cy += 22) {
+          for (const sx of [cw.x - halfW - 3, cw.x + halfW + 3]) {
+            ctx.fillStyle = `rgba(255, 255, 255, ${0.42 * pulse})`;
+            ctx.beginPath();
+            ctx.arc(sx, cy, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(sx, cy, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // Red speed cushions with white warning triangles before crossing (like IMG_09605d89)
+      if (cw.hasSpeedCushions) {
+        for (const [cxOff, dir] of [
+          [-halfW - 44, 1],
+          [halfW + 18, -1],
+        ] as const) {
+          const laneY = dir > 0 ? cw.yTop + roadH * 0.24 : cw.yTop + roadH * 0.62;
+          ctx.fillStyle = '#b91c1c';
+          drawRoundedRect(ctx, cw.x + cxOff, laneY - 12, 26, 24, 3);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          for (let ti = -7; ti <= 7; ti += 7) {
+            ctx.beginPath();
+            ctx.moveTo(cw.x + cxOff + (dir > 0 ? 4 : 22), laneY + ti);
+            ctx.lineTo(cw.x + cxOff + (dir > 0 ? 11 : 15), laneY + ti - 2.6);
+            ctx.lineTo(cw.x + cxOff + (dir > 0 ? 11 : 15), laneY + ti + 2.6);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+      }
+
+      // Central refuge island with yellow bollard & blue C-9 keep-right arrow
+      if (cw.hasRefugeIsland) {
+        ctx.fillStyle = '#f8fafc';
+        drawRoundedRect(ctx, cw.x - 10, midY - 12, 20, 24, 8);
+        ctx.fill();
+        ctx.fillStyle = '#f59e0b';
+        drawRoundedRect(ctx, cw.x - 4, midY - 15, 8, 18, 4);
+        ctx.fill();
+        ctx.fillStyle = '#1d4ed8';
+        ctx.beginPath();
+        ctx.arc(cw.x, midY - 4, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 7px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('↘', cw.x, midY - 3.8);
+      }
+
+      // Signalized mid-block S-1 + S-5 + P-12 STOP lines + push-buttons
+      if (cw.kind === 'signalized') {
+        const halfRoad = roadH / 2;
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+        ctx.fillRect(cw.x - halfW - 14, cw.yTop + 8, 4.5, halfRoad - 12);
+        ctx.fillRect(cw.x + halfW + 10, midY + 4, 4.5, halfRoad - 12);
+
+        drawMidS1(cw.x - halfW - 14, cw.yTop - 16, rt.vehicleSignal);
+        drawMidS1(cw.x + halfW + 14, cw.yBot + 16, rt.vehicleSignal);
+        drawPedestrianS5Head(cw.x + halfW + 14, cw.yTop - 10, rt.ped, cw.hasPushButton);
+        drawPedestrianS5Head(cw.x - halfW - 14, cw.yBot + 10, rt.ped, cw.hasPushButton);
+      } else {
+        // Unsignalized classic / smart / school D-6 signs on both sides
+        const beaconPhase = Math.sin(nowSec * 6.5 + cw.phaseOffsetSec);
+        drawSmartD6Sign(
+          cw.x - halfW - 8,
+          cw.yTop - 7,
+          cw.hasRadarBeacons,
+          Boolean(cw.isSchoolZone),
+          rt.activeDetection,
+          beaconPhase
+        );
+        drawSmartD6Sign(
+          cw.x + halfW + 8,
+          cw.yBot + 7,
+          cw.hasRadarBeacons,
+          Boolean(cw.isSchoolZone),
+          rt.activeDetection,
+          -beaconPhase
+        );
+      }
+    }
+
+    // POLSKIE SYGNALIZATORY ŚWIETLNE NA SKRZYŻOWANIACH (S-1 / S-3 kierunkowe dla każdego wlotu i pasa, S-2 warunkowe, bramownice oraz S-5 z odliczaniem!)
+    const drawDirectionalApproachSignal = (
+      px: number,
+      py: number,
+      app: IntersectionApproach,
+      straightSig: SignalColor,
+      leftSig: SignalColor,
+      s2ArrowActive: boolean
+    ) => {
+      const zoomComp = Math.max(0.95, Math.min(1.55, 1.08 / Math.max(0.5, scale)));
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.scale(zoomComp, zoomComp);
+
+      const drawTube = (ox: number, sig: SignalColor, arrowGlyph: string) => {
+        const isR = sig === 'red' || sig === 'red_yellow';
+        const isY = sig === 'yellow' || sig === 'red_yellow';
+        const isG = sig === 'green';
+        ctx.fillStyle = '#0f172a';
+        drawRoundedRect(ctx, ox - 5.5, -13, 11, 25, 2.5);
+        ctx.fill();
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+        ctx.fillStyle = isR ? '#ef4444' : '#3b0707';
+        ctx.beginPath();
+        ctx.arc(ox, -8, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = isY ? '#facc15' : '#3f2e05';
+        ctx.beginPath();
+        ctx.arc(ox, -0.5, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = isG ? '#22c55e' : '#052e16';
+        ctx.beginPath();
+        ctx.arc(ox, 7, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        if (isG) {
+          ctx.fillStyle = '#ecfdf5';
+          ctx.font = '900 5.5px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(arrowGlyph, ox, 7.2);
+        }
+      };
+
+      const straightGlyph = app === 'W' ? '→' : app === 'E' ? '←' : app === 'N' ? '↓' : '↑';
+      const leftGlyph = app === 'W' ? '↑' : app === 'E' ? '↓' : app === 'N' ? '→' : '←';
+      const rightGlyph = app === 'W' ? '↓' : app === 'E' ? '↑' : app === 'N' ? '←' : '→';
+
+      // Left S-3 directional head + Straight/Right S-1/S-3 head
+      drawTube(-6.5, leftSig, leftGlyph);
+      drawTube(6.5, straightSig, straightGlyph);
+
+      // S-2 conditional green right-turn arrow module
+      ctx.fillStyle = '#0f172a';
+      drawRoundedRect(ctx, 13, 1, 10.5, 10.5, 2);
       ctx.fill();
       ctx.strokeStyle = s2ArrowActive ? '#22c55e' : '#334155';
       ctx.lineWidth = 0.8;
       ctx.stroke();
-
-      if (s2ArrowActive) {
-        // Subtle green glow aura around active S-2 conditional arrow
-        ctx.save();
-        ctx.fillStyle = 'rgba(34, 197, 94, 0.28)';
-        ctx.beginPath();
-        ctx.arc(px + 12.5, py + 6.5, 8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
       ctx.fillStyle = s2ArrowActive ? '#4ade80' : '#052e16';
-      ctx.font = '900 8px sans-serif';
+      ctx.font = '900 7.5px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('→', px + 12.5, py + 9.5);
+      ctx.textBaseline = 'middle';
+      ctx.fillText(rightGlyph, 18.2, 6.4);
+      ctx.restore();
     };
 
-    const visHalfW = (ctx.canvas.width / Math.max(0.25, ctx.getTransform().a || 1)) * 0.65 + 260;
+    const drawHorizontalGantryHead = (gx: number, gy: number, armToX: number, signal: SignalColor) => {
+      const isRed = signal === 'red' || signal === 'red_yellow';
+      const isYellow = signal === 'yellow' || signal === 'red_yellow';
+      const isGreen = signal === 'green';
+      ctx.save();
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(armToX, gy);
+      ctx.lineTo(gx, gy);
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      drawRoundedRect(ctx, gx - 15, gy - 6.5, 30, 13, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = isRed ? '#ef4444' : '#3b0707';
+      ctx.beginPath();
+      ctx.arc(gx - 9, gy, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = isYellow ? '#facc15' : '#3f2e05';
+      ctx.beginPath();
+      ctx.arc(gx, gy, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = isGreen ? '#22c55e' : '#052e16';
+      ctx.beginPath();
+      ctx.arc(gx + 9, gy, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
     for (const jn of CITY_TRAFFIC_INTERSECTIONS) {
-      // Quick distance cull against nearby active area / origin isn't available directly, so keep loop lean
-      void visHalfW;
-      const sig = getIntersectionSignalState(jn, nowSec);
+      if (
+        jn.xRight + 140 < railVisMinX ||
+        jn.xLeft - 140 > railVisMaxX ||
+        jn.yBot + 140 < railVisMinY ||
+        jn.yTop - 140 > railVisMaxY
+      ) {
+        continue;
+      }
+      const hasNorthArm = !NO_NORTH_ARM_JUNCTION_IDS.has(jn.id);
+      const hasSouthArm = !NO_SOUTH_ARM_JUNCTION_IDS.has(jn.id);
+      const sigW = getApproachSignalState(jn, nowSec, 'W');
+      const sigE = getApproachSignalState(jn, nowSec, 'E');
+      const sigN = getApproachSignalState(jn, nowSec, 'N');
+      const sigS = getApproachSignalState(jn, nowSec, 'S');
+      const pedEw = getIntersectionPedestrianSignalState(
+        jn,
+        nowSec,
+        'ew',
+        crosswalkPushButtons[`${jn.id}_ew`]
+      );
+      const pedNs = getIntersectionPedestrianSignalState(
+        jn,
+        nowSec,
+        'ns',
+        crosswalkPushButtons[`${jn.id}_ns`]
+      );
       const halfW = (jn.xRight - jn.xLeft) / 2;
       const halfH = (jn.yBot - jn.yTop) / 2;
 
-      // P-10 Zebra Crosswalks on all 4 approaches of EVERY signalized intersection
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.78)';
+      // Clear clean asphalt across the intersection box + existing crosswalk/stop-bar aprons
+      // so NO dashed centerline, shoulder line, or drain bleeds underneath zebra stripes or stop bars
+      if (jn.id.startsWith('skrz_')) {
+        fillPolishSurface(ctx, jn.xLeft - 46, jn.yTop + 8, 48, jn.yBot - jn.yTop - 16, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+        fillPolishSurface(ctx, jn.xRight - 2, jn.yTop + 8, 48, jn.yBot - jn.yTop - 16, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+        fillPolishSurface(ctx, jn.xLeft + 8, jn.yTop - 46, jn.xRight - jn.xLeft - 16, 48, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+        fillPolishSurface(ctx, jn.xLeft + 8, jn.yBot - 2, jn.xRight - jn.xLeft - 16, 48, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+      } else {
+        fillPolishSurface(
+          ctx,
+          jn.xLeft - 46,
+          jn.yTop + 8,
+          jn.xRight - jn.xLeft + 92,
+          jn.yBot - jn.yTop - 16,
+          'urban_asphalt',
+          railVisMinX,
+          railVisMaxX,
+          railVisMinY,
+          railVisMaxY
+        );
+        const vertClearTop = hasNorthArm ? jn.yTop - 46 : jn.yTop + 2;
+        const vertClearBot = hasSouthArm ? jn.yBot + 46 : jn.yBot - 2;
+        fillPolishSurface(
+          ctx,
+          jn.xLeft + 2,
+          vertClearTop,
+          jn.xRight - jn.xLeft - 4,
+          vertClearBot - vertClearTop,
+          'urban_asphalt',
+          railVisMinX,
+          railVisMaxX,
+          railVisMinY,
+          railVisMaxY
+        );
+        // Also clear P-4 approach centerline bands on existing arms
+        fillPolishSurface(ctx, jn.xLeft - 116, jn.yCenter - 6, 70, 12, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+        fillPolishSurface(ctx, jn.xRight + 46, jn.yCenter - 6, 70, 12, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+        if (hasNorthArm) {
+          fillPolishSurface(ctx, jn.xCenter - 6, jn.yTop - 116, 12, 70, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+        }
+        if (hasSouthArm) {
+          fillPolishSurface(ctx, jn.xCenter - 6, jn.yBot + 46, 12, 70, 'urban_asphalt', railVisMinX, railVisMaxX, railVisMinY, railVisMaxY);
+        }
+      }
+
+      // P-10 Zebra Crosswalks strictly on EXISTING arms, flush along sidewalk curb & completely clear of paving
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.84)';
       for (let py = jn.yTop + 12; py < jn.yBot - 12; py += 20) {
-        ctx.fillRect(jn.xLeft - 36, py, 20, 9);
-        ctx.fillRect(jn.xRight + 16, py, 20, 9);
+        ctx.fillRect(jn.xLeft - 28, py, 20, 9);
+        ctx.fillRect(jn.xRight + 8, py, 20, 9);
       }
       for (let px = jn.xLeft + 12; px < jn.xRight - 12; px += 20) {
-        ctx.fillRect(px, jn.yTop - 36, 9, 20);
-        ctx.fillRect(px, jn.yBot + 16, 9, 20);
+        if (hasNorthArm) {
+          ctx.fillRect(px, jn.yTop - 28, 9, 20);
+        }
+        if (hasSouthArm) {
+          ctx.fillRect(px, jn.yBot + 8, 9, 20);
+        }
       }
 
-      // P-4 Double solid white centerlines on approaches before stop bars
+      // P-4 Double solid white centerlines on existing approaches cleanly BEFORE P-12 stop bars
       ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
-      ctx.fillRect(jn.xLeft - 110, jn.yCenter - 3.5, 68, 2);
-      ctx.fillRect(jn.xLeft - 110, jn.yCenter + 1.5, 68, 2);
-      ctx.fillRect(jn.xRight + 42, jn.yCenter - 3.5, 68, 2);
-      ctx.fillRect(jn.xRight + 42, jn.yCenter + 1.5, 68, 2);
-      ctx.fillRect(jn.xCenter - 3.5, jn.yTop - 110, 2, 68);
-      ctx.fillRect(jn.xCenter + 1.5, jn.yTop - 110, 2, 68);
-      ctx.fillRect(jn.xCenter - 3.5, jn.yBot + 42, 2, 68);
-      ctx.fillRect(jn.xCenter + 1.5, jn.yBot + 42, 2, 68);
+      ctx.fillRect(jn.xLeft - 114, jn.yCenter - 3.5, 68, 2);
+      ctx.fillRect(jn.xLeft - 114, jn.yCenter + 1.5, 68, 2);
+      ctx.fillRect(jn.xRight + 46, jn.yCenter - 3.5, 68, 2);
+      ctx.fillRect(jn.xRight + 46, jn.yCenter + 1.5, 68, 2);
+      if (hasNorthArm) {
+        ctx.fillRect(jn.xCenter - 3.5, jn.yTop - 114, 2, 68);
+        ctx.fillRect(jn.xCenter + 1.5, jn.yTop - 114, 2, 68);
+      }
+      if (hasSouthArm) {
+        ctx.fillRect(jn.xCenter - 3.5, jn.yBot + 46, 2, 68);
+        ctx.fillRect(jn.xCenter + 1.5, jn.yBot + 46, 2, 68);
+      }
 
-      // P-8 directional arrows painted on approach lanes (↑ ↰ ↱)
+      // P-8 multi-directional lane arrows aligned with right-hand Polish traffic lanes
       ctx.save();
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
-      ctx.font = '900 18px sans-serif';
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.76)';
+      ctx.font = '900 17px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('→', jn.xLeft - 74, jn.yTop + halfH * 0.5);
-      ctx.fillText('←', jn.xRight + 74, jn.yBot - halfH * 0.5);
-      ctx.fillText('↓', jn.xLeft + halfW * 0.5, jn.yTop - 74);
-      ctx.fillText('↑', jn.xRight - halfW * 0.5, jn.yBot + 74);
+      ctx.fillText('→↳', jn.xLeft - 80, jn.yBot - halfH * 0.5);
+      ctx.fillText('←↰', jn.xRight + 80, jn.yTop + halfH * 0.5);
+      if (hasNorthArm) {
+        ctx.fillText('↓', jn.xLeft + halfW * 0.5, jn.yTop - 80);
+      }
+      if (hasSouthArm) {
+        ctx.fillText('↑↱', jn.xRight - halfW * 0.5, jn.yBot + 80);
+      }
       ctx.restore();
 
-      // White stop lines (P-14) for EW & NS lanes
+      // White stop lines (P-12) positioned cleanly BEFORE each P-10 crosswalk (never inside sidewalks!)
       ctx.fillStyle = 'rgba(248,250,252,0.92)';
-      ctx.fillRect(jn.xLeft - 14, jn.yTop + 8, 4.5, halfH - 12);
-      ctx.fillRect(jn.xRight + 10, jn.yCenter + 4, 4.5, halfH - 12);
-      ctx.fillRect(jn.xLeft + 8, jn.yTop - 14, halfW - 12, 4.5);
-      ctx.fillRect(jn.xCenter + 4, jn.yBot + 10, halfW - 12, 4.5);
+      ctx.fillRect(jn.xLeft - 38, jn.yCenter + 4, 4.5, halfH - 12);
+      ctx.fillRect(jn.xRight + 33.5, jn.yTop + 8, 4.5, halfH - 12);
+      if (hasNorthArm) {
+        ctx.fillRect(jn.xLeft + 8, jn.yTop - 38, halfW - 12, 4.5);
+      }
+      if (hasSouthArm) {
+        ctx.fillRect(jn.xCenter + 4, jn.yBot + 33.5, halfW - 12, 4.5);
+      }
 
-      // Subtle glowing light pool on asphalt for active EW & NS stop lines
+      const sigGlowColor = (c: SignalColor) =>
+        c === 'green'
+          ? 'rgba(34,197,94,0.2)'
+          : c === 'yellow' || c === 'red_yellow'
+            ? 'rgba(250,204,21,0.2)'
+            : 'rgba(239,68,68,0.2)';
+
+      // Subtle glowing light pool on asphalt matching exact P-12 stop bar
       ctx.save();
-      const ewGlow =
-        sig.ew === 'green'
-          ? 'rgba(34,197,94,0.18)'
-          : sig.ew === 'yellow' || sig.ew === 'red_yellow'
-            ? 'rgba(250,204,21,0.18)'
-            : 'rgba(239,68,68,0.18)';
-      ctx.fillStyle = ewGlow;
-      ctx.fillRect(jn.xLeft - 18, jn.yTop + 6, 8, halfH - 8);
-      ctx.fillRect(jn.xRight + 10, jn.yCenter + 2, 8, halfH - 8);
-      const nsGlow =
-        sig.ns === 'green'
-          ? 'rgba(34,197,94,0.18)'
-          : sig.ns === 'yellow' || sig.ns === 'red_yellow'
-            ? 'rgba(250,204,21,0.18)'
-            : 'rgba(239,68,68,0.18)';
-      ctx.fillStyle = nsGlow;
-      ctx.fillRect(jn.xLeft + 6, jn.yTop - 18, halfW - 8, 8);
-      ctx.fillRect(jn.xCenter + 2, jn.yBot + 10, halfW - 8, 8);
+      ctx.fillStyle = sigGlowColor(sigW.straight);
+      ctx.fillRect(jn.xLeft - 42, jn.yCenter + 2, 8, halfH - 8);
+      ctx.fillStyle = sigGlowColor(sigE.straight);
+      ctx.fillRect(jn.xRight + 34, jn.yTop + 6, 8, halfH - 8);
+      if (hasNorthArm) {
+        ctx.fillStyle = sigGlowColor(sigN.straight);
+        ctx.fillRect(jn.xLeft + 6, jn.yTop - 42, halfW - 8, 8);
+      }
+      if (hasSouthArm) {
+        ctx.fillStyle = sigGlowColor(sigS.straight);
+        ctx.fillRect(jn.xCenter + 2, jn.yBot + 34, halfW - 8, 8);
+      }
       ctx.restore();
 
-      // EW signal heads (NW & SE corners)
-      drawSignalHead(jn.xLeft - 10, jn.yTop - 14, sig.ew, sig.ewS3Green, sig.ewS2RightArrow, 'EW');
-      drawSignalHead(jn.xRight + 10, jn.yBot + 14, sig.ew, sig.ewS3Green, sig.ewS2RightArrow, 'EW');
+      // Overhead cantilevered horizontal S-1 gantry
+      if (jn.hasOverheadGantry) {
+        drawHorizontalGantryHead(jn.xLeft - 24, jn.yCenter + halfH * 0.45, jn.xLeft - 2, sigW.straight);
+        drawHorizontalGantryHead(jn.xRight + 24, jn.yCenter - halfH * 0.45, jn.xRight + 2, sigE.straight);
+      }
 
-      // NS signal heads (NE & SW corners)
-      drawSignalHead(jn.xRight + 10, jn.yTop - 14, sig.ns, sig.nsS3Green, sig.nsS2RightArrow, 'NS');
-      drawSignalHead(jn.xLeft - 10, jn.yBot + 14, sig.ns, sig.nsS3Green, sig.nsS2RightArrow, 'NS');
+      // Directional multi-lens S-3 + S-1 + S-2 heads mounted on sidewalk corners outside crosswalks
+      drawDirectionalApproachSignal(jn.xLeft - 18, jn.yBot + 18, 'W', sigW.straight, sigW.left, sigW.s2RightArrow);
+      drawDirectionalApproachSignal(jn.xRight + 18, jn.yTop - 18, 'E', sigE.straight, sigE.left, sigE.s2RightArrow);
+      if (hasNorthArm) {
+        drawDirectionalApproachSignal(jn.xLeft - 18, jn.yTop - 18, 'N', sigN.straight, sigN.left, sigN.s2RightArrow);
+      }
+      if (hasSouthArm) {
+        drawDirectionalApproachSignal(jn.xRight + 18, jn.yBot + 18, 'S', sigS.straight, sigS.left, sigS.s2RightArrow);
+      }
+
+      // S-5 pedestrian signals + digital countdown + push-button boxes at crosswalk corners
+      if (jn.hasPedestrianCountdown) {
+        drawPedestrianS5Head(jn.xLeft - 36, jn.yTop - 14, pedEw, true);
+        drawPedestrianS5Head(jn.xRight + 36, jn.yBot + 14, pedEw, true);
+        if (hasNorthArm) {
+          drawPedestrianS5Head(jn.xRight + 36, jn.yTop - 14, pedNs, true);
+        }
+        if (hasSouthArm) {
+          drawPedestrianS5Head(jn.xLeft - 36, jn.yBot + 14, pedNs, true);
+        }
+      }
     }
   }
 
@@ -15057,6 +16904,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         customTopDownImg: playerVehicle.customTopDownImg,
         customTopDownRotationDeg: playerVehicle.customTopDownRotationDeg,
         passengerCompanion: playerVehicle.passengerCompanion ?? null,
+        crush: playerVehicle.damageState ?? null,
       });
     }
 
@@ -15454,6 +17302,7 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
           : isForcedRideCar
             ? 'rgba(244, 63, 94, 0.9)'
             : undefined,
+        crush: tCar.damageState ?? null,
       });
 
       // Subtle animated exhaust puff behind idling unattended shop cars ("auto odpalone") or accelerating vehicles
@@ -15666,20 +17515,24 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       }
     }
 
-    // Right-hand turn signal blinker when a traffic vehicle pulls aside for an emergency police vehicle
-    if ((tCar.pulloverOffsetPx ?? 0) > 4 && !tCar.abandonedForPlayer && Math.floor(nowSec * 3.8) % 2 === 0) {
+    // Left/Right turn signal blinkers when turning, changing lanes, or pulling aside for police sirens
+    const activeBlinkerSide =
+      tCar.blinkerDir ?? ((tCar.pulloverOffsetPx ?? 0) > 4 ? 'right' : null);
+    if (activeBlinkerSide && !tCar.abandonedForPlayer && Math.floor(nowSec * 3.8) % 2 === 0) {
+      const sideSign = activeBlinkerSide === 'left' ? -1 : 1;
+      const latY = sideSign * tCar.width * 0.42;
       ctx.save();
       ctx.translate(tCar.x, tCar.y);
       ctx.rotate(carAngle);
       ctx.fillStyle = '#f59e0b';
       ctx.beginPath();
-      ctx.arc(tCar.length * 0.44, tCar.width * 0.42, 3.1, 0, Math.PI * 2);
-      ctx.arc(-tCar.length * 0.44, tCar.width * 0.42, 3.1, 0, Math.PI * 2);
+      ctx.arc(tCar.length * 0.44, latY, 3.2, 0, Math.PI * 2);
+      ctx.arc(-tCar.length * 0.44, latY, 3.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = 'rgba(245, 158, 11, 0.42)';
       ctx.beginPath();
-      ctx.arc(tCar.length * 0.44, tCar.width * 0.42, 6.2, 0, Math.PI * 2);
-      ctx.arc(-tCar.length * 0.44, tCar.width * 0.42, 6.2, 0, Math.PI * 2);
+      ctx.arc(tCar.length * 0.44, latY, 6.4, 0, Math.PI * 2);
+      ctx.arc(-tCar.length * 0.44, latY, 6.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -15976,6 +17829,11 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     );
   }
 
+  // Live Road Accident Emergency Services (Policja, Karetka ZRM, Straż Pożarna) & Witnesses
+  if (accidentSceneVisual) {
+    drawAccidentSceneEntities(ctx, accidentSceneVisual, nowSec, lighting.headlightsOn);
+  }
+
   // ========================
   // 4E. LIVE PKP TRAINS (PENDOLINO, INTERCITY, POLREGIO & PKP CARGO)
   // ========================
@@ -16175,7 +18033,13 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       ctx.stroke();
     }
 
+    const isChild = isChildPedestrian(ped);
+    const bodyScale = isChild ? (ped.childScale ?? 0.72) : 1;
+
     ctx.save();
+    if (bodyScale !== 1) {
+      ctx.scale(bodyScale, bodyScale);
+    }
     const walkSway = isWeirdo
       ? Math.sin(nowSec * 6 + ped.erraticPhase) * 0.28
       : 0;
@@ -16204,6 +18068,16 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.ellipse(stride, -4.5, 4, 2.2, 0, 0, Math.PI * 2);
     ctx.ellipse(-stride, 4.5, 4, 2.2, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // School backpack on walking children
+    if (isChild) {
+      ctx.fillStyle = ped.backpackHex || '#f97316';
+      drawRoundedRect(ctx, -10.5, -6.5, 5.5, 13, 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
 
     // Shoulders
     ctx.fillStyle = ped.shirtHex;
@@ -16263,6 +18137,30 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.closePath();
     ctx.fill();
     ctx.restore();
+
+    if (isChild && (isNearPed || (ped.speechTimerSec ?? 0) > 0)) {
+      const kLabel = `🎒 ${ped.name}`;
+      const kw = Math.max(82, Math.min(148, kLabel.length * 5.8 + 14));
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      drawRoundedRect(ctx, -kw / 2, -29, kw, 15, 5);
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = '800 8.5px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(kLabel, 0, -19, kw - 8);
+      if (ped.currentSpeech) {
+        const bw = Math.max(120, Math.min(220, ped.currentSpeech.length * 5 + 16));
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+        drawRoundedRect(ctx, -bw / 2, -47, bw, 15, 5);
+        ctx.fill();
+        ctx.fillStyle = '#fde68a';
+        ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText(ped.currentSpeech, 0, -37, bw - 10);
+      }
+    }
 
     // Spotter badge, camera flash pop-up & enthusiastic car-spotting speech bubble
     if (isSpotter) {
@@ -17574,6 +19472,118 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     );
     ctx.stroke();
     ctx.restore();
+  }
+
+  // ========================
+  // 9b. WORLD-ANCHORED 150m ADVANCE ROADSIDE HAZARD BOARDS (INTERSECTIONS, B-20 STOP, D-6 CROSSWALKS)
+  // ========================
+  if (aheadRoadHazards && !activeIndoorRect) {
+    const drawWorldWarningBoard = (opts: {
+      bx: number;
+      by: number;
+      badge: string;
+      badgeBg: string;
+      accentHex: string;
+      title: string;
+      distLabel: string;
+      arrowGlyph: string;
+    }) => {
+      const invScale = Math.max(0.74, Math.min(1.85, 1.05 / Math.max(0.45, scale)));
+      ctx.save();
+      ctx.translate(opts.bx, opts.by);
+      ctx.scale(invScale, invScale);
+
+      // Pole post anchor
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(0, 14);
+      ctx.lineTo(0, 28);
+      ctx.stroke();
+
+      ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
+      const titleW = ctx.measureText(opts.title).width;
+      const boxW = Math.max(134, Math.min(230, titleW + 58));
+      const boxH = 34;
+
+      ctx.fillStyle = 'rgba(9, 13, 24, 0.94)';
+      drawRoundedRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 7);
+      ctx.fill();
+      ctx.strokeStyle = opts.accentHex;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Icon emblem on left
+      ctx.fillStyle = opts.badgeBg;
+      drawRoundedRect(ctx, -boxW / 2 + 5, -11, 22, 22, 5);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(opts.badge, -boxW / 2 + 16, 0);
+
+      // Title + dynamic distance & directional arrow
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '800 9px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(opts.title, -boxW / 2 + 32, -5.5);
+
+      ctx.fillStyle = opts.accentHex;
+      ctx.font = '900 10.5px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(`${opts.arrowGlyph}  ${opts.distLabel}`, -boxW / 2 + 32, 8);
+      ctx.restore();
+    };
+
+    const { intersectionWarning, stopWarning, crosswalkWarning } = aheadRoadHazards;
+    if (intersectionWarning) {
+      const arrowGlyph =
+        intersectionWarning.arrowDirection === 'roundabout'
+          ? '↺'
+          : intersectionWarning.arrowDirection === 'left'
+            ? '↰'
+            : intersectionWarning.arrowDirection === 'right'
+              ? '↱'
+              : '↑';
+      const isRbt = intersectionWarning.warningTitle === 'RONDO';
+      const isSig = intersectionWarning.warningTitle === 'SKRZYŻOWANIE ZE ŚWIATŁAMI';
+      drawWorldWarningBoard({
+        bx: intersectionWarning.boardX,
+        by: intersectionWarning.boardY,
+        badge: isRbt ? '↺' : isSig ? '🚦' : '▲',
+        badgeBg: isRbt ? '#1d4ed8' : isSig ? '#0f766e' : '#b45309',
+        accentHex: isRbt ? '#38bdf8' : isSig ? '#4ade80' : '#fbbf24',
+        title: intersectionWarning.warningTitle,
+        distLabel: `${intersectionWarning.displayDistanceM} m`,
+        arrowGlyph,
+      });
+    }
+
+    if (stopWarning) {
+      drawWorldWarningBoard({
+        bx: stopWarning.boardX,
+        by: stopWarning.boardY,
+        badge: 'STOP',
+        badgeBg: '#dc2626',
+        accentHex: '#f87171',
+        title: 'ZNAK B-20 · ZATRZYMAJ SIĘ',
+        distLabel: `${stopWarning.displayDistanceM} m`,
+        arrowGlyph: '↑',
+      });
+    }
+
+    if (crosswalkWarning) {
+      drawWorldWarningBoard({
+        bx: crosswalkWarning.boardX,
+        by: crosswalkWarning.boardY,
+        badge: crosswalkWarning.isSchoolZone ? '🏫' : '🚶',
+        badgeBg: '#1d4ed8',
+        accentHex: crosswalkWarning.isSchoolZone ? '#fde047' : '#60a5fa',
+        title: crosswalkWarning.isSchoolZone ? 'PRZEJŚCIE SZKOLNE D-6' : 'PRZEJŚCIE DLA PIESZYCH D-6',
+        distLabel: `${crosswalkWarning.displayDistanceM} m`,
+        arrowGlyph: '↑',
+      });
+    }
   }
 
   // ========================
