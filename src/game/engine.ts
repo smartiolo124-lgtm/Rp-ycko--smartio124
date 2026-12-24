@@ -137,6 +137,7 @@ import { OwnedTruck, TruckBodyTypeId, TruckBrand } from './truckingTypes';
 import { computeMotoConfigSpecs, getDefaultStockMap, getMotoModelById } from './motoCatalog';
 import { buildOwnedCarFromMotoBuild, generateMotoUsedListings, tickMotoOrdersAndServices } from './motoEngine';
 import { autoGrantDrivingLicenseIfEligible } from './mordSystem';
+import { processAutoCopartImportsForDate } from './autoCopartEngine';
 import {
   consumeMedicationEffect,
   createInitialHealthAndWelfareState,
@@ -430,6 +431,7 @@ import {
   applyDetoxToAddiction,
 } from './addiction';
 import {
+  takeMoreCravedSubstance,
   tickPsychoactiveDaily,
   tickPsychoactiveMinutes,
 } from './psychoactiveEngine';
@@ -730,6 +732,7 @@ export function createNewSaveGame(
     currentJobId: null,
     monthsWorkedTotal: 0,
     monthsWorkedCurrentJob: 0,
+    completedWorkMinigames: 0,
     workCommuteMode: 'walk',
     lastWorkedShiftDate: null,
     accruedWorkPayNet: 0,
@@ -1639,8 +1642,16 @@ export function advanceDays(
         const rentDue = rentalProp.rentMonthly;
         const curBank = typeof state.bankBalance === 'number' ? state.bankBalance : state.balance;
         const curCash = round2(state.cashBalance || 0);
+        const billingMonthKey = prevDate.slice(0, 7);
+        const rentAlreadyPaid = isHousingMonthPaid(activeRe, billingMonthKey);
+        const rentAutoPayEnabled = activeRe.rentAutoPay !== false;
 
-        if (curBank >= rentDue) {
+        if (rentAlreadyPaid) {
+          if (activeRe.evictionWarnings > 0) {
+            state = { ...state, realEstate: { ...activeRe, evictionWarnings: 0 } };
+          }
+          highlights.push(`Czynsz (${rentalProp.shortName}) opłacony wcześniej za ${billingMonthKey} (0 zł do pobrania).`);
+        } else if (rentAutoPayEnabled && curBank >= rentDue) {
           state = appendTransaction(state, {
             date: nextDate,
             title: `Czynsz miesięczny — ${rentalProp.name}`,
@@ -1648,19 +1659,39 @@ export function advanceDays(
             category: 'living',
             amount: -rentDue,
           });
-          if (activeRe.evictionWarnings > 0) {
-            state = { ...state, realEstate: { ...activeRe, evictionWarnings: 0 } };
-          }
-          highlights.push(`Czynsz (${rentalProp.shortName}): -${formatPLN(rentDue)}.`);
-        } else if (curCash >= rentDue) {
+          const mergedPaid = Array.from(
+            new Set([...(activeRe.rentPaidMonths || []), billingMonthKey])
+          ).sort();
+          state = {
+            ...state,
+            realEstate: {
+              ...activeRe,
+              evictionWarnings: 0,
+              rentLastPaidMonth: billingMonthKey,
+              rentPaidMonths: mergedPaid,
+            },
+          };
+          highlights.push(`Czynsz (${rentalProp.shortName}, auto-przelew): -${formatPLN(rentDue)}.`);
+        } else if (rentAutoPayEnabled && curCash >= rentDue) {
+          const mergedPaid = Array.from(
+            new Set([...(activeRe.rentPaidMonths || []), billingMonthKey])
+          ).sort();
           state = {
             ...state,
             cashBalance: round2(curCash - rentDue),
-            realEstate: { ...activeRe, evictionWarnings: 0 },
+            realEstate: {
+              ...activeRe,
+              evictionWarnings: 0,
+              rentLastPaidMonth: billingMonthKey,
+              rentPaidMonths: mergedPaid,
+            },
           };
           highlights.push(`Czynsz (${rentalProp.shortName}) opłacony gotówką: -${formatPLN(rentDue)}.`);
         } else {
-          // Unaffordable rent -> 2 consecutive warnings before eviction to owned property or BEZDOMNY
+          // Unpaid rent (manual mode without prior transfer OR insufficient funds in auto-pay) -> 2 warnings before eviction
+          const missedReason = !rentAutoPayEnabled
+            ? 'Nie opłacono czynszu ręcznie w terminie (auto-przelew wyłączony w mBanku).'
+            : `Brak środków na czynsz ${formatPLN(rentDue)}.`;
           const nextWarnings = activeRe.evictionWarnings + 1;
           if (nextWarnings >= 2) {
             const fallbackOwnedId: PropertyId | null =
@@ -1711,8 +1742,8 @@ export function advanceDays(
               date: nextDate,
               title: `Eksmisja (2/2) — ${rentalProp.shortName}`,
               description: fallbackOwnedId
-                ? `Brak opłaty czynszu (${formatPLN(rentDue)}) po 2 ostrzeżeniach z rzędu. Właściciel rozwiązał umowę — przeniesiono Cię pod adres ${getPropertyById(fallbackOwnedId).address}.`
-                : `Brak opłaty czynszu (${formatPLN(rentDue)}) po 2 ostrzeżeniach z rzędu. Właściciel rozwiązał umowę najmu — jesteś teraz osobą bezdomną.`,
+                ? `${missedReason} Po 2 ostrzeżeniach z rzędu właściciel rozwiązał umowę — przeniesiono Cię pod adres ${getPropertyById(fallbackOwnedId).address}.`
+                : `${missedReason} Po 2 ostrzeżeniach z rzędu właściciel rozwiązał umowę najmu — jesteś teraz osobą bezdomną.`,
               tone: 'negative',
             });
           } else {
@@ -1722,12 +1753,12 @@ export function advanceDays(
               stress: clamp(state.stress + 12, 0, 100),
             };
             highlights.push(
-              `OSTRZEŻENIE PRZED EKSMISJĄ (${nextWarnings}/2)! Brak środków na czynsz ${formatPLN(rentDue)} za ${rentalProp.shortName} (${rentalProp.address}).`
+              `OSTRZEŻENIE PRZED EKSMISJĄ (${nextWarnings}/2)! ${missedReason} Czynsz: ${formatPLN(rentDue)} za ${rentalProp.shortName}.`
             );
             state = addEvent(state, {
               date: nextDate,
               title: `Ostrzeżenie przed eksmisją (${nextWarnings}/2)!`,
-              description: `Nie udało się pobrać czynszu ${formatPLN(rentDue)} za ${rentalProp.name} (${rentalProp.address}). Kolejny nieopłacony miesiąc (2/2) poskutkuje eksmisją!`,
+              description: `${missedReason} Opłać czynsz ${formatPLN(rentDue)} za ${rentalProp.name} (${rentalProp.address}) w mBanku lub włącz automatyczne przelewy. Kolejny brak opłaty (2/2) poskutkuje eksmisją!`,
               tone: 'negative',
             });
           }
@@ -2650,6 +2681,15 @@ export function advanceDays(
       }
     }
 
+    // 4b-3. Process AUTO COPART USA import shipments
+    if ((state.autoCopart?.importOrders || []).some((o) => !o.delivered && o.nextStageDate && nextDate >= o.nextStageDate)) {
+      const copartStep = processAutoCopartImportsForDate(state, nextDate);
+      state = copartStep.nextState;
+      for (const h of copartStep.highlights) {
+        highlights.push(h);
+      }
+    }
+
     // 4c. Occasional encrypted drug smuggling offer from unblocked international barons (18+, free)
     if (!isPlayerInPrison(state) && nextAge >= 18 && step % prisonSimStride === 0) {
       const sm = getSmugglingState(state);
@@ -3368,6 +3408,12 @@ export interface Work2DBonusOptions {
   knowledgeBonus?: number;
   stressReliefPct?: number;
   played2D?: boolean;
+  /** Optional bonus cap override (defaults to 25%, up to 60% for extended OLX shifts) */
+  maxBonusPct?: number;
+  /** Force salary payout via bank transfer regardless of casual/etat job category */
+  forceBankTransfer?: boolean;
+  /** Optional note appended to bank transfer title */
+  payoutLabelNote?: string;
 }
 
 export function performWorkMonth(
@@ -3465,10 +3511,11 @@ export function performWorkMonth(
   });
 
   const payroll = calculateJobPayroll(workingState, job);
-  const safeBonusPct = Math.max(0, Math.min(25, Math.round(bonus2D?.bonusPct ?? 0)));
+  const bonusCap = Math.max(25, Math.min(250, Math.round(bonus2D?.maxBonusPct ?? 25)));
+  const safeBonusPct = Math.max(0, Math.min(bonusCap, Math.round(bonus2D?.bonusPct ?? 0)));
   const bonusPln = safeBonusPct > 0 ? round2((payroll.netPay * safeBonusPct) / 100) : 0;
   const finalNetPay = round2(payroll.netPay + bonusPln);
-  const extraKnowledge2D = Math.max(0, Math.min(3, Math.round(bonus2D?.knowledgeBonus ?? 0)));
+  const extraKnowledge2D = Math.max(0, Math.min(5, Math.round(bonus2D?.knowledgeBonus ?? 0)));
   const stressReliefFactor = 1 - Math.max(0, Math.min(25, bonus2D?.stressReliefPct ?? 0)) / 100;
 
   // Advance 1 full month (exact calendar month days)
@@ -3480,16 +3527,19 @@ export function performWorkMonth(
     skipIdlePenalty: true,
   });
 
-  // Credit net salary: cash to wallet for casual jobs (dorywcza), bank transfer for full-time (etat)
-  if (job.category === 'dorywcza') {
+  const payToBank = Boolean(bonus2D?.forceBankTransfer) || job.category !== 'dorywcza';
+
+  // Credit net salary: cash to wallet for casual jobs unless forced to bank transfer
+  if (!payToBank) {
     workingState = {
       ...workingState,
       cashBalance: round2((workingState.cashBalance || 0) + finalNetPay),
     };
   } else {
+    const noteSuffix = bonus2D?.payoutLabelNote ? ` · ${bonus2D.payoutLabelNote}` : '';
     workingState = appendTransaction(workingState, {
       date: workingState.currentDate,
-      title: `Wypłata netto — ${job.title}${safeBonusPct > 0 ? ` (+${safeBonusPct}% premia 2D)` : ''}`,
+      title: `Wypłata netto — ${job.title}${safeBonusPct > 0 ? ` (+${safeBonusPct}% premia i dodatki)` : ''}${noteSuffix}`,
       counterparty: job.employer,
       category: 'salary',
       amount: finalNetPay,
@@ -3565,9 +3615,9 @@ export function performWorkMonth(
         ...workingState.lastSummary,
         netCashChange: round2(workingState.lastSummary.netCashChange + finalNetPay),
         highlights: [
-          job.category === 'dorywcza'
-            ? `Wypłata gotówką do portfela (${job.title}): +${formatPLN(finalNetPay)}${bonusPln > 0 ? ` (w tym premia 2D +${formatPLN(bonusPln)})` : ''}.`
-            : `Wypłata netto na konto (${job.title}): +${formatPLN(finalNetPay)}${bonusPln > 0 ? ` (w tym premia 2D +${formatPLN(bonusPln)})` : ''}.`,
+          !payToBank
+            ? `Wypłata gotówką do portfela (${job.title}): +${formatPLN(finalNetPay)}${bonusPln > 0 ? ` (w tym premia +${formatPLN(bonusPln)})` : ''}.`
+            : `Przelew wypłaty na konto (${job.title}): +${formatPLN(finalNetPay)}${bonusPln > 0 ? ` (w tym premia i dodatki +${formatPLN(bonusPln)})` : ''}.`,
           ...(effectiveCommute === 'bike' && activeBike
             ? [
                 `🚲 Dojazd rowerem (${activeBike.name}): 0,00 zł kosztów, mniejsze zmęczenie (-${restCost}% Wypoczęcia).`,
@@ -15904,6 +15954,8 @@ export function rentProperty(
       propertyId: prop.id,
       mode: 'rent',
       evictionWarnings: 0,
+      rentLastPaidMonth: undefined,
+      rentPaidMonths: [],
     },
     adulthoodHousing: nextAh,
     playerLocation: {
@@ -17003,9 +17055,10 @@ export function payUberRide(
   state: SaveGame,
   fare: number,
   method: 'bank' | 'cash',
-  destinationName: string
+  destinationName: string,
+  tierLabel = 'Uber'
 ): { nextState: SaveGame; error?: string; message?: string } {
-  const cost = clamp(round2(fare), 12, 55);
+  const cost = clamp(round2(fare), 12, 450);
   let next = state;
 
   if (method === 'cash') {
@@ -17013,7 +17066,7 @@ export function payUberRide(
     if (curCash < cost) {
       return {
         nextState: state,
-        error: `Brak gotówki w portfelu na kurs Uber (${formatPLN(cost)}).`,
+        error: `Brak gotówki w portfelu na kurs ${tierLabel} (${formatPLN(cost)}).`,
       };
     }
     next = { ...next, cashBalance: round2(curCash - cost) };
@@ -17022,11 +17075,11 @@ export function payUberRide(
     if (curBank < cost) {
       return {
         nextState: state,
-        error: `Brak środków w banku na BLIK dla Ubera (${formatPLN(cost)}).`,
+        error: `Brak środków w banku na BLIK dla ${tierLabel} (${formatPLN(cost)}).`,
       };
     }
     next = appendTransaction(next, {
-      title: `Przejazd Uber (BLIK) → ${destinationName}`,
+      title: `Przejazd ${tierLabel} (BLIK) → ${destinationName}`,
       counterparty: 'Uber Polska',
       category: 'event',
       amount: -cost,
@@ -17035,7 +17088,7 @@ export function payUberRide(
 
   return {
     nextState: next,
-    message: `Zamówiono Ubera do: ${destinationName} (${formatPLN(cost)} · ${method === 'cash' ? 'Gotówka' : 'BLIK'}).`,
+    message: `Zamówiono ${tierLabel} do: ${destinationName} (${formatPLN(cost)} · ${method === 'cash' ? 'Gotówka' : 'BLIK'}).`,
   };
 }
 
@@ -20371,9 +20424,14 @@ function applyConsumableEffect(
   }
 
   if (spec.isAlcohol) {
-    next = applyAddictionTrigger(next, 'alcohol', { intoxDelta: spec.intoxDelta }).nextState;
+    next = applyAddictionTrigger(next, 'alcohol', {
+      intoxDelta: spec.intoxDelta,
+      itemId: spec.id,
+    }).nextState;
   } else if (spec.isTobacco) {
-    next = applyAddictionTrigger(next, 'nicotine').nextState;
+    next = applyAddictionTrigger(next, 'nicotine', {
+      itemId: spec.id,
+    }).nextState;
   }
 
   const verbPast =
@@ -20521,6 +20579,73 @@ export function consumeInventoryItem(
   itemId: ConsumableItemId
 ): { nextState: SaveGame; error?: string; message?: string } {
   return useBackpackItem(state, itemId);
+}
+
+export function satisfyAddictionCraving(
+  state: SaveGame,
+  category: 'nicotine' | 'alcohol' | 'substances',
+  specificId?: string
+): { nextState: SaveGame; message?: string; error?: string } {
+  if (isPlayerInPrison(state)) {
+    return {
+      nextState: state,
+      error: 'W zakładzie karnym nie możesz teraz kupić ani zażyć tej substancji.',
+    };
+  }
+
+  if (category === 'substances') {
+    if (specificId && specificId in PSYCHOACTIVE_CATALOG) {
+      const psyRes = takeMoreCravedSubstance(
+        state,
+        specificId as keyof typeof PSYCHOACTIVE_CATALOG
+      );
+      return {
+        nextState: psyRes.nextState,
+        message: psyRes.message,
+      };
+    }
+    return {
+      nextState: state,
+      error: 'Otwórz aplikację substancji w telefonie, aby wybrać i uzupełnić dawkę.',
+    };
+  }
+
+  const fallbackId = category === 'nicotine' ? 'cigarettes_classic' : 'beer_light';
+  const targetId = specificId && getZabkaItemById(specificId) ? specificId : fallbackId;
+  const spec = getZabkaItemById(targetId);
+  if (!spec) {
+    return { nextState: state, error: 'Nie znaleziono produktu.' };
+  }
+
+  const hasInInv = getPlayerBackpack(state).some(
+    (s) => s.itemId === targetId && s.quantity > 0
+  );
+  if (hasInInv) {
+    const useRes = useBackpackItem(state, targetId);
+    return {
+      nextState: useRes.nextState,
+      message: useRes.message ?? useRes.bubbleText ?? `Użyto: ${spec.name}.`,
+      error: useRes.error,
+    };
+  }
+
+  const payMethod: 'cash' | 'bank' =
+    (state.cashBalance || 0) >= spec.price ? 'cash' : 'bank';
+  const buyRes = buyZabkaItem(state, targetId, payMethod);
+  if (buyRes.error) {
+    return {
+      nextState: state,
+      error: buyRes.error,
+    };
+  }
+  const useRes = useBackpackItem(buyRes.nextState, targetId);
+  return {
+    nextState: useRes.nextState,
+    message:
+      useRes.message ??
+      `Kupiono i ${spec.actionVerb === 'Wypij' ? 'wypito' : 'zapalono'}: ${spec.name} (-${spec.price} zł).`,
+    error: useRes.error,
+  };
 }
 
 // ============================================================================
@@ -27302,7 +27427,12 @@ export function useStreetSubstance(
     energy: clamp(state.energy + (isOverdose ? 40 : 25), 0, 100),
     substances: nextSub,
   };
-  next = applyAddictionTrigger(next, 'substances', { doseGrams: dose, isOverdose, isHardSubstance: true }).nextState;
+  next = applyAddictionTrigger(next, 'substances', {
+    doseGrams: dose,
+    isOverdose,
+    isHardSubstance: true,
+    minJumpLevel: (state.addiction?.substancesPoints || 0) < 45 ? 48 : undefined,
+  }).nextState;
   next = applyHappinessDelta(
     next,
     0,
@@ -31084,6 +31214,263 @@ export function maintainBusinessPlotCompliance(
         : ' Ryzyko mandatu spadło do minimum.'
     }`,
     nextState: next,
+  };
+}
+
+export interface HousingRentStatus {
+  isRenting: boolean;
+  livingStatus: 'parents' | 'homeless' | 'owned' | 'rent';
+  propertyId: PropertyId;
+  propertyName: string;
+  propertyShortName: string;
+  propertyAddress: string;
+  monthlyRentPln: number;
+  autoPayEnabled: boolean;
+  currentMonthKey: string;
+  isPaidThisMonth: boolean;
+  nextUnpaidMonthKey: string;
+  nextAdvanceMonthKey: string;
+  paidAheadMonths: string[];
+  dueDateISO: string;
+  daysUntilDue: number;
+  evictionWarnings: number;
+}
+
+function getNextMonthKey(monthKey: string): string {
+  const [yStr, mStr] = monthKey.split('-');
+  const y = Number(yStr) || 2026;
+  const m = Number(mStr) || 1;
+  const nextY = m === 12 ? y + 1 : y;
+  const nextM = m === 12 ? 1 : m + 1;
+  return `${nextY}-${String(nextM).padStart(2, '0')}`;
+}
+
+function isHousingMonthPaid(re: RealEstateState, monthKey: string): boolean {
+  if (Array.isArray(re.rentPaidMonths) && re.rentPaidMonths.includes(monthKey)) {
+    return true;
+  }
+  return re.rentLastPaidMonth === monthKey;
+}
+
+function getLastDayOfMonthISO(dateISO: string): string {
+  const [yStr, mStr] = dateISO.split('-');
+  const y = Number(yStr) || 2026;
+  const m = Number(mStr) || 1;
+  const lastDay = new Date(y, m, 0).getDate();
+  return `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+}
+
+export function getHousingRentStatus(state: SaveGame): HousingRentStatus {
+  const re = getRealEstateState(state);
+  const ah = getAdulthoodHousingState(state);
+  const currentMonthKey = (state.currentDate || '2026-01-01').slice(0, 7);
+  const isRenting =
+    ah.livingStatus !== 'parents' &&
+    ah.livingStatus !== 'homeless' &&
+    ah.livingStatus !== 'owned' &&
+    re.mode !== 'owned';
+  const rentalPropId = ah.activeRentalPropertyId || re.propertyId;
+  const prop = getPropertyById(rentalPropId);
+  const isPaidThisMonth = isRenting && isHousingMonthPaid(re, currentMonthKey);
+
+  let nextUnpaidMonthKey = currentMonthKey;
+  if (isRenting) {
+    for (let i = 0; i < 24; i++) {
+      if (!isHousingMonthPaid(re, nextUnpaidMonthKey)) break;
+      nextUnpaidMonthKey = getNextMonthKey(nextUnpaidMonthKey);
+    }
+  }
+
+  let nextAdvanceMonthKey = getNextMonthKey(currentMonthKey);
+  if (isRenting) {
+    for (let i = 0; i < 24; i++) {
+      if (!isHousingMonthPaid(re, nextAdvanceMonthKey)) break;
+      nextAdvanceMonthKey = getNextMonthKey(nextAdvanceMonthKey);
+    }
+  }
+
+  const paidAheadMonths = isRenting
+    ? Array.from(
+        new Set([
+          ...(re.rentPaidMonths || []),
+          ...(re.rentLastPaidMonth ? [re.rentLastPaidMonth] : []),
+        ])
+      )
+        .filter((m) => m > currentMonthKey)
+        .sort()
+    : [];
+
+  const dueDateISO = getLastDayOfMonthISO(`${nextUnpaidMonthKey}-01`);
+  const daysUntilDue = Math.max(0, diffDaysISO(state.currentDate, dueDateISO));
+
+  return {
+    isRenting,
+    livingStatus:
+      ah.livingStatus === 'parents'
+        ? 'parents'
+        : ah.livingStatus === 'homeless'
+          ? 'homeless'
+          : ah.livingStatus === 'owned' || re.mode === 'owned'
+            ? 'owned'
+            : 'rent',
+    propertyId: prop.id,
+    propertyName: prop.name,
+    propertyShortName: prop.shortName,
+    propertyAddress: prop.address,
+    monthlyRentPln: prop.rentMonthly,
+    autoPayEnabled: re.rentAutoPay !== false,
+    currentMonthKey,
+    isPaidThisMonth,
+    nextUnpaidMonthKey,
+    nextAdvanceMonthKey,
+    paidAheadMonths,
+    dueDateISO,
+    daysUntilDue,
+    evictionWarnings: re.evictionWarnings || 0,
+  };
+}
+
+export function toggleHousingRentAutoPay(
+  state: SaveGame
+): { nextState: SaveGame; message?: string; error?: string } {
+  const re = getRealEstateState(state);
+  const nextVal = !(re.rentAutoPay !== false);
+  return {
+    nextState: {
+      ...state,
+      realEstate: {
+        ...re,
+        rentAutoPay: nextVal,
+      },
+    },
+    message: nextVal
+      ? 'Włączono automatyczne przelewy za wynajem mieszkania z mBanku (pobierane na koniec miesiąca).'
+      : 'Wyłączono auto-przelew za czynsz. Pamiętaj, aby opłacać wynajem ręcznie w mBanku przed końcem miesiąca!',
+  };
+}
+
+export function payHousingRentManual(
+  state: SaveGame,
+  method: 'bank' | 'cash' = 'bank',
+  target: 'current' | 'next_month' | string = 'current'
+): { nextState: SaveGame; message?: string; error?: string } {
+  const status = getHousingRentStatus(state);
+  if (!status.isRenting) {
+    return {
+      nextState: state,
+      error: 'Nie masz obecnie aktywnej umowy wynajmu mieszkania.',
+    };
+  }
+  const re = getRealEstateState(state);
+  const targetMonthKey =
+    target === 'current'
+      ? status.currentMonthKey
+      : target === 'next_month'
+        ? status.nextAdvanceMonthKey
+        : target;
+
+  if (!/^\d{4}-\d{2}$/.test(targetMonthKey)) {
+    return {
+      nextState: state,
+      error: 'Nieprawidłowy okres rozliczeniowy czynszu.',
+    };
+  }
+
+  if (isHousingMonthPaid(re, targetMonthKey)) {
+    return {
+      nextState: state,
+      error: `Czynsz za miesiąc ${targetMonthKey} jest już opłacony.`,
+    };
+  }
+
+  if (status.paidAheadMonths.length >= 12 && targetMonthKey > status.currentMonthKey) {
+    return {
+      nextState: state,
+      error: 'Czynsz jest już opłacony z góry na maksymalny okres 12 miesięcy.',
+    };
+  }
+
+  const rentDue = status.monthlyRentPln;
+  let next: SaveGame = state;
+  const isAdvanceNextMonth = targetMonthKey > status.currentMonthKey;
+
+  if (method === 'bank') {
+    const bankBlock = isBankAccountBlocked(state);
+    if (bankBlock.blocked) {
+      return {
+        nextState: state,
+        error: `Twoje konto mBank jest obecnie zablokowane do ${bankBlock.untilDate} — możesz opłacić czynsz gotówką.`,
+      };
+    }
+    const curBank = typeof state.bankBalance === 'number' ? state.bankBalance : state.balance;
+    if (curBank < rentDue) {
+      return {
+        nextState: state,
+        error: `Za mało środków na koncie mBank (wymagane ${formatPLN(rentDue)}, dostępne ${formatPLN(curBank)}).`,
+      };
+    }
+    next = appendTransaction(next, {
+      date: state.currentDate,
+      title: isAdvanceNextMonth
+        ? `Czynsz z góry za ${targetMonthKey} — ${status.propertyName}`
+        : `Czynsz miesięczny — ${status.propertyName} (${targetMonthKey})`,
+      counterparty: 'Wynajem · Domy.pl',
+      category: 'living',
+      amount: -rentDue,
+    });
+  } else {
+    const curCash = round2(state.cashBalance || 0);
+    if (curCash < rentDue) {
+      return {
+        nextState: state,
+        error: `Za mało gotówki (wymagane ${formatPLN(rentDue)}, masz ${formatPLN(curCash)}).`,
+      };
+    }
+    next = {
+      ...next,
+      cashBalance: round2(curCash - rentDue),
+    };
+  }
+
+  const updatedPaidMonths = Array.from(
+    new Set([
+      ...(re.rentPaidMonths || []),
+      ...(re.rentLastPaidMonth ? [re.rentLastPaidMonth] : []),
+      targetMonthKey,
+    ])
+  ).sort();
+  const nextLastPaid =
+    re.rentLastPaidMonth && re.rentLastPaidMonth > targetMonthKey
+      ? re.rentLastPaidMonth
+      : targetMonthKey;
+
+  next = {
+    ...next,
+    realEstate: {
+      ...re,
+      evictionWarnings: targetMonthKey === status.currentMonthKey ? 0 : re.evictionWarnings,
+      rentLastPaidMonth: nextLastPaid,
+      rentPaidMonths: updatedPaidMonths,
+    },
+  };
+
+  const updatedStatus = getHousingRentStatus(next);
+
+  next = addEvent(next, {
+    date: state.currentDate,
+    title: isAdvanceNextMonth
+      ? `Przelew czynszu za ${targetMonthKey} — ${status.propertyShortName}`
+      : `Opłacono czynsz — ${status.propertyShortName}`,
+    description: `Czynsz ${formatPLN(rentDue)} za miesiąc ${targetMonthKey} opłacony ${method === 'bank' ? 'przelewem z mBanku' : 'gotówką'}. Następny termin płatności: do ${formatShortDatePL(updatedStatus.dueDateISO)}.`,
+    tone: 'positive',
+    amount: -rentDue,
+  });
+
+  return {
+    nextState: next,
+    message: isAdvanceNextMonth
+      ? `Wysłano przelew za kolejny miesiąc (${targetMonthKey}): ${formatPLN(rentDue)} dla ${status.propertyShortName}. Kolejny termin: ${formatShortDatePL(updatedStatus.dueDateISO)}.`
+      : `Opłacono czynsz ${formatPLN(rentDue)} za ${status.propertyShortName} (${method === 'bank' ? 'mBank' : 'gotówka'})! Kolejny termin: ${formatShortDatePL(updatedStatus.dueDateISO)}.`,
   };
 }
 

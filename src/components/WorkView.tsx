@@ -207,8 +207,11 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
 
     if (active2DWork.kind === 'month') {
       const { job } = active2DWork;
+      const earnedTasks = result.quickSkipped ? 0 : Math.max(0, Math.floor(result.tasksCompleted || 0));
+      const nextCompletedMinigames = Math.max(0, Math.floor(save.completedWorkMinigames ?? 0)) + earnedTasks;
       const res = performWorkMonth(save, job.id, undefined, {
         bonusPct: result.bonusPct,
+        maxBonusPct: Math.max(25, Math.min(250, result.bonusPct + 5)),
         knowledgeBonus: result.knowledgeBonus,
         stressReliefPct: result.stressReliefPct,
         played2D: result.played2D,
@@ -227,7 +230,10 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
         bonusPct: result.bonusPct,
         isMonth: true,
       });
-      onUpdateSave(outcome.nextState);
+      onUpdateSave({
+        ...outcome.nextState,
+        completedWorkMinigames: nextCompletedMinigames,
+      });
       const fallbackPayroll = calculateJobPayroll(save, job);
       const paid = res.finalNetPay ?? fallbackPayroll.netPay;
       const bonusPart =
@@ -242,6 +248,12 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
       setActive2DWork(null);
       return;
     }
+
+    const earnedShiftMinigames = result.quickSkipped
+      ? 0
+      : Math.max(0, Math.floor(result.tasksCompleted || 0));
+    const nextCompletedMinigames =
+      Math.max(0, Math.floor(save.completedWorkMinigames ?? 0)) + earnedShiftMinigames;
 
     if (active2DWork.kind === 'daily_shift') {
       const { job } = active2DWork;
@@ -260,7 +272,10 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
         bonusPct: result.bonusPct,
         isMonth: false,
       });
-      onUpdateSave(outcome.nextState);
+      onUpdateSave({
+        ...outcome.nextState,
+        completedWorkMinigames: nextCompletedMinigames,
+      });
       const alertSuffix = outcome.alertText ? ` · ${outcome.alertText}` : '';
       setNotice({
         type: outcome.fired || outcome.warningAdded ? 'err' : 'ok',
@@ -293,7 +308,10 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
         grade: result.grade,
         bonusPct: result.bonusPct,
       });
-      onUpdateSave(outcome.nextState);
+      onUpdateSave({
+        ...outcome.nextState,
+        completedWorkMinigames: nextCompletedMinigames,
+      });
       setNotice({
         type: outcome.fired || outcome.warningAdded ? 'err' : 'ok',
         text: `${res.message}${outcome.alertText ? ` · ${outcome.alertText}` : ''}`,
@@ -317,7 +335,10 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
         grade: result.grade,
         bonusPct: result.bonusPct,
       });
-      onUpdateSave(outcome.nextState);
+      onUpdateSave({
+        ...outcome.nextState,
+        completedWorkMinigames: nextCompletedMinigames,
+      });
       setNotice({
         type: outcome.fired || outcome.warningAdded ? 'err' : 'ok',
         text: `${res.message}${outcome.alertText ? ` · ${outcome.alertText}` : ''}`,

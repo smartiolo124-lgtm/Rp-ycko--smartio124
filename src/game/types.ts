@@ -885,6 +885,9 @@ export interface RealEstateState {
   ownedPropertyIds: PropertyId[];
   evictionWarnings: number;
   extraGarageSlots: number;
+  rentAutoPay?: boolean;
+  rentLastPaidMonth?: string;
+  rentPaidMonths?: string[];
   partnerOwnedProperties?: Record<
     string,
     {
@@ -2806,6 +2809,48 @@ export interface SaveGame {
   currentJobId: string | null;
   monthsWorkedTotal: number;
   monthsWorkedCurrentJob: number;
+  completedWorkMinigames?: number; // Łącznie ukończonych minigierek w pracy (co 10 = +5% bonusu)
+  olxEmploymentContract?: {
+    jobId: string;
+    employer: string;
+    jobTitle: string;
+    category: 'etat' | 'dorywcza';
+    payoutMethod: 'bank' | 'cash';
+    bankAccountIban?: string;
+    shiftMode: 'single' | 'two_shift' | 'three_shift' | 'fixed';
+    shiftModeLabel: string;
+    workStartHour: number;
+    workEndHour: number;
+    dailyHours: number;
+    employerMinHours: number;
+    employerWindowLabel: string;
+    noticePeriodLabel: string;
+    signedAtDate: string;
+    signerName: string;
+    workPeriodStartDate?: string;
+    workPeriodEndDate?: string;
+  } | null;
+  workSchedulePeriods?: Record<
+    string,
+    {
+      startDate: string;
+      endDate: string;
+      startHour?: number;
+      endHour?: number;
+      updatedAtDate?: string;
+    }
+  >;
+  signedLegalDocuments?: Array<{
+    id: string;
+    kind: 'employment_etat' | 'vehicle_private_sale' | 'vehicle_installment' | 'vehicle_leasing';
+    title: string;
+    counterparty: string;
+    summary: string;
+    amountPln: number;
+    signedDate: string;
+    signerName: string;
+    bankAccountIban?: string;
+  }>;
   workCommuteMode?: 'walk' | 'bike';
   lastWorkedShiftDate?: string | null;
   accruedWorkPayNet?: number; // Naliczona wypłata netto za zmiany w bieżącym miesiącu (wysyłana pod koniec miesiąca)
@@ -2835,6 +2880,8 @@ export interface SaveGame {
   carLoanApplications?: CarLoanApplication[];
   pendingVehicleOrders?: PendingVehicleOrder[];
   usedCarMarket?: import('./usedCarMarketSystem').UsedCarMarketState;
+  usedAuctions200?: import('./usedAuction200Engine').UsedAuctions200State;
+  autoCopart?: import('./autoCopartEngine').AutoCopartState;
   familyLoansRepaidOnTime: number;
 
   // Trading
@@ -3162,6 +3209,44 @@ export interface CustomVehicleSceneryConfig {
   mmiScreen?: CustomCockpitMmiConfig;
   topCluster?: CustomCockpitTopClusterConfig;
   ambientLed?: CustomAmbientLedConfig;
+  dashboardOnlyMode?: boolean;
+  dashboardLayout?: {
+    widthPct: number; // 50..130
+    heightPct: number; // 28..82
+    xPct: number; // -25..25
+    yPct: number; // -20..20
+    objectFit: 'cover' | 'contain' | 'fill';
+  };
+  steeringWheel?: {
+    enabled: boolean;
+    xPct: number; // 10..90
+    yPct: number; // 40..98
+    sizePx: number; // 110..380
+    maxRotationDeg: number; // 90..450
+  };
+  customGauge?: {
+    enabled: boolean;
+    xPct: number; // 8..92
+    yPct: number; // 30..94
+    scalePct: number; // 45..180
+    opacityPct: number; // 40..100
+    showIn2DTopDown: boolean;
+  };
+  customNavi?: {
+    enabled: boolean;
+    xPct: number; // 10..90
+    yPct: number; // 25..90
+    scalePct: number; // 50..175
+    opacityPct: number; // 40..100
+  };
+  exteriorDashboard?: {
+    enabled: boolean;
+    bottomOffsetPx: number; // 0..180
+    widthPct: number; // 30..100
+    heightPct: number; // 14..48
+    opacityPct: number; // 35..100
+    xPct: number; // 15..85
+  };
 }
 
 export interface ActiveFreightRental {
@@ -3598,6 +3683,12 @@ export interface AddictionState {
   recentSubstanceUsesWindow: number;
   lastActivityDate: string | null;
   lastSource: AddictionSourceKey | null;
+  lastAlcoholUseEpochMin?: number;
+  lastNicotineUseEpochMin?: number;
+  lastSubstanceUseEpochMin?: number;
+  lastAlcoholItemId?: string;
+  lastNicotineItemId?: string;
+  lastSubstanceId?: string;
 }
 
 export type MotoStoreSource = 'emobility' | 'motocenter';

@@ -11,6 +11,7 @@ import {
   Satellite,
   ShieldAlert,
   ShieldCheck,
+  Timer,
   X,
 } from 'lucide-react';
 import { getCarAdasCapabilities, OwnedCar } from '../game/cars';
@@ -22,6 +23,7 @@ import {
 } from '../game/vehiclePhysics';
 import { clampTimeSpeed, formatGameTime, formatPLN } from '../game/catalog';
 import { carRadioAudio, RADIO_STATIONS, RadioStationId } from '../game/carRadioAudio';
+import { playLiveSfx } from '../game/liveWorld';
 import {
   getDrivingImpairedPatrolCheckRisk,
   getUnlicensedTripCheckChance,
@@ -99,6 +101,8 @@ interface DrivingSceneAIProps {
   onToggleCarCharging?: () => void;
   onUpdateSave?: (next: SaveGame) => void;
   onFinishTrip: (result: DrivingTripResult) => void;
+  testDriveRemainingSec?: number | null;
+  testDriveTotalSec?: number | null;
 }
 
 interface TelemetryState {
@@ -166,6 +170,8 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
   onToggleCarCharging,
   onUpdateSave,
   onFinishTrip,
+  testDriveRemainingSec = null,
+  testDriveTotalSec = null,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -255,6 +261,9 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
   const [radioPlaying, setRadioPlaying] = useState<boolean>(false);
   const [radioStationIdx, setRadioStationIdx] = useState<number>(1);
   const [keysUi, setKeysUi] = useState({ left: false, right: false, up: false, down: false });
+  const [autopilotEnabled, setAutopilotEnabled] = useState<boolean>(false);
+  const [turnSignal, setTurnSignal] = useState<'left' | 'right' | null>(null);
+  const [hazardLightsOn, setHazardLightsOn] = useState<boolean>(false);
 
   const targetDistanceKm = destination === 'freeroam' ? null : 2.2;
 
@@ -302,6 +311,23 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
 
   const cruiseSpeedRef = useRef<number>(cruiseSpeedKmh);
   const isParkedStopRef = useRef<boolean>(isParkedStop);
+  const autopilotEnabledRef = useRef<boolean>(autopilotEnabled);
+  autopilotEnabledRef.current = autopilotEnabled;
+  const turnSignalRef = useRef<'left' | 'right' | null>(turnSignal);
+  turnSignalRef.current = turnSignal;
+  const hazardLightsRef = useRef<boolean>(hazardLightsOn);
+  hazardLightsRef.current = hazardLightsOn;
+  const steerAutoTurnSignalRef = useRef<{
+    steerHoldDir: 'left' | 'right' | null;
+    steerHoldSec: number;
+    postSteerTimerDir: 'left' | 'right' | null;
+    postSteerRemainingSec: number;
+  }>({
+    steerHoldDir: null,
+    steerHoldSec: 0,
+    postSteerTimerDir: null,
+    postSteerRemainingSec: 0,
+  });
   const cityPedestriansEnabledRef = useRef<boolean>(cityPedestriansEnabled);
   cityPedestriansEnabledRef.current = cityPedestriansEnabled;
   const finishedRef = useRef(false);
@@ -403,11 +429,85 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
     if (nextGear === 'P') {
       setIsParkedStop(true);
       isParkedStopRef.current = true;
+      setAutopilotEnabled(false);
+      autopilotEnabledRef.current = false;
     } else {
       setIsParkedStop(false);
       isParkedStopRef.current = false;
     }
   };
+
+  const handleToggleTurnSignal = (dir: 'left' | 'right' | 'hazard') => {
+    playLiveSfx('blinker_switch');
+    if (dir === 'hazard') {
+      const nextHazard = !hazardLightsRef.current;
+      hazardLightsRef.current = nextHazard;
+      setHazardLightsOn(nextHazard);
+      steerAutoTurnSignalRef.current.postSteerTimerDir = null;
+      steerAutoTurnSignalRef.current.postSteerRemainingSec = 0;
+      return;
+    }
+    const nextDir = turnSignalRef.current === dir ? null : dir;
+    turnSignalRef.current = nextDir;
+    setTurnSignal(nextDir);
+    steerAutoTurnSignalRef.current = {
+      steerHoldDir: null,
+      steerHoldSec: 0,
+      postSteerTimerDir: null,
+      postSteerRemainingSec: 0,
+    };
+  };
+  const handleToggleTurnSignalRef = useRef(handleToggleTurnSignal);
+  handleToggleTurnSignalRef.current = handleToggleTurnSignal;
+
+  const handleToggleAutopilot = () => {
+    const curCar = carRef.current;
+    if (autopilotEnabledRef.current) {
+      autopilotEnabledRef.current = false;
+      setAutopilotEnabled(false);
+      return;
+    }
+    if (curCar.damageState?.immobilized || curCar.damageState?.engineDisabled) {
+      return;
+    }
+    if (keyFobRef.current.isLocked) {
+      const unlocked = { ...effectiveKeyProfile, isLocked: false };
+      setLocalKeyProfile(unlocked);
+      setKeyFobState((prev) => ({ ...prev, isLocked: false }));
+      if (saveRef.current && onUpdateSave) {
+        onUpdateSave(updateActiveVehicleKeyInSave(saveRef.current, carWithKey, unlocked));
+      }
+    }
+    if (!engineRunningRef.current) {
+      engineRunningRef.current = true;
+      setEngineRunning(true);
+    }
+    if (gearboxRef.current === 'P' || gearboxRef.current === 'N' || gearboxRef.current === 'R') {
+      gearboxRef.current = 'D';
+      setGearbox('D');
+    }
+    isParkedStopRef.current = false;
+    setIsParkedStop(false);
+    autopilotEnabledRef.current = true;
+    setAutopilotEnabled(true);
+  };
+
+  useEffect(() => {
+    if (turnSignal === null && !hazardLightsOn) return;
+    let isTick = false;
+    let intervalId: number | null = null;
+    const startTimerId = window.setTimeout(() => {
+      playLiveSfx('blinker_tick');
+      intervalId = window.setInterval(() => {
+        playLiveSfx(isTick ? 'blinker_tick' : 'blinker_tock');
+        isTick = !isTick;
+      }, 450);
+    }, 55);
+    return () => {
+      window.clearTimeout(startTimerId);
+      if (intervalId !== null) window.clearInterval(intervalId);
+    };
+  }, [turnSignal, hazardLightsOn]);
 
   const setSteerKey = (dir: TouchInputDirection, active: boolean) => {
     steerKeysRef.current[dir] = active;
@@ -443,6 +543,16 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
       if (e.code === 'KeyH') {
         playCarHornAudio();
         hornHonkTimerRef.current = 1.2;
+        return;
+      }
+      if (e.code === 'KeyQ') {
+        e.preventDefault();
+        handleToggleTurnSignalRef.current('left');
+        return;
+      }
+      if (e.code === 'KeyR') {
+        e.preventDefault();
+        handleToggleTurnSignalRef.current('right');
         return;
       }
       const dir = mapDir(e);
@@ -1181,19 +1291,16 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
       const carRenderAngle = -Math.PI / 2 + carHeadingRad + steerTremor * 0.08;
       const keyCfgNow = normalizeCarKeySettings(saveRef.current?.carKeySettings);
       const hazardActive =
-        keyCfgNow.blinkerAnimationEnabled &&
-        (nowMs < keyFobRef.current.hazardFlashUntilMs ||
-          Boolean(carRef.current.keyProfile?.hazardLightsOn));
+        hazardLightsRef.current ||
+        (keyCfgNow.blinkerAnimationEnabled &&
+          (nowMs < keyFobRef.current.hazardFlashUntilMs ||
+            Boolean(carRef.current.keyProfile?.hazardLightsOn)));
       const blinkerBlink = Math.floor(nowMs / 240) % 2 === 0;
       const blinkerDir: 'left' | 'right' | null = hazardActive
         ? blinkerBlink
           ? 'left'
           : 'right'
-        : curSteer < -0.2
-        ? 'left'
-        : curSteer > 0.2
-        ? 'right'
-        : null;
+        : turnSignalRef.current;
 
       drawTopDownCar(ctx, {
         x: playerScreenX,
@@ -1910,13 +2017,47 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
       const baseCruiseKmh = cruiseSpeedRef.current;
       const inDriveway = worldDistanceM < 75;
 
-      // 1. Multi-touch Steering Input stored in useRef
+      // 1. Multi-touch Steering Input stored in useRef (+ Continuous Autopilot Lane Keeping & Overtaking)
+      const apActive = autopilotEnabledRef.current && !arrived && engOn && !fob.isLocked && (gb === 'D' || gb === 'S');
       const steerKeys = steerKeysRef.current;
       if (steerKeys.up && isParkedStopRef.current && !arrived && gb !== 'P' && !fob.isLocked && engOn) {
         isParkedStopRef.current = false;
         setIsParkedStop(false);
       }
-      const rawSteerInput = (steerKeys.right ? 1 : 0) - (steerKeys.left ? 1 : 0);
+
+      const aheadRight = npcs
+        .filter((n) => n.lane === 'same' && n.relDistM > 0 && n.relDistM < 88)
+        .sort((a, b) => a.relDistM - b.relDistM)[0];
+
+      let apSteerInput = 0;
+      let apTargetLaneX = 1.0;
+      if (apActive) {
+        const passingSameCar = npcs.some(
+          (n) => n.lane === 'same' && n.relDistM > -14 && n.relDistM < 28 && playerLaneX < 0.1
+        );
+        const oncomingCloseForPass = npcs.some(
+          (n) => n.lane === 'oncoming' && n.relDistM > -25 && n.relDistM < 130
+        );
+        const shouldOvertake =
+          Boolean(
+            aheadRight &&
+              aheadRight.relDistM < 64 &&
+              aheadRight.speedKmh + 6 < Math.min(baseCruiseKmh, activeSpeedLimit) &&
+              !inRoadworks &&
+              !inDriveway &&
+              roadType !== 'city' &&
+              !oncomingCloseForPass
+          ) ||
+          (passingSameCar && !oncomingCloseForPass);
+        apTargetLaneX = shouldOvertake ? -0.95 : 1.0;
+        const apLaneErr = apTargetLaneX - playerLaneX;
+        if (Math.abs(apLaneErr) > 0.04) {
+          apSteerInput = clampVal(apLaneErr * 1.45, -0.78, 0.78);
+        }
+      }
+
+      const manualRawSteer = (steerKeys.right ? 1 : 0) - (steerKeys.left ? 1 : 0);
+      const rawSteerInput = manualRawSteer !== 0 ? manualRawSteer : apSteerInput;
       const steerSensitivity = mode.steerMult;
       wheelSteer += (rawSteerInput - wheelSteer) * Math.min(1, dt * 13 * steerSensitivity);
       wheelSteerRadRef.current = wheelSteer * 0.58;
@@ -1937,6 +2078,16 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
           ? Math.min(baseCruiseKmh, 42)
           : Math.min(activePhysSpec.computedTopSpeedKmh, baseCruiseKmh * (gb === 'S' ? 1.08 : 1.0));
 
+        if (apActive) {
+          desiredKmh = Math.min(desiredKmh, activeSpeedLimit);
+          if (fotoradarDistM !== null && fotoradarDistM <= 240) {
+            desiredKmh = Math.min(desiredKmh, activeSpeedLimit);
+          }
+          if (roadType === 'city' && currentLight === 'red' && !inDriveway) {
+            desiredKmh = 0;
+          }
+        }
+
         if (steerKeys.up && !arrived) {
           desiredKmh = activePhysSpec.computedTopSpeedKmh;
         } else if (steerKeys.down) {
@@ -1954,33 +2105,30 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
         }
 
         if (roadType === 'city' && currentLight === 'red' && !inDriveway && !steerKeys.up) {
-          desiredKmh = Math.min(desiredKmh, 10);
+          desiredKmh = apActive ? 0 : Math.min(desiredKmh, 10);
         }
       }
 
-      let accActive = false;
+      let accActive = apActive;
       let fcwWarning = false;
       let evasiveActive = false;
-      const aheadRight = npcs
-        .filter((n) => n.lane === 'same' && n.relDistM > 0 && n.relDistM < 88)
-        .sort((a, b) => a.relDistM - b.relDistM)[0];
 
       if (aheadRight && (gb === 'D' || gb === 'S') && !isParkedStopRef.current && playerLaneX > 0.15) {
         accActive = true;
         if (aheadRight.relDistM < 25) {
-          fcwWarning = adas.hasFcw || adas.hasAebBraking;
+          fcwWarning = adas.hasFcw || adas.hasAebBraking || apActive;
           const oncomingClose = npcs.some(
             (n) => n.lane === 'oncoming' && n.relDistM > -20 && n.relDistM < 95
           );
-          if (adas.hasEvasiveSteer && !oncomingClose && speedMs * 3.6 > aheadRight.speedKmh + 10) {
+          if ((adas.hasEvasiveSteer || apActive) && !oncomingClose && speedMs * 3.6 > aheadRight.speedKmh + 10) {
             evasiveActive = true;
             playerLaneX = Math.max(-1.0, playerLaneX - 2.4 * dt);
-          } else if (adas.hasAebBraking) {
+          } else if (adas.hasAebBraking || apActive) {
             desiredKmh = Math.min(desiredKmh, Math.max(12, aheadRight.speedKmh - 12));
           } else {
             desiredKmh = Math.min(desiredKmh, Math.max(18, aheadRight.speedKmh - 6));
           }
-        } else if (aheadRight.relDistM < (adas.hasAccStopGo ? 68 : 54)) {
+        } else if (aheadRight.relDistM < (adas.hasAccStopGo || apActive ? 68 : 54)) {
           desiredKmh = Math.min(desiredKmh, aheadRight.speedKmh);
         }
       }
@@ -1988,6 +2136,10 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
       if (targetDistanceKm !== null && worldDistanceM / 1000 >= targetDistanceKm) {
         arrived = true;
         desiredKmh = 0;
+        if (autopilotEnabledRef.current) {
+          autopilotEnabledRef.current = false;
+          setAutopilotEnabled(false);
+        }
       }
 
       const curKmh = speedMs * 3.6;
@@ -2019,7 +2171,7 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
         if (steerKeys.down) simBrake = 1.0;
       } else if (steerKeys.down) {
         simBrake = 1.0;
-      } else if (fcwWarning && adas.hasAebBraking) {
+      } else if (fcwWarning && (adas.hasAebBraking || apActive)) {
         simBrake = 1.0;
       } else if (steerKeys.up && !arrived) {
         simThrottle = 1.0;
@@ -2095,16 +2247,59 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
           dt;
         playerLaneX = clampVal(playerLaneX + lateralDelta, -1.32, 1.32);
 
-        // Gentle LKA / Highway Assist centering when not actively steering
+        // Gentle LKA / Highway Assist / Autopilot centering when not actively steering
         if (
           Math.abs(wheelSteer) <= 0.015 &&
-          (adas.hasLaneAssist || adas.hasHighwayAssist) &&
+          (adas.hasLaneAssist || adas.hasHighwayAssist || apActive) &&
           !evasiveActive &&
           speedKmh > 20
         ) {
-          const targetCenter = playerLaneX < -0.25 ? -1.0 : 1.0;
-          const centerStrength = adas.hasHighwayAssist ? 1.85 : 1.05;
+          const targetCenter = apActive ? apTargetLaneX : playerLaneX < -0.25 ? -1.0 : 1.0;
+          const centerStrength = apActive || adas.hasHighwayAssist ? 1.85 : 1.05;
           playerLaneX += (targetCenter - playerLaneX) * Math.min(1, dt * centerStrength);
+        }
+      }
+
+      // Auto turn-signal: steering left/right for >= 1.5s engages signal, blinks 2.0s after straightening, and returns to 0
+      {
+        const steerTracker = steerAutoTurnSignalRef.current;
+        const steerDirVal = manualRawSteer !== 0 ? manualRawSteer : wheelSteer;
+        const curSteerDir: 'left' | 'right' | null =
+          steerDirVal <= -0.25 ? 'left' : steerDirVal >= 0.25 ? 'right' : null;
+        if (curSteerDir !== null) {
+          if (steerTracker.steerHoldDir === curSteerDir) {
+            steerTracker.steerHoldSec += dt;
+          } else {
+            steerTracker.steerHoldDir = curSteerDir;
+            steerTracker.steerHoldSec = dt;
+          }
+          if (steerTracker.steerHoldSec >= 1.5 && !hazardLightsRef.current) {
+            if (turnSignalRef.current !== curSteerDir) {
+              turnSignalRef.current = curSteerDir;
+              setTurnSignal(curSteerDir);
+              playLiveSfx('blinker_switch');
+            }
+            steerTracker.postSteerTimerDir = curSteerDir;
+            steerTracker.postSteerRemainingSec = 2.0;
+          }
+        } else {
+          steerTracker.steerHoldDir = null;
+          steerTracker.steerHoldSec = 0;
+        }
+        if (steerTracker.postSteerTimerDir !== null) {
+          if (hazardLightsRef.current || turnSignalRef.current !== steerTracker.postSteerTimerDir) {
+            steerTracker.postSteerTimerDir = null;
+            steerTracker.postSteerRemainingSec = 0;
+          } else if (curSteerDir !== steerTracker.postSteerTimerDir) {
+            steerTracker.postSteerRemainingSec -= dt;
+            if (steerTracker.postSteerRemainingSec <= 0) {
+              turnSignalRef.current = null;
+              setTurnSignal(null);
+              steerTracker.postSteerTimerDir = null;
+              steerTracker.postSteerRemainingSec = 0;
+              playLiveSfx('blinker_switch');
+            }
+          }
         }
       }
 
@@ -2601,6 +2796,35 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
               </button>
             )}
 
+            {typeof testDriveRemainingSec === 'number' && (
+              <div
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 text-[11px] font-mono font-bold tabular-nums ${
+                  testDriveRemainingSec <= 30
+                    ? 'border-rose-400/70 bg-rose-950/85 text-rose-200'
+                    : 'border-amber-400/60 bg-amber-950/80 text-amber-200'
+                }`}
+                title="Pozostały czas jazdy próbnej autem z salonu"
+              >
+                <Timer className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Jazda próbna {String(Math.floor(Math.max(0, testDriveRemainingSec) / 60)).padStart(2, '0')}:
+                  {String(Math.max(0, testDriveRemainingSec) % 60).padStart(2, '0')}
+                </span>
+                {typeof testDriveTotalSec === 'number' && testDriveTotalSec > 0 && (
+                  <span className="hidden sm:inline-block h-1.5 w-10 rounded-full bg-black/40 overflow-hidden">
+                    <span
+                      className={`block h-full transition-all duration-300 ${
+                        testDriveRemainingSec <= 30 ? 'bg-rose-400' : 'bg-amber-400'
+                      }`}
+                      style={{
+                        width: `${Math.max(0, Math.min(100, (testDriveRemainingSec / testDriveTotalSec) * 100))}%`,
+                      }}
+                    />
+                  </span>
+                )}
+              </div>
+            )}
+
             <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#151a24] px-2.5 py-0.5 text-[11px]">
               <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span className="font-mono font-bold text-slate-200 tabular-nums">
@@ -2729,6 +2953,8 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
             fuelPct={fuelPct}
             engineTempC={telemetry.engineTempC}
             speedLimitKmh={telemetry.speedLimitKmh}
+            turnSignal={turnSignal}
+            hazardActive={hazardLightsOn}
             activeModeLabel={brandModeSystem.hasDriveModes ? activeMode.label : undefined}
             activeModeAccentHex={
               brandModeSystem.hasDriveModes ? ambientHexOverride || activeMode.accentHex : undefined
@@ -2834,7 +3060,14 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
               engineRunning={engineRunning && !car.damageState?.engineDisabled}
               onToggleEngine={() => {
                 if (car.damageState?.engineDisabled || car.damageState?.immobilized) return;
-                setEngineRunning((v) => !v);
+                setEngineRunning((v) => {
+                  const next = !v;
+                  if (!next) {
+                    autopilotEnabledRef.current = false;
+                    setAutopilotEnabled(false);
+                  }
+                  return next;
+                });
               }}
               modeSystem={brandModeSystem}
               activeMode={activeMode}
@@ -2850,6 +3083,11 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
               exhaustFlapsOpen={exhaustFlapsOpen}
               onToggleExhaustFlaps={() => setExhaustFlapsOpen((v) => !v)}
               popsBangsActive={telemetry.popsBangsActive}
+              turnSignal={turnSignal}
+              hazardActive={hazardLightsOn}
+              onToggleTurnSignal={handleToggleTurnSignal}
+              isAutopilotActive={autopilotEnabled}
+              onToggleAutopilot={handleToggleAutopilot}
               onOpenInfotainment={() => setInfotainmentOpen(true)}
               keysState={keysUi}
               onTouchInput={setSteerKey}

@@ -38,12 +38,27 @@ import {
   ZABKA_TRIAL_SHIFT_PAY_PLN,
   ZABKA_TRIAL_SHIFTS_REQUIRED,
 } from '../../game/interactiveJobs';
+import {
+  getEmployerWorkScheduleRules,
+  getOlxActiveEmployments,
+  getOlxWorkDurationTier,
+  getWorkMinigameLoyaltyBonus,
+  isOlxEmploymentCashUnregistered,
+  OLX_WORK_DURATION_TIERS,
+  OlxActiveEmploymentOption,
+  OlxWorkDurationMinutes,
+  WORK_MINIGAME_BONUS_STEP,
+} from '../../game/olxWorkShift';
 import type { JobOffer, SaveGame } from '../../game/types';
+import { LegalDocumentModal, type SignedEmploymentTermsPayload } from '../LegalDocumentModal';
 import { PhoneOlxChauffeurSection } from './PhoneOlxChauffeurSection';
 
 interface PhoneOlxJobsTabProps {
   save: SaveGame;
   onUpdateSave: (next: SaveGame) => void;
+  selectedDurationMinutes?: OlxWorkDurationMinutes;
+  onSelectDurationMinutes?: (m: OlxWorkDurationMinutes) => void;
+  onStartOlxWorkMonth?: (emp: OlxActiveEmploymentOption, minutes: OlxWorkDurationMinutes) => void;
 }
 
 type OlxJobKind = 'etat' | 'dorywcza' | 'map';
@@ -215,7 +230,13 @@ function buildInterviewPrompt(jobId: string, kind: OlxJobKind, employer: string)
   };
 }
 
-export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({ save, onUpdateSave }) => {
+export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({
+  save,
+  onUpdateSave,
+  selectedDurationMinutes,
+  onSelectDurationMinutes,
+  onStartOlxWorkMonth,
+}) => {
   const [query, setQuery] = useState('');
   const [filterType, setFilterType] = useState<JobFilterType>('all');
   const [sortBy, setSortBy] = useState<'pay_desc' | 'req_asc'>('pay_desc');
@@ -229,6 +250,28 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({ save, onUpdate
   } | null>(null);
   const [confirmQuitTarget, setConfirmQuitTarget] = useState<'main' | 'zabka' | 'inpost' | null>(null);
   const [bannerNotice, setBannerNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [localDurationMin, setLocalDurationMin] = useState<OlxWorkDurationMinutes>(2);
+  const [pendingEtatContract, setPendingEtatContract] = useState<{
+    offer: UnifiedOlxJob;
+    catalogJob: JobOffer;
+    chosenLabel: string;
+    employerReply: string;
+  } | null>(null);
+
+  const effectiveDurationMin = selectedDurationMinutes ?? localDurationMin;
+  const setEffectiveDurationMin = (m: OlxWorkDurationMinutes) => {
+    if (onSelectDurationMinutes) onSelectDurationMinutes(m);
+    else setLocalDurationMin(m);
+  };
+  const allActiveEmployments = useMemo(() => getOlxActiveEmployments(save), [save]);
+  const effectiveDurationTier = useMemo(
+    () => getOlxWorkDurationTier(effectiveDurationMin),
+    [effectiveDurationMin]
+  );
+  const loyaltyBonus = useMemo(
+    () => getWorkMinigameLoyaltyBonus(save.completedWorkMinigames),
+    [save.completedWorkMinigames]
+  );
 
   const ageYears = getExactAge(save.birthDate, save.currentDate).years;
   const inPrison = isPlayerInPrison(save);
@@ -250,8 +293,8 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({ save, onUpdate
         paySubLabel: `${formatPLN(job.grossMonthly)} brutto`,
         sortSalary: payroll.netPay,
         scheduleLabel: `${job.workDaysLabel} · ${formatJobScheduleHours(job)} (${job.shiftHours}h)`,
-        contractLabel: isEtat ? 'Umowa o pracę (Etat)' : 'Praca dorywcza / Zlecenie',
-        payoutChannel: isEtat ? 'Przelew na konto' : 'Gotówka do ręki',
+        contractLabel: isEtat ? 'Umowa o pracę (Etat)' : 'Praca dodatkowa (gotówka)',
+        payoutChannel: isEtat ? 'Przelew na konto' : 'Gotówka (nierejestrowane)',
         description: job.description,
         minAge: job.minAge,
         minKnowledge: job.minKnowledge,
@@ -462,6 +505,27 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({ save, onUpdate
       return;
     }
 
+    // For etat jobs, show official contract document to configure shifts, min hours, notice period & bank account!
+    if (offer.kind === 'etat' && offer.catalogJob) {
+      if (isPlayerInPrison(save)) {
+        setInterviewOutcome({
+          ok: false,
+          chosenLabel: option.label,
+          reply: 'Zgłoś się po wyjściu na wolność.',
+          systemMessage: 'Zatrudnienie jest zablokowane w więzieniu.',
+        });
+        setStage('result');
+        return;
+      }
+      setPendingEtatContract({
+        offer,
+        catalogJob: offer.catalogJob,
+        chosenLabel: option.label,
+        employerReply: option.employerReply,
+      });
+      return;
+    }
+
     const res = hireForJob(save, offer.id);
     if (res.error) {
       setInterviewOutcome({
@@ -479,7 +543,68 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({ save, onUpdate
       ok: true,
       chosenLabel: option.label,
       reply: option.employerReply,
-      systemMessage: res.message || `Zatrudniono na stanowisku „${offer.title}”.`,
+      systemMessage:
+        (res.message || `Zatrudniono na stanowisku „${offer.title}”.`) +
+        ' Wynagrodzenie wypłacane w gotówce do ręki (nierejestrowane przez bank).',
+    });
+    setStage('result');
+  };
+
+  const handleConfirmEtatContract = (terms: SignedEmploymentTermsPayload) => {
+    if (!pendingEtatContract) return;
+    const { offer, catalogJob, chosenLabel, employerReply } = pendingEtatContract;
+    const rules = getEmployerWorkScheduleRules(catalogJob);
+    const res = hireForJob(save, offer.id);
+    setPendingEtatContract(null);
+    if (res.error) {
+      setInterviewOutcome({
+        ok: false,
+        chosenLabel,
+        reply: 'System kadrowy odrzucił podpisanie umowy z powodu niespełnionego wymogu.',
+        systemMessage: res.error,
+      });
+      setStage('result');
+      return;
+    }
+    const nextDoc = {
+      id: `uop_${Date.now()}`,
+      kind: 'employment_etat' as const,
+      title: `Umowa o pracę — ${offer.title}`,
+      counterparty: offer.employer,
+      summary: `${terms.shiftModeLabel} · ${String(terms.workStartHour).padStart(2, '0')}:00–${String(terms.workEndHour).padStart(2, '0')}:00 (${terms.dailyHours}h) · Wypowiedzenie: ${terms.noticePeriodLabel}`,
+      amountPln: offer.sortSalary,
+      signedDate: save.currentDate,
+      signerName: terms.signerName,
+      bankAccountIban: terms.bankAccountIban,
+    };
+    const nextWithContract: SaveGame = {
+      ...res.nextState,
+      olxEmploymentContract: {
+        jobId: offer.id,
+        employer: offer.employer,
+        jobTitle: offer.title,
+        category: 'etat',
+        payoutMethod: 'bank',
+        bankAccountIban: terms.bankAccountIban,
+        shiftMode: terms.shiftMode,
+        shiftModeLabel: terms.shiftModeLabel,
+        workStartHour: terms.workStartHour,
+        workEndHour: terms.workEndHour,
+        dailyHours: terms.dailyHours,
+        employerMinHours: rules.minDailyHours,
+        employerWindowLabel: rules.employerWindowLabel,
+        noticePeriodLabel: terms.noticePeriodLabel,
+        signedAtDate: save.currentDate,
+        signerName: terms.signerName,
+      },
+      signedLegalDocuments: [nextDoc, ...(res.nextState.signedLegalDocuments ?? [])].slice(0, 40),
+    };
+    onUpdateSave(nextWithContract);
+    setInterviewOutcome({
+      ok: true,
+      chosenLabel,
+      reply: employerReply,
+      systemMessage: `Podpisano umowę o pracę! ${terms.shiftModeLabel}, godz. ${String(terms.workStartHour).padStart(2, '0')}:00–${String(terms.workEndHour).padStart(2, '0')}:00 (${terms.dailyHours}h/dzień). Wypłata na konto: ${terms.bankAccountIban}. Okres wypowiedzenia: ${terms.noticePeriodLabel}.`,
     });
     setStage('result');
   };
@@ -882,132 +1007,157 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({ save, onUpdate
           <PhoneOlxChauffeurSection save={save} onUpdateSave={onUpdateSave} />
         ) : (
         <>
-        {/* Active Employment Summary Card */}
-        {(activeMainJob || interactiveJobs.zabka.employed || interactiveJobs.inpost.employed) && (
-          <div className="rounded-xl border border-teal-500/35 bg-teal-50/70 dark:bg-teal-950/30 p-2.5 space-y-2">
+        {/* Active Employment Summary Card + Praca 1 mies. */}
+        {allActiveEmployments.length > 0 && (
+          <div className="rounded-xl border border-teal-500/40 bg-teal-50/80 dark:bg-teal-950/35 p-2.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold text-teal-800 dark:text-teal-300 flex items-center gap-1.5">
                 <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                Twoje aktualne zatrudnienie
+                Twoje aktualne zatrudnienie · Praca 1 mies.
+              </span>
+              <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 px-1.5 py-0.5 rounded">
+                {allActiveEmployments.every((e) => isOlxEmploymentCashUnregistered(e))
+                  ? 'Gotówka (nierej.)'
+                  : allActiveEmployments.some((e) => isOlxEmploymentCashUnregistered(e))
+                    ? 'Konto / Gotówka'
+                    : 'Przelew na konto'}
               </span>
             </div>
 
-            {activeMainJob && (
-              <div className="flex items-center justify-between gap-2 text-[11px] pt-1 border-t border-teal-500/15">
-                <div className="min-w-0">
-                  <p className="font-semibold text-slate-900 dark:text-white truncate">
-                    {activeMainJob.title}
-                  </p>
-                  <p className="text-[10px] text-slate-600 dark:text-slate-400 truncate">
-                    {activeMainJob.employer} · {activeMainJob.workDaysLabel}
-                  </p>
+            {onStartOlxWorkMonth && (
+              <div className="rounded-lg border border-teal-500/25 bg-white/80 dark:bg-slate-900/75 p-2 space-y-1.5">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-semibold text-slate-600 dark:text-slate-300">
+                    Czas minigierki w pracy:
+                  </span>
+                  <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                    {effectiveDurationTier.description}
+                  </span>
                 </div>
-                {confirmQuitTarget === 'main' ? (
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleConfirmQuit('main')}
-                      className="rounded-md bg-rose-600 hover:bg-rose-500 px-2 py-1 text-[10px] font-bold text-white cursor-pointer"
-                    >
-                      Potwierdź
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmQuitTarget(null)}
-                      className="rounded-md bg-slate-200 dark:bg-slate-800 px-2 py-1 text-[10px] font-semibold cursor-pointer"
-                    >
-                      Anuluj
-                    </button>
+                <div className="grid grid-cols-5 gap-1">
+                  {OLX_WORK_DURATION_TIERS.map((tier) => {
+                    const selected = effectiveDurationMin === tier.minutes;
+                    return (
+                      <button
+                        key={tier.minutes}
+                        type="button"
+                        onClick={() => setEffectiveDurationMin(tier.minutes)}
+                        className={`rounded-md border py-1 text-center cursor-pointer transition-colors ${
+                          selected
+                            ? 'bg-emerald-600 border-emerald-500 text-white font-bold'
+                            : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="block font-mono text-[10px] leading-tight">
+                          {tier.minutes} min
+                        </span>
+                        <span className="block text-[8px] opacity-90">{tier.badgeText}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="pt-1.5 border-t border-teal-500/15 space-y-1">
+                  <div className="flex items-center justify-between text-[9.5px]">
+                    <span className="font-semibold text-slate-600 dark:text-slate-300">
+                      Bonus za minigierki (co {WORK_MINIGAME_BONUS_STEP} gier +5%):
+                    </span>
+                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                      +{loyaltyBonus.bonusPct}% · {loyaltyBonus.completedCount} ukończ.
+                    </span>
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmQuitTarget('main')}
-                    className="shrink-0 rounded-md border border-rose-400/50 px-2 py-1 text-[10px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/10 cursor-pointer"
-                  >
-                    Zrezygnuj
-                  </button>
-                )}
+                  <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-500 rounded-full transition-all duration-300"
+                      style={{
+                        width: `${(loyaltyBonus.progressInTier / WORK_MINIGAME_BONUS_STEP) * 100}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[9px] text-slate-500 dark:text-slate-400">
+                    <span>
+                      Postęp w progu: {loyaltyBonus.progressInTier}/{WORK_MINIGAME_BONUS_STEP}
+                    </span>
+                    <span>
+                      Jeszcze {loyaltyBonus.remainingToNext} do +{loyaltyBonus.nextBonusPct}%
+                    </span>
+                  </div>
+                </div>
               </div>
             )}
 
-            {interactiveJobs.zabka.employed && (
-              <div className="flex items-center justify-between gap-2 text-[11px] pt-1 border-t border-teal-500/15">
-                <div className="min-w-0">
-                  <p className="font-semibold text-slate-900 dark:text-white truncate">
-                    Kasjer — {interactiveJobs.zabka.storeName || 'Żabka'}
-                  </p>
-                  <p className="text-[10px] text-slate-600 dark:text-slate-400">
-                    Praca interaktywna na mapie
-                  </p>
-                </div>
-                {confirmQuitTarget === 'zabka' ? (
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleConfirmQuit('zabka')}
-                      className="rounded-md bg-rose-600 hover:bg-rose-500 px-2 py-1 text-[10px] font-bold text-white cursor-pointer"
-                    >
-                      Potwierdź
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmQuitTarget(null)}
-                      className="rounded-md bg-slate-200 dark:bg-slate-800 px-2 py-1 text-[10px] font-semibold cursor-pointer"
-                    >
-                      Anuluj
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmQuitTarget('zabka')}
-                    className="shrink-0 rounded-md border border-rose-400/50 px-2 py-1 text-[10px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/10 cursor-pointer"
-                  >
-                    Zrezygnuj
-                  </button>
-                )}
-              </div>
-            )}
+            {allActiveEmployments.map((emp) => {
+              const quitKey: 'main' | 'zabka' | 'inpost' | null =
+                emp.kind === 'catalog'
+                  ? 'main'
+                  : emp.kind === 'zabka'
+                    ? 'zabka'
+                    : emp.kind === 'inpost'
+                      ? 'inpost'
+                      : null;
+              const estTotal =
+                Math.round(
+                  emp.baseMonthlyNetPln *
+                    (1 + (effectiveDurationTier.totalExtraPct + loyaltyBonus.bonusPct) / 100) *
+                    100
+                ) / 100;
 
-            {interactiveJobs.inpost.employed && (
-              <div className="flex items-center justify-between gap-2 text-[11px] pt-1 border-t border-teal-500/15">
-                <div className="min-w-0">
-                  <p className="font-semibold text-slate-900 dark:text-white truncate">
-                    Kurier Paczkomatów — InPost
-                  </p>
-                  <p className="text-[10px] text-slate-600 dark:text-slate-400">
-                    Zlecenie terenowe na mapie
-                  </p>
-                </div>
-                {confirmQuitTarget === 'inpost' ? (
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleConfirmQuit('inpost')}
-                      className="rounded-md bg-rose-600 hover:bg-rose-500 px-2 py-1 text-[10px] font-bold text-white cursor-pointer"
-                    >
-                      Potwierdź
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmQuitTarget(null)}
-                      className="rounded-md bg-slate-200 dark:bg-slate-800 px-2 py-1 text-[10px] font-semibold cursor-pointer"
-                    >
-                      Anuluj
-                    </button>
+              return (
+                <div
+                  key={emp.key}
+                  className="pt-1.5 border-t border-teal-500/15 space-y-1.5 text-[11px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 dark:text-white truncate">
+                        {emp.title}
+                      </p>
+                      <p className="text-[10px] text-slate-600 dark:text-slate-400 truncate">
+                        {emp.employer} · +{formatPLN(estTotal)} na konto
+                      </p>
+                    </div>
+                    {quitKey &&
+                      (confirmQuitTarget === quitKey ? (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmQuit(quitKey)}
+                            className="rounded-md bg-rose-600 hover:bg-rose-500 px-2 py-1 text-[10px] font-bold text-white cursor-pointer"
+                          >
+                            Potwierdź
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmQuitTarget(null)}
+                            className="rounded-md bg-slate-200 dark:bg-slate-800 px-2 py-1 text-[10px] font-semibold cursor-pointer"
+                          >
+                            Anuluj
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmQuitTarget(quitKey)}
+                          className="shrink-0 rounded-md border border-rose-400/50 px-2 py-1 text-[10px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/10 cursor-pointer"
+                        >
+                          Zrezygnuj
+                        </button>
+                      ))}
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmQuitTarget('inpost')}
-                    className="shrink-0 rounded-md border border-rose-400/50 px-2 py-1 text-[10px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/10 cursor-pointer"
-                  >
-                    Zrezygnuj
-                  </button>
-                )}
-              </div>
-            )}
+                  {onStartOlxWorkMonth && (
+                    <button
+                      type="button"
+                      onClick={() => onStartOlxWorkMonth(emp, effectiveDurationMin)}
+                      className="w-full min-h-[36px] rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <Briefcase className="w-3.5 h-3.5" />
+                      <span>
+                        Praca 1 mies. ({effectiveDurationMin} min · +{formatPLN(estTotal)})
+                      </span>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -1074,6 +1224,28 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({ save, onUpdate
         </>
         )}
       </div>
+
+      {pendingEtatContract && (() => {
+        const payroll = calculateJobPayroll(save, pendingEtatContract.catalogJob);
+        const rules = getEmployerWorkScheduleRules(pendingEtatContract.catalogJob);
+        return (
+          <LegalDocumentModal
+            kind="employment_etat"
+            dateISO={save.currentDate}
+            playerName={save.playerName}
+            playerPesel={save.pesel}
+            playerIban={save.iban}
+            employerName={pendingEtatContract.offer.employer}
+            jobTitle={pendingEtatContract.offer.title}
+            monthlyGrossPln={pendingEtatContract.catalogJob.grossMonthly}
+            monthlyNetPln={payroll.netPay}
+            workDaysLabel={pendingEtatContract.catalogJob.workDaysLabel}
+            rules={rules}
+            onConfirm={handleConfirmEtatContract}
+            onCancel={() => setPendingEtatContract(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

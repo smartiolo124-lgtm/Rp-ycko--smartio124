@@ -1,4 +1,5 @@
 import { BUSINESS_PLOTS_CATALOG } from '../game/business';
+import { FOREST_REST_AREAS } from '../game/countrysideWorld';
 import {
   A2_Y_BOTTOM,
   A2_Y_TOP,
@@ -79,7 +80,6 @@ import {
   HECTOMETER_CORRIDORS,
   HECTOMETER_SPACING_PX,
   POLISH_PAVEMENT_MARKINGS,
-  ROAD_POTHOLES,
 } from '../game/polishRoadDetails';
 import { CAR_MEET_BAY_SPECS } from '../game/carMeetSystem';
 import {
@@ -873,6 +873,23 @@ export function renderLiveWorldCockpit3D(
       drawGroundRect(pb, '#333d4b', '#64748b', 1);
     }
   }
+  for (let i = 0; i < FOREST_REST_AREAS.length; i++) {
+    const fra = FOREST_REST_AREAS[i];
+    const cx = fra.bayRect.x + fra.bayRect.w * 0.5;
+    const cy = fra.bayRect.y + fra.bayRect.h * 0.5;
+    if (Math.hypot(cx - camX, cy - camY) < MAX_VIEW_DIST + 420) {
+      if (fra.trailRect) {
+        drawGroundRect(fra.trailRect, '#8b6f4e', '#6f5638', 0.8);
+      }
+      drawGroundRect(fra.accessRect, '#2a3342', '#94a3b8', 1.1);
+      drawGroundRect(
+        fra.bayRect,
+        '#283242',
+        fra.kind === 'zajazd_lesny' ? 'rgba(251, 191, 36, 0.72)' : 'rgba(74, 222, 128, 0.65)',
+        1.6
+      );
+    }
+  }
   for (const br of WORLD_BRIDGES) {
     if (Math.hypot(br.rect.x - camX, br.rect.y - camY) < MAX_VIEW_DIST + 300) {
       drawGroundRect(br.rect, '#374151', '#cbd5e1', 2);
@@ -1190,30 +1207,6 @@ export function renderLiveWorldCockpit3D(
     drawCircleGround(rbt.outerRadius, asphaltColor, 'rgba(226, 232, 240, 0.55)', 1.8);
     drawCircleGround(rbt.islandRadius + 14, '#475569', '#cbd5e1', 1.4);
     drawCircleGround(rbt.islandRadius, '#15803d', '#e2e8f0', 2.0);
-  }
-
-  // 3D Polish Potholes (ubytki w drodze / dziury) on road surface ahead
-  for (let i = 0; i < ROAD_POTHOLES.length; i++) {
-    const ph = ROAD_POTHOLES[i];
-    if (Math.hypot(ph.x - camX, ph.y - camY) > 1050) continue;
-    const cp = toCam(ph.x, ph.y);
-    if (cp.fwd < 18 || cp.fwd > 1000) continue;
-    const sp = proj(cp.lat, 0, cp.fwd);
-    const scaleP = focal / Math.max(40, cp.fwd);
-    const rx = Math.max(2, ph.rx * scaleP * 0.95);
-    const ry = Math.max(1.2, ph.ry * scaleP * 0.42);
-    ctx.save();
-    ctx.fillStyle = ph.depth === 'deep' ? '#090d16' : '#1e293b';
-    ctx.beginPath();
-    ctx.ellipse(sp.x, sp.y, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    if (ph.hasPuddle) {
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
-      ctx.beginPath();
-      ctx.ellipse(sp.x, sp.y, rx * 0.58, ry * 0.55, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
   }
 
   // 3D Polish Traffic Light Poles at nearby signalized intersections (CITY_TRAFFIC_INTERSECTIONS)
@@ -1935,6 +1928,40 @@ export function renderLiveWorldCockpit3D(
           ctx.arc(pTop.x, pTop.y, glowR, 0, Math.PI * 2);
           ctx.fill();
         }
+      },
+    });
+  }
+
+  // 3D Forest Rest Area Picnic Shelters & Kiosks
+  for (let i = 0; i < FOREST_REST_AREAS.length; i++) {
+    const fra = FOREST_REST_AREAS[i];
+    const d = Math.hypot(fra.shelterPos.x - camX, fra.shelterPos.y - camY);
+    if (d > MAX_VIEW_DIST + 120) continue;
+    const c = toCam(fra.shelterPos.x, fra.shelterPos.y);
+    if (c.fwd < 10 || Math.abs(c.lat) > c.fwd * 1.35 + 120) continue;
+    const isShelter = fra.kind === 'zajazd_lesny';
+    const wHalf = isShelter ? 32 : 17;
+    const hHalf = isShelter ? 20 : 10;
+    const sRect: Rect = {
+      x: fra.shelterPos.x - wHalf,
+      y: fra.shelterPos.y - hHalf,
+      w: wHalf * 2,
+      h: hHalf * 2,
+    };
+    queue.push({
+      depth: c.fwd,
+      draw: () => {
+        drawExtrudedRect3D(
+          sRect,
+          isShelter ? 44 : 34,
+          isShelter ? '#9a3412' : '#78350f',
+          '#5c3a21',
+          '#452a16',
+          isShelter ? '#fbbf24' : '#4ade80',
+          isShelter ? `Zajazd Leśny` : `Parking Leśny`,
+          false,
+          d
+        );
       },
     });
   }
@@ -3384,6 +3411,11 @@ export function renderLiveWorldCockpit3D(
   // Light subtle edge darkening only inside tunnels (never blocks road clarity)
   if (inTunnel) {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
+    ctx.fillRect(0, 0, cw, chH);
+  }
+  const forestDk3D = Math.max(0, Math.min(1, args.forestDarken01 ?? 0));
+  if (forestDk3D > 0.01) {
+    ctx.fillStyle = `rgba(3, 18, 10, ${(0.28 * forestDk3D).toFixed(3)})`;
     ctx.fillRect(0, 0, cw, chH);
   }
 

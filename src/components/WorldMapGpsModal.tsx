@@ -54,10 +54,17 @@ import {
   getResolvedLiveLocations,
   RAILWAY_LOOP_WAYPOINTS,
   RAILWAY_STATIONS,
+  INTERCITY_BUS_STOPS,
+  INTERCITY_TERMINALS,
+  INTERCITY_LAYBYS,
   getAllLiveTrainSnapshots,
   type LiveLocationSpec,
   type LiveLocationId,
 } from '../game/liveWorld';
+import {
+  FOREST_REST_AREAS,
+  WALKABLE_HIGHWAY_FORESTS,
+} from '../game/countrysideWorld';
 import {
   RACE_TRACK_PADDOCK_RECT,
   RACE_TRACK_SAMPLES,
@@ -322,6 +329,8 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
   const [showPoliceRadars] = useState(false);
   const [showRoadEvents] = useState(false);
   const [showRailway, setShowRailway] = useState(true);
+  const [showIntercityBuses, setShowIntercityBuses] = useState(true);
+  const [showForestRestAreas, setShowForestRestAreas] = useState(true);
   const [showInPostParcels, setShowInPostParcels] = useState(true);
   const [hoveredInPostId, setHoveredInPostId] = useState<string | null>(null);
   const [trainAnimFrac, setTrainAnimFrac] = useState(0);
@@ -1116,6 +1125,28 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                   >
                     🚆 Kolej PKP ({RAILWAY_STATIONS.length})
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowIntercityBuses((v) => !v)}
+                    className={`px-2 py-1 rounded text-[11px] font-bold border transition whitespace-nowrap cursor-pointer ${
+                      showIntercityBuses
+                        ? 'bg-lime-500/20 border-lime-400 text-lime-200'
+                        : 'bg-slate-900 border-slate-700 text-slate-400'
+                    }`}
+                  >
+                    🚌 Dworce & Zatoczki ({INTERCITY_BUS_STOPS.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowForestRestAreas((v) => !v)}
+                    className={`px-2 py-1 rounded text-[11px] font-bold border transition whitespace-nowrap cursor-pointer ${
+                      showForestRestAreas
+                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                        : 'bg-slate-900 border-slate-700 text-slate-400'
+                    }`}
+                  >
+                    🌲 Zajazdy Leśne ({FOREST_REST_AREAS.length})
+                  </button>
                   {inpostParcels.length > 0 && (
                     <button
                       type="button"
@@ -1507,7 +1538,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                     </g>
                   ))}
 
-                  {/* Dense Forests (Nieprzejezdne Lasy) */}
+                  {/* Walkable Forests (Lasy Państwowe + Lasy przy autostradach) */}
                   {FOREST_OBSTACLE_RECTS.map((fr, idx) => (
                     <rect
                       key={`forest-${idx}`}
@@ -1519,6 +1550,19 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                       fill="#14532d"
                       stroke="#22c55e"
                       strokeWidth={28}
+                    />
+                  ))}
+                  {WALKABLE_HIGHWAY_FORESTS.map((wf) => (
+                    <rect
+                      key={`hw-forest-${wf.id}`}
+                      x={wf.rect.x}
+                      y={wf.rect.y}
+                      width={wf.rect.w}
+                      height={wf.rect.h}
+                      rx={60}
+                      fill="#166534"
+                      stroke="#4ade80"
+                      strokeWidth={18}
                     />
                   ))}
 
@@ -1843,6 +1887,124 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                           </text>
                         </g>
                       ))}
+                    </g>
+                  )}
+
+                  {/* City Bus Terminals & Polish 2–15 km Roadside Layby Stops */}
+                  {showIntercityBuses && (
+                    <g pointerEvents="none">
+                      {INTERCITY_LAYBYS.map((layby) => (
+                        <g key={layby.id}>
+                          <circle
+                            cx={layby.shelterPos.x}
+                            cy={layby.shelterPos.y}
+                            r={230 / Math.sqrt(mapZoom)}
+                            fill="#10b981"
+                            stroke="#0f172a"
+                            strokeWidth={45 / Math.sqrt(mapZoom)}
+                          />
+                          {mapZoom >= 2.1 && (
+                            <text
+                              x={layby.shelterPos.x}
+                              y={layby.shelterPos.y - 290 / Math.sqrt(mapZoom)}
+                              fill="#bef264"
+                              stroke="#0f172a"
+                              strokeWidth={50 / Math.sqrt(mapZoom)}
+                              paintOrder="stroke"
+                              fontSize={310 / Math.sqrt(mapZoom)}
+                              fontWeight={900}
+                              textAnchor="middle"
+                            >
+                              #{layby.stopNumber}
+                            </text>
+                          )}
+                        </g>
+                      ))}
+                      {INTERCITY_TERMINALS.map((term) => (
+                        <g key={term.id}>
+                          <rect
+                            x={term.shelterPos.x - 420 / Math.sqrt(mapZoom)}
+                            y={term.shelterPos.y - 420 / Math.sqrt(mapZoom)}
+                            width={840 / Math.sqrt(mapZoom)}
+                            height={840 / Math.sqrt(mapZoom)}
+                            rx={150 / Math.sqrt(mapZoom)}
+                            fill={term.country === 'PL' ? '#0284c7' : '#65a30d'}
+                            stroke="#f8fafc"
+                            strokeWidth={65 / Math.sqrt(mapZoom)}
+                          />
+                          <text
+                            x={term.shelterPos.x}
+                            y={term.shelterPos.y + 130 / Math.sqrt(mapZoom)}
+                            fill="#ffffff"
+                            fontSize={310 / Math.sqrt(mapZoom)}
+                            fontWeight={900}
+                            textAnchor="middle"
+                          >
+                            #{term.stopNumber}
+                          </text>
+                        </g>
+                      ))}
+                    </g>
+                  )}
+
+                  {/* Forest Rest Areas & Parking Lots (Zajazdy leśne i parkingi leśne) */}
+                  {showForestRestAreas && (
+                    <g>
+                      {FOREST_REST_AREAS.map((fra) => {
+                        const cx = fra.parkSpot.x;
+                        const cy = fra.parkSpot.y;
+                        const isZajazd = fra.kind === 'zajazd_lesny';
+                        return (
+                          <g
+                            key={fra.id}
+                            className="cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPendingCustomDest({
+                                x: Math.round(cx),
+                                y: Math.round(cy),
+                                label: fra.name,
+                              });
+                            }}
+                          >
+                            <rect
+                              x={cx - 210 / Math.sqrt(mapZoom)}
+                              y={cy - 210 / Math.sqrt(mapZoom)}
+                              width={420 / Math.sqrt(mapZoom)}
+                              height={420 / Math.sqrt(mapZoom)}
+                              rx={85 / Math.sqrt(mapZoom)}
+                              fill={isZajazd ? '#b45309' : '#15803d'}
+                              stroke="#ecfdf5"
+                              strokeWidth={45 / Math.sqrt(mapZoom)}
+                            />
+                            <text
+                              x={cx}
+                              y={cy + 95 / Math.sqrt(mapZoom)}
+                              fill="#ffffff"
+                              fontSize={250 / Math.sqrt(mapZoom)}
+                              fontWeight={900}
+                              textAnchor="middle"
+                            >
+                              {isZajazd ? 'P' : 'P'}
+                            </text>
+                            {mapZoom >= 1.8 && (
+                              <text
+                                x={cx}
+                                y={cy - 280 / Math.sqrt(mapZoom)}
+                                fill={isZajazd ? '#fde68a' : '#86efac'}
+                                stroke="#0f172a"
+                                strokeWidth={48 / Math.sqrt(mapZoom)}
+                                paintOrder="stroke"
+                                fontSize={260 / Math.sqrt(mapZoom)}
+                                fontWeight={800}
+                                textAnchor="middle"
+                              >
+                                {isZajazd ? '🪵' : '🌲'} {fra.name}
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })}
                     </g>
                   )}
 

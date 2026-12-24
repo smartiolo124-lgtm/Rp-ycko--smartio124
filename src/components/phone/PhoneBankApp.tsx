@@ -7,11 +7,13 @@ import {
   BarChart3,
   Briefcase,
   Building2,
+  CalendarClock,
   Check,
   Copy,
   CreditCard,
   FileSignature,
   Flame,
+  Home,
   LayoutGrid,
   MapPin,
   MessageSquare,
@@ -73,6 +75,7 @@ import {
 import {
   appealBusinessFine,
   getEffectiveProductMinBik,
+  getHousingRentStatus,
   getLoanCreditCapacity,
   getTotalBankDebt,
   getTotalFamilyDebt,
@@ -81,6 +84,7 @@ import {
   maintainBusinessPlotCompliance,
   payAllBusinessObligations,
   payBusinessObligation,
+  payHousingRentManual,
   repayBankLoanManual,
   repayFamilyLoan,
   resolveBusinessCrisisAction,
@@ -90,6 +94,7 @@ import {
   toggleBusinessAutoPaySalaries,
   toggleBusinessAutoPayTaxes,
   toggleHireMBiznesService,
+  toggleHousingRentAutoPay,
   transferMBiznesFunds,
   transferSavings,
 } from '../../game/engine';
@@ -135,7 +140,7 @@ type MBankTab =
   | 'finanse'
   | 'uslugi'
   | 'mbiznes';
-type PaymentMode = 'transfer' | 'own' | 'blik' | 'repay';
+type PaymentMode = 'transfer' | 'own' | 'blik' | 'repay' | 'rent';
 
 const CAT_LABELS: Record<TransactionCategory, string> = {
   allowance: 'wsparcie rodzinne',
@@ -956,6 +961,64 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
               </div>
             </div>
 
+            {/* Wynajem mieszkania — Czynsz i auto-przelewy */}
+            {(() => {
+              const rentStatus = getHousingRentStatus(save);
+              if (!rentStatus.isRenting) return null;
+              const isUrgent = !rentStatus.isPaidThisMonth && (rentStatus.evictionWarnings > 0 || rentStatus.daysUntilDue <= 5);
+              return (
+                <div
+                  className={`rounded-xl bg-white dark:bg-[#111827] border p-3 shadow-xs space-y-2 ${
+                    isUrgent
+                      ? 'border-rose-300 dark:border-rose-700'
+                      : rentStatus.isPaidThisMonth
+                        ? 'border-emerald-200 dark:border-emerald-800/70'
+                        : 'border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                        <Home className="w-4 h-4 text-[#ae0018] shrink-0" />
+                        <span className="truncate">Czynsz · {rentStatus.propertyShortName}</span>
+                      </div>
+                      <p className="text-[11px] font-mono font-bold text-slate-800 dark:text-slate-100 mt-0.5 tabular-nums">
+                        {formatPLN(rentStatus.monthlyRentPln)} / mies.{' '}
+                        <span className={`font-sans text-[10px] font-semibold ${rentStatus.autoPayEnabled ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
+                          · {rentStatus.autoPayEnabled ? 'Auto-przelew WŁ' : 'Płatność ręczna'}
+                        </span>
+                      </p>
+                      <p className="text-[10.5px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
+                        {rentStatus.isPaidThisMonth ? (
+                          <>
+                            Opłacono za {rentStatus.currentMonthKey}
+                            {rentStatus.paidAheadMonths.length > 0
+                              ? ` (+${rentStatus.paidAheadMonths.length} mies. z góry)`
+                              : ''}
+                            {' · '}Następny termin: do <strong className="font-mono text-slate-800 dark:text-slate-200">{formatShortDatePL(rentStatus.dueDateISO)}</strong>
+                          </>
+                        ) : (
+                          <>Termin wpłaty: do <strong className={`font-mono ${isUrgent ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}`}>{formatShortDatePL(rentStatus.dueDateISO)}</strong> ({rentStatus.daysUntilDue === 0 ? 'dziś!' : `za ${rentStatus.daysUntilDue} dni`})</>
+                        )}
+                      </p>
+                      {rentStatus.evictionWarnings > 0 && (
+                        <p className="text-[10px] font-bold text-rose-600 dark:text-rose-400 mt-0.5">
+                          Ostrzeżenie przed eksmisją: {rentStatus.evictionWarnings}/2
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openPaymentView('rent')}
+                      className="rounded-full bg-[#ae0018] hover:bg-[#910014] px-3 py-1.5 text-[10px] font-bold text-white shrink-0 cursor-pointer"
+                    >
+                      {rentStatus.isPaidThisMonth ? 'Kolejny mies.' : 'Opłać'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* mBank mBiznes — Stwórz firmę / Konto Firmowe */}
             {(() => {
               const oblSum = getBusinessObligationsSummary(save.business);
@@ -1276,11 +1339,12 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
         {activeTab === 'platnosci' && (
           <div className="space-y-3">
             {/* Segmented Mode Switcher */}
-            <div className="grid grid-cols-4 gap-1 rounded-xl bg-white dark:bg-[#111827] p-1 border border-slate-200 dark:border-slate-800 text-[11px] font-semibold">
+            <div className="grid grid-cols-5 gap-1 rounded-xl bg-white dark:bg-[#111827] p-1 border border-slate-200 dark:border-slate-800 text-[10.5px] font-semibold">
               {[
                 { id: 'transfer' as const, label: 'Przelew' },
-                { id: 'own' as const, label: 'Na własne' },
+                { id: 'own' as const, label: 'Własne' },
                 { id: 'blik' as const, label: 'BLIK' },
+                { id: 'rent' as const, label: 'Czynsz' },
                 { id: 'repay' as const, label: 'Pożyczki' },
               ].map((m) => (
                 <button
@@ -1834,6 +1898,204 @@ export const PhoneBankApp: React.FC<PhoneBankAppProps> = ({ save, onUpdateSave }
                 </div>
               </div>
             )}
+
+            {paymentMode === 'rent' && (() => {
+              const rentStatus = getHousingRentStatus(save);
+              if (!rentStatus.isRenting) {
+                return (
+                  <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 text-center space-y-2">
+                    <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500">
+                      <Home className="w-5 h-5" />
+                    </div>
+                    <p className="text-xs font-bold text-slate-900 dark:text-white">
+                      Brak aktywnego wynajmu mieszkania
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                      {rentStatus.livingStatus === 'parents'
+                        ? 'Mieszkasz z rodzicami (0 zł czynszu).'
+                        : rentStatus.livingStatus === 'owned'
+                          ? 'Mieszkasz we własnym lokalu — nie płacisz czynszu najmu.'
+                          : 'Nie masz obecnie wynajętego mieszkania. Wynajmij lokal w aplikacji Domy.pl.'}
+                    </p>
+                  </div>
+                );
+              }
+
+              const isUrgent = !rentStatus.isPaidThisMonth && (rentStatus.evictionWarnings > 0 || rentStatus.daysUntilDue <= 5);
+              return (
+                <div className="space-y-3">
+                  <div className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3.5 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                          <Home className="w-4 h-4 text-[#ae0018] shrink-0" />
+                          <span className="truncate">{rentStatus.propertyName}</span>
+                        </div>
+                        <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {rentStatus.propertyAddress} · Wynajem (Domy.pl)
+                        </p>
+                      </div>
+                      <span className="font-mono text-sm font-black text-slate-900 dark:text-white tabular-nums shrink-0">
+                        {formatPLN(rentStatus.monthlyRentPln)}
+                      </span>
+                    </div>
+
+                    {/* Payment Deadline Banner */}
+                    <div
+                      className={`rounded-xl border p-2.5 flex items-start gap-2 text-[11px] ${
+                        rentStatus.isPaidThisMonth
+                          ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                          : isUrgent
+                            ? 'border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200'
+                            : 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
+                      }`}
+                    >
+                      <CalendarClock className="w-4 h-4 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        {rentStatus.isPaidThisMonth ? (
+                          <>
+                            <p className="font-bold">Czynsz za {rentStatus.currentMonthKey} opłacony</p>
+                            <p className="text-[10.5px] opacity-90">
+                              Następny termin wpłaty ({rentStatus.nextUnpaidMonthKey}): do{' '}
+                              <strong className="font-mono">{formatShortDatePL(rentStatus.dueDateISO)}</strong> (za {rentStatus.daysUntilDue} dni).
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <p className="font-bold">
+                              Wpłać wynajem ({rentStatus.currentMonthKey}) do:{' '}
+                              <span className="font-mono">{formatShortDatePL(rentStatus.dueDateISO)}</span>
+                            </p>
+                            <p className="text-[10.5px] opacity-90">
+                              {rentStatus.daysUntilDue === 0
+                                ? 'Ostatni dzień na opłacenie czynszu za ten miesiąc!'
+                                : `Pozostało ${rentStatus.daysUntilDue} dni do końca okresu rozliczeniowego (${rentStatus.currentMonthKey}).`}
+                            </p>
+                          </>
+                        )}
+                        {rentStatus.paidAheadMonths.length > 0 && (
+                          <p className="text-[10px] font-semibold pt-0.5">
+                            Opłacone z góry: <span className="font-mono">{rentStatus.paidAheadMonths.join(', ')}</span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {rentStatus.evictionWarnings > 0 && (
+                      <div className="rounded-lg border border-rose-400 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-[10.5px] font-bold text-rose-700 dark:text-rose-300">
+                        Ostrzeżenie przed eksmisją ({rentStatus.evictionWarnings}/2). Brak wpłaty spowoduje rozwiązanie umowy najmu!
+                      </div>
+                    )}
+
+                    {/* Auto-Pay Toggle */}
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">
+                          Automatyczne przelewy (Zlecenie stałe)
+                        </p>
+                        <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                          {rentStatus.autoPayEnabled
+                            ? 'mBank pobierze czynsz automatycznie na koniec miesiąca.'
+                            : 'Tryb ręczny — musisz samodzielnie opłacić wynajem do terminu.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={rentStatus.autoPayEnabled}
+                        onClick={() => {
+                          const res = toggleHousingRentAutoPay(save);
+                          if (res.message) setNotice({ ok: true, text: res.message });
+                          onUpdateSave(res.nextState);
+                        }}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                          rentStatus.autoPayEnabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                            rentStatus.autoPayEnabled ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Manual Payment Buttons */}
+                    <div className="space-y-2 pt-1">
+                      <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                        <span>eKonto: {formatPLN(bankBalance)}</span>
+                        <span>Gotówka: {formatPLN(save.cashBalance || 0)}</span>
+                      </div>
+                      {!rentStatus.isPaidThisMonth && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = payHousingRentManual(save, 'bank', 'current');
+                              setNotice({ ok: !res.error, text: res.error || res.message || '' });
+                              if (!res.error) onUpdateSave(res.nextState);
+                            }}
+                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-[#ae0018] hover:bg-[#910014] py-2.5 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            Opłać bieżący miesiąc ({rentStatus.currentMonthKey}) z mBanku ({formatPLN(rentStatus.monthlyRentPln)})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = payHousingRentManual(save, 'cash', 'current');
+                              setNotice({ ok: !res.error, text: res.error || res.message || '' });
+                              if (!res.error) onUpdateSave(res.nextState);
+                            }}
+                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
+                          >
+                            <Wallet className="w-3.5 h-3.5" />
+                            Opłać bieżący miesiąc gotówką ({formatPLN(rentStatus.monthlyRentPln)})
+                          </button>
+                        </>
+                      )}
+
+                      {/* Przelew na kolejny miesiąc (z góry) */}
+                      <div className="pt-1 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+                        <p className="text-[10.5px] font-semibold text-slate-600 dark:text-slate-300">
+                          Przelew na kolejny miesiąc (<span className="font-mono">{rentStatus.nextAdvanceMonthKey}</span>)
+                        </p>
+                        <button
+                          type="button"
+                          disabled={rentStatus.paidAheadMonths.length >= 12}
+                          onClick={() => {
+                            const res = payHousingRentManual(save, 'bank', rentStatus.nextAdvanceMonthKey);
+                            setNotice({ ok: !res.error, text: res.error || res.message || '' });
+                            if (!res.error) onUpdateSave(res.nextState);
+                          }}
+                          className={`w-full inline-flex items-center justify-center gap-1.5 rounded-full py-2.5 text-xs font-semibold text-white cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                            rentStatus.isPaidThisMonth
+                              ? 'bg-[#ae0018] hover:bg-[#910014]'
+                              : 'bg-sky-700 hover:bg-sky-600'
+                          }`}
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          Przelew z mBanku na kolejny miesiąc · {rentStatus.nextAdvanceMonthKey} ({formatPLN(rentStatus.monthlyRentPln)})
+                        </button>
+                        <button
+                          type="button"
+                          disabled={rentStatus.paidAheadMonths.length >= 12}
+                          onClick={() => {
+                            const res = payHousingRentManual(save, 'cash', rentStatus.nextAdvanceMonthKey);
+                            setNotice({ ok: !res.error, text: res.error || res.message || '' });
+                            if (!res.error) onUpdateSave(res.nextState);
+                          }}
+                          className="w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-45 disabled:cursor-not-allowed py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
+                        >
+                          <Wallet className="w-3.5 h-3.5" />
+                          Opłać kolejny miesiąc gotówką · {rentStatus.nextAdvanceMonthKey} ({formatPLN(rentStatus.monthlyRentPln)})
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
             </AnimatedViewTransition>
           </div>
         )}

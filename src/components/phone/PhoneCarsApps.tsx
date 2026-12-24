@@ -16,6 +16,7 @@ import {
   FileSearch,
   Fuel,
   Gauge,
+  Gavel,
   Globe,
   Heart,
   Home,
@@ -59,6 +60,18 @@ import { Car2DThumbnail } from '../Car2DViewer';
 import { VehicleSpecsSummaryCard } from '../VehicleSpecsSummaryCard';
 import { HideoutView } from '../HideoutView';
 import { RealEstatePanel } from '../RealEstatePanel';
+import { Workplace2DShiftModal } from '../Workplace2DShiftModal';
+import {
+  executeOlxOneMonthWorkPayout,
+  getOlxActiveEmployments,
+  getOlxWorkDurationTier,
+  getWorkMinigameLoyaltyBonus,
+  OLX_WORK_DURATION_TIERS,
+  OlxActiveEmploymentOption,
+  OlxWorkDurationMinutes,
+  WORK_MINIGAME_BONUS_STEP,
+} from '../../game/olxWorkShift';
+import { LegalDocumentModal } from '../LegalDocumentModal';
 import { PhoneOlxJobsTab } from './PhoneOlxJobsTab';
 import {
   isNewBrowserSiteKey,
@@ -77,6 +90,8 @@ import {
   isOwnedCarRental,
 } from '../../game/automotiveWebPortals';
 import { PhoneAutomotivePortalsView } from './PhoneAutomotivePortalsView';
+import { PhoneUsedAuctions200View } from './PhoneUsedAuctions200View';
+import { PhoneAutoCopartView } from './PhoneAutoCopartView';
 import { EXTRA_GARAGE_SLOT_PRICE } from '../../game/realEstate';
 import {
   acceptPlayerOlxSale,
@@ -171,6 +186,28 @@ export const PhoneOlxApp: React.FC<PhoneOlxAppProps> = ({
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [askPrices, setAskPrices] = useState<Record<string, string>>({});
+  const [olxWorkDurationMin, setOlxWorkDurationMin] = useState<OlxWorkDurationMinutes>(2);
+  const [selectedOlxEmpKey, setSelectedOlxEmpKey] = useState<string>('');
+  const [activeOlxWorkLaunch, setActiveOlxWorkLaunch] = useState<{
+    emp: OlxActiveEmploymentOption;
+    durationMin: OlxWorkDurationMinutes;
+  } | null>(null);
+  const [pendingPrivateCarBuyId, setPendingPrivateCarBuyId] = useState<string | null>(null);
+
+  const latestSaveRef = useRef(save);
+  latestSaveRef.current = save;
+
+  const olxActiveEmployments = useMemo(() => getOlxActiveEmployments(save), [save]);
+  const primaryOlxEmp = useMemo(() => {
+    if (olxActiveEmployments.length === 0) return null;
+    return (
+      olxActiveEmployments.find((e) => e.key === selectedOlxEmpKey) ?? olxActiveEmployments[0]
+    );
+  }, [olxActiveEmployments, selectedOlxEmpKey]);
+  const selectedOlxTier = useMemo(
+    () => getOlxWorkDurationTier(olxWorkDurationMin),
+    [olxWorkDurationMin]
+  );
 
   const ageYears = getExactAge(save.birthDate, save.currentDate).years;
   const isAdult = ageYears >= 18;
@@ -289,14 +326,43 @@ export const PhoneOlxApp: React.FC<PhoneOlxAppProps> = ({
   };
 
   const handleBuy = (listingId: string) => {
+    setPendingPrivateCarBuyId(listingId);
+  };
+
+  const handleConfirmPrivateCarBuy = (signerName: string) => {
+    if (!pendingPrivateCarBuyId) return;
+    const listingId = pendingPrivateCarBuyId;
+    const listing = save.olxListings.find((l) => l.id === listingId);
+    setPendingPrivateCarBuyId(null);
     const res = buyOlxCar(save, listingId, { phoneOnlyNonCash: true });
     if (res.error) {
       setNotice({ ok: false, text: res.error });
       return;
     }
-    onUpdateSave(res.nextState);
+    const nextState: SaveGame = listing
+      ? {
+          ...res.nextState,
+          signedLegalDocuments: [
+            {
+              id: `uks_${Date.now()}`,
+              kind: 'vehicle_private_sale' as const,
+              title: `Umowa kupna-sprzedaży: ${listing.config.brand} ${listing.config.modelName}`,
+              counterparty: listing.sellerName,
+              summary: `Rok ${listing.year} · ${listing.mileageKm.toLocaleString('pl-PL')} km · Cena ${formatPLN(listing.currentPrice)}`,
+              amountPln: listing.currentPrice,
+              signedDate: save.currentDate,
+              signerName,
+            },
+            ...(res.nextState.signedLegalDocuments ?? []),
+          ].slice(0, 40),
+        }
+      : res.nextState;
+    onUpdateSave(nextState);
     setSelectedListingId(null);
-    setNotice({ ok: true, text: res.message || 'Kupiono samochód z OLX!' });
+    setNotice({
+      ok: true,
+      text: (res.message || 'Kupiono samochód z OLX!') + ' (Umowa kupna-sprzedaży podpisana)',
+    });
   };
 
   const handleVinCheck = (listingId: string) => {
@@ -1096,11 +1162,143 @@ export const PhoneOlxApp: React.FC<PhoneOlxAppProps> = ({
 
       {mainSection === 'jobs' ? (
         <div className="flex-1 min-h-0 overflow-hidden">
-          <PhoneOlxJobsTab save={save} onUpdateSave={onUpdateSave} />
+          <PhoneOlxJobsTab
+            save={save}
+            onUpdateSave={onUpdateSave}
+            selectedDurationMinutes={olxWorkDurationMin}
+            onSelectDurationMinutes={setOlxWorkDurationMin}
+            onStartOlxWorkMonth={(emp, minutes) =>
+              setActiveOlxWorkLaunch({ emp, durationMin: minutes })
+            }
+          />
         </div>
       ) : (
         /* Body (Motoryzacja) */
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+        {primaryOlxEmp && (
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-gradient-to-br from-emerald-50 to-teal-50/70 dark:from-emerald-950/60 dark:to-teal-950/40 p-2.5 space-y-2 shadow-xs">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600 text-white px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide">
+                    <Briefcase className="w-2.5 h-2.5" />
+                    Praca 1 mies.
+                  </span>
+                  <span className="text-[10px] font-semibold text-emerald-800 dark:text-emerald-300 truncate">
+                    {primaryOlxEmp.employer}
+                  </span>
+                </div>
+                <div className="mt-1 text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {primaryOlxEmp.title}
+                </div>
+                {(() => {
+                  const lb = getWorkMinigameLoyaltyBonus(save.completedWorkMinigames);
+                  const totalEstPct = selectedOlxTier.totalExtraPct + lb.bonusPct;
+                  return (
+                    <>
+                      <div className="text-[10px] text-slate-600 dark:text-slate-300">
+                        Podstawa: <span className="font-mono font-semibold">{formatPLN(primaryOlxEmp.baseMonthlyNetPln)}</span>
+                        {totalEstPct > 0 && (
+                          <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                            {' '}
+                            → z premią i bonusami:{' '}
+                            <span className="font-mono">
+                              {formatPLN(
+                                Math.round(
+                                  primaryOlxEmp.baseMonthlyNetPln * (1 + totalEstPct / 100)
+                                )
+                              )}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 text-[9.5px] text-teal-800 dark:text-teal-300 font-semibold">
+                        <span>
+                          Minigierki: <strong className="font-mono">{lb.completedCount}</strong> · Bonus:{' '}
+                          <strong className="font-mono text-emerald-700 dark:text-emerald-400">+{lb.bonusPct}%</strong>{' '}
+                          (co {WORK_MINIGAME_BONUS_STEP} gier +5%)
+                        </span>
+                        <span className="text-slate-500 dark:text-slate-400">
+                          · {lb.remainingToNext} do +{lb.nextBonusPct}%
+                        </span>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveOlxWorkLaunch({
+                    emp: primaryOlxEmp,
+                    durationMin: olxWorkDurationMin,
+                  })
+                }
+                className="shrink-0 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-[11px] font-bold shadow-xs cursor-pointer whitespace-nowrap"
+              >
+                Praca 1 mies.
+              </button>
+            </div>
+
+            {olxActiveEmployments.length > 1 && (
+              <div className="flex gap-1 overflow-x-auto pb-0.5">
+                {olxActiveEmployments.map((emp) => (
+                  <button
+                    key={emp.key}
+                    type="button"
+                    onClick={() => setSelectedOlxEmpKey(emp.key)}
+                    className={`rounded-md px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap shrink-0 cursor-pointer border ${
+                      emp.key === primaryOlxEmp.key
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white/80 dark:bg-slate-900/70 text-slate-700 dark:text-slate-200 border-emerald-200 dark:border-emerald-800'
+                    }`}
+                  >
+                    {emp.employer}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10px] text-slate-600 dark:text-slate-300">
+                <span className="inline-flex items-center gap-1 font-semibold">
+                  <Clock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                  Czas minigierki w pracy (przelew na konto po ukończeniu):
+                </span>
+                <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                  {selectedOlxTier.badgeText}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {OLX_WORK_DURATION_TIERS.map((tier) => {
+                  const active = tier.minutes === olxWorkDurationMin;
+                  return (
+                    <button
+                      key={tier.minutes}
+                      type="button"
+                      onClick={() => setOlxWorkDurationMin(tier.minutes)}
+                      className={`rounded-lg border px-1 py-1 text-center transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-emerald-600 border-emerald-600 text-white font-bold shadow-xs'
+                          : 'bg-white/90 dark:bg-slate-900/80 border-emerald-200 dark:border-emerald-800 text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/60'
+                      }`}
+                    >
+                      <div className="text-[10px] leading-tight">{tier.minutes} min</div>
+                      <div
+                        className={`text-[8px] leading-tight mt-0.5 ${
+                          active ? 'text-emerald-100' : 'text-emerald-700 dark:text-emerald-400'
+                        }`}
+                      >
+                        {tier.minutes === 2 ? 'Podstawa' : `+${tier.totalExtraPct}%`}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
         {notice && (
           <div
             className={`rounded-xl border px-3 py-2 text-[11px] flex items-center justify-between gap-2 ${
@@ -1522,6 +1720,73 @@ export const PhoneOlxApp: React.FC<PhoneOlxAppProps> = ({
         )}
       </div>
       )}
+
+      {activeOlxWorkLaunch && (
+        <Workplace2DShiftModal
+          jobId={activeOlxWorkLaunch.emp.workplace2dJobId}
+          save={save}
+          onUpdateSave={onUpdateSave}
+          customTitle={`${activeOlxWorkLaunch.emp.title} · Praca 1 mies.`}
+          customEmployer={activeOlxWorkLaunch.emp.employer}
+          basePayPln={activeOlxWorkLaunch.emp.baseMonthlyNetPln}
+          payUnitLabel="za 1 mies."
+          scheduleLabel={activeOlxWorkLaunch.emp.scheduleLabel}
+          allowCancel={true}
+          durationChoiceEnabled={true}
+          initialDurationMinutes={activeOlxWorkLaunch.durationMin}
+          onAutoBankTransfer={(result, selectedMinutes) => {
+            const payoutRes = executeOlxOneMonthWorkPayout(
+              latestSaveRef.current,
+              activeOlxWorkLaunch.emp,
+              { selectedMinutes, result }
+            );
+            if (!payoutRes.error) {
+              latestSaveRef.current = payoutRes.nextState;
+              onUpdateSave(payoutRes.nextState);
+              setNotice({ ok: true, text: payoutRes.message });
+            } else {
+              setNotice({ ok: false, text: payoutRes.error });
+            }
+            return {
+              totalPaidPln: payoutRes.totalPaidPln,
+              premiaPln: payoutRes.premiaPln,
+              dodatkiPln: payoutRes.dodatkiPln,
+              loyaltyBonusPct: payoutRes.loyaltyBonusPct,
+              loyaltyBonusPln: payoutRes.loyaltyBonusPln,
+              completedWorkMinigames: payoutRes.completedWorkMinigames,
+              paidInCash: payoutRes.paidInCash,
+              error: payoutRes.error,
+            };
+          }}
+          onFinish={() => setActiveOlxWorkLaunch(null)}
+          onCancel={() => setActiveOlxWorkLaunch(null)}
+        />
+      )}
+
+      {pendingPrivateCarBuyId && (() => {
+        const listing = save.olxListings.find((l) => l.id === pendingPrivateCarBuyId);
+        if (!listing) return null;
+        return (
+          <LegalDocumentModal
+            kind="vehicle_private_sale"
+            dateISO={save.currentDate}
+            playerName={save.playerName}
+            playerPesel={save.pesel}
+            playerIban={save.iban}
+            sellerName={listing.sellerName}
+            sellerCity={listing.city}
+            vehicleLabel={`${listing.config.brand} ${listing.config.modelName}`}
+            vehicleYear={listing.year}
+            vehicleMileageKm={listing.mileageKm}
+            vehicleEngineLabel={listing.config.engineLabel}
+            vehicleVin={`WBA${listing.id.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 14).padEnd(14, '7')}`}
+            pricePln={listing.currentPrice}
+            paymentMethodLabel="Przelew / BLIK (transakcja bezgotówkowa)"
+            onConfirm={(payload) => handleConfirmPrivateCarBuy(payload.signerName)}
+            onCancel={() => setPendingPrivateCarBuyId(null)}
+          />
+        );
+      })()}
     </div>
   );
 };
@@ -1605,6 +1870,52 @@ const DEALERSHIP_SUGGESTIONS: SavedDealershipSuggestion[] = [
       'autocentrum',
       'przemyslowa',
       'amber select',
+    ],
+    kind: 'portal',
+  },
+  {
+    label: 'Aukcje200.pl — Baza 200 Używanych Pojazdów (Licytacje, VIN, Uszkodzenia)',
+    brand: '__aukcje200__',
+    slug: 'aukcje200',
+    keywords: [
+      'aukcje',
+      'aukcje200',
+      'aukcje200.pl',
+      'baza 200',
+      '200 aut',
+      'licytacja',
+      'licytacje',
+      'uszkodzone',
+      'vin',
+      'uzywane',
+      'golf',
+      'bmw',
+      'amg',
+      'audi',
+      'porsche',
+      'jdm',
+      'klasyki',
+    ],
+    kind: 'portal',
+  },
+  {
+    label: 'AUTO COPART — Amerykańskie Aukcje Samochodowe i Import USA (Live)',
+    brand: '__autocopart__',
+    slug: 'auto-copart',
+    keywords: [
+      'copart',
+      'auto copart',
+      'autocopart',
+      'iaai',
+      'usa',
+      'import usa',
+      'amerykanskie',
+      'aukcje usa',
+      'salvage',
+      'clean title',
+      'run and drive',
+      'srs',
+      'poduszki',
     ],
     kind: 'portal',
   },
@@ -2651,7 +2962,11 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
             ? 'https://royalechauffeur.pl'
             : activeBrand === '__autolokale_uber__'
             ? 'https://autolokale.pl/wynajem-uber'
-            : activeBrand === '__komisy_online__'
+            : activeBrand === '__autocopart__'
+              ? 'https://autocopart.us/live-auctions'
+              : activeBrand === '__aukcje200__'
+              ? 'https://aukcje200.pl/baza-200'
+              : activeBrand === '__komisy_online__'
               ? 'https://komisy-auto.pl/place-i-komisy'
               : activeBrand && activeBrand in KOMIS_SITE_TO_LOT_ID
                 ? `https://${AUTO_LOTS.find((l) => l.id === KOMIS_SITE_TO_LOT_ID[activeBrand])?.websiteDomain ?? 'komisy-auto.pl'}`
@@ -2945,6 +3260,48 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                       </div>
                       <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[9px] font-black text-slate-950 shrink-0">
                         3 KOMISY
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('__aukcje200__')}
+                      className="col-span-2 rounded-xl border border-emerald-400/70 bg-gradient-to-r from-emerald-50 via-white to-amber-50 dark:from-emerald-950/50 dark:via-[#161b22] dark:to-amber-950/35 hover:border-emerald-500 px-3 py-2 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Gavel className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-extrabold text-emerald-950 dark:text-emerald-200 truncate">
+                            Aukcje200.pl — Baza 200 Używanych Pojazdów
+                          </div>
+                          <div className="text-[9px] text-emerald-800/80 dark:text-emerald-300/80 truncate">
+                            10 kategorii · Licytacje i Kup Teraz · VIN · Uszkodzenia i 10-pkt raport
+                          </div>
+                        </div>
+                      </div>
+                      <span className="rounded bg-emerald-500 px-1.5 py-0.5 text-[9px] font-black text-slate-950 shrink-0">
+                        200 AUT
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('__autocopart__')}
+                      className="col-span-2 rounded-xl border border-red-500/80 bg-gradient-to-r from-zinc-950 via-zinc-900 to-zinc-950 hover:border-red-400 px-3 py-2 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Gavel className="w-4 h-4 text-red-500 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-black text-white truncate">
+                            AUTO <span className="text-red-500">COPART</span> — Aukcje USA &amp; Import
+                          </div>
+                          <div className="text-[9px] text-zinc-300 truncate">
+                            50 aut 1995–2025 · Aukcje Live +15s · Uszkodzenia, SRS i 9-etapowy import
+                          </div>
+                        </div>
+                      </div>
+                      <span className="rounded bg-red-600 px-1.5 py-0.5 text-[9px] font-black text-white shrink-0">
+                        LIVE USA
                       </span>
                     </button>
 
@@ -3253,6 +3610,14 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
               </div>
             </div>
           </div>
+        ) : activeBrand === '__autocopart__' ? (
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <PhoneAutoCopartView save={save} onUpdateSave={onUpdateSave} />
+          </div>
+        ) : activeBrand === '__aukcje200__' ? (
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <PhoneUsedAuctions200View save={save} onUpdateSave={onUpdateSave} />
+          </div>
         ) : isKomisSiteKey(activeBrand) ? (
           <PhoneKomisyOnlineView
             save={save}
@@ -3423,6 +3788,10 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                           <p className="text-[10px] font-bold text-red-600 dark:text-red-400">
                             🚔 ZAREKWIROWANY PRZEZ POLICJĘ (Przepadek / Dowód)
                           </p>
+                        ) : car.copartImport?.status === 'awaiting_import' ? (
+                          <p className="text-[10px] font-bold text-red-600 dark:text-red-400">
+                            🚢 Oczekuje na import z USA (AUTO COPART #{car.copartImport.lotNumber})
+                          </p>
                         ) : (
                           <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                             Stan: {tech}% · Paliwo: {fuel}%
@@ -3432,7 +3801,7 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                       </div>
                       <button
                         type="button"
-                        disabled={Boolean(car.confiscatedByPolice) || !needsService}
+                        disabled={Boolean(car.confiscatedByPolice) || car.copartImport?.status === 'awaiting_import' || !needsService}
                         onClick={() => {
                           if (!onUpdateSave) return;
                           const res = serviceOwnedCarTech(save, car.id);
@@ -3444,12 +3813,18 @@ export const PhoneBrowserShowroomApp: React.FC<PhoneBrowserShowroomAppProps> = (
                           }
                         }}
                         className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold shrink-0 ${
-                          !needsService
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 cursor-default'
-                            : 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                          car.copartImport?.status === 'awaiting_import'
+                            ? 'bg-zinc-200 text-zinc-500 cursor-not-allowed'
+                            : !needsService
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 cursor-default'
+                              : 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
                         }`}
                       >
-                        {!needsService ? 'Sprawne' : `Napraw (${formatPLN(repairCost)})`}
+                        {car.copartImport?.status === 'awaiting_import'
+                          ? 'W transporcie'
+                          : !needsService
+                            ? 'Sprawne'
+                            : `Napraw (${formatPLN(repairCost)})`}
                       </button>
                     </div>
                   );

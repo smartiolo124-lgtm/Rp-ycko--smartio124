@@ -1,4 +1,45 @@
 import { AddictionSourceKey, AddictionState, SaveGame } from './types';
+import { PSYCHOACTIVE_CATALOG, type PsychoactiveId } from './psychoactiveCatalog';
+import { getZabkaItemById } from './realEstate';
+
+export type AddictionDotColor = 'green' | 'yellow' | 'orange' | 'red';
+
+export interface AddictionCravingIndicator {
+  key: 'nicotine' | 'alcohol' | 'substances';
+  specificId: string;
+  label: string;
+  icon: string;
+  points: number;
+  dotColor: AddictionDotColor;
+  dotClass: string;
+  pingClass: string;
+  stageLabel: string;
+  isStrongCraving: boolean;
+  shouldBlink: boolean;
+  purchaseItemId: string;
+  purchaseItemName: string;
+  purchasePricePln: number;
+  hasInInventory: boolean;
+  promptMessage: string;
+  actionLabel: string;
+  cycleKey: string;
+}
+
+export function getAddictionEpochMinutes(isoDate: string, timeMinutes: number): number {
+  const parts = isoDate.split('-').map((n) => Number(n));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    return Math.floor(timeMinutes || 0);
+  }
+  const utcDays = Math.floor(Date.UTC(parts[0], parts[1] - 1, parts[2]) / 86_400_000);
+  return utcDays * 1440 + Math.floor(timeMinutes || 0);
+}
+
+export function getAddictionDotColor(points: number): AddictionDotColor {
+  if (points >= 70) return 'red';
+  if (points >= 45) return 'orange';
+  if (points >= 20) return 'yellow';
+  return 'green';
+}
 
 function clampNum(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -57,6 +98,21 @@ export function getAddictionState(
     recentSubstanceUsesWindow: Math.max(0, Math.floor(Number(raw.recentSubstanceUsesWindow) || 0)),
     lastActivityDate: typeof raw.lastActivityDate === 'string' ? raw.lastActivityDate : null,
     lastSource: raw.lastSource ?? null,
+    lastAlcoholUseEpochMin:
+      typeof raw.lastAlcoholUseEpochMin === 'number' && Number.isFinite(raw.lastAlcoholUseEpochMin)
+        ? raw.lastAlcoholUseEpochMin
+        : undefined,
+    lastNicotineUseEpochMin:
+      typeof raw.lastNicotineUseEpochMin === 'number' && Number.isFinite(raw.lastNicotineUseEpochMin)
+        ? raw.lastNicotineUseEpochMin
+        : undefined,
+    lastSubstanceUseEpochMin:
+      typeof raw.lastSubstanceUseEpochMin === 'number' && Number.isFinite(raw.lastSubstanceUseEpochMin)
+        ? raw.lastSubstanceUseEpochMin
+        : undefined,
+    lastAlcoholItemId: typeof raw.lastAlcoholItemId === 'string' ? raw.lastAlcoholItemId : undefined,
+    lastNicotineItemId: typeof raw.lastNicotineItemId === 'string' ? raw.lastNicotineItemId : undefined,
+    lastSubstanceId: typeof raw.lastSubstanceId === 'string' ? raw.lastSubstanceId : undefined,
   };
 }
 
@@ -223,11 +279,13 @@ export function applyAddictionTrigger(
     isHardSubstance?: boolean;
     multiplier?: number;
     minJumpLevel?: number;
+    itemId?: string;
   }
 ): { nextState: SaveGame; levelDelta: number; crossedThreshold: number | null } {
   const prev = getAddictionState(state);
   const sameDay = prev.lastActivityDate === state.currentDate;
   const mult = options?.multiplier ?? 1;
+  const nowEpoch = getAddictionEpochMinutes(state.currentDate, state.currentTimeMinutes);
 
   let casinoWin = sameDay ? prev.recentCasinoRoundsWindow : 0;
   let alcoholWin = sameDay ? prev.recentAlcoholDrinksWindow : 0;
@@ -248,15 +306,15 @@ export function applyAddictionTrigger(
   } else if (source === 'alcohol') {
     alcoholWin += 1;
     const intox = Math.max(10, options?.intoxDelta ?? 18);
-    const strengthFactor = intox >= 50 ? 2.2 : intox >= 26 ? 1.4 : 1.0;
-    const streakFactor = alcoholWin >= 2 || prev.alcoholPoints >= 18 ? 1.45 : 1.0;
-    levelDelta = round1(1.8 * strengthFactor * streakFactor * mult);
-    categoryDelta = round1(levelDelta * 1.35);
+    const strengthFactor = intox >= 50 ? 2.3 : intox >= 26 ? 1.5 : 1.05;
+    const streakFactor = alcoholWin >= 3 || prev.alcoholPoints >= 20 ? 1.65 : alcoholWin >= 2 ? 1.35 : 1.0;
+    levelDelta = round1(2.2 * strengthFactor * streakFactor * mult);
+    categoryDelta = round1(levelDelta * 1.55);
   } else if (source === 'nicotine') {
     nicotineWin += 1;
-    const streakFactor = nicotineWin >= 3 || prev.nicotinePoints >= 18 ? 1.55 : nicotineWin >= 2 ? 1.25 : 1.0;
-    levelDelta = round1(1.6 * streakFactor * mult);
-    categoryDelta = round1(levelDelta * 1.4);
+    const streakFactor = nicotineWin >= 3 || prev.nicotinePoints >= 20 ? 1.7 : nicotineWin >= 2 ? 1.35 : 1.0;
+    levelDelta = round1(2.0 * streakFactor * mult);
+    categoryDelta = round1(levelDelta * 1.65);
   } else {
     substanceWin += 1;
     const dose = Math.max(0.2, options?.doseGrams ?? 0.5);
@@ -275,7 +333,10 @@ export function applyAddictionTrigger(
       : 0;
   const nextLevel = Math.max(rawNextLevel, jumpFloor);
   const actualLevelDelta = round1(nextLevel - prev.level);
-  const minCategoryFloor = source === 'substances' && jumpFloor > 0 ? clampNum(round1(jumpFloor + 6), 0, 100) : 0;
+  const minCategoryFloor =
+    source === 'substances' && jumpFloor > 0
+      ? clampNum(round1(jumpFloor >= 70 ? Math.max(jumpFloor, 72) : jumpFloor + 4), 0, 100)
+      : 0;
 
   const nextAddiction: AddictionState = {
     level: nextLevel,
@@ -301,6 +362,12 @@ export function applyAddictionTrigger(
     recentSubstanceUsesWindow: substanceWin,
     lastActivityDate: state.currentDate,
     lastSource: source,
+    lastAlcoholUseEpochMin: source === 'alcohol' ? nowEpoch : prev.lastAlcoholUseEpochMin,
+    lastNicotineUseEpochMin: source === 'nicotine' ? nowEpoch : prev.lastNicotineUseEpochMin,
+    lastSubstanceUseEpochMin: source === 'substances' ? nowEpoch : prev.lastSubstanceUseEpochMin,
+    lastAlcoholItemId: source === 'alcohol' && options?.itemId ? options.itemId : prev.lastAlcoholItemId,
+    lastNicotineItemId: source === 'nicotine' && options?.itemId ? options.itemId : prev.lastNicotineItemId,
+    lastSubstanceId: source === 'substances' && options?.itemId ? options.itemId : prev.lastSubstanceId,
   };
 
   let crossedThreshold: number | null = null;
@@ -402,4 +469,194 @@ export function applyTherapyToAddiction(
     addictionLevel: nextLevel,
     addiction: nextAddiction,
   };
+}
+
+function getDotStyleClasses(color: AddictionDotColor): {
+  dotClass: string;
+  pingClass: string;
+  stageLabel: string;
+} {
+  if (color === 'red') {
+    return {
+      dotClass: 'bg-rose-600 shadow-[0_0_6px_rgba(225,29,72,0.8)]',
+      pingClass: 'bg-rose-500',
+      stageLabel: 'Krytyczne',
+    };
+  }
+  if (color === 'orange') {
+    return {
+      dotClass: 'bg-orange-500 shadow-[0_0_6px_rgba(249,115,22,0.75)]',
+      pingClass: 'bg-orange-400',
+      stageLabel: 'Silne',
+    };
+  }
+  if (color === 'yellow') {
+    return {
+      dotClass: 'bg-amber-400',
+      pingClass: 'bg-amber-300',
+      stageLabel: 'Umiarkowane',
+    };
+  }
+  return {
+    dotClass: 'bg-emerald-500',
+    pingClass: 'bg-emerald-400',
+    stageLabel: 'Niskie',
+  };
+}
+
+export function getAddictionCravingIndicators(save: SaveGame): AddictionCravingIndicator[] {
+  const add = getAddictionState(save);
+  const nowEpoch = getAddictionEpochMinutes(save.currentDate, save.currentTimeMinutes);
+  const backpack = Array.isArray(save.backpack) ? save.backpack : [];
+  const items: AddictionCravingIndicator[] = [];
+
+  // 1. Nikotyna / Papierosy
+  if (add.nicotinePoints >= 1) {
+    const pts = Math.round(add.nicotinePoints);
+    const dotColor = getAddictionDotColor(pts);
+    const st = getDotStyleClasses(dotColor);
+    const nicId =
+      add.lastNicotineItemId && getZabkaItemById(add.lastNicotineItemId)
+        ? add.lastNicotineItemId
+        : 'cigarettes_classic';
+    const nicSpec = getZabkaItemById(nicId) ?? getZabkaItemById('cigarettes_classic')!;
+    const hasInInv = backpack.some((b) => b.itemId === nicSpec.id && b.quantity > 0);
+    const minsSince =
+      typeof add.lastNicotineUseEpochMin === 'number'
+        ? Math.max(0, nowEpoch - add.lastNicotineUseEpochMin)
+        : 999;
+    const isStrongCraving = (dotColor === 'orange' || dotColor === 'red') && minsSince >= 150;
+    items.push({
+      key: 'nicotine',
+      specificId: nicSpec.id,
+      label: 'Nikotyna',
+      icon: '🚬',
+      points: pts,
+      dotColor,
+      ...st,
+      isStrongCraving,
+      shouldBlink: isStrongCraving,
+      purchaseItemId: nicSpec.id,
+      purchaseItemName: nicSpec.name,
+      purchasePricePln: nicSpec.price,
+      hasInInventory: hasInInv,
+      promptMessage: `Silny głód nikotynowy (${pts}%)! Organizm domaga się: ${nicSpec.name}.`,
+      actionLabel: hasInInv ? 'Zapal z zapasu' : `Kup i zapal (-${nicSpec.price} zł)`,
+      cycleKey: `nic_${nicSpec.id}_${add.lastNicotineUseEpochMin ?? 0}`,
+    });
+  }
+
+  // 2. Alkohol
+  if (add.alcoholPoints >= 1) {
+    const pts = Math.round(add.alcoholPoints);
+    const dotColor = getAddictionDotColor(pts);
+    const st = getDotStyleClasses(dotColor);
+    const alcId =
+      add.lastAlcoholItemId && getZabkaItemById(add.lastAlcoholItemId)
+        ? add.lastAlcoholItemId
+        : 'beer_light';
+    const alcSpec = getZabkaItemById(alcId) ?? getZabkaItemById('beer_light')!;
+    const hasInInv = backpack.some((b) => b.itemId === alcSpec.id && b.quantity > 0);
+    const minsSince =
+      typeof add.lastAlcoholUseEpochMin === 'number'
+        ? Math.max(0, nowEpoch - add.lastAlcoholUseEpochMin)
+        : 999;
+    const isStrongCraving = (dotColor === 'orange' || dotColor === 'red') && minsSince >= 240;
+    items.push({
+      key: 'alcohol',
+      specificId: alcSpec.id,
+      label: 'Alkohol',
+      icon: '🍺',
+      points: pts,
+      dotColor,
+      ...st,
+      isStrongCraving,
+      shouldBlink: isStrongCraving,
+      purchaseItemId: alcSpec.id,
+      purchaseItemName: alcSpec.name,
+      purchasePricePln: alcSpec.price,
+      hasInInventory: hasInInv,
+      promptMessage: `Silny głód alkoholowy (${pts}%)! Potrzeba napicia się: ${alcSpec.name}.`,
+      actionLabel: hasInInv ? 'Wypij z zapasu' : `Kup i wypij (-${alcSpec.price} zł)`,
+      cycleKey: `alc_${alcSpec.id}_${add.lastAlcoholUseEpochMin ?? 0}`,
+    });
+  }
+
+  // 3. Substancje psychoaktywne / używki uliczne
+  const psy = save.psychoactive;
+  let topSubId: PsychoactiveId | null = null;
+  let topSubScore = 0;
+  if (psy?.stats) {
+    for (const [rawId, stat] of Object.entries(psy.stats)) {
+      if (!stat || stat.totalUses <= 0) continue;
+      const spec = PSYCHOACTIVE_CATALOG[rawId as PsychoactiveId];
+      if (!spec) continue;
+      const score = Math.max(
+        stat.physicalAddiction || 0,
+        stat.psychAddiction || 0,
+        stat.hookedAfterFirstUse ? 52 : 0
+      );
+      if (score > topSubScore) {
+        topSubScore = score;
+        topSubId = rawId as PsychoactiveId;
+      }
+    }
+  }
+  const cravedIdFromPsy = psy?.unfulfilledCraving?.substanceId as PsychoactiveId | undefined;
+  const effectiveSubId =
+    cravedIdFromPsy && PSYCHOACTIVE_CATALOG[cravedIdFromPsy]
+      ? cravedIdFromPsy
+      : topSubId ??
+        (add.lastSubstanceId && PSYCHOACTIVE_CATALOG[add.lastSubstanceId as PsychoactiveId]
+          ? (add.lastSubstanceId as PsychoactiveId)
+          : null);
+
+  const subPoints = Math.round(
+    Math.max(add.substancesPoints, topSubScore, psy?.unfulfilledCraving?.severityPct ?? 0)
+  );
+  if (subPoints >= 1) {
+    const subSpec = effectiveSubId ? PSYCHOACTIVE_CATALOG[effectiveSubId] : null;
+    const dotColor = getAddictionDotColor(subPoints);
+    const st = getDotStyleClasses(dotColor);
+    const invQty = effectiveSubId && psy?.inventory ? Number(psy.inventory[effectiveSubId] || 0) : 0;
+    const hasInInv = Boolean(subSpec && invQty + 0.001 >= subSpec.defaultDose * 0.35);
+    const minsSince =
+      typeof add.lastSubstanceUseEpochMin === 'number'
+        ? Math.max(0, nowEpoch - add.lastSubstanceUseEpochMin)
+        : 999;
+    const hasActiveHigh = Boolean(
+      effectiveSubId &&
+        psy?.activeSessions?.some(
+          (s) =>
+            s.substanceId === effectiveSubId &&
+            (s.currentPhase === 'onset' || s.currentPhase === 'peak' || s.currentPhase === 'offset')
+        )
+    );
+    const isStrongCraving =
+      (dotColor === 'orange' || dotColor === 'red') &&
+      (Boolean(psy?.unfulfilledCraving) || (!hasActiveHigh && minsSince >= 90));
+    const subName = subSpec?.name ?? 'Substancja';
+    const subPrice = subSpec?.basePricePln ?? 120;
+
+    items.push({
+      key: 'substances',
+      specificId: effectiveSubId ?? 'generic',
+      label: subSpec?.shortName ?? 'Substancje',
+      icon: subSpec?.icon ?? '🧪',
+      points: subPoints,
+      dotColor,
+      ...st,
+      isStrongCraving,
+      shouldBlink: isStrongCraving,
+      purchaseItemId: effectiveSubId ?? 'generic',
+      purchaseItemName: subName,
+      purchasePricePln: subPrice,
+      hasInInventory: hasInInv,
+      promptMessage: `Silny głód substancji: ${subName} (${subPoints}%)! Pilna potrzeba zakupu i zażycia.`,
+      actionLabel: hasInInv ? 'Zażyj z zapasu' : `Kup i zażyj (-${subPrice} zł)`,
+      cycleKey: `sub_${effectiveSubId ?? 'gen'}_${add.lastSubstanceUseEpochMin ?? 0}`,
+    });
+  }
+
+  return items;
 }

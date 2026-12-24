@@ -252,6 +252,13 @@ import {
 } from './dynamicTrafficSystem';
 import { RAILWAY_STATIONS } from './railwaySystem';
 export * from './railwaySystem';
+import {
+  INTERCITY_TERMINALS,
+  INTERCITY_TERMINAL_BUILDING_RECTS,
+} from './intercityBusSystem';
+export * from './intercityBusSystem';
+import { FOREST_REST_AREAS } from './countrysideWorld';
+export { FOREST_REST_AREAS };
 
 export const WORLD_W = WORLD_W_45;
 export const WORLD_H = WORLD_H_45;
@@ -454,7 +461,16 @@ export type LiveLocationId =
   | 'sk_jednota_tatranska'
   | 'pharmacy_sk_bratyslawa'
   | 'workshop_sk_bratyslawa'
-  | 'sk_koliba_bratyslawa';
+  | 'sk_koliba_bratyslawa'
+  | 'bus_term_warszawa'
+  | 'bus_term_nowe_miasto'
+  | 'bus_term_zachodnie'
+  | 'bus_term_wschodnie'
+  | 'bus_term_gorskie'
+  | 'bus_term_tatry'
+  | 'bus_term_polnocne'
+  | 'bus_term_berlin_de'
+  | 'bus_term_bratyslawa_sk';
 
 export interface CityResidentialBuilding {
   id: string;
@@ -2519,7 +2535,7 @@ export const EXTRA_ZABKA_STORES: Array<{
   },
   {
     id: 'zabka_bulwar',
-    name: 'Żabka Bulwar & Kasyno 24H',
+    name: 'Żabka Bulwar & Kasyno (06–23)',
     shortName: '🛒 Żabka Bulwar',
     rect: ZABKA_BULWAR_RECT,
     doorSide: 'south',
@@ -2529,7 +2545,7 @@ export const EXTRA_ZABKA_STORES: Array<{
   },
   {
     id: 'zabka_wschod',
-    name: 'Żabka Marina & Wschód 24H',
+    name: 'Żabka Marina & Wschód (06–23)',
     shortName: '🛒 Żabka Wschód',
     rect: ZABKA_WSCHOD_RECT,
     doorSide: 'south',
@@ -2539,7 +2555,7 @@ export const EXTRA_ZABKA_STORES: Array<{
   },
   {
     id: 'east_city_zabka',
-    name: 'Żabka Nowe Miasto Centrum 24H',
+    name: 'Żabka Nowe Miasto Centrum (06–23)',
     shortName: '🛒 Żabka Nowe Miasto',
     rect: EAST_CITY_ZABKA_RECT,
     doorSide: 'south',
@@ -2924,7 +2940,7 @@ export function isPointOnDirtTrack(x: number, y: number): boolean {
   return false;
 }
 
-const ALL_FORECOURT_RECTS: Rect[] = [
+export const ALL_GAS_STATION_RECTS: Rect[] = [
   GAS_STATION_RECT,
   GAS_STATION_SOUTH_RECT,
   GAS_STATION_VILLAGE_RECT,
@@ -2937,6 +2953,10 @@ const ALL_FORECOURT_RECTS: Rect[] = [
   GAS_STATION_GDANSK_RECT,
   HIGHWAY_MOP_RECT,
   HIGHWAY_MOP_EAST_RECT,
+];
+
+const ALL_FORECOURT_RECTS: Rect[] = [
+  ...ALL_GAS_STATION_RECTS,
   WORKSHOP_GRYFOW_RECT,
   WORKSHOP_ZAKOPANE_RECT,
   WORKSHOP_TORUN_RECT,
@@ -2994,6 +3014,12 @@ export function isPointOnDrivableRoadOrLot(x: number, y: number, shoulderAllowan
   }
   for (const layby of WORLD_ROADSIDE_LAYBYS) {
     if (distancePointToRect(x, y, layby) <= 14) return true;
+  }
+  for (let i = 0; i < FOREST_REST_AREAS.length; i++) {
+    const fra = FOREST_REST_AREAS[i];
+    if (distancePointToRect(x, y, fra.bayRect) <= 14 || distancePointToRect(x, y, fra.accessRect) <= 12) {
+      return true;
+    }
   }
   for (const bay of WORLD_PARKING_BAYS) {
     if (
@@ -3214,8 +3240,20 @@ export function isPointCrossingRoadBarrier(x: number, y: number, padPx = 10): bo
   if (inA2MedianX && y >= A2_Y_TOP + 140 - padPx && y <= A2_Y_TOP + 180 + padPx) {
     return true;
   }
+  const isInsideForestRestAccess = (px: number, py: number): boolean => {
+    for (let i = 0; i < FOREST_REST_AREAS.length; i++) {
+      const a = FOREST_REST_AREAS[i].accessRect;
+      if (px >= a.x - 10 && px <= a.x + a.w + 10 && py >= a.y - 10 && py <= a.y + a.h + 10) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const inRestAccess = isInsideForestRestAccess(x, y);
+
   if (isInAnyInterval(x, A2_BARRIER_SEGMENTS, 2)) {
     const inNorthServiceOpening =
+      inRestAccess ||
       (x >= HIGHWAY_MOP_RECT.x - 95 && x <= HIGHWAY_MOP_RECT.x + HIGHWAY_MOP_RECT.w + 95) ||
       (x >= HIGHWAY_MOP_EAST_RECT.x - 95 && x <= HIGHWAY_MOP_EAST_RECT.x + HIGHWAY_MOP_EAST_RECT.w + 95) ||
       (x >= AUTO_CENTRUM_RECT.x - 90 && x <= AUTO_CENTRUM_RECT.x + AUTO_CENTRUM_RECT.w + 90) ||
@@ -3225,6 +3263,7 @@ export function isPointCrossingRoadBarrier(x: number, y: number, padPx = 10): bo
       return true;
     }
     const inTollCutout =
+      inRestAccess ||
       (x >= A2_TOLL_RECT.x - 40 && x <= A2_TOLL_RECT.x + A2_TOLL_RECT.w + 40) ||
       (x >= A2_TOLL_EAST_RECT.x - 40 && x <= A2_TOLL_EAST_RECT.x + A2_TOLL_EAST_RECT.w + 40);
     if (!inTollCutout && y >= A2_Y_BOTTOM - 2 - padPx && y <= A2_Y_BOTTOM + 10 + padPx) {
@@ -3238,12 +3277,13 @@ export function isPointCrossingRoadBarrier(x: number, y: number, padPx = 10): bo
       return true;
     }
     const inS8NorthAccess =
+      inRestAccess ||
       (x >= CAR_MEET_ACCESS_ROAD_RECT.x - 24 && x <= CAR_MEET_ACCESS_ROAD_RECT.x + CAR_MEET_ACCESS_ROAD_RECT.w + 24) ||
       (x >= INPOST_YARD_RECT.x - 24 && x <= INPOST_YARD_RECT.x + INPOST_YARD_RECT.w + 24);
     if (!inS8NorthAccess && y >= S8_Y_TOP - 18 - padPx && y <= S8_Y_TOP + 2 + padPx) {
       return true;
     }
-    if (y >= S8_Y_BOTTOM - 2 - padPx && y <= S8_Y_BOTTOM + 18 + padPx) {
+    if (!inRestAccess && y >= S8_Y_BOTTOM - 2 - padPx && y <= S8_Y_BOTTOM + 18 + padPx) {
       return true;
     }
   }
@@ -3278,8 +3318,8 @@ export function isPointCrossingRoadBarrier(x: number, y: number, padPx = 10): bo
         const midX = ns.x + ns.w / 2;
         if (
           (x >= midX - 10 - padPx && x <= midX + 10 + padPx) ||
-          (x >= ns.x - 8 - padPx && x <= ns.x + 2 + padPx) ||
-          (x >= ns.x + ns.w - 2 - padPx && x <= ns.x + ns.w + 8 + padPx)
+          (!inRestAccess && x >= ns.x - 8 - padPx && x <= ns.x + 2 + padPx) ||
+          (!inRestAccess && x >= ns.x + ns.w - 2 - padPx && x <= ns.x + ns.w + 8 + padPx)
         ) {
           return true;
         }
@@ -3297,8 +3337,9 @@ export function isPointCrossingRoadBarrier(x: number, y: number, padPx = 10): bo
     ]) {
       if (y >= r.y + 40 && y <= r.y + r.h - 40) {
         if (
-          (x >= r.x - 8 - padPx && x <= r.x + 2 + padPx) ||
-          (x >= r.x + r.w - 2 - padPx && x <= r.x + r.w + 8 + padPx)
+          !inRestAccess &&
+          ((x >= r.x - 8 - padPx && x <= r.x + 2 + padPx) ||
+            (x >= r.x + r.w - 2 - padPx && x <= r.x + r.w + 8 + padPx))
         ) {
           return true;
         }
@@ -5799,6 +5840,22 @@ export const LIVE_LOCATIONS: LiveLocationSpec[] = [
     carParkSpot: st.carParkSpot,
     icon: '🚆',
   })),
+  ...INTERCITY_TERMINALS.map((term): LiveLocationSpec => ({
+    id: term.id as LiveLocationId,
+    name: term.name,
+    shortName: term.shortName,
+    category: 'service',
+    side: 'north',
+    buildingRect: term.buildingRect ?? term.bayRect,
+    walkPoint: term.walkPoint,
+    curbPoint: term.shelterPos,
+    carParkSpot: {
+      x: term.walkPoint.x - 110,
+      y: term.busStopPoint.y,
+      angle: 0,
+    },
+    icon: '🚌',
+  })),
   ...LIVE_DEALERSHIPS.map((d): LiveLocationSpec => ({
     id: d.id,
     name: d.title,
@@ -6002,60 +6059,131 @@ export function getHomeDrivewaySpot(propertyId: PropertyId | 'parents_home'): Ve
 }
 
 const BASE_HEARTLAND_LAMPS: Vec2[] = [
-  // Avenue 1 (Aleja Główna) North & South curbs
+  // Avenue 1 (Aleja Główna) North & South curbs — dense city lighting
   { x: 120, y: 374 },
+  { x: 270, y: 374 },
   { x: 420, y: 374 },
+  { x: 590, y: 374 },
   { x: 760, y: 374 },
+  { x: 940, y: 374 },
   { x: 1120, y: 374 },
+  { x: 1295, y: 374 },
   { x: 1470, y: 374 },
+  { x: 1655, y: 374 },
   { x: 1840, y: 374 },
+  { x: 2030, y: 374 },
   { x: 2220, y: 374 },
+  { x: 2400, y: 374 },
   { x: 2580, y: 374 },
+  { x: 2760, y: 374 },
   { x: 2940, y: 374 },
+  { x: 3130, y: 374 },
   { x: 3320, y: 374 },
+  { x: 3510, y: 374 },
   { x: 3700, y: 374 },
+  { x: 3900, y: 374 },
   { x: 4100, y: 374 },
+  { x: 4350, y: 374 },
   { x: 4600, y: 374 },
+  { x: 4790, y: 374 },
   { x: 4980, y: 374 },
+  { x: 5160, y: 374 },
   { x: 5340, y: 374 },
   { x: 230, y: 576 },
+  { x: 420, y: 576 },
   { x: 615, y: 576 },
+  { x: 805, y: 576 },
   { x: 1000, y: 576 },
+  { x: 1190, y: 576 },
   { x: 1385, y: 576 },
+  { x: 1575, y: 576 },
   { x: 1770, y: 576 },
+  { x: 1960, y: 576 },
   { x: 2155, y: 576 },
+  { x: 2345, y: 576 },
   { x: 2540, y: 576 },
+  { x: 2730, y: 576 },
   { x: 2920, y: 576 },
+  { x: 3120, y: 576 },
   { x: 3320, y: 576 },
+  { x: 3520, y: 576 },
   { x: 3720, y: 576 },
+  { x: 3920, y: 576 },
   { x: 4120, y: 576 },
+  { x: 4370, y: 576 },
   { x: 4620, y: 576 },
+  { x: 4820, y: 576 },
   { x: 5020, y: 576 },
-  // Avenue 2 (Bulwar Południowy)
+  { x: 5260, y: 576 },
+  { x: 5490, y: 576 },
+  // Avenue 2 (Bulwar Południowy) North & South curbs
   { x: 340, y: 1020 },
+  { x: 600, y: 1020 },
   { x: 860, y: 1020 },
+  { x: 1140, y: 1020 },
   { x: 1420, y: 1020 },
+  { x: 1700, y: 1020 },
   { x: 1980, y: 1020 },
+  { x: 2310, y: 1020 },
   { x: 2640, y: 1020 },
+  { x: 2920, y: 1020 },
   { x: 3200, y: 1020 },
+  { x: 3510, y: 1020 },
   { x: 3820, y: 1020 },
+  { x: 4070, y: 1020 },
   { x: 4320, y: 1020 },
+  { x: 4590, y: 1020 },
   { x: 4860, y: 1020 },
+  { x: 5090, y: 1020 },
   { x: 5320, y: 1020 },
-  // Avenue 3 (Aleja Parkowa & Willowa)
+  { x: 470, y: 1208 },
+  { x: 990, y: 1208 },
+  { x: 1550, y: 1208 },
+  { x: 2120, y: 1208 },
+  { x: 2770, y: 1208 },
+  { x: 3360, y: 1208 },
+  { x: 3940, y: 1208 },
+  { x: 4460, y: 1208 },
+  { x: 5010, y: 1208 },
+  { x: 5510, y: 1208 },
+  // Avenue 3 (Aleja Parkowa & Willowa) North & South curbs
   { x: 320, y: 1666 },
+  { x: 620, y: 1666 },
   { x: 920, y: 1666 },
+  { x: 1220, y: 1666 },
   { x: 1520, y: 1666 },
+  { x: 1830, y: 1666 },
   { x: 2140, y: 1666 },
+  { x: 2460, y: 1666 },
   { x: 2780, y: 1666 },
+  { x: 3070, y: 1666 },
   { x: 3360, y: 1666 },
+  { x: 3700, y: 1666 },
   { x: 4040, y: 1666 },
+  { x: 4380, y: 1666 },
   { x: 4720, y: 1666 },
+  { x: 5000, y: 1666 },
   { x: 5280, y: 1666 },
+  { x: 620, y: 1852 },
+  { x: 1240, y: 1852 },
+  { x: 1860, y: 1852 },
+  { x: 2500, y: 1852 },
+  { x: 3120, y: 1852 },
+  { x: 3740, y: 1852 },
+  { x: 4360, y: 1852 },
+  { x: 4980, y: 1852 },
   // Titan Mega Gym & S7/S8/A2 Highway Lamps
   { x: 5660, y: 374 },
+  { x: 5830, y: 374 },
   { x: 6000, y: 374 },
+  { x: 6160, y: 374 },
   { x: 6320, y: 374 },
+  { x: 5750, y: 576 },
+  { x: 6080, y: 576 },
+  { x: 5850, y: 1020 },
+  { x: 6220, y: 1020 },
+  { x: 5850, y: 1666 },
+  { x: 6220, y: 1666 },
   { x: 6600, y: 480 },
   { x: 6600, y: 1120 },
   { x: 6600, y: 1750 },
@@ -6083,11 +6211,25 @@ const BASE_HEARTLAND_LAMPS: Vec2[] = [
   { x: 14835, y: 650 },
   { x: 16855, y: 2310 },
   { x: 17715, y: 2310 },
+  // Nowe Miasto (East City) bright avenues
   { x: 20527, y: 374 },
+  { x: 20880, y: 374 },
+  { x: 21240, y: 374 },
+  { x: 21520, y: 374 },
   { x: 21770, y: 374 },
+  { x: 22120, y: 374 },
   { x: 22465, y: 374 },
-  { x: 20795, y: 576 },
+  { x: 22840, y: 374 },
+  { x: 23260, y: 374 },
   { x: 23690, y: 374 },
+  { x: 20795, y: 576 },
+  { x: 21160, y: 576 },
+  { x: 21580, y: 576 },
+  { x: 22010, y: 576 },
+  { x: 22440, y: 576 },
+  { x: 22900, y: 576 },
+  { x: 23380, y: 576 },
+  { x: 23760, y: 576 },
 ];
 
 export const STREETLAMPS: Vec2[] = [
@@ -6307,10 +6449,35 @@ const BASE_HEARTLAND_TREES: Array<{ x: number; y: number; r: number }> = [
   { x: 23800, y: 830, r: 22 },
 ];
 
+function isTreeOverlappingAnyRoad(x: number, y: number, r: number): boolean {
+  const pad = Math.max(18, r + 14);
+  for (let i = 0; i < WORLD_ROUNDABOUTS.length; i++) {
+    const rbt = WORLD_ROUNDABOUTS[i];
+    const d = Math.hypot(x - rbt.x, y - rbt.y);
+    if (d >= rbt.islandRadius - 2 && d <= rbt.outerRadius + pad) return true;
+  }
+  for (let i = 0; i < FORMER_ROUNDABOUT_JUNCTIONS.length; i++) {
+    const jn = FORMER_ROUNDABOUT_JUNCTIONS[i];
+    if (Math.hypot(x - jn.x, y - jn.y) <= jn.outerRadius + pad) return true;
+  }
+  const nearbyRoads = CITY_ROAD_GRID.query(x, y, pad + 20);
+  for (let i = 0; i < nearbyRoads.length; i++) {
+    if (distancePointToRect(x, y, nearbyRoads[i]) <= pad) return true;
+  }
+  if (isPointOnBridge(x, y, pad)) return true;
+  for (let i = 0; i < WORLD_ROADSIDE_LAYBYS.length; i++) {
+    if (distancePointToRect(x, y, WORLD_ROADSIDE_LAYBYS[i]) <= pad) return true;
+  }
+  for (let i = 0; i < ALL_FORECOURT_RECTS.length; i++) {
+    if (distancePointToRect(x, y, ALL_FORECOURT_RECTS[i]) <= pad) return true;
+  }
+  return false;
+}
+
 export const TREES: Array<{ x: number; y: number; r: number }> = [
   ...BASE_HEARTLAND_TREES.map((t) => ({ x: MC_DX + t.x, y: MC_DY + t.y, r: t.r })),
   ...EXTRA_TREES,
-];
+].filter((t) => !isTreeOverlappingAnyRoad(t.x, t.y, t.r));
 
 const TREE_GRID = new SpatialTreeGrid(TREES, 600);
 
@@ -6356,6 +6523,10 @@ export const WORLD_PARKING_BAYS: ParkingBaySpec[] = [
   { id: 'bay_katowice_silesia', x: 35420, y: 25712, w: 340, h: 68, spots: 4, label: 'P · KATOWICE-POŁUDNIE CENTRUM', isShopBay: true },
   { id: 'bay_ustka_molo', x: 7260, y: 39172, w: 340, h: 68, spots: 4, label: 'P · USTKA-MORSKA MOLO & PLAŻA', isShopBay: true },
   { id: 'bay_gdansk_port', x: 21360, y: 39172, w: 340, h: 68, spots: 4, label: 'P · GDAŃSK-PORT BULWAR', isShopBay: true },
+  { id: 'bay_nowe_miasto_park', x: MC_DX + 21640, y: MC_DY + 962, w: 320, h: 64, spots: 5, label: 'P · PARK BURSZTYNOWY' },
+  { id: 'bay_wies_sloneczna_jezioro', x: MC_DX + 16880, y: MC_DY + 2442, w: 300, h: 64, spots: 4, label: 'P · JEZIORO SŁONECZNE' },
+  { id: 'bay_dk15_zielona', x: 21800, y: 15064, w: 280, h: 66, spots: 4, label: 'P · WĘZEŁ DK-15 / DW-305' },
+  { id: 'bay_dk28_przelecz', x: 38260, y: 40564, w: 300, h: 66, spots: 4, label: 'P · PRZEŁĘCZ GÓRSKA DK-28' },
 ];
 
 const BASE_HEARTLAND_PARKING_SPOTS: Array<{ x: number; y: number; w: number; h: number; horizontal?: boolean; isCasinoVip?: boolean }> = [
@@ -6746,6 +6917,7 @@ export const STATIC_COLLIDERS: Rect[] = [
   // Border Foreign Drop-off Warehouse building shell (leaving road & pad wide open)
   { x: BORDER_DROPOFF_COMPOUND_RECT.x + 120, y: BORDER_DROPOFF_COMPOUND_RECT.y + 20, w: 680, h: 210 },
   ...WORLD_MOCKUP_BUILDINGS.map((m) => m.rect),
+  ...INTERCITY_TERMINAL_BUILDING_RECTS,
   ...FOREIGN_BRAND_BUILDINGS.map((b) =>
     b.kind === 'gas'
       ? { x: b.rect.x + 20, y: b.rect.y + 14, w: b.rect.w - 40, h: 100 }
@@ -8688,20 +8860,21 @@ export function getDayNightLighting(currentTimeMinutes: number): DayNightLightin
   // Dusk: 19:30 (1170) -> 21:00 (1260)
   if (m >= 1170 && m < 1260) {
     const t = (m - 1170) / 90;
-    const r = Math.round(t < 0.5 ? 210 - t * 140 : 140 - (t - 0.5) * 260);
-    const g = Math.round(t < 0.5 ? 102 - t * 90 : 57 - (t - 0.5) * 86);
-    const b = Math.round(t < 0.5 ? 58 + t * 120 : 118 - (t - 0.5) * 148);
-    const alpha = 0.12 + t * 0.54;
-    const lampIntensity = clamp((t - 0.15) / 0.85, 0, 1);
+    const r = Math.round(t < 0.5 ? 210 - t * 140 : 140 - (t - 0.5) * 240);
+    const g = Math.round(t < 0.5 ? 102 - t * 90 : 57 - (t - 0.5) * 76);
+    const b = Math.round(t < 0.5 ? 58 + t * 120 : 118 - (t - 0.5) * 126);
+    // Brighter dusk ambient for crisp city visibility
+    const alpha = 0.08 + t * 0.36;
+    const lampIntensity = clamp((t - 0.05) / 0.85, 0, 1);
     return {
       phase: 'dusk',
       phaseLabel: 'Zmierzch',
-      ambientR: clamp(r, 10, 220),
-      ambientG: clamp(g, 14, 130),
-      ambientB: clamp(b, 38, 140),
+      ambientR: clamp(r, 12, 220),
+      ambientG: clamp(g, 18, 130),
+      ambientB: clamp(b, 46, 148),
       ambientAlpha: alpha,
       lampIntensity,
-      headlightsOn: t > 0.25,
+      headlightsOn: t > 0.2,
       isNight: false,
       stealthBonus: 0.35 + t * 0.45,
       stealthLabel: 'Zmierzch · Umiarkowana osłona',
@@ -8712,39 +8885,222 @@ export function getDayNightLighting(currentTimeMinutes: number): DayNightLightin
   if (m >= 270 && m < 360) {
     const t = (m - 270) / 90;
     const inv = 1 - t;
-    const r = Math.round(t < 0.5 ? 12 + t * 240 : 132 + (t - 0.5) * 160);
-    const g = Math.round(t < 0.5 ? 18 + t * 84 : 60 + (t - 0.5) * 100);
-    const b = Math.round(t < 0.5 ? 46 + t * 140 : 116 - (t - 0.5) * 110);
-    const alpha = inv * 0.66;
-    const lampIntensity = clamp(inv * 1.1 - 0.1, 0, 1);
+    const r = Math.round(t < 0.5 ? 14 + t * 236 : 132 + (t - 0.5) * 160);
+    const g = Math.round(t < 0.5 ? 22 + t * 80 : 62 + (t - 0.5) * 100);
+    const b = Math.round(t < 0.5 ? 54 + t * 134 : 120 - (t - 0.5) * 110);
+    const alpha = inv * 0.44;
+    const lampIntensity = clamp(inv * 1.15 - 0.08, 0, 1);
     return {
       phase: 'dawn',
       phaseLabel: 'Świt',
-      ambientR: clamp(r, 10, 225),
-      ambientG: clamp(g, 14, 130),
-      ambientB: clamp(b, 38, 140),
+      ambientR: clamp(r, 12, 225),
+      ambientG: clamp(g, 18, 130),
+      ambientB: clamp(b, 46, 148),
       ambientAlpha: alpha,
       lampIntensity,
-      headlightsOn: inv > 0.3,
+      headlightsOn: inv > 0.25,
       isNight: false,
       stealthBonus: 0.8 - t * 0.6,
       stealthLabel: 'Świt · Zmniejszająca się osłona',
     };
   }
 
-  // Night: 21:00 (1260) -> 04:30 (270)
+  // Night: 21:00 (1260) -> 04:30 (270) — brightened city skyglow so streets/buildings stay readable
   return {
     phase: 'night',
     phaseLabel: 'Noc',
-    ambientR: 8,
-    ambientG: 15,
-    ambientB: 40,
-    ambientAlpha: 0.68,
+    ambientR: 12,
+    ambientG: 22,
+    ambientB: 54,
+    ambientAlpha: 0.46,
     lampIntensity: 1,
     headlightsOn: true,
     isNight: true,
     stealthBonus: 1,
     stealthLabel: 'Noc · Ciemność ułatwia włamanie',
+  };
+}
+
+// ============================================================================
+// BUILDING OPENING & CLOSING HOURS (Żabka 06–23, Stacje 24h, Dzień & Restauracje)
+// ============================================================================
+
+export interface BuildingOpeningHoursSpec {
+  is24h: boolean;
+  openMin: number; // minutes from 00:00 (0..1439)
+  closeMin: number; // minutes from 00:00 (0..1439); if openMin > closeMin => overnight interval
+  label: string; // e.g. '06:00–23:00' or '24h'
+  shortLabel: string; // compact e.g. '06–23' or '24h'
+}
+
+export const GAS_STATION_OPENING_HOURS: BuildingOpeningHoursSpec = {
+  is24h: true,
+  openMin: 0,
+  closeMin: 1440,
+  label: '24h (całodobowa)',
+  shortLabel: '24h',
+};
+
+function makeHours(openH: number, openM: number, closeH: number, closeM: number): BuildingOpeningHoursSpec {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const openMin = openH * 60 + openM;
+  const closeMin = closeH * 60 + closeM;
+  const label = `${pad(openH)}:${pad(openM)}–${pad(closeH)}:${pad(closeM)}`;
+  const shortLabel =
+    openM === 0 && closeM === 0
+      ? `${pad(openH)}–${pad(closeH)}`
+      : `${pad(openH)}:${pad(openM)}–${pad(closeH)}`;
+  return { is24h: false, openMin, closeMin, label, shortLabel };
+}
+
+const HOURS_24H: BuildingOpeningHoursSpec = {
+  is24h: true,
+  openMin: 0,
+  closeMin: 1440,
+  label: '24h',
+  shortLabel: '24h',
+};
+
+const HOURS_ZABKA = makeHours(6, 0, 23, 0);
+const HOURS_VILLAGE_SHOP = makeHours(7, 0, 21, 0);
+const HOURS_RESTAURANT_LATE = makeHours(12, 0, 1, 0);
+const HOURS_RESTAURANT_PIZZA = makeHours(11, 0, 23, 30);
+const HOURS_RESTAURANT_TAVERN_LATE = makeHours(10, 0, 23, 0);
+const HOURS_RESTAURANT_CAFE = makeHours(7, 30, 22, 0);
+const HOURS_RESTAURANT_BISTRO = makeHours(8, 0, 21, 0);
+const HOURS_RESTAURANT_STD = makeHours(10, 0, 22, 0);
+const HOURS_CLUB = makeHours(20, 0, 5, 0);
+const HOURS_BANK = makeHours(8, 0, 17, 0);
+const HOURS_OFFICE = makeHours(8, 0, 16, 30);
+const HOURS_CLINIC = makeHours(8, 0, 18, 0);
+const HOURS_PHARMACY_DAY = makeHours(8, 0, 20, 0);
+const HOURS_SCHOOL = makeHours(7, 30, 16, 30);
+const HOURS_INPOST = makeHours(7, 0, 21, 0);
+const HOURS_MALL = makeHours(9, 0, 21, 0);
+const HOURS_SHOP = makeHours(9, 0, 20, 0);
+const HOURS_WORKSHOP = makeHours(8, 0, 18, 0);
+const HOURS_DEALER = makeHours(9, 0, 19, 0);
+
+export function getBuildingOpeningHours(
+  bld: Pick<EnterableBuildingSpec, 'id' | 'theme' | 'name'>
+): BuildingOpeningHoursSpec {
+  const id = bld.id;
+  const lowerName = bld.name.toLowerCase();
+
+  // Explicit Żabka convenience stores: strictly 06:00–23:00
+  if (id === 'zabka' || id.startsWith('zabka_') || id === 'east_city_zabka' || lowerName.includes('żabka')) {
+    return HOURS_ZABKA;
+  }
+
+  // Village grocery shops
+  if (
+    id === 'village_shop' ||
+    id === 'village_brzozowka_shop' ||
+    id === 'village_sloneczna_shop' ||
+    id === 'zlotopolice_shop' ||
+    id === 'sosnowa_shop'
+  ) {
+    return HOURS_VILLAGE_SHOP;
+  }
+
+  // Always-open 24h emergency, hospitality, transport, fitness & casino venues
+  if (
+    bld.theme === 'hospital' ||
+    bld.theme === 'police' ||
+    bld.theme === 'hotel' ||
+    bld.theme === 'shelter' ||
+    bld.theme === 'gym' ||
+    bld.theme === 'casino' ||
+    bld.theme === 'prison' ||
+    bld.theme === 'railway_station'
+  ) {
+    return HOURS_24H;
+  }
+
+  // Pharmacies: 24h if labeled 24h, otherwise daytime 08:00–20:00
+  if (bld.theme === 'pharmacy') {
+    return lowerName.includes('24h') ? HOURS_24H : HOURS_PHARMACY_DAY;
+  }
+
+  // Nightclubs
+  if (bld.theme === 'club') {
+    return HOURS_CLUB;
+  }
+
+  // Restaurants, cafes & inns (some open later into the night!)
+  if (bld.theme === 'restaurant') {
+    if (id === 'restaurant_vip' || id === 'east_city_restaurant') return HOURS_RESTAURANT_LATE;
+    if (id === 'restaurant_pizzeria') return HOURS_RESTAURANT_PIZZA;
+    if (id === 'village_sloneczna_inn' || id === 'coastal_fish_tavern' || id === 'zakopane_inn') {
+      return HOURS_RESTAURANT_TAVERN_LATE;
+    }
+    if (id === 'cafe_bulwar') return HOURS_RESTAURANT_CAFE;
+    if (id === 'restaurant_bistro') return HOURS_RESTAURANT_BISTRO;
+    return HOURS_RESTAURANT_STD;
+  }
+
+  // Standard daytime venues
+  if (bld.theme === 'bank') return HOURS_BANK;
+  if (bld.theme === 'shop_office' || bld.theme === 'mops' || bld.theme === 'mord') return HOURS_OFFICE;
+  if (bld.theme === 'clinic') return HOURS_CLINIC;
+  if (bld.theme === 'school') return HOURS_SCHOOL;
+  if (bld.theme === 'inpost') return HOURS_INPOST;
+  if (id === 'east_city_mall') return HOURS_MALL;
+  if (id.startsWith('workshop_')) return HOURS_WORKSHOP;
+  if (bld.theme === 'dealership' || bld.theme === 'moto_center') return HOURS_DEALER;
+  if (
+    bld.theme === 'shop_clothes' ||
+    bld.theme === 'shop_tech' ||
+    bld.theme === 'shop_luxury'
+  ) {
+    return HOURS_SHOP;
+  }
+
+  return HOURS_SHOP;
+}
+
+export function formatClockHHMM(totalMinutes: number): string {
+  const m = ((Math.floor(totalMinutes) % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(m / 60)).padStart(2, '0');
+  const mm = String(m % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function isBuildingOpenAtMinute(
+  bld: Pick<EnterableBuildingSpec, 'id' | 'theme' | 'name'>,
+  currentTimeMinutes: number
+): boolean {
+  const spec = getBuildingOpeningHours(bld);
+  if (spec.is24h) return true;
+  const m = ((currentTimeMinutes % 1440) + 1440) % 1440;
+  if (spec.openMin < spec.closeMin) {
+    return m >= spec.openMin && m < spec.closeMin;
+  }
+  // Overnight interval (e.g. 20:00–05:00 or 12:00–01:00)
+  return m >= spec.openMin || m < spec.closeMin;
+}
+
+export function getBuildingOpenStatus(
+  bld: Pick<EnterableBuildingSpec, 'id' | 'theme' | 'name'>,
+  currentTimeMinutes: number
+): {
+  isOpen: boolean;
+  hours: BuildingOpeningHoursSpec;
+  badgeText: string;
+  closedHint: string;
+} {
+  const hours = getBuildingOpeningHours(bld);
+  const isOpen = isBuildingOpenAtMinute(bld, currentTimeMinutes);
+  const openAt = formatClockHHMM(hours.openMin);
+  return {
+    isOpen,
+    hours,
+    badgeText: hours.is24h
+      ? '24h'
+      : isOpen
+        ? `OTW. ${hours.shortLabel}`
+        : `ZAMK. · ${openAt}`,
+    closedHint: `otw. ${openAt} (${hours.label})`,
   };
 }
 
@@ -10766,8 +11122,8 @@ export function isChildrenOutHours(currentTimeMinutes: number): boolean {
 
 export function getTargetPedestrianCap(currentTimeMinutes: number): number {
   if (isDeepNightForPedestrians(currentTimeMinutes)) return 4;
-  if (isEveningOrNightForWeirdos(currentTimeMinutes)) return 12;
-  return 24;
+  if (isEveningOrNightForWeirdos(currentTimeMinutes)) return 22;
+  return 46;
 }
 
 export function createInitialCityPedestriansAndSpotters(): LivePedestrianNpc[] {
@@ -10777,23 +11133,40 @@ export function createInitialCityPedestriansAndSpotters(): LivePedestrianNpc[] {
     direction: 1 | -1;
     role: 'citizen' | 'spotter' | 'child';
   }> = [
-    // Near Aleja Salonów (Audi, BMW, Mercedes, Porsche)
+    // Miasto Centrum — Aleja Salonów (Audi, BMW, Mercedes, Porsche, Żabka, Park)
+    { x: 340 + MC_DX, baseY: NORTH_SIDEWALK_Y - 12, direction: 1, role: 'citizen' },
     { x: 560 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: 1, role: 'citizen' },
+    { x: 980 + MC_DX, baseY: NORTH_SIDEWALK_Y - 12, direction: -1, role: 'citizen' },
     { x: 1480 + MC_DX, baseY: NORTH_SIDEWALK_Y - 12, direction: -1, role: 'spotter' },
+    { x: 1760 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: -1, role: 'citizen' },
     { x: 2420 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: 1, role: 'citizen' },
     { x: 3060 + MC_DX, baseY: NORTH_SIDEWALK_Y - 12, direction: -1, role: 'child' }, // near City Park
-    // Near Kasyno Royal, Hotel Royal 5★ & Bulwar Południowy
+    { x: 3680 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: 1, role: 'spotter' },
+    { x: 4080 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: -1, role: 'citizen' },
+    { x: 4720 + MC_DX, baseY: NORTH_SIDEWALK_Y - 12, direction: 1, role: 'citizen' },
+    { x: 5340 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: -1, role: 'child' },
+    // Miasto Centrum — Kasyno Royal, Hotel Royal 5★ & Bulwar Południowy
+    { x: 1020 + MC_DX, baseY: SOUTH_BLVD_NORTH_WALK_Y, direction: -1, role: 'citizen' },
     { x: 1620 + MC_DX, baseY: SOUTH_BLVD_NORTH_WALK_Y, direction: 1, role: 'citizen' },
     { x: 2740 + MC_DX, baseY: SOUTH_BLVD_SOUTH_WALK_Y, direction: -1, role: 'spotter' },
-    { x: 4080 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: -1, role: 'citizen' },
-    // Near Aleja Parkowa & Szkoła Podstawowa
+    { x: 3560 + MC_DX, baseY: SOUTH_BLVD_NORTH_WALK_Y, direction: 1, role: 'citizen' },
+    { x: 4460 + MC_DX, baseY: SOUTH_BLVD_SOUTH_WALK_Y, direction: -1, role: 'citizen' },
+    // Miasto Centrum — Aleja Parkowa & Szkoła Podstawowa
+    { x: 1480 + MC_DX, baseY: FAR_SOUTH_NORTH_WALK_Y, direction: 1, role: 'citizen' },
     { x: 2380 + MC_DX, baseY: FAR_SOUTH_SOUTH_WALK_Y, direction: 1, role: 'citizen' },
+    { x: 4180 + MC_DX, baseY: FAR_SOUTH_NORTH_WALK_Y, direction: -1, role: 'citizen' },
     { x: 5680 + MC_DX, baseY: FAR_SOUTH_SOUTH_WALK_Y, direction: 1, role: 'child' },
     { x: 6040 + MC_DX, baseY: FAR_SOUTH_NORTH_WALK_Y, direction: -1, role: 'child' },
-    // Nowe Miasto „Bursztynowe” (Galeria Amber Mall & Park Bursztynowy)
+    // Nowe Miasto „Bursztynowe” (Galeria Amber Mall, Park Bursztynowy, Klub, Bank, Restauracja)
+    { x: 20760 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: 1, role: 'citizen' },
+    { x: 21320 + MC_DX, baseY: NORTH_SIDEWALK_Y - 12, direction: -1, role: 'citizen' },
     { x: 21720 + MC_DX, baseY: NORTH_SIDEWALK_Y - 12, direction: 1, role: 'spotter' },
     { x: 22460 + MC_DX, baseY: SOUTH_SIDEWALK_Y + 14, direction: -1, role: 'citizen' },
+    { x: 23540 + MC_DX, baseY: NORTH_SIDEWALK_Y - 12, direction: -1, role: 'citizen' },
+    { x: 21080 + MC_DX, baseY: SOUTH_BLVD_SOUTH_WALK_Y, direction: 1, role: 'citizen' },
     { x: 21940 + MC_DX, baseY: SOUTH_BLVD_NORTH_WALK_Y, direction: 1, role: 'child' },
+    { x: 22780 + MC_DX, baseY: SOUTH_BLVD_SOUTH_WALK_Y, direction: -1, role: 'spotter' },
+    { x: 21860 + MC_DX, baseY: FAR_SOUTH_NORTH_WALK_Y, direction: 1, role: 'citizen' },
   ];
 
   return hotspotPositions.map((pos, idx) => {
@@ -10893,14 +11266,14 @@ export function spawnLivePedestrianNpc(
   if (isDeepNight && Math.random() < 0.55) return null;
 
   const currentSpottersCount = existing.filter((p) => p.kind === 'spotter').length;
-  const shouldSpawnSpotter = !isDeepNight && currentSpottersCount < 3 && Math.random() < 0.12;
+  const shouldSpawnSpotter = !isDeepNight && currentSpottersCount < 5 && Math.random() < 0.12;
 
   const currentChildrenCount = existing.filter((p) => isChildPedestrian(p)).length;
   const shouldSpawnChild =
     !shouldSpawnSpotter &&
     kidsAllowed &&
-    currentChildrenCount < 7 &&
-    Math.random() < 0.32;
+    currentChildrenCount < 11 &&
+    Math.random() < 0.28;
 
   // Weirdos mainly come out in evening/night (while overall count at deep night remains sparse)
   const spawnWeirdo =
@@ -10939,7 +11312,7 @@ export function spawnLivePedestrianNpc(
       : MC_DX + 140 + Math.random() * 5650;
 
   for (const p of existing) {
-    if (Math.abs(p.y - baseY) < 40 && Math.abs(p.x - x) < 175) {
+    if (Math.abs(p.y - baseY) < 36 && Math.abs(p.x - x) < 115) {
       return null;
     }
   }
@@ -11070,7 +11443,13 @@ export interface LiveParkedBike {
 
 export interface LiveCyclistNpc {
   id: string;
-  direction: 1 | -1; // 1 = Eastbound, -1 = Westbound
+  direction: 1 | -1; // For axis 'x': 1 = East, -1 = West; for axis 'y': 1 = South, -1 = North
+  axis?: 'x' | 'y';
+  routeKind?: 'sidewalk' | 'road_shoulder';
+  routeLabel?: string;
+  minCoord?: number;
+  maxCoord?: number;
+  pedalPhase?: number;
   x: number;
   y: number;
   speedPxPerSec: number;
@@ -11136,30 +11515,254 @@ export function generateLiveParkedBikes(): LiveParkedBike[] {
   });
 }
 
-export function spawnLiveCyclistNpc(existing: LiveCyclistNpc[]): LiveCyclistNpc | null {
-  if (existing.length >= 4) return null;
-  const direction: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
-  const spawnX = direction === 1 ? MC_DX - 40 : S7_X_LEFT + 40;
-  const laneY = direction === 1 ? SOUTH_SIDEWALK_Y - 16 : NORTH_SIDEWALK_Y + 16;
+export interface CyclistWeatherLike {
+  season: string;
+  temperatureC: number;
+  rainIntensity?: number;
+  snowIntensity?: number;
+}
 
-  for (const c of existing) {
-    if (c.direction === direction && Math.abs(c.x - spawnX) < 280) {
-      return null;
-    }
-  }
+export function isWarmSummerForCyclists(weather?: CyclistWeatherLike | null): boolean {
+  if (!weather) return false;
+  return (
+    weather.season === 'summer' &&
+    weather.temperatureC >= 18 &&
+    (weather.rainIntensity ?? 0) < 0.7 &&
+    (weather.snowIntensity ?? 0) <= 0
+  );
+}
 
+export function getTargetCyclistCap(
+  weather: CyclistWeatherLike | null | undefined,
+  currentTimeMinutes: number
+): number {
+  if (!isWarmSummerForCyclists(weather)) return 0;
+  if (isDeepNightForPedestrians(currentTimeMinutes)) return 2;
+  if (isEveningOrNightForWeirdos(currentTimeMinutes)) return 8;
+  return 16;
+}
+
+interface CyclistCorridor {
+  axis: 'x' | 'y';
+  routeKind: 'sidewalk' | 'road_shoulder';
+  label: string;
+  // Fixed perpendicular coordinate for direction === 1 (East / South) and -1 (West / North)
+  lanePosDir1: number;
+  lanePosDirNeg1: number;
+  minCoord: number;
+  maxCoord: number;
+}
+
+// Strictly excludes motorways & expressways (A2, S7, S8).
+// Right-hand rule on road shoulders ("ruch prawostronny"):
+// - horizontal: East (+1) rides on bottom edge; West (-1) rides on top edge
+// - vertical: South (+1) rides on west/left edge; North (-1) rides on east/right edge
+const CYCLIST_CORRIDORS: CyclistCorridor[] = [
+  // === City Sidewalks — Miasto Centrum ===
+  {
+    axis: 'x',
+    routeKind: 'sidewalk',
+    label: 'Chodnik — Aleja Salonów',
+    lanePosDir1: SOUTH_SIDEWALK_Y - 14,
+    lanePosDirNeg1: NORTH_SIDEWALK_Y + 12,
+    minCoord: MC_DX + 100,
+    maxCoord: MC_DX + 6320,
+  },
+  {
+    axis: 'x',
+    routeKind: 'sidewalk',
+    label: 'Chodnik — Bulwar Południowy',
+    lanePosDir1: SOUTH_BLVD_SOUTH_WALK_Y - 16,
+    lanePosDirNeg1: SOUTH_BLVD_NORTH_WALK_Y + 12,
+    minCoord: MC_DX + 120,
+    maxCoord: MC_DX + 6320,
+  },
+  {
+    axis: 'x',
+    routeKind: 'sidewalk',
+    label: 'Chodnik — Aleja Parkowa',
+    lanePosDir1: FAR_SOUTH_SOUTH_WALK_Y - 16,
+    lanePosDirNeg1: FAR_SOUTH_NORTH_WALK_Y + 12,
+    minCoord: MC_DX + 120,
+    maxCoord: MC_DX + 6320,
+  },
+  // === City Sidewalks — Nowe Miasto „Bursztynowe” ===
+  {
+    axis: 'x',
+    routeKind: 'sidewalk',
+    label: 'Chodnik — Nowe Miasto (Al. Główna)',
+    lanePosDir1: SOUTH_SIDEWALK_Y - 14,
+    lanePosDirNeg1: NORTH_SIDEWALK_Y + 12,
+    minCoord: EAST_CITY_WEST_X + 120,
+    maxCoord: EAST_CITY_EAST_X - 120,
+  },
+  {
+    axis: 'x',
+    routeKind: 'sidewalk',
+    label: 'Chodnik — Nowe Miasto (Bulwar)',
+    lanePosDir1: SOUTH_BLVD_SOUTH_WALK_Y - 16,
+    lanePosDirNeg1: SOUTH_BLVD_NORTH_WALK_Y + 12,
+    minCoord: EAST_CITY_WEST_X + 120,
+    maxCoord: EAST_CITY_EAST_X - 120,
+  },
+  {
+    axis: 'x',
+    routeKind: 'sidewalk',
+    label: 'Chodnik — Nowe Miasto (Al. Południowa)',
+    lanePosDir1: FAR_SOUTH_SOUTH_WALK_Y - 16,
+    lanePosDirNeg1: FAR_SOUTH_NORTH_WALK_Y + 12,
+    minCoord: EAST_CITY_WEST_X + 120,
+    maxCoord: EAST_CITY_EAST_X - 120,
+  },
+
+  // === Road Shoulders (pobocze) — City Streets (no A2/S7/S8) ===
+  {
+    axis: 'x',
+    routeKind: 'road_shoulder',
+    label: 'Pobocze — Aleja Salonów',
+    lanePosDir1: STREET_Y_BOTTOM - 12,
+    lanePosDirNeg1: STREET_Y_TOP + 12,
+    minCoord: MC_DX + 100,
+    maxCoord: MC_DX + 6320,
+  },
+  {
+    axis: 'x',
+    routeKind: 'road_shoulder',
+    label: 'Pobocze — Bulwar Południowy',
+    lanePosDir1: SOUTH_BLVD_Y_BOTTOM - 11,
+    lanePosDirNeg1: SOUTH_BLVD_Y_TOP + 11,
+    minCoord: MC_DX + 120,
+    maxCoord: MC_DX + 6320,
+  },
+  {
+    axis: 'x',
+    routeKind: 'road_shoulder',
+    label: 'Pobocze — Aleja Parkowa',
+    lanePosDir1: FAR_SOUTH_Y_BOTTOM - 11,
+    lanePosDirNeg1: FAR_SOUTH_Y_TOP + 11,
+    minCoord: MC_DX + 120,
+    maxCoord: MC_DX + 6320,
+  },
+  {
+    axis: 'y',
+    routeKind: 'road_shoulder',
+    label: 'Pobocze — Ulica Poprzeczna 1',
+    lanePosDir1: CROSS_STREET_1_RECT.x + 11,
+    lanePosDirNeg1: CROSS_STREET_1_RECT.x + CROSS_STREET_1_RECT.w - 11,
+    minCoord: CROSS_STREET_1_RECT.y + 30,
+    maxCoord: CROSS_STREET_1_RECT.y + CROSS_STREET_1_RECT.h - 30,
+  },
+  {
+    axis: 'y',
+    routeKind: 'road_shoulder',
+    label: 'Pobocze — Ulica Poprzeczna 2',
+    lanePosDir1: CROSS_STREET_2_RECT.x + 11,
+    lanePosDirNeg1: CROSS_STREET_2_RECT.x + CROSS_STREET_2_RECT.w - 11,
+    minCoord: CROSS_STREET_2_RECT.y + 30,
+    maxCoord: CROSS_STREET_2_RECT.y + CROSS_STREET_2_RECT.h - 30,
+  },
+  {
+    axis: 'y',
+    routeKind: 'road_shoulder',
+    label: 'Pobocze — Ulica Poprzeczna 3',
+    lanePosDir1: CROSS_STREET_3_RECT.x + 11,
+    lanePosDirNeg1: CROSS_STREET_3_RECT.x + CROSS_STREET_3_RECT.w - 11,
+    minCoord: CROSS_STREET_3_RECT.y + 30,
+    maxCoord: CROSS_STREET_3_RECT.y + CROSS_STREET_3_RECT.h - 30,
+  },
+  {
+    axis: 'x',
+    routeKind: 'road_shoulder',
+    label: 'Pobocze — Nowe Miasto (Al. Główna)',
+    lanePosDir1: STREET_Y_BOTTOM - 12,
+    lanePosDirNeg1: STREET_Y_TOP + 12,
+    minCoord: EAST_CITY_WEST_X + 120,
+    maxCoord: EAST_CITY_EAST_X - 120,
+  },
+  {
+    axis: 'x',
+    routeKind: 'road_shoulder',
+    label: 'Pobocze — Nowe Miasto (Bulwar)',
+    lanePosDir1: SOUTH_BLVD_Y_BOTTOM - 11,
+    lanePosDirNeg1: SOUTH_BLVD_Y_TOP + 11,
+    minCoord: EAST_CITY_WEST_X + 120,
+    maxCoord: EAST_CITY_EAST_X - 120,
+  },
+
+  // === Road Shoulders (pobocze) — Rural & Country Roads (no A2/S7/S8) ===
+  {
+    axis: 'x',
+    routeKind: 'road_shoulder',
+    label: 'Pobocze — Droga wiejska (Lipowa–Brzozówka)',
+    lanePosDir1: VILLAGE_STREET_RECT.y + VILLAGE_STREET_RECT.h - 11,
+    lanePosDirNeg1: VILLAGE_STREET_RECT.y + 11,
+    minCoord: VILLAGE_STREET_RECT.x + 60,
+    maxCoord: VILLAGE2_STREET_RECT.x + VILLAGE2_STREET_RECT.w - 60,
+  },
+  {
+    axis: 'x',
+    routeKind: 'road_shoulder',
+    label: 'Pobocze — Wieś Słoneczna',
+    lanePosDir1: VILLAGE3_STREET_RECT.y + VILLAGE3_STREET_RECT.h - 11,
+    lanePosDirNeg1: VILLAGE3_STREET_RECT.y + 11,
+    minCoord: VILLAGE3_STREET_RECT.x + 60,
+    maxCoord: VILLAGE3_STREET_RECT.x + VILLAGE3_STREET_RECT.w - 60,
+  },
+  {
+    axis: 'y',
+    routeKind: 'road_shoulder',
+    label: 'Pobocze — DK-92',
+    lanePosDir1: DK92_RECT.x + 11,
+    lanePosDirNeg1: DK92_RECT.x + DK92_RECT.w - 11,
+    minCoord: MC_DY + 1290, // south of S8 expressway
+    maxCoord: DK92_RECT.y + DK92_RECT.h - 220, // north of A2 motorway
+  },
+  {
+    axis: 'y',
+    routeKind: 'road_shoulder',
+    label: 'Pobocze — DK-50',
+    lanePosDir1: DK50_RECT.x + 11,
+    lanePosDirNeg1: DK50_RECT.x + DK50_RECT.w - 11,
+    minCoord: MC_DY + 1290, // south of S8 expressway
+    maxCoord: DK50_RECT.y + DK50_RECT.h - 220, // north of A2 motorway
+  },
+];
+
+function createCyclistOnCorridor(
+  corridor: CyclistCorridor,
+  spawnCoord: number,
+  direction: 1 | -1
+): LiveCyclistNpc {
   const spec = pickRandom(BIKE_SHOP_CATALOG);
   const fenceShare = 0.38 + Math.random() * 0.12;
   const fencePayout = Math.max(170, Math.round((spec.price * fenceShare) / 10) * 10);
-  const outfits = ['#2563eb', '#16a34a', '#dc2626', '#9333ea', '#0891b2', '#ea580c'];
-  const helmets = ['#facc15', '#f8fafc', '#1e293b', '#38bdf8', '#fb7185'];
+  const summerOutfits = [
+    '#2563eb',
+    '#16a34a',
+    '#dc2626',
+    '#0ea5e9',
+    '#0891b2',
+    '#ea580c',
+    '#f59e0b',
+    '#ec4899',
+  ];
+  const helmets = ['#facc15', '#f8fafc', '#1e293b', '#38bdf8', '#fb7185', '#a3e635'];
+  const lanePos = direction === 1 ? corridor.lanePosDir1 : corridor.lanePosDirNeg1;
+  const isRoad = corridor.routeKind === 'road_shoulder';
+  const baseSpeed = (isRoad ? 104 : 82) + (spec.speedKmh - 18) * 2.1;
 
   return {
     id: `cyclist_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     direction,
-    x: spawnX,
-    y: laneY,
-    speedPxPerSec: 88 + (spec.speedKmh - 18) * 2.1,
+    axis: corridor.axis,
+    routeKind: corridor.routeKind,
+    routeLabel: corridor.label,
+    minCoord: corridor.minCoord,
+    maxCoord: corridor.maxCoord,
+    pedalPhase: Math.random() * Math.PI * 2,
+    x: corridor.axis === 'x' ? spawnCoord : lanePos,
+    y: corridor.axis === 'x' ? lanePos : spawnCoord,
+    speedPxPerSec: baseSpeed,
     modelId: spec.id,
     bikeName: spec.name,
     bikePrice: spec.price,
@@ -11168,11 +11771,118 @@ export function spawnLiveCyclistNpc(existing: LiveCyclistNpc[]): LiveCyclistNpc 
     isElectric: spec.isElectric,
     frameColor: spec.frameColor,
     accentColor: spec.accentColor,
-    riderOutfitHex: pickRandom(outfits),
+    riderOutfitHex: pickRandom(summerOutfits),
     helmetHex: pickRandom(helmets),
     robbed: false,
     fleeingOnFoot: false,
   };
+}
+
+export function stepLiveCyclistNpc(cyc: LiveCyclistNpc, dt: number): boolean {
+  if (cyc.robbed) return false;
+  const axis = cyc.axis ?? 'x';
+  const step = cyc.direction * cyc.speedPxPerSec * dt;
+  if (axis === 'y') {
+    cyc.y += step;
+    const minY = cyc.minCoord ?? WORLD_Y_MIN - 150;
+    const maxY = cyc.maxCoord ?? WORLD_H + 150;
+    if (cyc.y < minY - 40 || cyc.y > maxY + 40) return false;
+  } else {
+    cyc.x += step;
+    const minX = cyc.minCoord ?? WORLD_X_MIN - 150;
+    const maxX = cyc.maxCoord ?? WORLD_W + 150;
+    if (cyc.x < minX - 40 || cyc.x > maxX + 40) return false;
+  }
+  cyc.pedalPhase = (cyc.pedalPhase ?? 0) + dt * (5.5 + cyc.speedPxPerSec * 0.045);
+  return true;
+}
+
+export function createInitialWarmSummerCyclists(
+  weather: CyclistWeatherLike | null | undefined,
+  currentTimeMinutes: number
+): LiveCyclistNpc[] {
+  if (!isWarmSummerForCyclists(weather)) return [];
+  const cap = Math.min(8, getTargetCyclistCap(weather, currentTimeMinutes));
+  const out: LiveCyclistNpc[] = [];
+  const seedCorridors = CYCLIST_CORRIDORS.filter((c) => c.maxCoord - c.minCoord > 600);
+  for (let i = 0; i < cap; i++) {
+    const corridor = seedCorridors[i % seedCorridors.length];
+    const dir: 1 | -1 = i % 2 === 0 ? 1 : -1;
+    const frac = 0.14 + ((i * 0.27) % 0.72);
+    const coord = corridor.minCoord + (corridor.maxCoord - corridor.minCoord) * frac;
+    out.push(createCyclistOnCorridor(corridor, coord, dir));
+  }
+  return out;
+}
+
+export function spawnLiveCyclistNpc(
+  existing: LiveCyclistNpc[],
+  options?: {
+    weather?: CyclistWeatherLike | null;
+    playerX?: number;
+    playerY?: number;
+    currentTimeMinutes?: number;
+    maxCyclists?: number;
+  }
+): LiveCyclistNpc | null {
+  if (options?.weather && !isWarmSummerForCyclists(options.weather)) return null;
+  const maxAllowed =
+    options?.maxCyclists ??
+    (options?.weather
+      ? getTargetCyclistCap(options.weather, options.currentTimeMinutes ?? 12 * 60)
+      : 4);
+  if (existing.length >= maxAllowed) return null;
+
+  // Prefer corridors near the player so cyclists visibly populate both cities and rural road shoulders
+  let chosen: CyclistCorridor;
+  if (typeof options?.playerX === 'number' && typeof options?.playerY === 'number') {
+    const px = options.playerX;
+    const py = options.playerY;
+    const nearby = CYCLIST_CORRIDORS.filter((c) => {
+      if (c.axis === 'x') {
+        const nearX = px >= c.minCoord - 900 && px <= c.maxCoord + 900;
+        const nearY = Math.abs(py - (c.lanePosDir1 + c.lanePosDirNeg1) / 2) <= 1800;
+        return nearX && nearY;
+      }
+      const nearY = py >= c.minCoord - 900 && py <= c.maxCoord + 900;
+      const nearX = Math.abs(px - (c.lanePosDir1 + c.lanePosDirNeg1) / 2) <= 2000;
+      return nearX && nearY;
+    });
+    if (nearby.length > 0 && Math.random() < 0.85) {
+      chosen = pickRandom(nearby);
+    } else {
+      chosen = pickRandom(CYCLIST_CORRIDORS);
+    }
+  } else {
+    chosen = pickRandom(CYCLIST_CORRIDORS);
+  }
+
+  const direction: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+  const lanePos = direction === 1 ? chosen.lanePosDir1 : chosen.lanePosDirNeg1;
+
+  // Spawn just outside the player's viewport when close, or at corridor entry/random point
+  let spawnCoord = direction === 1 ? chosen.minCoord : chosen.maxCoord;
+  if (typeof options?.playerX === 'number' && typeof options?.playerY === 'number') {
+    const pCoord = chosen.axis === 'x' ? options.playerX : options.playerY;
+    const leadOffset = 680 + Math.random() * 420;
+    const candidate = direction === 1 ? pCoord - leadOffset : pCoord + leadOffset;
+    if (candidate >= chosen.minCoord && candidate <= chosen.maxCoord) {
+      spawnCoord = candidate;
+    } else if (pCoord >= chosen.minCoord && pCoord <= chosen.maxCoord) {
+      spawnCoord =
+        chosen.minCoord + Math.random() * (chosen.maxCoord - chosen.minCoord);
+    }
+  }
+
+  for (const c of existing) {
+    const cx = chosen.axis === 'x' ? c.x : c.y;
+    const cy = chosen.axis === 'x' ? c.y : c.x;
+    if (Math.abs(cy - lanePos) < 24 && Math.abs(cx - spawnCoord) < 210) {
+      return null;
+    }
+  }
+
+  return createCyclistOnCorridor(chosen, spawnCoord, direction);
 }
 
 // ============================================================================
@@ -11193,6 +11903,9 @@ export type LiveSfxKind =
   | 'engine'
   | 'horn'
   | 'turn_tick'
+  | 'blinker_switch'
+  | 'blinker_tick'
+  | 'blinker_tock'
   | 'brake_soft'
   | 'gunshot'
   | 'knife_slash'
@@ -11204,6 +11917,10 @@ let sharedAudioCtx: AudioContext | null = null;
 let sharedNoiseBuffer: AudioBuffer | null = null;
 let footstepLeftRightToggle = false;
 let lastBirdsongAtSec = 0;
+let lastCuckooAtSec = 0;
+let lastWoodpeckerAtSec = 0;
+let lastNightCritterAtSec = 0;
+let lastOwlHootAtSec = 0;
 
 interface AmbientLoopNodes {
   trafficSource: AudioBufferSourceNode;
@@ -11219,6 +11936,9 @@ interface AmbientLoopNodes {
   natureSource: AudioBufferSourceNode;
   natureFilter: BiquadFilterNode;
   natureGain: GainNode;
+  forestLeavesSource: AudioBufferSourceNode;
+  forestLeavesFilter: BiquadFilterNode;
+  forestLeavesGain: GainNode;
   sirenCarrier1: OscillatorNode;
   sirenCarrier2: OscillatorNode;
   sirenLfo: OscillatorNode;
@@ -11241,6 +11961,7 @@ subscribeAudioVolumeSettings(() => {
     ambientNodes.trafficGain.gain.setTargetAtTime(0, now, 0.04);
     ambientNodes.tireGain.gain.setTargetAtTime(0, now, 0.04);
     ambientNodes.natureGain.gain.setTargetAtTime(0, now, 0.04);
+    ambientNodes.forestLeavesGain.gain.setTargetAtTime(0, now, 0.04);
     ambientNodes.sirenGain.gain.setTargetAtTime(0, now, 0.04);
   }
   if (engineGain <= 0) {
@@ -11953,6 +12674,78 @@ export function playLiveSfx(kind: LiveSfxKind): void {
       gain.connect(dest);
       osc.start(now);
       osc.stop(now + 0.022);
+    } else if (kind === 'blinker_switch') {
+      // Crisp automotive stalk/hazard button mechanical snap
+      const snapOsc = ctx.createOscillator();
+      const snapGain = ctx.createGain();
+      snapOsc.type = 'triangle';
+      snapOsc.frequency.setValueAtTime(1450, now);
+      snapOsc.frequency.exponentialRampToValueAtTime(480, now + 0.022);
+      snapGain.gain.setValueAtTime(0.048, now);
+      snapGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.026);
+      snapOsc.connect(snapGain);
+      snapGain.connect(dest);
+      snapOsc.start(now);
+      snapOsc.stop(now + 0.028);
+
+      const noiseSrc = ctx.createBufferSource();
+      noiseSrc.buffer = getPinkNoiseBuffer(ctx);
+      const filter = ctx.createBiquadFilter();
+      const nGain = ctx.createGain();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(2200, now);
+      filter.Q.setValueAtTime(2.6, now);
+      nGain.gain.setValueAtTime(0.036, now);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
+      noiseSrc.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(dest);
+      noiseSrc.start(now, Math.random(), 0.024);
+    } else if (kind === 'blinker_tick' || kind === 'blinker_tock') {
+      // Authentic cabin turn-signal relay click (warm tick on engage, slightly lower tock on release)
+      const isTick = kind === 'blinker_tick';
+
+      const clickOsc = ctx.createOscillator();
+      const clickGain = ctx.createGain();
+      clickOsc.type = 'triangle';
+      clickOsc.frequency.setValueAtTime(isTick ? 1140 : 840, now);
+      clickOsc.frequency.exponentialRampToValueAtTime(isTick ? 420 : 305, now + 0.025);
+      clickGain.gain.setValueAtTime(isTick ? 0.115 : 0.09, now);
+      clickGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+      clickOsc.connect(clickGain);
+      clickGain.connect(dest);
+      clickOsc.start(now);
+      clickOsc.stop(now + 0.032);
+
+      const bodyOsc = ctx.createOscillator();
+      const bodyFilter = ctx.createBiquadFilter();
+      const bodyGain = ctx.createGain();
+      bodyOsc.type = 'sine';
+      bodyFilter.type = 'lowpass';
+      bodyFilter.frequency.setValueAtTime(isTick ? 480 : 380, now);
+      bodyOsc.frequency.setValueAtTime(isTick ? 275 : 205, now);
+      bodyOsc.frequency.exponentialRampToValueAtTime(isTick ? 118 : 90, now + 0.034);
+      bodyGain.gain.setValueAtTime(isTick ? 0.095 : 0.075, now);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.038);
+      bodyOsc.connect(bodyFilter);
+      bodyFilter.connect(bodyGain);
+      bodyGain.connect(dest);
+      bodyOsc.start(now);
+      bodyOsc.stop(now + 0.042);
+
+      const noiseSrc = ctx.createBufferSource();
+      noiseSrc.buffer = getPinkNoiseBuffer(ctx);
+      const nFilter = ctx.createBiquadFilter();
+      const nGain = ctx.createGain();
+      nFilter.type = 'bandpass';
+      nFilter.frequency.setValueAtTime(isTick ? 1950 : 1450, now);
+      nFilter.Q.setValueAtTime(3.2, now);
+      nGain.gain.setValueAtTime(isTick ? 0.062 : 0.046, now);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.016);
+      noiseSrc.connect(nFilter);
+      nFilter.connect(nGain);
+      nGain.connect(dest);
+      noiseSrc.start(now, Math.random(), 0.022);
     } else if (kind === 'brake_soft') {
       const noiseSrc = ctx.createBufferSource();
       noiseSrc.buffer = getPinkNoiseBuffer(ctx);
@@ -12145,8 +12938,8 @@ function ensureAmbientNodes(ctx: AudioContext): AmbientLoopNodes {
   trafficSource.loop = true;
   const trafficFilter = ctx.createBiquadFilter();
   trafficFilter.type = 'bandpass';
-  trafficFilter.frequency.value = 240;
-  trafficFilter.Q.value = 0.75;
+  trafficFilter.frequency.value = 285;
+  trafficFilter.Q.value = 0.58;
   const trafficGain = ctx.createGain();
   trafficGain.gain.value = 0;
   trafficSource.connect(trafficFilter);
@@ -12201,6 +12994,21 @@ function ensureAmbientNodes(ctx: AudioContext): AmbientLoopNodes {
   natureFilter.connect(natureGain);
   natureGain.connect(psyAmbientDest);
   natureSource.start(0, Math.random() * 2.0);
+
+  // 4b. Forest canopy foliage rustle ("szum liści i koron drzew w lesie")
+  const forestLeavesSource = ctx.createBufferSource();
+  forestLeavesSource.buffer = noiseBuf;
+  forestLeavesSource.loop = true;
+  const forestLeavesFilter = ctx.createBiquadFilter();
+  forestLeavesFilter.type = 'bandpass';
+  forestLeavesFilter.frequency.value = 1480;
+  forestLeavesFilter.Q.value = 0.72;
+  const forestLeavesGain = ctx.createGain();
+  forestLeavesGain.gain.value = 0;
+  forestLeavesSource.connect(forestLeavesFilter);
+  forestLeavesFilter.connect(forestLeavesGain);
+  forestLeavesGain.connect(psyAmbientDest);
+  forestLeavesSource.start(0, Math.random() * 2.3);
 
   // 5. Police Wail / Yelp emergency siren synthesizer (warmed horn-filtered dual oscillators + LFO)
   const sirenCarrier1 = ctx.createOscillator();
@@ -12265,6 +13073,9 @@ function ensureAmbientNodes(ctx: AudioContext): AmbientLoopNodes {
     natureSource,
     natureFilter,
     natureGain,
+    forestLeavesSource,
+    forestLeavesFilter,
+    forestLeavesGain,
     sirenCarrier1,
     sirenCarrier2,
     sirenLfo,
@@ -12278,27 +13089,196 @@ function ensureAmbientNodes(ctx: AudioContext): AmbientLoopNodes {
   return ambientNodes;
 }
 
-function playPleasantBirdChirp(ctx: AudioContext, ambientVol: number): void {
+function connectWithOptionalPan(
+  ctx: AudioContext,
+  node: AudioNode,
+  panValue: number
+): void {
+  if (typeof ctx.createStereoPanner === 'function') {
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = clamp(panValue, -0.82, 0.82);
+    node.connect(panner);
+    panner.connect(ctx.destination);
+  } else {
+    node.connect(ctx.destination);
+  }
+}
+
+function playPleasantBirdChirp(
+  ctx: AudioContext,
+  ambientVol: number,
+  forestBoost = 1
+): void {
   if (ambientVol <= 0) return;
   try {
     const now = ctx.currentTime;
-    const base = 1850 + Math.random() * 650;
-    const notes = [base, base * 1.18];
-    notes.forEach((f, idx) => {
-      const t0 = now + idx * 0.09;
+    const pan = (Math.random() - 0.5) * 1.4;
+    const speciesRoll = Math.random();
+    const volScale = clamp(forestBoost, 0.7, 1.85);
+
+    if (speciesRoll < 0.48) {
+      // Sikorka / wróbel: brisk 2-3 bright chirps
+      const base = 2150 + Math.random() * 850;
+      const count = Math.random() < 0.45 ? 3 : 2;
+      for (let idx = 0; idx < count; idx++) {
+        const t0 = now + idx * (0.08 + Math.random() * 0.03);
+        const f = base * (idx === 1 ? 1.15 : 1 + idx * 0.05);
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, t0);
+        osc.frequency.exponentialRampToValueAtTime(f * 1.16, t0 + 0.055);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(Math.max(0.0002, 0.011 * ambientVol * volScale), t0 + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.075);
+        osc.connect(gain);
+        connectWithOptionalPan(ctx, gain, pan);
+        osc.start(t0);
+        osc.stop(t0 + 0.085);
+      }
+    } else {
+      // Kos / drozd śpiewak: warm fluted 4-note woodland phrase
+      const motifBase = 1280 + Math.random() * 440;
+      const ratios = [1, 1.18, 1.34, 1.12];
+      let cursor = now;
+      for (let i = 0; i < ratios.length; i++) {
+        const dur = i === 3 ? 0.19 : 0.105;
+        const fStart = motifBase * ratios[i];
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(fStart, cursor);
+        osc.frequency.exponentialRampToValueAtTime(
+          fStart * (i === 2 ? 1.09 : 0.94),
+          cursor + dur
+        );
+        const lpf = ctx.createBiquadFilter();
+        lpf.type = 'lowpass';
+        lpf.frequency.value = 3200;
+        gain.gain.setValueAtTime(0.0001, cursor);
+        gain.gain.linearRampToValueAtTime(Math.max(0.0002, 0.0095 * ambientVol * volScale), cursor + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, cursor + dur);
+        osc.connect(lpf);
+        lpf.connect(gain);
+        connectWithOptionalPan(ctx, gain, pan);
+        osc.start(cursor);
+        osc.stop(cursor + dur + 0.015);
+        cursor += dur + 0.035;
+      }
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function playForestCuckooCall(ctx: AudioContext, ambientVol: number): void {
+  if (ambientVol <= 0) return;
+  try {
+    const now = ctx.currentTime;
+    const pan = (Math.random() - 0.5) * 1.5;
+    const notes = [
+      { f: 760, delay: 0, dur: 0.13 },
+      { f: 605, delay: 0.21, dur: 0.19 },
+    ];
+    for (const n of notes) {
+      const t0 = now + n.delay;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(f, t0);
-      osc.frequency.exponentialRampToValueAtTime(f * 1.12, t0 + 0.055);
+      osc.frequency.setValueAtTime(n.f, t0);
+      osc.frequency.exponentialRampToValueAtTime(n.f * 0.97, t0 + n.dur);
       gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.linearRampToValueAtTime(Math.max(0.0002, 0.009 * ambientVol), t0 + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.075);
+      gain.gain.linearRampToValueAtTime(Math.max(0.0002, 0.012 * ambientVol), t0 + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + n.dur);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      connectWithOptionalPan(ctx, gain, pan);
       osc.start(t0);
-      osc.stop(t0 + 0.08);
-    });
+      osc.stop(t0 + n.dur + 0.02);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function playForestWoodpeckerDrum(ctx: AudioContext, ambientVol: number): void {
+  if (ambientVol <= 0) return;
+  try {
+    const now = ctx.currentTime;
+    const pan = (Math.random() - 0.5) * 1.4;
+    const taps = 6 + Math.floor(Math.random() * 4);
+    for (let i = 0; i < taps; i++) {
+      const t0 = now + i * 0.068;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(640 + Math.random() * 140, t0);
+      osc.frequency.exponentialRampToValueAtTime(240, t0 + 0.024);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(Math.max(0.0002, 0.009 * ambientVol), t0 + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.028);
+      osc.connect(gain);
+      connectWithOptionalPan(ctx, gain, pan);
+      osc.start(t0);
+      osc.stop(t0 + 0.032);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function playNightCricketChirp(ctx: AudioContext, ambientVol: number, forestBoost = 1): void {
+  if (ambientVol <= 0) return;
+  try {
+    const now = ctx.currentTime;
+    const pan = (Math.random() - 0.5) * 1.45;
+    const pulses = 3 + Math.floor(Math.random() * 2);
+    const freq = 4050 + Math.random() * 350;
+    for (let i = 0; i < pulses; i++) {
+      const t0 = now + i * 0.058;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(
+        Math.max(0.0002, 0.0055 * ambientVol * clamp(forestBoost, 0.7, 1.5)),
+        t0 + 0.01
+      );
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.042);
+      osc.connect(gain);
+      connectWithOptionalPan(ctx, gain, pan);
+      osc.start(t0);
+      osc.stop(t0 + 0.048);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function playNightOwlHoot(ctx: AudioContext, ambientVol: number): void {
+  if (ambientVol <= 0) return;
+  try {
+    const now = ctx.currentTime;
+    const pan = (Math.random() - 0.5) * 1.3;
+    const notes = [
+      { f: 410, delay: 0, dur: 0.24 },
+      { f: 355, delay: 0.36, dur: 0.44 },
+    ];
+    for (const n of notes) {
+      const t0 = now + n.delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.f, t0);
+      osc.frequency.exponentialRampToValueAtTime(n.f * 0.92, t0 + n.dur);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(Math.max(0.0002, 0.01 * ambientVol), t0 + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + n.dur);
+      osc.connect(gain);
+      connectWithOptionalPan(ctx, gain, pan);
+      osc.start(t0);
+      osc.stop(t0 + n.dur + 0.03);
+    }
   } catch {
     // Ignore
   }
@@ -12306,7 +13286,7 @@ function playPleasantBirdChirp(ctx: AudioContext, ambientVol: number): void {
 
 /**
  * Updates continuous, ear-pleasing ambient street traffic, driving engine/tire roll,
- * and coastal/mountain nature soundscapes (~8–10 times per second).
+ * and coastal/forest/mountain nature soundscapes (~8–10 times per second).
  */
 export interface PoliceSirenAudioState {
   active: boolean;
@@ -12322,8 +13302,11 @@ export function updateLiveAmbientAudio(params: {
   isDriving: boolean;
   driveSpeedKmh: number;
   nearbyTrafficCount: number;
+  trafficWithin100mCount?: number;
   closestTrafficDist: number;
   isDaytime: boolean;
+  inForestDepth01?: number;
+  nearForestRestArea?: boolean;
   policeSiren?: PoliceSirenAudioState;
 }): void {
   const ambientVol = getAudioChannelGain('ambient');
@@ -12345,16 +13328,25 @@ export function updateLiveAmbientAudio(params: {
     const now = ctx.currentTime;
     const indoorMuffle = params.isInsideBuilding ? 0.25 : 1.0;
 
-    // 1. Ambient street traffic hum (scales gently with nearby traffic cars)
-    const trafficProximity =
-      params.nearbyTrafficCount > 0
-        ? clamp(1 - params.closestTrafficDist / 1400, 0.1, 1) *
-          Math.min(1, 0.35 + params.nearbyTrafficCount * 0.14)
-        : 0.06;
-    const targetTrafficGain = trafficProximity * 0.022 * indoorMuffle * ambientVol;
-    const targetTrafficFreq = params.isInsideBuilding ? 155 : 210 + trafficProximity * 140;
-    nodes.trafficFilter.frequency.setTargetAtTime(targetTrafficFreq, now, 0.18);
-    nodes.trafficGain.gain.setTargetAtTime(targetTrafficGain, now, 0.18);
+    // 1. Ambient traffic roar ("szum aut") — plays only when > 3 road vehicles are within 100 m
+    const roadCarsIn100m = params.trafficWithin100mCount ?? 0;
+    if (roadCarsIn100m > 3 && ambientVol > 0) {
+      const density = clamp((roadCarsIn100m - 3) / 9, 0.22, 1.0);
+      const trafficProximity = clamp(1 - params.closestTrafficDist / 1550, 0.3, 1.0);
+      const swell = 0.9 + 0.1 * Math.sin(now * 0.9);
+      const cabinMuffle = params.isDriving ? 0.55 : 1.0;
+      const targetTrafficGain =
+        (0.045 + density * 0.068) * trafficProximity * swell * indoorMuffle * cabinMuffle * ambientVol;
+      const targetTrafficFreq = params.isInsideBuilding
+        ? 175
+        : params.isDriving
+          ? 240 + density * 120
+          : 285 + density * 235;
+      nodes.trafficFilter.frequency.setTargetAtTime(targetTrafficFreq, now, 0.28);
+      nodes.trafficGain.gain.setTargetAtTime(targetTrafficGain, now, 0.32);
+    } else {
+      nodes.trafficGain.gain.setTargetAtTime(0, now, 0.45);
+    }
 
     // 2. Smooth player vehicle engine purr & tire roll when driving
     if (params.isDriving) {
@@ -12377,13 +13369,40 @@ export function updateLiveAmbientAudio(params: {
       nodes.tireGain.gain.setTargetAtTime(0, now, 0.12);
     }
 
-    // 3. Nature atmosphere: Baltic sea waves on the northern coast, or gentle breeze & birds in parks/southern mountains
+    // 3. Nature atmosphere: Forest wind/foliage, Baltic sea waves, birdsong & night crickets/owl
+    const forestDepth = clamp(params.inForestDepth01 ?? 0, 0, 1);
+    const inForest = forestDepth > 0.02;
+    const nearForestOrRest = inForest || Boolean(params.nearForestRestArea);
     const nearBalticSea = params.playerY <= SEA_BEACH_Y_BOTTOM + 950;
     const inMountainsOrRural =
+      nearForestOrRest ||
       params.playerY >= 36500 ||
       (!params.isInsideBuilding && params.nearbyTrafficCount <= 2);
+    const cabinNatureMuffle = params.isDriving ? 0.34 : 1.0;
 
-    if (nearBalticSea) {
+    if (inForest || params.nearForestRestArea) {
+      const gustLfo = 0.62 + 0.38 * Math.sin(now * 0.55) * Math.cos(now * 0.23);
+      const forestPresence = Math.max(params.nearForestRestArea ? 0.55 : 0.45, 0.55 + forestDepth * 0.45);
+      nodes.natureFilter.frequency.setTargetAtTime(310 + gustLfo * 210, now, 0.28);
+      nodes.natureGain.gain.setTargetAtTime(
+        0.016 * forestPresence * gustLfo * indoorMuffle * cabinNatureMuffle * ambientVol,
+        now,
+        0.28
+      );
+
+      // Gentle canopy foliage shimmer ("szum liści i koron drzew")
+      const leafLfo = 0.58 + 0.42 * Math.sin(now * 0.85 + 1.1);
+      nodes.forestLeavesFilter.frequency.setTargetAtTime(1280 + leafLfo * 480, now, 0.28);
+      nodes.forestLeavesGain.gain.setTargetAtTime(
+        (inForest ? 0.018 * (0.55 + forestDepth * 0.45) : 0.008) *
+          leafLfo *
+          indoorMuffle *
+          cabinNatureMuffle *
+          ambientVol,
+        now,
+        0.28
+      );
+    } else if (nearBalticSea) {
       const seaProximity = clamp((SEA_BEACH_Y_BOTTOM + 950 - params.playerY) / 1200, 0.1, 1);
       // Gentle rhythmic wave swell (every ~5.5 seconds)
       const waveLfo = 0.55 + 0.45 * Math.sin(now * 1.15);
@@ -12393,23 +13412,55 @@ export function updateLiveAmbientAudio(params: {
         now,
         0.2
       );
+      nodes.forestLeavesGain.gain.setTargetAtTime(0, now, 0.35);
     } else if (inMountainsOrRural) {
       const breezeLfo = 0.6 + 0.4 * Math.sin(now * 0.7);
       nodes.natureFilter.frequency.setTargetAtTime(310 + breezeLfo * 140, now, 0.25);
       nodes.natureGain.gain.setTargetAtTime(0.008 * breezeLfo * indoorMuffle * ambientVol, now, 0.25);
-
-      if (
-        ambientVol > 0 &&
-        params.isDaytime &&
-        !params.isInsideBuilding &&
-        !params.isDriving &&
-        now - lastBirdsongAtSec > 6.5 + Math.random() * 5.0
-      ) {
-        lastBirdsongAtSec = now;
-        playPleasantBirdChirp(ctx, ambientVol);
-      }
+      nodes.forestLeavesGain.gain.setTargetAtTime(0, now, 0.35);
     } else {
       nodes.natureGain.gain.setTargetAtTime(0.003 * indoorMuffle * ambientVol, now, 0.25);
+      nodes.forestLeavesGain.gain.setTargetAtTime(0, now, 0.35);
+    }
+
+    // Layered woodland wildlife & bird chorus
+    if (ambientVol > 0 && !params.isInsideBuilding && !params.isDriving && inMountainsOrRural) {
+      if (params.isDaytime) {
+        const birdIntervalSec = inForest
+          ? 1.7 + Math.random() * 2.1
+          : params.nearForestRestArea
+            ? 2.4 + Math.random() * 2.6
+            : 5.5 + Math.random() * 4.5;
+        if (now - lastBirdsongAtSec > birdIntervalSec) {
+          lastBirdsongAtSec = now;
+          playPleasantBirdChirp(
+            ctx,
+            ambientVol,
+            inForest ? 1.2 + forestDepth * 0.45 : params.nearForestRestArea ? 1.1 : 0.85
+          );
+        }
+        if ((inForest || params.nearForestRestArea) && now - lastCuckooAtSec > 16 + Math.random() * 14) {
+          lastCuckooAtSec = now;
+          playForestCuckooCall(ctx, ambientVol * (0.85 + forestDepth * 0.3));
+        }
+        if (forestDepth >= 0.35 && now - lastWoodpeckerAtSec > 14 + Math.random() * 14) {
+          lastWoodpeckerAtSec = now;
+          playForestWoodpeckerDrum(ctx, ambientVol);
+        }
+      } else {
+        // Dusk & night: crickets & distant owl in forests/rural rest stops
+        const cricketIntervalSec = nearForestOrRest
+          ? 2.4 + Math.random() * 2.4
+          : 5.2 + Math.random() * 4.0;
+        if (now - lastNightCritterAtSec > cricketIntervalSec) {
+          lastNightCritterAtSec = now;
+          playNightCricketChirp(ctx, ambientVol, inForest ? 1.25 : 0.95);
+        }
+        if (inForest && now - lastOwlHootAtSec > 14 + Math.random() * 13) {
+          lastOwlHootAtSec = now;
+          playNightOwlHoot(ctx, ambientVol);
+        }
+      }
     }
 
     // 4. Police Wail / Yelp siren (spatialized, warm horn filter, indoor & cabin muffled)
@@ -12477,6 +13528,7 @@ export function stopLiveAmbientAudio(): void {
     ambientNodes.engineGain.gain.setTargetAtTime(0, now, 0.05);
     ambientNodes.tireGain.gain.setTargetAtTime(0, now, 0.05);
     ambientNodes.natureGain.gain.setTargetAtTime(0, now, 0.05);
+    ambientNodes.forestLeavesGain.gain.setTargetAtTime(0, now, 0.05);
     ambientNodes.sirenGain.gain.setTargetAtTime(0, now, 0.05);
     ambientNodes.wasSirenActive = false;
   } catch {

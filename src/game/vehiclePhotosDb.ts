@@ -4,6 +4,9 @@ export type VehiclePhotoSlot =
   | 'mirror_left'
   | 'mirror_right'
   | 'mirror_center'
+  | 'steering_wheel'
+  | 'gauge_cluster'
+  | 'navi_screen'
   | 'extra';
 
 export interface VehiclePhotoRecord {
@@ -31,6 +34,9 @@ export interface CachedVehicleSceneryMedia {
   mirrorLeftDataUrl?: string;
   mirrorRightDataUrl?: string;
   mirrorCenterDataUrl?: string;
+  steeringWheelDataUrl?: string;
+  gaugeClusterDataUrl?: string;
+  naviScreenDataUrl?: string;
 }
 
 export const VEHICLE_PHOTOS_CHANGED_EVENT = 'zyciowy:vehicle-photos-changed';
@@ -163,6 +169,30 @@ function updateSceneryMediaCacheFromRecord(record: VehiclePhotoRecord): void {
     sceneryMediaCache.set(record.vehicleId, {
       ...current,
       mirrorCenterDataUrl: record.dataUrl,
+    });
+    return;
+  }
+
+  if (record.slot === 'steering_wheel') {
+    sceneryMediaCache.set(record.vehicleId, {
+      ...current,
+      steeringWheelDataUrl: record.dataUrl,
+    });
+    return;
+  }
+
+  if (record.slot === 'gauge_cluster') {
+    sceneryMediaCache.set(record.vehicleId, {
+      ...current,
+      gaugeClusterDataUrl: record.dataUrl,
+    });
+    return;
+  }
+
+  if (record.slot === 'navi_screen') {
+    sceneryMediaCache.set(record.vehicleId, {
+      ...current,
+      naviScreenDataUrl: record.dataUrl,
     });
     return;
   }
@@ -477,6 +507,15 @@ export async function deleteVehiclePhoto(photoId: string): Promise<void> {
     } else if (photoId.endsWith('__mirror_center')) {
       targetVehicleId = photoId.slice(0, -'__mirror_center'.length);
       targetSlot = 'mirror_center';
+    } else if (photoId.endsWith('__steering_wheel')) {
+      targetVehicleId = photoId.slice(0, -'__steering_wheel'.length);
+      targetSlot = 'steering_wheel';
+    } else if (photoId.endsWith('__gauge_cluster')) {
+      targetVehicleId = photoId.slice(0, -'__gauge_cluster'.length);
+      targetSlot = 'gauge_cluster';
+    } else if (photoId.endsWith('__navi_screen')) {
+      targetVehicleId = photoId.slice(0, -'__navi_screen'.length);
+      targetSlot = 'navi_screen';
     }
   }
 
@@ -502,6 +541,21 @@ export async function deleteVehiclePhoto(photoId: string): Promise<void> {
         sceneryMediaCache.set(targetVehicleId, {
           ...prev,
           mirrorCenterDataUrl: undefined,
+        });
+      } else if (targetSlot === 'steering_wheel') {
+        sceneryMediaCache.set(targetVehicleId, {
+          ...prev,
+          steeringWheelDataUrl: undefined,
+        });
+      } else if (targetSlot === 'gauge_cluster') {
+        sceneryMediaCache.set(targetVehicleId, {
+          ...prev,
+          gaugeClusterDataUrl: undefined,
+        });
+      } else if (targetSlot === 'navi_screen') {
+        sceneryMediaCache.set(targetVehicleId, {
+          ...prev,
+          naviScreenDataUrl: undefined,
         });
       } else {
         sceneryMediaCache.set(targetVehicleId, {

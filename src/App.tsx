@@ -131,6 +131,7 @@ import {
   getPlayerLocationZone,
   isPhoneConfiscatedInPrison,
   isPlayerInPrison,
+  satisfyAddictionCraving,
   setPhoneChargingState,
   shouldTriggerScheduledWorkShift,
 } from './game/engine';
@@ -145,7 +146,11 @@ import {
 } from './game/timeSkipAlerts';
 import { getSecondaryProgramsByTrack, SECONDARY_SCHOOL_TRACKS } from './game/school';
 import type { TruckingSubTab } from './game/truckingTypes';
-import { getAddictionBadgeInfo } from './game/addiction';
+import {
+  getAddictionBadgeInfo,
+  getAddictionCravingIndicators,
+  type AddictionCravingIndicator,
+} from './game/addiction';
 import { EXCITED_EMOTION_STAGE, getHappinessStageInfo, HAPPINESS_STAGES } from './game/happiness';
 import { loadSlotsStore, persistSlotsStore } from './game/storage';
 import { applyThemeToDocument, loadSavedTheme, THEME_OPTIONS, ThemeId } from './game/theme';
@@ -284,6 +289,12 @@ export default function App() {
   const [walletBalanceHidden, setWalletBalanceHidden] = useState(false);
   const [moodPopoverOpen, setMoodPopoverOpen] = useState(false);
   const [addictionPopoverOpen, setAddictionPopoverOpen] = useState(false);
+  const [selectedAddictionKey, setSelectedAddictionKey] = useState<string | null>(null);
+  const [dismissedCravingKeys, setDismissedCravingKeys] = useState<string[]>([]);
+  const [cravingActionFeedback, setCravingActionFeedback] = useState<{
+    tone: 'ok' | 'err';
+    text: string;
+  } | null>(null);
   const [dateSpeedPopoverOpen, setDateSpeedPopoverOpen] = useState(false);
   const [visibleHappinessNotice, setVisibleHappinessNotice] = useState<HappinessNotice | null>(null);
   const [slotImportEpoch, setSlotImportEpoch] = useState(0);
@@ -1317,7 +1328,7 @@ export default function App() {
     {
       key: 'showroom',
       id: 'garage',
-      label: 'Salon i Konfigurator',
+      label: 'Add Interior',
       icon: SlidersHorizontal,
       isActive: activeTab === 'garage' && garageModeReq?.mode === 'showroom',
       onSelect: () => {
@@ -1775,21 +1786,152 @@ export default function App() {
               : 'px-2.5 sm:px-4 lg:px-6 h-[58px] sm:h-[62px]'
           }`}
         >
-          {/* Top-center Player Name & Bottom-center Live Time across the header bar */}
-          {activeSave && (
-            <>
-              <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-0.5 z-10 max-w-[52%] text-center">
-                <span className="block truncate text-[12px] sm:text-[13px] font-bold leading-tight tracking-tight text-[#0F172A] dark:text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
-                  {activeSave.playerName}
-                </span>
-              </div>
-              <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-0.5 z-10 flex items-center gap-1.5">
-                <span className="font-mono tabular-nums text-[11px] sm:text-[12px] font-black leading-none text-slate-800 dark:text-slate-100 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
-                  {formatGameTime(activeSave.currentTimeMinutes)}
-                </span>
-              </div>
-            </>
-          )}
+          {/* Top-center Player Name + Addiction Status Dots & Bottom-center Live Time across the header bar */}
+          {activeSave && (() => {
+            const cravingIndicators = getAddictionCravingIndicators(activeSave);
+            const selectedInd: AddictionCravingIndicator | null =
+              cravingIndicators.find((i) => i.key === selectedAddictionKey) ??
+              cravingIndicators[0] ??
+              null;
+            return (
+              <>
+                <div
+                  ref={addictionPopoverRef}
+                  className="absolute left-1/2 -translate-x-1/2 top-0.5 z-20 max-w-[66%] flex items-center justify-center gap-1.5"
+                >
+                  <span className="pointer-events-none block truncate text-[12px] sm:text-[13px] font-bold leading-tight tracking-tight text-[#0F172A] dark:text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
+                    {activeSave.playerName}
+                  </span>
+                  {cravingIndicators.length > 0 && (
+                    <div
+                      className="flex items-center gap-1 shrink-0"
+                      role="group"
+                      aria-label="Stan uzależnień"
+                    >
+                      {cravingIndicators.map((ind) => (
+                        <button
+                          key={ind.key}
+                          type="button"
+                          onClick={() => {
+                            const sameKey = selectedAddictionKey === ind.key && addictionPopoverOpen;
+                            setSelectedAddictionKey(ind.key);
+                            setAddictionPopoverOpen(!sameKey);
+                            setMoodPopoverOpen(false);
+                            setDateSpeedPopoverOpen(false);
+                            setSchoolPopoverOpen(false);
+                            gameAudio.playClick();
+                          }}
+                          title={`${ind.label}: ${ind.stageLabel} (${ind.points}%)${ind.isStrongCraving ? ' — Silny głód!' : ''}`}
+                          aria-label={`${ind.label}: ${ind.stageLabel} (${ind.points}%)`}
+                          data-ui-no-scale="true"
+                          className={`inline-flex items-center gap-0.5 rounded-full border px-1 py-0.5 text-[10px] leading-none transition-colors cursor-pointer ${
+                            ind.shouldBlink
+                              ? ind.dotColor === 'red'
+                                ? 'border-rose-500/80 bg-rose-500/20 text-rose-100'
+                                : 'border-orange-400/80 bg-orange-500/20 text-orange-100'
+                              : 'border-slate-300/70 dark:border-slate-600/70 bg-white/80 dark:bg-slate-900/75 text-slate-800 dark:text-slate-100'
+                          }`}
+                        >
+                          <span aria-hidden="true">{ind.icon}</span>
+                          <span className="relative inline-flex h-2 w-2 shrink-0">
+                            {ind.shouldBlink && (
+                              <span
+                                className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-85 ${ind.pingClass}`}
+                              />
+                            )}
+                            <span
+                              className={`relative inline-flex h-2 w-2 rounded-full ${
+                                ind.shouldBlink ? 'animate-pulse' : ''
+                              } ${ind.dotClass}`}
+                            />
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {addictionPopoverOpen && selectedInd && (
+                    <div className="absolute left-1/2 -translate-x-1/2 top-full mt-2 z-50 w-64 sm:w-72 rounded-2xl border border-[#E2E8F0] dark:border-[#2e3e50] bg-white dark:bg-[#18232e]/98 backdrop-blur p-3 shadow-2xl space-y-2.5 text-left">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Uzależnienie
+                          </p>
+                          <p className="text-sm font-extrabold text-slate-950 dark:text-white flex items-center gap-1.5 mt-0.5">
+                            <span>{selectedInd.icon}</span>
+                            <span className="truncate">{selectedInd.label}</span>
+                            <span className={`inline-flex h-2.5 w-2.5 rounded-full shrink-0 ${selectedInd.dotClass}`} />
+                          </p>
+                        </div>
+                        <span className="font-mono text-sm font-black tabular-nums text-slate-900 dark:text-white shrink-0">
+                          {selectedInd.points}%
+                        </span>
+                      </div>
+
+                      <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className={`h-full transition-all ${
+                            selectedInd.dotColor === 'red'
+                              ? 'bg-rose-600'
+                              : selectedInd.dotColor === 'orange'
+                                ? 'bg-orange-500'
+                                : selectedInd.dotColor === 'yellow'
+                                  ? 'bg-amber-400'
+                                  : 'bg-emerald-500'
+                          }`}
+                          style={{ width: `${Math.max(4, Math.min(100, selectedInd.points))}%` }}
+                        />
+                      </div>
+
+                      <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-300">
+                        Stan: <strong className="text-slate-900 dark:text-white">{selectedInd.stageLabel}</strong>
+                        {selectedInd.isStrongCraving
+                          ? ` · ${selectedInd.promptMessage}`
+                          : ` · Umiarkuj sięganie po ${selectedInd.purchaseItemName}, aby poziom spadał.`}
+                      </p>
+
+                      {selectedInd.isStrongCraving && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = satisfyAddictionCraving(
+                              activeSave,
+                              selectedInd.key,
+                              selectedInd.specificId
+                            );
+                            if (res.error) {
+                              setCravingActionFeedback({ tone: 'err', text: res.error });
+                            } else {
+                              handleUpdateActiveSave(res.nextState);
+                              setCravingActionFeedback({
+                                tone: 'ok',
+                                text: res.message || `Zaspokojono głód: ${selectedInd.purchaseItemName}.`,
+                              });
+                              setAddictionPopoverOpen(false);
+                            }
+                            window.setTimeout(() => setCravingActionFeedback(null), 4000);
+                            gameAudio.playClick();
+                          }}
+                          className={`w-full rounded-xl px-3 py-2 text-xs font-extrabold text-white transition-colors cursor-pointer ${
+                            selectedInd.dotColor === 'red'
+                              ? 'bg-rose-600 hover:bg-rose-700'
+                              : 'bg-orange-600 hover:bg-orange-700'
+                          }`}
+                        >
+                          {selectedInd.icon} {selectedInd.actionLabel}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-0.5 z-10 flex items-center gap-1.5">
+                  <span className="font-mono tabular-nums text-[11px] sm:text-[12px] font-black leading-none text-slate-800 dark:text-slate-100 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
+                    {formatGameTime(activeSave.currentTimeMinutes)}
+                  </span>
+                </div>
+              </>
+            );
+          })()}
 
           {/* Left: Hamburger Menu + Portrait with Symmetric Rising Mood Emojis + Age & Weekday */}
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 pt-2">
@@ -2355,6 +2497,9 @@ export default function App() {
               setRequestedPhoneApp(null);
               setPhoneMinimized(false);
               handleTogglePhoneOpen(true);
+            }}
+            onOpenUberPhoneApp={() => {
+              openPhoneTo('uber');
             }}
             cloudDiveIntro={pendingCloudDive && activeTab === 'live'}
             onCloudDiveComplete={() => setPendingCloudDive(false)}
@@ -3019,6 +3164,103 @@ export default function App() {
         onChangeTheme={setTheme}
         onClose={() => setGeneralSettingsOpen(false)}
       />
+      {activeSave && (() => {
+        const urgentCraving = getAddictionCravingIndicators(activeSave).find(
+          (ind) => ind.shouldBlink && !dismissedCravingKeys.includes(ind.cycleKey)
+        );
+        if (!urgentCraving && !cravingActionFeedback) return null;
+        return (
+          <div className="fixed top-[66px] right-3 z-40 w-[min(92vw,340px)] space-y-2 pointer-events-auto">
+            {cravingActionFeedback && (
+              <div
+                className={`rounded-xl border px-3 py-2 text-xs font-bold shadow-xl backdrop-blur ${
+                  cravingActionFeedback.tone === 'ok'
+                    ? 'border-emerald-400/70 bg-emerald-950/92 text-emerald-100'
+                    : 'border-rose-400/70 bg-rose-950/92 text-rose-100'
+                }`}
+              >
+                {cravingActionFeedback.text}
+              </div>
+            )}
+            {urgentCraving && (
+              <div
+                role="alert"
+                className={`rounded-2xl border p-3 shadow-2xl backdrop-blur-md space-y-2 ${
+                  urgentCraving.dotColor === 'red'
+                    ? 'border-rose-500/80 bg-rose-950/92 text-rose-50'
+                    : 'border-orange-400/80 bg-orange-950/92 text-orange-50'
+                }`}
+              >
+                <div className="flex items-start gap-2">
+                  <span className="relative mt-1 inline-flex h-2.5 w-2.5 shrink-0">
+                    <span
+                      className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-85 ${urgentCraving.pingClass}`}
+                    />
+                    <span
+                      className={`relative inline-flex h-2.5 w-2.5 rounded-full animate-pulse ${urgentCraving.dotClass}`}
+                    />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-black uppercase tracking-wide flex items-center gap-1.5">
+                      <span>{urgentCraving.icon}</span>
+                      <span>
+                        {urgentCraving.label} · {urgentCraving.stageLabel} ({urgentCraving.points}%)
+                      </span>
+                    </p>
+                    <p className="mt-0.5 text-xs leading-snug opacity-95">
+                      {urgentCraving.promptMessage}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = satisfyAddictionCraving(
+                        activeSave,
+                        urgentCraving.key,
+                        urgentCraving.specificId
+                      );
+                      if (res.error) {
+                        setCravingActionFeedback({ tone: 'err', text: res.error });
+                      } else {
+                        handleUpdateActiveSave(res.nextState);
+                        setCravingActionFeedback({
+                          tone: 'ok',
+                          text: res.message || `Zaspokojono głód: ${urgentCraving.purchaseItemName}.`,
+                        });
+                      }
+                      window.setTimeout(() => setCravingActionFeedback(null), 4000);
+                      gameAudio.playClick();
+                    }}
+                    className={`flex-1 rounded-xl px-3 py-1.5 text-xs font-extrabold text-white transition-colors cursor-pointer ${
+                      urgentCraving.dotColor === 'red'
+                        ? 'bg-rose-600 hover:bg-rose-500'
+                        : 'bg-orange-600 hover:bg-orange-500'
+                    }`}
+                  >
+                    {urgentCraving.actionLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDismissedCravingKeys((prev) =>
+                        prev.includes(urgentCraving.cycleKey)
+                          ? prev
+                          : [...prev.slice(-15), urgentCraving.cycleKey]
+                      );
+                      gameAudio.playClick();
+                    }}
+                    className="rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 px-2.5 py-1.5 text-xs font-bold text-white transition-colors cursor-pointer"
+                  >
+                    Później
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
       {activeSave && (
         <CharacterBubbleSheet
           isOpen={characterBubbleOpen}

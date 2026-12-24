@@ -1,7 +1,13 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Eye, MapPin, ShieldCheck, Sparkles } from 'lucide-react';
+import {
+  computeSyncedCockpitDimensions,
+  resolveCustomVehicleSceneryConfig,
+} from '../game/cars';
 import type { VehicleSeatId } from '../game/hitchhikeAndSeatSystem';
 import { getSeatDisplayName } from '../game/hitchhikeAndSeatSystem';
+import type { CustomVehicleSceneryConfig } from '../game/types';
+import { RealisticAmbientLedStrip } from './AmbientLedEffects';
 
 export interface PassengerCabinOverlayProps {
   carLabel: string;
@@ -16,6 +22,11 @@ export interface PassengerCabinOverlayProps {
   paintHex?: string;
   seatbeltFastened?: boolean;
   customCockpitPhotoUrl?: string | null;
+  customSceneryConfig?: CustomVehicleSceneryConfig | null;
+  customSteeringWheelUrl?: string | null;
+  customGaugeUrl?: string | null;
+  customNaviUrl?: string | null;
+  onOpenAddInterior?: () => void;
   onSwitchToTopDown: () => void;
 }
 
@@ -32,11 +43,52 @@ export const PassengerCabinOverlay: React.FC<PassengerCabinOverlayProps> = ({
   paintHex = '#0f172a',
   seatbeltFastened = false,
   customCockpitPhotoUrl = null,
+  customSceneryConfig = null,
+  customSteeringWheelUrl = null,
+  customGaugeUrl = null,
+  customNaviUrl = null,
+  onOpenAddInterior,
   onSwitchToTopDown,
 }) => {
+  const [infoCollapsed, setInfoCollapsed] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [stageHeightPx, setStageHeightPx] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerHeight : 720
+  );
+
+  useEffect(() => {
+    const el = rootRef.current;
+    const measure = () => {
+      const h = el?.getBoundingClientRect().height;
+      if (h && h > 80) {
+        setStageHeightPx(h);
+      } else if (typeof window !== 'undefined' && window.innerHeight > 80) {
+        setStageHeightPx(window.innerHeight);
+      }
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    let obs: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      obs = new ResizeObserver(measure);
+      obs.observe(el);
+    }
+    return () => {
+      window.removeEventListener('resize', measure);
+      obs?.disconnect();
+    };
+  }, []);
+
   const isRearSeat =
     seatId === 'rear_left' || seatId === 'rear_center' || seatId === 'rear_right';
-  const isFrontRight = seatId === 'front_right';
+  const isFrontSeat = seatId === 'front_right' || seatId === 'driver';
+  const resolvedScenery = resolveCustomVehicleSceneryConfig(customSceneryConfig ?? undefined, null);
+  const dashLayoutCfg = resolvedScenery.dashboardLayout!;
+  const wheelCfg = resolvedScenery.steeringWheel;
+  const gaugeCfg = resolvedScenery.customGauge;
+  const naviCfg = resolvedScenery.customNavi;
+  const ledCfg = resolvedScenery.ambientLed;
+  const syncedDims = computeSyncedCockpitDimensions(stageHeightPx, resolvedScenery);
 
   const accentColor = isChauffeur
     ? '#fbbf24'
@@ -47,7 +99,7 @@ export const PassengerCabinOverlay: React.FC<PassengerCabinOverlayProps> = ({
   const trimBg = isChauffeur ? '#09090b' : '#0b0f17';
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden select-none">
+    <div ref={rootRef} className="pointer-events-none absolute inset-0 z-20 overflow-hidden select-none">
       {/* Subtle windshield / window tint vignette & sun visor */}
       <div
         className="absolute inset-x-0 top-0 h-14 sm:h-16"
@@ -74,46 +126,193 @@ export const PassengerCabinOverlay: React.FC<PassengerCabinOverlayProps> = ({
       />
 
       {/* Top Rearview Mirror + Cabin Header Pill */}
-      <div className="absolute top-2.5 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">
-        <div className="rounded-xl border border-slate-700/80 bg-slate-950/90 px-3 py-1 shadow-xl backdrop-blur-md flex items-center gap-2 text-[10px] font-bold text-slate-100">
-          {isChauffeur ? (
-            <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          ) : (
-            <Eye className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-          )}
-          <span className="truncate max-w-[190px] sm:max-w-[280px]">
-            Wnętrze · {carLabel} ({getSeatDisplayName(seatId)})
-          </span>
-          <span className="font-mono text-emerald-300 tabular-nums shrink-0">
-            {Math.round(Math.abs(speedKmh))} km/h
-          </span>
-          <button
-            type="button"
-            onClick={onSwitchToTopDown}
-            className="pointer-events-auto rounded-lg border border-slate-600 bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[9.5px] font-extrabold text-white cursor-pointer transition-colors shrink-0"
-          >
-            🛰️ 2D z góry
-          </button>
-        </div>
+      <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5">
+        {infoCollapsed ? (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setInfoCollapsed(false)}
+              className="pointer-events-auto rounded-full border border-slate-700/80 bg-slate-950/85 hover:bg-slate-900 px-3 py-1 shadow-xl backdrop-blur-md flex items-center gap-1.5 text-[10px] font-bold text-slate-100 cursor-pointer"
+            >
+              <span>▾</span>
+              <span className="font-mono text-emerald-300 tabular-nums">
+                {Math.round(Math.abs(speedKmh))} km/h
+              </span>
+              <span className="text-slate-300">Pokaż info</span>
+            </button>
+            {onOpenAddInterior && (
+              <button
+                type="button"
+                onClick={onOpenAddInterior}
+                className="pointer-events-auto rounded-full border border-amber-400/60 bg-amber-950/90 hover:bg-amber-900 px-2.5 py-1 text-[10px] font-bold text-amber-200 cursor-pointer shadow-xl"
+              >
+                🎨 Add Interior
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-slate-700/80 bg-slate-950/90 px-3 py-1 shadow-xl backdrop-blur-md flex flex-wrap items-center justify-center gap-2 text-[10px] font-bold text-slate-100">
+            {isChauffeur ? (
+              <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            ) : (
+              <Eye className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            )}
+            <span className="truncate max-w-[160px] sm:max-w-[260px]">
+              Wnętrze · {carLabel} ({getSeatDisplayName(seatId)})
+            </span>
+            <span className="font-mono text-emerald-300 tabular-nums shrink-0">
+              {Math.round(Math.abs(speedKmh))} km/h
+            </span>
+            {onOpenAddInterior && (
+              <button
+                type="button"
+                onClick={onOpenAddInterior}
+                className="pointer-events-auto rounded-lg border border-amber-400/60 bg-amber-950/85 hover:bg-amber-900 px-2 py-0.5 text-[9.5px] font-bold text-amber-200 cursor-pointer transition-colors shrink-0"
+                title="Konfiguruj własny kokpit i elementy w Add Interior"
+              >
+                🎨 Add Interior
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setInfoCollapsed(true)}
+              className="pointer-events-auto rounded-lg border border-slate-600 bg-slate-800 hover:bg-slate-700 px-1.5 py-0.5 text-[9.5px] font-bold text-slate-200 cursor-pointer transition-colors shrink-0"
+              title="Zwiń informacje pasażera"
+            >
+              ▴ Zwiń
+            </button>
+            <button
+              type="button"
+              onClick={onSwitchToTopDown}
+              className="pointer-events-auto rounded-lg border border-slate-600 bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[9.5px] font-extrabold text-white cursor-pointer transition-colors shrink-0"
+            >
+              🛰️ 2D z góry
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Custom cockpit photo underlay if own car has cockpit photo */}
-      {customCockpitPhotoUrl && isFrontRight && (
-        <div className="absolute inset-x-0 bottom-0 h-[185px] sm:h-[210px] overflow-hidden opacity-90">
-          <img
-            src={customCockpitPhotoUrl}
-            alt="Wnętrze kokpitu"
-            className="w-full h-full object-cover object-bottom"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
-        </div>
+      {/* Custom cockpit photo + synchronized wheel/gauge/navi when seated in front of own car */}
+      {customCockpitPhotoUrl && isFrontSeat && (
+        <>
+          <div
+            className="absolute bottom-0 overflow-hidden"
+            style={{
+              left: `${50 + (dashLayoutCfg.xPct ?? 0)}%`,
+              width: `${dashLayoutCfg.widthPct ?? 100}%`,
+              height: `${dashLayoutCfg.heightPct ?? 56}%`,
+              transform: `translate(-50%, ${dashLayoutCfg.yPct ?? 0}%)`,
+              transformOrigin: 'bottom center',
+              WebkitMaskImage:
+                'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.45) 7%, rgba(0,0,0,0.92) 15%, #000 22%, #000 100%)',
+              maskImage:
+                'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.45) 7%, rgba(0,0,0,0.92) 15%, #000 22%, #000 100%)',
+            }}
+          >
+            <img
+              src={customCockpitPhotoUrl}
+              alt="Wnętrze kokpitu"
+              className="w-full h-full object-bottom"
+              style={{
+                objectFit: dashLayoutCfg.objectFit ?? 'cover',
+                filter: isNight ? 'brightness(0.76) contrast(1.06)' : 'brightness(0.95)',
+              }}
+            />
+            {ledCfg?.enabled &&
+              ledCfg.zones
+                .filter((z) => z.enabled)
+                .map((zone) => (
+                  <RealisticAmbientLedStrip
+                    key={zone.id}
+                    zone={zone}
+                    colorHex={ledCfg.colorHex}
+                    colorMode={ledCfg.colorMode}
+                    secondaryColorHex={ledCfg.secondaryColorHex}
+                    tertiaryColorHex={ledCfg.tertiaryColorHex}
+                    mode={ledCfg.mode}
+                    pulseSpeedPct={ledCfg.pulseSpeedPct}
+                    rpmRatio={0}
+                    brightnessPct={ledCfg.brightnessPct}
+                    isNight={isNight}
+                  />
+                ))}
+            <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/90 via-slate-950/45 to-transparent" />
+          </div>
+
+          {customGaugeUrl && gaugeCfg?.enabled && (
+            <div
+              className="pointer-events-none absolute z-25 rounded-xl overflow-hidden border border-white/25 bg-slate-950/90 shadow-2xl"
+              style={{
+                left: `${gaugeCfg.xPct}%`,
+                top: `${gaugeCfg.yPct}%`,
+                width: `${syncedDims.gaugeWidthPx}px`,
+                opacity: Math.max(0.4, (gaugeCfg.opacityPct ?? 96) / 100),
+                transform: 'translate(-50%, -50%)',
+              }}
+            >
+              <img
+                src={customGaugeUrl}
+                alt="Własny licznik"
+                className="w-full object-cover block"
+                style={{ height: `${syncedDims.gaugeHeightPx}px` }}
+              />
+              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-2 py-0.5 flex items-baseline justify-between">
+                <span className="font-mono text-xs font-black text-white tabular-nums">
+                  {Math.round(Math.abs(speedKmh))} <span className="text-[8px] font-semibold text-slate-300">km/h</span>
+                </span>
+                <span className="font-mono text-[9px] font-bold text-emerald-300">P · 0 RPM</span>
+              </div>
+            </div>
+          )}
+
+          {customNaviUrl && naviCfg?.enabled && (
+            <div
+              className="pointer-events-none absolute z-26 rounded-xl overflow-hidden border border-sky-400/50 bg-slate-950/92 shadow-2xl"
+              style={{
+                left: `${naviCfg.xPct}%`,
+                top: `${naviCfg.yPct}%`,
+                width: `${syncedDims.naviWidthPx}px`,
+                opacity: Math.max(0.4, (naviCfg.opacityPct ?? 96) / 100),
+                transform: 'translate(-50%, -50%)',
+              }}
+            >
+              <img
+                src={customNaviUrl}
+                alt="Własna nawigacja"
+                className="w-full object-cover block"
+                style={{ height: `${syncedDims.naviHeightPx}px` }}
+              />
+              {destLabel && (
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-2 py-0.5 text-[8px] font-mono text-sky-200 truncate">
+                  {destLabel}
+                </div>
+              )}
+            </div>
+          )}
+
+          {customSteeringWheelUrl && (resolvedScenery.dashboardOnlyMode || wheelCfg?.enabled) && (
+            <img
+              src={customSteeringWheelUrl}
+              alt="Kierownica"
+              className="pointer-events-none absolute z-27 object-contain drop-shadow-[0_12px_28px_rgba(0,0,0,0.88)]"
+              style={{
+                left: `${wheelCfg?.xPct ?? 31}%`,
+                top: `${wheelCfg?.yPct ?? 81}%`,
+                width: `${syncedDims.wheelPx}px`,
+                height: `${syncedDims.wheelPx}px`,
+                transform: 'translate(-50%, -50%)',
+                filter: isNight ? 'brightness(0.84) contrast(1.06)' : 'brightness(0.96)',
+              }}
+            />
+          )}
+        </>
       )}
 
       {/* Lower Interior Geometry (Rear Seat View vs Front Passenger View) */}
       {(!customCockpitPhotoUrl || isRearSeat) && (
         <div className="absolute inset-x-0 bottom-0 h-[175px] sm:h-[205px] flex flex-col justify-end">
           {/* Subtle paint hood tip visible beyond windshield if sitting in front */}
-          {isFrontRight && (
+          {isFrontSeat && (
             <div
               className="mx-auto w-[62%] max-w-[560px] h-5 rounded-t-[44px] opacity-85 border-t border-white/20"
               style={{

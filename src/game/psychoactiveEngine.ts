@@ -1279,19 +1279,19 @@ export function takePsychoactiveDose(
 
   // Strongly addictive substances hook the player practically after the very first dose
   const singleUseJumpMap: Partial<Record<PsychoactiveId, { bar: number; phys: number; psych: number }>> = {
-    fentanyl: { bar: 58, phys: 60, psych: 56 },
-    crack: { bar: 54, phys: 46, psych: 64 },
-    crystal_meth: { bar: 52, phys: 44, psych: 62 },
-    heroina: { bar: 52, phys: 56, psych: 54 },
-    oksykodon: { bar: 48, phys: 50, psych: 46 },
-    morfina: { bar: 46, phys: 48, psych: 42 },
-    kokaina: { bar: 46, phys: 34, psych: 54 },
-    xanax: { bar: 46, phys: 44, psych: 48 },
-    metadon: { bar: 45, phys: 48, psych: 38 },
-    klonazepam: { bar: 45, phys: 44, psych: 44 },
-    amfetamina: { bar: 45, phys: 34, psych: 52 },
-    diazepam: { bar: 42, phys: 40, psych: 42 },
-    ghb: { bar: 42, phys: 40, psych: 44 },
+    fentanyl: { bar: 76, phys: 78, psych: 74 },
+    heroina: { bar: 74, phys: 74, psych: 72 },
+    crack: { bar: 72, phys: 64, psych: 78 },
+    crystal_meth: { bar: 72, phys: 62, psych: 76 },
+    oksykodon: { bar: 62, phys: 64, psych: 58 },
+    morfina: { bar: 56, phys: 58, psych: 52 },
+    kokaina: { bar: 55, phys: 44, psych: 62 },
+    metadon: { bar: 54, phys: 56, psych: 48 },
+    xanax: { bar: 52, phys: 48, psych: 54 },
+    klonazepam: { bar: 50, phys: 48, psych: 50 },
+    amfetamina: { bar: 48, phys: 40, psych: 56 },
+    diazepam: { bar: 46, phys: 44, psych: 46 },
+    ghb: { bar: 46, phys: 44, psych: 48 },
   };
   const jumpCfg = singleUseJumpMap[substanceId];
   const isStrongAddictive = isStronglyAddictiveSubstance(substanceId);
@@ -1496,6 +1496,7 @@ export function takePsychoactiveDose(
     isHardSubstance: spec.dangerLevel >= 3 || isStrongAddictive,
     isOverdose: triggeredOverdose,
     minJumpLevel: jumpCfg?.bar,
+    itemId: substanceId,
   });
   nextSave = addRes.nextState;
 

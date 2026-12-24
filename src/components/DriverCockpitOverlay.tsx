@@ -1,7 +1,8 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { getAudioChannelGain } from '../game/audioSettings';
 import {
   carHasFactoryDriveModes,
+  computeSyncedCockpitDimensions,
   getCarAdasCapabilities,
   getCarAmbientLightingCapabilities,
   OwnedCar,
@@ -82,6 +83,9 @@ export interface DriverCockpitOverlayProps {
   customMirrorLeftUrl?: string | null;
   customMirrorRightUrl?: string | null;
   customMirrorCenterUrl?: string | null;
+  customSteeringWheelUrl?: string | null;
+  customGaugeUrl?: string | null;
+  customNaviUrl?: string | null;
   leftMirrorCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
   centerMirrorCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
   rightMirrorCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
@@ -110,6 +114,7 @@ export interface DriverCockpitOverlayProps {
     immobilized: boolean;
   } | null;
   currentDate?: string;
+  onOpenAddInterior?: () => void;
 }
 
 interface BrandCockpitProfile {
@@ -742,6 +747,9 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   customMirrorLeftUrl = null,
   customMirrorRightUrl = null,
   customMirrorCenterUrl = null,
+  customSteeringWheelUrl = null,
+  customGaugeUrl = null,
+  customNaviUrl = null,
   leftMirrorCanvasRef,
   centerMirrorCanvasRef,
   rightMirrorCanvasRef,
@@ -755,7 +763,12 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   onToggleCompanionMenu,
   crashAlert = null,
   currentDate,
+  onOpenAddInterior,
 }) => {
+  const overlayContainerRef = useRef<HTMLDivElement | null>(null);
+  const [overlayHeightPx, setOverlayHeightPx] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerHeight : 720
+  );
   const resolvedHasDriveModes = hasDriveModes ?? carHasFactoryDriveModes(car);
   const ambientCaps = getCarAmbientLightingCapabilities(car);
   const resolvedScenery = resolveCustomVehicleSceneryConfig(customSceneryConfig ?? undefined, car);
@@ -795,6 +808,29 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
   // Acoustic ISA warning chime (throttled every 3.5s when exceeding Polish speed limit)
   const lastIsaBeepRef = useRef<number>(0);
+  useEffect(() => {
+    const el = overlayContainerRef.current;
+    const measure = () => {
+      const h = el?.getBoundingClientRect().height;
+      if (h && h > 80) {
+        setOverlayHeightPx(h);
+      } else if (typeof window !== 'undefined' && window.innerHeight > 80) {
+        setOverlayHeightPx(window.innerHeight);
+      }
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    let obs: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      obs = new ResizeObserver(measure);
+      obs.observe(el);
+    }
+    return () => {
+      window.removeEventListener('resize', measure);
+      obs?.disconnect();
+    };
+  }, [customCockpitPhotoUrl, cameraViewMode]);
+
   useEffect(() => {
     if (!isOverSpeedLimit) return;
     const now = performance.now();
@@ -1131,8 +1167,30 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
   // Custom Uploaded Cockpit Scenery Photo Mode (real uploaded photo integrated over live 3D road windshield)
   if (customCockpitPhotoUrl && cameraViewMode === 'cockpit') {
+    const dashLayoutCfg = resolvedScenery.dashboardLayout ?? {
+      widthPct: 100,
+      heightPct: 56,
+      xPct: 0,
+      yPct: 0,
+      objectFit: 'cover' as const,
+    };
+    const wheelCfg = resolvedScenery.steeringWheel;
+    const gaugeCfg = resolvedScenery.customGauge;
+    const naviCfg = resolvedScenery.customNavi;
+    const maxWheelRot = wheelCfg?.maxRotationDeg ?? 270;
+    const steeringWheelRotDeg = Math.max(
+      -maxWheelRot,
+      Math.min(maxWheelRot, clampedSteer * (maxWheelRot / 38))
+    );
+    const syncedDims = computeSyncedCockpitDimensions(overlayHeightPx, resolvedScenery);
     const cockpitHeightPct = Math.round(
-      Math.max(46, Math.min(68, 56 + hOff * 1.8 - pDeg * 1.1 + (zoomClamped - 1) * 14))
+      Math.max(
+        28,
+        Math.min(
+          84,
+          (dashLayoutCfg.heightPct ?? 56) + hOff * 1.8 - pDeg * 1.1 + (zoomClamped - 1) * 14
+        )
+      )
     );
     const customMirrors = resolvedScenery.mirrors!;
     const customMmi = resolvedScenery.mmiScreen!;
@@ -1155,7 +1213,10 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
           : 'MMI';
 
     return (
-      <div className="pointer-events-none absolute inset-0 z-20 select-none overflow-hidden">
+      <div
+        ref={overlayContainerRef}
+        className="pointer-events-none absolute inset-0 z-20 select-none overflow-hidden"
+      >
         {renderTopDigitalCluster(false)}
         {/* Top Windshield Alert Badges (ISA / Speed / Radar / FCW) */}
         {(adas.hasIsaTsr || fcwWarning || evasiveActive || popsBangsActive) && (
@@ -1346,12 +1407,14 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
           </div>
         )}
 
-        {/* Uploaded Cockpit Photo Anchored at Bottom with Feathered Top Blend + Customized Interior Ambient LEDs */}
+        {/* Uploaded Cockpit Photo Anchored at Bottom with Exact Per-Vehicle Layout + Customized Interior Ambient LEDs */}
         <div
-          className="absolute inset-x-0 bottom-0 overflow-hidden transition-transform duration-100"
+          className="absolute bottom-0 overflow-hidden transition-transform duration-100"
           style={{
+            left: `${50 + (dashLayoutCfg.xPct ?? 0)}%`,
+            width: `${dashLayoutCfg.widthPct ?? 100}%`,
             height: `${cockpitHeightPct}%`,
-            transform: `translateY(${Math.round(dashShiftY * 0.5)}px) scale(${Math.max(1, dashScale)}) rotate(${(clampedSteer * 0.035).toFixed(2)}deg)`,
+            transform: `translate(-50%, calc(${dashLayoutCfg.yPct ?? 0}% + ${Math.round((dashShiftY - 4) * 0.5)}px)) scale(${Math.max(1, dashScale)}) rotate(${(clampedSteer * 0.035).toFixed(2)}deg)`,
             transformOrigin: 'bottom center',
             WebkitMaskImage:
               'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.45) 7%, rgba(0,0,0,0.92) 15%, #000 22%, #000 100%)',
@@ -1362,8 +1425,9 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
           <img
             src={customCockpitPhotoUrl}
             alt={`Kokpit ${car.config.brand} ${car.config.modelName}`}
-            className="w-full h-full object-cover object-bottom"
+            className="w-full h-full object-bottom"
             style={{
+              objectFit: dashLayoutCfg.objectFit ?? 'cover',
               filter: isNight ? 'brightness(0.76) contrast(1.06)' : 'brightness(0.95)',
             }}
           />
@@ -1390,6 +1454,84 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
 
           <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/95 via-slate-950/55 to-transparent" />
         </div>
+
+        {/* Custom Uploaded Gauge Cluster (Licznik) */}
+        {customGaugeUrl && gaugeCfg?.enabled && (
+          <div
+            className="pointer-events-none absolute z-25 rounded-xl overflow-hidden border border-white/25 bg-slate-950/90 shadow-2xl"
+            style={{
+              left: `${gaugeCfg.xPct}%`,
+              top: `${gaugeCfg.yPct}%`,
+              width: `${syncedDims.gaugeWidthPx}px`,
+              opacity: Math.max(0.4, (gaugeCfg.opacityPct ?? 96) / 100),
+              transform: 'translate(-50%, -50%)',
+            }}
+          >
+            <img
+              src={customGaugeUrl}
+              alt="Własny licznik"
+              className="w-full object-cover block"
+              style={{ height: `${syncedDims.gaugeHeightPx}px` }}
+            />
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-2 py-0.5 flex items-baseline justify-between">
+              <span className="font-mono text-xs font-black text-white tabular-nums">
+                {Math.round(Math.abs(speedKmh))} <span className="text-[8px] font-semibold text-slate-300">km/h</span>
+              </span>
+              <span className="font-mono text-[9px] font-bold text-emerald-300">
+                {gear} · {Math.round(rpm)} RPM
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Custom Uploaded Navigation Screen (Nawigacja) */}
+        {customNaviUrl && naviCfg?.enabled && (
+          <div
+            onClick={onOpenInfotainment}
+            title="Kliknij ekran nawigacji, aby otworzyć multimedia i ustawienia"
+            className="pointer-events-auto cursor-pointer absolute z-26 rounded-xl overflow-hidden border border-sky-400/50 bg-slate-950/92 shadow-2xl hover:brightness-110 transition-all"
+            style={{
+              left: `${naviCfg.xPct}%`,
+              top: `${naviCfg.yPct}%`,
+              width: `${syncedDims.naviWidthPx}px`,
+              opacity: Math.max(0.4, (naviCfg.opacityPct ?? 96) / 100),
+              transform: 'translate(-50%, -50%)',
+            }}
+          >
+            <img
+              src={customNaviUrl}
+              alt="Własna nawigacja"
+              className="w-full object-cover block"
+              style={{ height: `${syncedDims.naviHeightPx}px` }}
+            />
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-2 py-0.5 flex items-center justify-between text-[8px] font-mono">
+              <span className="text-sky-200 font-semibold truncate max-w-[115px]">
+                {destinationLabel || roadLabel}
+              </span>
+              <span className="text-emerald-300 font-bold shrink-0">
+                {activeLimit} km/h
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Separate Uploaded Rotating Steering Wheel (Sama deska + osobna kierownica) */}
+        {customSteeringWheelUrl &&
+          (resolvedScenery.dashboardOnlyMode || wheelCfg?.enabled) && (
+            <img
+              src={customSteeringWheelUrl}
+              alt="Kierownica"
+              className="pointer-events-none absolute z-27 object-contain drop-shadow-[0_12px_28px_rgba(0,0,0,0.88)] transition-transform duration-75"
+              style={{
+                left: `${wheelCfg?.xPct ?? 31}%`,
+                top: `${wheelCfg?.yPct ?? 81}%`,
+                width: `${syncedDims.wheelPx}px`,
+                height: `${syncedDims.wheelPx}px`,
+                transform: `translate(-50%, -50%) rotate(${steeringWheelRotDeg.toFixed(1)}deg)`,
+                filter: isNight ? 'brightness(0.84) contrast(1.06)' : 'brightness(0.96)',
+              }}
+            />
+          )}
 
         {/* Clickable Custom MMI Screen Overlay */}
         {customMmi.enabled && (
@@ -1603,6 +1745,17 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                 className="px-2 py-0.5 rounded border border-sky-500/40 bg-sky-950/70 text-sky-300 text-[9px] font-semibold cursor-pointer shrink-0 truncate max-w-[110px]"
               >
                 {destinationLabel || roadLabel}
+              </button>
+            )}
+
+            {onOpenAddInterior && !isMordExam && (
+              <button
+                type="button"
+                onClick={onOpenAddInterior}
+                title="Konfiguruj własny kokpit i elementy w Add Interior"
+                className="px-2 py-0.5 rounded border border-amber-400/60 bg-amber-950/80 hover:bg-amber-900/90 text-amber-200 text-[9px] font-bold cursor-pointer shrink-0"
+              >
+                🎨 Add Interior
               </button>
             )}
           </div>

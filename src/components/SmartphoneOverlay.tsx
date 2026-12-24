@@ -5,6 +5,7 @@ import {
   BatteryLow,
   BatteryMedium,
   BatteryWarning,
+  Briefcase,
   BriefcaseBusiness,
   Building2,
   Calculator,
@@ -104,6 +105,7 @@ import { CasinoView } from './CasinoView';
 import { TradingView } from './TradingView';
 import { StolenVictimPhoneModal } from './StolenVictimPhoneModal';
 import { PhoneUberDriverApp } from './phone/PhoneUberDriverApp';
+import { PhoneUberRiderApp } from './phone/PhoneUberRiderApp';
 import { PhoneDatingPortalApp } from './phone/PhoneDatingPortalApp';
 import { getUnreadDatingMatchesCount } from '../game/datingPortal';
 import { CarRentalHostModal } from './CarRentalHostModal';
@@ -111,6 +113,8 @@ import { ensureP2PRentalState } from '../game/p2pCarRentalEngine';
 import { PhonePlayStoreApp, PlayStoreAppEntry } from './phone/PhonePlayStoreApp';
 import { PhonePropertiesApp } from './phone/PhonePropertiesApp';
 import { PhoneMyCompanyApp } from './phone/PhoneMyCompanyApp';
+import { PhoneWorkApp } from './phone/PhoneWorkApp';
+import { getOlxActiveEmployments } from '../game/olxWorkShift';
 import { getBusinessObligationsSummary } from '../game/businessCompliance';
 import { computePsychoactiveSceneFx } from '../game/psychoactiveVisuals';
 import { PsychoactiveSceneFxLayer } from './PsychoactiveSceneFxLayer';
@@ -134,6 +138,7 @@ export type PhoneAppId =
   | 'autoshare'
   | 'properties'
   | 'my_company'
+  | 'work'
   | 'store'
   | 'weather'
   | 'calculator'
@@ -229,6 +234,12 @@ const APP_GRID: Array<{
     tileBg: 'bg-gradient-to-br from-emerald-600 to-teal-900 text-white border border-emerald-400/45',
   },
   {
+    id: 'work',
+    label: 'WORK',
+    icon: Briefcase,
+    tileBg: 'bg-gradient-to-br from-indigo-600 to-slate-900 text-white border border-indigo-400/50',
+  },
+  {
     id: 'uber',
     label: 'Uber',
     icon: Car,
@@ -296,6 +307,7 @@ const CORE_SYSTEM_APP_IDS = new Set<PhoneAppId>([
   'weather',
   'properties',
   'my_company',
+  'work',
   'playstore',
 ]);
 
@@ -381,7 +393,7 @@ const PLAY_STORE_CATALOG: PlayStoreAppEntry[] = [
     developer: 'Uber Technologies',
     category: 'moto_urzedy',
     categoryLabel: 'Transport',
-    description: 'Przyjmuj zlecenia przewozu pasażerów i zarabiaj jako kierowca.',
+    description: 'Zamawiaj przejazdy (UberX, Comfort, Pet, XL, Green, Black) lub pracuj jako kierowca.',
     sizeMb: '61 MB',
     rating: '4.5',
     downloads: '500 mln+',
@@ -475,6 +487,7 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
   const [storeInitialTab, setStoreInitialTab] = useState<'shop' | 'service'>('shop');
   const [browserInitialSite, setBrowserInitialSite] = useState<string | null>(null);
   const [playStoreHighlightApp, setPlayStoreHighlightApp] = useState<string | null>(null);
+  const [uberAppMode, setUberAppMode] = useState<'rider' | 'driver'>('rider');
   const [openVictimPhoneOverlay, setOpenVictimPhoneOverlay] = useState(false);
 
   // Minimized live floating window drag position
@@ -805,8 +818,12 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
     Array.isArray(save.installedPhoneApps) ? save.installedPhoneApps : []
   );
 
-  const isPhoneAppInstalled = (appId: PhoneAppId): boolean =>
-    CORE_SYSTEM_APP_IDS.has(appId) || installedOptionalApps.has(appId);
+  const isPlayerEmployed = getOlxActiveEmployments(save).length > 0;
+
+  const isPhoneAppInstalled = (appId: PhoneAppId): boolean => {
+    if (appId === 'work') return isPlayerEmployed;
+    return CORE_SYSTEM_APP_IDS.has(appId) || installedOptionalApps.has(appId);
+  };
 
   const openAppOrPlayStore = (appId: PhoneAppId, mode: 'push' | 'home' | 'back' = appId === 'home' ? 'home' : 'push') => {
     if (appId !== 'home' && !isPhoneAppInstalled(appId)) {
@@ -1703,6 +1720,14 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
           />
         )}
 
+        {activeApp === 'work' && (
+          <PhoneWorkApp
+            save={save}
+            onUpdateSave={onUpdateSave}
+            onOpenOlxJobs={() => navigateAppWithHardwarePerf('olx', 'push')}
+          />
+        )}
+
         {activeApp === 'browser' && (
           <PhoneBrowserShowroomApp
             save={save}
@@ -1716,6 +1741,7 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
             }}
             onOpenUberApp={() => {
               setBrowserInitialSite(null);
+              setUberAppMode('driver');
               openAppOrPlayStore('uber', 'push');
             }}
           />
@@ -1766,21 +1792,43 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
             }}
           />
         )}
-        {activeApp === 'uber' && (
-          <PhoneUberDriverApp
-            save={save}
-            onUpdateSave={onUpdateSave}
-            onClosePhone={handleClosePhone}
-            onOpenDriverPortal={() => {
-              setBrowserInitialSite('__uberdrive__');
-              navigateAppWithHardwarePerf('browser', 'push');
-            }}
-            onOpenUberCarRental={() => {
-              setBrowserInitialSite('__autolokale_uber__');
-              navigateAppWithHardwarePerf('browser', 'push');
-            }}
-          />
-        )}
+        {activeApp === 'uber' &&
+          (uberAppMode === 'rider' ? (
+            <PhoneUberRiderApp
+              save={save}
+              theme={theme}
+              onMinimizePhone={() => onToggleMinimized(true)}
+              onSwitchToDriverMode={() => setUberAppMode('driver')}
+            />
+          ) : (
+            <div className="flex h-full flex-col overflow-hidden">
+              <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-black px-3 py-1.5 text-[11px] font-bold text-white">
+                <span className="tracking-tight">Uber Driver</span>
+                <button
+                  type="button"
+                  onClick={() => setUberAppMode('rider')}
+                  className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-black text-black hover:bg-neutral-200 cursor-pointer"
+                >
+                  Wróć do Pasażera
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <PhoneUberDriverApp
+                  save={save}
+                  onUpdateSave={onUpdateSave}
+                  onClosePhone={handleClosePhone}
+                  onOpenDriverPortal={() => {
+                    setBrowserInitialSite('__uberdrive__');
+                    navigateAppWithHardwarePerf('browser', 'push');
+                  }}
+                  onOpenUberCarRental={() => {
+                    setBrowserInitialSite('__autolokale_uber__');
+                    navigateAppWithHardwarePerf('browser', 'push');
+                  }}
+                />
+              </div>
+            </div>
+          ))}
         {activeApp === 'uberfood' && (
           <PhoneUberFoodApp save={save} onUpdateSave={onUpdateSave} />
         )}

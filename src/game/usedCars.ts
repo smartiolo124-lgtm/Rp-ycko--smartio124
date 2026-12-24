@@ -27,7 +27,8 @@ export type VehicleOriginType =
   | 'Import — Szwajcaria'
   | 'Import — Belgia'
   | 'Import — Holandia'
-  | 'Import — Włochy';
+  | 'Import — Włochy'
+  | 'Import — USA';
 
 export interface VehicleFault {
   id: string;

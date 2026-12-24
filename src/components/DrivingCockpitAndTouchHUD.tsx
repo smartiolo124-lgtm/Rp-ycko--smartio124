@@ -2075,10 +2075,14 @@ export interface DrivingBottomCockpitDockProps {
   hasAutoLights?: boolean;
   lightsMissingViolation?: boolean;
   onCycleHeadlights?: () => void;
+  turnSignal?: 'left' | 'right' | null;
+  hazardActive?: boolean;
+  onToggleTurnSignal?: (dir: 'left' | 'right' | 'hazard') => void;
   techPct?: number;
   backpackCount?: number;
   onOpenBackpack?: () => void;
   onOpenGps?: () => void;
+  onToggleAutopilot?: () => void;
   isAutopilotActive?: boolean;
   destLabel?: string | null;
   radioLabel?: string;
@@ -2117,6 +2121,7 @@ export interface DrivingBottomCockpitDockProps {
   onToggleSeatbelt?: () => void;
   carMeetAppeal?: CarMeetAppealSummary | null;
   currentDate?: string;
+  onOpenAddInterior?: () => void;
 }
 
 export type DashboardWarningId =
@@ -2470,10 +2475,14 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   hasAutoLights = false,
   lightsMissingViolation = false,
   onCycleHeadlights,
+  turnSignal = null,
+  hazardActive = false,
+  onToggleTurnSignal,
   techPct,
   backpackCount = 0,
   onOpenBackpack,
   onOpenGps,
+  onToggleAutopilot,
   isAutopilotActive = false,
   destLabel,
   radioLabel = 'Radio',
@@ -2508,6 +2517,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   onToggleSeatbelt,
   carMeetAppeal = null,
   currentDate,
+  onOpenAddInterior,
 }) => {
   const dashWarnings = computeVehicleDashboardWarnings({
     car,
@@ -2524,6 +2534,7 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   });
   const [toolsDrawerOpen, setToolsDrawerOpen] = useState(false);
   const [throttleMenuOpen, setThrottleMenuOpen] = useState(false);
+  const [autopilotWidgetCollapsed, setAutopilotWidgetCollapsed] = useState(false);
   const activeThrottleMode: ThrottleResponseMode =
     controlsSettings?.throttleResponse ?? 'high';
   const activeThrottleMeta = THROTTLE_RESPONSE_META[activeThrottleMode];
@@ -3112,6 +3123,50 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           </button>
         )}
 
+        {onToggleTurnSignal && (
+          <div className="inline-flex items-center gap-1" role="group" aria-label="Kierunkowskazy">
+            <button
+              type="button"
+              onClick={() => onToggleTurnSignal('left')}
+              title="Lewy kierunkowskaz [Q]"
+              className={`h-8 inline-flex items-center gap-1 px-2 text-[10.5px] font-black whitespace-nowrap ${autoBtnBase} ${
+                turnSignal === 'left' || hazardActive
+                  ? 'border-amber-400 bg-amber-500/25 text-amber-300 animate-pulse'
+                  : 'border-white/[0.11] bg-[#171c26] text-slate-300'
+              }`}
+            >
+              <span>◀</span>
+              <span className="text-[9px] font-mono opacity-80">Q</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleTurnSignal('hazard')}
+              title="Światła awaryjne [H]"
+              className={`h-8 inline-flex items-center gap-1 px-2 text-[10.5px] font-black whitespace-nowrap ${autoBtnBase} ${
+                hazardActive
+                  ? 'border-rose-400 bg-rose-600/90 text-white animate-pulse'
+                  : 'border-white/[0.11] bg-[#171c26] text-slate-300'
+              }`}
+            >
+              <span>⚠</span>
+              <span className="text-[9px] font-mono opacity-80">H</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleTurnSignal('right')}
+              title="Prawy kierunkowskaz [R]"
+              className={`h-8 inline-flex items-center gap-1 px-2 text-[10.5px] font-black whitespace-nowrap ${autoBtnBase} ${
+                turnSignal === 'right' || hazardActive
+                  ? 'border-amber-400 bg-amber-500/25 text-amber-300 animate-pulse'
+                  : 'border-white/[0.11] bg-[#171c26] text-slate-300'
+              }`}
+            >
+              <span className="text-[9px] font-mono opacity-80">R</span>
+              <span>▶</span>
+            </button>
+          </div>
+        )}
+
         <button
           type="button"
           onClick={onToggleEngine}
@@ -3263,6 +3318,21 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           >
             <Monitor className="w-3.5 h-3.5 shrink-0" />
             <span>Ekran MMI</span>
+          </button>
+        )}
+
+        {onOpenAddInterior && (
+          <button
+            type="button"
+            onClick={() => {
+              setToolsDrawerOpen(false);
+              onOpenAddInterior();
+            }}
+            title="Skonfiguruj własny kokpit, kierownicę, licznik i nawigację (Add Interior)"
+            className={`h-8 inline-flex items-center gap-1.5 border-amber-400/55 bg-amber-950/80 hover:bg-amber-900/90 px-2.5 text-[10.5px] font-bold text-amber-200 whitespace-nowrap ${autoBtnBase}`}
+          >
+            <span>🎨</span>
+            <span>Add Interior</span>
           </button>
         )}
 
@@ -3522,6 +3592,21 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                 <span>2D</span>
               </button>
 
+              {onOpenAddInterior && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsDrawerOpen(false);
+                    onOpenAddInterior();
+                  }}
+                  title="Konfiguruj własne wnętrze i kokpit (Add Interior)"
+                  className="h-6.5 sm:h-8 px-1.5 sm:px-2 rounded-xl inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-black tracking-tight border border-amber-400/50 bg-amber-950/75 hover:bg-amber-900/90 text-amber-200 transition-all active:scale-95 cursor-pointer whitespace-nowrap"
+                >
+                  <span>🎨</span>
+                  <span className="hidden sm:inline">Interior</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -3575,58 +3660,197 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                 </button>
               )}
             </div>
+
+            {onToggleTurnSignal && (
+              <div
+                className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-white/[0.18] px-1.5 py-0.5 sm:px-2 sm:py-1 backdrop-blur-md shadow-[0_8px_22px_rgba(0,0,0,0.6)] ring-1 ring-black/45"
+                style={{ backgroundColor: `rgba(10, 14, 21, ${Math.max(0.76, btnOpacity)})` }}
+                role="group"
+                aria-label="Kierunkowskazy i światła awaryjne"
+              >
+                <button
+                  type="button"
+                  onClick={() => onToggleTurnSignal('left')}
+                  title="Lewy kierunkowskaz [Q]"
+                  aria-label="Lewy kierunkowskaz"
+                  aria-pressed={turnSignal === 'left'}
+                  className={`h-6.5 sm:h-7.5 px-2 sm:px-2.5 rounded-full border inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-black transition-all active:scale-95 cursor-pointer select-none ${
+                    turnSignal === 'left' || hazardActive
+                      ? 'border-amber-300 bg-amber-500/30 text-amber-200 animate-pulse shadow-[0_0_12px_rgba(245,158,11,0.55)]'
+                      : 'border-white/15 bg-white/[0.04] text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.7]" />
+                  <span className="hidden sm:inline text-[9px] font-mono opacity-80">Q</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onToggleTurnSignal('hazard')}
+                  title="Światła awaryjne [H]"
+                  aria-label="Światła awaryjne"
+                  aria-pressed={hazardActive}
+                  className={`h-6.5 sm:h-7.5 px-2 sm:px-2.5 rounded-full border inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-black transition-all active:scale-95 cursor-pointer select-none ${
+                    hazardActive
+                      ? 'border-rose-300 bg-rose-600 text-white animate-pulse shadow-[0_0_14px_rgba(244,63,94,0.65)]'
+                      : 'border-rose-400/40 bg-rose-950/50 text-rose-200 hover:bg-rose-900/60'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-none stroke-current"
+                    strokeWidth="2.3"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 4L3.5 19.5h17L12 4z" />
+                    <path d="M12 9.5L7.5 17.5h9L12 9.5z" strokeWidth="1.6" />
+                  </svg>
+                  <span className="hidden sm:inline text-[9px] font-mono opacity-85">H</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onToggleTurnSignal('right')}
+                  title="Prawy kierunkowskaz [R]"
+                  aria-label="Prawy kierunkowskaz"
+                  aria-pressed={turnSignal === 'right'}
+                  className={`h-6.5 sm:h-7.5 px-2 sm:px-2.5 rounded-full border inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-black transition-all active:scale-95 cursor-pointer select-none ${
+                    turnSignal === 'right' || hazardActive
+                      ? 'border-amber-300 bg-amber-500/30 text-amber-200 animate-pulse shadow-[0_0_12px_rgba(245,158,11,0.55)]'
+                      : 'border-white/15 bg-white/[0.04] text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="hidden sm:inline text-[9px] font-mono opacity-80">R</span>
+                  <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.7]" />
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
         {/* PRIMARY TOUCH CONTROLS ROW (Dedicated full-width bottom row on phones; unwrapped into outer row on sm+) */}
         <div className="order-2 sm:contents pointer-events-none flex w-full items-end justify-between gap-2">
-          {/* BOTTOM-LEFT: Circular Steering Controls (< >) */}
-          <div className="sm:order-1 pointer-events-auto flex items-center gap-1.5 sm:gap-2 touch-none shrink-0">
-            <button
-              type="button"
-              {...bindMultiTouchButton('left')}
-              aria-label="Skręć w lewo"
-              style={{
-                width: steerSizePx,
-                height: steerSizePx,
-                backgroundColor: touchState.left
-                  ? 'rgba(37, 99, 235, 0.85)'
-                  : `rgba(12, 16, 23, ${Math.max(0.55, btnOpacity)})`,
-                touchAction: 'none',
-                userSelect: 'none',
-                WebkitUserSelect: 'none',
-              }}
-              className={`rounded-full border flex items-center justify-center backdrop-blur-md transition-transform duration-100 cursor-pointer select-none shadow-[0_6px_18px_rgba(0,0,0,0.6)] ring-1 ring-black/45 ${
-                touchState.left
-                  ? 'border-sky-300 text-white scale-95 shadow-[0_0_18px_rgba(56,189,248,0.6)]'
-                  : 'border-white/35 text-white hover:border-white/55'
-              }`}
-            >
-              <ChevronLeft className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.7] drop-shadow" />
-            </button>
+          {/* BOTTOM-LEFT: Collapsible Autopilot Control + Circular Steering Controls (< >) */}
+          <div className="sm:order-1 pointer-events-auto flex flex-col items-start gap-1.5 touch-none shrink-0">
+            {(onToggleAutopilot || onOpenGps) && (
+              <div
+                className={`rounded-xl border backdrop-blur-md shadow-[0_6px_18px_rgba(0,0,0,0.55)] ring-1 ring-black/45 overflow-hidden transition-all duration-150 ${
+                  isAutopilotActive
+                    ? 'border-emerald-400/75 bg-emerald-950/85 text-emerald-50 shadow-[0_0_16px_rgba(16,185,129,0.35)]'
+                    : 'border-white/25 bg-slate-950/85 text-slate-100'
+                }`}
+              >
+                {autopilotWidgetCollapsed ? (
+                  <button
+                    type="button"
+                    onClick={() => setAutopilotWidgetCollapsed(false)}
+                    title="Rozwiń panel autopilota"
+                    aria-label="Rozwiń panel autopilota"
+                    aria-expanded={false}
+                    className="flex items-center gap-1.5 px-2.5 py-1 text-[10px] sm:text-[11px] font-bold tracking-wide uppercase hover:bg-white/10 transition-colors cursor-pointer select-none"
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isAutopilotActive
+                          ? 'bg-emerald-400 animate-pulse shadow-[0_0_6px_rgba(52,211,153,0.9)]'
+                          : 'bg-slate-400'
+                      }`}
+                    />
+                    <span>{isAutopilotActive ? 'Autopilot ON' : 'Autopilot'}</span>
+                    <ChevronUp className="w-3.5 h-3.5 opacity-80" />
+                  </button>
+                ) : (
+                  <div className="flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => (onToggleAutopilot ?? onOpenGps)?.()}
+                      title={
+                        isAutopilotActive
+                          ? 'Wyłącz autopilota i przejmij sterowanie'
+                          : 'Włącz autopilota (auto jedzie samo aż go wyłączysz)'
+                      }
+                      aria-pressed={isAutopilotActive}
+                      className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-extrabold tracking-wide transition-all active:scale-[0.97] cursor-pointer select-none ${
+                        isAutopilotActive
+                          ? 'bg-emerald-500/25 text-emerald-100 hover:bg-emerald-500/35'
+                          : 'hover:bg-white/10 text-slate-100'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          isAutopilotActive
+                            ? 'bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.95)]'
+                            : 'bg-sky-400/80'
+                        }`}
+                      />
+                      <Navigation className="w-3.5 h-3.5 shrink-0" />
+                      <span className="whitespace-nowrap">
+                        {isAutopilotActive ? 'Wyłącz autopilota' : 'Włącz autopilota'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAutopilotWidgetCollapsed(true)}
+                      title="Zwiń"
+                      aria-label="Zwiń panel autopilota"
+                      aria-expanded={true}
+                      className="px-1.5 py-1.5 border-l border-white/15 text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer select-none"
+                    >
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
-            <button
-              type="button"
-              {...bindMultiTouchButton('right')}
-              aria-label="Skręć w prawo"
-              style={{
-                width: steerSizePx,
-                height: steerSizePx,
-                backgroundColor: touchState.right
-                  ? 'rgba(37, 99, 235, 0.85)'
-                  : `rgba(12, 16, 23, ${Math.max(0.55, btnOpacity)})`,
-                touchAction: 'none',
-                userSelect: 'none',
-                WebkitUserSelect: 'none',
-              }}
-              className={`rounded-full border flex items-center justify-center backdrop-blur-md transition-transform duration-100 cursor-pointer select-none shadow-[0_6px_18px_rgba(0,0,0,0.6)] ring-1 ring-black/45 ${
-                touchState.right
-                  ? 'border-sky-300 text-white scale-95 shadow-[0_0_18px_rgba(56,189,248,0.6)]'
-                  : 'border-white/35 text-white hover:border-white/55'
-              }`}
-            >
-              <ChevronRight className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.7] drop-shadow" />
-            </button>
+            <div className="flex items-center gap-1.5 sm:gap-2 touch-none">
+              <button
+                type="button"
+                {...bindMultiTouchButton('left')}
+                aria-label="Skręć w lewo"
+                style={{
+                  width: steerSizePx,
+                  height: steerSizePx,
+                  backgroundColor: touchState.left
+                    ? 'rgba(37, 99, 235, 0.85)'
+                    : `rgba(12, 16, 23, ${Math.max(0.55, btnOpacity)})`,
+                  touchAction: 'none',
+                  userSelect: 'none',
+                  WebkitUserSelect: 'none',
+                }}
+                className={`rounded-full border flex items-center justify-center backdrop-blur-md transition-transform duration-100 cursor-pointer select-none shadow-[0_6px_18px_rgba(0,0,0,0.6)] ring-1 ring-black/45 ${
+                  touchState.left
+                    ? 'border-sky-300 text-white scale-95 shadow-[0_0_18px_rgba(56,189,248,0.6)]'
+                    : 'border-white/35 text-white hover:border-white/55'
+                }`}
+              >
+                <ChevronLeft className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.7] drop-shadow" />
+              </button>
+
+              <button
+                type="button"
+                {...bindMultiTouchButton('right')}
+                aria-label="Skręć w prawo"
+                style={{
+                  width: steerSizePx,
+                  height: steerSizePx,
+                  backgroundColor: touchState.right
+                    ? 'rgba(37, 99, 235, 0.85)'
+                    : `rgba(12, 16, 23, ${Math.max(0.55, btnOpacity)})`,
+                  touchAction: 'none',
+                  userSelect: 'none',
+                  WebkitUserSelect: 'none',
+                }}
+                className={`rounded-full border flex items-center justify-center backdrop-blur-md transition-transform duration-100 cursor-pointer select-none shadow-[0_6px_18px_rgba(0,0,0,0.6)] ring-1 ring-black/45 ${
+                  touchState.right
+                    ? 'border-sky-300 text-white scale-95 shadow-[0_0_18px_rgba(56,189,248,0.6)]'
+                    : 'border-white/35 text-white hover:border-white/55'
+                }`}
+              >
+                <ChevronRight className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.7] drop-shadow" />
+              </button>
+            </div>
           </div>
 
           {/* BOTTOM-RIGHT: Compact Gearbox Capsule + Vertical Pedals (Hamulec & Gaz) */}
@@ -3910,6 +4134,8 @@ export interface TopCarSpeedometerClusterProps {
   speedLimitKmh?: number;
   headlightsMode?: 'off' | 'drl' | 'low';
   lightsMissingViolation?: boolean;
+  turnSignal?: 'left' | 'right' | null;
+  hazardActive?: boolean;
   activeModeLabel?: string;
   activeModeAccentHex?: string;
   roadBadge?: string;
@@ -3942,6 +4168,8 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
   speedLimitKmh = 50,
   headlightsMode = 'low',
   lightsMissingViolation = false,
+  turnSignal = null,
+  hazardActive = false,
   activeModeLabel,
   activeModeAccentHex,
   onClickSpeedLimit,
@@ -4013,6 +4241,71 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
   const isFuelReserve = fuelPct <= 15;
   const isElectricVeh = Boolean(car.motoSpec?.isElectric || physSpec?.isElectric);
 
+  // Realistic turbo boost calculation (bar): vacuum (-0.6) at idle up to peak boost by power class
+  const hpNow = car.config?.hp || 120;
+  const engineLbl = (car.config?.engineLabel || '').toLowerCase();
+  const isBiturboOrHigh =
+    hpNow >= 480 ||
+    engineLbl.includes('biturbo') ||
+    engineLbl.includes('twinturbo') ||
+    engineLbl.includes('amg') ||
+    engineLbl.includes('rs') ||
+    engineLbl.includes('gt3') ||
+    engineLbl.includes('m ');
+  const maxBoostBar = isElectricVeh
+    ? 0
+    : hpNow >= 620
+      ? 2.2
+      : isBiturboOrHigh || hpNow >= 360
+        ? 1.8
+        : hpNow >= 210
+          ? 1.5
+          : 1.2;
+  const minBoostBar = -0.6;
+  const rpmRatio = engineRunning ? Math.max(0, Math.min(1, effectiveRpm / Math.max(1, maxRpm))) : 0;
+  const modeLower = (activeModeLabel || '').toLowerCase();
+  const isSportModeBoost =
+    gearbox === 'S' ||
+    modeLower.includes('sport') ||
+    modeLower.includes('track') ||
+    modeLower.includes('race') ||
+    modeLower.includes('dynamic') ||
+    modeLower.includes('cupra') ||
+    modeLower.includes('corsa');
+  const isEcoModeBoost = modeLower.includes('eco') || modeLower.includes('comfort');
+  const boostLoadFactor = !engineRunning
+    ? 0
+    : gearbox === 'P' || gearbox === 'N'
+      ? Math.max(0, (rpmRatio - 0.35) * 0.45)
+      : Math.min(
+          1,
+          (isSportModeBoost ? 1.0 : isEcoModeBoost ? 0.72 : 0.88) *
+            Math.max(0.08, Math.min(1, (absSpeed + 4) / 28))
+        );
+  const rawBoostBar = !engineRunning
+    ? 0
+    : minBoostBar + Math.max(0, (rpmRatio - 0.16) / 0.78) * (maxBoostBar - minBoostBar) * boostLoadFactor;
+  const turboBoostBar = Math.max(minBoostBar, Math.min(maxBoostBar, Math.round(rawBoostBar * 10) / 10));
+  const turboDisplayText = !engineRunning
+    ? 'OFF'
+    : `${turboBoostBar > 0 ? '+' : ''}${turboBoostBar.toFixed(1)}`;
+  const turboTicks =
+    maxBoostBar >= 2.0
+      ? ['-0.6', '0', '0.8', '1.5', '2.2']
+      : maxBoostBar >= 1.7
+        ? ['-0.6', '0', '0.6', '1.2', '1.8']
+        : maxBoostBar >= 1.4
+          ? ['-0.6', '0', '0.5', '1.0', '1.5']
+          : ['-0.6', '0', '0.3', '0.8', '1.2'];
+  const isHighBoost = turboBoostBar >= maxBoostBar * 0.75;
+  const turboNeedleColor = !engineRunning
+    ? '#64748b'
+    : isHighBoost
+      ? '#f97316'
+      : turboBoostBar > 0.1
+        ? '#38bdf8'
+        : '#94a3b8';
+
   if (compactPillOnly) {
     return (
       <div
@@ -4050,6 +4343,22 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
         <span className="text-[9.5px] text-slate-300 hidden xs:inline">
           {engineRunning ? `${Math.round(effectiveRpm)}` : 'OFF'}
         </span>
+        {!isElectricVeh && (
+          <span
+            className={`text-[9.5px] font-bold ${
+              !engineRunning
+                ? 'text-slate-500'
+                : isHighBoost
+                  ? 'text-orange-400'
+                  : turboBoostBar > 0.1
+                    ? 'text-sky-300'
+                    : 'text-slate-400'
+            }`}
+            title={`Doładowanie turbo: ${turboDisplayText} bar (maks. ${maxBoostBar.toFixed(1)} bar)`}
+          >
+            T {turboDisplayText}b
+          </span>
+        )}
         <ClusterFuelGaugeWithNeedle fuelPct={fuelPct} size={22} transparent isElectric={isElectricVeh} />
         <span
           className={`inline-flex items-center gap-0.5 text-[9.5px] font-bold ${
@@ -4106,6 +4415,16 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
                   : 'text-slate-500'
           }`}
         />
+        {(turnSignal === 'left' || hazardActive) && (
+          <span className="text-[9px] font-black text-amber-400 animate-pulse leading-none" title="Lewy kierunkowskaz">
+            ◀
+          </span>
+        )}
+        {(turnSignal === 'right' || hazardActive) && (
+          <span className="text-[9px] font-black text-amber-400 animate-pulse leading-none" title="Prawy kierunkowskaz">
+            ▶
+          </span>
+        )}
         {onClickSpeedLimit && (
           <button
             type="button"
@@ -4141,6 +4460,19 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
           <span className={fuelPct <= 15 ? 'text-rose-400' : 'text-emerald-400'}>
             {Math.round(fuelPct)}%
           </span>
+          {!isElectricVeh && (
+            <>
+              <span className="text-slate-400">·</span>
+              <span
+                className={
+                  isHighBoost ? 'text-orange-400' : turboBoostBar > 0.1 ? 'text-sky-300' : 'text-slate-300'
+                }
+                title={`Doładowanie turbo: ${turboDisplayText} bar`}
+              >
+                T {turboDisplayText}b
+              </span>
+            </>
+          )}
           <ChevronDown className="w-3 h-3 text-slate-300 shrink-0" />
         </button>
         {dashWarnings.length > 0 && (
@@ -4174,6 +4506,30 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
           tickLabels={rpmTicks}
           transparent
         />
+
+        {/* TURBO BOOST DIAL (BAR) */}
+        {!isElectricVeh && (
+          <div
+            title={`Ciśnienie doładowania turbo: ${engineRunning ? `${turboDisplayText} bar` : 'silnik wyłączony'} (maks. +${maxBoostBar.toFixed(1)} bar)`}
+            aria-label="Wskaźnik ładowania turbo"
+            className="shrink-0"
+          >
+            <ClusterGaugeWithNeedle
+              value={engineRunning ? turboBoostBar : minBoostBar}
+              min={minBoostBar}
+              max={maxBoostBar}
+              title="TURBO"
+              unit="bar"
+              displayText={turboDisplayText}
+              needleColor={turboNeedleColor}
+              accentColor={isHighBoost ? '#fb923c' : '#38bdf8'}
+              dangerFromRatio={0.78}
+              size={36}
+              tickLabels={turboTicks}
+              transparent
+            />
+          </div>
+        )}
 
         {/* CENTER DIGITAL INSTRUMENT COMPUTER */}
         <div className="w-[86px] sm:w-[96px] flex flex-col items-center justify-between gap-0.5">
@@ -4322,6 +4678,16 @@ export const TopCarSpeedometerCluster: React.FC<TopCarSpeedometerClusterProps> =
             >
               <Lightbulb className="w-2 h-2 shrink-0" />
             </span>
+            {(turnSignal === 'left' || hazardActive) && (
+              <span className="text-[8px] font-black text-amber-400 animate-pulse leading-none" title="Lewy kierunkowskaz">
+                ◀
+              </span>
+            )}
+            {(turnSignal === 'right' || hazardActive) && (
+              <span className="text-[8px] font-black text-amber-400 animate-pulse leading-none" title="Prawy kierunkowskaz">
+                ▶
+              </span>
+            )}
 
             <span className="hidden sm:inline text-[7px] text-slate-300 truncate" title="Przebieg całkowity">
               {odoKm.toLocaleString('pl-PL')}km

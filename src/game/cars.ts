@@ -623,6 +623,16 @@ export interface OwnedCar {
   motoSpec?: import('./types').OwnedMotoMetadata;
   keyProfile?: import('./carKeys').CarKeyProfile;
   damageState?: import('./roadAccidentSystem').VehicleDamageState;
+  copartImport?: {
+    lotNumber: string;
+    orderId: string;
+    status: 'awaiting_import' | 'delivered';
+    runAndDrive: boolean;
+    titleDoc: string;
+    usaLocation: string;
+    srsSummary: string;
+    damageSummary: string;
+  };
   parkedInGarageId?: string | null;
   garageTuning?: import('./garageWorkshopSystem').VehicleGarageTuningSummary;
   // Theft status, trunk item storage, alarm & parking security metadata
@@ -3405,6 +3415,90 @@ export function resolveCustomVehicleSceneryConfig(
       brightnessPct: raw?.ambientLed?.brightnessPct ?? 85,
       zones: mergedZones,
     },
+    dashboardOnlyMode: raw?.dashboardOnlyMode ?? false,
+    dashboardLayout: {
+      widthPct: raw?.dashboardLayout?.widthPct ?? 100,
+      heightPct: raw?.dashboardLayout?.heightPct ?? 56,
+      xPct: raw?.dashboardLayout?.xPct ?? 0,
+      yPct: raw?.dashboardLayout?.yPct ?? 0,
+      objectFit: raw?.dashboardLayout?.objectFit ?? 'cover',
+    },
+    steeringWheel: {
+      enabled: raw?.steeringWheel?.enabled ?? false,
+      xPct: raw?.steeringWheel?.xPct ?? 31,
+      yPct: raw?.steeringWheel?.yPct ?? 81,
+      sizePx: raw?.steeringWheel?.sizePx ?? 215,
+      maxRotationDeg: raw?.steeringWheel?.maxRotationDeg ?? 270,
+    },
+    customGauge: {
+      enabled: raw?.customGauge?.enabled ?? false,
+      xPct: raw?.customGauge?.xPct ?? 31,
+      yPct: raw?.customGauge?.yPct ?? 66,
+      scalePct: raw?.customGauge?.scalePct ?? 100,
+      opacityPct: raw?.customGauge?.opacityPct ?? 96,
+      showIn2DTopDown: raw?.customGauge?.showIn2DTopDown ?? true,
+    },
+    customNavi: {
+      enabled: raw?.customNavi?.enabled ?? false,
+      xPct: raw?.customNavi?.xPct ?? 58,
+      yPct: raw?.customNavi?.yPct ?? 63,
+      scalePct: raw?.customNavi?.scalePct ?? 100,
+      opacityPct: raw?.customNavi?.opacityPct ?? 96,
+    },
+    exteriorDashboard: {
+      enabled: raw?.exteriorDashboard?.enabled ?? false,
+      bottomOffsetPx: raw?.exteriorDashboard?.bottomOffsetPx ?? 64,
+      widthPct: raw?.exteriorDashboard?.widthPct ?? 62,
+      heightPct: raw?.exteriorDashboard?.heightPct ?? 26,
+      opacityPct: raw?.exteriorDashboard?.opacityPct ?? 92,
+      xPct: raw?.exteriorDashboard?.xPct ?? 50,
+    },
+  };
+}
+
+export const REF_COCKPIT_STAGE_HEIGHT_PX = 720;
+
+export interface SyncedCockpitDimensions {
+  stageScale: number;
+  wheelPx: number;
+  extWheelPx: number;
+  gaugeWidthPx: number;
+  gaugeHeightPx: number;
+  topDownGaugeWidthPx: number;
+  topDownGaugeHeightPx: number;
+  naviWidthPx: number;
+  naviHeightPx: number;
+  mmiWidthPx: number;
+  extBottomOffsetPx: number;
+}
+
+export function computeSyncedCockpitDimensions(
+  stageHeightPx: number,
+  cfg: import('./types').CustomVehicleSceneryConfig
+): SyncedCockpitDimensions {
+  const safeHeight =
+    Number.isFinite(stageHeightPx) && stageHeightPx > 80
+      ? stageHeightPx
+      : REF_COCKPIT_STAGE_HEIGHT_PX;
+  const stageScale = Math.max(0.28, Math.min(2.2, safeHeight / REF_COCKPIT_STAGE_HEIGHT_PX));
+  const wheelSizeBase = cfg.steeringWheel?.sizePx ?? 215;
+  const gaugeScale = (cfg.customGauge?.scalePct ?? 100) / 100;
+  const naviScale = (cfg.customNavi?.scalePct ?? 100) / 100;
+  const mmiScale = (cfg.mmiScreen?.scalePct ?? 100) / 100;
+  const extBottomBase = cfg.exteriorDashboard?.bottomOffsetPx ?? 64;
+
+  return {
+    stageScale,
+    wheelPx: Math.max(28, Math.round(wheelSizeBase * stageScale)),
+    extWheelPx: Math.max(20, Math.round(wheelSizeBase * 0.56 * stageScale)),
+    gaugeWidthPx: Math.max(48, Math.round(184 * gaugeScale * stageScale)),
+    gaugeHeightPx: Math.max(24, Math.round(94 * gaugeScale * stageScale)),
+    topDownGaugeWidthPx: Math.max(108, Math.round(240 * gaugeScale * stageScale)),
+    topDownGaugeHeightPx: Math.max(32, Math.round(68 * gaugeScale * stageScale)),
+    naviWidthPx: Math.max(52, Math.round(196 * naviScale * stageScale)),
+    naviHeightPx: Math.max(26, Math.round(102 * naviScale * stageScale)),
+    mmiWidthPx: Math.max(56, Math.round(168 * mmiScale * stageScale)),
+    extBottomOffsetPx: Math.round(extBottomBase * stageScale),
   };
 }
 

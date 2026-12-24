@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowLeft,
@@ -6,8 +7,10 @@ import {
   ArrowUp,
   Briefcase,
   CheckCircle2,
+  Clock,
   FastForward,
   Hand,
+  Landmark,
   Play,
   Volume2,
   VolumeX,
@@ -16,6 +19,13 @@ import {
 import { gameAudio } from '../game/audio';
 import { formatPLN } from '../game/catalog';
 import { getSubstancesState, useStreetSubstance } from '../game/engine';
+import {
+  getOlxWorkDurationTier,
+  getWorkMinigameLoyaltyBonus,
+  OLX_WORK_DURATION_TIERS,
+  OlxWorkDurationMinutes,
+  WORK_MINIGAME_BONUS_STEP,
+} from '../game/olxWorkShift';
 import { loadSlotsStore, persistSlotsStore } from '../game/storage';
 import { formatGramsPL, roundGrams } from '../game/substances';
 import { SaveGame, StreetSubstanceId } from '../game/types';
@@ -51,6 +61,24 @@ export interface Workplace2DShiftModalProps {
   allowCancel?: boolean;
   /** Optional summary note shown on final card after completion */
   postCompleteHint?: string;
+  /** Enable OLX 2–6 minute shift duration picker with continuous minigame rounds */
+  durationChoiceEnabled?: boolean;
+  /** Initial chosen shift duration in minutes (2..6) */
+  initialDurationMinutes?: OlxWorkDurationMinutes;
+  /** Callback executed once immediately when minigame completes to transfer salary to bank account */
+  onAutoBankTransfer?: (
+    result: Workplace2DResult,
+    selectedMinutes: OlxWorkDurationMinutes
+  ) => {
+    totalPaidPln: number;
+    premiaPln: number;
+    dodatkiPln: number;
+    loyaltyBonusPct?: number;
+    loyaltyBonusPln?: number;
+    completedWorkMinigames?: number;
+    paidInCash?: boolean;
+    error?: string;
+  } | void;
   onFinish: (result: Workplace2DResult) => void;
   onCancel?: () => void;
 }
@@ -442,6 +470,9 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
   warningNotice,
   allowCancel = true,
   postCompleteHint,
+  durationChoiceEnabled = false,
+  initialDurationMinutes = 2,
+  onAutoBankTransfer,
   onFinish,
   onCancel,
 }) => {
@@ -451,15 +482,38 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
   const hasWorkplaceWc =
     blueprint.id !== 'zabka_2d' && blueprint.id !== 'shop_clerk' && blueprint.id !== 'flyers';
 
+  const [selectedDurationMin, setSelectedDurationMin] = useState<OlxWorkDurationMinutes>(
+    initialDurationMinutes
+  );
+  const activeDurationTier = useMemo(
+    () => getOlxWorkDurationTier(selectedDurationMin),
+    [selectedDurationMin]
+  );
+
   const [phase, setPhase] = useState<ShiftPhase>('BRIEFING');
   const [completedIds, setCompletedIds] = useState<string[]>([]);
+  const [roundsCompleted, setRoundsCompleted] = useState(0);
+  const [totalTasksDone, setTotalTasksDone] = useState(0);
+  const [roundNotice, setRoundNotice] = useState<string | null>(null);
   const [activeStation, setActiveStation] = useState<WorkplaceStation | null>(null);
   const [nearbyStationId, setNearbyStationId] = useState<string | null>(null);
   const [nearbyNpcLine, setNearbyNpcLine] = useState<{ name: string; line: string } | null>(null);
   const [mistakes, setMistakes] = useState(0);
-  const [timeLeftSec, setTimeLeftSec] = useState(blueprint.shiftDurationSec);
+  const [timeLeftSec, setTimeLeftSec] = useState(() =>
+    durationChoiceEnabled ? initialDurationMinutes * 60 : blueprint.shiftDurationSec
+  );
   const [muted, setMuted] = useState(() => gameAudio.getIsMuted());
   const [finalResult, setFinalResult] = useState<Workplace2DResult | null>(null);
+  const [bankTransferReceipt, setBankTransferReceipt] = useState<{
+    totalPaidPln: number;
+    premiaPln: number;
+    dodatkiPln: number;
+    loyaltyBonusPct?: number;
+    loyaltyBonusPln?: number;
+    completedWorkMinigames?: number;
+    paidInCash?: boolean;
+    error?: string;
+  } | null>(null);
   const [openWcModal, setOpenWcModal] = useState(false);
   const [wcCannabisDose, setWcCannabisDose] = useState<number>(0.5);
   const [wcPowderDose, setWcPowderDose] = useState<number>(0.5);
@@ -469,6 +523,13 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
     const store = loadSlotsStore();
     return store.activeSlotId ? store.slots[store.activeSlotId] ?? null : null;
   });
+
+  const handleSelectDurationMinutes = (mins: OlxWorkDurationMinutes) => {
+    setSelectedDurationMin(mins);
+    if (phase === 'BRIEFING') {
+      setTimeLeftSec(mins * 60);
+    }
+  };
 
   useEffect(() => {
     if (propSave) {
@@ -562,6 +623,11 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
   const completedRef = useRef<string[]>(completedIds);
   const timeLeftRef = useRef<number>(timeLeftSec);
   const mistakesRef = useRef<number>(mistakes);
+  const totalTasksDoneRef = useRef<number>(totalTasksDone);
+  const selectedDurationMinRef = useRef<OlxWorkDurationMinutes>(selectedDurationMin);
+  const autoTransferredRef = useRef<boolean>(false);
+  const onAutoBankTransferRef = useRef(onAutoBankTransfer);
+  onAutoBankTransferRef.current = onAutoBankTransfer;
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -575,22 +641,80 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
   useEffect(() => {
     mistakesRef.current = mistakes;
   }, [mistakes]);
+  useEffect(() => {
+    totalTasksDoneRef.current = totalTasksDone;
+  }, [totalTasksDone]);
+  useEffect(() => {
+    selectedDurationMinRef.current = selectedDurationMin;
+  }, [selectedDurationMin]);
 
   const finishShift = useCallback(
     (quickSkipped: boolean, overrideTasksDone?: number, overrideMistakes?: number) => {
-      const doneCount = overrideTasksDone ?? completedRef.current.length;
+      if (phaseRef.current === 'SHIFT_SUMMARY') return;
+      const doneCount = durationChoiceEnabled
+        ? Math.max(overrideTasksDone ?? 0, totalTasksDoneRef.current)
+        : overrideTasksDone ?? completedRef.current.length;
       const total = blueprint.stations.length;
       const errCount = overrideMistakes ?? mistakesRef.current;
-      const ratio = Math.max(0, timeLeftRef.current / Math.max(1, blueprint.shiftDurationSec));
+      const shiftTotalSec = durationChoiceEnabled
+        ? selectedDurationMinRef.current * 60
+        : blueprint.shiftDurationSec;
+      const ratio = Math.max(0, timeLeftRef.current / Math.max(1, shiftTotalSec));
 
-      const res = calculateWorkplace2DResult({
+      let res = calculateWorkplace2DResult({
         played2D: !quickSkipped,
         quickSkipped,
-        tasksCompleted: doneCount,
+        tasksCompleted: Math.min(total, doneCount),
         totalTasks: total,
         mistakes: errCount,
         timeRemainingRatio: ratio,
       });
+
+      const baseMinigames = Math.max(
+        0,
+        Math.floor((propSave ?? localSaveSnapshot)?.completedWorkMinigames ?? 0)
+      );
+      const earnedLoyalty = getWorkMinigameLoyaltyBonus(
+        baseMinigames + (quickSkipped ? 0 : doneCount)
+      );
+
+      if (durationChoiceEnabled) {
+        const tier = getOlxWorkDurationTier(selectedDurationMinRef.current);
+        const earnedFullDuration = !quickSkipped && doneCount >= 1;
+        res = {
+          ...res,
+          tasksCompleted: doneCount,
+          bonusPct: earnedFullDuration
+            ? tier.totalExtraPct + earnedLoyalty.bonusPct
+            : 0,
+          knowledgeBonus: earnedFullDuration
+            ? Math.max(1, res.knowledgeBonus) + tier.knowledgeBonus
+            : res.knowledgeBonus,
+          grade: earnedFullDuration
+            ? errCount <= 1
+              ? 'S'
+              : 'A'
+            : quickSkipped
+              ? 'SKIP'
+              : 'B',
+        };
+      } else if (!quickSkipped && earnedLoyalty.bonusPct > 0) {
+        res = {
+          ...res,
+          bonusPct: res.bonusPct + earnedLoyalty.bonusPct,
+        };
+      }
+
+      if (onAutoBankTransferRef.current && !autoTransferredRef.current) {
+        autoTransferredRef.current = true;
+        const transferOut = onAutoBankTransferRef.current(
+          res,
+          selectedDurationMinRef.current
+        );
+        if (transferOut) {
+          setBankTransferReceipt(transferOut);
+        }
+      }
 
       setFinalResult(res);
       setActiveStation(null);
@@ -601,7 +725,7 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
         gameAudio.playSuccess();
       }
     },
-    [blueprint]
+    [blueprint, durationChoiceEnabled]
   );
 
   const openStation = useCallback((station: WorkplaceStation) => {
@@ -650,17 +774,17 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
   useEffect(() => {
     if (phase !== 'PLAYING' && phase !== 'STATION_TASK') return;
     const id = window.setInterval(() => {
-      setTimeLeftSec((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(id);
-          finishShift(false);
-          return 0;
-        }
-        return prev - 1;
-      });
+      setTimeLeftSec((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [phase, finishShift]);
+  }, [phase]);
+
+  // Finish shift in an effect (never inside a setState updater) so parent callbacks don't trigger setState-in-render
+  useEffect(() => {
+    if ((phase === 'PLAYING' || phase === 'STATION_TASK') && timeLeftSec <= 0) {
+      finishShift(false);
+    }
+  }, [phase, timeLeftSec, finishShift]);
 
   // 60 FPS Canvas Simulation + Render Loop
   useEffect(() => {
@@ -1038,10 +1162,34 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
     const nextDone = completedIds.includes(activeStation.id)
       ? completedIds
       : [...completedIds, activeStation.id];
+    const nextTotalTasks = totalTasksDoneRef.current + 1;
+    totalTasksDoneRef.current = nextTotalTasks;
+    setTotalTasksDone(nextTotalTasks);
     setMistakes(nextMistakes);
-    setCompletedIds(nextDone);
     setActiveStation(null);
 
+    if (durationChoiceEnabled) {
+      if (nextDone.length >= blueprint.stations.length) {
+        if (timeLeftRef.current <= 1) {
+          setCompletedIds(nextDone);
+          finishShift(false, nextTotalTasks, nextMistakes);
+        } else {
+          // Keep cycling fresh rounds of workplace tasks until chosen 2-6 minutes end!
+          setRoundsCompleted((r) => r + 1);
+          setCompletedIds([]);
+          completedRef.current = [];
+          setRoundNotice('✅ Runda ukończona! Kolejna partia zadań czeka na stanowiskach.');
+          window.setTimeout(() => setRoundNotice(null), 3200);
+          setPhase('PLAYING');
+        }
+      } else {
+        setCompletedIds(nextDone);
+        setPhase('PLAYING');
+      }
+      return;
+    }
+
+    setCompletedIds(nextDone);
     if (nextDone.length >= blueprint.stations.length) {
       finishShift(false, nextDone.length, nextMistakes);
     } else {
@@ -1059,14 +1207,19 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
     [blueprint.stations, nearbyStationId]
   );
 
-  const liveBonusPreview = Math.max(
-    8,
-    Math.min(25, 25 - mistakes * 5)
+  const baseCompletedMinigames = Math.max(
+    0,
+    Math.floor((propSave ?? localSaveSnapshot)?.completedWorkMinigames ?? 0)
   );
+  const liveLoyalty = getWorkMinigameLoyaltyBonus(baseCompletedMinigames + totalTasksDone);
+
+  const liveBonusPreview = durationChoiceEnabled
+    ? activeDurationTier.totalExtraPct + liveLoyalty.bonusPct
+    : Math.max(8, Math.min(25, 25 - mistakes * 5)) + liveLoyalty.bonusPct;
 
   const formattedTimer = `${Math.floor(timeLeftSec / 60)}:${String(timeLeftSec % 60).padStart(2, '0')}`;
 
-  return (
+  const modalContent = (
     <div
       className="fixed inset-0 z-[150] flex flex-col bg-slate-950 text-slate-100 select-none overflow-hidden"
       role="dialog"
@@ -1095,11 +1248,31 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
 
         <div className="flex items-center gap-3 sm:gap-4 text-xs font-mono tabular-nums">
           <span className="text-slate-300">
-            Zadania <strong className="text-emerald-400">{completedIds.length}/{blueprint.stations.length}</strong>
+            {durationChoiceEnabled ? (
+              <>
+                Minigierki <strong className="text-emerald-400">{totalTasksDone}</strong>
+                {roundsCompleted > 0 ? ` (Runda ${roundsCompleted + 1})` : ''}
+              </>
+            ) : (
+              <>
+                Zadania <strong className="text-emerald-400">{completedIds.length}/{blueprint.stations.length}</strong>
+              </>
+            )}
           </span>
           <span className="text-slate-600">·</span>
           <span className="text-slate-300">
-            Premia <strong className="text-amber-300">+{liveBonusPreview}%</strong>
+            Premia i dodatki <strong className="text-amber-300">+{liveBonusPreview}%</strong>
+          </span>
+          <span className="text-slate-600 hidden sm:inline">·</span>
+          <span
+            className="text-slate-300 hidden sm:inline"
+            title={`Co ${WORK_MINIGAME_BONUS_STEP} ukończonych minigierek: +5% bonusu`}
+          >
+            Bonus staż.{' '}
+            <strong className="text-emerald-400">+{liveLoyalty.bonusPct}%</strong>{' '}
+            <span className="text-slate-400">
+              ({liveLoyalty.progressInTier}/{WORK_MINIGAME_BONUS_STEP})
+            </span>
           </span>
           <span className="text-slate-600">·</span>
           <span className={timeLeftSec <= 20 ? 'text-rose-400 font-bold' : 'text-slate-200'}>
@@ -1128,14 +1301,14 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
             </button>
           )}
 
-          {phase === 'PLAYING' && (
+          {phase === 'PLAYING' && (!durationChoiceEnabled || totalTasksDone >= 1) && (
             <button
               type="button"
               onClick={() => finishShift(true)}
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 text-xs font-semibold text-slate-200 cursor-pointer whitespace-nowrap"
             >
               <FastForward className="w-3.5 h-3.5 text-amber-400" />
-              Szybka zmiana
+              {durationChoiceEnabled ? 'Zakończ wcześniej (podstawa)' : 'Szybka zmiana'}
             </button>
           )}
 
@@ -1160,6 +1333,13 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
             onPointerDown={handleCanvasPointerDown}
             className="h-full w-full block cursor-crosshair touch-none"
           />
+
+          {/* Round Completion Toast during multi-minute OLX work */}
+          {phase === 'PLAYING' && roundNotice && (
+            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-10 rounded-xl border border-emerald-400/60 bg-emerald-950/95 px-4 py-2 text-xs font-bold text-emerald-200 shadow-xl whitespace-nowrap">
+              {roundNotice}
+            </div>
+          )}
 
           {/* NPC Speech Banner (bottom-left inside stage when near an NPC) */}
           {phase === 'PLAYING' && nearbyNpcLine && (
@@ -1197,7 +1377,9 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
             <div className="my-auto w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-4 sm:p-6 shadow-2xl space-y-3.5 sm:space-y-4">
                 <div className="space-y-1">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
-                    Interaktywna zmiana 2D · {blueprint.stations.length} stanowiska
+                    {durationChoiceEnabled
+                      ? `Praca 1 mies. · Minigierka ${activeDurationTier.label}`
+                      : `Interaktywna zmiana 2D · ${blueprint.stations.length} stanowiska`}
                   </p>
                   <h3 className="font-display text-xl font-bold text-white leading-tight">
                     {displayTitle}
@@ -1213,24 +1395,93 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
-                  <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3">
-                    <span className="text-slate-400 block">Stawka bazowa ({payUnitLabel})</span>
-                    <span className="mt-1 block font-mono text-base font-bold tabular-nums text-white">
-                      {formatPLN(basePayPln)}
-                    </span>
+                {durationChoiceEnabled ? (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5 text-emerald-400" />
+                        Wybierz czas trwania minigierki (2–6 min)
+                      </span>
+                      <span className="text-emerald-300 font-mono">Przelew na konto</span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {OLX_WORK_DURATION_TIERS.map((tier) => {
+                        const active = selectedDurationMin === tier.minutes;
+                        return (
+                          <button
+                            key={tier.minutes}
+                            type="button"
+                            onClick={() => handleSelectDurationMinutes(tier.minutes)}
+                            className={`rounded-xl border p-2 text-center transition-colors cursor-pointer ${
+                              active
+                                ? 'border-emerald-400 bg-emerald-600/25 text-white ring-1 ring-emerald-400/70'
+                                : 'border-slate-700 bg-slate-950/75 text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            <span className="block font-mono text-xs font-black">
+                              {tier.minutes} min
+                            </span>
+                            <span
+                              className={`mt-0.5 block text-[9px] font-bold ${
+                                tier.totalExtraPct > 0 ? 'text-emerald-400' : 'text-slate-400'
+                              }`}
+                            >
+                              {tier.badgeText}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(() => {
+                      const premiaVal = Math.round((basePayPln * activeDurationTier.timeBonusPct) / 100);
+                      const dodatkiVal = Math.round((basePayPln * activeDurationTier.allowancesPct) / 100);
+                      const estTotal = Math.round((basePayPln + premiaVal + dodatkiVal) * 100) / 100;
+                      return (
+                        <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/25 p-3 space-y-1.5 text-xs font-mono tabular-nums">
+                          <p className="font-sans text-[11px] font-semibold text-emerald-300">
+                            {activeDurationTier.description}
+                          </p>
+                          <div className="flex justify-between text-slate-300">
+                            <span className="font-sans">Podstawa ({payUnitLabel})</span>
+                            <span>{formatPLN(basePayPln)}</span>
+                          </div>
+                          <div className="flex justify-between text-emerald-400">
+                            <span className="font-sans">
+                              Premia (+{activeDurationTier.timeBonusPct}%) i dodatki (+{activeDurationTier.allowancesPct}%)
+                            </span>
+                            <span>+{formatPLN(premiaVal + dodatkiVal)}</span>
+                          </div>
+                          <div className="flex justify-between border-t border-emerald-500/20 pt-1.5 text-sm font-bold text-white">
+                            <span className="font-sans">Przelew po ukończeniu</span>
+                            <span className="text-emerald-400">+{formatPLN(estTotal)}</span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
-                  <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/30 p-3">
-                    <span className="text-emerald-300/80 block">Premia za tryb 2D</span>
-                    <span className="mt-1 block font-mono text-base font-bold tabular-nums text-emerald-400">
-                      do +25% · +2 Wiedzy
-                    </span>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3">
+                      <span className="text-slate-400 block">Stawka bazowa ({payUnitLabel})</span>
+                      <span className="mt-1 block font-mono text-base font-bold tabular-nums text-white">
+                        {formatPLN(basePayPln)}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/30 p-3">
+                      <span className="text-emerald-300/80 block">Premia za tryb 2D</span>
+                      <span className="mt-1 block font-mono text-base font-bold tabular-nums text-emerald-400">
+                        do +25% · +2 Wiedzy
+                      </span>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <div className="space-y-1.5">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Stanowiska do zaliczenia na planszy
+                    {durationChoiceEnabled
+                      ? 'Zadania wykonywane podczas trwania minigierki'
+                      : 'Stanowiska do zaliczenia na planszy'}
                   </p>
                   <div className="grid grid-cols-1 gap-1.5">
                     {blueprint.stations.map((st) => (
@@ -1250,21 +1501,33 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
                     type="button"
                     onClick={() => {
                       gameAudio.playClick();
+                      if (durationChoiceEnabled) {
+                        setTimeLeftSec(selectedDurationMin * 60);
+                        setRoundsCompleted(0);
+                        setTotalTasksDone(0);
+                        totalTasksDoneRef.current = 0;
+                        autoTransferredRef.current = false;
+                        setBankTransferReceipt(null);
+                      }
                       setPhase('PLAYING');
                     }}
                     className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-5 py-3 text-sm font-black text-slate-950 transition-colors cursor-pointer"
                   >
                     <Play className="w-4 h-4 fill-current" />
-                    Rozpocznij zmianę 2D (do +25% premii)
+                    {durationChoiceEnabled
+                      ? `Rozpocznij pracę (${activeDurationTier.label})`
+                      : 'Rozpocznij zmianę 2D (do +25% premii)'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => finishShift(true)}
-                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
-                  >
-                    <FastForward className="w-3.5 h-3.5 text-amber-400" />
-                    Szybka zmiana (pomiń 2D · bez premii)
-                  </button>
+                  {!durationChoiceEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => finishShift(true)}
+                      className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+                    >
+                      <FastForward className="w-3.5 h-3.5 text-amber-400" />
+                      Szybka zmiana (pomiń 2D · bez premii)
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1277,7 +1540,13 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
-                      {finalResult.quickSkipped ? 'Szybka zmiana rozliczona' : 'Zmiana 2D zakończona'}
+                      {finalResult.quickSkipped
+                        ? durationChoiceEnabled
+                          ? 'Zmiana zakończona wcześniej (podstawa)'
+                          : 'Szybka zmiana rozliczona'
+                        : durationChoiceEnabled
+                          ? `Minigierka ${activeDurationTier.label} ukończona!`
+                          : 'Zmiana 2D zakończona'}
                     </p>
                     <h3 className="font-display text-xl font-bold text-white mt-0.5">
                       {displayTitle}
@@ -1299,24 +1568,99 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
                   </div>
                 </div>
 
+                {bankTransferReceipt && !bankTransferReceipt.error && (
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 flex items-center gap-2.5 text-xs ${
+                      bankTransferReceipt.paidInCash
+                        ? 'border-amber-500/50 bg-amber-950/50 text-amber-200'
+                        : 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200'
+                    }`}
+                  >
+                    <Landmark
+                      className={`w-4 h-4 shrink-0 ${
+                        bankTransferReceipt.paidInCash ? 'text-amber-400' : 'text-emerald-400'
+                      }`}
+                    />
+                    <span>
+                      {bankTransferReceipt.paidInCash ? (
+                        <>
+                          Wynagrodzenie <strong className="font-mono">{formatPLN(bankTransferReceipt.totalPaidPln)}</strong> zostało wypłacone <strong>w gotówce do ręki</strong> (nierejestrowane przez bank)!
+                        </>
+                      ) : (
+                        <>
+                          Wynagrodzenie <strong className="font-mono">{formatPLN(bankTransferReceipt.totalPaidPln)}</strong> zostało przelane na Twoje konto bankowe!
+                        </>
+                      )}
+                    </span>
+                  </div>
+                )}
+                {bankTransferReceipt?.error && (
+                  <div className="rounded-xl border border-rose-500/50 bg-rose-950/50 px-3.5 py-2.5 text-xs text-rose-200">
+                    {bankTransferReceipt.error}
+                  </div>
+                )}
+
                 {(() => {
-                  const bonusPln = Math.round((basePayPln * finalResult.bonusPct) / 100);
-                  const totalPln = Math.round((basePayPln + bonusPln) * 100) / 100;
+                  const summaryMinigames =
+                    bankTransferReceipt?.completedWorkMinigames ??
+                    baseCompletedMinigames + (finalResult.quickSkipped ? 0 : finalResult.tasksCompleted);
+                  const summaryLoyalty = getWorkMinigameLoyaltyBonus(summaryMinigames);
+                  const totalBonusPln = bankTransferReceipt && !bankTransferReceipt.error
+                    ? Math.round(
+                        (bankTransferReceipt.premiaPln +
+                          bankTransferReceipt.dodatkiPln +
+                          (bankTransferReceipt.loyaltyBonusPln ?? 0)) *
+                          100
+                      ) / 100
+                    : Math.round((basePayPln * finalResult.bonusPct) / 100);
+                  const totalPln = bankTransferReceipt && !bankTransferReceipt.error
+                    ? bankTransferReceipt.totalPaidPln
+                    : Math.round((basePayPln + totalBonusPln) * 100) / 100;
                   return (
                     <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4 space-y-2 text-xs font-mono tabular-nums">
                       <div className="flex justify-between text-slate-300">
                         <span className="font-sans">Podstawa ({payUnitLabel})</span>
                         <span>{formatPLN(basePayPln)}</span>
                       </div>
-                      <div className="flex justify-between text-emerald-400">
-                        <span className="font-sans">
-                          Premia 2D ({finalResult.bonusPct > 0 ? `+${finalResult.bonusPct}%` : 'brak'})
-                        </span>
-                        <span>+{formatPLN(bonusPln)}</span>
-                      </div>
+                      {durationChoiceEnabled && bankTransferReceipt ? (
+                        <>
+                          <div className="flex justify-between text-emerald-400">
+                            <span className="font-sans">Premia za czas</span>
+                            <span>+{formatPLN(bankTransferReceipt.premiaPln)}</span>
+                          </div>
+                          <div className="flex justify-between text-teal-400">
+                            <span className="font-sans">Dodatki do pensji</span>
+                            <span>+{formatPLN(bankTransferReceipt.dodatkiPln)}</span>
+                          </div>
+                          <div className="flex justify-between text-amber-300">
+                            <span className="font-sans">
+                              Bonus za minigierki (+{bankTransferReceipt.loyaltyBonusPct ?? summaryLoyalty.bonusPct}%)
+                            </span>
+                            <span>+{formatPLN(bankTransferReceipt.loyaltyBonusPln ?? 0)}</span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex justify-between text-emerald-400">
+                          <span className="font-sans">
+                            Premia 2D ({finalResult.bonusPct > 0 ? `+${finalResult.bonusPct}%` : 'brak'})
+                          </span>
+                          <span>+{formatPLN(totalBonusPln)}</span>
+                        </div>
+                      )}
                       <div className="flex justify-between border-t border-slate-800 pt-2 text-sm font-bold text-white">
-                        <span className="font-sans">Łącznie naliczono</span>
+                        <span className="font-sans">
+                          {bankTransferReceipt ? 'Przelano na konto' : 'Łącznie naliczono'}
+                        </span>
                         <span className="text-emerald-400">+{formatPLN(totalPln)}</span>
+                      </div>
+                      <div className="pt-1.5 border-t border-slate-800/70 text-[10px] font-sans text-slate-400 flex items-center justify-between gap-2">
+                        <span>
+                          Ukończone minigierki: <strong className="text-white font-mono">{summaryMinigames}</strong>
+                        </span>
+                        <span>
+                          Do bonusu <strong className="text-emerald-400">+{summaryLoyalty.nextBonusPct}%</strong>:{' '}
+                          <strong className="text-white font-mono">{summaryLoyalty.remainingToNext}</strong> gier
+                        </span>
                       </div>
                     </div>
                   );
@@ -1324,9 +1668,13 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
 
                 <div className="grid grid-cols-3 gap-2 text-center text-xs">
                   <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-2.5">
-                    <span className="block text-[10px] text-slate-400">Stanowiska</span>
+                    <span className="block text-[10px] text-slate-400">
+                      {durationChoiceEnabled ? 'Minigierki' : 'Stanowiska'}
+                    </span>
                     <span className="font-mono font-bold text-white">
-                      {finalResult.tasksCompleted}/{finalResult.totalTasks}
+                      {durationChoiceEnabled
+                        ? `${finalResult.tasksCompleted}`
+                        : `${finalResult.tasksCompleted}/${finalResult.totalTasks}`}
                     </span>
                   </div>
                   <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-2.5">
@@ -1355,7 +1703,7 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
                   className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-5 py-3 text-sm font-black text-slate-950 transition-colors cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  Odbierz wynik i wróć do gry
+                  {bankTransferReceipt ? 'Zamknij i wróć do OLX' : 'Odbierz wynik i wróć do gry'}
                 </button>
               </div>
             </div>
@@ -1637,4 +1985,8 @@ export const Workplace2DShiftModal: React.FC<Workplace2DShiftModalProps> = ({
       })()}
     </div>
   );
+
+  return typeof document !== 'undefined'
+    ? createPortal(modalContent, document.body)
+    : modalContent;
 };

@@ -176,56 +176,10 @@ function generateCorridorPotholes(
   return out;
 }
 
-export const ROAD_POTHOLES: RoadPothole[] = [
-  // City avenues (occasional realistic urban potholes)
-  ...generateCorridorPotholes('city_st', 'h', MC_DX + 180, MC_DX + 6250, (STREET_Y_TOP + STREET_Y_BOTTOM) / 2, 56, 460, 0.58, 0.25),
-  ...generateCorridorPotholes('city_sb', 'h', MC_DX + 200, MC_DX + 6200, (SOUTH_BLVD_Y_TOP + SOUTH_BLVD_Y_BOTTOM) / 2, 46, 520, 0.52, 0.22),
-  ...generateCorridorPotholes('city_fs', 'h', MC_DX + 200, MC_DX + 6200, (FAR_SOUTH_Y_TOP + FAR_SOUTH_Y_BOTTOM) / 2, 46, 480, 0.62, 0.3),
-  // Provincial & national roads (more frequent wear & deep potholes!)
-  ...generateCorridorPotholes('dk92', 'v', DK92_RECT.y + 180, DK92_RECT.y + DK92_RECT.h - 180, DK92_RECT.x + DK92_RECT.w / 2, 34, 340, 0.65, 0.38),
-  ...generateCorridorPotholes('dk50', 'v', DK50_RECT.y + 180, DK50_RECT.y + DK50_RECT.h - 180, DK50_RECT.x + DK50_RECT.w / 2, 34, 360, 0.62, 0.35),
-  ...generateCorridorPotholes('dk15', 'h', DK15_MIDLAND_RECT.x + 250, DK15_MIDLAND_RECT.x + DK15_MIDLAND_RECT.w - 250, DK15_MIDLAND_RECT.y + 60, 34, 720, 0.56, 0.32),
-  ...generateCorridorPotholes('dw214', 'h', COAST_DW214_RECT.x + 260, COAST_DW214_RECT.x + COAST_DW214_RECT.w - 260, COAST_DW214_RECT.y + 80, 44, 760, 0.55, 0.3),
-  ...generateCorridorPotholes('dw305', 'v', DW305_MID_RECT.y + 260, DW305_MID_RECT.y + DW305_MID_RECT.h - 260, DW305_MID_RECT.x + 60, 34, 680, 0.65, 0.4),
-  ...generateCorridorPotholes('dw400', 'h', DW400_SOUTH_MID_RECT.x + 260, DW400_SOUTH_MID_RECT.x + DW400_SOUTH_MID_RECT.w - 260, DW400_SOUTH_MID_RECT.y + 60, 34, 700, 0.64, 0.38),
-  ...generateCorridorPotholes('dw721', 'h', DW721_FOOTHILLS_RECT.x + 260, DW721_FOOTHILLS_RECT.x + DW721_FOOTHILLS_RECT.w - 260, DW721_FOOTHILLS_RECT.y + 60, 34, 680, 0.68, 0.42),
-  ...generateCorridorPotholes('rlink', 'h', RURAL_NORTH_LINK_RECT.x + 120, RURAL_NORTH_LINK_RECT.x + RURAL_NORTH_LINK_RECT.w - 120, RURAL_NORTH_LINK_RECT.y + 60, 32, 240, 0.78, 0.45),
-  // Occasional repaired/weathered patches on expressways S8 & S7 (rarer)
-  ...generateCorridorPotholes('s8', 'h', S8_X_LEFT + 320, S8_X_RIGHT - 320, S8_Y_TOP + 54, 24, 1100, 0.42, 0.14),
-  ...generateCorridorPotholes('s8b', 'h', S8_X_LEFT + 540, S8_X_RIGHT - 320, S8_Y_TOP + 186, 24, 1150, 0.4, 0.14),
-  ...generateCorridorPotholes('s7', 'v', S7_Y_TOP + 240, S7_Y_BOTTOM - 240, S7_X_LEFT + 66, 24, 820, 0.38, 0.15),
-  // Very rare expansion bumps on motorway A2
-  ...generateCorridorPotholes('a2', 'h', -10800 + DE_DX, A2_X_RIGHT - 1200, A2_Y_TOP + 80, 32, 4200, 0.25, 0.06),
-];
+export const ROAD_POTHOLES: RoadPothole[] = [];
 
-// Fast bucket lookup index by 400px grid cell for 60 FPS driving physics
-const POTHOLE_CELL = 400;
-const POTHOLE_GRID = new Map<string, RoadPothole[]>();
-for (const ph of ROAD_POTHOLES) {
-  const key = `${Math.floor(ph.x / POTHOLE_CELL)},${Math.floor(ph.y / POTHOLE_CELL)}`;
-  const arr = POTHOLE_GRID.get(key);
-  if (arr) arr.push(ph);
-  else POTHOLE_GRID.set(key, [ph]);
-}
-
-export function getPotholeAtPoint(x: number, y: number, wheelRadius = 11): RoadPothole | null {
-  const cx = Math.floor(x / POTHOLE_CELL);
-  const cy = Math.floor(y / POTHOLE_CELL);
-  for (let gx = cx - 1; gx <= cx + 1; gx++) {
-    for (let gy = cy - 1; gy <= cy + 1; gy++) {
-      const list = POTHOLE_GRID.get(`${gx},${gy}`);
-      if (!list) continue;
-      for (let i = 0; i < list.length; i++) {
-        const ph = list[i];
-        const dx = x - ph.x;
-        const dy = y - ph.y;
-        const hitR = Math.max(ph.rx, ph.ry) + wheelRadius * 0.6;
-        if (dx * dx + dy * dy <= hitR * hitR) {
-          return ph;
-        }
-      }
-    }
-  }
+// Potholes disabled per user request — roads are freshly resurfaced across the map
+export function getPotholeAtPoint(_x: number, _y: number, _wheelRadius = 11): RoadPothole | null {
   return null;
 }
 
@@ -410,18 +364,8 @@ export const POLISH_EXTRA_VERTICAL_SIGNS: PolishExtraSign[] = [
   { x: 40940, y: 31740 - 110, kind: 'yield_a7', plate: 'Rondo' },
   { x: 40940, y: 6060 + NORTH_DY - 110, kind: 'priority_d1' },
 
-  // A-11 "Nierówna droga" warning signs ahead of pothole clusters
-  { x: MC_DX + 820, y: FAR_SOUTH_Y_TOP - 22, kind: 'uneven_a11', plate: '500 m' },
-  { x: MC_DX + 2680, y: FAR_SOUTH_Y_BOTTOM + 22, kind: 'uneven_a11', plate: '400 m' },
-  { x: DK92_RECT.x - 24, y: DK92_RECT.y + 420, kind: 'uneven_a11', plate: '1,2 km' },
-  { x: DK92_RECT.x + DK92_RECT.w + 24, y: DK92_RECT.y + 1860, kind: 'uneven_a11', plate: '800 m' },
-  { x: DK50_RECT.x - 24, y: DK50_RECT.y + 520, kind: 'uneven_a11', plate: '1 km' },
-  { x: RURAL_NORTH_LINK_RECT.x + 140, y: RURAL_NORTH_LINK_RECT.y - 22, kind: 'uneven_a11', plate: '600 m' },
-  { x: DW721_FOOTHILLS_RECT.x + 1800, y: DW721_FOOTHILLS_RECT.y - 22, kind: 'uneven_a11', plate: '2 km' },
+  // Keep A-1 curve sign; A-11 uneven road / pothole warning signs removed
   { x: DW721_FOOTHILLS_RECT.x + 14800, y: DW721_FOOTHILLS_RECT.y - 22, kind: 'curve_a1', plate: '100 m' },
-  { x: DW400_SOUTH_MID_RECT.x + 4200, y: DW400_SOUTH_MID_RECT.y - 22, kind: 'uneven_a11', plate: '1,5 km' },
-  { x: DW305_MID_RECT.x - 22, y: 12000, kind: 'uneven_a11', plate: '900 m' },
-  { x: DK15_MIDLAND_RECT.x + 5600, y: DK15_MIDLAND_RECT.y - 22, kind: 'uneven_a11', plate: '1 km' },
 
   // Extra B-33 speed limits with T-1 distance sub-plates along major corridors
   { x: MC_DX + 1120, y: STREET_Y_TOP - 22, kind: 'speed_limit_b33', value: '50' },

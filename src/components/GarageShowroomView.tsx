@@ -32,12 +32,14 @@ import {
   Sparkles,
   Store,
   Tag,
+  Timer,
   Trash2,
   Truck,
   Wrench,
   X,
 } from 'lucide-react';
 import { MotoCenterModal } from './moto/MotoCenterModal';
+import { AddInteriorStudio } from './AddInteriorStudio';
 import { getBrandAsset } from '../assets/cars/carAssetsRegistry';
 import { calculateMonthlyInstallment, formatPLN, formatShortDatePL, getExactAge } from '../game/catalog';
 import {
@@ -67,6 +69,7 @@ import {
   STANDARD_GSR2_SAFETY_SYSTEMS,
 } from '../game/cars';
 import { resolveVehiclePhysicsSpec } from '../game/vehiclePhysics';
+import { LegalDocumentModal } from './LegalDocumentModal';
 import {
   buyCarSafetyPackage,
   buyOlxCar,
@@ -258,6 +261,9 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
     save.ownedCars?.[0]?.id ?? ''
   );
   const [garageViewMode, setGarageViewMode] = useState<'workshop' | 'classic'>('workshop');
+  const [showroomSubMode, setShowroomSubMode] = useState<'interior' | 'catalog'>(
+    initialShowroomModelId ? 'catalog' : 'interior'
+  );
   const [salonPaymentMethod, setSalonPaymentMethod] = useState<'cash' | 'bank'>('cash');
 
   // Interactive Garage Modals: Action Menu ("Co chcesz zrobić?"), Destination Picker, Driving Scene, Shop
@@ -271,7 +277,18 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
     destination: DriveDestinationId;
     destinationLabel: string;
     roadType: PolishRoadType;
+    isTestDrive?: boolean;
+    testDriveModelId?: string;
   } | null>(null);
+  const TEST_DRIVE_DURATION_SEC = 180;
+  const [testDriveRemainingSec, setTestDriveRemainingSec] = useState<number | null>(null);
+
+  const formatCountdown = (sec: number) => {
+    const safe = Math.max(0, Math.floor(sec));
+    const mm = String(Math.floor(safe / 60)).padStart(2, '0');
+    const ss = String(safe % 60).padStart(2, '0');
+    return `${mm}:${ss}`;
+  };
 
   useEffect(() => {
     const isDrivingNow = activeDrive !== null;
@@ -283,6 +300,29 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
       onDrivingModeChange?.(false);
     };
   }, [activeDrive, onDrivingModeChange, onSetTimeSpeed]);
+
+  useEffect(() => {
+    if (!activeDrive?.isTestDrive) return;
+    const timerId = window.setInterval(() => {
+      setTestDriveRemainingSec((prev) => {
+        if (prev === null) return null;
+        return prev <= 1 ? 0 : prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [activeDrive?.isTestDrive]);
+
+  useEffect(() => {
+    if (activeDrive?.isTestDrive && testDriveRemainingSec === 0) {
+      const carLabel = `${activeDrive.car.config.brand} ${activeDrive.car.config.modelName}`;
+      setActiveDrive(null);
+      setTestDriveRemainingSec(null);
+      setNotice({
+        ok: true,
+        text: `Czas jazdy próbnej (03:00) dobiegł końca. Auto ${carLabel} wróciło bezpiecznie do salonu.`,
+      });
+    }
+  }, [activeDrive, testDriveRemainingSec]);
 
   const [shopModalOpen, setShopModalOpen] = useState(false);
 
@@ -725,11 +765,56 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
         y: save.playerLocation?.y ?? 382,
       },
     });
+    setTestDriveRemainingSec(null);
     setActiveDrive({ car, destination, destinationLabel, roadType });
+  };
+
+  const handleStartShowroomTestDrive = (model: CarModelSpec) => {
+    const currentSave = saveRef.current;
+    const savedDraft = currentSave.savedModelConfigs?.[model.id];
+    const previewRes = calculateModelConfiguration(model, savedDraft);
+    const demoYear = new Date(`${currentSave.currentDate}T12:00:00`).getFullYear() || 2026;
+    const demoCar: OwnedCar = {
+      id: `testdrive_${model.id}_${Date.now()}`,
+      config: previewRes.config,
+      year: demoYear,
+      mileageKm: 12,
+      purchasePrice: previewRes.totalPrice,
+      currentValue: previewRes.totalPrice,
+      monthlyUpkeep: previewRes.monthlyUpkeep,
+      acquiredDate: currentSave.currentDate,
+      source: 'showroom',
+      scenery: 'showroom',
+      plateNumber: 'DEMO 01',
+      fuelType: model.fuelType,
+      fuelPct: 100,
+      techPct: 100,
+      cleanlinessPct: 100,
+      ocPolicyActive: true,
+    };
+    setTestDriveRemainingSec(TEST_DRIVE_DURATION_SEC);
+    setActiveDrive({
+      car: demoCar,
+      destination: 'freeroam',
+      destinationLabel: `Jazda próbna: ${model.brand} ${model.model}`,
+      roadType: 'city',
+      isTestDrive: true,
+      testDriveModelId: model.id,
+    });
   };
 
   const handleFinishTrip = (result: DrivingTripResult) => {
     if (!activeDrive) return;
+    if (activeDrive.isTestDrive) {
+      const carLabel = `${activeDrive.car.config.brand} ${activeDrive.car.config.modelName}`;
+      setActiveDrive(null);
+      setTestDriveRemainingSec(null);
+      setNotice({
+        ok: true,
+        text: `Zakończono jazdę próbną modelu ${carLabel} (${result.distanceKm.toFixed(1)} km). Auto wróciło do salonu bez opłat.`,
+      });
+      return;
+    }
     const currentSave = saveRef.current;
     const car =
       (currentSave.ownedCars || []).find((c) => c.id === activeDrive.car.id) ?? activeDrive.car;
@@ -833,7 +918,18 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
     return { state: polRes.nextState, extraNote: ` + ${polRes.message}` };
   };
 
-  const handleBuyShowroom = (financingMonths: number) => {
+  const [pendingVehicleDoc, setPendingVehicleDoc] = useState<
+    | { kind: 'showroom'; financingMonths: number }
+    | { kind: 'leasing' }
+    | { kind: 'olx' }
+    | null
+  >(null);
+
+  const executeBuyShowroomConfirmed = (
+    financingMonths: number,
+    signerName: string,
+    bankAccountIban?: string
+  ) => {
     if (!configured) return;
     const res = buyShowroomCar(
       save,
@@ -849,19 +945,47 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
     }
     const newCarId = res.nextState.ownedCars[0]?.id;
     const withPol = applyOptionalPurchaseTheftPolicy(res.nextState, newCarId);
-    onUpdateSave(withPol.state);
+    const withDoc: SaveGame = {
+      ...withPol.state,
+      signedLegalDocuments: [
+        {
+          id: `${financingMonths > 0 ? 'ukr' : 'uks'}_${Date.now()}`,
+          kind: (financingMonths > 0 ? 'vehicle_installment' : 'vehicle_private_sale') as 'vehicle_installment' | 'vehicle_private_sale',
+          title:
+            financingMonths > 0
+              ? `Umowa ratalna: ${configured.config.brand} ${configured.config.modelName}`
+              : `Umowa kupna-sprzedaży: ${configured.config.brand} ${configured.config.modelName}`,
+          counterparty: financingMonths > 0 ? `Salon ${configured.config.brand} / Bank` : `Salon ${configured.config.brand}`,
+          summary:
+            financingMonths > 0
+              ? `${financingMonths} rat · Wkład 20% (${formatPLN(Math.round(configured.totalPrice * 0.2))})`
+              : `Zakup gotówką / przelewem · ${formatPLN(configured.totalPrice)}`,
+          amountPln: configured.totalPrice,
+          signedDate: save.currentDate,
+          signerName,
+          bankAccountIban,
+        },
+        ...(withPol.state.signedLegalDocuments ?? []),
+      ].slice(0, 40),
+    };
+    onUpdateSave(withDoc);
     setPurchaseTheftAddon(DEFAULT_OPTIONAL_THEFT_ADDON);
     setNotice({
       ok: true,
       text: (res.message || 'Auto zostało dodane do Mojego Garażu!') + (withPol.extraNote || ''),
     });
-    if (withPol.state.ownedCars.length > 0) {
-      setSelectedOwnedCarId(withPol.state.ownedCars[0].id);
+    if (withDoc.ownedCars.length > 0) {
+      setSelectedOwnedCarId(withDoc.ownedCars[0].id);
       setMode('garage');
     }
   };
 
-  const handleBuyShowroomLeasing = () => {
+  const handleBuyShowroom = (financingMonths: number) => {
+    if (!configured) return;
+    setPendingVehicleDoc({ kind: 'showroom', financingMonths });
+  };
+
+  const executeBuyShowroomLeasingConfirmed = (signerName: string, bankAccountIban?: string) => {
     if (!configured) return;
     const res = startCarLeasingPurchase(
       save,
@@ -880,19 +1004,41 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
     }
     const newCarId = res.nextState.ownedCars[0]?.id;
     const withPol = applyOptionalPurchaseTheftPolicy(res.nextState, newCarId);
-    onUpdateSave(withPol.state);
+    const withDoc: SaveGame = {
+      ...withPol.state,
+      signedLegalDocuments: [
+        {
+          id: `ul_${Date.now()}`,
+          kind: 'vehicle_leasing' as const,
+          title: `Umowa leasingu: ${configured.config.brand} ${configured.config.modelName}`,
+          counterparty: `Leasing / Salon ${configured.config.brand}`,
+          summary: `${leasingTerm} mies. · Opłata wstępna ${leasingInitialPct}% · Wykup 20%`,
+          amountPln: configured.totalPrice,
+          signedDate: save.currentDate,
+          signerName,
+          bankAccountIban,
+        },
+        ...(withPol.state.signedLegalDocuments ?? []),
+      ].slice(0, 40),
+    };
+    onUpdateSave(withDoc);
     setPurchaseTheftAddon(DEFAULT_OPTIONAL_THEFT_ADDON);
     setNotice({
       ok: true,
       text: (res.message || 'Podpisano leasing i dodano auto do Mojego Garażu!') + (withPol.extraNote || ''),
     });
-    if (withPol.state.ownedCars.length > 0) {
-      setSelectedOwnedCarId(withPol.state.ownedCars[0].id);
+    if (withDoc.ownedCars.length > 0) {
+      setSelectedOwnedCarId(withDoc.ownedCars[0].id);
       setMode('garage');
     }
   };
 
-  const handleBuyOlx = () => {
+  const handleBuyShowroomLeasing = () => {
+    if (!configured) return;
+    setPendingVehicleDoc({ kind: 'leasing' });
+  };
+
+  const executeBuyOlxConfirmed = (signerName: string) => {
     if (!liveOlxListing) return;
     const res = buyOlxCar(save, liveOlxListing.id);
     if (res.error) {
@@ -901,13 +1047,34 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
     }
     const newCarId = res.nextState.ownedCars[0]?.id;
     const withPol = applyOptionalPurchaseTheftPolicy(res.nextState, newCarId);
-    onUpdateSave(withPol.state);
+    const withDoc: SaveGame = {
+      ...withPol.state,
+      signedLegalDocuments: [
+        {
+          id: `uks_${Date.now()}`,
+          kind: 'vehicle_private_sale' as const,
+          title: `Umowa kupna-sprzedaży: ${liveOlxListing.config.brand} ${liveOlxListing.config.modelName}`,
+          counterparty: liveOlxListing.sellerName,
+          summary: `Rok ${liveOlxListing.year} · ${liveOlxListing.mileageKm.toLocaleString('pl-PL')} km · ${formatPLN(liveOlxListing.currentPrice)}`,
+          amountPln: liveOlxListing.currentPrice,
+          signedDate: save.currentDate,
+          signerName,
+        },
+        ...(withPol.state.signedLegalDocuments ?? []),
+      ].slice(0, 40),
+    };
+    onUpdateSave(withDoc);
     setPurchaseTheftAddon(DEFAULT_OPTIONAL_THEFT_ADDON);
     setNotice({ ok: true, text: (res.message || 'Kupiono auto z OLX!') + (withPol.extraNote || '') });
-    if (withPol.state.ownedCars.length > 0) {
-      setSelectedOwnedCarId(withPol.state.ownedCars[0].id);
+    if (withDoc.ownedCars.length > 0) {
+      setSelectedOwnedCarId(withDoc.ownedCars[0].id);
       setMode('garage');
     }
+  };
+
+  const handleBuyOlx = () => {
+    if (!liveOlxListing) return;
+    setPendingVehicleDoc({ kind: 'olx' });
   };
 
   const handleInstantSell = (carId: string) => {
@@ -1044,13 +1211,34 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
   }
 
   return (
-    <div className="space-y-5 overflow-x-clip">
+    <div className="garage-showroom-view space-y-5 overflow-x-clip">
       {/* Modernized Top Mode Header */}
       <div className="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
         <div className="min-w-0">
-          <h2 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            Salon Samochodowy i Uniwersalny Konfigurator
-          </h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+              Salon Samochodowy i Uniwersalny Konfigurator
+            </h2>
+            {mode === 'showroom' && (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-mono font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                  activeDrive?.isTestDrive && typeof testDriveRemainingSec === 'number'
+                    ? testDriveRemainingSec <= 30
+                      ? 'border-rose-400 bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-200'
+                      : 'border-amber-400 bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-200'
+                    : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200'
+                }`}
+                title="Czas jazdy próbnej aut z salonu"
+              >
+                <Timer className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {activeDrive?.isTestDrive && typeof testDriveRemainingSec === 'number'
+                    ? `Jazda próbna: ${formatCountdown(testDriveRemainingSec)}`
+                    : `Jazda próbna: ${formatCountdown(TEST_DRIVE_DURATION_SEC)}`}
+                </span>
+              </span>
+            )}
+          </div>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
             {SHOWROOM_BRANDS.length} marek · {SHOWROOM_MODELS.length} modeli · jeden konfigurator do zakupu i doposażania aut z garażu.
           </p>
@@ -1082,7 +1270,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
             }`}
           >
             <SlidersHorizontal className="w-4 h-4 shrink-0" />
-            <span>Salon i Konfigurator</span>
+            <span>Add Interior</span>
           </button>
           <button
             type="button"
@@ -1442,11 +1630,15 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                           <div className={`w-full h-full ${isConfiscated ? 'opacity-50 grayscale' : ''}`}>
                             <Car2DThumbnail config={c.config} className="w-full h-full" />
                           </div>
-                          {isConfiscated && (
+                          {isConfiscated ? (
                             <span className="absolute inset-x-2 bottom-2 rounded-md bg-red-600/95 px-2 py-1 text-center text-[10px] font-black uppercase tracking-wide text-white shadow">
                               🚔 ZAREKWIROWANY PRZEZ POLICJĘ (Przepadek / Dowód)
                             </span>
-                          )}
+                          ) : c.copartImport?.status === 'awaiting_import' ? (
+                            <span className="absolute inset-x-2 bottom-2 rounded-md bg-zinc-900/95 border border-red-500 px-2 py-1 text-center text-[10px] font-black uppercase tracking-wide text-white shadow">
+                              🚢 W trakcie importu z USA (AUTO COPART #{c.copartImport.lotNumber})
+                            </span>
+                          ) : null}
                         </div>
 
                         <div className="p-3.5 space-y-1">
@@ -2423,11 +2615,47 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
         </div>
       )}
 
-      {/* MODE 2: MODERNIZED DEALERSHIP SHOWROOM & UNIVERSAL CONFIGURATOR */}
+      {/* MODE 2: ADD INTERIOR STUDIO & DEALERSHIP SHOWROOM */}
       {mode === 'showroom' && (
         <div className="space-y-5">
-          {/* STAGE B: ONE UNIVERSAL CONFIGURATOR FOR ALL BRANDS */}
-          {activeModel ? (
+          {!activeModel && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowroomSubMode('interior')}
+                className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
+                  showroomSubMode === 'interior'
+                    ? 'bg-sky-600 text-white'
+                    : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Add Interior (wnętrze & 2D)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowroomSubMode('catalog')}
+                className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
+                  showroomSubMode === 'catalog'
+                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                    : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Store className="w-3.5 h-3.5" />
+                <span>Salon i Konfigurator aut</span>
+              </button>
+            </div>
+          )}
+
+          {/* ADD INTERIOR STUDIO */}
+          {!activeModel && showroomSubMode === 'interior' ? (
+            <AddInteriorStudio
+              save={save}
+              onUpdateSave={onUpdateSave}
+              initialCarId={selectedOwnedCarId || null}
+              onOpenShowroom={() => setShowroomSubMode('catalog')}
+            />
+          ) : activeModel ? (
             <UniversalVehicleConfigurator
               key={`new-${activeModel.id}`}
               mode="new"
@@ -2779,6 +3007,28 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                             )}
                           </button>
 
+                          {/* Top-Left Test Drive Countdown Timer Badge */}
+                          <div className="absolute top-2.5 left-2.5 z-10">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-mono font-bold tabular-nums shadow-xs ${
+                                activeDrive?.isTestDrive &&
+                                activeDrive.testDriveModelId === m.id &&
+                                typeof testDriveRemainingSec === 'number'
+                                  ? testDriveRemainingSec <= 30
+                                    ? 'border-rose-400 bg-rose-600 text-white'
+                                    : 'border-amber-400 bg-amber-500 text-slate-950'
+                                  : 'border-slate-200 bg-white/95 text-slate-700'
+                              }`}
+                            >
+                              <Timer className="w-3 h-3 shrink-0" />
+                              {activeDrive?.isTestDrive &&
+                              activeDrive.testDriveModelId === m.id &&
+                              typeof testDriveRemainingSec === 'number'
+                                ? formatCountdown(testDriveRemainingSec)
+                                : formatCountdown(TEST_DRIVE_DURATION_SEC)}
+                            </span>
+                          </div>
+
                           {/* Top-Right Quick Actions: Favorite & Compare */}
                           <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
                             <button
@@ -2862,14 +3112,31 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                               )}
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={() => setActiveConfigModelId(m.id)}
-                              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 dark:bg-slate-100 px-3.5 py-2.5 text-xs font-semibold text-white dark:text-slate-900 hover:opacity-90 transition-opacity cursor-pointer"
-                            >
-                              <SlidersHorizontal className="w-3.5 h-3.5" />
-                              Konfiguruj model
-                            </button>
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setActiveConfigModelId(m.id)}
+                                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 px-3 py-2.5 text-xs font-semibold text-white dark:text-slate-900 hover:opacity-90 transition-opacity cursor-pointer"
+                              >
+                                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">Konfiguruj</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleStartShowroomTestDrive(m)}
+                                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-400 dark:border-amber-500/70 bg-amber-50 dark:bg-amber-950/60 px-3 py-2.5 text-xs font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors cursor-pointer"
+                              >
+                                <Timer className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate tabular-nums">
+                                  Próbna{' '}
+                                  {activeDrive?.isTestDrive &&
+                                  activeDrive.testDriveModelId === m.id &&
+                                  typeof testDriveRemainingSec === 'number'
+                                    ? formatCountdown(testDriveRemainingSec)
+                                    : formatCountdown(TEST_DRIVE_DURATION_SEC)}
+                                </span>
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -3784,6 +4051,8 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
           }}
           onFinishTrip={handleFinishTrip}
           onUpdateSave={onUpdateSave}
+          testDriveRemainingSec={activeDrive.isTestDrive ? testDriveRemainingSec : null}
+          testDriveTotalSec={activeDrive.isTestDrive ? TEST_DRIVE_DURATION_SEC : null}
         />
       )}
 
@@ -3843,6 +4112,122 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
           onClose={() => setRentalHostModal(null)}
         />
       )}
+      {pendingVehicleDoc && pendingVehicleDoc.kind === 'olx' && liveOlxListing && (
+        <LegalDocumentModal
+          kind="vehicle_private_sale"
+          dateISO={save.currentDate}
+          playerName={save.playerName}
+          playerPesel={save.pesel}
+          playerIban={save.iban}
+          sellerName={liveOlxListing.sellerName}
+          sellerCity={liveOlxListing.city}
+          vehicleLabel={`${liveOlxListing.config.brand} ${liveOlxListing.config.modelName}`}
+          vehicleYear={liveOlxListing.year}
+          vehicleMileageKm={liveOlxListing.mileageKm}
+          vehicleEngineLabel={liveOlxListing.config.engineLabel}
+          vehicleVin={`WVW${liveOlxListing.id.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 14).padEnd(14, '4')}`}
+          pricePln={liveOlxListing.currentPrice}
+          paymentMethodLabel="Gotówka / Przelew bankowy"
+          onConfirm={(payload) => {
+            setPendingVehicleDoc(null);
+            executeBuyOlxConfirmed(payload.signerName);
+          }}
+          onCancel={() => setPendingVehicleDoc(null)}
+        />
+      )}
+
+      {pendingVehicleDoc && pendingVehicleDoc.kind === 'showroom' && configured && (() => {
+        const months = pendingVehicleDoc.financingMonths;
+        const vin = `SAL${configured.config.modelId.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 14).padEnd(14, '9')}`;
+        const yearNow = Number(save.currentDate.slice(0, 4)) || 2026;
+        if (months > 0) {
+          const down = Math.round(configured.totalPrice * 0.2);
+          const financed = configured.totalPrice - down;
+          const apr = 10.9;
+          const inst = calculateMonthlyInstallment(financed, apr, months);
+          return (
+            <LegalDocumentModal
+              kind="vehicle_installment"
+              dateISO={save.currentDate}
+              playerName={save.playerName}
+              playerPesel={save.pesel}
+              playerIban={save.iban}
+              dealerOrBankName={`Salon ${configured.config.brand} / Bank Partnerski`}
+              vehicleLabel={`${configured.config.brand} ${configured.config.modelName}`}
+              vehicleYear={yearNow}
+              vehicleVin={vin}
+              totalPricePln={configured.totalPrice}
+              downPaymentPln={down}
+              financedAmountPln={financed}
+              months={months}
+              monthlyInstallmentPln={inst}
+              aprPct={apr}
+              onConfirm={(payload) => {
+                setPendingVehicleDoc(null);
+                executeBuyShowroomConfirmed(months, payload.signerName, payload.bankAccountIban);
+              }}
+              onCancel={() => setPendingVehicleDoc(null)}
+            />
+          );
+        }
+        return (
+          <LegalDocumentModal
+            kind="vehicle_private_sale"
+            dateISO={save.currentDate}
+            playerName={save.playerName}
+            playerPesel={save.pesel}
+            playerIban={save.iban}
+            sellerName={`Autoryzowany Salon ${configured.config.brand}`}
+            sellerCity="Warszawa"
+            vehicleLabel={`${configured.config.brand} ${configured.config.modelName}`}
+            vehicleYear={yearNow}
+            vehicleMileageKm={0}
+            vehicleEngineLabel={configured.config.engineLabel}
+            vehicleVin={vin}
+            pricePln={configured.totalPrice}
+            paymentMethodLabel={salonPaymentMethod === 'cash' ? 'Gotówka w salonie' : 'Przelew bankowy / karta'}
+            onConfirm={(payload) => {
+              setPendingVehicleDoc(null);
+              executeBuyShowroomConfirmed(0, payload.signerName);
+            }}
+            onCancel={() => setPendingVehicleDoc(null)}
+          />
+        );
+      })()}
+
+      {pendingVehicleDoc && pendingVehicleDoc.kind === 'leasing' && configured && (() => {
+        const yearNow = Number(save.currentDate.slice(0, 4)) || 2026;
+        const down = Math.round(configured.totalPrice * (leasingInitialPct / 100));
+        const buyout = Math.round(configured.totalPrice * 0.2);
+        const financed = Math.max(0, configured.totalPrice - down - buyout);
+        const monthly = calculateMonthlyInstallment(financed, 9.2, leasingTerm);
+        const vin = `LSE${configured.config.modelId.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 14).padEnd(14, '5')}`;
+        return (
+          <LegalDocumentModal
+            kind="vehicle_leasing"
+            dateISO={save.currentDate}
+            playerName={save.playerName}
+            playerPesel={save.pesel}
+            playerIban={save.iban}
+            dealerOrBankName={`Leasing Operacyjny · ${configured.config.brand}`}
+            vehicleLabel={`${configured.config.brand} ${configured.config.modelName}`}
+            vehicleYear={yearNow}
+            vehicleVin={vin}
+            totalPricePln={configured.totalPrice}
+            downPaymentPln={down}
+            financedAmountPln={financed}
+            months={leasingTerm}
+            monthlyInstallmentPln={monthly}
+            aprPct={9.2}
+            buyoutPln={buyout}
+            onConfirm={(payload) => {
+              setPendingVehicleDoc(null);
+              executeBuyShowroomLeasingConfirmed(payload.signerName, payload.bankAccountIban);
+            }}
+            onCancel={() => setPendingVehicleDoc(null)}
+          />
+        );
+      })()}
     </div>
   );
 };
