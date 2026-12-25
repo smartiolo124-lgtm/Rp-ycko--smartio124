@@ -21,6 +21,7 @@ import {
   formatPLN,
   formatShortDatePL,
 } from '../../game/catalog';
+import { getPlayerHealthInsuranceStatus } from '../../game/healthInsurance';
 import {
   executeOlxOneMonthWorkPayout,
   getEmployerWorkScheduleRules,
@@ -345,17 +346,27 @@ export const PhoneWorkApp: React.FC<PhoneWorkAppProps> = ({
     );
   }
 
-  const isCashUnregistered = isOlxEmploymentCashUnregistered(activeEmp);
+  const isCashUnregistered = isOlxEmploymentCashUnregistered(activeEmp, save);
+  const insurance = getPlayerHealthInsuranceStatus(save);
+  const isBlackMarket =
+    matchingContract?.contractType === 'na_czarno' ||
+    (activeEmp.catalogJob &&
+      save.olxEmploymentContract?.jobId === activeEmp.catalogJob.id &&
+      save.olxEmploymentContract.contractType === 'na_czarno');
   const contractCategoryLabel =
     activeEmp.kind === 'zabka' || activeEmp.kind === 'inpost'
       ? 'Praca na mapie (gotówka nierejestrowana)'
       : activeEmp.kind === 'trucking'
-        ? 'Kontrakt kierowcy C+E (przelew)'
+        ? 'Kontrakt kierowcy C+E (przelew · leczenie 0 zł)'
         : activeEmp.kind === 'police'
-          ? 'Służba w Policji (przelew)'
-          : activeEmp.catalogJob?.category === 'dorywcza'
-            ? 'Praca dorywcza / zlecenie (gotówka)'
-            : 'Umowa o pracę — pełny etat';
+          ? 'Służba w Policji (przelew · leczenie 0 zł)'
+          : isBlackMarket
+            ? `Praca NA CZARNO${activeEmp.catalogJob?.country ? ` (${activeEmp.catalogJob.country})` : ''} · brak ubezp.`
+            : activeEmp.catalogJob?.isAbroad
+              ? `Umowa o pracę (${activeEmp.catalogJob.country || 'Za granicą'}) · leczenie 0 zł`
+              : activeEmp.catalogJob?.category === 'dorywcza'
+                ? 'Praca dorywcza / zlecenie (gotówka)'
+                : 'Umowa o pracę — pełny etat (NFZ 0 zł)';
 
   const payoutLabel = isCashUnregistered
     ? 'Gotówka do ręki (nierejestrowana przez bank)'
@@ -584,6 +595,20 @@ export const PhoneWorkApp: React.FC<PhoneWorkAppProps> = ({
                     </span>
                     <span>✏️</span>
                   </button>
+                </div>
+                <div className="flex items-start justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-1">
+                  <span className="text-slate-500 dark:text-slate-400">Ubezp. zdrowotne</span>
+                  <span
+                    className={`font-bold text-right ${
+                      insurance.insured
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : insurance.isAbroadUninsured
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    {insurance.insured ? '🛡️ Aktywne (0 zł)' : insurance.shortLabel}
+                  </span>
                 </div>
                 {matchingContract?.noticePeriodLabel && (
                   <div className="flex items-start justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-1">

@@ -15,6 +15,8 @@ import type {
   FamilyProfileState,
   FamilyPropertySpec,
   FamilyResidenceZone,
+  FamilySiblingGender,
+  FamilySiblingSpec,
   FamilyWealthTier,
   ParentBusinessSpec,
   ParentEmploymentStatus,
@@ -948,6 +950,89 @@ function buildParentProfile(
   };
 }
 
+const SIBLING_MALE_NAMES = [
+  'Kacper', 'Mateusz', 'Szymon', 'Filip', 'Oskar', 'Jakub', 'Wiktor', 'Mikołaj', 'Patryk', 'Dawid', 'Nikodem', 'Hubert',
+];
+
+const SIBLING_FEMALE_NAMES = [
+  'Julia', 'Wiktoria', 'Zuzanna', 'Oliwia', 'Natalia', 'Maja', 'Amelia', 'Hanna', 'Alicja', 'Martyna', 'Kinga', 'Laura',
+];
+
+function buildFamilySiblings(
+  rng: () => number,
+  surnameMale: string,
+  surnameFemale: string,
+  playerAge: number,
+  playerName?: string
+): FamilySiblingSpec[] {
+  const roll = rng();
+  const count = roll < 0.22 ? 0 : roll < 0.7 ? 1 : 2;
+  if (count === 0) return [];
+
+  const playerFirst = (playerName || '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  const usedNames = new Set<string>([playerFirst]);
+  const siblings: FamilySiblingSpec[] = [];
+
+  for (let i = 0; i < count; i += 1) {
+    const gender: FamilySiblingGender = rng() < 0.52 ? 'siostra' : 'brat';
+    const namePool = (gender === 'siostra' ? SIBLING_FEMALE_NAMES : SIBLING_MALE_NAMES).filter(
+      (n) => !usedNames.has(n.toLowerCase())
+    );
+    const firstName =
+      namePool.length > 0
+        ? pickOne(rng, namePool)
+        : gender === 'siostra'
+          ? 'Zosia'
+          : 'Tomek';
+    usedNames.add(firstName.toLowerCase());
+
+    // Prefer an older driving sibling (18-25) when i === 0 & player is underage so ride-sharing is often unlocked
+    let age: number;
+    if (playerAge < 18 && i === 0 && rng() < 0.65) {
+      age = Math.round(randBetween(rng, 18, 25));
+    } else if (playerAge < 15) {
+      age = rng() < 0.45 ? Math.round(randBetween(rng, 18, 24)) : Math.round(randBetween(rng, 6, 16));
+    } else {
+      const minA = Math.max(7, playerAge - 6);
+      const maxA = Math.min(34, playerAge + 8);
+      age = Math.round(randBetween(rng, minA, maxA));
+    }
+    if (age === playerAge) age = playerAge < 22 ? age + 2 : age - 2;
+
+    const hasDrivingLicense = age >= 18 && rng() < 0.88;
+    const occupation =
+      age < 15
+        ? gender === 'siostra'
+          ? 'Uczennica szkoły podstawowej'
+          : 'Uczeń szkoły podstawowej'
+        : age <= 18
+          ? gender === 'siostra'
+            ? 'Licealistka / Technikum'
+            : 'Uczeń szkoły średniej'
+          : age <= 24
+            ? gender === 'siostra'
+              ? 'Studentka i praca dorywcza'
+              : 'Student i praca dorywcza'
+            : gender === 'siostra'
+              ? 'Praca na etacie'
+              : 'Kierowca / Praca na etacie';
+
+    siblings.push({
+      id: `sib_${i + 1}_${firstName.toLowerCase()}`,
+      gender,
+      relationLabel: gender === 'siostra' ? 'Siostra' : 'Brat',
+      firstName,
+      lastName: gender === 'siostra' ? surnameFemale : surnameMale,
+      age,
+      occupation,
+      hasDrivingLicense,
+      relationshipWarmth: Math.round(randBetween(rng, 52, 92)),
+    });
+  }
+
+  return siblings;
+}
+
 function buildParentBusiness(
   rng: () => number,
   parent: ParentProfileSpec,
@@ -1242,6 +1327,7 @@ export function generateRandomFamilyProfile(
 
   const tata = buildParentProfile(rng, 'tata', surnamePair[0], surnamePair[1], tier, playerAge);
   const mama = buildParentProfile(rng, 'mama', surnamePair[0], surnamePair[1], tier, playerAge);
+  const siblings = buildFamilySiblings(rng, surnamePair[0], surnamePair[1], playerAge, options.playerName);
 
   const tierMeta = FAMILY_WEALTH_TIER_META[tier];
   const residence = buildFamilyProperty(rng, zone, tier);
@@ -1302,6 +1388,7 @@ export function generateRandomFamilyProfile(
     father: tata,
     mama,
     tata,
+    siblings,
     residence,
     businesses,
   };
@@ -1353,11 +1440,25 @@ export function hydrateFamilyProfileForSave(save: Partial<SaveGame>): {
     const primary =
       legacyExistingVehicles[0] ??
       hydrateParentsVehicleSpec(PARENTS_VEHICLE_CATALOG_BY_WEALTH.zaden[0], wealthId);
+    let siblings: FamilySiblingSpec[] = Array.isArray(fp.siblings) ? fp.siblings : [];
+    if (!Array.isArray(fp.siblings)) {
+      const playerAge =
+        save.birthDate && save.currentDate ? getExactAge(save.birthDate, save.currentDate).years : 14;
+      const sibRng = makePrng(`${save.pesel || fp.surname || save.playerName || 'sib'}_hydration`);
+      siblings = buildFamilySiblings(
+        sibRng,
+        fp.tata?.lastName || fp.surname || 'Kowalski',
+        fp.mama?.lastName || fp.surname || 'Kowalska',
+        playerAge,
+        save.playerName
+      );
+    }
     return {
       familyProfile: {
         ...fp,
         wealthTier: safeTier,
         residenceZone: safeZone,
+        siblings,
         businesses: safeBusinesses,
       },
       parentsVehicles: legacyExistingVehicles,
@@ -1480,4 +1581,76 @@ export function getParentBusinessByBuildingId(
   const businesses = save?.familyProfile?.businesses;
   if (!Array.isArray(businesses)) return null;
   return businesses.find((b) => b.buildingId === buildingId) ?? null;
+}
+
+export interface FamilyRideDriverOption {
+  id: string;
+  role: 'mama' | 'tata' | 'siostra' | 'brat';
+  label: string;
+  shortLabel: string;
+  fullName: string;
+  age: number;
+  canDrive: boolean;
+  unavailableReason?: string;
+}
+
+export function getAllFamilySiblings(save?: Partial<SaveGame> | null): FamilySiblingSpec[] {
+  return Array.isArray(save?.familyProfile?.siblings) ? save!.familyProfile!.siblings! : [];
+}
+
+export function getEligibleFamilyRideDrivers(save?: Partial<SaveGame> | null): FamilyRideDriverOption[] {
+  const fp = save?.familyProfile;
+  if (!fp) return [];
+  const noContact = save?.startPreferences?.familyRelation === 'brak_kontaktu';
+  const drivers: FamilyRideDriverOption[] = [];
+
+  if (fp.mama) {
+    drivers.push({
+      id: 'mama',
+      role: 'mama',
+      label: `👩 Mama (${fp.mama.firstName})`,
+      shortLabel: `Mama (${fp.mama.firstName})`,
+      fullName: fp.mama.fullName || `${fp.mama.firstName} ${fp.mama.lastName}`,
+      age: fp.mama.age,
+      canDrive: !noContact,
+      unavailableReason: noContact ? 'Brak kontaktu z rodziną' : undefined,
+    });
+  }
+
+  if (fp.tata) {
+    drivers.push({
+      id: 'tata',
+      role: 'tata',
+      label: `👨 Tata (${fp.tata.firstName})`,
+      shortLabel: `Tata (${fp.tata.firstName})`,
+      fullName: fp.tata.fullName || `${fp.tata.firstName} ${fp.tata.lastName}`,
+      age: fp.tata.age,
+      canDrive: !noContact,
+      unavailableReason: noContact ? 'Brak kontaktu z rodziną' : undefined,
+    });
+  }
+
+  const siblings = Array.isArray(fp.siblings) ? fp.siblings : [];
+  for (const sib of siblings) {
+    const canDrive = !noContact && sib.age >= 18 && sib.hasDrivingLicense;
+    const unavailableReason = noContact
+      ? 'Brak kontaktu z rodziną'
+      : sib.age < 18
+        ? `${sib.relationLabel} ma ${sib.age} lat — za młody(a) na prawo jazdy`
+        : !sib.hasDrivingLicense
+          ? `${sib.relationLabel} nie posiada prawa jazdy`
+          : undefined;
+    drivers.push({
+      id: sib.id,
+      role: sib.gender,
+      label: `${sib.gender === 'siostra' ? '👧 Siostra' : '🧑 Brat'} (${sib.firstName}, ${sib.age} l.)`,
+      shortLabel: `${sib.relationLabel} (${sib.firstName})`,
+      fullName: `${sib.firstName} ${sib.lastName}`,
+      age: sib.age,
+      canDrive,
+      unavailableReason,
+    });
+  }
+
+  return drivers;
 }

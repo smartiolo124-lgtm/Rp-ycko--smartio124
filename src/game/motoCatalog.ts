@@ -360,14 +360,6 @@ export const MOTO_SERVICE_CATALOG: MotoServiceSpec[] = [
     appliesTo: 'ev',
   },
   {
-    id: 'tech_inspection',
-    name: 'Okresowe badanie techniczne SKP (Motocykl / Quad / L1e)',
-    description: 'Przedłużenie ważności przeglądu technicznego o 12 miesięcy (wymagane na drogach publicznych).',
-    basePricePln: 99,
-    durationMinutes: 45,
-    appliesTo: 'all',
-  },
-  {
     id: 'engine_swap',
     name: 'Swap silnika (wymiana na mocniejszą lub mniejszą jednostkę)',
     description: 'Montaż fabrycznie dopasowanego silnika do danej ramy wraz z aktualizacją homologacji i dokumentacji.',

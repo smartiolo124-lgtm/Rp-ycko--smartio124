@@ -12,6 +12,7 @@ import {
   trainAtMegaGym,
   useHospitalService,
 } from '../game/engine';
+import { calculateInsuredMedicalCost, getPlayerHealthInsuranceStatus } from '../game/healthInsurance';
 import type { FriendHangoutSpotSpec } from '../game/liveWorld';
 import type { SaveGame } from '../game/types';
 
@@ -407,6 +408,7 @@ export const HospitalModal: React.FC<{
   const bankBal = typeof save.bankBalance === 'number' ? save.bankBalance : save.balance;
   const cashBal = save.cashBalance ?? 0;
   const avail = payMethod === 'cash' ? cashBal : bankBal;
+  const insurance = getPlayerHealthInsuranceStatus(save);
 
   const services: Array<{
     id: HospitalServiceId;
@@ -475,6 +477,27 @@ export const HospitalModal: React.FC<{
           </button>
         </div>
 
+        {/* Status ubezpieczenia zdrowotnego */}
+        <div
+          className={`rounded-xl border p-3 text-xs flex items-start gap-2.5 ${
+            insurance.insured
+              ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-100'
+              : insurance.isAbroadUninsured
+                ? 'border-rose-500/70 bg-rose-950/60 text-rose-100'
+                : insurance.isBlackMarket
+                  ? 'border-amber-500/60 bg-amber-950/50 text-amber-100'
+                  : 'border-slate-700 bg-slate-900 text-slate-200'
+          }`}
+        >
+          <span className="text-base leading-none mt-0.5">
+            {insurance.insured ? '🛡️' : insurance.isAbroadUninsured ? '🚨' : insurance.isBlackMarket ? '⚠️' : 'ℹ️'}
+          </span>
+          <div className="space-y-0.5">
+            <div className="font-black">{insurance.label}</div>
+            <p className="text-[11px] opacity-90">{insurance.reason}</p>
+          </div>
+        </div>
+
         {/* Status zdrowia gracza */}
         <div className="grid grid-cols-4 gap-2 text-center text-xs">
           <div className="rounded-xl bg-slate-900 border border-slate-800 p-2">
@@ -518,7 +541,12 @@ export const HospitalModal: React.FC<{
 
         <div className="space-y-2.5">
           {services.map((svc) => {
-            const canAfford = svc.cost === 0 || avail >= svc.cost;
+            const billing = calculateInsuredMedicalCost(save, svc.cost, {
+              serviceId: svc.id,
+              isHospitalSor: svc.id === 'nfz_free',
+            });
+            const effectiveCost = billing.costPln;
+            const canAfford = effectiveCost === 0 || avail >= effectiveCost;
             return (
               <div
                 key={svc.id}
@@ -530,6 +558,16 @@ export const HospitalModal: React.FC<{
                     <span className="text-[10px] font-bold text-slate-400 bg-slate-800 px-2 py-0.5 rounded">
                       ⏱️ {svc.timeLabel}
                     </span>
+                    {billing.coveredByInsurance && svc.cost > 0 && (
+                      <span className="text-[10px] font-black text-emerald-300 bg-emerald-500/20 border border-emerald-500/30 px-2 py-0.5 rounded">
+                        Pokryte przez umowę / NFZ
+                      </span>
+                    )}
+                    {billing.insurance.isAbroadUninsured && (
+                      <span className="text-[10px] font-black text-rose-200 bg-rose-500/25 border border-rose-500/40 px-2 py-0.5 rounded">
+                        Brak ubezpieczenia!
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-slate-400">{svc.desc}</p>
                   <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
@@ -554,11 +592,15 @@ export const HospitalModal: React.FC<{
                   }}
                   className={`shrink-0 rounded-xl px-4 py-2 text-xs font-black transition-colors ${
                     canAfford
-                      ? 'bg-rose-600 hover:bg-rose-500 text-white cursor-pointer'
+                      ? effectiveCost === 0
+                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                        : 'bg-rose-600 hover:bg-rose-500 text-white cursor-pointer'
                       : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                   }`}
                 >
-                  {svc.cost === 0 ? 'Wejdź (NFZ 0 zł)' : `Skorzystaj (${formatPLN(svc.cost)})`}
+                  {effectiveCost === 0
+                    ? 'Bezpłatnie (0 zł)'
+                    : `Zapłać (${formatPLN(effectiveCost)})`}
                 </button>
               </div>
             );

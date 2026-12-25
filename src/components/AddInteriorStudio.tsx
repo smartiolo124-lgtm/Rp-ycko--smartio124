@@ -21,9 +21,18 @@ import {
 } from 'lucide-react';
 import {
   computeSyncedCockpitDimensions,
+  DEFAULT_UNDER_DASH_BACKDROP_ID,
   getCarAmbientLightingCapabilities,
+  getUnderDashBackdropById,
+  getUnderDashBackdropCss,
   resolveCustomVehicleSceneryConfig,
+  UNDER_DASH_BACKDROP_CATALOG,
 } from '../game/cars';
+import { formatPLN } from '../game/catalog';
+import {
+  isUnderDashBackdropUnlocked,
+  purchaseUnderDashBackdropForCar,
+} from '../game/universalConfiguratorCatalog';
 import { RealisticAmbientLedStrip } from './AmbientLedEffects';
 import {
   CustomAmbientLedMode,
@@ -165,6 +174,8 @@ export const AddInteriorStudio: React.FC<AddInteriorStudioProps> = ({
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busySlot, setBusySlot] = useState<VehiclePhotoSlot | null>(null);
   const [stageHeightPx, setStageHeightPx] = useState<number>(320);
+  const [previewBackdropId, setPreviewBackdropId] = useState<string | null>(null);
+  const [backdropPayMethod, setBackdropPayMethod] = useState<'bank' | 'cash'>('bank');
 
   const fileInputRefs = useRef<Partial<Record<VehiclePhotoSlot, HTMLInputElement | null>>>({});
   const previewStageRef = useRef<HTMLDivElement | null>(null);
@@ -204,6 +215,7 @@ export const AddInteriorStudio: React.FC<AddInteriorStudioProps> = ({
     void loadPhotos(selectedCarId);
     setDraftCfg(null);
     draftCfgRef.current = null;
+    setPreviewBackdropId(null);
   }, [selectedCarId]);
 
   const rawCfg = selectedCar ? save.customVehicleScenery?.[selectedCar.id] : undefined;
@@ -1229,6 +1241,21 @@ export const AddInteriorStudio: React.FC<AddInteriorStudioProps> = ({
           {/* Cockpit 3D Preview */}
           {previewMode === 'cockpit' && (
             <>
+              {/* Live Under-Dash & Under-Steering-Wheel Backdrop Preview (strictly BEHIND dashboard & wheel) */}
+              <div
+                data-under-dash-backdrop="studio"
+                className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] border-t shadow-[0_-10px_28px_rgba(0,0,0,0.62)] transition-colors duration-200"
+                style={{
+                  height: `${Math.max(22, Math.round(dashLayout.heightPct * 0.78))}%`,
+                  borderTopLeftRadius: '34% 20px',
+                  borderTopRightRadius: '34% 20px',
+                  ...getUnderDashBackdropCss(
+                    previewBackdropId ||
+                      selectedCar?.config.underDashBackdropId ||
+                      DEFAULT_UNDER_DASH_BACKDROP_ID
+                  ),
+                }}
+              />
               {(cockpitUrl || activePreviewEl === 'dashboard') && (
                 <div
                   onPointerDown={(e) => beginPreviewGesture(e, 'dashboard', 'drag')}
@@ -1612,6 +1639,131 @@ export const AddInteriorStudio: React.FC<AddInteriorStudioProps> = ({
           <Navigation className="w-4 h-4" />
         )}
       </div>
+
+      {/* Purchasable Under-Dash & Under-Steering-Wheel Backdrop Picker (20 colors & materials) */}
+      {selectedCar && (() => {
+        const activeSavedBackdropId =
+          selectedCar.config.underDashBackdropId || DEFAULT_UNDER_DASH_BACKDROP_ID;
+        const shownBackdropId = previewBackdropId || activeSavedBackdropId;
+        const shownOpt = getUnderDashBackdropById(shownBackdropId);
+        const shownUnlocked = isUnderDashBackdropUnlocked(selectedCar, shownOpt.id);
+        const isCurrentActive = shownOpt.id === activeSavedBackdropId;
+        const curBank = typeof save.bankBalance === 'number' ? save.bankBalance : save.balance;
+        const curCash = typeof save.cashBalance === 'number' ? save.cashBalance : 0;
+
+        const handleApplyBackdrop = () => {
+          const res = purchaseUnderDashBackdropForCar(
+            save,
+            selectedCar.id,
+            shownOpt.id,
+            backdropPayMethod
+          );
+          if (res.ok) {
+            onUpdateSave(res.nextState);
+            setPreviewBackdropId(null);
+          }
+          setStatusMsg({ ok: res.ok, text: res.message });
+        };
+
+        return (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-4 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-xs font-bold text-white uppercase tracking-wide">
+                  Tło pod deską rozdzielczą i kierownicą
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Zakrywa puste miejsce pod deską i kierownicą (nie zasłania kokpitu). Kliknij kolor, aby zobaczyć podgląd na żywo.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {!shownUnlocked && shownOpt.price > 0 && (
+                  <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setBackdropPayMethod('bank')}
+                      className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                        backdropPayMethod === 'bank'
+                          ? 'bg-sky-600 text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Bank ({formatPLN(curBank)})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBackdropPayMethod('cash')}
+                      className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                        backdropPayMethod === 'cash'
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Gotówka ({formatPLN(curCash)})
+                    </button>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={isCurrentActive}
+                  onClick={handleApplyBackdrop}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
+                    isCurrentActive
+                      ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-default'
+                      : shownUnlocked
+                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                        : 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                  }`}
+                >
+                  {isCurrentActive
+                    ? `Aktywne: ${shownOpt.shortName}`
+                    : shownUnlocked
+                      ? `Ustaw: ${shownOpt.shortName} (0 zł)`
+                      : `Kup i ustaw: ${shownOpt.shortName} (${formatPLN(shownOpt.price)})`}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2">
+              {UNDER_DASH_BACKDROP_CATALOG.map((opt) => {
+                const picked = shownOpt.id === opt.id;
+                const unlocked = isUnderDashBackdropUnlocked(selectedCar, opt.id);
+                const isActive = opt.id === activeSavedBackdropId;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    title={opt.description}
+                    onClick={() => setPreviewBackdropId(opt.id)}
+                    className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors cursor-pointer ${
+                      picked
+                        ? 'border-sky-400 bg-sky-500/20 text-white'
+                        : isActive
+                          ? 'border-emerald-500/60 bg-emerald-950/30 text-slate-100'
+                          : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    <span
+                      className="w-6 h-6 rounded border shrink-0 shadow-inner"
+                      style={getUnderDashBackdropCss(opt.id)}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[10.5px] font-semibold truncate">{opt.shortName}</p>
+                      <p className="text-[9.5px] font-mono text-slate-400 truncate">
+                        {isActive
+                          ? 'Aktywne'
+                          : unlocked
+                            ? 'Kupione'
+                            : formatPLN(opt.price)}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Controls Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

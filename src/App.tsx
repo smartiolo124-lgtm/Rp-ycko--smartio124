@@ -22,6 +22,7 @@ import {
   FolderArchive,
   FolderKanban,
   GraduationCap,
+  Home,
   LayoutDashboard,
   Lock,
   Menu,
@@ -47,8 +48,10 @@ import {
 import { AudioMixerPanel } from './components/AudioMixerPanel';
 import { CharacterBubbleSheet } from './components/CharacterBubbleSheet';
 import { ExportGameProjectModal } from './components/ExportGameProjectModal';
+import { FpsOverlay } from './components/FpsOverlay';
 import { GeneralSettingsModal } from './components/GeneralSettingsModal';
 import { SplashScreen } from './components/SplashScreen';
+import { StartLobbyScreen } from './components/StartLobbyScreen';
 import { applyGeneralSettingsToDocument, getGeneralSettings } from './game/generalSettings';
 import { gameAudio } from './game/audio';
 import {
@@ -268,6 +271,7 @@ export default function App() {
   const [isMuted, setIsMuted] = useState(() => getAudioVolumeSettings().masterMuted);
   const [audioMixerOpen, setAudioMixerOpen] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
+  const [showLobby, setShowLobby] = useState(true);
   const [generalSettingsOpen, setGeneralSettingsOpen] = useState(false);
   const [pendingCloudDive, setPendingCloudDive] = useState(false);
   const [characterBubbleOpen, setCharacterBubbleOpen] = useState(false);
@@ -950,7 +954,6 @@ export default function App() {
     setRequestedPhoneApp(app);
     setPhoneMinimized(false);
     handleTogglePhoneOpen(true);
-    setMobileMenuOpen(false);
   };
 
   const handleSetTimeSpeed = (nextSpeed: number) => {
@@ -1010,8 +1013,8 @@ export default function App() {
     const target = store.slots[slotId];
     if (!target || target.careerEnded) return;
     setStore((prev) => ({ ...prev, activeSlotId: slotId }));
-    setActiveTab('overview');
-    setMobileMenuOpen(false);
+    setActiveTab('live');
+    setShowLobby(true);
   };
 
   const prevActiveSaveRef = useRef<SaveGame | null>(null);
@@ -1063,6 +1066,7 @@ export default function App() {
     }));
     setPendingCloudDive(true);
     setActiveTab('live');
+    setShowLobby(true);
   };
 
   const handleImportSlot = (slotId: SlotId, save: SaveGame) => {
@@ -1075,7 +1079,8 @@ export default function App() {
       },
     }));
     setSlotImportEpoch((n) => n + 1);
-    setActiveTab('overview');
+    setActiveTab('live');
+    setShowLobby(true);
   };
 
   const handleResetSlot = (slotId: SlotId) => {
@@ -1190,6 +1195,7 @@ export default function App() {
           onChangeTheme={setTheme}
           onClose={() => setGeneralSettingsOpen(false)}
         />
+        <FpsOverlay />
       </div>
     );
   }
@@ -1302,477 +1308,88 @@ export default function App() {
 
   const hasTransportCompany = Boolean(activeSave?.trucking?.company?.founded);
   const hasManufacturingCompany = Boolean(activeSave?.manufacturing?.status === 'active');
-  const ownsAnyCompany = hasTransportCompany || hasManufacturingCompany;
 
-  const navItems: Array<{
-    key: string;
-    id: ActiveTab;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    adultOnly?: boolean;
-    onSelect?: () => void;
-    isActive?: boolean;
-  }> = [
-    { key: 'live', id: 'live', label: 'Na żywo', icon: Video },
-    {
-      key: 'garage',
-      id: 'garage',
-      label: (activeSave.ownedCars || []).length > 0 ? `Mój Garaż (${(activeSave.ownedCars || []).length})` : 'Mój Garaż',
-      icon: Car,
-      isActive: activeTab === 'garage' && garageModeReq?.mode !== 'showroom',
-      onSelect: () => {
-        setGarageModeReq({ mode: 'garage', nonce: Date.now() });
-        setActiveTab('garage');
-      },
-    },
-    {
-      key: 'showroom',
-      id: 'garage',
-      label: 'Add Interior',
-      icon: SlidersHorizontal,
-      isActive: activeTab === 'garage' && garageModeReq?.mode === 'showroom',
-      onSelect: () => {
-        setGarageModeReq({ mode: 'showroom', nonce: Date.now() });
-        setActiveTab('garage');
-      },
-    },
-    { key: 'hideout', id: 'hideout', label: 'Dziupla poza miastem', icon: Warehouse },
-    ...(ownsAnyCompany
-      ? [
-          {
-            key: 'my_company',
-            id: (hasTransportCompany ? 'trucking' : 'manufacturing') as ActiveTab,
-            label: 'Moja firma',
-            icon: Building2,
-            isActive: hasTransportCompany
-              ? activeTab === 'trucking' && truckingSubTabReq?.tab === 'company'
-              : activeTab === 'manufacturing',
-            onSelect: () => {
+  const compactMobileDriveChrome = !showLobby && activeTab === 'live' && isLiveSceneDriving;
+  const isLiveTab = !showLobby && activeTab === 'live';
+
+  const handleCycleLobbyTrack = () => {
+    const nextTrack =
+      currentTrack === 'none'
+        ? 'calm'
+        : currentTrack === 'calm'
+          ? 'aggressive'
+          : 'none';
+    setCurrentTrack(nextTrack);
+    gameAudio.setTrack(nextTrack);
+  };
+
+  const handleToggleLobbyMute = () => {
+    const nextMute = gameAudio.toggleMute();
+    setIsMuted(nextMute);
+  };
+
+  return (
+    <div
+      className={`${
+        showLobby || compactMobileDriveChrome || isLiveTab ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
+      } bg-[#F1F5F9] dark:bg-[#101821] text-[#0F172A] dark:text-slate-100 flex`}
+    >
+      {showLobby ? (
+        <div className="flex-1 min-w-0 h-[100dvh] overflow-hidden">
+          <StartLobbyScreen
+            save={activeSave}
+            theme={theme}
+            isMuted={isMuted}
+            currentTrack={currentTrack}
+            isPhoneConfiscated={isPhoneConfiscated}
+            onPlay={() => {
+              setActiveTab('live');
+              setShowLobby(false);
+            }}
+            onOpenGarage={() => {
+              setGarageModeReq({ mode: 'garage', nonce: Date.now() });
+              setActiveTab('garage');
+              setShowLobby(false);
+            }}
+            onOpenShowroom={() => {
+              setGarageModeReq({ mode: 'showroom', nonce: Date.now() });
+              setActiveTab('garage');
+              setShowLobby(false);
+            }}
+            onOpenHideout={() => {
+              setActiveTab('hideout');
+              setShowLobby(false);
+            }}
+            onOpenMyCompany={() => {
               if (hasTransportCompany) {
                 setTruckingSubTabReq({ tab: 'company', nonce: Date.now() });
                 setActiveTab('trucking');
               } else {
                 setActiveTab('manufacturing');
               }
-            },
-          },
-        ]
-      : []),
-    { key: 'manufacturing', id: 'manufacturing', label: 'Własna firma (Produkcja)', icon: Factory },
-    { key: 'slots', id: 'slots', label: 'Zapisy / 3 Sloty', icon: FolderKanban },
-  ];
-
-  const renderSidebarContent = () => (
-    <div className="flex h-full flex-col justify-between bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
-      <div className="flex-1 min-h-0 overflow-y-auto">
-        {/* Brand */}
-        <div className="px-6 py-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-            MY LIFE LAB
-          </span>
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(false)}
-            className="lg:hidden rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-            aria-label="Zamknij menu"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Active Character Compact Summary */}
-        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3">
-          <SaveCharacterAvatar
-            save={activeSave}
-            variant="portrait"
-            className="h-10 w-10 rounded-lg border border-slate-200 dark:border-slate-700"
+              setShowLobby(false);
+            }}
+            onOpenManufacturing={() => {
+              setActiveTab('manufacturing');
+              setShowLobby(false);
+            }}
+            onOpenSlots={() => {
+              setActiveTab('slots');
+              setShowLobby(false);
+            }}
+            onOpenBank={() => openPhoneTo('bank')}
+            onOpenExport={() => setExportProjectModalOpen(true)}
+            onOpenGeneralSettings={() => setGeneralSettingsOpen(true)}
+            onOpenCharacterPanel={() => setCharacterBubbleOpen(true)}
+            onOpenSchoolModal={(picker) => setSchoolModalState({ open: true, picker })}
+            onUpdateSave={handleUpdateActiveSave}
+            onToggleMute={handleToggleLobbyMute}
+            onCycleTrack={handleCycleLobbyTrack}
+            onChangeTheme={setTheme}
           />
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-              {activeSave.playerName}
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              Slot {activeSave.slotId} · {age.years} lat, {age.months} m.
-            </p>
-          </div>
         </div>
-
-        {/* Nav Links */}
-        <nav className="p-3 space-y-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = item.isActive ?? activeTab === item.id;
-            const locked = Boolean(item.adultOnly && !isAdult);
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => {
-                  if (item.onSelect) {
-                    item.onSelect();
-                  } else {
-                    setActiveTab(item.id);
-                  }
-                  setMobileMenuOpen(false);
-                }}
-                className={`w-full min-h-[44px] flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-sm'
-                    : item.key === 'showroom'
-                      ? 'border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/40 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 truncate">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {locked && <Lock className="w-3.5 h-3.5 shrink-0 text-slate-400" />}
-              </button>
-            );
-          })}
-
-          {/* School Selector inside Side Navigation */}
-          <div ref={schoolPopoverRef} className="pt-2 mt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
-            {(() => {
-              const trackShort = activeSave.schoolEnrollmentPending
-                ? 'Wybierz szkołę'
-                : activeSave.inSchool
-                  ? activeSave.secondarySchoolTrack === 'liceum'
-                    ? 'Liceum'
-                    : activeSave.secondarySchoolTrack === 'technikum'
-                      ? 'Technikum'
-                      : activeSave.secondarySchoolTrack === 'zawodowka'
-                        ? 'Zawodówka'
-                        : 'Szkoła'
-                  : activeSave.graduatedHighSchool
-                    ? 'Absolwent'
-                    : 'Tylko podstawówka';
-              const toneCls = activeSave.schoolEnrollmentPending
-                ? 'border-amber-500/70 bg-amber-500/15 text-amber-800 dark:text-amber-200'
-                : activeSave.inSchool
-                  ? 'border-sky-500/50 bg-sky-500/10 text-sky-800 dark:text-sky-200'
-                  : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200';
-              return (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSchoolPopoverOpen((o) => !o);
-                      gameAudio.playClick();
-                    }}
-                    title="Wybór szkoły lub zakończenie edukacji na szkole podstawowej"
-                    aria-label={`Szkoła: ${trackShort}`}
-                    aria-expanded={schoolPopoverOpen}
-                    className={`w-full min-h-[44px] flex items-center justify-between rounded-xl border px-3 py-2 text-sm font-semibold transition-all hover:brightness-95 dark:hover:brightness-110 cursor-pointer ${toneCls}`}
-                  >
-                    <span className="flex items-center gap-2.5 truncate">
-                      <GraduationCap className="w-4 h-4 shrink-0" />
-                      <span className="truncate">Szkoła: {trackShort}</span>
-                    </span>
-                    <span className="text-[11px] opacity-75 shrink-0">
-                      {schoolPopoverOpen ? '▲' : '▼'}
-                    </span>
-                  </button>
-
-                  {schoolPopoverOpen && (
-                    <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/70 p-2.5 space-y-2 text-left">
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          Edukacja i wybór szkoły
-                        </p>
-                        <p className="text-[11px] font-bold text-slate-900 dark:text-white mt-0.5 truncate">
-                          {activeSave.schoolEnrollmentPending
-                            ? 'Po 8. klasie — wybierz dalszą drogę'
-                            : activeSave.inSchool
-                              ? `${activeSave.secondarySchoolProgramName || trackShort} (kl. ${activeSave.schoolYear})`
-                              : activeSave.graduatedHighSchool
-                                ? 'Ukończona szkoła średnia'
-                                : 'Ukończona tylko szkoła podstawowa'}
-                        </p>
-                      </div>
-
-                      <div className="space-y-1">
-                        {SECONDARY_SCHOOL_TRACKS.map((track) => {
-                          const firstProg = getSecondaryProgramsByTrack(track.id)[0];
-                          const isCurrentTrack =
-                            activeSave.inSchool && activeSave.secondarySchoolTrack === track.id;
-                          return (
-                            <button
-                              key={track.id}
-                              type="button"
-                              onClick={() => {
-                                if (!firstProg) return;
-                                const res = enrollInSecondarySchool(activeSave, firstProg.id);
-                                if (!res.error) handleUpdateActiveSave(res.nextState);
-                                setSchoolPopoverOpen(false);
-                                setMobileMenuOpen(false);
-                                gameAudio.playClick();
-                              }}
-                              className={`w-full rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                                isCurrentTrack
-                                  ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/50 text-sky-900 dark:text-sky-100 font-bold'
-                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                              }`}
-                            >
-                              <span className="truncate">{track.shortLabel}</span>
-                              <span className="font-mono text-[10px] opacity-75 shrink-0">
-                                {track.durationYears} l.
-                              </span>
-                            </button>
-                          );
-                        })}
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const res = choosePrimaryOnlyEducation(activeSave);
-                            if (!res.error) handleUpdateActiveSave(res.nextState);
-                            setSchoolPopoverOpen(false);
-                            setMobileMenuOpen(false);
-                            gameAudio.playClick();
-                          }}
-                          className={`w-full rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors cursor-pointer ${
-                            !activeSave.inSchool && !activeSave.schoolEnrollmentPending && !activeSave.graduatedHighSchool
-                              ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-100 font-bold'
-                              : 'border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-950/60'
-                          }`}
-                        >
-                          Tylko podstawówka
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-1 pt-1 border-t border-slate-200 dark:border-slate-700">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSchoolPopoverOpen(false);
-                            setMobileMenuOpen(false);
-                            setSchoolModalState({ open: true, picker: true });
-                            gameAudio.playClick();
-                          }}
-                          className="rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 px-2 py-1.5 text-[10px] font-bold cursor-pointer"
-                        >
-                          Kierunki
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSchoolPopoverOpen(false);
-                            setMobileMenuOpen(false);
-                            setSchoolModalState({ open: true, picker: false });
-                            gameAudio.playClick();
-                          }}
-                          className="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 px-2 py-1.5 text-[10px] font-semibold cursor-pointer"
-                        >
-                          Wejdź
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </>
-              );
-            })()}
-          </div>
-
-          {/* Quick Open Smartphone Bank Shortcut */}
-          <div className="pt-2 mt-2 border-t border-slate-100 dark:border-slate-800">
-            <button
-              type="button"
-              disabled={isPhoneConfiscated}
-              onClick={() => openPhoneTo('bank')}
-              title={
-                isPhoneConfiscated
-                  ? 'Smartfon skonfiskowany do depozytu więziennego na czas odbywania kary'
-                  : 'Otwórz aplikację Bank w Smartfonie'
-              }
-              className={`w-full flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
-                isPhoneConfiscated
-                  ? 'border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/50 text-slate-400 dark:text-slate-500 cursor-not-allowed opacity-70'
-                  : 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 cursor-pointer'
-              }`}
-            >
-              <span className="flex items-center gap-2.5 truncate">
-                <Smartphone
-                  className={`w-4 h-4 shrink-0 ${
-                    isPhoneConfiscated ? 'text-slate-400' : 'text-emerald-700 dark:text-emerald-400'
-                  }`}
-                />
-                <span className="truncate">
-                  {isPhoneConfiscated ? 'Telefon w depozycie' : 'Bank w Smartfonie'}
-                </span>
-              </span>
-              {isPhoneConfiscated && <Lock className="w-3.5 h-3.5 shrink-0 text-slate-400" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => setExportProjectModalOpen(true)}
-              className="w-full mt-2 flex items-center justify-between rounded-lg border border-emerald-500/30 bg-emerald-950/20 hover:bg-emerald-950/40 px-3 py-2.5 text-sm font-semibold text-emerald-300 transition-colors cursor-pointer"
-            >
-              <span className="flex items-center gap-2.5 truncate">
-                <FolderArchive className="w-4 h-4 shrink-0 text-emerald-400" />
-                <span className="truncate">Eksportuj projekt (ZIP)</span>
-              </span>
-            </button>
-          </div>
-        </nav>
-      </div>
-
-      {/* Bottom Audio, Theme Switcher & Auto-save Info */}
-      <div className="p-4 border-t border-slate-100 dark:border-[#243241] space-y-3">
-        {/* Background Music & Sound Effects Controls */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-1 rounded-lg bg-slate-100 dark:bg-[#18232e] border border-slate-200 dark:border-[#2a3948] p-1">
-            <button
-              type="button"
-              onClick={() => {
-                const nextMute = gameAudio.toggleMute();
-                setIsMuted(nextMute);
-                gameAudio.playClick();
-              }}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-[#233242] transition-colors cursor-pointer"
-            >
-              {isMuted ? (
-                <VolumeX className="w-3.5 h-3.5 text-rose-400" />
-              ) : (
-                <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
-              )}
-              <span>{isMuted ? 'Wycisz' : 'Dźwięk'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAudioMixerOpen((prev) => !prev);
-                gameAudio.playClick();
-              }}
-              title="Ustawienia głośności (otoczenie, silnik, efekty, muzyka)"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
-                audioMixerOpen
-                  ? 'bg-sky-600 text-white'
-                  : 'bg-slate-200 dark:bg-[#233242] text-slate-700 dark:text-slate-200 hover:bg-slate-300 dark:hover:bg-[#2c3f52]'
-              }`}
-            >
-              <SlidersHorizontal className="w-3 h-3 shrink-0" />
-              <span>Głośność</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const nextTrack =
-                  currentTrack === 'none'
-                    ? 'calm'
-                    : currentTrack === 'calm'
-                      ? 'aggressive'
-                      : 'none';
-                setCurrentTrack(nextTrack);
-                gameAudio.setTrack(nextTrack);
-                gameAudio.playClick();
-              }}
-              title="Przełącz muzykę w tle"
-              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
-                currentTrack === 'calm'
-                  ? 'bg-sky-600 text-white'
-                  : currentTrack === 'aggressive'
-                    ? 'bg-rose-600 text-white'
-                    : 'bg-slate-200 dark:bg-[#233242] text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              <Music className="w-3 h-3 shrink-0" />
-              <span>
-                {currentTrack === 'none'
-                  ? 'Wył'
-                  : currentTrack === 'calm'
-                    ? 'Spok.'
-                    : 'Agres.'}
-              </span>
-            </button>
-          </div>
-
-          {audioMixerOpen && (
-            <div className="rounded-xl border border-slate-200 dark:border-[#2a3948] bg-white dark:bg-[#141e28] p-2.5 shadow-sm">
-              <AudioMixerPanel
-                variant="theme"
-                compact
-                title="Głośność gry"
-                onClose={() => setAudioMixerOpen(false)}
-              />
-            </div>
-          )}
-        </div>
-
-        <div className="space-y-1.5">
-          <p className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            <Palette className="w-3.5 h-3.5" />
-            Motyw wyglądu
-          </p>
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 dark:bg-[#18232e] p-0.5">
-            {THEME_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setTheme(opt.id)}
-                className={`rounded-md py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                  theme === opt.id
-                    ? 'bg-white dark:bg-[#2a3948] text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            gameAudio.playClick();
-            setGeneralSettingsOpen(true);
-          }}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-500/35 bg-emerald-950/25 hover:bg-emerald-900/40 px-3 py-2 text-xs font-semibold text-emerald-300 transition-colors cursor-pointer"
-        >
-          <Settings className="w-3.5 h-3.5" />
-          <span>Ogólne ustawienia</span>
-        </button>
-
-        <div className="text-xs text-slate-500 dark:text-slate-400 space-y-0.5">
-          <p className="font-medium text-slate-700 dark:text-slate-300">Autozapis aktywny</p>
-          <p className="font-mono tabular-nums text-[11px]">
-            Ostatni zapis:{' '}
-            {new Date(activeSave.lastSavedAt).toLocaleTimeString('pl-PL', {
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit',
-            })}
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-
-  const compactMobileDriveChrome = activeTab === 'live' && isLiveSceneDriving;
-  const isLiveTab = activeTab === 'live';
-
-  return (
-    <div
-      className={`${
-        compactMobileDriveChrome || isLiveTab ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
-      } bg-[#F1F5F9] dark:bg-[#101821] text-[#0F172A] dark:text-slate-100 flex`}
-    >
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:block lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen">
-        {renderSidebarContent()}
-      </aside>
-
-      {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-[2px]" onClick={() => setMobileMenuOpen(false)} />
-          <div className="relative z-10 w-64 max-w-[80vw] h-full">{renderSidebarContent()}</div>
-        </div>
-      )}
-
-      {/* Main Viewport */}
+      ) : (
+      /* Main Viewport (Full-width — sidebar removed) */
       <div className="flex-1 flex flex-col min-w-0 relative">
         {/* Top Navigation Header — 30% more transparent over live scenery */}
         <header
@@ -1933,15 +1550,21 @@ export default function App() {
             );
           })()}
 
-          {/* Left: Hamburger Menu + Portrait with Symmetric Rising Mood Emojis + Age & Weekday */}
+          {/* Left: Lobby return button + Portrait with Symmetric Rising Mood Emojis + Age & Weekday */}
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 pt-2">
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden rounded-lg p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1f2c3a] hover:text-slate-900 dark:hover:text-white transition-colors shrink-0 cursor-pointer"
-              aria-label="Otwórz menu"
+              onClick={() => {
+                setShowLobby(true);
+                gameAudio.playClick();
+              }}
+              data-ui-no-scale="true"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300/70 dark:border-white/15 bg-white/70 dark:bg-black/35 hover:bg-slate-100 dark:hover:bg-white/10 px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-100 transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+              aria-label="Wróć do Lobby"
+              title="Wróć do strony startowej (Lobby Garażu)"
             >
-              <Menu className="w-5 h-5" />
+              <Home className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Lobby</span>
             </button>
 
             {activeSave ? (
@@ -2613,6 +2236,7 @@ export default function App() {
           )}
         </main>
       </div>
+      )}
 
       {/* Floating Smartphone OS (Bank, AI Calls & Chats, OLX, Dealership Browser, Phone Store, Settings, Utilities) */}
       <SmartphoneOverlay
@@ -2833,7 +2457,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => setVisibleHappinessNotice(null)}
-          className={`fixed bottom-20 right-3 sm:bottom-4 sm:right-24 z-40 max-w-xs text-left rounded-2xl border px-3.5 py-2.5 shadow-xl backdrop-blur transition-all cursor-pointer ${
+          className={`fixed bottom-20 right-3 sm:bottom-4 sm:right-24 z-[9999] max-w-xs text-left rounded-2xl border px-3.5 py-2.5 shadow-xl backdrop-blur transition-all cursor-pointer ${
             visibleHappinessNotice.tone === 'synthetic'
               ? 'border-fuchsia-400/70 bg-fuchsia-950/92 text-fuchsia-100'
               : visibleHappinessNotice.tone === 'positive'
@@ -2860,7 +2484,7 @@ export default function App() {
       )}
       {/* Global Rental End / Deposit Settlement Incoming SMS & Call Toast */}
       {rentalReturnNotice && (
-        <div className="fixed bottom-20 left-3 sm:bottom-4 sm:left-4 z-40 max-w-sm rounded-2xl border border-amber-400/70 bg-slate-950/95 text-slate-100 px-3.5 py-3 shadow-2xl backdrop-blur space-y-2">
+        <div className="fixed bottom-20 left-3 sm:bottom-4 sm:left-4 z-[9999] max-w-sm rounded-2xl border border-amber-400/70 bg-slate-950/95 text-slate-100 px-3.5 py-3 shadow-2xl backdrop-blur space-y-2">
           <div className="flex items-start justify-between gap-2">
             <div>
               <p className="text-[11px] font-extrabold uppercase tracking-wide text-amber-400">
@@ -3164,6 +2788,7 @@ export default function App() {
         onChangeTheme={setTheme}
         onClose={() => setGeneralSettingsOpen(false)}
       />
+      <FpsOverlay />
       {activeSave && (() => {
         const urgentCraving = getAddictionCravingIndicators(activeSave).find(
           (ind) => ind.shouldBlink && !dismissedCravingKeys.includes(ind.cycleKey)

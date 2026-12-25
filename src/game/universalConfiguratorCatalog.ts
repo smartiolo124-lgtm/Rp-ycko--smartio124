@@ -9,6 +9,8 @@ import {
   CarConfiguration,
   CarExhaustStyle,
   CarModelSpec,
+  DEFAULT_UNDER_DASH_BACKDROP_ID,
+  getUnderDashBackdropById,
   OwnedCar,
 } from './cars';
 import { calculateLeasingQuote } from './carService';
@@ -1257,6 +1259,8 @@ export interface RetrofitSubmissionPayload {
   interiorHex?: string;
   interiorAccentHex?: string;
   interiorPrice: number;
+  underDashBackdropId?: string;
+  underDashBackdropPrice?: number;
 
   engineOption?: UniversalEngineOption;
   driveOption?: UniversalDriveOption;
@@ -1281,7 +1285,14 @@ export function applyUniversalRetrofitToOwnedCar(
   }
 
   const totalCost = Math.round(payload.partsCostPln + payload.laborCostPln);
-  if (totalCost <= 0) {
+  const backdropOpt = payload.underDashBackdropId
+    ? getUnderDashBackdropById(payload.underDashBackdropId)
+    : null;
+  const backdropChanged = Boolean(
+    backdropOpt &&
+      backdropOpt.id !== (car.config.underDashBackdropId || DEFAULT_UNDER_DASH_BACKDROP_ID)
+  );
+  if (totalCost <= 0 && !backdropChanged) {
     return { nextState: state, error: 'Nie wybrano żadnych nowych zmian ani doposażenia do zatwierdzenia.' };
   }
 
@@ -1309,6 +1320,7 @@ export function applyUniversalRetrofitToOwnedCar(
   if (payload.paintChanged) summaryLabels.push(`Lakier ${payload.paintName || payload.paintHex}`);
   if (payload.wheelChanged) summaryLabels.push(`Felgi ${payload.wheelName || ''}`.trim());
   if (payload.interiorPrice > 0) summaryLabels.push(`Tapicerka ${payload.interiorName || ''}`.trim());
+  if (backdropChanged && backdropOpt) summaryLabels.push(`Tło pod deską: ${backdropOpt.shortName}`);
   if (payload.engineOption) summaryLabels.push(`Silnik ${payload.engineOption.label}`);
   if (payload.driveOption) summaryLabels.push(`Napęd ${payload.driveOption.id}`);
   if (payload.exhaustOption) summaryLabels.push(`Wydech ${payload.exhaustOption.shortLabel}`);
@@ -1339,6 +1351,11 @@ export function applyUniversalRetrofitToOwnedCar(
   if (payload.interiorName) immediatePatch.interiorName = payload.interiorName;
   if (payload.interiorHex) immediatePatch.interiorHex = payload.interiorHex;
   if (payload.interiorAccentHex) immediatePatch.interiorAccentHex = payload.interiorAccentHex;
+  if (backdropChanged && backdropOpt) {
+    immediatePatch.underDashBackdropId = backdropOpt.id;
+    immediatePatch.underDashBackdropName = backdropOpt.name;
+    immediatePatch.underDashBackdropHex = backdropOpt.hex;
+  }
   if (payload.exhaustOption) {
     immediatePatch.exhaustStyle = payload.exhaustOption.id;
     immediatePatch.exhaustLabel = payload.exhaustOption.label;
@@ -1405,6 +1422,13 @@ export function applyUniversalRetrofitToOwnedCar(
           }
         : null;
 
+    const prevUnlockedBackdrops = new Set<string>([
+      DEFAULT_UNDER_DASH_BACKDROP_ID,
+      ...(c.unlockedUnderDashBackdropIds ?? []),
+    ]);
+    if (c.config.underDashBackdropId) prevUnlockedBackdrops.add(c.config.underDashBackdropId);
+    if (backdropOpt) prevUnlockedBackdrops.add(backdropOpt.id);
+
     // Apply visual & system configuration directly to vehicle record AND track installation timer so the player sees changes immediately and tracks workshop completion cleanly
     return {
       ...c,
@@ -1412,6 +1436,7 @@ export function applyUniversalRetrofitToOwnedCar(
         ...c.config,
         ...immediatePatch,
       },
+      unlockedUnderDashBackdropIds: Array.from(prevUnlockedBackdrops),
       fuelType: payload.engineOption?.fuelType ?? c.fuelType,
       gearbox: payload.engineOption?.gearbox ?? c.gearbox,
       displacementCc: payload.engineOption?.displacementCc ?? c.displacementCc,
@@ -1425,6 +1450,7 @@ export function applyUniversalRetrofitToOwnedCar(
     };
   });
 
+  const shouldAppendBankTx = payload.paymentMethod === 'bank' && totalCost > 0;
   const tx = {
     id: `tx_cfg_${Date.now().toString(36)}`,
     date: state.currentDate,
@@ -1442,9 +1468,105 @@ export function applyUniversalRetrofitToOwnedCar(
       cashBalance: nextCash,
       balance: nextBal,
       ownedCars: nextUpdatedCars,
-      transactions: payload.paymentMethod === 'bank' ? [tx, ...(state.transactions || [])] : state.transactions,
+      transactions: shouldAppendBankTx ? [tx, ...(state.transactions || [])] : state.transactions,
     },
-    message: `Zapisano doposażenie dla ${car.config.brand} ${car.config.modelName}: ${summaryLabels.join(' · ')} (-${formatPLN(totalCost)}, czas realizacji: ${formatInstallTimePL(payload.totalMinutes)}).`,
+    message:
+      totalCost > 0
+        ? `Zapisano doposażenie dla ${car.config.brand} ${car.config.modelName}: ${summaryLabels.join(' · ')} (-${formatPLN(totalCost)}, czas realizacji: ${formatInstallTimePL(payload.totalMinutes)}).`
+        : `Zmieniono wyposażenie dla ${car.config.brand} ${car.config.modelName}: ${summaryLabels.join(' · ')} (bezpłatnie — już posiadane).`,
+  };
+}
+
+export function isUnderDashBackdropUnlocked(car: OwnedCar, backdropId: string): boolean {
+  if (backdropId === DEFAULT_UNDER_DASH_BACKDROP_ID) return true;
+  if (car.config.underDashBackdropId === backdropId) return true;
+  return Boolean(car.unlockedUnderDashBackdropIds?.includes(backdropId));
+}
+
+export function purchaseUnderDashBackdropForCar(
+  state: SaveGame,
+  carId: string,
+  backdropId: string,
+  paymentMethod: 'bank' | 'cash' = 'bank'
+): { nextState: SaveGame; ok: boolean; message: string } {
+  const car = (state.ownedCars || []).find((c) => c.id === carId);
+  if (!car) return { nextState: state, ok: false, message: 'Nie znaleziono pojazdu.' };
+  if (car.confiscatedByPolice) {
+    return { nextState: state, ok: false, message: 'Pojazd jest zarekwirowany przez Policję.' };
+  }
+
+  const opt = getUnderDashBackdropById(backdropId);
+  const unlocked = isUnderDashBackdropUnlocked(car, opt.id);
+  const cost = unlocked ? 0 : opt.price;
+
+  const curBank = typeof state.bankBalance === 'number' ? state.bankBalance : state.balance;
+  const curCash = typeof state.cashBalance === 'number' ? state.cashBalance : 0;
+
+  if (cost > 0) {
+    if (paymentMethod === 'bank' && curBank < cost) {
+      return {
+        nextState: state,
+        ok: false,
+        message: `Brak środków w banku (wymagane ${formatPLN(cost)}, dostępne ${formatPLN(curBank)}).`,
+      };
+    }
+    if (paymentMethod === 'cash' && curCash < cost) {
+      return {
+        nextState: state,
+        ok: false,
+        message: `Brak gotówki (wymagane ${formatPLN(cost)}, dostępne ${formatPLN(curCash)}).`,
+      };
+    }
+  }
+
+  const nextBank = paymentMethod === 'bank' && cost > 0 ? Math.round((curBank - cost) * 100) / 100 : curBank;
+  const nextCash = paymentMethod === 'cash' && cost > 0 ? Math.round((curCash - cost) * 100) / 100 : curCash;
+  const nextBal = Math.round((nextBank + nextCash) * 100) / 100;
+
+  const nextCars = (state.ownedCars || []).map((c) => {
+    if (c.id !== carId) return c;
+    const prevSet = new Set<string>([
+      DEFAULT_UNDER_DASH_BACKDROP_ID,
+      ...(c.unlockedUnderDashBackdropIds ?? []),
+    ]);
+    if (c.config.underDashBackdropId) prevSet.add(c.config.underDashBackdropId);
+    prevSet.add(opt.id);
+    return {
+      ...c,
+      unlockedUnderDashBackdropIds: Array.from(prevSet),
+      config: {
+        ...c.config,
+        underDashBackdropId: opt.id,
+        underDashBackdropName: opt.name,
+        underDashBackdropHex: opt.hex,
+      },
+    };
+  });
+
+  const tx = {
+    id: `tx_udb_${Date.now().toString(36)}`,
+    date: state.currentDate,
+    title: `Tło pod deską: ${opt.name} (${car.config.brand} ${car.config.modelName})`,
+    counterparty: 'Studio Wnętrz Kokpitu',
+    category: 'car' as const,
+    amount: -cost,
+    balanceAfter: nextBal,
+  };
+
+  return {
+    nextState: {
+      ...state,
+      bankBalance: nextBank,
+      cashBalance: nextCash,
+      balance: nextBal,
+      ownedCars: nextCars,
+      transactions: paymentMethod === 'bank' && cost > 0 ? [tx, ...(state.transactions || [])] : state.transactions,
+    },
+    ok: true,
+    message:
+      cost > 0
+        ? `Kupiono i aktywowano tło pod deską: ${opt.name} (-${formatPLN(cost)}).`
+        : `Aktywowano posiadane tło pod deską: ${opt.name}.`,
   };
 }
 

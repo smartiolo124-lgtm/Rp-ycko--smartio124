@@ -467,6 +467,32 @@ export const ParentsView: React.FC<ParentsViewProps> = ({ save, onUpdateSave }) 
                   </div>
                 ))}
               </div>
+              {Array.isArray(fp.siblings) && fp.siblings.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    Rodzeństwo ({fp.siblings.length})
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {fp.siblings.map((sib) => (
+                      <div
+                        key={sib.id}
+                        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-2 space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {sib.gender === 'siostra' ? '👧 Siostra' : '🧑 Brat'}: {sib.firstName}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-500">{sib.age} l.</span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">{sib.occupation}</p>
+                        <p className="text-[10px] font-medium text-sky-600 dark:text-sky-400">
+                          {sib.hasDrivingLicense ? '🚗 Ma prawo jazdy (może podwozić)' : 'Brak prawa jazdy'}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 dark:bg-slate-800/40 p-2.5 text-[11px] font-mono tabular-nums">
                 <span>Oszczędności: {formatPLN(fp.householdSavingsPln ?? 0)}</span>
                 <span>Wydatki: {formatPLN(fp.totalMonthlyExpensesPln ?? 0)}/m</span>

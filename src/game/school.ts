@@ -2,10 +2,14 @@ import {
   FriendsRelationId,
   SaveGame,
   SchoolDailyScheduleState,
+  SchoolPeerGender,
+  SchoolSocialPeer,
+  SchoolSocialState,
   SecondarySchoolFocusArea,
   SecondarySchoolProgramSpec,
   SecondarySchoolTrackId,
 } from './types';
+import { getExactAge } from './catalog';
 
 export const MAX_DAILY_LESSONS = 5;
 export const MAX_DAILY_SKIPPED_LESSONS = 1;
@@ -1276,9 +1280,12 @@ export function progressSchoolYear(save: SaveGame): { nextState: SaveGame; messa
     return { nextState: save, message: '', error: 'Nie jesteś obecnie uczniem żadnej szkoły.' };
   }
 
+  const isPrimary = save.schoolTypeId === 'primary';
   const program = getSecondarySchoolProgramById(save.secondarySchoolProgramId);
-  const targetDurationYears = save.secondarySchoolDurationYears || program?.durationYears || 4;
-  const currentYear = save.schoolYear || 1;
+  const targetDurationYears = isPrimary
+    ? 8
+    : save.secondarySchoolDurationYears || program?.durationYears || 4;
+  const currentYear = save.schoolYear || (isPrimary ? 4 : 1);
   const attitude = save.schoolAttitude ?? 50;
 
   const yearGrades = generateYearGrades(attitude);
@@ -1305,6 +1312,34 @@ export function progressSchoolYear(save: SaveGame): { nextState: SaveGame; messa
     schoolSubjectGrades: yearGrades,
     grades: Math.round(((save.grades || 3.0) * 0.7 + gpa * 0.3) * 100) / 100,
   };
+
+  if (isGraduating && isPrimary) {
+    const historyRecord: SchoolHistoryRecord = {
+      schoolId: 'primary',
+      schoolName: 'Szkoła Podstawowa im. Bolesława Chrobrego',
+      trackLabel: 'Szkoła Podstawowa (8 klas)',
+      startedDate: save.currentDate,
+      completedDate: save.currentDate,
+      finalGpa: gpa,
+      status: 'completed',
+    };
+    next = {
+      ...next,
+      inSchool: false,
+      schoolYear: 0,
+      schoolTypeId: undefined,
+      hasCompletedPrimarySchool: true,
+      schoolEnrollmentPending: true,
+      schoolRecruitmentFirstPromptDone: false,
+      schoolAttendanceDaysLeftInYear: 0,
+      schoolHistory: [historyRecord, ...(next.schoolHistory || [])],
+    };
+    return {
+      nextState: next,
+      message: `🎓 Ukończyłeś 8. klasę Szkoły Podstawowej ze średnią ${gpa.toFixed(2)}! Możesz teraz wybrać szkołę średnią (Liceum, Technikum lub Zawodówkę).`,
+      graduated: true,
+    };
+  }
 
   if (isGraduating) {
     const diploma = generateSchoolDiploma(next);
@@ -1339,3 +1374,181 @@ export function progressSchoolYear(save: SaveGame): { nextState: SaveGame; messa
     message: `📈 Pomyślnie ukończyłeś rok szkolny ${currentYear} / ${targetDurationYears} ze średnią ocen ${gpa.toFixed(2)}. Rozpoczynasz klasę ${nextYear}!`,
   };
 }
+
+// ============================================================================
+// SCHOOL SOCIALIZING: MEETING FRIENDS (KOLEŻANKI / KOLEDZY) & DATING (ZWIĄZEK)
+// ============================================================================
+
+const SCHOOL_GIRL_FIRST_NAMES = [
+  'Zosia', 'Maja', 'Oliwia', 'Hania', 'Julia', 'Lena', 'Amelia', 'Natalia',
+  'Alicja', 'Wiktoria', 'Pola', 'Nadia', 'Iga', 'Milena', 'Gabriela', 'Klara',
+];
+
+const SCHOOL_BOY_FIRST_NAMES = [
+  'Kacper', 'Szymon', 'Filip', 'Antek', 'Wojtek', 'Janek', 'Oskar', 'Tymon',
+  'Marcel', 'Wiktor', 'Igor', 'Nikodem', 'Bartek', 'Dawid', 'Mateusz', 'Leon',
+];
+
+const SCHOOL_PEER_SURNAMES = [
+  'Kowalczyk', 'Nowak', 'Wiśniewska', 'Wójcik', 'Kamińska', 'Lewandowski',
+  'Zielińska', 'Szymański', 'Woźniak', 'Dąbrowski', 'Kozłowska', 'Jankowski',
+  'Mazur', 'Kwiatkowska', 'Krawczyk', 'Kaczmarek', 'Grabowska', 'Zając',
+  'Pawłowski', 'Król', 'Wieczorek', 'Wróbel', 'Dudek', 'Sikora',
+];
+
+const SCHOOL_PEER_PERSONALITIES = [
+  'Wesoła i rozmowna dusza towarzystwa',
+  'Spokojny(a) i pomocny(a) na sprawdzianach',
+  'Kreatywna osoba z tysiącem pomysłów',
+  'Energiczny(a), uwielbia ruch i boisko szkolne',
+  'Bystry(a) z matmy i gier logicznych',
+  'Otwarty(a), zawsze ma dobre żarty na przerwie',
+];
+
+const SCHOOL_PEER_HOBBIES_PRIMARY = [
+  'jazda na rowerze i rolkach',
+  'rysowanie komiksów i szkicownik',
+  'piłka nożna na orliku',
+  'gry wideo i składanie zestawów',
+  'słuchanie muzyki i taniec',
+  'skatepark i hulajnoga wyczynowa',
+];
+
+const SCHOOL_PEER_HOBBIES_TEEN = [
+  'fotografia miejska i social media',
+  'siłownia, bieganie i sporty drużynowe',
+  'motoryzacja i nocne przejażdżki',
+  'muzyka, koncerty i gitara',
+  'programowanie i nowe technologie',
+  'moda, kawiarnie i spotkania na mieście',
+];
+
+const PEER_SHIRT_COLORS = ['#2563eb', '#db2777', '#059669', '#7c3aed', '#ea580c', '#0284c7', '#be123c'];
+const PEER_HAIR_COLORS = ['#292524', '#713f12', '#d97706', '#1e293b', '#451a03', '#92400e'];
+const PEER_AVATAR_COLORS = ['#0ea5e9', '#ec4899', '#10b981', '#8b5cf6', '#f59e0b', '#ef4444'];
+
+export function getNormalizedSchoolSocial(state: SaveGame): SchoolSocialState {
+  const raw = state.schoolSocial;
+  if (!raw || typeof raw !== 'object') {
+    return { peers: [], activePartnerId: null };
+  }
+  const peers = Array.isArray(raw.peers) ? raw.peers : [];
+  const activePartnerId =
+    raw.activePartnerId && peers.some((p) => p.id === raw.activePartnerId && p.relation === 'dating')
+      ? raw.activePartnerId
+      : null;
+  return {
+    peers,
+    activePartnerId,
+    lastMeetDate: raw.lastMeetDate,
+  };
+}
+
+export function generateNewSchoolPeer(
+  state: SaveGame,
+  preferredGender?: SchoolPeerGender
+): SchoolSocialPeer {
+  const existing = getNormalizedSchoolSocial(state).peers;
+  const usedNames = new Set(existing.map((p) => p.name.toLowerCase()));
+  const gender: SchoolPeerGender = preferredGender ?? (Math.random() < 0.5 ? 'female' : 'male');
+  const firstPool = gender === 'female' ? SCHOOL_GIRL_FIRST_NAMES : SCHOOL_BOY_FIRST_NAMES;
+
+  const playerAge = getExactAge(state.birthDate, state.currentDate).years;
+  const isPrimary = state.schoolTypeId === 'primary' || playerAge < 14;
+  const minPeerAge = isPrimary ? 9 : 14;
+  const maxPeerAge = isPrimary ? 14 : Math.max(18, playerAge + 1);
+  const peerAge = Math.max(
+    minPeerAge,
+    Math.min(maxPeerAge, playerAge + (Math.random() < 0.6 ? 0 : Math.random() < 0.5 ? 1 : -1))
+  );
+
+  let fullName = '';
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    const first = firstPool[Math.floor(Math.random() * firstPool.length)];
+    let sur = SCHOOL_PEER_SURNAMES[Math.floor(Math.random() * SCHOOL_PEER_SURNAMES.length)];
+    if (gender === 'male' && (sur.endsWith('ska') || sur.endsWith('cka'))) {
+      sur = `${sur.slice(0, -1)}i`;
+    } else if (gender === 'female' && (sur.endsWith('ski') || sur.endsWith('cki'))) {
+      sur = `${sur.slice(0, -1)}a`;
+    }
+    const candidate = `${first} ${sur}`;
+    if (!usedNames.has(candidate.toLowerCase())) {
+      fullName = candidate;
+      break;
+    }
+  }
+  if (!fullName) {
+    const first = firstPool[Math.floor(Math.random() * firstPool.length)];
+    fullName = `${first} #${existing.length + 1}`;
+  }
+
+  const classGrade = isPrimary
+    ? Math.max(4, Math.min(8, state.schoolYear || Math.max(4, peerAge - 6)))
+    : Math.max(1, Math.min(5, state.schoolYear || 1));
+  const letter = ['A', 'B', 'C', 'D'][Math.floor(Math.random() * 4)];
+  const classLabel = isPrimary ? `Klasa ${classGrade}${letter} (SP)` : `Klasa ${classGrade}${letter}`;
+  const hobbies = isPrimary ? SCHOOL_PEER_HOBBIES_PRIMARY : SCHOOL_PEER_HOBBIES_TEEN;
+
+  return {
+    id: `peer_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: fullName,
+    gender,
+    age: peerAge,
+    classLabel,
+    personality: SCHOOL_PEER_PERSONALITIES[Math.floor(Math.random() * SCHOOL_PEER_PERSONALITIES.length)],
+    hobby: hobbies[Math.floor(Math.random() * hobbies.length)],
+    avatarColorHex: PEER_AVATAR_COLORS[Math.floor(Math.random() * PEER_AVATAR_COLORS.length)],
+    hairColorHex: PEER_HAIR_COLORS[Math.floor(Math.random() * PEER_HAIR_COLORS.length)],
+    shirtColorHex: PEER_SHIRT_COLORS[Math.floor(Math.random() * PEER_SHIRT_COLORS.length)],
+    relation: 'acquaintance',
+    closeness: 24 + Math.floor(Math.random() * 14),
+    romance: 8 + Math.floor(Math.random() * 12),
+    metDate: state.currentDate,
+    datesCount: 0,
+  };
+}
+
+export function getSchoolPeerDialogue(
+  peer: SchoolSocialPeer,
+  action: 'chat' | 'hangout' | 'notes' | 'flirt' | 'ask_relationship' | 'date_school' | 'breakup',
+  isPrimary: boolean
+): string {
+  const first = peer.name.split(' ')[0];
+  const isGirl = peer.gender === 'female';
+  if (action === 'notes') {
+    return `${first} podaje Ci zeszyt na przerwie: „Masz, przepisałem(am) wszystko dokładnie — na lekcji będzie jak znalazł!”`;
+  }
+  if (action === 'hangout') {
+    return isPrimary
+      ? `${first} śmieje się i rzuca plecak pod ścianę: „Chodź na boisko przed następną lekcją, pogramy i pogadamy o ${peer.hobby}!”`
+      : `${first} opiera się o szafkę z uśmiechem: „Super się z Tobą gada — po lekcjach musimy wyskoczyć na miasto!”`;
+  }
+  if (action === 'flirt') {
+    if (peer.romance >= 55) {
+      return isGirl
+        ? `${first} uśmiecha się zarumieniona: „Zawsze wiesz, co powiedzieć, żeby poprawić mi humor…”`
+        : `${first} patrzy na Ciebie z wyraźnym uśmiechem: „Fajnie, że zawsze znajdujesz dla mnie czas na przerwie.”`;
+    }
+    return isGirl
+      ? `${first} śmieje się lekko speszona: „Ojej, dzięki! Miło to słyszeć akurat od Ciebie.”`
+      : `${first} uśmiecha się szeroko: „Dzięki! Od razu lepszy dzień w tej szkole.”`;
+  }
+  if (action === 'ask_relationship') {
+    if (peer.relation === 'dating') {
+      return `${first} łapie Cię za rękę: „Przecież już jesteśmy razem!”`;
+    }
+    return isPrimary
+      ? `${first} uśmiecha się szeroko i kiwa głową: „Tak! Chcę z Tobą chodzić — od dziś jesteśmy ${isGirl ? 'parą' : 'razem'}!”`
+      : `${first} przytula Cię na szkolnym korytarzu: „Jasne, że chcę być Twoją ${isGirl ? 'dziewczyną' : 'chłopakiem'}!”`;
+  }
+  if (action === 'date_school') {
+    return isPrimary
+      ? `Spędzacie razem świetny czas po lekcjach — spacer przez park, lody i wspólne śmiechy. ${first}: „To było super popołudnie!”`
+      : `Po szkole idziecie razem na długi spacer i do kawiarni. ${first}: „Z Tobą każda chwila ucieka zdecydowanie za szybko.”`;
+  }
+  if (action === 'breakup') {
+    return `${first} spogląda ze smutkiem: „Rozumiem… lepiej zostańmy po prostu znajomymi ze szkoły.”`;
+  }
+  return `${first} macha do Ciebie z ławki: „Hej! Co tam? Zaraz dzwonek, ale zdążymy jeszcze chwilę pogadać.”`;
+}
+

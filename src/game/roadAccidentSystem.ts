@@ -1,6 +1,7 @@
 import type { OwnedCar } from './cars';
 import { addDaysISO, formatPLN, getExactAge } from './catalog';
 import { archiveDeceasedCharacter } from './deathArchive';
+import { calculateInsuredMedicalCost } from './healthInsurance';
 import { formatTimeMinutesClock } from './vehicleTheftSystem';
 import type { CourtCaseRecord, LegalState, LegalStatus, LifeEventItem, SaveGame } from './types';
 
@@ -2069,7 +2070,19 @@ export function finalizeRoadAccidentScene(
   // Automatic Hospital / Treatment Payment & Bidirectional Claims Settlement
   let nextHospitalization: HospitalizationState | null | undefined = save.hospitalization;
   let nextBank = typeof next.bankBalance === 'number' ? next.bankBalance : next.balance;
-  const hospitalCostPln = Math.max(0, scene.playerInjury.treatmentCostPln);
+  const rawHospitalCostPln = Math.max(0, scene.playerInjury.treatmentCostPln);
+  const hospitalBilling = calculateInsuredMedicalCost(save, rawHospitalCostPln, {
+    isWorkInjury: false,
+    severity:
+      scene.playerInjury.severity === 'fatal'
+        ? 'critical'
+        : scene.playerInjury.severity === 'unconscious'
+          ? 'severe'
+          : scene.playerInjury.severity === 'limb_injury'
+            ? 'moderate'
+            : 'minor',
+  });
+  const hospitalCostPln = hospitalBilling.costPln;
   let hospitalAutoPaid = false;
   let hospitalAutoPaidPln = 0;
 
@@ -2104,8 +2117,14 @@ export function finalizeRoadAccidentScene(
   let otherPartyClaimCoveredByOc = false;
   const claimsNotes: string[] = [];
 
-  if (hospitalAutoPaid && hospitalAutoPaidPln > 0) {
-    claimsNotes.push(`Szpital opłacony automatycznie: -${formatPLN(hospitalAutoPaidPln)}`);
+  if (hospitalBilling.coveredByInsurance && rawHospitalCostPln > 0 && !fled) {
+    claimsNotes.push('Szpital opłacony z ubezpieczenia (umowa o pracę / NFZ): 0,00 zł');
+  } else if (hospitalAutoPaid && hospitalAutoPaidPln > 0) {
+    claimsNotes.push(
+      hospitalBilling.insurance.isAbroadUninsured
+        ? `Szpital (BRAK UBEZP. — praca na czarno za granicą!): -${formatPLN(hospitalAutoPaidPln)}`
+        : `Szpital opłacony automatycznie: -${formatPLN(hospitalAutoPaidPln)}`
+    );
   }
 
   if (!fled) {

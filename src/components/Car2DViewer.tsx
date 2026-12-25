@@ -755,7 +755,7 @@ function getOrBuildPaintSegmentation(
 function renderSlicedPhotoCar(
   img: HTMLImageElement,
   crop: CarPhotoCropSpec,
-  config: CarConfiguration,
+  _config: CarConfiguration,
   _transparentBg = true
 ): HTMLCanvasElement {
   if (crop.noRecolor) {
@@ -771,7 +771,7 @@ function renderSlicedPhotoCar(
   }
 
   const seg = getOrBuildPaintSegmentation(img, crop);
-  const { W, H, basePixels, bgMask, topRef, botRef, hasVerticalGrad, wheelMask, effectiveSourceMode, dominantHue } = seg;
+  const { W, H, basePixels, bgMask, topRef, botRef, hasVerticalGrad } = seg;
 
   const out = document.createElement('canvas');
   out.width = W;
@@ -783,8 +783,9 @@ function renderSlicedPhotoCar(
 
   const totalPx = W * H;
 
-  // Step 1: Convert flood-filled studio background to full transparency (alpha = 0)
+  // Convert flood-filled studio background to full transparency (alpha = 0)
   // and apply smooth edge feathering / anti-aliasing along the cutout boundary.
+  // Original photographic car colors and wheels are preserved untouched.
   for (let idx = 0; idx < totalPx; idx++) {
     if (bgMask[idx]) {
       data[idx * 4 + 3] = 0;
@@ -827,122 +828,6 @@ function renderSlicedPhotoCar(
       } else {
         const softAlpha = Math.max(0.68, 1 - bgNeighbors * 0.055);
         data[o + 3] = Math.round(data[o + 3] * softAlpha);
-      }
-    }
-  }
-
-  // Step 2: Uniform luminance-multiply bodywork paint recoloring across the ENTIRE cutout car!
-  // Every opaque vehicle pixel receives R_out = (Luminancja / 255) * R_lakieru (with shadows & highlights intact),
-  // while keeping background 100% transparent and preserving saturated accents (orange turn signals, red calipers/taillights).
-  const targetHex = resolveEffectivePaintHex(config);
-  const targetRgb = hexToRgb(targetHex);
-  const keepOriginalWhite = isStandardWhitePaint(config) && effectiveSourceMode === 'white_silver';
-  const isMatte = Boolean(config.isMattePaint);
-  const targetLuma = 0.299 * targetRgb.r + 0.587 * targetRgb.g + 0.114 * targetRgb.b;
-  const targetSat =
-    Math.max(targetRgb.r, targetRgb.g, targetRgb.b) -
-    Math.min(targetRgb.r, targetRgb.g, targetRgb.b);
-  const isBlackTarget = targetLuma < 48 && targetSat < 26;
-
-  if (!keepOriginalWhite) {
-    for (let idx = 0; idx < totalPx; idx++) {
-      if (bgMask[idx]) continue;
-      const o = idx * 4;
-      const a = data[o + 3];
-      if (a <= 4) continue;
-
-      const r = data[o];
-      const g = data[o + 1];
-      const b = data[o + 2];
-      const maxC = Math.max(r, g, b);
-      const minC = Math.min(r, g, b);
-      const sat = maxC - minC;
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-
-      // Preserve genuine chromatic details (amber turn signals, red brake calipers/taillights, colored badges)
-      let accentKeep = 0;
-      let matchesSourceBodyHue = false;
-      if (effectiveSourceMode === 'white_silver') {
-        const isRedAccent = r > 95 && r - Math.max(g, b) > 26;
-        const isAmberAccent = r > 115 && g > 55 && r - b > 38 && g >= b * 0.9;
-        if (isRedAccent || isAmberAccent) {
-          accentKeep = 1;
-        } else if (sat > 24) {
-          accentKeep = Math.min(1, (sat - 22) / 22);
-        }
-      } else {
-        const hDeg = sat >= 14 ? rgbToHueDeg(r, g, b, maxC, minC) : dominantHue;
-        const hDist = circularHueDistance(hDeg, dominantHue);
-        matchesSourceBodyHue = sat >= 14 && hDist <= 44;
-        if (!matchesSourceBodyHue && sat >= 28) {
-          accentKeep = Math.min(1, (sat - 24) / 22);
-        }
-      }
-
-      if (accentKeep >= 0.99) continue;
-
-      let paintWeight = 1 - accentKeep;
-      // Gently preserve pure black rubber tire tones so tires stay rich neutral black
-      if (lum < 38) {
-        paintWeight *= Math.max(0.25, (lum - 8) / 30);
-      }
-
-      const effLum =
-        effectiveSourceMode === 'chromatic_colored' && matchesSourceBodyHue
-          ? Math.min(255, lum * 1.24)
-          : lum;
-
-      const normLum = isMatte ? Math.min(0.9, (effLum / 255) * 0.94) : effLum / 255;
-      const spec = !isMatte && effLum > 234 ? (effLum - 234) * (isBlackTarget ? 0.55 : 0.95) : 0;
-
-      const pr = Math.min(255, Math.round(normLum * targetRgb.r + spec));
-      const pg = Math.min(255, Math.round(normLum * targetRgb.g + spec));
-      const pb = Math.min(255, Math.round(normLum * targetRgb.b + spec));
-
-      data[o] = Math.round(r * (1 - paintWeight) + pr * paintWeight);
-      data[o + 1] = Math.round(g * (1 - paintWeight) + pg * paintWeight);
-      data[o + 2] = Math.round(b * (1 - paintWeight) + pb * paintWeight);
-    }
-  }
-
-  // Step 3: Custom alloy wheel finish when a non-default wheel color is chosen in configurator
-  const wRgb = hexToRgb(config.wheelHex || '#cbd5e1');
-  const wLuma = 0.299 * wRgb.r + 0.587 * wRgb.g + 0.114 * wRgb.b;
-  const wSat = Math.max(wRgb.r, wRgb.g, wRgb.b) - Math.min(wRgb.r, wRgb.g, wRgb.b);
-  const isDefaultSilverWheel = wLuma >= 182 && wLuma <= 228 && wSat < 18;
-  if (!isDefaultSilverWheel) {
-    const isDarkWheels = wLuma < 86 && wSat < 20;
-    const isBrightWhiteWheel = wLuma > 228 && wSat < 16;
-    for (let idx = 0; idx < totalPx; idx++) {
-      if (!wheelMask[idx] || bgMask[idx]) continue;
-      const o = idx * 4;
-      if (data[o + 3] <= 4) continue;
-      const sr = basePixels[o];
-      const sg = basePixels[o + 1];
-      const sb = basePixels[o + 2];
-      const sSat = Math.max(sr, sg, sb) - Math.min(sr, sg, sb);
-      const sLuma = 0.299 * sr + 0.587 * sg + 0.114 * sb;
-      if (sSat < 22 && sLuma > 74 && sLuma < 240) {
-        const shade = Math.max(0.25, Math.min(1.25, sLuma / 172));
-        if (isDarkWheels) {
-          const factor = 0.34 + (wLuma / 255) * 0.48;
-          data[o] = Math.round(sr * factor);
-          data[o + 1] = Math.round(sg * factor);
-          data[o + 2] = Math.round(sb * Math.min(1, factor + 0.02));
-        } else if (isBrightWhiteWheel) {
-          data[o] = Math.min(255, Math.round(sLuma * 1.15 + 22));
-          data[o + 1] = Math.min(255, Math.round(sLuma * 1.15 + 22));
-          data[o + 2] = Math.min(255, Math.round(sLuma * 1.15 + 24));
-        } else {
-          const spec = sLuma > 185 ? (sLuma - 185) * 0.85 : 0;
-          const nr = Math.min(255, Math.round(wRgb.r * shade + spec));
-          const ng = Math.min(255, Math.round(wRgb.g * shade + spec));
-          const nb = Math.min(255, Math.round(wRgb.b * shade + spec));
-          const blend = Math.min(0.88, Math.max(0.45, (sLuma - 70) / 80));
-          data[o] = Math.round(sr * (1 - blend) + nr * blend);
-          data[o + 1] = Math.round(sg * (1 - blend) + ng * blend);
-          data[o + 2] = Math.round(sb * (1 - blend) + nb * blend);
-        }
       }
     }
   }

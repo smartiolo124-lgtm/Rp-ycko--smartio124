@@ -25,9 +25,13 @@ import {
   CarExhaustStyle,
   CarModelSpec,
   CarWheelSizeInch,
+  DEFAULT_UNDER_DASH_BACKDROP_ID,
   getBrandCatalog,
+  getUnderDashBackdropById,
+  getUnderDashBackdropCss,
   OwnedCar,
   SHOWROOM_MODELS,
+  UNDER_DASH_BACKDROP_CATALOG,
 } from '../game/cars';
 import { formatPLN, getExactAge } from '../game/catalog';
 import { buyShowroomCar, startCarLeasingPurchase } from '../game/engine';
@@ -42,6 +46,7 @@ import {
   getCompatibleExhaustOptionsForModel,
   hexToRgb,
   isInsuranceAddonActive,
+  isUnderDashBackdropUnlocked,
   OPTIONAL_EQUIPMENT_SYSTEMS,
   PAINT_FINISH_META,
   PaintFinishType,
@@ -62,6 +67,7 @@ import {
 } from '../game/vehiclePhotosDb';
 import type { SaveGame } from '../game/types';
 import { Car2DViewer, Wheel2DPreview } from './Car2DViewer';
+import { EngineSoundPreviewBar } from './EngineSoundPreviewBar';
 import {
   calculateFactoryOrderLeadTimeDays,
   formatLeadTimeLabel,
@@ -255,6 +261,11 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
   const [caliperHex, setCaliperHex] = useState<string>(() =>
     isRetrofit && ownedCar ? ownedCar.config.caliperHex || '#94a3b8' : initialCalc.config.caliperHex || '#94a3b8'
   );
+  const [underDashBackdropId, setUnderDashBackdropId] = useState<string>(() =>
+    isRetrofit && ownedCar
+      ? ownedCar.config.underDashBackdropId || DEFAULT_UNDER_DASH_BACKDROP_ID
+      : initialCalc.draft.underDashBackdropId || DEFAULT_UNDER_DASH_BACKDROP_ID
+  );
 
   // Engine, Drive, Exhaust
   const [selectedEngineId, setSelectedEngineId] = useState<string>(() =>
@@ -393,6 +404,9 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
     availableWheelFinishes.find((w) => w.id === wheelFinishId) ?? availableWheelFinishes[0];
   const selectedUpholstery =
     availableUpholsteries.find((u) => u.id === upholsteryId) ?? availableUpholsteries[0];
+  const selectedBackdrop = getUnderDashBackdropById(underDashBackdropId);
+  const selectedBackdropOwned =
+    isRetrofit && ownedCar ? isUnderDashBackdropUnlocked(ownedCar, selectedBackdrop.id) : false;
 
   const systemStatuses = useMemo(() => {
     const map: Record<string, 'factory' | 'available' | 'unavailable'> = {};
@@ -434,6 +448,11 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
     : ownedCar
       ? upholsteryId !== (ownedCar.config.interiorId ?? '')
       : false;
+  const backdropChanged = !isRetrofit
+    ? selectedBackdrop.price > 0
+    : ownedCar
+      ? selectedBackdrop.id !== (ownedCar.config.underDashBackdropId || DEFAULT_UNDER_DASH_BACKDROP_ID)
+      : false;
   const engineChanged = Boolean(
     selectedEngine &&
       (isRetrofit && ownedCar
@@ -459,6 +478,11 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
     ? (selectedWheelSize?.price ?? 0) + (selectedWheelPattern?.price ?? 0) + (selectedWheelFinish?.price ?? 0)
     : 0;
   const interiorCost = interiorChanged ? selectedUpholstery?.price ?? 0 : 0;
+  const backdropCost = isRetrofit
+    ? backdropChanged && !selectedBackdropOwned
+      ? selectedBackdrop.price
+      : 0
+    : selectedBackdrop.price;
   const enginePartsCost = engineChanged ? selectedEngine?.priceDelta ?? 0 : 0;
   const drivePartsCost = driveChanged ? selectedDrive?.priceDelta ?? 0 : 0;
   const exhaustPartsCost = exhaustChanged ? selectedExhaust?.price ?? 0 : 0;
@@ -501,6 +525,7 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
     paintCost +
     wheelCost +
     interiorCost +
+    backdropCost +
     enginePartsCost +
     drivePartsCost +
     exhaustPartsCost +
@@ -559,6 +584,9 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
       interiorName: selectedUpholstery?.name ?? baseCfg.interiorName,
       interiorHex: selectedUpholstery?.hex ?? baseCfg.interiorHex,
       interiorAccentHex: selectedUpholstery?.accentHex ?? baseCfg.interiorAccentHex,
+      underDashBackdropId: selectedBackdrop.id,
+      underDashBackdropName: selectedBackdrop.name,
+      underDashBackdropHex: selectedBackdrop.hex,
       engineId: selectedEngine?.id ?? baseCfg.engineId,
       engineLabel: selectedEngine?.label ?? baseCfg.engineLabel,
       hp: (selectedEngine?.hp ?? model.baseHp) + (selectedExhaust?.hpBonus ?? 0),
@@ -585,6 +613,7 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
     selectedWheelFinish,
     caliperHex,
     selectedUpholstery,
+    selectedBackdrop,
     selectedEngine,
     selectedDrive,
     selectedExhaust,
@@ -622,7 +651,8 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
       wheelSizeInch === unitCalc.draft.wheelSizeInch &&
       wheelPatternId === unitCalc.draft.wheelPatternId &&
       wheelFinishId === unitCalc.draft.wheelFinishId &&
-      upholsteryId === unitCalc.draft.upholsteryId
+      upholsteryId === unitCalc.draft.upholsteryId &&
+      underDashBackdropId === (unitCalc.draft.underDashBackdropId || DEFAULT_UNDER_DASH_BACKDROP_ID)
     );
   }, [
     isRetrofit,
@@ -638,6 +668,7 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
     wheelPatternId,
     wheelFinishId,
     upholsteryId,
+    underDashBackdropId,
   ]);
 
   const constructedDraft = useMemo(() => {
@@ -652,6 +683,7 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
       wheelPatternId: selectedWheelPattern?.id ?? base.wheelPatternId,
       wheelFinishId: selectedWheelFinish?.id ?? base.wheelFinishId,
       upholsteryId: selectedUpholstery?.id ?? base.upholsteryId,
+      underDashBackdropId: selectedBackdrop.id,
     };
   }, [
     initialCalc.draft,
@@ -663,6 +695,7 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
     selectedWheelPattern,
     selectedWheelFinish,
     selectedUpholstery,
+    selectedBackdrop,
   ]);
 
   const factoryLeadTimeDays = useMemo(
@@ -702,6 +735,7 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
         paintChanged ||
         wheelChanged ||
         interiorChanged ||
+        backdropChanged ||
         engineChanged ||
         driveChanged ||
         exhaustChanged ||
@@ -736,6 +770,8 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
         interiorHex: selectedUpholstery?.hex,
         interiorAccentHex: selectedUpholstery?.accentHex,
         interiorPrice: interiorCost,
+        underDashBackdropId: selectedBackdrop.id,
+        underDashBackdropPrice: backdropCost,
         engineOption: engineChanged ? selectedEngine : undefined,
         driveOption: driveChanged ? selectedDrive : undefined,
         exhaustOption: exhaustChanged ? selectedExhaust : undefined,
@@ -1242,12 +1278,34 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
                 ID: {photoVehicleId}
               </span>
             </div>
-            <div className="p-2 sm:p-3">
+            <div className="p-2 sm:p-3 space-y-3">
               <Car2DViewer
                 config={previewConfig}
                 scenery={isRetrofit && ownedCar ? ownedCar.scenery : 'showroom'}
                 year={isRetrofit && ownedCar ? ownedCar.year : 2026}
                 plateNumber={isRetrofit && ownedCar ? ownedCar.plateNumber : 'KONFIG PL'}
+              />
+              <EngineSoundPreviewBar
+                car={
+                  isRetrofit && ownedCar
+                    ? { ...ownedCar, config: previewConfig }
+                    : {
+                        id: `preview_cfg_${model.id}`,
+                        source: 'showroom',
+                        year: 2026,
+                        mileageKm: 0,
+                        purchasePrice: model.basePrice,
+                        currentValue: model.basePrice,
+                        monthlyUpkeep: 0,
+                        acquiredDate: save.currentDate,
+                        techPct: 100,
+                        scenery: 'showroom',
+                        plateNumber: 'KONFIG PL',
+                        config: previewConfig,
+                      }
+                }
+                venue={isRetrofit ? 'garage' : 'showroom'}
+                compact
               />
             </div>
           </div>
@@ -1495,6 +1553,61 @@ export const UniversalVehicleConfigurator: React.FC<UniversalVehicleConfigurator
                         </button>
                       ))}
                     </div>
+                  </div>
+                </div>
+
+                {/* Under-Dash & Under-Steering-Wheel Backdrop Color / Material */}
+                <div className="space-y-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Tło pod deską rozdzielczą i kierownicą (kokpit)
+                      </h4>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Zakrywa pustą przestrzeń pod deską i kierownicą, nie zasłaniając liczników ani ekranu.
+                      </p>
+                    </div>
+                    <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                      {selectedBackdrop.shortName} ·{' '}
+                      {isRetrofit && selectedBackdropOwned
+                        ? 'Posiadane (0 zł)'
+                        : backdropCost > 0
+                          ? `+${formatPLN(backdropCost)}`
+                          : '0 zł'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-60 overflow-y-auto pr-1">
+                    {UNDER_DASH_BACKDROP_CATALOG.map((opt) => {
+                      const active = selectedBackdrop.id === opt.id;
+                      const owned = isRetrofit && ownedCar ? isUnderDashBackdropUnlocked(ownedCar, opt.id) : opt.price === 0;
+                      const swatchCss = getUnderDashBackdropCss(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setUnderDashBackdropId(opt.id)}
+                          title={opt.description}
+                          className={`flex items-center gap-2 rounded-lg border p-2 text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'border-sky-500 bg-sky-500/10 ring-1 ring-sky-400/60'
+                              : 'border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500'
+                          }`}
+                        >
+                          <span
+                            className="w-7 h-7 rounded-md border shrink-0 shadow-inner"
+                            style={swatchCss}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[11px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {opt.shortName}
+                            </p>
+                            <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                              {owned ? (opt.price === 0 ? 'Standard' : 'Kupione') : `+${formatPLN(opt.price)}`}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>

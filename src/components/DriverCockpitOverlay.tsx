@@ -5,6 +5,7 @@ import {
   computeSyncedCockpitDimensions,
   getCarAdasCapabilities,
   getCarAmbientLightingCapabilities,
+  getUnderDashBackdropCss,
   OwnedCar,
   resolveCustomVehicleSceneryConfig,
 } from '../game/cars';
@@ -115,6 +116,8 @@ export interface DriverCockpitOverlayProps {
   } | null;
   currentDate?: string;
   onOpenAddInterior?: () => void;
+  layoutEditMode?: boolean;
+  onOpenLayoutEditor?: () => void;
 }
 
 interface BrandCockpitProfile {
@@ -764,6 +767,8 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   crashAlert = null,
   currentDate,
   onOpenAddInterior,
+  layoutEditMode = false,
+  onOpenLayoutEditor,
 }) => {
   const overlayContainerRef = useRef<HTMLDivElement | null>(null);
   const [overlayHeightPx, setOverlayHeightPx] = useState<number>(() =>
@@ -862,6 +867,9 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
   }, [isOverSpeedLimit, Math.floor(Math.abs(speedKmh) / 4)]);
 
   const interiorLeather = car.config.interiorHex || '#1e293b';
+  const underDashBackdropCss = getUnderDashBackdropCss(car.config.underDashBackdropId, {
+    isNight: resolvedLightingPhase !== 'day',
+  });
   const modeDisplayLabel = resolvedHasDriveModes
     ? brandModeLabel || (driveMode === 'eco' ? 'EKO' : driveMode === 'sport' ? 'SPORT' : 'NORMAL')
     : null;
@@ -1407,9 +1415,36 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
           </div>
         )}
 
+        {/* Opaque Under-Dash & Under-Steering-Wheel Backdrop (strictly BEHIND photo, gauges & wheel) */}
+        <div
+          data-under-dash-backdrop="custom"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] border-t shadow-[0_-10px_28px_rgba(0,0,0,0.62)] transition-colors duration-200"
+          style={{
+            height: `${Math.max(22, Math.round(cockpitHeightPct * 0.78))}%`,
+            borderTopLeftRadius: '34% 20px',
+            borderTopRightRadius: '34% 20px',
+            ...underDashBackdropCss,
+          }}
+        />
+
+        {/* Lower Steering Column Backing directly under separate steering wheel */}
+        {customSteeringWheelUrl &&
+          (resolvedScenery.dashboardOnlyMode || wheelCfg?.enabled) && (
+            <div
+              data-under-wheel-backdrop="custom"
+              className="pointer-events-none absolute bottom-0 z-[3] -translate-x-1/2 rounded-t-[42%] border-t border-x shadow-[0_-6px_20px_rgba(0,0,0,0.5)]"
+              style={{
+                left: `${wheelCfg?.xPct ?? 31}%`,
+                top: `${Math.max(46, Math.min(92, (wheelCfg?.yPct ?? 81) - 10))}%`,
+                width: `${Math.max(150, Math.round(syncedDims.wheelPx * 1.12))}px`,
+                ...underDashBackdropCss,
+              }}
+            />
+          )}
+
         {/* Uploaded Cockpit Photo Anchored at Bottom with Exact Per-Vehicle Layout + Customized Interior Ambient LEDs */}
         <div
-          className="absolute bottom-0 overflow-hidden transition-transform duration-100"
+          className="absolute bottom-0 z-10 overflow-hidden transition-transform duration-100"
           style={{
             left: `${50 + (dashLayoutCfg.xPct ?? 0)}%`,
             width: `${dashLayoutCfg.widthPct ?? 100}%`,
@@ -1599,167 +1634,6 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
           </div>
         )}
 
-        {/* Compact Live Driving Telemetry & Controls Strip over Custom Cockpit */}
-        <div className="absolute inset-x-0 bottom-1.5 px-2 flex flex-col items-center gap-1">
-          {dashWarnings.length > 0 && (
-            <DashboardWarningLightsStrip
-              warnings={dashWarnings}
-              compact
-              onClickFuel={onCallRoadsideFuel}
-            />
-          )}
-          <div className="pointer-events-auto flex items-center gap-2 sm:gap-3 rounded-xl border border-white/15 bg-slate-950/88 backdrop-blur-md px-2.5 sm:px-3.5 py-1.5 text-white shadow-xl max-w-full overflow-x-auto">
-            <div className="flex items-baseline gap-1 shrink-0">
-              <span
-                className={`font-mono text-lg sm:text-xl font-black leading-none tabular-nums ${
-                  isOverSpeedLimit ? 'text-rose-400' : 'text-white'
-                }`}
-              >
-                {Math.round(Math.abs(speedKmh))}
-              </span>
-              <span className="text-[9px] font-mono text-slate-400">km/h</span>
-            </div>
-
-            <div className="h-5 w-px bg-white/15 shrink-0" />
-
-            <div className="hidden sm:flex flex-col leading-tight shrink-0 font-mono tabular-nums">
-              <span className="text-[8px] text-slate-400">OBROTY</span>
-              <span className="text-[10px] font-bold text-slate-200">
-                {Math.round(engineRunning ? rpm : 0)}
-              </span>
-            </div>
-
-            {gearbox && onSelectGearbox ? (
-              <div className="flex items-center gap-0.5 shrink-0">
-                {(['P', 'R', 'N', 'D', 'S'] as const).map((g) => {
-                  const active = gearbox === g;
-                  return (
-                    <button
-                      key={g}
-                      type="button"
-                      onClick={() => onSelectGearbox(g)}
-                      className={`text-[9px] font-mono font-black px-1.5 py-0.5 rounded cursor-pointer transition ${
-                        active
-                          ? g === 'R'
-                            ? 'bg-rose-600 text-white'
-                            : g === 'S'
-                              ? 'bg-orange-500 text-white'
-                              : g === 'D'
-                                ? 'bg-sky-500 text-white'
-                                : 'bg-slate-200 text-slate-950'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {g}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <span className="font-mono text-xs font-black text-sky-400 shrink-0">{gear}</span>
-            )}
-
-            <div className="flex items-center gap-1.5 text-[9px] font-mono tabular-nums shrink-0">
-              <FuelNeedleDial fuelPct={clampedFuelPct} size={28} isElectric={isElectricVeh} compact />
-              <span className={isFuelEmpty ? 'text-rose-400 font-black animate-pulse' : isFuelReserve ? 'text-amber-300 font-black animate-pulse' : 'text-emerald-400'}>
-                ⛽ {Math.round(clampedFuelPct)}%
-              </span>
-              {isFuelReserve && (
-                <span className={`px-1 py-0.5 rounded text-[7.5px] font-black uppercase ${
-                  isFuelEmpty ? 'bg-rose-600 text-white animate-pulse' : 'bg-amber-500 text-slate-950 animate-pulse'
-                }`}>
-                  {isFuelEmpty ? 'BRAK' : 'REZ'}
-                </span>
-              )}
-              <span className={engineTempC > 106 ? 'text-rose-400 font-bold' : 'text-slate-300'}>
-                {Math.round(engineTempC)}°C
-              </span>
-            </div>
-
-            {onCycleHeadlights && (
-              <button
-                type="button"
-                onClick={onCycleHeadlights}
-                title="Przełącz światła"
-                className={`px-2 py-0.5 rounded border text-[9px] font-mono font-bold cursor-pointer shrink-0 ${
-                  headlightsMode !== 'off'
-                    ? 'border-emerald-400/75 bg-emerald-950 text-emerald-300'
-                    : 'border-slate-700 bg-slate-900 text-slate-400'
-                }`}
-              >
-                {headlightsMode === 'low' ? '💡' : headlightsMode === 'drl' ? 'DRL' : 'ŚW: 0'}
-              </button>
-            )}
-
-            {onToggleEngine && (
-              <button
-                type="button"
-                onClick={onToggleEngine}
-                title="Stacyjka / Zapłon"
-                className={`px-2 py-0.5 rounded border text-[9px] font-mono font-black cursor-pointer shrink-0 ${
-                  engineRunning
-                    ? 'border-emerald-400/80 bg-emerald-950 text-emerald-300'
-                    : 'border-rose-500 bg-rose-950 text-rose-200'
-                }`}
-              >
-                {engineRunning ? 'ON' : 'OFF'}
-              </button>
-            )}
-
-            {onToggleSeatbelt && (
-              <button
-                type="button"
-                onClick={onToggleSeatbelt}
-                title={
-                  seatbeltFastened
-                    ? 'Pasy bezpieczeństwa zapięte — kliknij lub [G], aby odpiąć'
-                    : 'Kontrolka pasów! Zapnij pasy bezpieczeństwa [G]'
-                }
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[9px] font-mono font-black cursor-pointer shrink-0 ${
-                  seatbeltAction
-                    ? 'border-amber-400 bg-amber-950 text-amber-200'
-                    : seatbeltFastened
-                      ? 'border-emerald-400/75 bg-emerald-950 text-emerald-300'
-                      : 'border-rose-500 bg-rose-950 text-rose-200 animate-pulse'
-                }`}
-              >
-                <svg viewBox="0 0 24 24" className="w-3 h-3 fill-current shrink-0" aria-hidden="true">
-                  <circle cx="12" cy="5.2" r="2.3" />
-                  <path d="M7.5 10.5c0-1.4 1.1-2.5 2.5-2.5h4c1.4 0 2.5 1.1 2.5 2.5V16h-2v5h-5v-5h-2v-5.5z" opacity="0.35" />
-                  <path d="M6.2 17.5 17.2 8.2l1.4 1.6-11 9.3-1.4-1.6z" />
-                </svg>
-                <span>
-                  {seatbeltAction
-                    ? `${seatbeltProgressPct}%`
-                    : seatbeltFastened
-                      ? 'PASY'
-                      : 'PASY!'}
-                </span>
-              </button>
-            )}
-
-            {onOpenInfotainment && (
-              <button
-                type="button"
-                onClick={onOpenInfotainment}
-                className="px-2 py-0.5 rounded border border-sky-500/40 bg-sky-950/70 text-sky-300 text-[9px] font-semibold cursor-pointer shrink-0 truncate max-w-[110px]"
-              >
-                {destinationLabel || roadLabel}
-              </button>
-            )}
-
-            {onOpenAddInterior && !isMordExam && (
-              <button
-                type="button"
-                onClick={onOpenAddInterior}
-                title="Konfiguruj własny kokpit i elementy w Add Interior"
-                className="px-2 py-0.5 rounded border border-amber-400/60 bg-amber-950/80 hover:bg-amber-900/90 text-amber-200 text-[9px] font-bold cursor-pointer shrink-0"
-              >
-                🎨 Add Interior
-              </button>
-            )}
-          </div>
-        </div>
       </div>
     );
   }
@@ -2624,106 +2498,172 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
       />
 
       {/* Live Interior Rear-View Mirror + eCall SOS anchored inside top headliner */}
-      <div
-        className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center transition-all duration-100 z-25"
-        style={{ top: `${Math.max(1, Math.round(headlinerHeightPx - 14))}px` }}
-      >
-        <div className="w-3 h-1.5 bg-slate-900/95 border-x border-slate-700/70" />
-        <div className="relative w-36 sm:w-48 h-9 sm:h-11 rounded-2xl border-2 border-slate-600/90 bg-slate-950 shadow-2xl overflow-hidden flex items-center justify-center p-[2px]">
-          <canvas
-            ref={centerMirrorCanvasRef}
-            className="w-full h-full rounded-[11px] block"
-            style={{
-              background: isNight
-                ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 48%, #020617 50%, #0b1120 100%)'
-                : 'linear-gradient(180deg, #60a5fa 0%, #93c5fd 46%, #334155 48%, #1e293b 100%)',
-            }}
-          />
-          {policeBehind && (
-            <div className="absolute inset-0 flex items-center justify-between px-3 pointer-events-none">
-              <span className="w-2 h-1.5 rounded-full bg-blue-500/95 animate-ping" />
-              <span className="w-2 h-1.5 rounded-full bg-red-500/95 animate-pulse" />
+      {(() => {
+        const mc = resolvedScenery.mirrors?.center;
+        const useCustomMirrors = Boolean(resolvedScenery.mirrorsCustomized);
+        if (useCustomMirrors && mc?.enabled === false) return null;
+        return (
+          <div
+            className={`absolute flex flex-col items-center transition-all duration-100 z-25 ${
+              useCustomMirrors ? '' : 'left-1/2 -translate-x-1/2'
+            }`}
+            style={
+              useCustomMirrors && mc
+                ? {
+                    left: `${mc.xPct ?? 50}%`,
+                    top: `${mc.yPct ?? 10}%`,
+                    transform: `translate(-50%, -50%) scale(${Math.max(0.55, Math.min(1.85, (mc.scalePct ?? 100) / 100))})`,
+                    transformOrigin: 'center center',
+                  }
+                : { top: `${Math.max(1, Math.round(headlinerHeightPx - 14))}px` }
+            }
+          >
+            <div className="w-3 h-1.5 bg-slate-900/95 border-x border-slate-700/70" />
+            <div className="relative w-36 sm:w-48 h-9 sm:h-11 rounded-2xl border-2 border-slate-600/90 bg-slate-950 shadow-2xl overflow-hidden flex items-center justify-center p-[2px]">
+              <canvas
+                ref={centerMirrorCanvasRef}
+                className="w-full h-full rounded-[11px] block"
+                style={{
+                  background: isNight
+                    ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 48%, #020617 50%, #0b1120 100%)'
+                    : 'linear-gradient(180deg, #60a5fa 0%, #93c5fd 46%, #334155 48%, #1e293b 100%)',
+                }}
+              />
+              {policeBehind && (
+                <div className="absolute inset-0 flex items-center justify-between px-3 pointer-events-none">
+                  <span className="w-2 h-1.5 rounded-full bg-blue-500/95 animate-ping" />
+                  <span className="w-2 h-1.5 rounded-full bg-red-500/95 animate-pulse" />
+                </div>
+              )}
+              {adas.hasEcall112 && (
+                <span className="absolute right-1.5 top-1 rounded bg-red-600/90 px-1 text-[5px] font-mono font-black text-white">
+                  SOS
+                </span>
+              )}
             </div>
-          )}
-          {adas.hasEcall112 && (
-            <span className="absolute right-1.5 top-1 rounded bg-red-600/90 px-1 text-[5px] font-mono font-black text-white">
-              SOS
-            </span>
-          )}
-        </div>
-      </div>
+          </div>
+        );
+      })()}
 
       {/* Live Left Side Wing Mirror (Always visible on mobile & desktop) */}
-      <div
-        className="flex absolute left-1 sm:left-2.5 z-25 items-center"
-        style={{ bottom: `${cowlAnchorBottomPx + 6}px` }}
-      >
-        <div
-          className={`relative w-[82px] sm:w-[112px] h-[50px] sm:h-[62px] rounded-l-2xl rounded-r-lg border-2 bg-slate-950 shadow-2xl overflow-hidden p-[2px] ${
-            adas.hasBsm && bsmLeft ? 'border-amber-400' : 'border-slate-600/90'
-          }`}
-        >
-          <canvas
-            ref={leftMirrorCanvasRef}
-            className="w-full h-full rounded-l-xl rounded-r-md block"
-            style={{
-              background: isNight
-                ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)'
-                : 'linear-gradient(180deg, #60a5fa 0%, #334155 100%)',
-            }}
-          />
-          <span className="absolute top-0.5 left-1.5 text-[6px] font-mono font-black text-white/80 drop-shadow">
-            L
-          </span>
-          {adas.hasBsm && (
-            <span
-              className={`absolute bottom-0.5 left-1.5 text-[8px] leading-none ${
-                bsmLeft ? 'text-amber-400 animate-pulse' : 'text-slate-500/60'
+      {(() => {
+        const ml = resolvedScenery.mirrors?.left;
+        const useCustomMirrors = Boolean(resolvedScenery.mirrorsCustomized);
+        if (useCustomMirrors && ml?.enabled === false) return null;
+        return (
+          <div
+            className={`flex absolute z-25 items-center ${
+              useCustomMirrors ? '' : 'left-1 sm:left-2.5'
+            }`}
+            style={
+              useCustomMirrors && ml
+                ? {
+                    left: `${ml.xPct ?? 10}%`,
+                    top: `${ml.yPct ?? 46}%`,
+                    transform: `translate(-50%, -50%) scale(${Math.max(0.55, Math.min(1.85, (ml.scalePct ?? 100) / 100))})`,
+                    transformOrigin: 'center center',
+                  }
+                : { bottom: `${cowlAnchorBottomPx + 6}px` }
+            }
+          >
+            <div
+              className={`relative w-[82px] sm:w-[112px] h-[50px] sm:h-[62px] rounded-l-2xl rounded-r-lg border-2 bg-slate-950 shadow-2xl overflow-hidden p-[2px] ${
+                adas.hasBsm && bsmLeft ? 'border-amber-400' : 'border-slate-600/90'
               }`}
-              title="Monitorowanie martwego pola (BSM)"
             >
-              ▲
-            </span>
-          )}
-        </div>
-        <div className="w-1.5 sm:w-2 h-3 bg-slate-800 border-y border-slate-600/80 -ml-[1px]" />
-      </div>
+              <canvas
+                ref={leftMirrorCanvasRef}
+                className="w-full h-full rounded-l-xl rounded-r-md block"
+                style={{
+                  background: isNight
+                    ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)'
+                    : 'linear-gradient(180deg, #60a5fa 0%, #334155 100%)',
+                }}
+              />
+              <span className="absolute top-0.5 left-1.5 text-[6px] font-mono font-black text-white/80 drop-shadow">
+                L
+              </span>
+              {adas.hasBsm && (
+                <span
+                  className={`absolute bottom-0.5 left-1.5 text-[8px] leading-none ${
+                    bsmLeft ? 'text-amber-400 animate-pulse' : 'text-slate-500/60'
+                  }`}
+                  title="Monitorowanie martwego pola (BSM)"
+                >
+                  ▲
+                </span>
+              )}
+            </div>
+            <div className="w-1.5 sm:w-2 h-3 bg-slate-800 border-y border-slate-600/80 -ml-[1px]" />
+          </div>
+        );
+      })()}
 
       {/* Live Right Side Wing Mirror (Always visible on mobile & desktop) */}
-      <div
-        className="flex absolute right-1 sm:right-2.5 z-25 items-center"
-        style={{ bottom: `${cowlAnchorBottomPx + 6}px` }}
-      >
-        <div className="w-1.5 sm:w-2 h-3 bg-slate-800 border-y border-slate-600/80 -mr-[1px]" />
-        <div
-          className={`relative w-[82px] sm:w-[112px] h-[50px] sm:h-[62px] rounded-r-2xl rounded-l-lg border-2 bg-slate-950 shadow-2xl overflow-hidden p-[2px] ${
-            adas.hasBsm && bsmRight ? 'border-amber-400' : 'border-slate-600/90'
-          }`}
-        >
-          <canvas
-            ref={rightMirrorCanvasRef}
-            className="w-full h-full rounded-r-xl rounded-l-md block"
-            style={{
-              background: isNight
-                ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)'
-                : 'linear-gradient(180deg, #60a5fa 0%, #334155 100%)',
-            }}
-          />
-          <span className="absolute top-0.5 right-1.5 text-[6px] font-mono font-black text-white/80 drop-shadow">
-            P
-          </span>
-          {adas.hasBsm && (
-            <span
-              className={`absolute bottom-0.5 right-1.5 text-[8px] leading-none ${
-                bsmRight ? 'text-amber-400 animate-pulse' : 'text-slate-500/60'
+      {(() => {
+        const mr = resolvedScenery.mirrors?.right;
+        const useCustomMirrors = Boolean(resolvedScenery.mirrorsCustomized);
+        if (useCustomMirrors && mr?.enabled === false) return null;
+        return (
+          <div
+            className={`flex absolute z-25 items-center ${
+              useCustomMirrors ? '' : 'right-1 sm:right-2.5'
+            }`}
+            style={
+              useCustomMirrors && mr
+                ? {
+                    left: `${mr.xPct ?? 90}%`,
+                    top: `${mr.yPct ?? 46}%`,
+                    transform: `translate(-50%, -50%) scale(${Math.max(0.55, Math.min(1.85, (mr.scalePct ?? 100) / 100))})`,
+                    transformOrigin: 'center center',
+                  }
+                : { bottom: `${cowlAnchorBottomPx + 6}px` }
+            }
+          >
+            <div className="w-1.5 sm:w-2 h-3 bg-slate-800 border-y border-slate-600/80 -mr-[1px]" />
+            <div
+              className={`relative w-[82px] sm:w-[112px] h-[50px] sm:h-[62px] rounded-r-2xl rounded-l-lg border-2 bg-slate-950 shadow-2xl overflow-hidden p-[2px] ${
+                adas.hasBsm && bsmRight ? 'border-amber-400' : 'border-slate-600/90'
               }`}
-              title="Monitorowanie martwego pola (BSM)"
             >
-              ▲
-            </span>
-          )}
-        </div>
-      </div>
+              <canvas
+                ref={rightMirrorCanvasRef}
+                className="w-full h-full rounded-r-xl rounded-l-md block"
+                style={{
+                  background: isNight
+                    ? 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)'
+                    : 'linear-gradient(180deg, #60a5fa 0%, #334155 100%)',
+                }}
+              />
+              <span className="absolute top-0.5 right-1.5 text-[6px] font-mono font-black text-white/80 drop-shadow">
+                P
+              </span>
+              {adas.hasBsm && (
+                <span
+                  className={`absolute bottom-0.5 right-1.5 text-[8px] leading-none ${
+                    bsmRight ? 'text-amber-400 animate-pulse' : 'text-slate-500/60'
+                  }`}
+                  title="Monitorowanie martwego pola (BSM)"
+                >
+                  ▲
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Direct quick button to enter live drag-and-resize layout editor in built-in cockpit */}
+      {onOpenLayoutEditor && !isMordExam && !layoutEditMode && (
+        <button
+          type="button"
+          onClick={onOpenLayoutEditor}
+          title="Konfiguruj rozmiary i pozycje elementów bezpośrednio w kokpicie"
+          className="pointer-events-auto absolute top-2 right-2 z-30 h-7 px-2.5 rounded-lg border border-emerald-400/50 bg-slate-950/82 hover:bg-emerald-950/90 text-emerald-200 text-[10px] font-bold backdrop-blur-md shadow-lg cursor-pointer"
+        >
+          Układ kokpitu
+        </button>
+      )}
 
       {/* REALISTIC PERSPECTIVE PAINTED FRONT HOOD (MASKA) + WINDSHIELD WIPERS AT COWL */}
       <div
@@ -2808,12 +2748,30 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
         </div>
       )}
 
+      {/* Opaque Under-Dash & Footwell Backdrop Panel (strictly BEHIND dashboard & wheel — never covers cockpit) */}
+      <div
+        data-under-dash-backdrop="builtin"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] border-t shadow-[0_-10px_28px_rgba(0,0,0,0.68)] transition-colors duration-200"
+        style={{
+          height: `${Math.max(96, Math.round(scaledDashTopFromBottomPx - 14))}px`,
+          borderTopLeftRadius: '38% 22px',
+          borderTopRightRadius: '38% 22px',
+          ...underDashBackdropCss,
+        }}
+      />
+
       {/* MAIN REALISTIC FULL-PROPORTION DASHBOARD (Scaled smoothly 1:1 without stretching) */}
       <div
-        className="absolute inset-x-0 bottom-0 border-t-2 border-slate-700/85 shadow-[0_-18px_42px_rgba(0,0,0,0.86)] transition-transform duration-100"
+        className="absolute inset-x-0 bottom-0 z-10 border-t-2 border-slate-700/85 shadow-[0_-18px_42px_rgba(0,0,0,0.86)] transition-transform duration-100"
         style={{
           height: `${dashBaseHeightPx}px`,
-          transform: `translateY(${dashShiftY}px) scale(${dashScale})`,
+          transform: (() => {
+            const bd = resolvedScenery.builtInCockpit?.dash;
+            if (bd?.customized) {
+              return `translate(${bd.xPct ?? 0}%, ${bd.yPct ?? 0}%) translateY(${dashShiftY}px) scale(${(dashScale * Math.max(0.6, Math.min(1.4, (bd.scalePct ?? 100) / 100))).toFixed(3)})`;
+            }
+            return `translateY(${dashShiftY}px) scale(${dashScale})`;
+          })(),
           transformOrigin: 'bottom center',
           background:
             'linear-gradient(180deg, #1b212d 0%, #121721 24%, #0a0d14 72%, #05070b 100%)',
@@ -2903,6 +2861,12 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
         <div className="relative h-full max-w-5xl mx-auto px-1.5 sm:px-6 pt-2 pb-1 flex items-end gap-1 sm:gap-3">
           {/* LEFT ZONE (Driver Outer Vent + Unobstructed Cluster + Steering Wheel): 57% mobile, 50% sm+ */}
           <div className="w-[57%] sm:w-[50%] relative h-full flex flex-col items-center justify-between pt-0.5">
+            {/* Under-Steering-Wheel Recessed Backing Panel (fills empty space behind spokes & wheel hub) */}
+            <div
+              data-under-wheel-backdrop="builtin"
+              className="pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 ml-1.5 sm:ml-2 w-[166px] sm:w-[206px] h-[98px] sm:h-[114px] rounded-t-[44%] border-t border-x z-[1] opacity-95 shadow-inner transition-colors duration-200"
+              style={underDashBackdropCss}
+            />
             {/* Driver Left Air Vent + Light Switch (Visible even on compact portrait phones) */}
             <div className="flex flex-col items-center gap-1 absolute left-0 top-2.5 z-0 opacity-90">
               <div className="w-5 sm:w-7 h-4 sm:h-5 rounded border border-slate-700/85 bg-[#090c12] flex flex-col justify-evenly px-0.5 sm:px-1">
@@ -2933,7 +2897,18 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                   ? 'border-red-900/75 bg-[#07090e]'
                   : 'border-slate-700/85 bg-[#060910]'
               }`}
-              style={{ boxShadow: 'inset 0 10px 24px rgba(0,0,0,0.92)' }}
+              style={(() => {
+                const bc = resolvedScenery.builtInCockpit?.cluster;
+                const base = { boxShadow: 'inset 0 10px 24px rgba(0,0,0,0.92)' };
+                if (bc?.customized) {
+                  return {
+                    ...base,
+                    transform: `translate(${((bc.xPct ?? 31) - 31).toFixed(1)}vw, ${((bc.yPct ?? 70) - 70).toFixed(1)}vh) scale(${Math.max(0.5, Math.min(1.8, (bc.scalePct ?? 100) / 100)).toFixed(3)})`,
+                    transformOrigin: 'center center',
+                  };
+                }
+                return base;
+              })()}
             >
               {/* Tell-tales Top Strip */}
               <div className="flex items-center justify-between gap-1 mb-0.5 pb-0.5 border-b border-slate-800/80">
@@ -3173,7 +3148,16 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
             {/* REALISTIC LEATHER STEERING WHEEL (Positioned cleanly below gauge readouts) */}
             <div
               className="relative z-20 -mt-5 sm:-mt-6 ml-3 sm:ml-4 w-[142px] sm:w-[172px] h-[88px] sm:h-[104px] flex items-center justify-center transition-transform duration-75"
-              style={{ transform: `rotate(${clampedSteer}deg)` }}
+              style={(() => {
+                const bw = resolvedScenery.builtInCockpit?.wheel;
+                if (bw?.customized) {
+                  return {
+                    transform: `translate(${((bw.xPct ?? 29) - 29).toFixed(1)}vw, ${((bw.yPct ?? 86) - 86).toFixed(1)}vh) scale(${Math.max(0.5, Math.min(1.85, (bw.scalePct ?? 100) / 100)).toFixed(3)}) rotate(${clampedSteer}deg)`,
+                    transformOrigin: 'center center',
+                  };
+                }
+                return { transform: `rotate(${clampedSteer}deg)` };
+              })()}
             >
               <div
                 className={`relative flex items-center justify-center w-[134px] sm:w-[164px] h-[134px] sm:h-[164px] translate-y-4 sm:translate-y-5 border-[10px] sm:border-[12px] border-[#141821] shadow-2xl ${
@@ -3289,10 +3273,26 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                 </div>
 
                 {/* Clickable Infotainment Display + Side P/R/N/D/S Indicator Column */}
+                {resolvedScenery.mmiScreen?.enabled !== false && (
                 <div
                   className={`rounded-xl border-2 bg-[#060a12] p-1 sm:p-1.5 shadow-lg flex items-stretch gap-1 ${
                     profile.key === 'bmw' ? '-skew-x-2 border-slate-600' : 'border-slate-700/90'
                   }`}
+                  style={(() => {
+                    const mmi = resolvedScenery.mmiScreen;
+                    const isCustom =
+                      mmi &&
+                      (Math.abs((mmi.xPct ?? 58) - 58) >= 0.5 ||
+                        Math.abs((mmi.yPct ?? 74) - 74) >= 0.5 ||
+                        Math.abs((mmi.scalePct ?? 100) - 100) >= 0.5);
+                    if (isCustom && mmi) {
+                      return {
+                        transform: `translate(${((mmi.xPct ?? 58) - 58).toFixed(1)}vw, ${((mmi.yPct ?? 74) - 74).toFixed(1)}vh) scale(${Math.max(0.5, Math.min(1.85, (mmi.scalePct ?? 100) / 100)).toFixed(3)})`,
+                        transformOrigin: 'center center',
+                      };
+                    }
+                    return undefined;
+                  })()}
                 >
                   <div
                     onClick={onOpenInfotainment}
@@ -3377,6 +3377,7 @@ export const DriverCockpitOverlay: React.FC<DriverCockpitOverlayProps> = ({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Lower Climate Control Strip (22.0° + AC rotary dials) */}
                 <div className="flex items-center justify-between gap-1 px-1 py-0.5 rounded-lg border border-slate-800/90 bg-[#080b11]/95">

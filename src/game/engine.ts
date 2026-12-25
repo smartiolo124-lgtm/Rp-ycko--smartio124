@@ -65,6 +65,13 @@ import {
   recordCareerEarnings,
 } from './careerHistory';
 import {
+  calculateMonthlyWorkExpenses,
+  calculateOvertimePreview,
+  evaluateJobHiring,
+  getActiveOvertimeAgreement,
+  type MonthlyWorkExpensesBreakdown,
+} from './jobHiringAndExpenses';
+import {
   applyBikScoreDelta,
   computeBusinessCreditProfile,
   computePersonalFinancialProfile,
@@ -76,12 +83,17 @@ import {
   makeEarlyLoanRepayment,
   processDailyBankingTick,
 } from './bankingSystem';
+import { calculateInsuredMedicalCost } from './healthInsurance';
 import { tickChauffeurDaily } from './chauffeurSystem';
 import {
   buildCombinedOutfitSpecFromWardrobe,
   createDefaultModularWardrobe,
+  getElectronicsById,
   getElectronicsPrestigeBonus,
+  getHomeGymItemById,
   getHomeGymPrestigeBonus,
+  getModularClothingItemById,
+  isModularClothingOwned,
 } from './mallAndWardrobe';
 import {
   calculateConfiguredPriceAndSpecs,
@@ -134,7 +146,7 @@ import { BankFundsSourceId, executeRealisticCashDeposit } from './bankAmlSystem'
 import { getTruckingState, tickTruckingDaily, tickTruckingMinutes } from './truckingEngine';
 import { CAT_C_BODY_VARIANTS, getTruckSpecById } from './truckingCatalog';
 import { OwnedTruck, TruckBodyTypeId, TruckBrand } from './truckingTypes';
-import { computeMotoConfigSpecs, getDefaultStockMap, getMotoModelById } from './motoCatalog';
+import { computeMotoConfigSpecs, getDefaultStockMap, getMotoAccessoryById, getMotoModelById } from './motoCatalog';
 import { buildOwnedCarFromMotoBuild, generateMotoUsedListings, tickMotoOrdersAndServices } from './motoEngine';
 import { autoGrantDrivingLicenseIfEligible } from './mordSystem';
 import { processAutoCopartImportsForDate } from './autoCopartEngine';
@@ -207,7 +219,9 @@ import { getHomeLayoutForPropertyId, getParentsHomeWorldLayout, PARENTS_HOME_WOR
 import {
   FAMILY_RESIDENCE_ZONE_META,
   FAMILY_WEALTH_TIER_META,
+  FamilyRideDriverOption,
   generateRandomFamilyProfile,
+  getEligibleFamilyRideDrivers,
   getParentsAvailableVehicles,
   getParentsHomeFormattedAddress,
   getParentsHomeLayout,
@@ -236,11 +250,14 @@ import {
 } from './usedCars';
 import {
   calculateGpa,
+  generateNewSchoolPeer,
   generateSchoolDiploma,
   generateYearGrades,
   getClassmateDialogue,
   getDailySchoolSchedule,
   getNormalizedSchoolSchedule,
+  getNormalizedSchoolSocial,
+  getSchoolPeerDialogue,
   LESSON_DURATION_MINUTES,
   MAX_DAILY_LESSONS,
   MAX_DAILY_SKIPPED_LESSONS,
@@ -349,9 +366,12 @@ import {
   LifeEventItem,
   LiveVehiclePosition,
   MilitariaPurchaseRecord,
+  MotoOrderRecord,
   NbpPendingDeposit,
   NbpSourceOfFundsId,
   NightclubId,
+  OnlineOrderItem,
+  OnlineOrderRecord,
   OutfitId,
   OutfitSpec,
   OwnedBike,
@@ -380,6 +400,8 @@ import {
   RealEstateState,
   SaveGame,
   SchoolFriendCarCrewState,
+  SchoolPeerGender,
+  SchoolSocialPeer,
   SecondarySchoolTrackId,
   SlotId,
   SmugglingActiveRun,
@@ -487,7 +509,7 @@ function round2(val: number): number {
 export function createNewSaveGame(
   slotId: SlotId,
   playerName: string,
-  startingAge = 14,
+  startingAge = 10,
   startPreferences: CharacterStartPreferences = DEFAULT_START_PREFERENCES,
   startMonth?: number,
   birthMonth = 9,
@@ -496,7 +518,7 @@ export function createNewSaveGame(
 ): SaveGame {
   const cleanName = playerName.trim() || 'Jan Kowalski';
   const firstNameOnly = cleanName.split(/\s+/)[0] || cleanName;
-  const safeAgePreview = Math.max(14, Math.min(45, Math.round(startingAge || 14)));
+  const safeAgePreview = Math.max(10, Math.min(45, Math.round(startingAge || 10)));
 
   const generatedFamily = startPreferences?.familyProfile
     ? null
@@ -563,11 +585,12 @@ export function createNewSaveGame(
   const startStageInfo = getHappinessStageInfo(adjustedStartHappiness);
   const nowIso = new Date().toISOString();
   const safeAge = preview.safeAge;
-  const isTeenPost8th = safeAge <= 14;
+  const isPrimaryChild = safeAge < 14;
+  const isTeenPost8th = safeAge === 14;
   const safeStartMonth =
     typeof startMonth === 'number' && startMonth >= 1 && startMonth <= 12
       ? Math.round(startMonth)
-      : isTeenPost8th
+      : isPrimaryChild || isTeenPost8th
         ? 9
         : Math.floor(Math.random() * 12) + 1;
   const startYear = 2026;
@@ -601,13 +624,19 @@ export function createNewSaveGame(
 
   let welcomeMessage: string;
   if (!famOpt.allowsParentSupport) {
-    welcomeMessage = isTeenPost8th
-      ? `${firstNameOnly}, skończyłeś 8. klasę, ale w domu każdy idzie w swoją stronę. Masz ${formatPLN(startingCash)} — wybierz sobie szkołę średnią na mieście i radź sobie sam.`
-      : `${firstNameOnly}, skoro poszedłeś swoją drogą i nie utrzymujemy kontaktu, radź sobie sam. Nie licz na przelewy ani pomoc finansową z naszej strony.`;
+    welcomeMessage = isPrimaryChild
+      ? `${firstNameOnly}, masz ${safeAge} lat i chodzisz do ${schoolYear}. klasy podstawówki. W domu każdy idzie w swoją stronę — masz ${formatPLN(startingCash)} i ucz się, żeby stanąć na własnych nogach.`
+      : isTeenPost8th
+        ? `${firstNameOnly}, skończyłeś 8. klasę, ale w domu każdy idzie w swoją stronę. Masz ${formatPLN(startingCash)} — wybierz sobie szkołę średnią na mieście i radź sobie sam.`
+        : `${firstNameOnly}, skoro poszedłeś swoją drogą i nie utrzymujemy kontaktu, radź sobie sam. Nie licz na przelewy ani pomoc finansową z naszej strony.`;
   } else if (famOpt.id === 'toksyczne') {
-    welcomeMessage = isTeenPost8th
-      ? `${firstNameOnly}, masz 14 lat i skończyłeś 8. klasę. Masz ${formatPLN(startingCash)} na koncie — idź wreszcie pod szkołę na mapie zapisać się do zawodówki, technikum albo liceum i nie rób wstydu.`
-      : `${firstNameOnly}, masz na koncie ${formatPLN(startingCash)} i nie przychodź co chwilę po więcej. Ogarnij w końcu swoje życie i nie rób wstydu rodzinie.`;
+    welcomeMessage = isPrimaryChild
+      ? `${firstNameOnly}, masz ${safeAge} lat i zaczynasz ${schoolYear}. klasę podstawówki. Masz ${formatPLN(startingCash)} na drobne wydatki i nie zawracaj nam głowy głupotami.`
+      : isTeenPost8th
+        ? `${firstNameOnly}, masz 14 lat i skończyłeś 8. klasę. Masz ${formatPLN(startingCash)} na koncie — idź wreszcie pod szkołę na mapie zapisać się do zawodówki, technikum albo liceum i nie rób wstydu.`
+        : `${firstNameOnly}, masz na koncie ${formatPLN(startingCash)} i nie przychodź co chwilę po więcej. Ogarnij w końcu swoje życie i nie rób wstydu rodzinie.`;
+  } else if (isPrimaryChild) {
+    welcomeMessage = `Hej ${firstNameOnly}! Witaj w domu rodzinnym (${familyProfile.residence.address}, ${zoneMeta.label}). Masz ${safeAge} lat i właśnie zaczynasz ${schoolYear}. klasę Szkoły Podstawowej! Na Twoim koncie czeka ${formatPLN(startingCash)}. Poznaj nowych kolegów i koleżanki w szkole, a jeśli chcesz coś kupić albo potrzebujesz podwiezienia autem — zawsze możesz nas zapytać!`;
   } else if (parentsVehicles.length === 0) {
     welcomeMessage = isTeenPost8th
       ? `Hej ${firstNameOnly}, gratulacje ukończenia 8. klasy! Mieszkamy tutaj (${familyProfile.residence.address}, ${zoneMeta.label}) — wiesz, że w domu trzeba liczyć każdą złotówkę i nie mamy własnego auta, ale mocno Ci kibicujemy. Podejdź do szkoły na mapie i wybierz dobry kierunek!`
@@ -635,9 +664,11 @@ export function createNewSaveGame(
 
   const starterPhone = pickRandomStarterPhone(3500);
 
-  const startEventDesc = isTeenPost8th
-    ? `Start w wieku 14 lat po 8. klasie SP · Dom rodzinny (${zoneMeta.label}): ${familyProfile.residence.address} · Sytuacja rodziny: ${tierMeta.label} · Auta rodziców: ${carsSummary}${businessSummary} · Znajomi: ${friendsOpt.shortLabel} · Startowy telefon: ${starterPhone.phone.name} (${formatPLN(starterPhone.phone.price)}).`
-    : `Start w wieku ${safeAge} lat · Dom rodzinny: ${familyProfile.residence.address} · Rodzina: ${famOpt.shortLabel} (${tierMeta.label}) · Znajomi: ${friendsOpt.shortLabel}. Kapitał startowy: ${formatPLN(startingCash)} · Startowy telefon: ${starterPhone.phone.name} (${formatPLN(starterPhone.phone.price)}).`;
+  const startEventDesc = isPrimaryChild
+    ? `Start w wieku ${safeAge} lat (${schoolYear}. klasa Szkoły Podstawowej) · Dom rodzinny (${zoneMeta.label}): ${familyProfile.residence.address} · Sytuacja rodziny: ${tierMeta.label} · Auta w domu: ${carsSummary}${businessSummary} · Startowy telefon: ${starterPhone.phone.name} (${formatPLN(starterPhone.phone.price)}).`
+    : isTeenPost8th
+      ? `Start w wieku 14 lat po 8. klasie SP · Dom rodzinny (${zoneMeta.label}): ${familyProfile.residence.address} · Sytuacja rodziny: ${tierMeta.label} · Auta rodziców: ${carsSummary}${businessSummary} · Znajomi: ${friendsOpt.shortLabel} · Startowy telefon: ${starterPhone.phone.name} (${formatPLN(starterPhone.phone.price)}).`
+      : `Start w wieku ${safeAge} lat · Dom rodzinny: ${familyProfile.residence.address} · Rodzina: ${famOpt.shortLabel} (${tierMeta.label}) · Znajomi: ${friendsOpt.shortLabel}. Kapitał startowy: ${formatPLN(startingCash)} · Startowy telefon: ${starterPhone.phone.name} (${formatPLN(starterPhone.phone.price)}).`;
 
   const initialSaveWithAutoCheck: SaveGame = {
     slotId,
@@ -720,15 +751,17 @@ export function createNewSaveGame(
     grades: preview.startingGrades,
     inSchool,
     schoolYear,
+    schoolTypeId: isPrimaryChild ? 'primary' : undefined,
     graduatedHighSchool,
-    hasCompletedPrimarySchool: true,
+    hasCompletedPrimarySchool: !isPrimaryChild,
     schoolEnrollmentPending: isTeenPost8th,
     schoolRecruitmentFirstPromptDone: !isTeenPost8th,
     secondarySchoolTrack: null,
     secondarySchoolProgramId: null,
     secondarySchoolProgramName: null,
-    secondarySchoolDurationYears: 4,
+    secondarySchoolDurationYears: isPrimaryChild ? 8 : 4,
     schoolActionCountToday: 0,
+    schoolSocial: { peers: [], activePartnerId: null },
     currentJobId: null,
     monthsWorkedTotal: 0,
     monthsWorkedCurrentJob: 0,
@@ -928,11 +961,12 @@ export function createNewSaveGame(
   const chosenProgramId = prefs.startSchoolProgramId ?? null;
   const chosenProgram = chosenProgramId ? getSecondarySchoolProgramById(chosenProgramId) : null;
 
-  if (chosenSchoolMode === 'enroll' && chosenProgram) {
-    preparedSave = enrollInSecondarySchool(preparedSave, chosenProgram.id).nextState;
-  } else if (chosenSchoolMode === 'skip') {
-    preparedSave = choosePrimaryOnlyEducation(preparedSave).nextState;
-  } else if (chosenSchoolMode === 'graduated' && chosenProgram) {
+  if (!isPrimaryChild) {
+    if (chosenSchoolMode === 'enroll' && chosenProgram) {
+      preparedSave = enrollInSecondarySchool(preparedSave, chosenProgram.id).nextState;
+    } else if (chosenSchoolMode === 'skip') {
+      preparedSave = choosePrimaryOnlyEducation(preparedSave).nextState;
+    } else if (chosenSchoolMode === 'graduated' && chosenProgram) {
     const mappedEducation =
       chosenProgram.track === 'zawodowka'
         ? 'zawodowa'
@@ -1001,6 +1035,7 @@ export function createNewSaveGame(
         tone: 'positive',
       }
     );
+    }
   }
 
   const initialAutoLicense = autoGrantDrivingLicenseIfEligible(preparedSave);
@@ -1253,27 +1288,49 @@ export function calculateJobPayroll(
   const moodInfo = getHappinessStageInfo(getHappinessValue(state), state.substances);
   const moodMult = 1 + moodInfo.workMotivationPct / 100;
   const rankPayMult = getJobRankInfo(state, job.id, job.category).payMultiplier;
+  const isBlackMarketContract = Boolean(
+    state.olxEmploymentContract &&
+      state.olxEmploymentContract.jobId === job.id &&
+      state.olxEmploymentContract.contractType === 'na_czarno'
+  );
+  const contractHours =
+    state.olxEmploymentContract && state.olxEmploymentContract.jobId === job.id
+      ? state.olxEmploymentContract.dailyHours
+      : undefined;
+  const extraDailyHoursMult =
+    contractHours && contractHours > job.shiftHours
+      ? 1 + ((contractHours - job.shiftHours) / Math.max(1, job.shiftHours)) * 1.15
+      : 1;
+  const blackMarketMult = isBlackMarketContract ? (job.blackMarketPayMultiplier ?? 1.35) : 1;
+
   const gross = round2(
     (job.grossMonthly + seniorityBonus + knowledgeBonus) *
       burnPenalty *
       outfitEtatMult *
       eduSalaryMult *
       moodMult *
-      rankPayMult
+      rankPayMult *
+      extraDailyHoursMult *
+      blackMarketMult
   );
 
   // Realistic Polish PIT-0 for under 26: lower deduction on part-time/student jobs, realistic ZUS + PIT for adult full-time
+  // Working "na czarno" avoids taxes & ZUS (higher cash net) at the cost of ZERO health insurance!
   let taxRate = 0.05;
-  if (job.category === 'etat') {
+  if (isBlackMarketContract) {
+    taxRate = 0;
+  } else if (job.category === 'etat') {
     taxRate = age < 26 ? 0.14 : 0.24;
   } else {
     taxRate = age < 26 ? 0.04 : 0.16;
   }
   const taxAndZus = round2(gross * taxRate);
 
-  // If player has loans in debt collection ('collection'), bailiff garnishes 25% of net bank-paid etat salary
+  // If player has loans in debt collection ('collection'), bailiff garnishes 25% of net bank-paid etat salary (not black-market cash!)
   const hasCollection =
-    job.category === 'etat' && state.bankLoans.some((l) => l.status === 'collection');
+    job.category === 'etat' &&
+    !isBlackMarketContract &&
+    state.bankLoans.some((l) => l.status === 'collection');
   const preGarnish = round2(gross - taxAndZus);
   const garnishment = hasCollection ? round2(preGarnish * 0.25) : 0;
   const netPay = round2(preGarnish - garnishment);
@@ -1972,25 +2029,73 @@ export function advanceDays(
       }
 
       if (state.inSchool && monthNum === 6) {
+        const isPrimary = state.schoolTypeId === 'primary';
         const programSpec = getSecondarySchoolProgramById(state.secondarySchoolProgramId);
-        const targetYears = Math.max(
-          3,
-          state.secondarySchoolDurationYears ||
-            programSpec?.durationYears ||
-            (state.startPreferences?.education === 'zawodowa'
-              ? 3
-              : state.startPreferences?.education === 'technikum'
-                ? 5
-                : 4)
-        );
-        const trackLabel =
-          state.secondarySchoolTrack === 'zawodowka'
+        const targetYears = isPrimary
+          ? 8
+          : Math.max(
+              3,
+              state.secondarySchoolDurationYears ||
+                programSpec?.durationYears ||
+                (state.startPreferences?.education === 'zawodowa'
+                  ? 3
+                  : state.startPreferences?.education === 'technikum'
+                    ? 5
+                    : 4)
+            );
+        const trackLabel = isPrimary
+          ? 'Szkoły Podstawowej'
+          : state.secondarySchoolTrack === 'zawodowka'
             ? 'zawodówki'
             : state.secondarySchoolTrack === 'technikum'
               ? 'technikum'
               : 'liceum';
 
-        if (state.schoolYear >= targetYears) {
+        if (isPrimary && state.schoolYear >= targetYears) {
+          const yearGrades = state.schoolSubjectGrades || generateYearGrades(state.schoolAttitude ?? 50);
+          const finalGpa = round2(calculateGpa(yearGrades));
+          const historyRecord: SchoolHistoryRecord = {
+            schoolId: 'primary',
+            schoolName: 'Szkoła Podstawowa im. Bolesława Chrobrego',
+            trackLabel: 'Szkoła Podstawowa (8 klas)',
+            startedDate: '2026-09-01',
+            completedDate: nextDate,
+            finalGpa,
+            status: 'completed',
+          };
+          state = {
+            ...state,
+            inSchool: false,
+            schoolYear: 0,
+            schoolTypeId: undefined,
+            hasCompletedPrimarySchool: true,
+            schoolEnrollmentPending: true,
+            schoolRecruitmentFirstPromptDone: false,
+            secondarySchoolDurationYears: 4,
+            schoolSubjectGrades: yearGrades,
+            schoolHistory: [historyRecord, ...(state.schoolHistory || [])],
+            knowledge: clamp(state.knowledge + 6, 0, 100),
+            trust: clamp(state.trust + 6, 0, 100),
+          };
+          if (state.startPreferences?.familyRelation !== 'brak_kontaktu') {
+            state = appendTransaction(state, {
+              date: nextDate,
+              title: 'Gratulacje ukończenia 8. klasy Szkoły Podstawowej!',
+              counterparty: 'Rodzina',
+              category: 'education',
+              amount: 300,
+            });
+          }
+          highlights.push(
+            `Ukończyłeś 8. klasę Szkoły Podstawowej ze średnią ${state.grades.toFixed(2)}! Czas wybrać szkołę średnią (Liceum, Technikum lub Zawodówkę).`
+          );
+          state = addEvent(state, {
+            date: nextDate,
+            title: 'Ukończenie Szkoły Podstawowej (8. klasa)',
+            description: `Zdałeś egzamin ósmoklasisty ze średnią ${state.grades.toFixed(2)}. Otworzyła się rekrutacja do szkół średnich!`,
+            tone: 'positive',
+          });
+        } else if (state.schoolYear >= targetYears) {
           const keepContinuingAfter18 = Boolean(state.schoolSchedule?.continuingAfter18);
           const passedFinal = state.grades >= 2.5 && state.knowledge >= 35;
           const wasAlreadyGraduated = Boolean(state.graduatedHighSchool);
@@ -3421,7 +3526,14 @@ export function performWorkMonth(
   jobId: string,
   commuteOverride?: 'walk' | 'bike',
   bonus2D?: Work2DBonusOptions
-): { nextState: SaveGame; error?: string; finalNetPay?: number; bonusPln?: number } {
+): {
+  nextState: SaveGame;
+  error?: string;
+  finalNetPay?: number;
+  bonusPln?: number;
+  underTableCashPln?: number;
+  monthlyExpenses?: MonthlyWorkExpensesBreakdown;
+} {
   if (isPlayerInPrison(state)) {
     return {
       nextState: state,
@@ -3511,6 +3623,9 @@ export function performWorkMonth(
   });
 
   const payroll = calculateJobPayroll(workingState, job);
+  const overtimeCfg = getActiveOvertimeAgreement(workingState, job.id);
+  const overtimePreview = calculateOvertimePreview(job, payroll.netPay, overtimeCfg);
+  const underTableCashPln = overtimePreview.underTableCashMonthlyPln;
   const bonusCap = Math.max(25, Math.min(250, Math.round(bonus2D?.maxBonusPct ?? 25)));
   const safeBonusPct = Math.max(0, Math.min(bonusCap, Math.round(bonus2D?.bonusPct ?? 0)));
   const bonusPln = safeBonusPct > 0 ? round2((payroll.netPay * safeBonusPct) / 100) : 0;
@@ -3527,7 +3642,13 @@ export function performWorkMonth(
     skipIdlePenalty: true,
   });
 
-  const payToBank = Boolean(bonus2D?.forceBankTransfer) || job.category !== 'dorywcza';
+  const isBlackMarket = Boolean(
+    workingState.olxEmploymentContract &&
+      workingState.olxEmploymentContract.jobId === job.id &&
+      workingState.olxEmploymentContract.contractType === 'na_czarno'
+  );
+  const payToBank =
+    !isBlackMarket && (Boolean(bonus2D?.forceBankTransfer) || job.category !== 'dorywcza');
 
   // Credit net salary: cash to wallet for casual jobs unless forced to bank transfer
   if (!payToBank) {
@@ -3563,15 +3684,57 @@ export function performWorkMonth(
     }
   }
 
+  // Pay unlawful / extra overtime & weekend hours "pod stołem" directly in cash!
+  if (underTableCashPln > 0) {
+    workingState = {
+      ...workingState,
+      cashBalance: round2((workingState.cashBalance || 0) + underTableCashPln),
+    };
+    workingState = addEvent(workingState, {
+      date: workingState.currentDate,
+      title: `Koperta „pod stołem” — ${job.title}`,
+      description: `Nadgodziny (${overtimePreview.effectiveShiftHours}h · ${overtimePreview.workDaysLabel}): +${formatPLN(underTableCashPln)} w gotówce do portfela (poza bankiem).`,
+      tone: 'neutral',
+    });
+  }
+
+  // Monthly work & lifestyle incidental expenses (fuel/transit, coffee/food, cigarettes, alcohol)
+  const monthlyExpenses = calculateMonthlyWorkExpenses(workingState, job, {
+    commuteMode: effectiveCommute,
+  });
+  let remainingExpense = monthlyExpenses.totalPln;
+  const curCash = Math.max(0, workingState.cashBalance || 0);
+  const cashDeduct = Math.min(curCash, remainingExpense);
+  remainingExpense = round2(remainingExpense - cashDeduct);
+  if (cashDeduct > 0) {
+    workingState = {
+      ...workingState,
+      cashBalance: round2((workingState.cashBalance || 0) - cashDeduct),
+    };
+  }
+  if (remainingExpense > 0) {
+    const bankDeduct = Math.min(Math.max(0, workingState.balance || 0), remainingExpense);
+    if (bankDeduct > 0) {
+      workingState = appendTransaction(workingState, {
+        date: workingState.currentDate,
+        title: `Drobne wydatki miesięczne w pracy (${monthlyExpenses.items.map((i) => i.label.split(' ')[0]).join(', ')})`,
+        counterparty: 'Wydatki bieżące / dojazdy',
+        category: 'living',
+        amount: -bankDeduct,
+      });
+    }
+  }
+
   // Commute fatigue calculation: Bike saves 50%+ rest & energy (E-Bike only -8% rest!)
   const restCost =
-    effectiveCommute === 'bike' && activeBike
+    (effectiveCommute === 'bike' && activeBike
       ? activeBike.isElectric
         ? 8
         : 18
-      : 34;
+      : 34) + Math.round(overtimePreview.extraEnergyCost * 0.6);
   const effectiveEnergyCost =
-    effectiveCommute === 'bike' ? Math.max(8, Math.round(job.energyCost * 0.65)) : job.energyCost;
+    (effectiveCommute === 'bike' ? Math.max(8, Math.round(job.energyCost * 0.65)) : job.energyCost) +
+    overtimePreview.extraEnergyCost;
 
   const restBeforeWorkMonth = typeof state.restLevel === 'number' ? state.restLevel : 92;
   const energyBeforeWorkMonth = state.energy;
@@ -3579,7 +3742,8 @@ export function performWorkMonth(
   const wasTiredMonth = restBeforeWorkMonth < 45 || energyBeforeWorkMonth < 35;
   const monthAnxietyGain = wasSeverelyTiredMonth ? 26 : wasTiredMonth ? 16 : 0;
   const prevAnxietyMonth = typeof workingState.anxietyLevel === 'number' ? workingState.anxietyLevel : 0;
-  const adjustedJobStress = Math.max(1, Math.round(job.stressGain * stressReliefFactor));
+  const adjustedJobStress =
+    Math.max(1, Math.round(job.stressGain * stressReliefFactor)) + overtimePreview.extraStressGain;
 
   // Apply work stat changes
   workingState = {
@@ -3604,7 +3768,7 @@ export function performWorkMonth(
   workingState = applyHappinessDelta(
     workingState,
     workHappinessGain,
-    `Wypłata pensji (${job.title}: +${formatPLN(finalNetPay)})`,
+    `Wypłata pensji (${job.title}: +${formatPLN(finalNetPay)}${underTableCashPln > 0 ? ` + ${formatPLN(underTableCashPln)} gotówką` : ''})`,
     { notify: true, markActive: true }
   );
 
@@ -3613,21 +3777,33 @@ export function performWorkMonth(
       ...workingState,
       lastSummary: {
         ...workingState.lastSummary,
-        netCashChange: round2(workingState.lastSummary.netCashChange + finalNetPay),
+        netCashChange: round2(
+          workingState.lastSummary.netCashChange + finalNetPay + underTableCashPln - monthlyExpenses.totalPln
+        ),
         highlights: [
           !payToBank
             ? `Wypłata gotówką do portfela (${job.title}): +${formatPLN(finalNetPay)}${bonusPln > 0 ? ` (w tym premia +${formatPLN(bonusPln)})` : ''}.`
             : `Przelew wypłaty na konto (${job.title}): +${formatPLN(finalNetPay)}${bonusPln > 0 ? ` (w tym premia i dodatki +${formatPLN(bonusPln)})` : ''}.`,
+          ...(underTableCashPln > 0
+            ? [
+                `💵 Nadgodziny / weekendy „pod stołem” (${overtimePreview.effectiveShiftHours}h): +${formatPLN(underTableCashPln)} gotówką.`,
+              ]
+            : []),
+          ...(monthlyExpenses.totalPln > 0
+            ? [
+                `🧾 Drobne wydatki w trakcie pracy: -${formatPLN(monthlyExpenses.totalPln)} (${monthlyExpenses.items.map((i) => `${i.icon} ${i.amountPln} zł`).join(', ')}).`,
+              ]
+            : []),
           ...(effectiveCommute === 'bike' && activeBike
             ? [
-                `🚲 Dojazd rowerem (${activeBike.name}): 0,00 zł kosztów, mniejsze zmęczenie (-${restCost}% Wypoczęcia).`,
+                `🚲 Dojazd rowerem (${activeBike.name}): 0,00 zł kosztów paliwa, mniejsze zmęczenie (-${restCost}% Wypoczęcia).`,
               ]
             : []),
           ...(payroll.garnishment > 0
             ? [`Zajęcie komornicze na poczet zaległych długów: -${formatPLN(payroll.garnishment)}.`]
             : []),
           ...workingState.lastSummary.highlights,
-        ].slice(0, 6),
+        ].slice(0, 7),
       },
     };
   }
@@ -3642,14 +3818,20 @@ export function performWorkMonth(
         ? 'Umowa o pracę (Pełny etat)'
         : 'Umowa zlecenie / Dniówka',
     date: state.currentDate,
-    netPln: finalNetPay,
+    netPln: finalNetPay + underTableCashPln,
     grossPln: payroll.gross,
     addMonths: 1,
     addShifts: 1,
     monthlyNetPln: payroll.netPay,
   });
 
-  return { nextState: workingState, finalNetPay, bonusPln };
+  return {
+    nextState: workingState,
+    finalNetPay,
+    bonusPln,
+    underTableCashPln,
+    monthlyExpenses,
+  };
 }
 
 export function hireForJob(
@@ -3709,6 +3891,15 @@ export function hireForJob(
     return { nextState: state, error: `Wymagany scoring BIK: min. ${job.minCreditScore} pkt.` };
   }
 
+  // Realistic hiring evaluation based on Energy, Experience, and Education!
+  const hiringEval = evaluateJobHiring(state, job);
+  if (!hiringEval.canApply || !hiringEval.willBeHired) {
+    return {
+      nextState: state,
+      error: `❌ Odrzucono aplikację na „${job.title}” (ocena kandydata: ${hiringEval.hiringScorePct}%). ${hiringEval.summaryHint}`,
+    };
+  }
+
   const switching = state.currentJobId !== job.id;
   const currentTime = normalizeTimeMinutes(state.currentTimeMinutes);
   // If hiring after today's shift start window has already passed, start schedule from the next workday
@@ -3718,6 +3909,7 @@ export function hireForJob(
     ...state,
     currentJobId: job.id,
     monthsWorkedCurrentJob: switching ? 0 : state.monthsWorkedCurrentJob,
+    overtimeAgreement: switching ? null : state.overtimeAgreement ?? null,
     lastWorkedShiftDate: alreadyPastTodayStart ? state.currentDate : state.lastWorkedShiftDate ?? null,
     lastSavedAt: new Date().toISOString(),
   };
@@ -4619,6 +4811,9 @@ export interface SchoolTimeSkipPreview {
 }
 
 function getSchoolTargetDurationYears(state: SaveGame): number {
+  if (state.schoolTypeId === 'primary') {
+    return 8;
+  }
   const programSpec = getSecondarySchoolProgramById(state.secondarySchoolProgramId);
   return Math.max(
     3,
@@ -16867,31 +17062,36 @@ export function useHospitalService(
   };
 
   const svc = catalog[serviceId];
+  const billing = calculateInsuredMedicalCost(state, svc.cost, {
+    serviceId,
+    isHospitalSor: serviceId === 'nfz_free',
+  });
+  const finalCost = billing.costPln;
   let next = state;
 
-  if (svc.cost > 0) {
+  if (finalCost > 0) {
     if (method === 'cash') {
       const curCash = round2(state.cashBalance || 0);
-      if (curCash < svc.cost) {
+      if (curCash < finalCost) {
         return {
           nextState: state,
-          error: `Brak gotówki w portfelu na zabieg (${formatPLN(svc.cost)}).`,
+          error: `Brak gotówki w portfelu na leczenie (${formatPLN(finalCost)})${billing.insurance.isAbroadUninsured ? ' — brak ubezpieczenia za granicą!' : ''}.`,
         };
       }
-      next = { ...next, cashBalance: round2(curCash - svc.cost) };
+      next = { ...next, cashBalance: round2(curCash - finalCost) };
     } else {
       const curBank = typeof state.bankBalance === 'number' ? state.bankBalance : state.balance;
-      if (curBank < svc.cost) {
+      if (curBank < finalCost) {
         return {
           nextState: state,
-          error: `Brak środków w banku na zabieg (${formatPLN(svc.cost)}).`,
+          error: `Brak środków w banku na leczenie (${formatPLN(finalCost)})${billing.insurance.isAbroadUninsured ? ' — brak ubezpieczenia za granicą!' : ''}.`,
         };
       }
       next = appendTransaction(state, {
-        title: `Szpital Miejski — ${svc.label}`,
+        title: `Szpital Miejski — ${svc.label}${billing.insurance.isAbroadUninsured ? ' (BRAK UBEZP. — NA CZARNO)' : billing.insurance.isBlackMarket ? ' (BRAK NFZ — NA CZARNO)' : ''}`,
         counterparty: 'Szpital Miejski 24/7',
         category: 'living',
-        amount: -svc.cost,
+        amount: -finalCost,
       });
     }
   }
@@ -16934,17 +17134,23 @@ export function useHospitalService(
     substances: updatedSubstances,
   };
 
+  const priceSummary = billing.coveredByInsurance
+    ? 'Bezpłatnie (0 zł — ubezpieczenie z umowy / NFZ)'
+    : finalCost > 0
+      ? `${formatPLN(finalCost)}${billing.insurance.isAbroadUninsured ? ' — BRAK UBEZPIECZENIA (na czarno za granicą!)' : billing.insurance.isBlackMarket ? ' — brak NFZ (na czarno)' : ''}`
+      : 'Bezpłatnie NFZ';
+
   next = addEvent(next, {
     date: next.currentDate,
     title: `🏥 Szpital Miejski: ${svc.label}`,
-    description: `Skorzystano z usługi medycznej „${svc.label}” (${svc.cost > 0 ? formatPLN(svc.cost) : 'Bezpłatnie NFZ'}). Twoje siły i zdrowie zostały zregenerowane.`,
-    tone: 'positive',
-    amount: svc.cost > 0 ? -svc.cost : undefined,
+    description: `Skorzystano z usługi medycznej „${svc.label}” (${priceSummary}). Twoje siły i zdrowie zostały zregenerowane.`,
+    tone: billing.insurance.isAbroadUninsured ? 'negative' : 'positive',
+    amount: finalCost > 0 ? -finalCost : undefined,
   });
 
   return {
     nextState: next,
-    message: `🏥 ${svc.label} zakończona! Energia: ${Math.round(next.energy)}%, Stres: ${Math.round(next.stress)}%.`,
+    message: `🏥 ${svc.label} zakończona! Koszt: ${priceSummary}. Energia: ${Math.round(next.energy)}%, Stres: ${Math.round(next.stress)}%.`,
   };
 }
 
@@ -20390,15 +20596,19 @@ function applyConsumableEffect(
   const nextHydration =
     (state.hydrationSoberMinutes || 0) + (spec.soberBoostMinutes || 0);
   const usedEnergols = getEnergolUsageToday(state);
-  const happyDelta = spec.isAlcohol
-    ? 4
-    : munchiesFoodBonus
-      ? 5
-      : spec.category === 'food'
-        ? 3
-        : spec.id === 'espresso' || spec.id === 'coffee'
-          ? 2
-          : 0;
+  const isStimulantConsumable = spec.category === 'stimulants';
+  const happyDelta = isStimulantConsumable
+    ? 24 // 6 * 4 (+300% więcej radości i euforii)
+    : spec.isAlcohol
+      ? 4
+      : munchiesFoodBonus
+        ? 5
+        : spec.category === 'food'
+          ? 3
+          : spec.id === 'espresso' || spec.id === 'coffee'
+            ? 2
+            : 0;
+  const chemDelta = isStimulantConsumable ? 24 : 0; // +300% więcej chemii/podniecenia
 
   let next: SaveGame = {
     ...state,
@@ -20407,6 +20617,7 @@ function applyConsumableEffect(
     stress: nextStress,
     intoxicationLevel: nextIntox,
     hydrationSoberMinutes: nextHydration,
+    arousalLevel: chemDelta > 0 ? clamp((state.arousalLevel || 0) + chemDelta, 0, 100) : state.arousalLevel,
     dailyEnergolUsage:
       spec.id === 'energol'
         ? { date: state.currentDate, count: usedEnergols + 1 }
@@ -20418,8 +20629,12 @@ function applyConsumableEffect(
     next = applyHappinessDelta(
       next,
       happyDelta,
-      spec.isAlcohol ? `Drink / rozluźnienie: ${spec.name}` : `Dobry posiłek / napój: ${spec.name}`,
-      { notify: happyDelta >= 4, skipLog: happyDelta < 3 }
+      isStimulantConsumable
+        ? `Stymulant (${spec.name}): euforia i radość ×4 (+300%)`
+        : spec.isAlcohol
+          ? `Drink / rozluźnienie: ${spec.name}`
+          : `Dobry posiłek / napój: ${spec.name}`,
+      { notify: happyDelta >= 4, skipLog: happyDelta < 3, synthetic: isStimulantConsumable }
     );
   }
 
@@ -20444,7 +20659,9 @@ function applyConsumableEffect(
   const intoxBadge = getIntoxicationBadge(nextIntox);
 
   let effectDetail = '';
-  if (spec.isAlcohol) {
+  if (isStimulantConsumable) {
+    effectDetail = ` · Stymulant ×4 (+24% Radości/Euforii, +24% Chemii)`;
+  } else if (spec.isAlcohol) {
     effectDetail = ` · Stres ${totalStressDelta} (rozluźnienie) · Upojenie: ${intoxBadge.shortLabel}`;
   } else if (munchiesFoodBonus) {
     effectDetail = ` · Gastrofaza zaspokojona (+${spec.energyDelta + 12} Energii)`;
@@ -27389,11 +27606,11 @@ export function useStreetSubstance(
   const nextBag = roundGrams(carried - dose);
 
   const phaseMinutes = isOverdose ? 210 : isBelowTolerance ? 90 : 150;
+  // +300% więcej radości, euforii i chemii (x4)
+  const stimulantJoyBoost = isBelowTolerance ? 14 * 4 : 28 * 4;
   const nextHappy = isOverdose
     ? 100
-    : isBelowTolerance
-      ? clamp(getHappinessValue(state) + 14, 0, 92)
-      : clamp(Math.max(92, getHappinessValue(state) + 28), 92, 98);
+    : clamp(getHappinessValue(state) + stimulantJoyBoost, 96, 100);
   const nextStress = clamp(
     Math.round(state.stress + (isOverdose ? 24 : 8)),
     0,
@@ -27425,7 +27642,33 @@ export function useStreetSubstance(
     ...state,
     stress: nextStress,
     energy: clamp(state.energy + (isOverdose ? 40 : 25), 0, 100),
+    arousalLevel: clamp((state.arousalLevel || 0) + (isBelowTolerance ? 36 : 56), 0, 100),
     substances: nextSub,
+    datingPortal: state.datingPortal
+      ? {
+          ...state.datingPortal,
+          activeCompanion: state.datingPortal.activeCompanion?.active
+            ? {
+                ...state.datingPortal.activeCompanion,
+                mood: 100,
+                warmth: clamp(state.datingPortal.activeCompanion.warmth + 20, 0, 100),
+              }
+            : state.datingPortal.activeCompanion,
+          matches: state.datingPortal.matches.map((m) =>
+            state.datingPortal?.activeCompanion?.active &&
+            state.datingPortal.activeCompanion.profileId === m.profileId
+              ? {
+                  ...m,
+                  stats: {
+                    ...m.stats,
+                    attraction: clamp(m.stats.attraction + 16, 0, 100),
+                    interest: clamp(m.stats.interest + 14, 0, 100),
+                  },
+                }
+              : m
+          ),
+        }
+      : state.datingPortal,
   };
   next = applyAddictionTrigger(next, 'substances', {
     doseGrams: dose,
@@ -27437,8 +27680,8 @@ export function useStreetSubstance(
     next,
     0,
     isOverdose
-      ? 'Przedawkowanie białego proszku (sztuczna euforia)'
-      : 'Pobudzenie i sztuczna euforia (biały proszek)',
+      ? 'Przedawkowanie białego proszku (sztuczna euforia ×4)'
+      : 'Stymulant: euforia, radość i chemia ×4 (+300%)',
     { notify: true, synthetic: true, forceExactValue: nextHappy }
   );
 
@@ -33735,6 +33978,646 @@ export function choosePrimaryOnlyEducation(
       'Wybrano zakończenie edukacji na szkole podstawowej (brak uczęszczania do szkoły średniej). W każdej chwili możesz zmienić decyzję w pasku narzędzi.',
   };
 }
+
+// ============================================================================
+// SCHOOL SOCIALIZING, FAMILY CAR RIDES & UNDERAGE PARENT PURCHASE APPROVALS
+// ============================================================================
+
+export function meetNewSchoolPeer(
+  state: SaveGame,
+  preferredGender?: SchoolPeerGender
+): { nextState: SaveGame; peer?: SchoolSocialPeer; message: string; error?: string } {
+  if (!state.inSchool && !state.schoolSchedule?.continuingAfter18) {
+    return {
+      nextState: state,
+      message: '',
+      error: 'Musisz być uczniem szkoły, aby poznawać tam nowych kolegów i koleżanki.',
+    };
+  }
+  const social = getNormalizedSchoolSocial(state);
+  const peer = generateNewSchoolPeer(state, preferredGender);
+  const isGirl = peer.gender === 'female';
+  let next: SaveGame = {
+    ...state,
+    stress: clamp(state.stress - 2, 0, 100),
+    schoolSocial: {
+      ...social,
+      peers: [peer, ...social.peers].slice(0, 24),
+      lastMeetDate: state.currentDate,
+    },
+  };
+  next = applyHappinessDelta(next, 3, `Nowa znajomość w szkole: ${peer.name}`, {
+    notify: false,
+    markActive: true,
+  });
+  next = addEvent(next, {
+    date: state.currentDate,
+    title: `Nowa znajomość: ${peer.name}`,
+    description: `Poznałeś ${isGirl ? 'nową koleżankę' : 'nowego kolegę'} w szkole — ${peer.name} (${peer.classLabel}, ${peer.age} lat).`,
+    tone: 'positive',
+  });
+  return {
+    nextState: next,
+    peer,
+    message: `Poznałeś ${isGirl ? 'nową koleżankę' : 'nowego kolegę'}: ${peer.name} (${peer.classLabel}, ${peer.age} l.) — ${peer.personality}!`,
+  };
+}
+
+export function interactWithSchoolPeer(
+  state: SaveGame,
+  peerId: string,
+  action: 'chat' | 'hangout' | 'notes' | 'flirt' | 'ask_relationship' | 'date_school' | 'breakup'
+): { nextState: SaveGame; message: string; dialogue: string; error?: string } {
+  const social = getNormalizedSchoolSocial(state);
+  const peerIdx = social.peers.findIndex((p) => p.id === peerId);
+  if (peerIdx === -1) {
+    return { nextState: state, message: '', dialogue: '', error: 'Nie znaleziono wybranej osoby.' };
+  }
+  const peer = social.peers[peerIdx];
+  const playerAge = getExactAge(state.birthDate, state.currentDate).years;
+  const isPrimary = state.schoolTypeId === 'primary' || playerAge < 14;
+  const dialogue = getSchoolPeerDialogue(peer, action, isPrimary);
+  const sched = getNormalizedSchoolSchedule(state);
+  const first = peer.name.split(' ')[0];
+
+  if (action === 'notes') {
+    const updatedPeer: SchoolSocialPeer = {
+      ...peer,
+      closeness: clamp(peer.closeness + 8, 0, 100),
+      relation: peer.relation === 'acquaintance' && peer.closeness + 8 >= 40 ? 'friend' : peer.relation,
+      lastInteractedDate: state.currentDate,
+      lastDialogue: dialogue,
+    };
+    const nextPeers = social.peers.map((p, idx) => (idx === peerIdx ? updatedPeer : p));
+    return {
+      nextState: {
+        ...state,
+        schoolSchedule: { ...sched, borrowedNotesBonus: true },
+        schoolSocial: { ...social, peers: nextPeers },
+      },
+      dialogue,
+      message: `${first} pożyczył(a) Ci notatki na najbliższą lekcję (+2 Wiedzy, +0.08 ocen, +8 bliskości).`,
+    };
+  }
+
+  if (action === 'ask_relationship') {
+    if (peer.relation === 'dating') {
+      return {
+        nextState: state,
+        dialogue,
+        message: `${peer.name} jest już w związku z Tobą!`,
+      };
+    }
+    if (peer.romance < 35 && peer.closeness < 50) {
+      return {
+        nextState: state,
+        dialogue: `${first} patrzy lekko zdziwiony(a): „Lubię Cię, ale dopiero się poznajemy! Pogadajmy albo poflirtujmy jeszcze trochę.”`,
+        message: '',
+        error: `Za niska sympatia/bliskość z ${first} (potrzeba min. 35% sympatii lub 50% bliskości).`,
+      };
+    }
+    const updatedPeers: SchoolSocialPeer[] = social.peers.map((p) => {
+      if (p.id === peer.id) {
+        return {
+          ...p,
+          relation: 'dating',
+          closeness: clamp(p.closeness + 12, 0, 100),
+          romance: clamp(p.romance + 15, 0, 100),
+          lastInteractedDate: state.currentDate,
+          lastDialogue: dialogue,
+        };
+      }
+      if (p.relation === 'dating') {
+        return { ...p, relation: 'ex' };
+      }
+      return p;
+    });
+    let next: SaveGame = {
+      ...state,
+      stress: clamp(state.stress - 6, 0, 100),
+      schoolSocial: {
+        ...social,
+        peers: updatedPeers,
+        activePartnerId: peer.id,
+      },
+    };
+    next = applyHappinessDelta(next, 10, `Nowy związek szkolny: ${peer.name}`, {
+      notify: true,
+      markActive: true,
+    });
+    next = addEvent(next, {
+      date: state.currentDate,
+      title: `💕 Związek w szkole: ${peer.name}`,
+      description: `${peer.name} i Ty jesteście teraz parą (${peer.gender === 'female' ? 'Dziewczyna' : 'Chłopak'}).`,
+      tone: 'positive',
+    });
+    return {
+      nextState: next,
+      dialogue,
+      message: `💕 Jesteście teraz razem! ${peer.name} to Twoja ${peer.gender === 'female' ? 'dziewczyna' : 'chłopak'} ze szkoły (+10 Szczęścia).`,
+    };
+  }
+
+  if (action === 'breakup') {
+    const updatedPeers: SchoolSocialPeer[] = social.peers.map((p) =>
+      p.id === peer.id
+        ? {
+            ...p,
+            relation: 'ex',
+            romance: Math.max(0, p.romance - 35),
+            lastInteractedDate: state.currentDate,
+            lastDialogue: dialogue,
+          }
+        : p
+    );
+    let next: SaveGame = {
+      ...state,
+      stress: clamp(state.stress + 5, 0, 100),
+      schoolSocial: {
+        ...social,
+        peers: updatedPeers,
+        activePartnerId: social.activePartnerId === peer.id ? null : social.activePartnerId,
+      },
+    };
+    next = applyHappinessDelta(next, -5, `Rozstanie z ${first}`, { notify: false, markActive: true });
+    next = addEvent(next, {
+      date: state.currentDate,
+      title: `Zakończenie relacji z ${peer.name}`,
+      description: 'Postanowiliście zakończyć szkolny związek i zostać znajomymi.',
+      tone: 'neutral',
+    });
+    return {
+      nextState: next,
+      dialogue,
+      message: `Zakończyłeś związek z ${peer.name}.`,
+    };
+  }
+
+  let closenessGain = 7;
+  let romanceGain = 2;
+  let happyGain = 3;
+  let stressDelta = -3;
+  let datesDelta = 0;
+
+  if (action === 'hangout') {
+    closenessGain = 12;
+    romanceGain = 5;
+    happyGain = 5;
+    stressDelta = -5;
+  } else if (action === 'flirt') {
+    closenessGain = 5;
+    romanceGain = peer.closeness >= 20 ? 14 : 7;
+    happyGain = 5;
+    stressDelta = -3;
+  } else if (action === 'date_school') {
+    closenessGain = 10;
+    romanceGain = 10;
+    happyGain = 8;
+    stressDelta = -6;
+    datesDelta = 1;
+  }
+
+  const nextCloseness = clamp(peer.closeness + closenessGain, 0, 100);
+  const nextRomance = clamp(peer.romance + romanceGain, 0, 100);
+  let nextRelation = peer.relation;
+  if (nextRelation !== 'dating') {
+    if (nextCloseness >= 65) nextRelation = 'close_friend';
+    else if (nextCloseness >= 35) nextRelation = 'friend';
+  }
+
+  const updatedPeer: SchoolSocialPeer = {
+    ...peer,
+    closeness: nextCloseness,
+    romance: nextRomance,
+    relation: nextRelation,
+    datesCount: peer.datesCount + datesDelta,
+    lastInteractedDate: state.currentDate,
+    lastDialogue: dialogue,
+  };
+  const nextPeers = social.peers.map((p, idx) => (idx === peerIdx ? updatedPeer : p));
+  let next: SaveGame = {
+    ...state,
+    stress: clamp(state.stress + stressDelta, 0, 100),
+    schoolSocial: { ...social, peers: nextPeers },
+  };
+  next = applyHappinessDelta(next, happyGain, `Relacja w szkole z ${first}`, {
+    notify: false,
+    markActive: true,
+  });
+
+  if (action === 'date_school') {
+    next = addEvent(next, {
+      date: state.currentDate,
+      title: `Spotkanie po szkole z ${peer.name}`,
+      description: `Wspólny spacer i rozmowy po lekcjach poprawiły nastrój (+${happyGain} Szczęścia).`,
+      tone: 'positive',
+    });
+  }
+
+  return {
+    nextState: next,
+    dialogue,
+    message:
+      action === 'flirt'
+        ? `Poflirtowałeś z ${first}: +${romanceGain} Sympatii, +${happyGain} Szczęścia.`
+        : action === 'date_school'
+          ? `Udane spotkanie po szkole z ${first}: +${closenessGain} Bliskości, +${romanceGain} Sympatii, +${happyGain} Szczęścia!`
+          : action === 'hangout'
+            ? `Wspólna przerwa z ${first}: +${closenessGain} Bliskości, +${happyGain} Szczęścia.`
+            : `Rozmowa z ${first}: +${closenessGain} Bliskości, +${happyGain} Szczęścia.`,
+  };
+}
+
+export function prepareFamilyCarRide(
+  state: SaveGame,
+  vehicleId: string,
+  driverId: string,
+  destinationLabel: string
+): {
+  nextState: SaveGame;
+  vehicle?: ParentsVehicleSpec;
+  driver?: FamilyRideDriverOption;
+  message: string;
+  error?: string;
+} {
+  const vehicles = getParentsAvailableVehicles(state).filter(
+    (v) => v.hasCar && v.vehicleStatus !== 'skradziony'
+  );
+  const vehicle = vehicles.find((v) => v.id === vehicleId) ?? vehicles[0];
+  if (!vehicle) {
+    return {
+      nextState: state,
+      message: '',
+      error: 'Rodzina nie posiada obecnie dostępnego sprawnego samochodu.',
+    };
+  }
+
+  const drivers = getEligibleFamilyRideDrivers(state);
+  const driver = drivers.find((d) => d.id === driverId);
+  if (!driver) {
+    return {
+      nextState: state,
+      message: '',
+      error: 'Nie wybrano kierowcy z rodziny.',
+    };
+  }
+  if (!driver.canDrive) {
+    return {
+      nextState: state,
+      message: '',
+      error: driver.unavailableReason || `${driver.shortLabel} nie może teraz prowadzić samochodu.`,
+    };
+  }
+
+  let next = applyHappinessDelta(state, 2, `Podwiezienie do: ${destinationLabel}`, {
+    notify: false,
+    markActive: true,
+  });
+  next = addEvent(next, {
+    date: state.currentDate,
+    title: `🚗 Podwiezienie samochodem rodziców`,
+    description: `${driver.shortLabel} podwozi Cię autem ${vehicle.label} na miejsce: ${destinationLabel}.`,
+    tone: 'positive',
+  });
+
+  return {
+    nextState: next,
+    vehicle,
+    driver,
+    message: `🚗 ${driver.shortLabel} wsiada za kierownicę ${vehicle.label} i podwozi Cię do: ${destinationLabel}!`,
+  };
+}
+
+export type ParentPurchaseRequest =
+  | {
+      channel: 'gsm';
+      phoneId: string;
+      colorId?: PhoneColorId;
+      insuranceTier?: PhoneInsuranceTier;
+    }
+  | {
+      channel: 'online';
+      kind: OnlineOrderItem['kind'];
+      itemId: string;
+      storeName: string;
+      storeKey: string;
+    }
+  | {
+      channel: 'emobility_vehicle';
+      modelId: string;
+      colorId?: string;
+    }
+  | {
+      channel: 'emobility_accessory';
+      accessoryId: string;
+    };
+
+export function askParentsToBuyItem(
+  state: SaveGame,
+  req: ParentPurchaseRequest
+): { nextState: SaveGame; approved: boolean; speaker: 'Mama' | 'Tata'; message: string } {
+  const playerAge = getExactAge(state.birthDate, state.currentDate).years;
+  const famOpt = getFamilyRelationOption(state.startPreferences?.familyRelation ?? 'normalne');
+
+  if (playerAge >= 18) {
+    return {
+      nextState: state,
+      approved: false,
+      speaker: 'Mama',
+      message: 'Jesteś już pełnoletni(a) — sam(a) zarządzasz swoimi zakupami.',
+    };
+  }
+  if (!famOpt.allowsParentSupport) {
+    return {
+      nextState: state,
+      approved: false,
+      speaker: 'Tata',
+      message: 'Nie utrzymujecie kontaktu — nie możesz poprosić rodziców o ten zakup.',
+    };
+  }
+
+  let itemName = '';
+  let cost = 0;
+  let speaker: 'Mama' | 'Tata' = req.channel === 'emobility_vehicle' || req.channel === 'gsm' ? 'Tata' : 'Mama';
+  let safetyBlockReason: string | null = null;
+  let alreadyOwnedMsg: string | null = null;
+
+  if (req.channel === 'gsm') {
+    const phone = getPhoneById(req.phoneId);
+    const color = getPhoneColorById(req.colorId ?? DEFAULT_PHONE_COLOR_ID);
+    const ins = getPhoneInsuranceOption(phone, req.insuranceTier ?? 'brak', color.surcharge);
+    cost = round2(phone.price + color.surcharge + ins.price);
+    itemName = `${phone.name} (${color.shortName})`;
+    const ownedIds = state.ownedPhoneIds || [DEFAULT_PHONE_ID];
+    if (ownedIds.includes(phone.id) && state.activePhoneId === phone.id) {
+      alreadyOwnedMsg = `Masz już aktywny ten model (${phone.name}).`;
+    }
+  } else if (req.channel === 'online') {
+    if (req.kind === 'clothing') {
+      const item = getModularClothingItemById(req.itemId);
+      if (!item) return { nextState: state, approved: false, speaker, message: 'Nie znaleziono produktu.' };
+      itemName = item.shortName;
+      cost = item.price;
+      if (isModularClothingOwned(state, item.id)) alreadyOwnedMsg = `Posiadasz już ${itemName}.`;
+    } else if (req.kind === 'electronics') {
+      const spec = getElectronicsById(req.itemId);
+      if (!spec) return { nextState: state, approved: false, speaker, message: 'Nie znaleziono urządzenia.' };
+      itemName = spec.shortName;
+      cost = spec.price;
+      if ((state.electronics?.ownedIds || []).includes(spec.id)) alreadyOwnedMsg = `Posiadasz już ${itemName}.`;
+    } else {
+      const gymSpec = getHomeGymItemById(req.itemId);
+      if (!gymSpec) return { nextState: state, approved: false, speaker, message: 'Nie znaleziono sprzętu.' };
+      itemName = gymSpec.shortName;
+      cost = gymSpec.price;
+      if ((state.homeGym?.ownedIds || []).includes(gymSpec.id)) alreadyOwnedMsg = `Posiadasz już ${itemName}.`;
+    }
+    if (
+      !alreadyOwnedMsg &&
+      (state.onlineOrders ?? []).some((o) => !o.pickedUp && o.items.some((i) => i.kind === req.kind && i.itemId === req.itemId))
+    ) {
+      alreadyOwnedMsg = `Ten produkt (${itemName}) został już zamówiony i czeka na odbiór.`;
+    }
+  } else if (req.channel === 'emobility_vehicle') {
+    const model = getMotoModelById(req.modelId);
+    if (!model) return { nextState: state, approved: false, speaker, message: 'Nie znaleziono pojazdu.' };
+    const stock = state.motoCenterStock?.[model.id] ?? model.initialStock;
+    if (stock <= 0) {
+      return { nextState: state, approved: false, speaker, message: `${model.modelName} jest chwilowo wyprzedany w sklepie.` };
+    }
+    itemName = model.modelName;
+    cost = round2(model.promoPrice ?? model.basePrice);
+    if (playerAge < 13 && model.category === 'electric_cross' && (model.evSpecs?.peakPowerW || 0) >= 6000) {
+      safetyBlockReason = `${speaker}: „${model.modelName} jest zbyt szybki i niebezpieczny jak na Twój wiek (${playerAge} l.). Wybierz bezpieczniejszą hulajnogę lub mniejszy model!”`;
+    }
+  } else {
+    const acc = getMotoAccessoryById(req.accessoryId);
+    if (!acc) return { nextState: state, approved: false, speaker, message: 'Nie znaleziono akcesorium.' };
+    itemName = acc.name;
+    cost = acc.price;
+    if ((state.ownedMotoAccessories || []).includes(acc.id)) {
+      alreadyOwnedMsg = `Posiadasz już ${itemName}.`;
+    }
+  }
+
+  if (alreadyOwnedMsg) {
+    return { nextState: state, approved: false, speaker, message: alreadyOwnedMsg };
+  }
+  if (safetyBlockReason) {
+    return { nextState: state, approved: false, speaker, message: safetyBlockReason };
+  }
+
+  const tier = state.familyProfile?.wealthTier ?? 'przecietna';
+  const baseMonthlyCap =
+    tier === 'bardzo_bogata'
+      ? 38000
+      : tier === 'zamozna'
+        ? 16000
+        : tier === 'dobra'
+          ? 7000
+          : tier === 'przecietna'
+            ? 2600
+            : tier === 'biedna'
+              ? 450
+              : 350;
+
+  const relMult =
+    famOpt.id === 'toksyczne'
+      ? 0.35
+      : famOpt.id === 'chlodne'
+        ? 0.65
+        : famOpt.id === 'normalne'
+          ? 1.0
+          : famOpt.id === 'bliskie'
+            ? 1.3
+            : 1.55;
+  const trustFactor = 0.55 + (state.trust || 50) / 100;
+  const gradesBonus = (state.grades || 3.5) >= 4.5 ? 1.25 : (state.grades || 3.5) < 2.4 ? 0.45 : 1.0;
+  const effectiveMonthlyLimit = Math.round(baseMonthlyCap * relMult * trustFactor * gradesBonus);
+
+  const curMonth = state.currentDate.slice(0, 7);
+  const spentThisMonth = state.parentPurchaseMonth === curMonth ? state.parentPurchaseMonthSpentPln || 0 : 0;
+
+  if (famOpt.id === 'toksyczne' && (state.trust || 0) < 30) {
+    return {
+      nextState: state,
+      approved: false,
+      speaker: 'Tata',
+      message: `Tata: „Nie ma mowy o kupowaniu ${itemName}. Najpierw zacznij nas słuchać i popraw relacje.”`,
+    };
+  }
+  if ((state.grades || 3.5) < 2.25 && cost > 350) {
+    return {
+      nextState: state,
+      approved: false,
+      speaker: 'Mama',
+      message: `Mama: „Z Twoją obecną średnią ocen (${(state.grades || 2.0).toFixed(2)}) nie kupimy tak drogiego prezentu (${itemName}). Popraw oceny w szkole!”`,
+    };
+  }
+  if (spentThisMonth + cost > effectiveMonthlyLimit) {
+    const remaining = Math.max(0, Math.round(effectiveMonthlyLimit - spentThisMonth));
+    const reply = `${speaker}: „${itemName} kosztuje ${formatPLN(cost)}, a to za dużo względem naszego domowego budżetu na ten miesiąc (pozostały limit wsparcia: ${formatPLN(remaining)}).”`;
+    const nextDeclined: SaveGame = {
+      ...state,
+      chatHistory: [
+        ...(state.chatHistory || []),
+        { id: uid('msg'), role: 'parent' as const, senderName: speaker, text: reply, date: state.currentDate },
+      ].slice(-60),
+    };
+    return { nextState: nextDeclined, approved: false, speaker, message: reply };
+  }
+
+  let next: SaveGame = {
+    ...state,
+    parentPurchaseMonth: curMonth,
+    parentPurchaseMonthSpentPln: round2(spentThisMonth + cost),
+    parentPurchaseLastDate: state.currentDate,
+    parentPurchaseApprovedCount: (state.parentPurchaseApprovedCount || 0) + 1,
+  };
+
+  let approvalMessage = '';
+
+  if (req.channel === 'gsm') {
+    const phone = getPhoneById(req.phoneId);
+    const color = getPhoneColorById(req.colorId ?? DEFAULT_PHONE_COLOR_ID);
+    const insTier: PhoneInsuranceTier = req.insuranceTier ?? 'brak';
+    const ownedIds = next.ownedPhoneIds || [DEFAULT_PHONE_ID];
+    const ownedList = getOwnedPhonesList(next);
+    const newRecord: OwnedPhoneRecord = {
+      phoneId: phone.id,
+      colorId: color.id,
+      insuranceTier: insTier,
+      batteryHealthPct: 100,
+      maxChargeCapPct: 100,
+      screenBurnIn: false,
+      screenBurnInSeverity: 0,
+      usageMinutes: 0,
+      carChargeMinutes: 0,
+      zeroDrainCount: 0,
+      purchaseDate: next.currentDate,
+      purchasePricePaid: 0,
+      standardClaimRejectedBattery: false,
+      standardClaimRejectedScreen: false,
+      lastClaimRejectionReason: null,
+    };
+    next = {
+      ...next,
+      activePhoneId: phone.id,
+      ownedPhoneIds: ownedIds.includes(phone.id) ? ownedIds : [...ownedIds, phone.id],
+      ownedPhones: [...ownedList.filter((r) => r.phoneId !== phone.id), newRecord],
+      phoneBatteryPct: 100,
+      phoneCharging: false,
+      phoneChargeSource: 'brak',
+    };
+    approvalMessage = `${speaker}: „Zgoda! Kupiliśmy Ci ${itemName} (${formatPLN(cost)}) — telefon jest już aktywowany i gotowy do użycia.”`;
+  } else if (req.channel === 'online') {
+    const nowAbs = (next.currentTimeMinutes || 480);
+    const order: OnlineOrderRecord = {
+      id: `ord_par_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      storeName: `${req.storeName} (Zakup rodziców)`,
+      storeKey: req.storeKey,
+      items: [{ kind: req.kind, itemId: req.itemId, name: itemName, price: cost }],
+      totalPaid: 0,
+      deliveryFee: 0,
+      orderedDate: next.currentDate,
+      orderedTotalMinutes: nowAbs,
+      deliverAtTotalMinutes: nowAbs,
+      pickedUp: false,
+    };
+    next = {
+      ...next,
+      onlineOrders: [order, ...(next.onlineOrders || [])].slice(0, 40),
+    };
+    approvalMessage = `${speaker}: „Jasne, zamówiliśmy ${itemName} ze sklepu ${req.storeName} (${formatPLN(cost)})! Paczka czeka już na odbiór pod domem.”`;
+  } else if (req.channel === 'emobility_vehicle') {
+    const model = getMotoModelById(req.modelId)!;
+    const defaultCol = model.colors[0] ?? { id: 'obsidian_black', name: 'Czarny Mat', hex: '#18181b', priceDelta: 0 };
+    const chosenCol = model.colors.find((c) => c.id === req.colorId) ?? defaultCol;
+    const build = computeMotoConfigSpecs(model, {
+      colorId: chosenCol.id,
+      year: Number(next.currentDate.slice(0, 4)) || 2026,
+    });
+    const newVehicle = buildOwnedCarFromMotoBuild(next, build, 'showroom', {
+      pricePaid: 0,
+      paymentMethod: 'bank',
+    });
+    const stockMap = next.motoCenterStock ? { ...next.motoCenterStock } : getDefaultStockMap();
+    stockMap[model.id] = Math.max(0, (stockMap[model.id] ?? model.initialStock) - 1);
+    const motoOrder: MotoOrderRecord = {
+      id: uid('mord'),
+      orderNumber: `PAR-${Math.floor(100000 + Math.random() * 899999)}`,
+      storeSource: 'emobility',
+      storeName: 'E-MOBILITY (Zakup rodziców)',
+      items: [
+        {
+          id: uid('mitem'),
+          kind: 'vehicle',
+          storeSource: 'emobility',
+          title: model.modelName,
+          subtitle: chosenCol.name,
+          unitPrice: 0,
+          quantity: 1,
+          modelId: model.id,
+          configSnapshot: build,
+        },
+      ],
+      subtotalPln: 0,
+      deliveryMethod: 'express',
+      deliveryLabel: 'Prezent od rodziców (Dostawa pod dom)',
+      deliveryFeePln: 0,
+      totalPln: 0,
+      paymentMethod: 'bank',
+      status: 'Dostarczone',
+      orderedDate: next.currentDate,
+      orderedTotalMinutes: next.currentTimeMinutes || 480,
+      estimatedDeliveryTotalMinutes: 0,
+      deliveredDate: next.currentDate,
+      vehiclesGranted: true,
+    };
+    next = {
+      ...next,
+      ownedCars: [newVehicle, ...(next.ownedCars || [])],
+      selectedCarId: newVehicle.id,
+      motoCenterStock: stockMap,
+      motoOrders: [motoOrder, ...(next.motoOrders || [])].slice(0, 80),
+    };
+    approvalMessage = `${speaker}: „Zgoda! Zamówiliśmy dla Ciebie ${itemName} (${formatPLN(cost)}) z E-MOBILITY — pojazd stoi już w garażu!”`;
+  } else {
+    const acc = getMotoAccessoryById(req.accessoryId)!;
+    next = {
+      ...next,
+      ownedMotoAccessories: Array.from(new Set([...(next.ownedMotoAccessories || []), acc.id])),
+    };
+    approvalMessage = `${speaker}: „Oczywiście — bezpieczeństwo najważniejsze! Kupiliśmy Ci ${itemName} (${formatPLN(cost)}).”`;
+  }
+
+  next = applyHappinessDelta(next, 6, `Rodzice kupili: ${itemName}`, {
+    notify: true,
+    markActive: true,
+  });
+  next = {
+    ...next,
+    stress: clamp(next.stress - 4, 0, 100),
+    chatHistory: [
+      ...(next.chatHistory || []),
+      { id: uid('msg'), role: 'parent' as const, senderName: speaker, text: approvalMessage, date: next.currentDate },
+    ].slice(-60),
+  };
+  next = addEvent(next, {
+    date: next.currentDate,
+    title: `👨‍👩‍👧 Rodzice kupili: ${itemName}`,
+    description: `${speaker} sfinansował(a) zakup dla niepełnoletniego dziecka o wartości ${formatPLN(cost)}.`,
+    tone: 'positive',
+  });
+
+  return {
+    nextState: next,
+    approved: true,
+    speaker,
+    message: approvalMessage,
+  };
+}
+
 
 
 

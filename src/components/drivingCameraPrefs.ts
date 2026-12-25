@@ -1,17 +1,15 @@
 import type { OwnedCar } from '../game/cars';
 
-export type DrivingCameraViewMode = 'cockpit' | 'hood' | 'exterior';
+export type DrivingCameraViewMode = 'top_down';
 
 export interface VehicleCameraSettings {
   viewMode: DrivingCameraViewMode;
-  /** 0.75 (wide FOV, more dash/scenery) .. 1.45 (telephoto zoom onto hood/road) */
+  /** 0.45 (wide city overview) .. 2.2 (close vehicle zoom) */
   zoom: number;
-  /** -3.0 (low sporty seat) .. +4.5 (high upright seat revealing full hood) */
+  /** Legacy vertical offset kept for compatibility */
   heightOffset: number;
-  /** -5.0 (closer to windshield/hood) .. +6.0 (further back revealing more steering wheel & cabin) */
+  /** Legacy distance offset kept for compatibility */
   distanceOffset: number;
-  /** -8.0 (look higher toward sky/signs) .. +10.0 (tilt down to see hood lip & road closely) */
-  pitchDeg: number;
 }
 
 export type ThrottleResponseMode = 'gentle' | 'medium' | 'high';
@@ -60,7 +58,7 @@ export interface DrivingControlsSettings {
   throttleResponse: ThrottleResponseMode;
 }
 
-const VEHICLE_CAM_STORAGE_PREFIX = 'polskie_zycie_vehicle_cam_v2_';
+const VEHICLE_CAM_STORAGE_PREFIX = 'polskie_zycie_vehicle_cam_v3_';
 const CONTROLS_STORAGE_KEY = 'polskie_zycie_driving_controls_v2';
 
 function clampNum(v: number, min: number, max: number): number {
@@ -69,43 +67,27 @@ function clampNum(v: number, min: number, max: number): number {
 }
 
 export function getDefaultVehicleCameraSettings(car?: OwnedCar | null): VehicleCameraSettings {
-  const motoCat = car?.motoSpec?.motoCategory;
-  if (motoCat) {
-    const isQuad = motoCat === 'quad';
-    return {
-      viewMode: 'cockpit',
-      zoom: 1.0,
-      heightOffset: isQuad ? 0.9 : 0.4,
-      distanceOffset: isQuad ? 0.5 : 0.4,
-      pitchDeg: isQuad ? 1.8 : 1.4,
-    };
-  }
-
-  const body: string = car?.config?.bodyType || 'sedan';
   const isTruck = Boolean(car?.isTruckCatC || car?.config?.isTruckCatC);
+  const body: string = car?.config?.bodyType || 'sedan';
   const isSuv = body === 'suv' || body === 'boxy_suv' || body === 'van' || Boolean(car?.config?.isDeliveryVan);
-  const isSport = body === 'sports' || body === 'supercar' || body === 'coupe';
 
   return {
-    viewMode: 'cockpit',
-    zoom: 1.0,
-    heightOffset: isTruck ? 2.4 : isSuv ? 1.2 : isSport ? -0.6 : 0.2,
-    distanceOffset: isSport ? -0.5 : 0.4,
-    pitchDeg: isTruck ? 2.5 : isSuv ? 1.5 : 0.8,
+    viewMode: 'top_down',
+    zoom: isTruck ? 0.85 : isSuv ? 0.95 : 1.0,
+    heightOffset: 0,
+    distanceOffset: 0,
   };
 }
 
-export function clampVehicleCameraSettings(raw: Partial<VehicleCameraSettings>, fallback: VehicleCameraSettings): VehicleCameraSettings {
-  const validMode: DrivingCameraViewMode =
-    raw.viewMode === 'cockpit' || raw.viewMode === 'hood' || raw.viewMode === 'exterior'
-      ? raw.viewMode
-      : fallback.viewMode;
+export function clampVehicleCameraSettings(
+  raw: Partial<VehicleCameraSettings>,
+  fallback: VehicleCameraSettings
+): VehicleCameraSettings {
   return {
-    viewMode: validMode,
-    zoom: Math.round(clampNum(raw.zoom ?? fallback.zoom, 0.75, 1.45) * 100) / 100,
+    viewMode: 'top_down',
+    zoom: Math.round(clampNum(raw.zoom ?? fallback.zoom, 0.45, 2.2) * 100) / 100,
     heightOffset: Math.round(clampNum(raw.heightOffset ?? fallback.heightOffset, -3.0, 4.5) * 10) / 10,
     distanceOffset: Math.round(clampNum(raw.distanceOffset ?? fallback.distanceOffset, -5.0, 6.0) * 10) / 10,
-    pitchDeg: Math.round(clampNum(raw.pitchDeg ?? fallback.pitchDeg, -8.0, 10.0) * 10) / 10,
   };
 }
 

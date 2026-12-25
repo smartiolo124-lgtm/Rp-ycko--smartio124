@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowUp,
@@ -233,6 +234,7 @@ import {
   type RoadsideFuelOption,
   partyAtNightclub,
   payUberRide,
+  prepareFamilyCarRide,
   recordSpottedCarPhoto,
   refuelOwnedCar,
   resolveChopShopPursuitArrest,
@@ -262,6 +264,10 @@ import {
   getCasinoCashTurnoverStatus,
   withdrawFromCasino,
 } from '../game/engine';
+import {
+  getEligibleFamilyRideDrivers,
+  getParentsAvailableVehicles,
+} from '../game/familySystem';
 import { hasPlayerCatCLicense, getTruckingState } from '../game/truckingEngine';
 import {
   getTrailerPaintHex,
@@ -576,17 +582,23 @@ import {
   getWalkChildrenRenderList,
 } from '../game/datingWorldSync';
 import {
+  DATING_ROMANTIC_ACTION_SPECS,
+  declineMaterialWish,
   dismissDatingCompanion,
   ensureDatingPortalState,
+  fulfillMaterialWish,
   getDatingProfileById,
   getEffectiveNpcPhotos,
   getPartnerRoleLabel,
   getPrimaryPartnerMatch,
+  isExploitativeMoneySeeker,
   likeDatingProfile,
   performRomanticAction,
   setDatingCompanionInVehicle,
   startHomeVisit,
   summonDatingCompanion,
+  triggerExploitativeSeduction,
+  type DatingRomanticActionId,
 } from '../game/datingPortal';
 import { DatingHomeVisitModal } from './phone/DatingHomeVisitModal';
 import { DatingFamilyPanel } from './phone/DatingFamilyPanel';
@@ -658,10 +670,6 @@ import {
   STREET_SUBSTANCES,
 } from '../game/substances';
 import { computePsychoactiveSceneFx } from '../game/psychoactiveVisuals';
-import {
-  dismissAutoDoseNotice,
-  takeMoreCravedSubstance,
-} from '../game/psychoactiveEngine';
 import { PsychoactiveSceneFxLayer } from './PsychoactiveSceneFxLayer';
 import {
   ActiveDrivingSession,
@@ -764,6 +772,8 @@ import {
 } from './CarSleepPoliceModal';
 import { InventoryUsedEventDetail } from './InventoryView';
 import { SceneryQuickInventory } from './SceneryQuickInventory';
+import { HeldItemActionPill } from './HeldItemActionPill';
+import { getHeldScenarioItemInfo } from '../game/heldItem';
 import { NightMuggingModal } from './NightMuggingModal';
 import { SafeModal } from './SafeModal';
 import {
@@ -803,15 +813,13 @@ import { renderCockpitMirrors } from './cockpitMirrorsRenderer';
 import { DriverCockpitOverlay, type PolishRoadType } from './DriverCockpitOverlay';
 import { PassengerCabinOverlay } from './PassengerCabinOverlay';
 import { AddInteriorStudio } from './AddInteriorStudio';
+import { SceneryLayoutEditorOverlay } from './SceneryLayoutEditorOverlay';
+import type { CustomVehicleSceneryConfig } from '../game/types';
 import {
+  DEFAULT_DRIVING_CONTROLS_SETTINGS,
   loadDrivingControlsSettings,
-  loadVehicleCameraSettings,
-  resetVehicleCameraSettings,
   saveDrivingControlsSettings,
-  saveVehicleCameraSettings,
-  type DrivingCameraViewMode,
   type DrivingControlsSettings,
-  type VehicleCameraSettings,
 } from './drivingCameraPrefs';
 import { ZabkaJobModal } from './ZabkaJobModal';
 import { InPostCourierModal } from './InPostCourierModal';
@@ -1021,9 +1029,13 @@ interface UberSessionState {
   timerSec: number;
   destLabel: string;
   isPartnerRide?: boolean;
+  isPartnerOwnCarRide?: boolean;
   partnerName?: string;
   isChauffeurRide?: boolean;
   chauffeurName?: string;
+  isFamilyRide?: boolean;
+  familyDriverLabel?: string;
+  familyVehicleId?: string;
   isStandbyParked?: boolean;
   paintHex?: string;
   speed?: number;
@@ -1188,7 +1200,7 @@ function getHomePartitionDoorY(hl: HomeWorldLayout): number {
 }
 
 type DirKey = 'up' | 'down' | 'left' | 'right';
-type TransportMode = 'walk' | 'uber' | 'chauffeur' | 'car';
+type TransportMode = 'walk' | 'uber' | 'chauffeur' | 'family_ride' | 'car';
 
 interface TravelTarget {
   id: LiveLocationId | 'custom';
@@ -1230,6 +1242,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const generalSettingsRef = useRef<GameGeneralSettings>(getGeneralSettings());
+  const mirrorFrameCounterRef = useRef<number>(0);
+  const shadowGuardInstalledRef = useRef<WeakSet<CanvasRenderingContext2D>>(new WeakSet());
   const cloudDiveActiveRef = useRef<boolean>(cloudDiveIntro);
   const cloudDiveProgressRef = useRef<number>(cloudDiveIntro ? 0 : 1);
   cloudDiveActiveRef.current = cloudDiveIntro;
@@ -1639,6 +1653,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [partnerRideTargetPicker, setPartnerRideTargetPicker] = useState<{
     profileId: string;
     name: string;
+    usePlayerOwnCar?: boolean;
   } | null>(null);
   const seasonOverrideRef = useRef<SeasonId | 'auto'>('auto');
   const weatherOverrideRef = useRef<WeatherConditionId | 'auto'>('auto');
@@ -1865,18 +1880,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     nonHomologatedOnPublicRoad: false,
   });
   const initialDrivingActive = initialCharMode === 'manual_drive';
-  const [sceneryCameraMode, setSceneryCameraMode] = useState<'top_down' | 'cockpit_3d'>(
-    initialDrivingActive ? 'cockpit_3d' : 'top_down'
-  );
-  const sceneryCameraModeRef = useRef<'top_down' | 'cockpit_3d'>(
-    initialDrivingActive ? 'cockpit_3d' : 'top_down'
-  );
-  sceneryCameraModeRef.current = sceneryCameraMode;
-  const [vehicleCamSettings, setVehicleCamSettings] = useState<VehicleCameraSettings>(() =>
-    loadVehicleCameraSettings(initialOwnedCar?.id || 'default', initialOwnedCar)
-  );
-  const vehicleCamRef = useRef<VehicleCameraSettings>(vehicleCamSettings);
-  vehicleCamRef.current = vehicleCamSettings;
   const [drivingControlsSettings, setDrivingControlsSettings] = useState<DrivingControlsSettings>(() =>
     loadDrivingControlsSettings()
   );
@@ -1896,6 +1899,64 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   );
   const [addInteriorModalOpen, setAddInteriorModalOpen] = useState<boolean>(false);
   const [addInteriorTargetCarId, setAddInteriorTargetCarId] = useState<string | null>(null);
+  const [layoutEditorOpen, setLayoutEditorOpen] = useState<boolean>(false);
+  const [layoutDraftConfig, setLayoutDraftConfig] = useState<CustomVehicleSceneryConfig | null>(null);
+
+  const getEffectiveSceneryConfig = (car: OwnedCar | null | undefined): CustomVehicleSceneryConfig | null => {
+    if (!car) return null;
+    if (layoutEditorOpen && layoutDraftConfig) return layoutDraftConfig;
+    return (
+      save.customVehicleScenery?.[car.id] ??
+      (car.parentsVehicleId ? save.customVehicleScenery?.[car.parentsVehicleId] : undefined) ??
+      null
+    );
+  };
+
+  const handleOpenLayoutEditor = () => {
+    const car = activeDrivenCar;
+    if (!car || activeTrackRentalCar) return;
+    if (activeDriveRef.current && Math.abs(activeDriveRef.current.speedKmh || 0) > 1) {
+      activeDriveRef.current.speed = 0;
+      activeDriveRef.current.speedKmh = 0;
+      activeDriveRef.current.braking = true;
+    }
+    const existingRaw =
+      save.customVehicleScenery?.[car.id] ??
+      (car.parentsVehicleId ? save.customVehicleScenery?.[car.parentsVehicleId] : undefined);
+    setLayoutDraftConfig(resolveCustomVehicleSceneryConfig(existingRaw, car));
+    setCameraPanelOpen(false);
+    setSpeedLimitMenuOpen(false);
+    setDriveStyleMenuOpen(false);
+    setLayoutEditorOpen(true);
+  };
+
+  const handleSaveLayoutEditor = () => {
+    const car = activeDrivenCar;
+    if (!car || !layoutDraftConfig || activeTrackRentalCar) {
+      setLayoutEditorOpen(false);
+      setLayoutDraftConfig(null);
+      return;
+    }
+    const nextCfg: CustomVehicleSceneryConfig = {
+      ...layoutDraftConfig,
+      savedPermanentlyAt: Date.now(),
+    };
+    onUpdateSave({
+      ...save,
+      customVehicleScenery: {
+        ...(save.customVehicleScenery || {}),
+        [car.id]: nextCfg,
+      },
+    });
+    setLayoutEditorOpen(false);
+    setLayoutDraftConfig(null);
+    showToast('ok', `Zapisano układ scenerii dla: ${car.config.brand} ${car.config.modelName}.`);
+  };
+
+  const handleCancelLayoutEditor = () => {
+    setLayoutEditorOpen(false);
+    setLayoutDraftConfig(null);
+  };
 
   const handleOpenAddInteriorInCar = (targetCarId?: string | null) => {
     if (activeDriveRef.current && Math.abs(activeDriveRef.current.speedKmh || 0) > 1) {
@@ -1950,54 +2011,18 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     };
   }, []);
 
-  useEffect(() => {
-    const loaded = loadVehicleCameraSettings(activeOwnedCarId, activeOwnedCar);
-    setVehicleCamSettings(loaded);
-    vehicleCamRef.current = loaded;
-  }, [activeOwnedCarId]);
-
-  const handleChangeVehicleCamSettings = (next: VehicleCameraSettings) => {
-    setVehicleCamSettings(next);
-    vehicleCamRef.current = next;
-    saveVehicleCameraSettings(activeOwnedCarId, next);
-  };
-
-  const handleResetVehicleCamSettings = () => {
-    const def = resetVehicleCameraSettings(activeOwnedCarId, activeOwnedCar);
-    setVehicleCamSettings(def);
-    vehicleCamRef.current = def;
-    showToast('ok', 'Przywrócono domyślne ustawienia kamery dla tego pojazdu.');
+  const handleResetDrivingControls = () => {
+    const def = DEFAULT_DRIVING_CONTROLS_SETTINGS;
+    setDrivingControlsSettings(def);
+    drivingControlsRef.current = def;
+    saveDrivingControlsSettings(def);
+    showToast('ok', 'Przywrócono domyślne ustawienia sterowania.');
   };
 
   const handleChangeDrivingControlsSettings = (next: DrivingControlsSettings) => {
     setDrivingControlsSettings(next);
     drivingControlsRef.current = next;
     saveDrivingControlsSettings(next);
-  };
-
-  const handleSelectCameraView = (mode: DrivingCameraViewMode | 'top_down') => {
-    if (mordLukSessionRef.current) {
-      setSceneryCameraMode('cockpit_3d');
-      sceneryCameraModeRef.current = 'cockpit_3d';
-      handleChangeVehicleCamSettings({
-        ...vehicleCamRef.current,
-        viewMode: 'cockpit',
-      });
-      showToast('err', 'Podczas egzaminu WORD obowiązuje wyłącznie widok z wnętrza pojazdu.');
-      return;
-    }
-    if (mode === 'top_down') {
-      setSceneryCameraMode('top_down');
-      sceneryCameraModeRef.current = 'top_down';
-      setSpeedLimitMenuOpen(false);
-      return;
-    }
-    setSceneryCameraMode('cockpit_3d');
-    sceneryCameraModeRef.current = 'cockpit_3d';
-    handleChangeVehicleCamSettings({
-      ...vehicleCamRef.current,
-      viewMode: mode,
-    });
   };
 
   const [wiperMode, setWiperMode] = useState<'off' | 'auto' | 'slow' | 'fast'>('auto');
@@ -3459,6 +3484,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const [selectedTarget, setSelectedTarget] = useState<TravelTarget | null>(null);
   const [transportMode, setTransportMode] = useState<TransportMode>('walk');
   const [uberPayMethod, setUberPayMethod] = useState<'bank' | 'cash'>('bank');
+  const [selectedFamilyVehicleId, setSelectedFamilyVehicleId] = useState<string>('');
+  const [selectedFamilyDriverId, setSelectedFamilyDriverId] = useState<string>('mama');
 
   // Passenger Seating & Seat Selection
   const [currentSeatId, setCurrentSeatId] = useState<VehicleSeatId>('driver');
@@ -3497,7 +3524,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
   const [activeAlarmBanner, setActiveAlarmBanner] = useState(false);
   const [policeAlertActive, setPoliceAlertActive] = useState(false);
-  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [toast, setToast] = useState<{
+    id: number;
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+  const [toastRemainingSec, setToastRemainingSec] = useState<number>(6);
+  const toastIdSeqRef = useRef<number>(1);
 
   // Floating PiP state
   const [pipMinimized, setPipMinimized] = useState(false);
@@ -4000,7 +4033,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   };
 
   const showToast = (type: 'ok' | 'err', text: string) => {
-    setToast({ type, text });
+    toastIdSeqRef.current += 1;
+    setToastRemainingSec(6);
+    setToast({ id: toastIdSeqRef.current, type, text });
   };
 
   const handleUseWcToilet = (locationLabel: string) => {
@@ -4658,8 +4693,15 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 5500);
-    return () => window.clearTimeout(t);
+    setToastRemainingSec(6);
+    const interval = window.setInterval(() => {
+      setToastRemainingSec((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    const t = window.setTimeout(() => setToast(null), 6000);
+    return () => {
+      window.clearInterval(interval);
+      window.clearTimeout(t);
+    };
   }, [toast]);
 
   // Rotate break-in parked cars every ~4 in-game hours & sync Casino VIP night + Suburban Car Meet schedule
@@ -4825,15 +4867,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     charRef.current.isMoving = false;
     keysRef.current = { up: false, down: false, left: false, right: false };
 
-    // Lock exclusively to interior 3D cockpit view with live mirrors
-    sceneryCameraModeRef.current = 'cockpit_3d';
-    setSceneryCameraMode('cockpit_3d');
-    if (vehicleCamRef.current.viewMode !== 'cockpit') {
-      const nextCam = { ...vehicleCamRef.current, viewMode: 'cockpit' as const };
-      vehicleCamRef.current = nextCam;
-      setVehicleCamSettings(nextCam);
-    }
-
     const drawnTasks =
       booking.yardTasks && booking.yardTasks.length > 0
         ? booking.yardTasks
@@ -4995,9 +5028,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           ? ch.mode === 'in_uber'
             ? uberRef.current.isChauffeurRide
               ? 'Podłączono telefon do ładowarki USB w aucie szofera!'
-              : uberRef.current.isPartnerRide
-                ? `Podłączono telefon do ładowarki USB w aucie ${uberRef.current.partnerName || 'partnerki'}!`
-                : 'Podłączono telefon do ładowarki USB w Uberze!'
+              : uberRef.current.isFamilyRide
+                ? 'Podłączono telefon do ładowarki USB w aucie rodzinnym!'
+                : uberRef.current.isPartnerRide
+                  ? `Podłączono telefon do ładowarki USB w aucie ${uberRef.current.partnerName || 'partnerki'}!`
+                  : 'Podłączono telefon do ładowarki USB w Uberze!'
             : 'Podłączono telefon do ładowarki w aucie.'
           : targetZone === 'dom'
             ? 'Podłączono telefon do gniazdka w domu.'
@@ -5391,35 +5426,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     );
     return true;
   };
-
-  const handleToggleSceneryCamera = () => {
-    if (mordLukSessionRef.current) {
-      setSceneryCameraMode('cockpit_3d');
-      sceneryCameraModeRef.current = 'cockpit_3d';
-      showToast('err', 'Podczas egzaminu WORD obowiązuje wyłącznie widok z wnętrza pojazdu.');
-      return;
-    }
-    setSceneryCameraMode((prev) => {
-      const next = prev === 'top_down' ? 'cockpit_3d' : 'top_down';
-      sceneryCameraModeRef.current = next;
-      const isPassengerView =
-        charRef.current.mode === 'in_uber' || charRef.current.mode === 'car_passenger';
-      if (next === 'top_down') setSpeedLimitMenuOpen(false);
-      showToast(
-        'ok',
-        next === 'cockpit_3d'
-          ? isPassengerView
-            ? '👁️ Widok ze środka pojazdu włączony (klawisz C — powrót do mapy).'
-            : '🎥 Widok kokpitu 3D włączony (klawisz C — powrót do mapy).'
-          : isPassengerView
-            ? '🛰️ Widok 2D z góry włączony (klawisz C — powrót do wnętrza).'
-            : '🗺️ Widok mapy z góry włączony (klawisz C — powrót do kokpitu 3D).'
-      );
-      return next;
-    });
-  };
-  const handleToggleSceneryCameraRef = useRef<() => void>(() => {});
-  handleToggleSceneryCameraRef.current = handleToggleSceneryCamera;
 
   const handleCycleWipers = () => {
     const order: Array<'auto' | 'slow' | 'fast' | 'off'> = ['auto', 'slow', 'fast', 'off'];
@@ -5836,24 +5842,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     }
     setCurrentSeatId('driver');
     setPassengerCarContext(null);
-    const hasCustomCockpit = Boolean(
-      saveRef.current.customVehicleScenery?.[car.id]?.cockpitApplied ||
-        (car.parentsVehicleId &&
-          saveRef.current.customVehicleScenery?.[car.parentsVehicleId]?.cockpitApplied) ||
-        getCachedVehicleSceneryMedia(car.id)?.cockpitDataUrl ||
-        (car.parentsVehicleId &&
-          getCachedVehicleSceneryMedia(car.parentsVehicleId)?.cockpitDataUrl)
-    );
-    if (hasCustomCockpit) {
-      sceneryCameraModeRef.current = 'cockpit_3d';
-      setSceneryCameraMode('cockpit_3d');
-      if (vehicleCamRef.current.viewMode !== 'cockpit') {
-        const nextCam = { ...vehicleCamRef.current, viewMode: 'cockpit' as const };
-        vehicleCamRef.current = nextCam;
-        setVehicleCamSettings(nextCam);
-        saveVehicleCameraSettings(car.id, nextCam);
-      }
-    }
   };
 
   // Switch seamlessly from driver seat to a passenger seat when parked / stopped
@@ -6010,18 +5998,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     saveRef.current = synced.nextState;
     onUpdateSaveRef.current(synced.nextState);
     playLiveSfx('door');
-    const hasCustomCockpitPassenger = Boolean(
-      saveRef.current.customVehicleScenery?.[car.id]?.cockpitApplied ||
-        (car.parentsVehicleId &&
-          saveRef.current.customVehicleScenery?.[car.parentsVehicleId]?.cockpitApplied) ||
-        getCachedVehicleSceneryMedia(car.id)?.cockpitDataUrl ||
-        (car.parentsVehicleId &&
-          getCachedVehicleSceneryMedia(car.parentsVehicleId)?.cockpitDataUrl)
-    );
-    if (hasCustomCockpitPassenger) {
-      sceneryCameraModeRef.current = 'cockpit_3d';
-      setSceneryCameraMode('cockpit_3d');
-    }
     showToast(
       'ok',
       `💺 Usiadłeś jako pasażer w ${car.config.brand} ${car.config.modelName}: ${getSeatDisplayName(validSeat)}.`
@@ -6134,9 +6110,62 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     showToast('ok', `🗺️ Wybierz na mapie, dokąd ma Cię podwieźć ${pName}!`);
   };
 
+  const handleRequestPartnerDriveOwnCar = (profileId: string) => {
+    const sNow = saveRef.current;
+    if (isPlayerInPrison(sNow)) {
+      showToast('err', 'Nie możesz teraz poprosić partnerki o prowadzenie auta.');
+      return;
+    }
+    if (
+      charRef.current.mode === 'in_uber' ||
+      charRef.current.mode === 'waiting_uber' ||
+      charRef.current.mode === 'in_bus' ||
+      charRef.current.mode === 'in_train'
+    ) {
+      showToast('err', 'Jesteś już w trakcie przejazdu.');
+      return;
+    }
+    const car =
+      activeOwnedCarRef.current ??
+      (sNow.ownedCars || []).find((c) => !c.confiscatedByPolice) ??
+      null;
+    if (!car) {
+      showToast('err', 'Nie masz obecnie własnego samochodu do oddania pod kierownicę.');
+      return;
+    }
+    if (getOwnedCarSeatMetrics(car).seatsCount < 2) {
+      showToast('err', 'Ten pojazd ma tylko 1 miejsce — partnerka nie może Cię nim przewieźć jako pasażera.');
+      return;
+    }
+    if (car.keyProfile?.isLocked) {
+      showToast('err', '🔒 Najpierw otwórz samochód kluczykiem, żeby partnerka mogła usiąść za kierownicą!');
+      return;
+    }
+    if (car.drivingProhibited) {
+      showToast('err', 'Ten pojazd ma zakaz dalszej jazdy! Napraw go najpierw w serwisie.');
+      return;
+    }
+    const dpNow = ensureDatingPortalState(sNow);
+    const prof = getDatingProfileById(profileId, dpNow.extraSeed);
+    const pName = prof?.name ?? 'Partnerka';
+    setCompanionMenuOpen(false);
+    setPartnerRideTargetPicker({ profileId, name: pName, usePlayerOwnCar: true });
+    setWorldMapModalOpen(true);
+    showToast(
+      'ok',
+      `🚘 Wybierz cel na mapie — ${pName} poprowadzi Twoje ${car.config.brand} ${car.config.modelName}, a Ty pojedziesz jako pasażer!`
+    );
+  };
+
   const startGirlfriendRideToLocation = (
     partnerInfo: { profileId: string; name: string },
-    target: LiveLocationSpec
+    target: {
+      id: LiveLocationId | 'custom';
+      name: string;
+      walkPoint: Vec2;
+      curbPoint: Vec2;
+      carParkSpot: Vec2 & { angle: number };
+    }
   ) => {
     const ch = charRef.current;
     const accessibleNow = getAccessibleHomeBuildingIds(saveRef.current);
@@ -6220,6 +6249,146 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       'ok',
       `❤️ ${partnerInfo.name}: „Jasne, wskakuj! Podwiozę Cię do: ${target.name}!” (Za darmo)`
     );
+  };
+
+  const startPartnerOwnCarDriveToLocation = (
+    partnerInfo: { profileId: string; name: string },
+    target: {
+      id: LiveLocationId | 'custom';
+      name: string;
+      walkPoint: Vec2;
+      curbPoint: Vec2;
+      carParkSpot: Vec2 & { angle: number };
+    }
+  ) => {
+    const ch = charRef.current;
+    const sStart = saveRef.current;
+    const car =
+      activeOwnedCarRef.current ??
+      (sStart.ownedCars || []).find((c) => !c.confiscatedByPolice) ??
+      null;
+    if (!car) {
+      showToast('err', 'Nie znaleziono Twojego pojazdu.');
+      return;
+    }
+
+    const dpNow = ensureDatingPortalState(sStart);
+    if (!dpNow.activeCompanion?.active || dpNow.activeCompanion.profileId !== partnerInfo.profileId) {
+      const sumRes = summonDatingCompanion(saveRef.current, partnerInfo.profileId, 'walking');
+      if (sumRes.started) {
+        saveRef.current = sumRes.nextState;
+        onUpdateSaveRef.current(sumRes.nextState);
+      }
+    }
+
+    const wasInsideOwnCar = Boolean(
+      activeDriveRef.current ||
+        (ch.mode === 'car_passenger' && passengerCarContextRef.current?.kind === 'own_car')
+    );
+    const carPos = activeDriveRef.current
+      ? { x: activeDriveRef.current.x, y: activeDriveRef.current.y, angle: activeDriveRef.current.angle }
+      : getOwnCarWorldPos(saveRef.current);
+
+    const dist = Math.hypot(target.carParkSpot.x - carPos.x, target.carParkSpot.y - carPos.y);
+    if (dist < 110) {
+      showToast('err', 'Twój samochód stoi już tuż przy tym miejscu!');
+      return;
+    }
+
+    const resolvedCarLabel = `${car.config.brand} ${car.config.modelName}`;
+    const resolvedPaintHex = car.config.paintHex || '#2563eb';
+    const resolvedCarClass: LiveCarClass = getCarClassFromBody(car.config.bodyType);
+    const dropoffSpot: Vec2 = { ...target.carParkSpot };
+    const pickupSpot = findSafeExitSpotNearCar(carPos.x, carPos.y, carPos.angle);
+
+    if (wasInsideOwnCar) {
+      activeDriveRef.current = null;
+      setPassengerCarContext(null);
+      passengerCarContextRef.current = null;
+      engineRunningRef.current = true;
+      setEngineRunning(true);
+      carEngineAudio.stop();
+      setUberSelectedSeat('front_right');
+      uberSelectedSeatRef.current = 'front_right';
+      const inVehSave = setDatingCompanionInVehicle(saveRef.current, true, car.id);
+      saveRef.current = inVehSave;
+      onUpdateSaveRef.current(inVehSave);
+      ch.mode = 'in_uber';
+      ch.x = carPos.x;
+      ch.y = carPos.y;
+      ch.waypoints = [];
+      setCharModeHud('in_uber');
+    } else {
+      const accessibleNow = getAccessibleHomeBuildingIds(saveRef.current);
+      const enteredNow = getHomeLayoutAtPoint(ch.x, ch.y);
+      const isInside = Boolean(enteredNow && accessibleNow.has(enteredNow.buildingId));
+      ch.mode = 'waiting_uber';
+      ch.waypoints = buildPedestrianPath(
+        { x: ch.x, y: ch.y },
+        pickupSpot,
+        isInside && enteredNow ? enteredNow : false
+      );
+      setCharModeHud('waiting_uber');
+    }
+
+    uberRef.current = {
+      active: true,
+      phase: wasInsideOwnCar ? 'driving' : 'pickup',
+      x: carPos.x,
+      y: carPos.y,
+      angle: carPos.angle,
+      speed: wasInsideOwnCar ? 80 : 0,
+      waypoints: wasInsideOwnCar ? buildRoadDrivePath({ x: carPos.x, y: carPos.y }, dropoffSpot) : [],
+      pickupCurb: pickupSpot,
+      dropoffCurb: dropoffSpot,
+      finalWalkPos: { ...target.walkPoint },
+      timerSec: 0,
+      destLabel: target.name,
+      isPartnerRide: true,
+      isPartnerOwnCarRide: true,
+      partnerName: partnerInfo.name,
+      playerCarId: car.id,
+      carLabel: resolvedCarLabel,
+      paintHex: resolvedPaintHex,
+      carClass: resolvedCarClass,
+      length: 78,
+      width: 36,
+      windowTintPct: car.config.windowTintPct ?? 0,
+    };
+
+    activeDestMarkerRef.current = {
+      x: target.walkPoint.x,
+      y: target.walkPoint.y,
+      label: target.name,
+    };
+    setSelectedTarget({
+      id: target.id,
+      label: target.name,
+      walkPoint: target.walkPoint,
+      curbPoint: target.curbPoint,
+      carParkSpot: target.carParkSpot,
+    });
+    setNavOpen(false);
+    playLiveSfx('car_door');
+    showToast(
+      'ok',
+      wasInsideOwnCar
+        ? `🚘 ${partnerInfo.name} przesiadła się za kierownicę Twojego ${resolvedCarLabel}! Cel: ${target.name}.`
+        : `🚘 Podejdź do swojego ${resolvedCarLabel} — ${partnerInfo.name} już czeka za kierownicą (Cel: ${target.name}).`
+    );
+  };
+
+  const handleTakeWheelFromPartner = () => {
+    const ub = uberRef.current;
+    if (charRef.current.mode !== 'in_uber' || !ub.active || !ub.isPartnerOwnCarRide) return;
+    const carPos = { x: ub.x, y: ub.y, angle: ub.angle };
+    const parkedSave = updateParkedVehiclePos(saveRef.current, carPos);
+    saveRef.current = parkedSave;
+    onUpdateSaveRef.current(parkedSave);
+    ub.active = false;
+    ub.speed = 0;
+    ub.waypoints = [];
+    handleBoardOwnCarManual();
   };
 
   const handleBoardTrafficCarAsPassenger = (car: LiveTrafficCar, seatId: VehicleSeatId) => {
@@ -6314,9 +6483,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           'err',
           ubNow.isChauffeurRide
             ? `Fotel kierowcy zajmuje Twój szofer (${ubNow.chauffeurName || 'Szofer'}).`
-            : ubNow.isPartnerRide
-              ? `Fotel kierowcy zajmuje ${ubNow.partnerName || 'Partnerka'}.`
-              : 'Fotel kierowcy zajmuje kierowca Ubera.'
+            : ubNow.isFamilyRide
+              ? `Fotel kierowcy zajmuje ${ubNow.familyDriverLabel || 'członek rodziny'}.`
+              : ubNow.isPartnerRide
+                ? `Fotel kierowcy zajmuje ${ubNow.partnerName || 'Partnerka'}.`
+                : 'Fotel kierowcy zajmuje kierowca Ubera.'
         );
         return;
       }
@@ -6327,9 +6498,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         'ok',
         ubNow.isChauffeurRide
           ? `💺 Przesiadłeś się w aucie szofera na: ${getSeatDisplayName(nextSeat)}.`
-          : ubNow.isPartnerRide
-            ? `💺 Przesiadłeś się na miejsce: ${getSeatDisplayName(nextSeat)}.`
-            : `💺 Przesiadłeś się w Uberze na: ${getSeatDisplayName(nextSeat)}.`
+          : ubNow.isFamilyRide
+            ? `💺 Przesiadłeś się w aucie rodzinnym na: ${getSeatDisplayName(nextSeat)}.`
+            : ubNow.isPartnerRide
+              ? `💺 Przesiadłeś się na miejsce: ${getSeatDisplayName(nextSeat)}.`
+              : `💺 Przesiadłeś się w Uberze na: ${getSeatDisplayName(nextSeat)}.`
       );
       return;
     }
@@ -6418,8 +6591,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     setPassengerCarContext(null);
     setCurrentSeatId('driver');
     setCharModeHud('free_roam');
-    setSceneryCameraMode('top_down');
-    sceneryCameraModeRef.current = 'top_down';
 
     const synced = syncPlayerLocationState(saveRef.current, {
       zone: 'zewnatrz',
@@ -6501,11 +6672,16 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     ch.waypoints = [];
     activeDestMarkerRef.current = null;
     setCharModeHud('free_roam');
-    setSceneryCameraMode('top_down');
-    sceneryCameraModeRef.current = 'top_down';
 
     const activeChf = ensureChauffeurState(saveRef.current).activeContract;
-    if (ub.isChauffeurRide && activeChf?.mode === 'always_nearby') {
+    if (ub.isPartnerOwnCarRide) {
+      const parked = updateParkedVehiclePos(saveRef.current, { x: ub.x, y: ub.y, angle: ub.angle });
+      const withCompOut = setDatingCompanionInVehicle(parked, false, null);
+      saveRef.current = withCompOut;
+      ub.active = false;
+      ub.speed = 0;
+      ub.waypoints = [];
+    } else if (ub.isChauffeurRide && activeChf?.mode === 'always_nearby') {
       ub.active = true;
       ub.phase = 'pickup';
       ub.isStandbyParked = true;
@@ -6535,9 +6711,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
     playLiveSfx('car_door');
     showToast(
       'ok',
-      ub.isChauffeurRide
-        ? '🚪 Wysiadłeś z samochodu szofera.'
-        : '🚪 Wysiadłeś z pojazdu.'
+      ub.isPartnerOwnCarRide
+        ? `🚪 Wysiedliście razem z Twojego ${ub.carLabel || 'samochodu'}.`
+        : ub.isChauffeurRide
+          ? '🚪 Wysiadłeś z samochodu szofera.'
+          : '🚪 Wysiadłeś z pojazdu.'
     );
     return true;
   };
@@ -9691,6 +9869,86 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       return;
     }
 
+    // 2c) FAMILY CAR RIDE MODE (Parents' Car driven by Mama, Tata, Siostra, or Brat)
+    if (chosenMode === 'family_ride') {
+      if (ch.mode === 'manual_drive' || ch.mode === 'auto_drive') {
+        if (!handleExitOwnCar()) return;
+      }
+      const famVehicles = getParentsAvailableVehicles(saveRef.current).filter(
+        (v) => v.hasCar && v.vehicleStatus !== 'skradziony'
+      );
+      const famDrivers = getEligibleFamilyRideDrivers(saveRef.current);
+      const chosenVehicleId =
+        famVehicles.find((v) => v.id === selectedFamilyVehicleId)?.id ??
+        famVehicles[0]?.id ??
+        '';
+      const chosenDriverId =
+        famDrivers.find((d) => d.id === selectedFamilyDriverId && d.canDrive)?.id ??
+        famDrivers.find((d) => d.id === selectedFamilyDriverId)?.id ??
+        famDrivers.find((d) => d.canDrive)?.id ??
+        'mama';
+
+      const ridePrep = prepareFamilyCarRide(
+        saveRef.current,
+        chosenVehicleId,
+        chosenDriverId,
+        target.label
+      );
+      if (ridePrep.error || !ridePrep.vehicle || !ridePrep.driver) {
+        showToast('err', ridePrep.error || 'Nie można teraz zamówić podwiezienia rodzinnego.');
+        return;
+      }
+      saveRef.current = ridePrep.nextState;
+      onUpdateSaveRef.current(ridePrep.nextState);
+
+      const snappedPickup = snapPointToNearestRoad(startPoint.x, startPoint.y);
+      const pickupCurb: Vec2 = { ...snappedPickup.walkPoint };
+      const pickupRoadPos: Vec2 = { ...snappedPickup.curbPoint };
+      const walkToCurb = buildPedestrianPath(
+        { x: ch.x, y: ch.y },
+        pickupCurb,
+        isInside && enteredNow ? enteredNow : false
+      );
+      ch.mode = 'waiting_uber';
+      ch.waypoints = walkToCurb;
+
+      const spawnInfo = getRoadAlignedSpawnAlongCorridor(pickupRoadPos, snappedPickup, 250);
+      const dropoffCurb: Vec2 = { ...target.curbPoint };
+      uberRef.current = {
+        active: true,
+        phase: 'pickup',
+        x: spawnInfo.x,
+        y: spawnInfo.y,
+        angle: spawnInfo.angle,
+        speed: 135,
+        waypoints: buildRoadDrivePath({ x: spawnInfo.x, y: spawnInfo.y }, pickupRoadPos),
+        pickupCurb,
+        dropoffCurb,
+        finalWalkPos: { ...target.walkPoint },
+        timerSec: 0,
+        destLabel: target.label,
+        isFamilyRide: true,
+        familyDriverLabel: ridePrep.driver.shortLabel,
+        familyVehicleId: ridePrep.vehicle.id,
+        paintHex: ridePrep.vehicle.paintHex || '#334155',
+        carLabel: ridePrep.vehicle.label,
+        carClass: getCarClassFromBody(ridePrep.vehicle.carClass),
+        length: 78,
+        width: 36,
+        windowTintPct: 0,
+      };
+      activeDestMarkerRef.current = {
+        x: target.walkPoint.x,
+        y: target.walkPoint.y,
+        label: target.label,
+      };
+      setCharModeHud('waiting_uber');
+      setNavOpen(false);
+      playLiveSfx('horn');
+      showToast('ok', ridePrep.message);
+      return;
+    }
+
     // 3) OWN VEHICLE MODE -> Drives directly inside the 2D city scenery with GPS route & Autopilot (manual takeover anytime!)
     const car = activeOwnedCarRef.current;
     if (!car) {
@@ -10187,7 +10445,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   const handlePhoneUberCancelRef = useRef<() => void>(() => {});
   handlePhoneUberCancelRef.current = () => {
     const ub = uberRef.current;
-    if (!ub.active || ub.isChauffeurRide || ub.isPartnerRide || ub.phase !== 'pickup') {
+    if (!ub.active || ub.isChauffeurRide || ub.isPartnerRide || ub.isFamilyRide || ub.phase !== 'pickup') {
       return;
     }
     const refund = ub.farePln ?? 0;
@@ -10285,6 +10543,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         const ch = charRef.current;
         ch.mode = 'auto_walk';
         ch.waypoints = [{ x: worldX, y: worldY }];
+        activeDestMarkerRef.current = { x: worldX, y: worldY, label: 'Cel' };
       }
       return;
     }
@@ -10382,6 +10641,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       ) {
         ch.mode = 'auto_walk';
         ch.waypoints = [{ x: worldX, y: worldY }];
+        activeDestMarkerRef.current = { x: worldX, y: worldY, label: 'Cel' };
         return;
       }
       // Clicked just outside the doorway while indoors -> walk smoothly out onto the sidewalk
@@ -10452,6 +10712,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         } else if (!isPositionBlocked(worldX, worldY, 10, parkedCarsRef.current, false, accessibleHomeIds)) {
           ch.mode = 'auto_walk';
           ch.waypoints = [{ x: worldX, y: worldY }];
+          activeDestMarkerRef.current = { x: worldX, y: worldY, label: 'Cel' };
         }
         return;
       }
@@ -10602,23 +10863,54 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       }
     }
 
-    // Walk on foot into any forest or forest rest area / parking lot on click
+    // Tap/Click-to-walk ANYWHERE walkable in the scenery when walking on foot (touch or mouse)
     if (
       !isPlayerIndoors &&
       !curEnteredBld &&
       ch.mode !== 'auto_drive' &&
       ch.mode !== 'manual_drive'
     ) {
-      const clickedForest = getAnyForestDepthAtPoint(worldX, worldY, FOREST_OBSTACLE_RECTS);
-      const clickedRestArea = getForestRestAreaAtPoint(worldX, worldY, 24);
-      if (
-        (clickedForest || clickedRestArea) &&
-        !isPositionBlocked(worldX, worldY, 10, parkedCarsRef.current, false, accessibleHomeIds)
-      ) {
-        ch.mode = 'auto_walk';
-        ch.waypoints = [{ x: worldX, y: worldY }];
-        return;
+      let targetX = worldX;
+      let targetY = worldY;
+      // If tapped directly inside a solid wall/building, nudge along ray toward player to the nearest walkable edge
+      if (isPositionBlocked(targetX, targetY, 10, parkedCarsRef.current, false, accessibleHomeIds)) {
+        const dx = ch.x - worldX;
+        const dy = ch.y - worldY;
+        const dist = Math.hypot(dx, dy);
+        let foundWalkable = false;
+        if (dist > 14) {
+          const steps = Math.min(20, Math.ceil(dist / 14));
+          for (let i = 1; i <= steps; i++) {
+            const frac = i / steps;
+            const tx = worldX + dx * frac;
+            const ty = worldY + dy * frac;
+            if (!isPositionBlocked(tx, ty, 10, parkedCarsRef.current, false, accessibleHomeIds)) {
+              targetX = tx;
+              targetY = ty;
+              foundWalkable = true;
+              break;
+            }
+          }
+        }
+        if (!foundWalkable) return;
       }
+
+      if (Math.hypot(targetX - ch.x, targetY - ch.y) < 10) return;
+
+      if (ch.mode === 'seated') {
+        const seatHl = getHomeLayoutAtPoint(ch.x, ch.y);
+        if (seatHl) {
+          ch.x = seatHl.couchApproachPos.x;
+          ch.y = seatHl.couchApproachPos.y;
+        }
+      }
+      if (ch.mode !== 'waiting_uber') {
+        ch.mode = 'auto_walk';
+      }
+      ch.waypoints = [{ x: targetX, y: targetY }];
+      walkGpsWaypointsRef.current = [];
+      activeDestMarkerRef.current = { x: targetX, y: targetY, label: 'Cel' };
+      return;
     }
   };
 
@@ -11021,18 +11313,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         handleToggleTurnSignalRef.current('hazard');
         return;
       }
-      if (
-        (e.code === 'KeyC' || e.key === 'c' || e.key === 'C') &&
-        !mordLukSessionRef.current &&
-        (charRef.current.mode === 'manual_drive' ||
-          charRef.current.mode === 'auto_drive' ||
-          charRef.current.mode === 'in_uber' ||
-          charRef.current.mode === 'car_passenger')
-      ) {
-        e.preventDefault();
-        handleToggleSceneryCameraRef.current();
-        return;
-      }
       if ((e.code === 'KeyO' || e.key === 'o' || e.key === 'O') && (charRef.current.mode === 'manual_drive' || charRef.current.mode === 'auto_drive')) {
         if (!activeDrivenCarRef.current?.motoSpec) {
           e.preventDefault();
@@ -11200,7 +11480,21 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           const kLuk = keysRef.current;
           const throttleIn = (kLuk.up ? 1 : 0) - (kLuk.down ? 1 : 0);
           const steerIn = (kLuk.right ? 1 : 0) - (kLuk.left ? 1 : 0);
-          lukSess.steerInput += (steerIn - lukSess.steerInput) * Math.min(1, dt * 10);
+          const lukSpeedKmh = Math.abs(lukSess.speed * DRIVE_PX_TO_KMH);
+          if (lukSpeedKmh < 1.2) {
+            if (steerIn !== 0) {
+              const step = 1.35 * dt;
+              const diff = steerIn - lukSess.steerInput;
+              lukSess.steerInput += Math.sign(diff) * Math.min(Math.abs(diff), step);
+            }
+          } else if (steerIn !== 0) {
+            const blend = clamp((lukSpeedKmh - 1.2) / 10, 0, 1);
+            const rate = 2.6 + blend * 7.4;
+            lukSess.steerInput += (steerIn - lukSess.steerInput) * Math.min(1, dt * rate);
+          } else {
+            const caster = clamp((lukSpeedKmh - 1.2) / 16, 0.14, 1.0);
+            lukSess.steerInput += (0 - lukSess.steerInput) * Math.min(1, dt * 8.5 * caster);
+          }
 
           const isCityRouteNow = lukSess.stage === 'city_route';
           const maxFwd = isCityRouteNow
@@ -12300,6 +12594,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             ch.mode = 'in_uber';
             ch.x = ub.x;
             ch.y = ub.y;
+            if (ub.isPartnerOwnCarRide && ub.playerCarId) {
+              setUberSelectedSeat('front_right');
+              uberSelectedSeatRef.current = 'front_right';
+              const boardedComp = setDatingCompanionInVehicle(saveRef.current, true, ub.playerCarId);
+              saveRef.current = boardedComp;
+              onUpdateSaveRef.current(boardedComp);
+            }
             playLiveSfx('door');
           } else {
             ub.speed = 0;
@@ -12328,27 +12629,41 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             ch.y = ub.finalWalkPos.y;
             ch.mode = 'free_roam';
             setCharModeHud('free_roam');
-            setSceneryCameraMode('top_down');
-            sceneryCameraModeRef.current = 'top_down';
             activeDestMarkerRef.current = null;
             playLiveSfx('door');
-            if (ub.isChauffeurRide) {
+            if (ub.isPartnerOwnCarRide) {
+              const parkedHere = updateParkedVehiclePos(saveRef.current, {
+                x: ub.x,
+                y: ub.y,
+                angle: ub.angle,
+              });
+              const compOut = setDatingCompanionInVehicle(parkedHere, false, null);
+              saveRef.current = compOut;
+              onUpdateSaveRef.current(compOut);
+            } else if (ub.isChauffeurRide) {
               onUpdateSaveRef.current(recordChauffeurRideCompleted(saveRef.current));
             }
             showToast(
               'ok',
               ub.isChauffeurRide
                 ? `🎩 Szofer ${ub.chauffeurName || ''} dowiózł Cię na miejsce: ${ub.destLabel}.`
-                : ub.isPartnerRide
-                  ? `❤️ ${ub.partnerName || 'Partnerka'} dowiozła Cię na miejsce: ${ub.destLabel}!`
-                  : `${ub.tierName || 'Uber'} (${ub.driverName || 'kierowca'}) dowiózł Cię na miejsce: ${ub.destLabel}.`
+                : ub.isFamilyRide
+                  ? `👨‍👩‍👧 ${ub.familyDriverLabel || 'Rodzina'} podwiózł(a) Cię autem ${ub.carLabel || 'rodzinnym'} na miejsce: ${ub.destLabel}.`
+                  : ub.isPartnerOwnCarRide
+                    ? `🚘❤️ ${ub.partnerName || 'Partnerka'} zaparkowała Twoje ${ub.carLabel || 'auto'} pod: ${ub.destLabel}!`
+                    : ub.isPartnerRide
+                      ? `❤️ ${ub.partnerName || 'Partnerka'} dowiozła Cię na miejsce: ${ub.destLabel}!`
+                      : `${ub.tierName || 'Uber'} (${ub.driverName || 'kierowca'}) dowiózł Cię na miejsce: ${ub.destLabel}.`
             );
           }
         } else if (ub.phase === 'dropoff') {
           ub.speed = 0;
           ub.timerSec -= dt;
           if (ub.timerSec <= 0) {
-            if (ub.isChauffeurRide && activeChauffeurTick?.mode === 'always_nearby') {
+            if (ub.isPartnerOwnCarRide) {
+              ub.active = false;
+              ub.waypoints = [];
+            } else if (ub.isChauffeurRide && activeChauffeurTick?.mode === 'always_nearby') {
               ub.phase = 'pickup';
               ub.isStandbyParked = true;
               ub.waypoints = [];
@@ -12661,13 +12976,40 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             else drv.speed -= Math.sign(drv.speed) * decel;
           } else {
             const absSpeedKmhSteer = Math.abs(drv.speedKmh || Math.abs(drv.speed) * DRIVE_PX_TO_KMH);
-            const speedSteerSmooth =
-              absSpeedKmhSteer <= 20
-                ? 1.0
-                : clamp(1 / (1 + (absSpeedKmhSteer - 20) / 85), 0.3, 1.0);
-            const steerFluidityRate =
-              (15 - cannabisSmoothIntensityRef.current * 6.8) * speedSteerSmooth;
-            drv.steerInput += (targetSteer - drv.steerInput) * Math.min(1, manualDt * steerFluidityRate);
+            if (!engineOnTick) {
+              // Engine OFF: steering column is locked — wheel neither turns nor auto-centers
+              if (targetSteer !== 0 && nowMs - lastEngineOffHintMsRef.current > 3500) {
+                lastEngineOffHintMsRef.current = nowMs;
+                playLiveSfx('turn_tick');
+                showToast('err', '🔒 Blokada kierownicy! Odpal silnik, aby skręcać.');
+              }
+            } else if (absSpeedKmhSteer < 1.2) {
+              // Engine ON & stationary: slower heavy dry-steering, NO automatic self-centering
+              if (targetSteer !== 0) {
+                const stationarySpeedScale = clamp(1 - cannabisSmoothIntensityRef.current * 0.35, 0.65, 1.0);
+                const maxStep = 1.35 * stationarySpeedScale * manualDt;
+                const diff = targetSteer - drv.steerInput;
+                drv.steerInput += Math.sign(diff) * Math.min(Math.abs(diff), maxStep);
+              }
+            } else {
+              // Vehicle is moving: normal turning & natural caster self-centering as speed builds up
+              const speedSteerSmooth =
+                absSpeedKmhSteer <= 20
+                  ? 1.0
+                  : clamp(1 / (1 + (absSpeedKmhSteer - 20) / 85), 0.3, 1.0);
+              const steerFluidityRate =
+                (15 - cannabisSmoothIntensityRef.current * 6.8) * speedSteerSmooth;
+              if (targetSteer !== 0) {
+                const launchRamp = clamp((absSpeedKmhSteer - 1.2) / 14, 0.18, 1.0);
+                drv.steerInput +=
+                  (targetSteer - drv.steerInput) * Math.min(1, manualDt * steerFluidityRate * launchRamp);
+              } else {
+                // Caster self-aligning torque: straightens gradually as soon as the car starts rolling
+                const casterFactor = clamp((absSpeedKmhSteer - 1.2) / 18, 0.12, 1.0);
+                drv.steerInput +=
+                  (0 - drv.steerInput) * Math.min(1, manualDt * steerFluidityRate * casterFactor * 0.72);
+              }
+            }
 
             // Smooth throttle pedal response based on selected mode (Łagodny 30% / Średni 55% / Wysoki 100%)
             const throttleModeNow = drivingControlsRef.current?.throttleResponse ?? 'high';
@@ -15129,10 +15471,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           }
         }
         if (activeCarNow && modeRef.current === 'fullscreen' && !pausedForModal) {
-          const audioViewMode: 'cockpit' | 'hood' | 'exterior' =
-            sceneryCameraModeRef.current === 'cockpit_3d'
-              ? vehicleCamRef.current.viewMode
-              : 'exterior';
+          const audioViewMode: 'cockpit' | 'hood' | 'exterior' = 'exterior';
           carEngineAudio.update({
             car: activeCarNow,
             engineRunning: engineOnTick,
@@ -15146,7 +15485,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             driveStyle: effectiveDriveStyle,
             hasDriveModes: curBrandSysTick.hasDriveModes,
             exhaustFlapsOpen: exhaustFlapsOpenRef.current,
-            inCockpit: sceneryCameraModeRef.current === 'cockpit_3d',
+            inCockpit: false,
             viewMode: audioViewMode,
             windowsOpen: windowsOpenRef.current,
             inTunnel: isPointInAnyTunnel(drv.x, drv.y),
@@ -15568,6 +15907,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         setActivePoliceRoom(policeRoomNow);
       }
 
+      const proxDistScaleLoop = Math.max(
+        0.5,
+        Math.min(2, (generalSettingsRef.current.promptDistancePct || 100) / 100)
+      );
       const nearDoorBldNow =
         !isPrisonWorldNow &&
         !isNowInside &&
@@ -15578,7 +15921,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         ch.mode !== 'in_bus' &&
         ch.mode !== 'in_train' &&
         ch.mode !== 'car_passenger'
-          ? getNearbyEnterableDoorway(ch.x, ch.y, 64)
+          ? getNearbyEnterableDoorway(ch.x, ch.y, 64 * proxDistScaleLoop)
           : null;
       if ((nearDoorBldNow?.id ?? null) !== (nearbyDoorwayBuildingRef.current?.id ?? null)) {
         if (nearDoorBldNow) playLiveSfx('door_open');
@@ -15596,7 +15939,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         ch.mode !== 'in_bus' &&
         ch.mode !== 'in_train' &&
         ch.mode !== 'car_passenger'
-          ? getNearbyPlatformDoorway(ch.x, ch.y, 72)
+          ? getNearbyPlatformDoorway(ch.x, ch.y, 72 * proxDistScaleLoop)
           : null;
       if ((nearPlatformDoorNow?.id ?? null) !== (nearbyPlatformDoorwayRef.current?.id ?? null)) {
         nearbyPlatformDoorwayRef.current = nearPlatformDoorNow;
@@ -17484,10 +17827,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               (p) => Boolean(p.injuredState || p.isDatingNpc || p.isCarMeetNpc)
             );
           } else {
+            const pedRefX = activeDriveRef.current?.x ?? ch.x;
             const spawnedPed = spawnLivePedestrianNpc(
               pedestriansRef.current,
               sNow.currentTimeMinutes,
-              ch.x,
+              pedRefX,
               { pedestriansEnabled: true }
             );
             if (spawnedPed) pedestriansRef.current.push(spawnedPed);
@@ -17496,19 +17840,19 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             const targetCap = getTargetPedestrianCap(sNow.currentTimeMinutes);
             const kidsAllowedNow = isChildrenOutHours(sNow.currentTimeMinutes);
             if (pedestriansRef.current.length > targetCap || !kidsAllowedNow) {
-              const refX = activeDriveRef.current?.x ?? ch.x;
+              const refX = pedRefX;
               const kept: LivePedestrianNpc[] = [];
-              let removedOne = false;
+              let removedCount = 0;
               for (const p of pedestriansRef.current) {
                 const isProtected = Boolean(p.injuredState || p.isDatingNpc || p.isCarMeetNpc);
-                const farOffscreen = Math.abs(p.x - refX) > 780;
+                const farOffscreen = Math.abs(p.x - refX) > 1650;
                 if (
-                  !removedOne &&
+                  removedCount < 3 &&
                   !isProtected &&
                   farOffscreen &&
                   ((!kidsAllowedNow && isChildPedestrian(p)) || pedestriansRef.current.length > targetCap)
                 ) {
-                  removedOne = true;
+                  removedCount++;
                   continue;
                 }
                 kept.push(p);
@@ -17884,33 +18228,38 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 ped.isActiveCompanion = true;
                 if (activeCompNow.inVehicle) {
                   ped.companionMode = 'in_car';
-                  const carSyncPos = activeDriveRef.current
-                    ? { x: activeDriveRef.current.x, y: activeDriveRef.current.y }
-                    : getOwnCarWorldPos(sNow);
+                  const carSyncPos =
+                    uberRef.current.active && uberRef.current.isPartnerOwnCarRide
+                      ? { x: uberRef.current.x, y: uberRef.current.y }
+                      : activeDriveRef.current
+                        ? { x: activeDriveRef.current.x, y: activeDriveRef.current.y }
+                        : getOwnCarWorldPos(sNow);
                   ped.x = carSyncPos.x;
                   ped.y = carSyncPos.y;
                 } else {
                   ped.companionMode = activeCompNow.mode;
                   const offsetSide =
                     activeCompNow.mode === 'holding_hands'
-                      ? 22
+                      ? 19
                       : activeCompNow.mode === 'hugging'
-                        ? 13
-                        : 34;
-                  const targetX = ch.x + offsetSide;
-                  const targetY = ch.y + (activeCompNow.mode === 'holding_hands' ? 1 : 0);
+                        ? 12
+                        : 30;
+                  const pAng = ch.angle ?? 0;
+                  const targetX = ch.x + -Math.sin(pAng) * offsetSide;
+                  const targetY = ch.y + Math.cos(pAng) * offsetSide;
                   const dx = targetX - ped.x;
                   const dy = targetY - ped.y;
                   const d = Math.hypot(dx, dy);
                   if (d > 260) {
                     ped.x = targetX;
                     ped.y = targetY;
-                  } else if (d > 2) {
-                    const followRate = Math.min(1, dt * (activeCompNow.mode === 'holding_hands' ? 14 : 6.5));
+                  } else if (d > 1.2) {
+                    const followRate = Math.min(1, dt * (activeCompNow.mode === 'holding_hands' ? 16 : 7));
                     ped.x += dx * followRate;
                     ped.y += dy * followRate;
                   }
-                  ped.direction = dx >= -1 ? 1 : -1;
+                  ped.erraticPhase = ch.walkPhase;
+                  ped.direction = Math.cos(pAng) >= 0 ? 1 : -1;
                 }
               } else {
                 ped.isActiveCompanion = false;
@@ -18018,7 +18367,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
         // Publish live Uber rider status to smartphone app map & ETA countdown
         const ubLive = uberRef.current;
-        if (ubLive.active && !ubLive.isChauffeurRide && !ubLive.isPartnerRide) {
+        if (ubLive.active && !ubLive.isChauffeurRide && !ubLive.isPartnerRide && !ubLive.isFamilyRide) {
           const remTarget =
             ubLive.phase === 'pickup' ? ubLive.pickupCurb : ubLive.dropoffCurb;
           const distRem = Math.hypot(remTarget.x - ubLive.x, remTarget.y - ubLive.y);
@@ -18474,7 +18823,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
           // 1. Nearby break-in car
           let closest: LiveParkedCar | null = null;
-          let closestDist = 66;
+          let closestDist = 66 * proxDistScaleLoop;
           let anyAlarm = false;
           for (const pCar of parkedCarsRef.current) {
             if (pCar.alarmUntilMs > nowMs) anyAlarm = true;
@@ -18493,7 +18842,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
           // 1b. Nearby locked parked bike at sidewalk rack
           let closestBike: LiveParkedBike | null = null;
-          let closestBikeDist = 64;
+          let closestBikeDist = 64 * proxDistScaleLoop;
           if (!isNowInside && ch.mode !== 'in_uber' && ch.mode !== 'auto_drive' && ch.mode !== 'manual_drive') {
             for (const pBike of parkedBikesRef.current) {
               if (pBike.stolen) continue;
@@ -18510,7 +18859,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
           // 1c. Nearby passing NPC cyclist
           let closestCyc: LiveCyclistNpc | null = null;
-          let closestCycDist = 76;
+          let closestCycDist = 76 * proxDistScaleLoop;
           if (!isNowInside && ch.mode !== 'in_uber' && ch.mode !== 'auto_drive' && ch.mode !== 'manual_drive') {
             for (const cyc of cyclistsRef.current) {
               if (cyc.robbed) continue;
@@ -18527,7 +18876,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
           // 1d. Nearby traffic car on road (moving or stopped by player, or abandoned after robbery)
           let closestTraffic: LiveTrafficCar | null = null;
-          let closestTrafficDist = 145;
+          let closestTrafficDist = 145 * proxDistScaleLoop;
           if (
             !isNowInside &&
             !isPrisonWorldNow &&
@@ -18575,7 +18924,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           // 2. Nearby dealership entrance (works walking OR driving)
           let foundDealer: LiveDealershipSpec | null = null;
           if (ch.mode !== 'in_uber' && ch.mode !== 'in_bus' && ch.mode !== 'in_train') {
-            const dealerThresh = isDrivingNow ? 165 : 88;
+            const dealerThresh = (isDrivingNow ? 165 : 88) * proxDistScaleLoop;
             for (const d of LIVE_DEALERSHIPS) {
               if (Math.hypot(ch.x - d.entrance.x, ch.y - d.entrance.y) < dealerThresh) {
                 foundDealer = d;
@@ -18602,12 +18951,12 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 px <= lot.rect.x + lot.rect.w + 45 &&
                 py >= lot.rect.y - 55 &&
                 py <= lot.rect.y + lot.rect.h + 55;
-              const nearWalk = Math.hypot(px - lot.walkPoint.x, py - lot.walkPoint.y) < 150;
-              const nearCurb = Math.hypot(px - lot.curbPoint.x, py - lot.curbPoint.y) < 130;
+              const nearWalk = Math.hypot(px - lot.walkPoint.x, py - lot.walkPoint.y) < 150 * proxDistScaleLoop;
+              const nearCurb = Math.hypot(px - lot.curbPoint.x, py - lot.curbPoint.y) < 130 * proxDistScaleLoop;
               if (insideBounds || nearWalk || nearCurb) {
                 foundAutoLot = lot;
                 if (!isDrivingNow) {
-                  let bestVehDist = 72;
+                  let bestVehDist = 72 * proxDistScaleLoop;
                   for (const veh of marketSnap.lots[lot.id] || []) {
                     if (veh.sold) continue;
                     const dv = Math.hypot(ch.x - veh.x, ch.y - veh.y);
@@ -18807,7 +19156,8 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         loc.id === 'sk_koliba_bratyslawa'
                       ? 145
                       : 135;
-              const threshold = isDrivingNow ? Math.max(baseThreshold, 170) : baseThreshold;
+              const threshold =
+                (isDrivingNow ? Math.max(baseThreshold, 170) : baseThreshold) * proxDistScaleLoop;
               const distToLoc = isDrivingNow
                 ? Math.min(
                     Math.hypot(ch.x - loc.walkPoint.x, ch.y - loc.walkPoint.y),
@@ -18930,7 +19280,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           if (!isNowInside && ch.mode !== 'in_uber' && ch.mode !== 'in_bus') {
             const inpostNow = getInteractiveJobsState(saveRef.current).inpost;
             const activeParcelsNow = inpostNow.employed ? inpostNow.activeParcels : [];
-            let bestParcelDist = 185;
+            let bestParcelDist = 185 * proxDistScaleLoop;
             for (const parcel of activeParcelsNow) {
               if (parcel.delivered) continue;
               const d = Math.hypot(ch.x - parcel.x, ch.y - parcel.y);
@@ -19024,7 +19374,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             !isNowInside &&
             !isDrivingMode &&
             ch.mode !== 'in_uber' &&
-            Math.hypot(ch.x - CYGAN_NPC_POS.x, ch.y - CYGAN_NPC_POS.y) < 92;
+            Math.hypot(ch.x - CYGAN_NPC_POS.x, ch.y - CYGAN_NPC_POS.y) < 92 * proxDistScaleLoop;
           nearCyganAlleyRef.current = isNearCyganNow;
           setNearCyganAlley((prev) => (prev === isNearCyganNow ? prev : isNearCyganNow));
 
@@ -19035,7 +19385,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           // 3d. Nearby Residential Block / Apartment / House / Villa on map (works walking OR driving)
           let foundResB: CityResidentialBuilding | null = null;
           if (!isNowInside && ch.mode !== 'in_uber' && ch.mode !== 'in_bus') {
-            const resThresh = isDrivingNow ? 165 : 115;
+            const resThresh = (isDrivingNow ? 165 : 115) * proxDistScaleLoop;
             for (const b of CITY_RESIDENTIAL_BUILDINGS) {
               const dRes = Math.min(
                 Math.hypot(ch.x - b.walkPoint.x, ch.y - b.walkPoint.y),
@@ -19056,10 +19406,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           if (!isNowInside && ch.mode !== 'in_uber' && ch.mode !== 'in_bus') {
             for (const bp of BUSINESS_PLOTS_CATALOG) {
               const r = bp.rect;
-              const pad = isDrivingNow ? 105 : 65;
+              const pad = (isDrivingNow ? 105 : 65) * proxDistScaleLoop;
               const inExpandedRect =
                 ch.x >= r.x - pad && ch.x <= r.x + r.w + pad && ch.y >= r.y - pad && ch.y <= r.y + r.h + pad;
-              const nearWalk = Math.hypot(ch.x - bp.walkPoint.x, ch.y - bp.walkPoint.y) < (isDrivingNow ? 170 : 135);
+              const nearWalk = Math.hypot(ch.x - bp.walkPoint.x, ch.y - bp.walkPoint.y) < (isDrivingNow ? 170 : 135) * proxDistScaleLoop;
               if (inExpandedRect || nearWalk) {
                 foundBizPlot = bp;
                 break;
@@ -19116,7 +19466,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           let foundAtm: LiveAtmKiosk | null = null;
           if (!isNowInside && !isDrivingNow && ch.mode !== 'in_uber') {
             for (const atm of mapAtmsRef.current) {
-              if (Math.hypot(ch.x - atm.x, ch.y - atm.y) < 76) {
+              if (Math.hypot(ch.x - atm.x, ch.y - atm.y) < 76 * proxDistScaleLoop) {
                 foundAtm = atm;
                 break;
               }
@@ -19130,7 +19480,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           let foundFriend: FriendHangoutSpotSpec | null = null;
           if (!isNowInside && !isDrivingNow && ch.mode !== 'in_uber') {
             for (const spot of FRIEND_HANGOUT_SPOTS) {
-              if (Math.hypot(ch.x - spot.x, ch.y - spot.y) < 88) {
+              if (Math.hypot(ch.x - spot.x, ch.y - spot.y) < 88 * proxDistScaleLoop) {
                 foundFriend = spot;
                 break;
               }
@@ -19144,7 +19494,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           let foundPed: LivePedestrianNpc | null = null;
           if (!isNowInside && !isDrivingNow && ch.mode !== 'in_uber' && ch.mode !== 'in_bus') {
             for (const ped of pedestriansRef.current) {
-              if (Math.hypot(ch.x - ped.x, ch.y - ped.y) < 70) {
+              if (Math.hypot(ch.x - ped.x, ch.y - ped.y) < 70 * proxDistScaleLoop) {
                 foundPed = ped;
                 break;
               }
@@ -19157,7 +19507,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           // 3g-cw. Nearby Signalized Crosswalk Push-Button (on foot)
           const foundCwBtn =
             !isNowInside && !isDrivingNow && ch.mode !== 'in_uber' && ch.mode !== 'in_bus' && ch.mode !== 'in_train'
-              ? findNearestCrosswalkPushButton(ch.x, ch.y, 95)
+              ? findNearestCrosswalkPushButton(ch.x, ch.y, 95 * proxDistScaleLoop)
               : null;
           nearbyCrosswalkButtonPosRef.current = foundCwBtn
             ? { x: foundCwBtn.buttonX, y: foundCwBtn.buttonY }
@@ -19168,7 +19518,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           let foundBusStop: CityBusStop | null = null;
           if (!isNowInside && !isDrivingNow && ch.mode !== 'in_uber' && ch.mode !== 'in_bus' && ch.mode !== 'in_train') {
             for (const bStop of CITY_BUS_STOPS) {
-              if (Math.hypot(ch.x - bStop.shelterPos.x, ch.y - bStop.shelterPos.y) < 92) {
+              if (Math.hypot(ch.x - bStop.shelterPos.x, ch.y - bStop.shelterPos.y) < 92 * proxDistScaleLoop) {
                 foundBusStop = bStop;
                 break;
               }
@@ -19187,7 +19537,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             ch.mode !== 'in_uber' &&
             ch.mode !== 'in_bus' &&
             ch.mode !== 'in_train'
-              ? getNearestIntercityStop(ch.x, ch.y, 130)
+              ? getNearestIntercityStop(ch.x, ch.y, 130 * proxDistScaleLoop)
               : null;
           nearbyIntercityStopIdRef.current = foundIntercityStop?.id ?? null;
           nearbyIntercityStopPosRef.current = foundIntercityStop
@@ -19200,7 +19550,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           // 3h-rail. Nearby PKP Railway Station (platform or entrance) + Live Boardable Train on Platform
           const foundRailStation =
             !isNowInside && !isDrivingNow && ch.mode !== 'in_uber' && ch.mode !== 'in_bus' && ch.mode !== 'in_train'
-              ? getNearestRailwayStation(ch.x, ch.y, 440)
+              ? getNearestRailwayStation(ch.x, ch.y, 440 * proxDistScaleLoop)
               : null;
           nearbyRailStationPosRef.current = foundRailStation
             ? {
@@ -19225,7 +19575,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             const smBoard = smoothClockRef.current.smoothMin;
             const wholeBoardM = Math.floor(smBoard);
             const liveTrainsNow = getAllLiveTrainSnapshots(wholeBoardM, smBoard - wholeBoardM);
-            let bestDist = 175;
+            let bestDist = 175 * proxDistScaleLoop;
             for (const lt of liveTrainsNow) {
               if (!lt.spec.isPassenger || lt.status !== 'at_station' || !lt.currentStation) continue;
               for (const car of lt.cars) {
@@ -19353,7 +19703,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           ) {
             const ownPos = getOwnCarWorldPos(saveRef.current);
             const distToOwnCar = Math.hypot(ch.x - ownPos.x, ch.y - ownPos.y);
-            isNearOwn = distToOwnCar < 92;
+            isNearOwn = distToOwnCar < 92 * proxDistScaleLoop;
 
             // Real Keyless Go proximity detection (only outdoors on foot and only if car actually has Keyless & legal key)
             if (ch.mode === 'free_roam' && !isNowInside && !isPrisonWorldNow && !isInsideAnyBuildingNow) {
@@ -19442,7 +19792,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               uberRef.current.active &&
               uberRef.current.isChauffeurRide &&
               (uberRef.current.speed ?? 0) <= 25 &&
-              Math.hypot(ch.x - uberRef.current.x, ch.y - uberRef.current.y) < 98
+              Math.hypot(ch.x - uberRef.current.x, ch.y - uberRef.current.y) < 98 * proxDistScaleLoop
           );
           nearChauffeurCarRef.current = isNearChauffeurNow;
           setNearChauffeurCar((prev) => (prev === isNearChauffeurNow ? prev : isNearChauffeurNow));
@@ -19630,9 +19980,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       const chH = container.clientHeight;
       if (cw <= 0 || chH <= 0) return;
 
-      const qMeta = getSceneryQualityMeta(generalSettingsRef.current.sceneryQuality);
+      const gs = generalSettingsRef.current;
+      const qMeta = getSceneryQualityMeta(gs.sceneryQuality);
       const rawDpr = window.devicePixelRatio || 1;
-      const dpr = Math.max(0.6, Math.min(rawDpr * qMeta.dprMultiplier, qMeta.maxDpr));
+      const resScale = Math.max(0.5, Math.min(1, (gs.resolutionScalePct || 100) / 100));
+      const dpr = Math.max(0.45, Math.min(rawDpr * qMeta.dprMultiplier, qMeta.maxDpr) * resScale);
       const targetW = Math.round(cw * dpr);
       const targetH = Math.round(chH * dpr);
       if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -19642,6 +19994,37 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
+
+      // Install lightweight shadowBlur guard once per context so disabling shadows/glow skips all 400+ blur passes
+      if (!shadowGuardInstalledRef.current.has(ctx)) {
+        shadowGuardInstalledRef.current.add(ctx);
+        try {
+          const protoDesc = Object.getOwnPropertyDescriptor(
+            CanvasRenderingContext2D.prototype,
+            'shadowBlur'
+          );
+          if (protoDesc && protoDesc.set && protoDesc.get) {
+            const origSet = protoDesc.set;
+            const origGet = protoDesc.get;
+            Object.defineProperty(ctx, 'shadowBlur', {
+              configurable: true,
+              enumerable: true,
+              get() {
+                return origGet.call(this);
+              },
+              set(val: number) {
+                origSet.call(this, generalSettingsRef.current.disableShadowsGlow ? 0 : val);
+              },
+            });
+          }
+        } catch {
+          // ignore if browser disallows instance shadowing
+        }
+      }
+      if (gs.disableShadowsGlow) {
+        ctx.shadowBlur = 0;
+      }
+      ctx.imageSmoothingEnabled = !gs.disableImageSmoothing;
 
       const nowMs = realNowMs;
       const nowSec = simNowSec;
@@ -19856,13 +20239,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             cannabisIntensity: cannabisCi,
             cannabisExpr: exprState.type,
             cannabisExprProgress: exprProg,
+            heldItemKind: getHeldScenarioItemInfo(sNow)?.visualKind ?? null,
           },
           prisonState: getPrisonState(sNow),
           nearbyInmateId: nearbyInmateIdRef.current,
           selectedInmateId: selectedInmateIdRef.current,
           nearCellBed: nearPrisonBedRef.current,
-          cannabisVisual: cannabisCanvasVisual,
-          amphetamineIntensity: amphIntensity,
+          cannabisVisual: gs.disablePostProcessing ? undefined : cannabisCanvasVisual,
+          amphetamineIntensity: gs.disablePostProcessing ? 0 : amphIntensity,
         });
         // Project prison inmate & cell bed anchors for on-object chips
         if (!isPip && (prisonInmatePosRef.current || prisonBedPosRef.current)) {
@@ -20340,7 +20724,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         }
         worldParticlesRef.current = aliveParticles;
       }
-      if (skidMarksRef.current.length > 0) {
+      if (gs.reduceParticlesAndSkids) {
+        if (worldParticlesRef.current.length > 20) {
+          worldParticlesRef.current = worldParticlesRef.current.slice(-20);
+        }
+        if (skidMarksRef.current.length > 0) {
+          skidMarksRef.current = [];
+        }
+      } else if (skidMarksRef.current.length > 0) {
         const fadeDt = Math.min(0.05, frameDt) * 0.045;
         skidMarksRef.current = skidMarksRef.current
           .map((sk) => ({ ...sk, alpha: sk.alpha - fadeDt }))
@@ -20358,7 +20749,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         nowSec,
         nowMs,
         lighting,
-        weather: renderWeatherNow,
+        weather: gs.disableWeatherEffects ? undefined : renderWeatherNow,
         propertyId: getRealEstateState(sNow).propertyId,
         player: (() => {
           const liveAppearance = getPlayerAppearance(sNow);
@@ -20410,6 +20801,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             cannabisIntensity: cannabisCi,
             cannabisExpr: exprState.type,
             cannabisExprProgress: exprProg,
+            heldItemKind: getHeldScenarioItemInfo(sNow)?.visualKind ?? null,
           };
         })(),
         parkedCars: parkedCarsRef.current,
@@ -20452,7 +20844,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         },
         uber: (() => {
           const curUbRender = uberRef.current;
-          if (!curUbRender.active || !curUbRender.isChauffeurRide || !curUbRender.playerCarId) {
+          if (
+            !curUbRender.active ||
+            (!curUbRender.isChauffeurRide && !curUbRender.isPartnerOwnCarRide) ||
+            !curUbRender.playerCarId
+          ) {
             return curUbRender;
           }
           const chfCfg = sNow.customVehicleScenery?.[curUbRender.playerCarId];
@@ -20467,7 +20863,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           };
         })(),
         playerVehicle:
-          ownedCar && ownPos
+          ownedCar &&
+          ownPos &&
+          !(
+            uberRef.current.active &&
+            uberRef.current.isPartnerOwnCarRide &&
+            uberRef.current.playerCarId === ownedCar.id
+          )
             ? (() => {
                 const keyCfgNow = normalizeCarKeySettings(sNow.carKeySettings);
                 const pulse = keyFobBlinkerPulseRef.current;
@@ -20731,7 +21133,20 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             (p) => p.isDatingNpc && p.datingProfileId === ac.profileId
           );
           if (!compPed) return null;
-          return { x: compPed.x, y: compPed.y, mode: ac.mode };
+          const compProfileNow = getDatingProfileById(
+            ac.profileId,
+            sNow.datingPortal?.extraSeed ?? 0
+          );
+          return {
+            x: compPed.x,
+            y: compPed.y,
+            mode: ac.mode,
+            playerAngle: player.angle,
+            isMoving: player.isMoving,
+            walkPhase: player.walkPhase,
+            partnerSkinHex: compProfileNow?.avatarPalette?.skin,
+            partnerShirtHex: compProfileNow?.avatarPalette?.outfit,
+          };
         })(),
         activeHomeKey: resolveActiveHomeKey(sNow),
         accessibleHomeBuildingIds: renderAccessibleHomeIds,
@@ -20741,7 +21156,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         nearbyBusinessPlotId: nearbyBusinessPlotIdRef.current,
         customPropertiesState: sNow.customProperties,
         nearbyCustomPlotId: nearbyCustomPlotIdRef.current,
-        cannabisVisual: cannabisCanvasVisual,
+        cannabisVisual: gs.disablePostProcessing ? undefined : cannabisCanvasVisual,
         amphetamineIntensity: amphIntensity,
         inpostParcels: (() => {
           const inp = getInteractiveJobsState(sNow).inpost;
@@ -20842,19 +21257,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         activeForestName: activeForestNameRef.current,
       };
       const lukRenderSess = mordLukSessionRef.current;
-      const isDrivingCockpit3D =
-        !isPip &&
-        (Boolean(lukRenderSess) ||
-          (sceneryCameraModeRef.current === 'cockpit_3d' &&
-            (player.mode === 'manual_drive' || player.mode === 'auto_drive') &&
-            Boolean(drv)));
+      const isDrivingCockpit3D = false;
 
-      const isSeatedPassenger3D =
-        !isPip &&
-        !lukRenderSess &&
-        sceneryCameraModeRef.current === 'cockpit_3d' &&
-        ((player.mode === 'in_uber' && uberRef.current.active) ||
-          (player.mode === 'car_passenger' && Boolean(passengerCarContextRef.current)));
+      const isSeatedPassenger3D = false;
 
       const passenger3DPose = (() => {
         if (!isSeatedPassenger3D) return null;
@@ -20927,10 +21332,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         if (passenger3DPose && !lukRenderSess && !drv) {
           renderLiveWorldCockpit3D(worldRenderArgs, {
             ...passenger3DPose,
-            cameraZoom: vehicleCamRef.current.zoom,
-            cameraHeightOffset: vehicleCamRef.current.heightOffset,
-            cameraDistOffset: vehicleCamRef.current.distanceOffset,
-            cameraPitchDeg: vehicleCamRef.current.pitchDeg,
+            cameraZoom: 1,
+            cameraHeightOffset: 0,
+            cameraDistOffset: 0,
+            cameraPitchDeg: 0,
             customTopDownImg: null,
             customTopDownRotationDeg: 0,
             mordExamCheckpoint: null,
@@ -20970,7 +21375,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 drv!.speedKmh > getRoadZoneInfoAtPoint(drv!.x, drv!.y).speedLimitKmh + 8,
               isMoto: Boolean((raceTrackSessionRef.current?.rentalCar ?? activeOwnedCarRef.current)?.motoSpec),
               motoCategory: (raceTrackSessionRef.current?.rentalCar ?? activeOwnedCarRef.current)?.motoSpec?.motoCategory,
-              cameraViewMode: vehicleCamRef.current.viewMode,
+              cameraViewMode: 'exterior' as const,
               playerCarPaintHex: (raceTrackSessionRef.current?.rentalCar ?? activeOwnedCarRef.current)?.config.paintHex,
               playerCarIsTruck: Boolean(
                 !raceTrackSessionRef.current?.rentalCar &&
@@ -21038,10 +21443,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
         renderLiveWorldCockpit3D(worldRenderArgs, {
           ...camPose,
-          cameraZoom: vehicleCamRef.current.zoom,
-          cameraHeightOffset: vehicleCamRef.current.heightOffset,
-          cameraDistOffset: vehicleCamRef.current.distanceOffset,
-          cameraPitchDeg: vehicleCamRef.current.pitchDeg,
+          cameraZoom: 1,
+          cameraHeightOffset: 0,
+          cameraDistOffset: 0,
+          cameraPitchDeg: 0,
           customTopDownImg: lukRenderSess
             ? null
             : worldRenderArgs.playerVehicle?.customTopDownImg ?? null,
@@ -21054,7 +21459,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           mordExamCheckpoint,
         });
 
-        if (lukRenderSess || vehicleCamRef.current.viewMode === 'cockpit') {
+        const mirrorsMode = gs.cockpitMirrorsMode;
+        const shouldDrawMirrors =
+          mirrorsMode === 'full' ||
+          (mirrorsMode === 'eco' && mirrorFrameCounterRef.current++ % 3 === 0);
+        if (false && shouldDrawMirrors) {
           const mirrorTraffic = trafficCarsRef.current
             .filter((tc) => Math.hypot(tc.x - camPose.x, tc.y - camPose.y) <= 560)
             .map((tc) => ({
@@ -21119,7 +21528,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
       } else {
         renderLiveWorldCanvas(worldRenderArgs);
       }
-      runAmphetaminePostLayer();
+      if (!gs.disablePostProcessing) {
+        runAmphetaminePostLayer();
+      }
     };
 
     const computeLiveSceneTimeScales = (
@@ -21474,10 +21885,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
   const wasDrivingModeRef = useRef<boolean>(initialDrivingActive);
   useEffect(() => {
-    if (isDrivingMode && !wasDrivingModeRef.current) {
-      setSceneryCameraMode('cockpit_3d');
-      sceneryCameraModeRef.current = 'cockpit_3d';
-    } else if (!isDrivingMode && wasDrivingModeRef.current) {
+    if (!isDrivingMode && wasDrivingModeRef.current) {
       setCameraPanelOpen(false);
     }
     wasDrivingModeRef.current = isDrivingMode;
@@ -21720,9 +22128,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         : isInUberMode
           ? uberRef.current.isChauffeurRide
             ? 'U szofera'
-            : uberRef.current.isPartnerRide
-              ? 'Z partnerką'
-              : 'W Uberze'
+            : uberRef.current.isFamilyRide
+              ? 'Z rodziną'
+              : uberRef.current.isPartnerRide
+                ? 'Z partnerką'
+                : 'W Uberze'
           : isDrivingMode
             ? 'W aucie'
             : characterLocation === 'inside'
@@ -21821,8 +22231,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
   // (Highway driving unified into LiveSceneView)
 
   const homeOrdersSummary = getOnlineOrderStatusSummary(save);
-  const isCompactCockpitDriving =
-    !inPrison && (Boolean(mordLukHud) || (isDrivingMode && sceneryCameraMode === 'cockpit_3d'));
+  const isCompactCockpitDriving = !inPrison && Boolean(mordLukHud);
 
   const getMinimapSnapshot = () => {
     const lukSess = mordLukSessionRef.current;
@@ -24017,9 +24426,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   : isInUberMode
                     ? uberRef.current.isChauffeurRide
                       ? '🎩'
-                      : uberRef.current.isPartnerRide
-                        ? '❤️'
-                        : '🚕'
+                      : uberRef.current.isFamilyRide
+                        ? '👨‍👩‍👧'
+                        : uberRef.current.isPartnerRide
+                          ? '❤️'
+                          : '🚕'
                     : characterLocation === 'inside'
                       ? '🏠'
                       : '🏙️'}
@@ -24032,9 +24443,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 : isInUberMode
                   ? uberRef.current.isChauffeurRide
                     ? 'Auto szofera'
-                    : uberRef.current.isPartnerRide
-                      ? uberRef.current.partnerName || 'Podwózka'
-                      : 'Uber'
+                    : uberRef.current.isFamilyRide
+                      ? uberRef.current.familyDriverLabel || 'Auto rodzinne'
+                      : uberRef.current.isPartnerRide
+                        ? uberRef.current.partnerName || 'Podwózka'
+                        : 'Uber'
                   : isDrivingMode
                     ? 'W aucie'
                     : activeInteriorBuilding
@@ -24339,9 +24752,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   const res = performRomanticAction(saveRef.current, p.id, actionId);
                   saveRef.current = res.nextState;
                   onUpdateSave(res.nextState);
-                  showToast(res.accepted ? 'ok' : 'err', res.reactionText);
+                  if (actionId === 'end_meetup') {
+                    setCompanionMenuOpen(false);
+                  } else {
+                    showToast(res.accepted ? 'ok' : 'err', res.reactionText);
+                  }
                 }}
-                className={`rounded-lg px-2.5 py-1.5 text-[10.5px] font-bold text-left cursor-pointer transition-colors ${
+                className={`rounded-lg px-2 py-1.5 text-[10px] font-bold text-left cursor-pointer transition-colors ${
                   highlight
                     ? 'bg-rose-600/90 hover:bg-rose-500 text-white border border-rose-400/70'
                     : 'bg-white/8 hover:bg-white/16 text-rose-50 border border-white/12'
@@ -24350,6 +24767,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 {label}
               </button>
             );
+
+            const matchNow = dpLive.matches.find((m) => m.profileId === p.id);
+            const isGoldDiggerNow = Boolean(
+              matchNow && isExploitativeMoneySeeker(p, matchNow)
+            );
+            const pendingWishNow = matchNow?.pendingMaterialWish ?? null;
+            const specByCat = (cat: 'sweet' | 'pleasant' | 'sexy') =>
+              DATING_ROMANTIC_ACTION_SPECS.filter((a) => a.category === cat);
 
             return (
               <div className={`pointer-events-auto absolute ${topPosClass} z-40 flex flex-col items-start gap-1.5`}>
@@ -24394,7 +24819,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
                 {/* Openable Menu with all Girlfriend / Partner interactions */}
                 {companionMenuOpen && (
-                  <div className="w-[min(88vw,310px)] max-h-[66vh] overflow-y-auto rounded-2xl border border-rose-400/65 bg-slate-950/95 backdrop-blur-xl p-2.5 shadow-2xl text-white space-y-2">
+                  <div className="w-[min(90vw,330px)] max-h-[68vh] overflow-y-auto rounded-2xl border border-rose-400/65 bg-slate-950/95 backdrop-blur-xl p-2.5 shadow-2xl text-white space-y-2.5">
                     <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2">
                       <div className="min-w-0">
                         <p className="text-[11px] font-extrabold text-rose-100 truncate">
@@ -24424,10 +24849,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                               saveRef.current = next;
                               onUpdateSave(next);
                               setCompanionMenuOpen(false);
-                              showToast('ok', `Pożegnałeś się z ${p.name}.`);
                             }}
                             className="rounded-lg bg-white/10 hover:bg-rose-600/80 px-2 py-1 text-[10px] font-bold text-rose-100 cursor-pointer"
-                            title="Pożegnaj się"
+                            title="Pożegnaj się (przywołanie pojawi się w aplikacji)"
                           >
                             👋 Pożegnaj
                           </button>
@@ -24443,30 +24867,136 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       </div>
                     </div>
 
+                    {/* Highlighted Intense Arousal Button */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = performRomanticAction(saveRef.current, p.id, 'intense_arousal');
+                        saveRef.current = res.nextState;
+                        onUpdateSave(res.nextState);
+                        showToast(res.accepted ? 'ok' : 'err', res.reactionText);
+                      }}
+                      className="w-full rounded-xl border border-rose-400/80 bg-gradient-to-r from-rose-600 via-pink-600 to-fuchsia-600 hover:brightness-110 px-3 py-2 text-left text-white shadow-lg cursor-pointer transition-all"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
+                        <span>🔥 Długie i mocne podniecenie</span>
+                        <span className="text-[10px] font-bold text-rose-100">💦 +55 Chemia</span>
+                      </div>
+                      <p className="text-[9.5px] text-rose-100/90 mt-0.5">
+                        Wywołaj intensywną falę podniecenia i motylków w brzuchu
+                      </p>
+                    </button>
+
+                    {/* Exploitative Material Wish / Gold-Digger Seduction Box */}
+                    {isGoldDiggerNow && (
+                      <div className="rounded-xl border border-amber-400/60 bg-amber-950/35 p-2 space-y-1.5">
+                        {pendingWishNow ? (
+                          <>
+                            <div className="flex items-center justify-between text-[10.5px] font-extrabold text-amber-200">
+                              <span>{pendingWishNow.emoji} {pendingWishNow.label}</span>
+                              <span className="font-mono">{pendingWishNow.costPln} zł</span>
+                            </div>
+                            <p className="text-[9.5px] italic text-amber-100/85 leading-snug">
+                              „{pendingWishNow.seductivePitch}”
+                            </p>
+                            <div className="grid grid-cols-3 gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = fulfillMaterialWish(saveRef.current, p.id, 'bank');
+                                  saveRef.current = res.nextState;
+                                  onUpdateSave(res.nextState);
+                                  showToast(res.paid ? 'ok' : 'err', res.feedback);
+                                }}
+                                className="rounded-lg bg-rose-600 hover:bg-rose-500 py-1 text-[9.5px] font-bold text-white cursor-pointer"
+                              >
+                                Spełnij (Konto)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = fulfillMaterialWish(saveRef.current, p.id, 'cash');
+                                  saveRef.current = res.nextState;
+                                  onUpdateSave(res.nextState);
+                                  showToast(res.paid ? 'ok' : 'err', res.feedback);
+                                }}
+                                className="rounded-lg bg-amber-600 hover:bg-amber-500 py-1 text-[9.5px] font-bold text-white cursor-pointer"
+                              >
+                                Gotówka
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = declineMaterialWish(saveRef.current, p.id);
+                                  saveRef.current = res.nextState;
+                                  onUpdateSave(res.nextState);
+                                  showToast('err', res.feedback);
+                                }}
+                                className="rounded-lg bg-white/10 hover:bg-white/20 py-1 text-[9.5px] font-bold text-slate-200 cursor-pointer"
+                              >
+                                Odmów
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = triggerExploitativeSeduction(saveRef.current, p.id);
+                              saveRef.current = res.nextState;
+                              onUpdateSave(res.nextState);
+                              showToast('ok', res.feedback);
+                            }}
+                            className="w-full rounded-lg bg-gradient-to-r from-amber-500 to-rose-500 hover:brightness-110 py-1.5 px-2 text-[10px] font-extrabold text-white cursor-pointer"
+                          >
+                            💎 Spytaj na co ma dziś ochotę (uwodzi Cię)
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Sweet & Tender */}
                     <div className="space-y-1">
-                      <p className="text-[9.5px] font-bold uppercase tracking-wider text-rose-300/80">
-                        Rozmowa i bliskość
+                      <p className="text-[9.5px] font-bold uppercase tracking-wider text-pink-300/90">
+                        Słodkie i czułe 🫶
                       </p>
                       <div className="grid grid-cols-2 gap-1.5">
-                        {actBtn('nice_talk', '💬 Miła rozmowa')}
-                        {actBtn('compliment', '😊 Komplementy')}
-                        {actBtn('pet_names', '🥰 Mów zdrobniale')}
-                        {comp?.mode === 'holding_hands'
-                          ? actBtn('release_hands', '✋ Puść rękę')
-                          : actBtn('hold_hands', '🤝 Złap za rękę')}
-                        {actBtn('hug', '🤗 Przytul')}
-                        {actBtn('touch_leg', '🦵 Złap za nogę', true)}
-                        {actBtn('touch_her', '✨ Dotykaj ją', true)}
-                        {actBtn('caress', '💞 Pomiziaj', true)}
-                        {actBtn('kiss_cheek', '😘 W policzek')}
-                        {actBtn('kiss', '💋 Pocałuj', true)}
-                        {actBtn('couple_selfie', '🤳 Wspólne selfie')}
+                        {specByCat('sweet').map((act) => {
+                          if (act.id === 'hold_hands' && comp?.mode === 'holding_hands') {
+                            return actBtn('release_hands', '✋ Puść rękę');
+                          }
+                          return actBtn(act.id, `${act.emoji} ${act.shortLabel}`);
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Pleasant & Cozy */}
+                    <div className="space-y-1 border-t border-white/10 pt-2">
+                      <p className="text-[9.5px] font-bold uppercase tracking-wider text-amber-300/90">
+                        Miłe i przyjemne ✨
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {specByCat('pleasant').map((act) =>
+                          actBtn(act.id, `${act.emoji} ${act.shortLabel}`)
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Sexy & Seductive */}
+                    <div className="space-y-1 border-t border-white/10 pt-2">
+                      <p className="text-[9.5px] font-bold uppercase tracking-wider text-rose-400">
+                        Seksowne i uwodzące 💋
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {specByCat('sexy').map((act) =>
+                          actBtn(act.id, `${act.emoji} ${act.shortLabel}`, true)
+                        )}
                       </div>
                     </div>
 
                     <div className="space-y-1 border-t border-white/10 pt-2">
                       <p className="text-[9.5px] font-bold uppercase tracking-wider text-sky-300/80">
-                        Przejażdżka i wyjścia
+                        Przejażdżka, auto i wyjścia
                       </p>
                       <div className="grid grid-cols-2 gap-1.5">
                         {!comp?.inVehicle ? (
@@ -24475,9 +25005,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                             onClick={() => {
                               handleTakeGirlfriendOnCarRide(p.id);
                             }}
-                            className="rounded-lg bg-sky-600/85 hover:bg-sky-500 px-2.5 py-1.5 text-[10.5px] font-bold text-white text-left cursor-pointer"
+                            className="rounded-lg bg-sky-600/85 hover:bg-sky-500 px-2.5 py-1.5 text-[10px] font-bold text-white text-left cursor-pointer"
                           >
-                            🚗 Na przejażdżkę
+                            🚗 Zabierz na przejażdżkę
                           </button>
                         ) : (
                           <button
@@ -24489,17 +25019,24 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                               }
                               handleExitOwnCar();
                             }}
-                            className="rounded-lg bg-sky-700/85 hover:bg-sky-600 px-2.5 py-1.5 text-[10.5px] font-bold text-white text-left cursor-pointer"
+                            className="rounded-lg bg-sky-700/85 hover:bg-sky-600 px-2.5 py-1.5 text-[10px] font-bold text-white text-left cursor-pointer"
                           >
                             🚶 Wysiądź razem
                           </button>
                         )}
                         <button
                           type="button"
-                          onClick={() => handleRequestGirlfriendRide(p.id)}
-                          className="rounded-lg bg-rose-600/85 hover:bg-rose-500 px-2.5 py-1.5 text-[10.5px] font-bold text-white text-left cursor-pointer"
+                          onClick={() => handleRequestPartnerDriveOwnCar(p.id)}
+                          className="rounded-lg bg-indigo-600/90 hover:bg-indigo-500 px-2.5 py-1.5 text-[10px] font-bold text-white text-left cursor-pointer"
                         >
-                          🚙 Poproś o podwózkę
+                          🚘 Niech prowadzi moje auto
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRequestGirlfriendRide(p.id)}
+                          className="rounded-lg bg-rose-600/85 hover:bg-rose-500 px-2.5 py-1.5 text-[10px] font-bold text-white text-left cursor-pointer"
+                        >
+                          🚙 Poproś o podwózkę jej autem
                         </button>
                         <button
                           type="button"
@@ -24513,7 +25050,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                               setOpenDatingHomeModal(true);
                             }
                           }}
-                          className="rounded-lg bg-fuchsia-600/85 hover:bg-fuchsia-500 px-2.5 py-1.5 text-[10.5px] font-bold text-white text-left cursor-pointer"
+                          className="rounded-lg bg-fuchsia-600/85 hover:bg-fuchsia-500 px-2.5 py-1.5 text-[10px] font-bold text-white text-left cursor-pointer"
                         >
                           🏠 Zaproś do domu
                         </button>
@@ -24534,7 +25071,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                                 `Wyjdź na dwór — ${p.name} pójdzie obok Ciebie za rękę!`
                               );
                             }}
-                            className="col-span-2 rounded-lg bg-emerald-600/85 hover:bg-emerald-500 px-2.5 py-1.5 text-[10.5px] font-bold text-white text-left cursor-pointer"
+                            className="col-span-2 rounded-lg bg-emerald-600/85 hover:bg-emerald-500 px-2.5 py-1.5 text-[10px] font-bold text-white text-left cursor-pointer"
                           >
                             🚶 Spacer razem za rękę
                           </button>
@@ -24546,7 +25083,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                               setCompanionMenuOpen(false);
                               setOpenFamilyPanelModal(true);
                             }}
-                            className="col-span-2 rounded-lg bg-amber-500/90 hover:bg-amber-400 px-2.5 py-1.5 text-[10.5px] font-bold text-slate-950 text-left cursor-pointer"
+                            className="col-span-2 rounded-lg bg-amber-500/90 hover:bg-amber-400 px-2.5 py-1.5 text-[10px] font-bold text-slate-950 text-left cursor-pointer"
                           >
                             👶 Dzieci i rodzina ({kidsCount})
                           </button>
@@ -24823,416 +25360,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           </div>
         )}
 
-        {/* First-person Car Interior Cockpit Overlay (Steering wheel, hood, live mirrors, wipers) when Cockpit 3D or MORD Exam is active */}
-        {!inPrison && (Boolean(mordLukHud) || (isDrivingMode && activeDrivenCar && sceneryCameraMode === 'cockpit_3d')) && (() => {
-          if (mordLukHud) {
-            const examSpeed = mordLukHud.speedKmh;
-            const examRpm = mordLukHud.reversing
-              ? 1450 + Math.min(2600, examSpeed * 95)
-              : 850 + Math.min(4800, examSpeed * 82);
-            const examGear = mordLukHud.reversing
-              ? 'R'
-              : examSpeed < 2
-                ? 'N'
-                : examSpeed < 18
-                  ? '1'
-                  : examSpeed < 34
-                    ? '2'
-                    : '3';
-            return (
-              <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
-                <DriverCockpitOverlay
-                  car={mordLukHud.examVehicle}
-                  cockpit3DLayout
-                  cameraViewMode="cockpit"
-                  cameraZoom={vehicleCamSettings.zoom}
-                  cameraHeightOffset={vehicleCamSettings.heightOffset}
-                  cameraDistOffset={vehicleCamSettings.distanceOffset}
-                  cameraPitchDeg={vehicleCamSettings.pitchDeg}
-                  speedKmh={examSpeed}
-                  rpm={examRpm}
-                  maxRpm={6500}
-                  gear={examGear}
-                  steerAngleDeg={mordLukHud.steerDeg}
-                  driveMode="normal"
-                  roadType="city"
-                  destinationLabel={
-                    mordLukHud.stage === 'city_route'
-                      ? mordLukHud.routeWaypointLabel
-                      : 'Plac Manewrowy WORD'
-                  }
-                  distanceKm={mordLukHud.examVehicle.mileageKm ?? 18420}
-                  remainingKm={
-                    mordLukHud.stage === 'city_route'
-                      ? Math.max(0.05, Math.round((mordLukHud.distanceToCheckpointM / 1000) * 100) / 100)
-                      : null
-                  }
-                  fuelLitersUsed={0}
-                  fuelPct={100}
-                  engineTempC={90}
-                  gearbox={mordLukHud.reversing ? 'R' : 'D'}
-                  headlightsMode="low"
-                  braking={mordLukHud.braking}
-                  gasPressed={mordLukHud.gasPressed}
-                  speedLimitKmh={
-                    mordLukHud.stage === 'city_route' ? mordLukHud.routeLimitKmh : 30
-                  }
-                  isNight={currentLighting.phase !== 'day'}
-                  lightingPhase={currentLighting.phase}
-                  wiperMode={wiperMode}
-                  rainIntensity={currentWeather.rainIntensity}
-                  snowIntensity={currentWeather.snowIntensity}
-                  engineRunning={true}
-                  leftMirrorCanvasRef={leftMirrorCanvasRef}
-                  centerMirrorCanvasRef={centerMirrorCanvasRef}
-                  rightMirrorCanvasRef={rightMirrorCanvasRef}
-                  isMordExam={true}
-                />
-              </div>
-            );
-          }
-
-          if (!activeDrivenCar) return null;
-          const curBrandMode =
-            brandSystem.modes.find((m) => m.id === activeModeId) || brandSystem.modes[0];
-          const adas = getCarAdasCapabilities(activeDrivenCar);
-          const badgeUpper = (driveHud.roadBadge || '').toUpperCase();
-          const cockpitRoadType: PolishRoadType =
-            badgeUpper.startsWith('A') || badgeUpper.startsWith('S')
-              ? 'highway'
-              : badgeUpper.startsWith('DK') || badgeUpper.startsWith('DW')
-                ? 'national'
-                : badgeUpper.includes('WIEŚ') || !driveHud.inBuiltUpArea
-                  ? 'village'
-                  : 'city';
-          const mappedDriveStyle: 'eco' | 'normal' | 'sport' =
-            curBrandMode?.style === 'eco' || curBrandMode?.style === 'sport'
-              ? curBrandMode.style
-              : 'normal';
-          return (
-            <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
-              <DriverCockpitOverlay
-                car={activeDrivenCar}
-                cockpit3DLayout
-                cameraViewMode={vehicleCamSettings.viewMode}
-                cameraZoom={vehicleCamSettings.zoom}
-                cameraHeightOffset={vehicleCamSettings.heightOffset}
-                cameraDistOffset={vehicleCamSettings.distanceOffset}
-                cameraPitchDeg={vehicleCamSettings.pitchDeg}
-                speedKmh={driveHud.speedKmh}
-                rpm={driveHud.rpm}
-                maxRpm={brandSystem.maxRpm}
-                gear={driveHud.gearLabel}
-                steerAngleDeg={driveHud.steerDeg}
-                driveMode={mappedDriveStyle}
-                roadType={cockpitRoadType}
-                destinationLabel={driveHud.destLabel || driveHud.streetName}
-                distanceKm={activeDrivenCar.mileageKm ?? 0}
-                remainingKm={null}
-                fuelLitersUsed={0}
-                fuelPct={activeDrivenCar.fuelPct ?? 100}
-                engineTempC={engineTempHud}
-                gearbox={gearbox}
-                onSelectGearbox={(g) => {
-                  carEngineAudio.unlockFromGesture();
-                  gearboxRef.current = g;
-                  setGearbox(g);
-                }}
-                headlightsMode={headlightsMode}
-                onCycleHeadlights={() => {
-                  const order: Array<'off' | 'drl' | 'low'> = adas.hasAutoLights
-                    ? ['drl', 'low']
-                    : ['off', 'drl', 'low'];
-                  const curIdx = order.indexOf(headlightsMode);
-                  const nextMode = order[(curIdx === -1 ? 0 : curIdx + 1) % order.length];
-                  headlightsModeRef.current = nextMode;
-                  setHeadlightsMode(nextMode);
-                }}
-                braking={driveHud.braking || driveHud.gear === 'P' || gearbox === 'P'}
-                gasPressed={keysRef.current.up}
-                speedLimitKmh={driveHud.speedLimitKmh}
-                isNight={currentLighting.phase !== 'day'}
-                lightingPhase={currentLighting.phase}
-                bsmLeft={driveHud.bsmLeft}
-                bsmRight={driveHud.bsmRight}
-                fotoradarAheadM={driveHud.fotoradarAheadM}
-                hasDriveModes={brandSystem.hasDriveModes}
-                brandModeLabel={
-                  brandSystem.hasDriveModes
-                    ? `${brandSystem.systemName}: ${curBrandMode?.label || 'Normal'}`
-                    : undefined
-                }
-                ambientHexOverride={brandSystem.hasDriveModes ? curBrandMode?.accentHex : null}
-                exhaustFlapsOpen={exhaustFlapsOpen}
-                engineRunning={engineRunning}
-                wiperMode={wiperMode}
-                rainIntensity={currentWeather.rainIntensity}
-                snowIntensity={currentWeather.snowIntensity}
-                policeBehind={driveHud.policeBehind || driveHud.patrolNearby}
-                onToggleEngine={handleToggleEngineLive}
-                onOpenInfotainment={() => setInfotainmentOpen(true)}
-                onCallRoadsideFuel={
-                  activeTrackRentalCar ? undefined : () => setOpenRoadsideFuelModal(true)
-                }
-                seatbeltFastened={seatbeltFastened}
-                seatbeltAction={seatbeltAction}
-                seatbeltProgressPct={seatbeltProgressPct}
-                onToggleSeatbelt={handleToggleSeatbelt}
-                leftMirrorCanvasRef={leftMirrorCanvasRef}
-                centerMirrorCanvasRef={centerMirrorCanvasRef}
-                rightMirrorCanvasRef={rightMirrorCanvasRef}
-                crashAlert={
-                  activeRoadAccident
-                    ? {
-                        title: 'WYPADEK',
-                        subtitle: ACCIDENT_SEVERITY_LABELS[activeRoadAccident.severity],
-                        immobilized: activeRoadAccident.damageState.immobilized,
-                      }
-                    : activeDrivenCar.damageState?.immobilized
-                      ? {
-                          title: 'WYPADEK',
-                          subtitle: 'Pojazd uszkodzony',
-                          immobilized: true,
-                        }
-                      : activeDrivenCar.damageState?.engineDisabled
-                        ? {
-                            title: 'AWARIA SILNIKA',
-                            subtitle: 'Wezwij pomoc drogową lub odholuj do warsztatu',
-                            immobilized: false,
-                          }
-                        : null
-                }
-                currentDate={save.currentDate}
-                passengerCompanion={(() => {
-                  const dpCockpit = ensureDatingPortalState(save);
-                  const compNow = dpCockpit.activeCompanion;
-                  if (!compNow?.active || !compNow.inVehicle) return null;
-                  if (compNow.vehicleCarId && compNow.vehicleCarId !== activeDrivenCar.id) return null;
-                  const pCockpit = getDatingProfileById(compNow.profileId, dpCockpit.extraSeed);
-                  if (!pCockpit) return null;
-                  const matchCockpit = dpCockpit.matches.find((m) => m.profileId === pCockpit.id);
-                  const avCockpit = getEffectiveNpcPhotos(dpCockpit, pCockpit)[0]?.url;
-                  return {
-                    name: pCockpit.name,
-                    roleLabel: getPartnerRoleLabel(pCockpit, matchCockpit?.stage),
-                    shirtHex: pCockpit.avatarPalette.outfit,
-                    headHex: pCockpit.avatarPalette.skin,
-                    avatarUrl: avCockpit,
-                    excited: arousalLevel >= 35,
-                  };
-                })()}
-                onToggleCompanionMenu={() => setCompanionMenuOpen((v) => !v)}
-                onOpenAddInterior={
-                  !activeTrackRentalCar
-                    ? () => handleOpenAddInteriorInCar(activeDrivenCar.id)
-                    : undefined
-                }
-                customCockpitPhotoUrl={(() => {
-                  void sceneryPhotosRev;
-                  const cfg =
-                    save.customVehicleScenery?.[activeDrivenCar.id] ??
-                    (activeDrivenCar.parentsVehicleId
-                      ? save.customVehicleScenery?.[activeDrivenCar.parentsVehicleId]
-                      : undefined);
-                  const media =
-                    getCachedVehicleSceneryMedia(activeDrivenCar.id) ??
-                    (activeDrivenCar.parentsVehicleId
-                      ? getCachedVehicleSceneryMedia(activeDrivenCar.parentsVehicleId)
-                      : undefined);
-                  const hasPhoto = Boolean(media?.cockpitDataUrl);
-                  if (!hasPhoto) return null;
-                  if (cfg && cfg.cockpitApplied === false && cfg.savedPermanentlyAt) return null;
-                  return media?.cockpitDataUrl ?? null;
-                })()}
-                customSceneryConfig={
-                  save.customVehicleScenery?.[activeDrivenCar.id] ??
-                  (activeDrivenCar.parentsVehicleId
-                    ? save.customVehicleScenery?.[activeDrivenCar.parentsVehicleId]
-                    : undefined) ??
-                  null
-                }
-                customMirrorLeftUrl={(() => {
-                  void sceneryPhotosRev;
-                  const media =
-                    getCachedVehicleSceneryMedia(activeDrivenCar.id) ??
-                    (activeDrivenCar.parentsVehicleId
-                      ? getCachedVehicleSceneryMedia(activeDrivenCar.parentsVehicleId)
-                      : undefined);
-                  return media?.mirrorLeftDataUrl ?? null;
-                })()}
-                customMirrorRightUrl={(() => {
-                  void sceneryPhotosRev;
-                  const media =
-                    getCachedVehicleSceneryMedia(activeDrivenCar.id) ??
-                    (activeDrivenCar.parentsVehicleId
-                      ? getCachedVehicleSceneryMedia(activeDrivenCar.parentsVehicleId)
-                      : undefined);
-                  return media?.mirrorRightDataUrl ?? null;
-                })()}
-                customMirrorCenterUrl={(() => {
-                  void sceneryPhotosRev;
-                  const media =
-                    getCachedVehicleSceneryMedia(activeDrivenCar.id) ??
-                    (activeDrivenCar.parentsVehicleId
-                      ? getCachedVehicleSceneryMedia(activeDrivenCar.parentsVehicleId)
-                      : undefined);
-                  return media?.mirrorCenterDataUrl ?? null;
-                })()}
-                customSteeringWheelUrl={(() => {
-                  void sceneryPhotosRev;
-                  const media =
-                    getCachedVehicleSceneryMedia(activeDrivenCar.id) ??
-                    (activeDrivenCar.parentsVehicleId
-                      ? getCachedVehicleSceneryMedia(activeDrivenCar.parentsVehicleId)
-                      : undefined);
-                  return media?.steeringWheelDataUrl ?? null;
-                })()}
-                customGaugeUrl={(() => {
-                  void sceneryPhotosRev;
-                  const media =
-                    getCachedVehicleSceneryMedia(activeDrivenCar.id) ??
-                    (activeDrivenCar.parentsVehicleId
-                      ? getCachedVehicleSceneryMedia(activeDrivenCar.parentsVehicleId)
-                      : undefined);
-                  return media?.gaugeClusterDataUrl ?? null;
-                })()}
-                customNaviUrl={(() => {
-                  void sceneryPhotosRev;
-                  const media =
-                    getCachedVehicleSceneryMedia(activeDrivenCar.id) ??
-                    (activeDrivenCar.parentsVehicleId
-                      ? getCachedVehicleSceneryMedia(activeDrivenCar.parentsVehicleId)
-                      : undefined);
-                  return media?.naviScreenDataUrl ?? null;
-                })()}
-              />
-            </div>
-          );
-        })()}
-
-        {/* First-person Passenger Interior View (Chauffeur, Own Car Passenger, Traffic Passenger, Uber/Partner) */}
-        {!inPrison &&
-          !mordLukHud &&
-          !isDrivingMode &&
-          sceneryCameraMode === 'cockpit_3d' &&
-          (charModeHud === 'in_uber' || charModeHud === 'car_passenger') &&
-          (() => {
-            void sceneryPhotosRev;
-            if (charModeHud === 'in_uber' && uberRef.current.active) {
-              const ub = uberRef.current;
-              const chfMedia =
-                ub.isChauffeurRide && ub.playerCarId
-                  ? getCachedVehicleSceneryMedia(ub.playerCarId)
-                  : undefined;
-              const chfCfg =
-                ub.isChauffeurRide && ub.playerCarId
-                  ? save.customVehicleScenery?.[ub.playerCarId]
-                  : undefined;
-              return (
-                <PassengerCabinOverlay
-                  carLabel={
-                    ub.isChauffeurRide
-                      ? ub.carLabel || 'Limuzyna VIP'
-                      : ub.isPartnerRide
-                        ? `Auto (${ub.partnerName || 'Partnerka'})`
-                        : 'Przejazd miejski'
-                  }
-                  seatId={uberSelectedSeat}
-                  driverName={
-                    ub.isChauffeurRide
-                      ? ub.chauffeurName || 'Twój szofer'
-                      : ub.isPartnerRide
-                        ? ub.partnerName || 'Partnerka'
-                        : 'Kierowca'
-                  }
-                  hasDriver={true}
-                  isChauffeur={Boolean(ub.isChauffeurRide)}
-                  isPartner={Boolean(ub.isPartnerRide)}
-                  speedKmh={Math.round((ub.speed ?? 0) * DRIVE_PX_TO_KMH)}
-                  destLabel={ub.destLabel || null}
-                  isNight={currentLighting.phase !== 'day'}
-                  paintHex={ub.paintHex || '#0f172a'}
-                  seatbeltFastened={seatbeltFastened}
-                  customCockpitPhotoUrl={
-                    chfMedia?.cockpitDataUrl &&
-                    (!chfCfg || chfCfg.cockpitApplied !== false || !chfCfg.savedPermanentlyAt)
-                      ? chfMedia.cockpitDataUrl
-                      : null
-                  }
-                  customSceneryConfig={chfCfg ?? null}
-                  customSteeringWheelUrl={chfMedia?.steeringWheelDataUrl ?? null}
-                  customGaugeUrl={chfMedia?.gaugeClusterDataUrl ?? null}
-                  customNaviUrl={chfMedia?.naviScreenDataUrl ?? null}
-                  onOpenAddInterior={
-                    ub.isChauffeurRide && ub.playerCarId
-                      ? () => handleOpenAddInteriorInCar(ub.playerCarId!)
-                      : undefined
-                  }
-                  onSwitchToTopDown={handleToggleSceneryCamera}
-                />
-              );
-            }
-            if (charModeHud === 'car_passenger' && passengerCarContext) {
-              const pCtx = passengerCarContext;
-              const ownCarObj =
-                pCtx.kind === 'own_car'
-                  ? (save.ownedCars || []).find((c) => c.id === pCtx.carId) ?? null
-                  : null;
-              const ownCarMedia =
-                pCtx.kind === 'own_car'
-                  ? getCachedVehicleSceneryMedia(pCtx.carId) ??
-                    (ownCarObj?.parentsVehicleId
-                      ? getCachedVehicleSceneryMedia(ownCarObj.parentsVehicleId)
-                      : undefined)
-                  : undefined;
-              const ownCarCfg =
-                pCtx.kind === 'own_car'
-                  ? save.customVehicleScenery?.[pCtx.carId] ??
-                    (ownCarObj?.parentsVehicleId
-                      ? save.customVehicleScenery?.[ownCarObj.parentsVehicleId]
-                      : undefined)
-                  : undefined;
-              const tCarLive =
-                pCtx.kind === 'traffic_car'
-                  ? trafficCarsRef.current.find((c) => c.id === pCtx.carId) ?? null
-                  : null;
-              return (
-                <PassengerCabinOverlay
-                  carLabel={`${pCtx.brand} ${pCtx.modelName}`}
-                  seatId={currentSeatId}
-                  driverName={pCtx.kind === 'own_car' ? 'Brak kierowcy' : 'Kierowca'}
-                  hasDriver={pCtx.kind === 'traffic_car' && !pCtx.canTakeDriverSeat}
-                  isChauffeur={false}
-                  isPartner={false}
-                  speedKmh={tCarLive ? Math.round(Math.abs(tCarLive.speed) * DRIVE_PX_TO_KMH) : 0}
-                  destLabel={activeForcedRide?.destination?.label || null}
-                  isNight={currentLighting.phase !== 'day'}
-                  paintHex={tCarLive?.paintHex || ownCarObj?.config.paintHex || '#1e293b'}
-                  seatbeltFastened={seatbeltFastened}
-                  customCockpitPhotoUrl={
-                    ownCarMedia?.cockpitDataUrl &&
-                    (!ownCarCfg || ownCarCfg.cockpitApplied !== false || !ownCarCfg.savedPermanentlyAt)
-                      ? ownCarMedia.cockpitDataUrl
-                      : null
-                  }
-                  customSceneryConfig={ownCarCfg ?? null}
-                  customSteeringWheelUrl={ownCarMedia?.steeringWheelDataUrl ?? null}
-                  customGaugeUrl={ownCarMedia?.gaugeClusterDataUrl ?? null}
-                  customNaviUrl={ownCarMedia?.naviScreenDataUrl ?? null}
-                  onOpenAddInterior={
-                    pCtx.kind === 'own_car'
-                      ? () => handleOpenAddInteriorInCar(pCtx.carId)
-                      : undefined
-                  }
-                  onSwitchToTopDown={handleToggleSceneryCamera}
-                />
-              );
-            }
-            return null;
-          })()}
-
-        {/* Floating Top Car Speedometer & Tachometer Cluster (Hidden in cockpit view because dashboard gauges are visible; ultra-compact pill in hood/exterior) */}
-        {!inPrison && !mordLukHud && isDrivingMode && activeDrivenCar && (sceneryCameraMode !== 'cockpit_3d' || vehicleCamSettings.viewMode !== 'cockpit' || driveHud.nonHomologatedOnPublicRoad) && (() => {
+        {/* 2D Top-Down driving camera active */}
+        {/* Floating Top Car Speedometer & Tachometer Cluster */}
+        {!inPrison && !mordLukHud && isDrivingMode && activeDrivenCar && (() => {
           const isDarkOutside = currentLighting.phase !== 'day';
           const lightsMissingViolation =
             (driveHud.inTunnel && headlightsMode !== 'low') ||
@@ -25240,13 +25370,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             (!driveHud.inTunnel && !isDarkOutside && headlightsMode === 'off');
           const curBrandMode =
             brandSystem.modes.find((m) => m.id === activeModeId) || brandSystem.modes[0];
-          const showCompactPill = sceneryCameraMode === 'cockpit_3d' && vehicleCamSettings.viewMode !== 'cockpit';
-          const tc = (
-            save.customVehicleScenery?.[activeDrivenCar.id] ??
-            (activeDrivenCar.parentsVehicleId
-              ? save.customVehicleScenery?.[activeDrivenCar.parentsVehicleId]
-              : undefined)
-          )?.topCluster;
+          const tc = getEffectiveSceneryConfig(activeDrivenCar)?.topCluster;
           const hasCustomTopCluster = Boolean(
             tc &&
               (Math.abs((tc.xPct ?? 50) - 50) >= 0.5 ||
@@ -25258,9 +25382,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               className={`pointer-events-none absolute z-26 flex flex-col items-center transition-all duration-150 ${
                 hasCustomTopCluster
                   ? ''
-                  : sceneryCameraMode === 'cockpit_3d'
-                    ? 'top-1.5 left-1/2 -translate-x-1/2 justify-center'
-                    : 'top-1 sm:top-1.5 left-1/2 -translate-x-1/2 justify-center'
+                  : 'top-1 sm:top-1.5 left-1/2 -translate-x-1/2 justify-center'
               }`}
               style={
                 hasCustomTopCluster && tc
@@ -25273,10 +25395,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   : undefined
               }
             >
-              {(sceneryCameraMode !== 'cockpit_3d' || showCompactPill) && (
+              {true && (
                 <TopCarSpeedometerCluster
                   car={activeDrivenCar}
-                  compactPillOnly={showCompactPill}
+                  compactPillOnly={false}
                   speedKmh={driveHud.speedKmh}
                   rpm={driveHud.rpm}
                   maxRpm={brandSystem.maxRpm}
@@ -25295,25 +25417,15 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   roadBadge={driveHud.roadBadge}
                   engineAudioMuted={engineAudioMuted}
                   onToggleEngineAudio={handleToggleEngineAudio}
-                  onClickSpeedLimit={
-                    sceneryCameraMode === 'cockpit_3d'
-                      ? () => {
-                          setSpeedLimitMenuOpen((o) => !o);
-                          setDriveStyleMenuOpen(false);
-                        }
-                      : undefined
-                  }
-                  selectedSpeedPresetKmh={
-                    sceneryCameraMode === 'cockpit_3d' ? customSpeedLimitKmh : undefined
-                  }
-                  onSelectSpeedPreset={
-                    sceneryCameraMode === 'cockpit_3d'
-                      ? (v) => {
-                          setCustomSpeedLimitKmh(v);
-                          if (v !== null) setSpeedLimitInput(String(v));
-                        }
-                      : undefined
-                  }
+                  onClickSpeedLimit={() => {
+                    setSpeedLimitMenuOpen((o) => !o);
+                    setDriveStyleMenuOpen(false);
+                  }}
+                  selectedSpeedPresetKmh={customSpeedLimitKmh}
+                  onSelectSpeedPreset={(v) => {
+                    setCustomSpeedLimitKmh(v);
+                    if (v !== null) setSpeedLimitInput(String(v));
+                  }}
                   onOpenRoadsideFuel={
                     activeTrackRentalCar ? undefined : () => setOpenRoadsideFuelModal(true)
                   }
@@ -25321,13 +25433,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   currentDate={save.currentDate}
                 />
               )}
-              {sceneryCameraMode !== 'cockpit_3d' && (() => {
+              {(() => {
                 void sceneryPhotosRev;
-                const scCfg =
-                  save.customVehicleScenery?.[activeDrivenCar.id] ??
-                  (activeDrivenCar.parentsVehicleId
-                    ? save.customVehicleScenery?.[activeDrivenCar.parentsVehicleId]
-                    : undefined);
+                const scCfg = getEffectiveSceneryConfig(activeDrivenCar);
                 const media =
                   getCachedVehicleSceneryMedia(activeDrivenCar.id) ??
                   (activeDrivenCar.parentsVehicleId
@@ -25339,12 +25447,23 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   Boolean(scCfg?.customGauge?.enabled) &&
                   scCfg?.customGauge?.showIn2DTopDown !== false;
                 if (!show2dGauge || !gaugeUrl2d) return null;
-                const resolved2d = resolveCustomVehicleSceneryConfig(scCfg, activeDrivenCar);
+                const resolved2d = resolveCustomVehicleSceneryConfig(scCfg ?? undefined, activeDrivenCar);
                 const dims2d = computeSyncedCockpitDimensions(liveStageHeightPx, resolved2d);
                 return (
                   <div
                     className="mt-1 relative rounded-xl overflow-hidden border border-white/25 bg-slate-950/92 shadow-2xl"
-                    style={{ width: `${dims2d.topDownGaugeWidthPx}px` }}
+                    style={{
+                      width: `${dims2d.topDownGaugeWidthPx}px`,
+                      ...(scCfg?.customGauge
+                        ? {
+                            position: 'fixed',
+                            left: `${scCfg.customGauge.xPct ?? 50}%`,
+                            top: `${scCfg.customGauge.yPct ?? 20}%`,
+                            transform: 'translate(-50%, -50%)',
+                            marginTop: 0,
+                          }
+                        : undefined),
+                    }}
                   >
                     <img
                       src={gaugeUrl2d}
@@ -25373,79 +25492,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           );
         })()}
 
-        {/* Exterior View Private Dashboard Overlay (Configurable bottom placement) */}
-        {!inPrison &&
-          !mordLukHud &&
-          isDrivingMode &&
-          activeDrivenCar &&
-          (sceneryCameraMode !== 'cockpit_3d' || vehicleCamSettings.viewMode !== 'cockpit') &&
-          (() => {
-            void sceneryPhotosRev;
-            const scCfg =
-              save.customVehicleScenery?.[activeDrivenCar.id] ??
-              (activeDrivenCar.parentsVehicleId
-                ? save.customVehicleScenery?.[activeDrivenCar.parentsVehicleId]
-                : undefined);
-            const extCfg = scCfg?.exteriorDashboard;
-            if (!extCfg?.enabled) return null;
-            const media =
-              getCachedVehicleSceneryMedia(activeDrivenCar.id) ??
-              (activeDrivenCar.parentsVehicleId
-                ? getCachedVehicleSceneryMedia(activeDrivenCar.parentsVehicleId)
-                : undefined);
-            const cockpitUrl = media?.cockpitDataUrl;
-            if (!cockpitUrl) return null;
-            const wheelUrl = media?.steeringWheelDataUrl;
-            const wheelCfg = scCfg?.steeringWheel;
-            const resolvedExt = resolveCustomVehicleSceneryConfig(scCfg, activeDrivenCar);
-            const dimsExt = computeSyncedCockpitDimensions(liveStageHeightPx, resolvedExt);
-            const maxRot = wheelCfg?.maxRotationDeg ?? 270;
-            const clampedSteer = Math.max(-54, Math.min(54, driveHud.steerDeg));
-            const rotDeg = Math.max(-maxRot, Math.min(maxRot, clampedSteer * (maxRot / 38)));
-            return (
-              <div
-                className="pointer-events-none absolute z-21 overflow-hidden rounded-t-2xl border border-white/20 bg-slate-950/88 shadow-2xl"
-                style={{
-                  left: `${extCfg.xPct ?? 50}%`,
-                  bottom: `${dimsExt.extBottomOffsetPx}px`,
-                  width: `${extCfg.widthPct ?? 62}%`,
-                  height: `${extCfg.heightPct ?? 26}%`,
-                  opacity: Math.max(0.35, (extCfg.opacityPct ?? 92) / 100),
-                  transform: 'translateX(-50%)',
-                }}
-              >
-                <img
-                  src={cockpitUrl}
-                  alt="Prywatny dashboard"
-                  className="w-full h-full object-bottom"
-                  style={{
-                    objectFit: scCfg?.dashboardLayout?.objectFit ?? 'cover',
-                    filter: currentLighting.phase !== 'day' ? 'brightness(0.78)' : undefined,
-                  }}
-                />
-                {wheelUrl && (scCfg?.dashboardOnlyMode || wheelCfg?.enabled) && (
-                  <img
-                    src={wheelUrl}
-                    alt="Kierownica"
-                    className="absolute object-contain pointer-events-none drop-shadow-[0_6px_14px_rgba(0,0,0,0.85)] transition-transform duration-75"
-                    style={{
-                      left: `${wheelCfg?.xPct ?? 31}%`,
-                      top: '72%',
-                      width: `${dimsExt.extWheelPx}px`,
-                      height: `${dimsExt.extWheelPx}px`,
-                      transform: `translate(-50%, -50%) rotate(${rotDeg.toFixed(1)}deg)`,
-                    }}
-                  />
-                )}
-                <div className="absolute right-2 bottom-1.5 rounded-md bg-black/75 border border-white/15 px-2 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums">
-                  {Math.round(Math.abs(driveHud.speedKmh))} km/h · {driveHud.gearLabel}
-                </div>
-              </div>
-            );
-          })()}
-
-        {/* Top-Right Backgroundless White Top-Down Vehicle & Selectable Seats Icon (Hidden in 3D cockpit view to keep windshield clear) */}
-        {!inPrison && !mordLukHud && !navOpen && !worldMapModalOpen && !anyModalOpenRef.current && !(isDrivingMode && sceneryCameraMode === 'cockpit_3d') && (() => {
+        {/* Exterior dashboard overlay removed alongside direct cockpit sitting view */}
+        {/* Top-Right Backgroundless White Top-Down Vehicle & Selectable Seats Icon */}
+        {!inPrison && !mordLukHud && !navOpen && !worldMapModalOpen && !anyModalOpenRef.current && (() => {
           type TopRightSeatHudProps = {
             selectedSeat: VehicleSeatId | null;
             onSelectSeat: (seat: VehicleSeatId) => void;
@@ -25499,9 +25548,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
               allowDriverSeat: false,
               driverLabel: ubHud.isChauffeurRide
                 ? `Szofer ${ubHud.chauffeurName || ''}`.trim()
-                : ubHud.isPartnerRide
-                  ? ubHud.partnerName || 'Partnerka'
-                  : `${ubHud.driverName || 'Kierowca'} · ${ubHud.tierName || 'Uber'}`,
+                : ubHud.isFamilyRide
+                  ? ubHud.familyDriverLabel || 'Rodzina'
+                  : ubHud.isPartnerRide
+                    ? ubHud.partnerName || 'Partnerka'
+                    : `${ubHud.driverName || 'Kierowca'} · ${ubHud.tierName || 'Uber'}`,
             };
           } else if (
             !isDrivingMode &&
@@ -25566,10 +25617,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
 
           if (!seatHud) return null;
 
-          const topOffsetClass =
-            isDrivingMode && sceneryCameraMode === 'cockpit_3d'
-              ? 'top-[62px] md:top-[52px]'
-              : 'top-2.5';
+          const topOffsetClass = 'top-2.5';
 
           return (
             <div
@@ -25601,7 +25649,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             driveHud.roadBadge.startsWith('SK') ||
             driveHud.roadBadge === 'PL/SK' ||
             (driveHud.fotoradarAheadM !== null && driveHud.fotoradarAheadM <= 300)) && (
-          <div className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-35 flex items-center justify-center gap-1.5 max-w-[92vw] ${sceneryCameraMode === 'cockpit_3d' ? 'top-1.5 sm:top-2' : 'top-[74px] sm:top-[78px]'}`}>
+          <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 z-35 flex items-center justify-center gap-1.5 max-w-[92vw] top-[74px] sm:top-[78px]">
             {(driveHud.roadBadge === 'D' || driveHud.roadBadge === 'D/∞') && (
               <div className="pointer-events-auto inline-flex items-center gap-1 rounded-full bg-slate-950/90 border border-yellow-400/70 px-2.5 py-0.5 text-[9.5px] font-bold text-yellow-200 shadow backdrop-blur-xs">
                 <span>🇩🇪 StVO · € · 0,5‰{driveHud.roadBadge === 'D/∞' ? ' · A2 ∞' : ' · Umweltzone'}</span>
@@ -25651,7 +25699,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           }`}
         >
           {/* Speed Limit Picker Popover */}
-          {sceneryCameraMode === 'cockpit_3d' && isDrivingMode && activeDrivenCar && speedLimitMenuOpen && (
+          {isDrivingMode && activeDrivenCar && speedLimitMenuOpen && (
             <div className="pointer-events-auto w-[min(90vw,320px)] rounded-xl border border-white/[0.12] bg-[#0e121a]/96 p-3 shadow-[0_14px_36px_rgba(0,0,0,0.72)] space-y-2.5 backdrop-blur-xl">
               <div className="flex items-center justify-between text-[11px] font-bold text-white">
                 <span>Prędkość jazdy / Ogranicznik (km/h)</span>
@@ -26043,93 +26091,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             </div>
           )}
 
-          {!navOpen && !inPrison && (toast || happinessNotice || save.psychoactive?.autoDoseNotice) && (
-            <div className="flex flex-col items-start gap-1.5 max-w-[min(86vw,340px)]">
-              {save.psychoactive?.autoDoseNotice && (() => {
-                const autoNotice = save.psychoactive.autoDoseNotice;
-                return (
-                  <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-fuchsia-400/70 bg-[#2a1230]/95 px-3 py-2 text-xs font-medium text-fuchsia-100 shadow-xl backdrop-blur">
-                    <span className="leading-snug min-w-0">
-                      {autoNotice.icon} Gracz dobrowolnie zażył małą dawkę:{' '}
-                      <strong className="font-extrabold">{autoNotice.substanceName}</strong>{' '}
-                      ({autoNotice.doseUnits} {autoNotice.unitLabel})
-                      {autoNotice.costPln > 0
-                        ? ` · Zakup auto: -${autoNotice.costPln} zł (${autoNotice.paymentSourceLabel})`
-                        : ''}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const res = takeMoreCravedSubstance(save, autoNotice.substanceId);
-                        onUpdateSave(res.nextState);
-                        showToast(res.triggeredOverdose ? 'err' : 'ok', res.message);
-                      }}
-                      className="shrink-0 rounded-lg bg-rose-600 hover:bg-rose-500 px-2.5 py-1 text-[11px] font-extrabold text-white shadow cursor-pointer transition-colors"
-                    >
-                      Zażyj więcej
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSave(dismissAutoDoseNotice(save))}
-                      aria-label="Zamknij komunikat substancji"
-                      className="shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })()}
-              {toast && (
-                <div
-                  data-ui-toast="true"
-                  className={`pointer-events-auto flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-medium shadow-xl backdrop-blur ${
-                    toast.type === 'ok'
-                      ? 'border-emerald-500/50 bg-[#122e27]/95 text-emerald-100'
-                      : 'border-rose-500/50 bg-[#3a161e]/95 text-rose-100'
-                  }`}
-                >
-                  <span className="leading-snug">{toast.text}</span>
-                  <button
-                    type="button"
-                    onClick={() => setToast(null)}
-                    aria-label="Zamknij powiadomienie"
-                    className="shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-              {happinessNotice && (
-                <button
-                  type="button"
-                  onClick={() => onDismissHappinessNotice?.()}
-                  className={`pointer-events-auto w-full text-left rounded-xl border px-3 py-2 shadow-xl backdrop-blur cursor-pointer ${
-                    happinessNotice.tone === 'synthetic'
-                      ? 'border-fuchsia-400/70 bg-fuchsia-950/92 text-fuchsia-100'
-                      : happinessNotice.tone === 'positive'
-                        ? 'border-emerald-400/70 bg-[#122e27]/95 text-emerald-100'
-                        : 'border-rose-400/70 bg-[#3a161e]/95 text-rose-100'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
-                    <span>
-                      {happinessNotice.stageEmoji}{' '}
-                      {happinessNotice.delta >= 0
-                        ? `+${happinessNotice.delta}%`
-                        : `${happinessNotice.delta}%`}{' '}
-                      Szczęścia
-                    </span>
-                    <span className="font-mono text-[10px] tabular-nums opacity-90">
-                      {happinessNotice.newValue}% · {happinessNotice.stageLabel}
-                    </span>
-                  </div>
-                  <p className="text-[10px] opacity-90 mt-0.5 leading-snug">
-                    {happinessNotice.reason}
-                  </p>
-                </button>
-              )}
-            </div>
-          )}
+          {/* General notifications now render in a single subdued top-center stack with a 6s timer & close button */}
         </div>
 
       {/* Pre-Trial Detention (Areszt Śledczy) OR Zakład Karny Behavior & Inmates Panel */}
@@ -26235,95 +26197,92 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         );
       })()}
 
-      {/* Fallback Feedback Stack when Navigation or Prison panel occupies top space */}
-      {(navOpen || inPrison) && (toast || happinessNotice || save.psychoactive?.autoDoseNotice) && (
-        <div
-          className={`pointer-events-none absolute left-3 z-35 flex flex-col items-start gap-1.5 max-w-[min(86vw,340px)] ${
-            isDrivingMode ? 'bottom-[194px]' : 'bottom-[128px] sm:bottom-5'
-          }`}
-        >
-          {save.psychoactive?.autoDoseNotice && (() => {
-            const autoNotice = save.psychoactive.autoDoseNotice;
-            return (
-              <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-fuchsia-400/70 bg-fuchsia-950/92 px-3 py-2 text-xs font-medium text-fuchsia-100 shadow-xl backdrop-blur">
-                <span className="leading-snug min-w-0">
-                  {autoNotice.icon} Gracz dobrowolnie zażył małą dawkę:{' '}
-                  <strong className="font-extrabold">{autoNotice.substanceName}</strong>{' '}
-                  ({autoNotice.doseUnits} {autoNotice.unitLabel})
-                </span>
+      {/* Unified Top-Center Scenario Notifications (rendered in portal above all modals, splash screens and other processes) */}
+      {(toast || happinessNotice) &&
+        createPortal(
+          <div className="pointer-events-none fixed top-2.5 sm:top-3 left-1/2 -translate-x-1/2 z-[9999] flex flex-col items-center gap-1.5 w-[min(94vw,420px)]">
+            {toast && (
+              <div
+                key={toast.id}
+                data-ui-toast="true"
+                className={`pointer-events-auto relative w-full overflow-hidden flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-xs font-medium shadow-lg backdrop-blur-md ${
+                  toast.type === 'ok'
+                    ? 'border-emerald-400/35 bg-slate-950/75 text-emerald-50/95'
+                    : 'border-rose-400/40 bg-slate-950/80 text-rose-50/95'
+                }`}
+              >
+                <span className="leading-snug min-w-0 flex-1">{toast.text}</span>
+                <div className="shrink-0 flex items-center gap-1.5">
+                  <span
+                    className={`font-mono text-[10px] font-semibold tabular-nums px-1.5 py-0.5 rounded-md ${
+                      toast.type === 'ok'
+                        ? 'bg-emerald-500/15 text-emerald-200/85'
+                        : 'bg-rose-500/15 text-rose-200/85'
+                    }`}
+                    title="Pozostały czas do ukrycia komunikatu"
+                  >
+                    {toastRemainingSec}s
+                  </span>
+                  <button
+                    type="button"
+                    data-ui-no-scale="true"
+                    onClick={() => setToast(null)}
+                    aria-label="Zamknij powiadomienie"
+                    title="Zamknij"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-200/85 hover:bg-white/15 hover:text-white cursor-pointer transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div
+                  className={`pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-left ${
+                    toast.type === 'ok' ? 'bg-emerald-400/65' : 'bg-rose-400/70'
+                  }`}
+                  style={{ animation: 'toast-countdown-shrink 6s linear forwards' }}
+                />
+              </div>
+            )}
+            {happinessNotice && (
+              <div
+                className={`pointer-events-auto w-full flex items-start justify-between gap-2 rounded-xl border px-3 py-2 shadow-lg backdrop-blur-md ${
+                  happinessNotice.tone === 'synthetic'
+                    ? 'border-fuchsia-400/35 bg-slate-950/75 text-fuchsia-100/95'
+                    : happinessNotice.tone === 'positive'
+                      ? 'border-emerald-400/35 bg-slate-950/75 text-emerald-100/95'
+                      : 'border-rose-400/40 bg-slate-950/80 text-rose-100/95'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
+                    <span>
+                      {happinessNotice.stageEmoji}{' '}
+                      {happinessNotice.delta >= 0
+                        ? `+${happinessNotice.delta}%`
+                        : `${happinessNotice.delta}%`}{' '}
+                      Szczęścia
+                    </span>
+                    <span className="font-mono text-[10px] tabular-nums opacity-80">
+                      {happinessNotice.newValue}% · {happinessNotice.stageLabel}
+                    </span>
+                  </div>
+                  <p className="text-[10px] opacity-85 mt-0.5 leading-snug">
+                    {happinessNotice.reason}
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    const res = takeMoreCravedSubstance(save, autoNotice.substanceId);
-                    onUpdateSave(res.nextState);
-                    showToast(res.triggeredOverdose ? 'err' : 'ok', res.message);
-                  }}
-                  className="shrink-0 rounded-lg bg-rose-600 hover:bg-rose-500 px-2.5 py-1 text-[11px] font-extrabold text-white shadow cursor-pointer"
-                >
-                  Zażyj więcej
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSave(dismissAutoDoseNotice(save))}
-                  aria-label="Zamknij komunikat substancji"
-                  className="shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
+                  data-ui-no-scale="true"
+                  onClick={() => onDismissHappinessNotice?.()}
+                  aria-label="Zamknij powiadomienie szczęścia"
+                  className="shrink-0 inline-flex h-6 w-6 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-200/85 hover:bg-white/15 hover:text-white cursor-pointer transition-colors"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-            );
-          })()}
-          {toast && (
-            <div
-              data-ui-toast="true"
-              className={`pointer-events-auto flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-medium shadow-xl backdrop-blur ${
-                toast.type === 'ok'
-                  ? 'border-emerald-500/50 bg-emerald-950/92 text-emerald-100'
-                  : 'border-rose-500/50 bg-rose-950/92 text-rose-100'
-              }`}
-            >
-              <span className="leading-snug">{toast.text}</span>
-              <button
-                type="button"
-                onClick={() => setToast(null)}
-                aria-label="Zamknij powiadomienie"
-                className="shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-          {happinessNotice && (
-            <button
-              type="button"
-              onClick={() => onDismissHappinessNotice?.()}
-              className={`pointer-events-auto w-full text-left rounded-xl border px-3 py-2 shadow-xl backdrop-blur cursor-pointer ${
-                happinessNotice.tone === 'synthetic'
-                  ? 'border-fuchsia-400/70 bg-fuchsia-950/92 text-fuchsia-100'
-                  : happinessNotice.tone === 'positive'
-                    ? 'border-emerald-400/70 bg-emerald-950/92 text-emerald-100'
-                    : 'border-rose-400/70 bg-rose-950/92 text-rose-100'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
-                <span>
-                  {happinessNotice.stageEmoji}{' '}
-                  {happinessNotice.delta >= 0
-                    ? `+${happinessNotice.delta}%`
-                    : `${happinessNotice.delta}%`}{' '}
-                  Szczęścia
-                </span>
-                <span className="font-mono text-[10px] tabular-nums opacity-90">
-                  {happinessNotice.newValue}%
-                </span>
-              </div>
-              <p className="text-[10px] opacity-90 mt-0.5 leading-snug">
-                {happinessNotice.reason}
-              </p>
-            </button>
-          )}
-        </div>
-      )}
+            )}
+          </div>,
+          document.body
+        )}
 
       {/* NAVIGATION & 3-MODE TRANSPORT PANEL (COMPACT, SEARCHABLE, NEAREST-FIRST) */}
       {navOpen && !inPrison && (
@@ -26383,303 +26342,437 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             }}
           />
 
-          {/* 4-Way Transport Mode Switch (Walk / Uber / Chauffeur / Car) */}
+          {/* 5-Way Transport Mode Switch (Walk / Uber / Chauffeur / Parents Ride / Car) */}
           {(() => {
             const navChauffeur = ensureChauffeurState(save).activeContract;
+            const famVehicles = getParentsAvailableVehicles(save).filter(
+              (v) => v.hasCar && v.vehicleStatus !== 'skradziony'
+            );
+            const famDrivers = getEligibleFamilyRideDrivers(save);
+            const canFamilyRide =
+              famVehicles.length > 0 && famDrivers.some((d) => d.canDrive);
+            const activeFamVeh =
+              famVehicles.find((v) => v.id === selectedFamilyVehicleId) ??
+              famVehicles[0] ??
+              null;
+            const activeFamDrv =
+              famDrivers.find((d) => d.id === selectedFamilyDriverId) ??
+              famDrivers.find((d) => d.canDrive) ??
+              famDrivers[0] ??
+              null;
             return (
-              <div className="space-y-1">
-                <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Transport
-                </p>
-                <div className="grid grid-cols-4 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setTransportMode('walk')}
-                    className={`rounded-lg border px-1 py-1.5 text-center transition-colors cursor-pointer ${
-                      transportMode === 'walk'
-                        ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/20 text-emerald-950 dark:text-white'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
-                    }`}
-                  >
-                    <Footprints className="w-3.5 h-3.5 mx-auto mb-0.5 text-emerald-500 dark:text-emerald-400" />
-                    <span className="block text-[9.5px] font-bold leading-tight">Pieszo</span>
-                    <span className="block text-[8.5px] font-mono text-emerald-700 dark:text-emerald-300">
-                      0 zł
-                    </span>
-                  </button>
+              <>
+                <div className="space-y-1">
+                  <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Transport
+                  </p>
+                  <div className="grid grid-cols-5 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setTransportMode('walk')}
+                      className={`min-h-[44px] rounded-lg border px-0.5 py-1 text-center transition-colors cursor-pointer ${
+                        transportMode === 'walk'
+                          ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/20 text-emerald-950 dark:text-white'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                      }`}
+                    >
+                      <Footprints className="w-3.5 h-3.5 mx-auto mb-0.5 text-emerald-500 dark:text-emerald-400" />
+                      <span className="block text-[9px] font-bold leading-tight">Pieszo</span>
+                      <span className="block text-[8px] font-mono text-emerald-700 dark:text-emerald-300">
+                        0 zł
+                      </span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setTransportMode('uber')}
-                    className={`rounded-lg border px-1 py-1.5 text-center transition-colors cursor-pointer ${
-                      transportMode === 'uber'
-                        ? 'border-neutral-900 dark:border-white bg-neutral-900 text-white dark:bg-white dark:text-neutral-950'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
-                    }`}
-                  >
-                    <Car className="w-3.5 h-3.5 mx-auto mb-0.5" />
-                    <span className="block text-[9.5px] font-bold leading-tight">Uber</span>
-                    <span className="block text-[8px] font-semibold opacity-80">
-                      Telefon
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setTransportMode('uber')}
+                      className={`min-h-[44px] rounded-lg border px-0.5 py-1 text-center transition-colors cursor-pointer ${
+                        transportMode === 'uber'
+                          ? 'border-neutral-900 dark:border-white bg-neutral-900 text-white dark:bg-white dark:text-neutral-950'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                      }`}
+                    >
+                      <Car className="w-3.5 h-3.5 mx-auto mb-0.5" />
+                      <span className="block text-[9px] font-bold leading-tight">Uber</span>
+                      <span className="block text-[8px] font-semibold opacity-80">
+                        Telefon
+                      </span>
+                    </button>
 
-                  <button
-                    type="button"
-                    disabled={!navChauffeur}
-                    onClick={() => setTransportMode('chauffeur')}
-                    title={
-                      navChauffeur
-                        ? `Szofer: ${navChauffeur.driverName} (${navChauffeur.carLabel})`
-                        : 'Brak szofera — wynajmij na royalechauffeur.pl lub przez OLX'
-                    }
-                    className={`rounded-lg border px-1 py-1.5 text-center transition-colors ${
-                      !navChauffeur
-                        ? 'border-slate-200 dark:border-slate-800/60 bg-slate-100 dark:bg-slate-900/40 text-slate-400 dark:text-slate-500 cursor-not-allowed opacity-60'
-                        : transportMode === 'chauffeur'
-                          ? 'border-amber-400 bg-neutral-950 text-amber-200 shadow-sm cursor-pointer'
-                          : 'border-amber-400/45 bg-amber-50/60 dark:bg-amber-950/25 text-amber-900 dark:text-amber-200 hover:border-amber-400 cursor-pointer'
-                    }`}
-                  >
-                    <span className="block text-[13px] leading-none mb-0.5">🎩</span>
-                    <span className="block text-[9.5px] font-bold leading-tight">Szofer</span>
-                    <span className="block text-[8px] font-mono text-amber-600 dark:text-amber-300 truncate">
-                      {navChauffeur ? '0 zł' : 'Brak'}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      disabled={!navChauffeur}
+                      onClick={() => setTransportMode('chauffeur')}
+                      title={
+                        navChauffeur
+                          ? `Szofer: ${navChauffeur.driverName} (${navChauffeur.carLabel})`
+                          : 'Brak szofera — wynajmij na royalechauffeur.pl lub przez OLX'
+                      }
+                      className={`min-h-[44px] rounded-lg border px-0.5 py-1 text-center transition-colors ${
+                        !navChauffeur
+                          ? 'border-slate-200 dark:border-slate-800/60 bg-slate-100 dark:bg-slate-900/40 text-slate-400 dark:text-slate-500 cursor-not-allowed opacity-60'
+                          : transportMode === 'chauffeur'
+                            ? 'border-amber-400 bg-neutral-950 text-amber-200 shadow-sm cursor-pointer'
+                            : 'border-amber-400/45 bg-amber-50/60 dark:bg-amber-950/25 text-amber-900 dark:text-amber-200 hover:border-amber-400 cursor-pointer'
+                      }`}
+                    >
+                      <span className="block text-[12px] leading-none mb-0.5">🎩</span>
+                      <span className="block text-[9px] font-bold leading-tight">Szofer</span>
+                      <span className="block text-[8px] font-mono text-amber-600 dark:text-amber-300 truncate">
+                        {navChauffeur ? '0 zł' : 'Brak'}
+                      </span>
+                    </button>
 
-                  <button
-                    type="button"
-                    disabled={!hasOwnedCars}
-                    onClick={() => setTransportMode('car')}
-                    title={!hasOwnedCars ? 'Brak własnego pojazdu' : 'Jedź własnym autem'}
-                    className={`rounded-lg border px-1 py-1.5 text-center transition-colors ${
-                      !hasOwnedCars
-                        ? 'border-slate-200 dark:border-slate-800/60 bg-slate-100 dark:bg-slate-900/40 text-slate-400 dark:text-slate-500 cursor-not-allowed opacity-60'
-                        : transportMode === 'car'
-                          ? 'border-amber-500 bg-amber-50 dark:bg-amber-500/20 text-amber-950 dark:text-white cursor-pointer'
-                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer'
-                    }`}
-                  >
-                    <Car className="w-3.5 h-3.5 mx-auto mb-0.5 text-amber-500 dark:text-amber-400" />
-                    <span className="block text-[9.5px] font-bold leading-tight">Auto</span>
-                    <span className="block text-[8px] text-slate-500 dark:text-slate-400 truncate">
-                      {hasOwnedCars ? `${usableOwnedCars.length} dost.` : 'Brak'}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      disabled={!canFamilyRide}
+                      onClick={() => setTransportMode('family_ride')}
+                      title={
+                        canFamilyRide
+                          ? 'Poproś rodzica lub rodzeństwo o podwiezienie autem rodziców'
+                          : 'Brak dostępnego auta rodzinnego lub kierowcy z prawem jazdy'
+                      }
+                      className={`min-h-[44px] rounded-lg border px-0.5 py-1 text-center transition-colors ${
+                        !canFamilyRide
+                          ? 'border-slate-200 dark:border-slate-800/60 bg-slate-100 dark:bg-slate-900/40 text-slate-400 dark:text-slate-500 cursor-not-allowed opacity-60'
+                          : transportMode === 'family_ride'
+                            ? 'border-sky-500 bg-sky-50 dark:bg-sky-500/20 text-sky-950 dark:text-white cursor-pointer'
+                            : 'border-sky-400/40 bg-sky-50/50 dark:bg-sky-950/20 text-sky-800 dark:text-sky-200 hover:border-sky-400 cursor-pointer'
+                      }`}
+                    >
+                      <span className="block text-[12px] leading-none mb-0.5">👨‍👩‍👧</span>
+                      <span className="block text-[9px] font-bold leading-tight">Rodzice</span>
+                      <span className="block text-[8px] font-mono text-sky-600 dark:text-sky-300 truncate">
+                        {canFamilyRide ? '0 zł' : 'Brak'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!hasOwnedCars}
+                      onClick={() => setTransportMode('car')}
+                      title={!hasOwnedCars ? 'Brak własnego pojazdu' : 'Jedź własnym autem'}
+                      className={`min-h-[44px] rounded-lg border px-0.5 py-1 text-center transition-colors ${
+                        !hasOwnedCars
+                          ? 'border-slate-200 dark:border-slate-800/60 bg-slate-100 dark:bg-slate-900/40 text-slate-400 dark:text-slate-500 cursor-not-allowed opacity-60'
+                          : transportMode === 'car'
+                            ? 'border-amber-500 bg-amber-50 dark:bg-amber-500/20 text-amber-950 dark:text-white cursor-pointer'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer'
+                      }`}
+                    >
+                      <Car className="w-3.5 h-3.5 mx-auto mb-0.5 text-amber-500 dark:text-amber-400" />
+                      <span className="block text-[9px] font-bold leading-tight">Auto</span>
+                      <span className="block text-[8px] text-slate-500 dark:text-slate-400 truncate">
+                        {hasOwnedCars ? `${usableOwnedCars.length} dost.` : 'Brak'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {!navChauffeur && (
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Brak prywatnego szofera. Wynajmij na <strong>royalechauffeur.pl</strong> (5–30 tys. zł/mies.) lub wystaw ogłoszenie w <strong>OLX → Praca → Szukam szofera</strong>.
+                    </p>
+                  )}
+
+                  {navChauffeur && transportMode === 'chauffeur' && (
+                    <div className="rounded-xl border border-amber-400/50 bg-neutral-950 px-2.5 py-2 text-[11px] text-amber-100 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-amber-300 truncate">
+                          🎩 {navChauffeur.driverName} · {navChauffeur.carLabel}
+                        </div>
+                        <div className="text-[10px] text-neutral-300 truncate">
+                          {navChauffeur.mode === 'always_nearby'
+                            ? 'Tryb: Zawsze blisko Ciebie'
+                            : 'Tryb: Na wezwanie'}{' '}
+                          · Abonament 0 zł/kurs
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {!hasOwnedCars && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Opcja „Własne auto” jest nieaktywna — <strong>Brak własnego pojazdu</strong>. Kup auto w jednym z 6 salonów na mapie!
+                    </p>
+                  )}
                 </div>
 
-                {!navChauffeur && (
-                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                    Brak prywatnego szofera. Wynajmij na <strong>royalechauffeur.pl</strong> (5–30 tys. zł/mies.) lub wystaw ogłoszenie w <strong>OLX → Praca → Szukam szofera</strong>.
-                  </p>
-                )}
+                {/* Parents' Car Ride Picker (Choose Car + Mama / Tata / Siostra / Brat) */}
+                {transportMode === 'family_ride' && (
+                  <div className="rounded-xl border border-sky-400/45 bg-sky-50/75 dark:bg-sky-950/35 p-2.5 space-y-2">
+                    <div className="space-y-1">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                        Wybierz samochód rodziców
+                      </p>
+                      {famVehicles.length === 0 ? (
+                        <p className="text-[10.5px] text-rose-500">
+                          Rodzina nie ma obecnie sprawnego samochodu.
+                        </p>
+                      ) : (
+                        <div className="space-y-1 max-h-28 overflow-y-auto">
+                          {famVehicles.map((v) => {
+                            const selected = activeFamVeh?.id === v.id;
+                            return (
+                              <button
+                                key={v.id}
+                                type="button"
+                                onClick={() => setSelectedFamilyVehicleId(v.id)}
+                                className={`w-full rounded-lg border px-2 py-1.5 text-left flex items-center justify-between gap-2 text-[11px] cursor-pointer ${
+                                  selected
+                                    ? 'border-sky-500 bg-sky-500/20 text-sky-950 dark:text-white font-semibold'
+                                    : 'border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-950/70 text-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5 min-w-0 truncate">
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/40"
+                                    style={{ backgroundColor: v.paintHex }}
+                                  />
+                                  <span className="truncate">{v.label}</span>
+                                </span>
+                                <span className="text-[9.5px] text-slate-500 dark:text-slate-400 shrink-0">
+                                  {v.year}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
 
-                {navChauffeur && transportMode === 'chauffeur' && (
-                  <div className="rounded-xl border border-amber-400/50 bg-neutral-950 px-2.5 py-2 text-[11px] text-amber-100 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-bold text-amber-300 truncate">
-                        🎩 {navChauffeur.driverName} · {navChauffeur.carLabel}
-                      </div>
-                      <div className="text-[10px] text-neutral-300 truncate">
-                        {navChauffeur.mode === 'always_nearby'
-                          ? 'Tryb: Zawsze blisko Ciebie'
-                          : 'Tryb: Na wezwanie'}{' '}
-                        · Abonament 0 zł/kurs
+                    <div className="space-y-1 pt-1 border-t border-sky-200/60 dark:border-sky-800/50">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                        Kto ma Cię podwieźć?
+                      </p>
+                      <div className="space-y-1 max-h-32 overflow-y-auto">
+                        {famDrivers.map((drv) => {
+                          const selected = activeFamDrv?.id === drv.id;
+                          return (
+                            <button
+                              key={drv.id}
+                              type="button"
+                              disabled={!drv.canDrive}
+                              onClick={() => setSelectedFamilyDriverId(drv.id)}
+                              className={`w-full rounded-lg border px-2 py-1.5 text-left text-[11px] ${
+                                !drv.canDrive
+                                  ? 'border-slate-200 dark:border-slate-800/50 bg-slate-100/70 dark:bg-slate-900/40 text-slate-400 cursor-not-allowed opacity-70'
+                                  : selected
+                                    ? 'border-sky-500 bg-sky-500/20 text-sky-950 dark:text-white font-semibold cursor-pointer'
+                                    : 'border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-950/70 text-slate-700 dark:text-slate-300 cursor-pointer'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate">{drv.label}</span>
+                                <span
+                                  className={`text-[9.5px] shrink-0 font-bold ${
+                                    drv.canDrive
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-rose-400'
+                                  }`}
+                                >
+                                  {drv.canDrive ? 'Prawo jazdy · 0 zł' : 'Niedostępny'}
+                                </span>
+                              </div>
+                              {!drv.canDrive && drv.unavailableReason && (
+                                <p className="text-[9.5px] text-slate-400 mt-0.5 truncate">
+                                  {drv.unavailableReason}
+                                </p>
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   </div>
                 )}
 
-                {!hasOwnedCars && (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Opcja „Własne auto” jest nieaktywna — <strong>Brak własnego pojazdu</strong>. Kup auto w jednym z 6 salonów na mapie!
-                  </p>
-                )}
-              </div>
-            );
-          })()}
-
-          {/* Uber rides can ONLY be ordered through the smartphone Uber app */}
-          {transportMode === 'uber' && (
-            <div className="rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 p-3 space-y-2">
-              <div className="text-[11.5px] font-bold text-neutral-900 dark:text-white">
-                Zamawianie tylko przez aplikację w telefonie
-              </div>
-              <p className="text-[10.5px] text-neutral-600 dark:text-neutral-300 leading-snug">
-                Otwórz aplikację <strong>Uber</strong> na telefonie, aby wybrać opcję przejazdu
-                (UberX, Green, Pet, Comfort, XL, Black) i zobaczyć krótki czas dojazdu kierowcy.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setNavOpen(false);
-                  if (onOpenUberPhoneApp) {
-                    onOpenUberPhoneApp();
-                  } else {
-                    onOpenPhone?.();
-                  }
-                }}
-                className="w-full min-h-[38px] rounded-lg bg-black hover:bg-neutral-800 dark:bg-white dark:hover:bg-neutral-200 dark:text-black text-white text-[11.5px] font-bold transition-colors cursor-pointer"
-              >
-                Otwórz aplikację Uber w telefonie
-              </button>
-            </div>
-          )}
-
-          {/* Own Vehicle Picker (if owning >= 1 car) */}
-          {transportMode === 'car' && hasOwnedCars && (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 p-2.5 space-y-2">
-              {ageYears < 18 && (
-                <div className="rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-400 dark:border-amber-500/40 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  Prowadzenie auta wymaga 18 lat (masz {ageYears}).
-                </div>
-              )}
-              {activeDrivingBan && (
-                <div className="rounded-lg bg-red-50 dark:bg-red-950/60 border border-red-500 px-2.5 py-1.5 text-[11px] text-red-900 dark:text-red-200 space-y-0.5">
-                  <div className="flex items-center gap-1.5 font-bold">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-red-600 dark:text-red-400" />
-                    <span>🚫 AKTYWNY SĄDOWY ZAKAZ PROWADZENIA POJAZDÓW ({activeDrivingBan.caseNumber})</span>
-                  </div>
-                  <p className="text-[10px] text-red-800 dark:text-red-200/90">
-                    Złamanie zakazu i jazda po alkoholu skutkuje <strong>OBOWIĄZKOWYM WIĘZIENIEM (6 mies. – 3 lata)</strong> bez możliwości zawieszenia!
-                  </p>
-                </div>
-              )}
-              {!save.hasDrivingLicense && !activeDrivingBan && (
-                <div className="rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-400 dark:border-amber-500/45 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200 space-y-0.5">
-                  <div className="flex items-center gap-1.5 font-bold">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                    <span>⚠️ Brak prawa jazdy Kat. B — wysokie ryzyko kontroli i stresu</span>
-                  </div>
-                  <p className="text-[10px] text-amber-800/90 dark:text-amber-200/80">
-                    Możesz wsiąść i jechać, ale rośnie stres za kierownicą. Ustaw w trasie preset{' '}
-                    <strong>🐢 Spokojna 50</strong>, aby ograniczyć szansę zatrzymania o ~75%!
-                  </p>
-                </div>
-              )}
-              {intoxLevel >= 20 && (
-                <div className="rounded-lg bg-rose-50 dark:bg-rose-500/20 border border-rose-400 dark:border-rose-500/50 px-2.5 py-1.5 text-[11px] text-rose-900 dark:text-rose-200 flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-500 dark:text-rose-400" />
-                  <span>
-                    🚨 <strong>Jazda po alkoholu!</strong> Kontrola alkomatem grozi rekwiracją auta, artykułem w „Newsy”, zakazem sądowym{activeDrivingBan ? ' oraz OBOWIĄZKOWYM WIĘZIENIEM!' : ' i grzywną 5–15 tys. zł!'}
-                  </span>
-                </div>
-              )}
-              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Wybierz pojazd z garażu
-              </p>
-              <div className="space-y-1.5 max-h-32 overflow-y-auto">
-                {usableOwnedCars.map((c) => {
-                  const selected = activeOwnedCar?.id === c.id;
-                  return (
+                {/* Uber rides can ONLY be ordered through the smartphone Uber app */}
+                {transportMode === 'uber' && (
+                  <div className="rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 p-3 space-y-2">
+                    <div className="text-[11.5px] font-bold text-neutral-900 dark:text-white">
+                      Zamawianie tylko przez aplikację w telefonie
+                    </div>
+                    <p className="text-[10.5px] text-neutral-600 dark:text-neutral-300 leading-snug">
+                      Otwórz aplikację <strong>Uber</strong> na telefonie, aby wybrać opcję przejazdu
+                      (UberX, Green, Pet, Comfort, XL, Black) i zobaczyć krótki czas dojazdu kierowcy.
+                    </p>
                     <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => onUpdateSave(selectActiveVehicle(save, c.id))}
-                      className={`w-full rounded-lg border px-2.5 py-1.5 text-left flex items-center justify-between gap-2 text-[11px] cursor-pointer ${
-                        selected
-                          ? 'border-amber-500 bg-amber-50 dark:bg-amber-500/15 text-amber-950 dark:text-white'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      <span className="font-semibold truncate">
-                        {c.config.brand} {c.config.modelName}
-                        {c.isStolenUnregistered ? ' ⚠' : ''}
-                      </span>
-                      <span className="font-mono tabular-nums text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
-                        ⛽{Math.round(c.fuelPct ?? 100)}% · 🔧{Math.round(c.techPct ?? 100)}%
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="pt-1 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
-                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  <span>Sposób jazdy i prędkość</span>
-                  <span className="font-mono text-sky-600 dark:text-sky-300">
-                    {customSpeedLimitKmh === null ? 'Bez limitu' : `${customSpeedLimitKmh} km/h`}
-                  </span>
-                </div>
-                <div className="grid grid-cols-4 gap-1">
-                  {(['calm', 'normal', 'nervous', 'aggressive'] as EditableDriveStyle[]).map((sid) => {
-                    const spec = DRIVE_STYLE_SPECS[sid];
-                    const active = drivingStyle === sid;
-                    return (
-                      <button
-                        key={sid}
-                        type="button"
-                        onClick={() => setDrivingStyle(sid)}
-                        className={`rounded-lg border px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate ${
-                          active
-                            ? 'border-sky-500 bg-sky-500/20 text-sky-900 dark:text-white'
-                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        {spec.icon} {spec.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {[50, 80, 110, 140].map((v) => (
-                    <button
-                      key={v}
                       type="button"
                       onClick={() => {
-                        setCustomSpeedLimitKmh(v);
-                        setSpeedLimitInput(String(v));
+                        setNavOpen(false);
+                        if (onOpenUberPhoneApp) {
+                          onOpenUberPhoneApp();
+                        } else {
+                          onOpenPhone?.();
+                        }
                       }}
-                      className={`rounded px-2 py-0.5 text-[10px] font-mono font-bold cursor-pointer ${
-                        customSpeedLimitKmh === v
-                          ? 'bg-sky-600 text-white'
-                          : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                      }`}
+                      className="w-full min-h-[38px] rounded-lg bg-black hover:bg-neutral-800 dark:bg-white dark:hover:bg-neutral-200 dark:text-black text-white text-[11.5px] font-bold transition-colors cursor-pointer"
                     >
-                      {v} km/h
+                      Otwórz aplikację Uber w telefonie
                     </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => setCustomSpeedLimitKmh(null)}
-                    className={`rounded px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
-                      customSpeedLimitKmh === null
-                        ? 'bg-amber-600 text-white'
-                        : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    Auto
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+                  </div>
+                )}
 
-          {/* Primary Confirm Journey CTA */}
-          <button
-            type="button"
-            disabled={
-              !selectedTarget ||
-              (transportMode === 'car' && (!hasOwnedCars || ageYears < 18)) ||
-              (transportMode === 'chauffeur' && !ensureChauffeurState(save).activeContract)
-            }
-            onClick={() => {
-              if (selectedTarget) startJourney(selectedTarget, transportMode);
-            }}
-            className="w-full min-h-[34px] px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-500 text-white text-[11px] font-bold transition-colors cursor-pointer truncate"
-          >
-            {!selectedTarget
-              ? 'Wybierz cel podróży'
-              : transportMode === 'chauffeur'
-                ? `🎩 Wezwij szofera (0 zł) → ${selectedTarget.label}`
-                : transportMode === 'uber'
-                  ? 'Otwórz Uber w telefonie'
-                  : transportMode === 'car'
-                    ? `🚗 Jedź → ${selectedTarget.label}`
-                    : `🚶 Idź (0 zł) → ${selectedTarget.label}`}
-          </button>
+                {/* Own Vehicle Picker (if owning >= 1 car) */}
+                {transportMode === 'car' && hasOwnedCars && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 p-2.5 space-y-2">
+                    {ageYears < 18 && (
+                      <div className="rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-400 dark:border-amber-500/40 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        Prowadzenie auta wymaga 18 lat (masz {ageYears}).
+                      </div>
+                    )}
+                    {activeDrivingBan && (
+                      <div className="rounded-lg bg-red-50 dark:bg-red-950/60 border border-red-500 px-2.5 py-1.5 text-[11px] text-red-900 dark:text-red-200 space-y-0.5">
+                        <div className="flex items-center gap-1.5 font-bold">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-red-600 dark:text-red-400" />
+                          <span>🚫 AKTYWNY SĄDOWY ZAKAZ PROWADZENIA POJAZDÓW ({activeDrivingBan.caseNumber})</span>
+                        </div>
+                        <p className="text-[10px] text-red-800 dark:text-red-200/90">
+                          Złamanie zakazu i jazda po alkoholu skutkuje <strong>OBOWIĄZKOWYM WIĘZIENIEM (6 mies. – 3 lata)</strong> bez możliwości zawieszenia!
+                        </p>
+                      </div>
+                    )}
+                    {!save.hasDrivingLicense && !activeDrivingBan && (
+                      <div className="rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-400 dark:border-amber-500/45 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200 space-y-0.5">
+                        <div className="flex items-center gap-1.5 font-bold">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <span>⚠️ Brak prawa jazdy Kat. B — wysokie ryzyko kontroli i stresu</span>
+                        </div>
+                        <p className="text-[10px] text-amber-800/90 dark:text-amber-200/80">
+                          Możesz wsiąść i jechać, ale rośnie stres za kierownicą. Ustaw w trasie preset{' '}
+                          <strong>🐢 Spokojna 50</strong>, aby ograniczyć szansę zatrzymania o ~75%!
+                        </p>
+                      </div>
+                    )}
+                    {intoxLevel >= 20 && (
+                      <div className="rounded-lg bg-rose-50 dark:bg-rose-500/20 border border-rose-400 dark:border-rose-500/50 px-2.5 py-1.5 text-[11px] text-rose-900 dark:text-rose-200 flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-500 dark:text-rose-400" />
+                        <span>
+                          🚨 <strong>Jazda po alkoholu!</strong> Kontrola alkomatem grozi rekwiracją auta, artykułem w „Newsy”, zakazem sądowym{activeDrivingBan ? ' oraz OBOWIĄZKOWYM WIĘZIENIEM!' : ' i grzywną 5–15 tys. zł!'}
+                        </span>
+                      </div>
+                    )}
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Wybierz pojazd z garażu
+                    </p>
+                    <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                      {usableOwnedCars.map((c) => {
+                        const selected = activeOwnedCar?.id === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => onUpdateSave(selectActiveVehicle(save, c.id))}
+                            className={`w-full rounded-lg border px-2.5 py-1.5 text-left flex items-center justify-between gap-2 text-[11px] cursor-pointer ${
+                              selected
+                                ? 'border-amber-500 bg-amber-50 dark:bg-amber-500/15 text-amber-950 dark:text-white'
+                                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            <span className="font-semibold truncate">
+                              {c.config.brand} {c.config.modelName}
+                              {c.isStolenUnregistered ? ' ⚠' : ''}
+                            </span>
+                            <span className="font-mono tabular-nums text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
+                              ⛽{Math.round(c.fuelPct ?? 100)}% · 🔧{Math.round(c.techPct ?? 100)}%
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-1 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <span>Sposób jazdy i prędkość</span>
+                        <span className="font-mono text-sky-600 dark:text-sky-300">
+                          {customSpeedLimitKmh === null ? 'Bez limitu' : `${customSpeedLimitKmh} km/h`}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(['calm', 'normal', 'nervous', 'aggressive'] as EditableDriveStyle[]).map((sid) => {
+                          const spec = DRIVE_STYLE_SPECS[sid];
+                          const active = drivingStyle === sid;
+                          return (
+                            <button
+                              key={sid}
+                              type="button"
+                              onClick={() => setDrivingStyle(sid)}
+                              className={`rounded-lg border px-1.5 py-1 text-[10px] font-bold cursor-pointer truncate ${
+                                active
+                                  ? 'border-sky-500 bg-sky-500/20 text-sky-900 dark:text-white'
+                                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {spec.icon} {spec.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {[50, 80, 110, 140].map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => {
+                              setCustomSpeedLimitKmh(v);
+                              setSpeedLimitInput(String(v));
+                            }}
+                            className={`rounded px-2 py-0.5 text-[10px] font-mono font-bold cursor-pointer ${
+                              customSpeedLimitKmh === v
+                                ? 'bg-sky-600 text-white'
+                                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            {v} km/h
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setCustomSpeedLimitKmh(null)}
+                          className={`rounded px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                            customSpeedLimitKmh === null
+                              ? 'bg-amber-600 text-white'
+                              : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          Auto
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Primary Confirm Journey CTA */}
+                <button
+                  type="button"
+                  disabled={
+                    !selectedTarget ||
+                    (transportMode === 'car' && (!hasOwnedCars || ageYears < 18)) ||
+                    (transportMode === 'chauffeur' && !navChauffeur) ||
+                    (transportMode === 'family_ride' &&
+                      (!activeFamVeh || !activeFamDrv || !activeFamDrv.canDrive))
+                  }
+                  onClick={() => {
+                    if (selectedTarget) startJourney(selectedTarget, transportMode);
+                  }}
+                  className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-500 text-white text-[11px] font-bold transition-colors cursor-pointer truncate"
+                >
+                  {!selectedTarget
+                    ? 'Wybierz cel podróży'
+                    : transportMode === 'chauffeur'
+                      ? `🎩 Wezwij szofera (0 zł) → ${selectedTarget.label}`
+                      : transportMode === 'family_ride'
+                        ? `👨‍👩‍👧 Podwieź (${activeFamDrv?.shortLabel || 'Rodzina'}) → ${selectedTarget.label}`
+                        : transportMode === 'uber'
+                          ? 'Otwórz Uber w telefonie'
+                          : transportMode === 'car'
+                            ? `🚗 Jedź → ${selectedTarget.label}`
+                            : `🚶 Idź (0 zł) → ${selectedTarget.label}`}
+                </button>
+              </>
+            );
+          })()}
 
           <button
             type="button"
@@ -27232,10 +27325,14 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             const isFullNow = batteryPctNow >= maxCapNow;
             const destLabel = uberRef.current.destLabel || 'Cel podróży';
             const isPartnerRideNow = Boolean(uberRef.current.isPartnerRide);
+            const isPartnerOwnCarRideNow = Boolean(uberRef.current.isPartnerOwnCarRide);
             const partnerRideLabel = uberRef.current.partnerName || 'Partnerka';
             const isChauffeurRideNow = Boolean(uberRef.current.isChauffeurRide);
             const chauffeurRideLabel = uberRef.current.chauffeurName || 'Szofer';
             const chauffeurCarName = uberRef.current.carLabel || 'Limuzyna VIP';
+            const isFamilyRideNow = Boolean(uberRef.current.isFamilyRide);
+            const familyDriverLabel = uberRef.current.familyDriverLabel || 'Rodzina';
+            const familyCarName = uberRef.current.carLabel || 'Auto rodzinne';
             const hasRouteActiveNow =
               uberRef.current.phase === 'driving' && Boolean(uberRef.current.destLabel);
             if (passengerHudCollapsed) {
@@ -27244,9 +27341,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   className={`w-full rounded-full border bg-zinc-950/88 backdrop-blur px-3 py-1.5 text-white shadow-xl flex items-center justify-between gap-2 text-[10.5px] ${
                     isChauffeurRideNow
                       ? 'border-amber-400/80'
-                      : isPartnerRideNow
-                        ? 'border-rose-400/80'
-                        : 'border-emerald-400/80'
+                      : isFamilyRideNow
+                        ? 'border-sky-400/80'
+                        : isPartnerRideNow
+                          ? 'border-rose-400/80'
+                          : 'border-emerald-400/80'
                   }`}
                 >
                   <button
@@ -27259,9 +27358,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     <span className="truncate">
                       {isChauffeurRideNow
                         ? `Szofer · ${destLabel}`
-                        : isPartnerRideNow
-                          ? `${partnerRideLabel} · ${destLabel}`
-                          : `Uber → ${destLabel}`}
+                        : isFamilyRideNow
+                          ? `👨‍👩‍👧 ${familyDriverLabel} · ${destLabel}`
+                          : isPartnerOwnCarRideNow
+                            ? `🚘 ${partnerRideLabel} prowadzi Twoje auto · ${destLabel}`
+                            : isPartnerRideNow
+                              ? `${partnerRideLabel} · ${destLabel}`
+                              : `Uber → ${destLabel}`}
                     </span>
                   </button>
                   <div className="flex items-center gap-1 shrink-0">
@@ -27288,9 +27391,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 className={`w-full rounded-2xl border-2 bg-zinc-950/95 backdrop-blur px-3.5 py-2.5 text-white shadow-2xl space-y-2 ${
                   isChauffeurRideNow
                     ? 'border-amber-400/90'
-                    : isPartnerRideNow
-                      ? 'border-rose-400/85'
-                      : 'border-emerald-400/85'
+                    : isFamilyRideNow
+                      ? 'border-sky-400/85'
+                      : isPartnerRideNow
+                        ? 'border-rose-400/85'
+                        : 'border-emerald-400/85'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -27300,9 +27405,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         <span className="px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-300 to-amber-500 text-neutral-950 font-black text-[10px] shrink-0">
                           🎩 SZOFER · {chauffeurRideLabel.toUpperCase()}
                         </span>
+                      ) : isFamilyRideNow ? (
+                        <span className="px-1.5 py-0.5 rounded bg-sky-500 text-white font-black text-[10px] shrink-0">
+                          👨‍👩‍👧 {familyDriverLabel.toUpperCase()}
+                        </span>
                       ) : isPartnerRideNow ? (
                         <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white font-black text-[10px] shrink-0">
-                          ❤️ {partnerRideLabel.toUpperCase()}
+                          {isPartnerOwnCarRideNow ? `🚘 ${partnerRideLabel.toUpperCase()} (TWOJE AUTO)` : `❤️ ${partnerRideLabel.toUpperCase()}`}
                         </span>
                       ) : (
                         <span className="px-1.5 py-0.5 rounded bg-white text-black font-black text-[10px] shrink-0">
@@ -27314,9 +27423,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                           ? hasRouteActiveNow
                             ? `Kurs VIP → ${destLabel}`
                             : `${chauffeurCarName} · Czekam w środku`
-                          : isPartnerRideNow
-                            ? `Podwózka → ${destLabel}`
-                            : `Przejazd → ${destLabel}`}
+                          : isFamilyRideNow
+                            ? `${familyCarName} → ${destLabel}`
+                            : isPartnerOwnCarRideNow
+                              ? `Prowadzi Twoje auto → ${destLabel}`
+                              : isPartnerRideNow
+                                ? `Podwózka → ${destLabel}`
+                                : `Przejazd → ${destLabel}`}
                       </span>
                     </div>
                     <div className="text-[11px] text-zinc-300 truncate mt-0.5">
@@ -27324,14 +27437,20 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       {isChargingNow
                         ? isChauffeurRideNow
                           ? `⚡ Ładowanie w aucie VIP (${chauffeurRideLabel})`
-                          : isPartnerRideNow
-                            ? `⚡ Kabel USB podłączony w aucie (${partnerRideLabel})`
-                            : '⚡ Kabel USB podłączony do gniazda w Uberze'
+                          : isFamilyRideNow
+                            ? `⚡ Kabel USB podłączony w aucie rodzinnym (${familyDriverLabel})`
+                            : isPartnerRideNow
+                              ? `⚡ Kabel USB podłączony w aucie (${partnerRideLabel})`
+                              : '⚡ Kabel USB podłączony do gniazda w Uberze'
                         : isChauffeurRideNow
                           ? 'Abonament 0 zł/kurs · gniazdo USB dostępne'
-                          : isPartnerRideNow
-                            ? 'Podwózka za darmo · gniazdo USB dostępne'
-                            : 'Dostępne gniazdo USB do ładowania telefonu'}
+                          : isFamilyRideNow
+                            ? 'Podwiezienie rodzinne · gniazdo USB dostępne'
+                            : isPartnerOwnCarRideNow
+                              ? 'Jedziesz jako pasażer we własnym aucie · gniazdo USB dostępne'
+                              : isPartnerRideNow
+                                ? 'Podwózka za darmo · gniazdo USB dostępne'
+                                : 'Dostępne gniazdo USB do ładowania telefonu'}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -27363,37 +27482,39 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     </button>
                   </div>
                 </div>
-                <div className={`grid gap-1.5 ${isChauffeurRideNow ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                  <button
-                    type="button"
-                    onClick={handleToggleSceneryCamera}
-                    className={`py-1.5 px-2.5 rounded-xl border text-[11px] font-black cursor-pointer transition-all ${
-                      sceneryCameraMode === 'cockpit_3d'
-                        ? 'border-amber-300/80 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35'
-                        : 'border-slate-600 bg-slate-800/90 text-slate-100 hover:bg-slate-700'
-                    }`}
-                  >
-                    {sceneryCameraMode === 'cockpit_3d' ? '🛰️ Widok 2D z góry [C]' : '👁️ Widok ze środka [C]'}
-                  </button>
-                  {isChauffeurRideNow && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTransportMode('chauffeur');
-                        setNavOpen(true);
-                      }}
-                      className="py-1.5 px-2.5 rounded-xl border border-amber-400/75 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 text-[11px] font-black cursor-pointer transition-all"
-                    >
-                      🗺️ Wskaż cel szoferowi
-                    </button>
-                  )}
-                </div>
+                {(isChauffeurRideNow || isPartnerOwnCarRideNow) && (
+                  <div className="grid gap-1.5 grid-cols-1">
+                    {isChauffeurRideNow && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTransportMode('chauffeur');
+                          setNavOpen(true);
+                        }}
+                        className="py-1.5 px-2.5 rounded-xl border border-amber-400/75 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 text-[11px] font-black cursor-pointer transition-all"
+                      >
+                        🗺️ Wskaż cel szoferowi
+                      </button>
+                    )}
+                    {isPartnerOwnCarRideNow && (
+                      <button
+                        type="button"
+                        onClick={handleTakeWheelFromPartner}
+                        className="py-1.5 px-2.5 rounded-xl border border-indigo-400/80 bg-indigo-600/85 hover:bg-indigo-500 text-white text-[11px] font-black cursor-pointer transition-all"
+                      >
+                        ✋ Przejmij kierownicę
+                      </button>
+                    )}
+                  </div>
+                )}
                 {renderVehicleTimeSpeedBar(
                   isChauffeurRideNow
                     ? 'bg-amber-400 text-neutral-950 border-amber-200'
-                    : isPartnerRideNow
-                      ? 'bg-rose-500 text-white border-rose-200'
-                      : 'bg-emerald-500 text-slate-950 border-emerald-200'
+                    : isFamilyRideNow
+                      ? 'bg-sky-500 text-white border-sky-200'
+                      : isPartnerRideNow
+                        ? 'bg-rose-500 text-white border-rose-200'
+                        : 'bg-emerald-500 text-slate-950 border-emerald-200'
                 )}
                 <button
                   type="button"
@@ -27405,9 +27526,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         ? 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-white/15'
                         : isChauffeurRideNow
                           ? 'bg-amber-400 hover:bg-amber-300 text-neutral-950 shadow-lg'
-                          : isPartnerRideNow
-                            ? 'bg-rose-500 hover:bg-rose-400 text-white shadow-lg'
-                            : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg'
+                          : isFamilyRideNow
+                            ? 'bg-sky-500 hover:bg-sky-400 text-white shadow-lg'
+                            : isPartnerRideNow
+                              ? 'bg-rose-500 hover:bg-rose-400 text-white shadow-lg'
+                              : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg'
                   }`}
                 >
                   <span>
@@ -27417,9 +27540,13 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         ? `✅ Bateria naładowana (${batteryPctNow}%)`
                         : isChauffeurRideNow
                           ? `🔌 Podłącz ładowarkę w aucie szofera (${batteryPctNow}%)`
-                          : isPartnerRideNow
-                            ? `🔌 Podłącz ładowarkę w aucie ${partnerRideLabel} (${batteryPctNow}%)`
-                            : `🔌 Podłącz ładowarkę telefonu w Uberze (${batteryPctNow}%)`}
+                          : isFamilyRideNow
+                            ? `🔌 Podłącz ładowarkę w aucie rodzinnym (${batteryPctNow}%)`
+                            : isPartnerOwnCarRideNow
+                              ? `🔌 Podłącz ładowarkę w swoim aucie (${batteryPctNow}%)`
+                              : isPartnerRideNow
+                                ? `🔌 Podłącz ładowarkę w aucie ${partnerRideLabel} (${batteryPctNow}%)`
+                                : `🔌 Podłącz ładowarkę telefonu w Uberze (${batteryPctNow}%)`}
                   </span>
                 </button>
               </div>
@@ -27509,17 +27636,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       className="rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 px-2 py-1.5 text-[10.5px] font-bold text-slate-100 cursor-pointer"
                     >
                       ▾ Zwiń
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleToggleSceneryCamera}
-                      className={`rounded-xl border px-2.5 py-1.5 text-[10.5px] font-black cursor-pointer transition ${
-                        sceneryCameraMode === 'cockpit_3d'
-                          ? 'border-sky-300/80 bg-sky-500/25 text-sky-100 hover:bg-sky-500/35'
-                          : 'border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700'
-                      }`}
-                    >
-                      {sceneryCameraMode === 'cockpit_3d' ? '🛰️ 2D z góry' : '👁️ W środku'}
                     </button>
                     <button
                       type="button"
@@ -27758,14 +27874,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   techPct={activeDrivenCar.techPct ?? 100}
                   roadBadge={driveHud.roadBadge}
                   speedLimitKmh={driveHud.speedLimitKmh}
-                  onOpenSpeedLimit={
-                    sceneryCameraMode === 'cockpit_3d'
-                      ? () => {
-                          setSpeedLimitMenuOpen((o) => !o);
-                          setDriveStyleMenuOpen(false);
-                        }
-                      : undefined
-                  }
+                  onOpenSpeedLimit={() => {
+                    setSpeedLimitMenuOpen((o) => !o);
+                    setDriveStyleMenuOpen(false);
+                  }}
                   headlightsMode={headlightsMode}
                   hasAutoLights={adas.hasAutoLights}
                   lightsMissingViolation={lightsMissingViolation}
@@ -27835,12 +27947,7 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                   onToggleSeatbelt={!inPrison ? handleToggleSeatbelt : undefined}
                   carMeetAppeal={getCarMeetAppealSummary(activeDrivenCar, save)}
                   currentDate={save.currentDate}
-                  cameraMode={sceneryCameraMode}
-                  cockpitCompactBar={sceneryCameraMode === 'cockpit_3d'}
-                  onToggleCameraMode={handleToggleSceneryCamera}
-                  cameraSettings={vehicleCamSettings}
-                  onChangeCameraSettings={handleChangeVehicleCamSettings}
-                  onResetCameraSettings={handleResetVehicleCamSettings}
+                  onResetCameraSettings={handleResetDrivingControls}
                   controlsSettings={drivingControlsSettings}
                   onChangeControlsSettings={handleChangeDrivingControlsSettings}
                   cameraPanelOpen={cameraPanelOpen}
@@ -27849,7 +27956,6 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                     setDriveStyleMenuOpen(false);
                     setCameraPanelOpen((v) => !v);
                   }}
-                  onSelectCameraView={handleSelectCameraView}
                   engineAudioMuted={engineAudioMuted}
                   onToggleEngineAudio={handleToggleEngineAudio}
                   onOpenAddInterior={
@@ -27857,6 +27963,9 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                       ? () => handleOpenAddInteriorInCar(activeDrivenCar.id)
                       : undefined
                   }
+                  customSceneryConfig={getEffectiveSceneryConfig(activeDrivenCar)}
+                  layoutEditActive={layoutEditorOpen}
+                  onToggleLayoutEditor={!activeTrackRentalCar ? handleOpenLayoutEditor : undefined}
                   carToolsExtra={
                     <>
                       {/* Player Status Quick Strip inside Menu */}
@@ -27953,22 +28062,20 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                         <span>Styl: {curDriveSpec.label}</span>
                       </button>
 
-                      {/* Custom Speed Limit Picker Trigger (3D cockpit only) */}
-                      {sceneryCameraMode === 'cockpit_3d' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSpeedLimitMenuOpen((o) => !o);
-                            setDriveStyleMenuOpen(false);
-                          }}
-                          className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#161b25] hover:bg-[#1e2533] px-2.5 text-[10.5px] font-mono font-bold text-amber-300 tabular-nums cursor-pointer whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all active:scale-[0.96]"
-                        >
-                          <Gauge className="w-3.5 h-3.5 shrink-0" />
-                          <span>
-                            {customSpeedLimitKmh === null ? 'Limit: AUTO' : `Limit: ${customSpeedLimitKmh}`}
-                          </span>
-                        </button>
-                      )}
+                      {/* Custom Speed Limit Picker Trigger */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSpeedLimitMenuOpen((o) => !o);
+                          setDriveStyleMenuOpen(false);
+                        }}
+                        className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#161b25] hover:bg-[#1e2533] px-2.5 text-[10.5px] font-mono font-bold text-amber-300 tabular-nums cursor-pointer whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all active:scale-[0.96]"
+                      >
+                        <Gauge className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {customSpeedLimitKmh === null ? 'Limit: AUTO' : `Limit: ${customSpeedLimitKmh}`}
+                        </span>
+                      </button>
 
                       {/* Drift Mode, AWD Disconnect, Burnout & Wheelie Controls */}
                       {(() => {
@@ -28361,6 +28468,49 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         )}
       </div>
 
+      {/* Direct quick button in 2D top-down view to open live drag-and-resize layout editor */}
+      {!inPrison &&
+        !mordLukHud &&
+        isDrivingMode &&
+        activeDrivenCar &&
+        !layoutEditorOpen &&
+        !activeTrackRentalCar && (
+          <button
+            type="button"
+            onClick={handleOpenLayoutEditor}
+            title="Konfiguruj rozmiary i pozycje elementów bezpośrednio w widoku 2D"
+            className="pointer-events-auto fixed top-2 right-2 z-30 h-7 px-2.5 rounded-lg border border-emerald-400/50 bg-slate-950/84 hover:bg-emerald-950/90 text-emerald-200 text-[10px] font-bold backdrop-blur-md shadow-lg cursor-pointer"
+          >
+            Układ 2D
+          </button>
+        )}
+
+      {/* Live drag-and-resize scenery layout editor */}
+      {layoutEditorOpen && activeDrivenCar && layoutDraftConfig && (() => {
+        void sceneryPhotosRev;
+        const media =
+          getCachedVehicleSceneryMedia(activeDrivenCar.id) ??
+          (activeDrivenCar.parentsVehicleId
+            ? getCachedVehicleSceneryMedia(activeDrivenCar.parentsVehicleId)
+            : undefined);
+        const ambientCaps = getCarAmbientLightingCapabilities(activeDrivenCar);
+        return (
+          <SceneryLayoutEditorOverlay
+            mode="top_down"
+            car={activeDrivenCar}
+            hasCustomCockpitPhoto={Boolean(media?.cockpitDataUrl)}
+            hasCustomWheelPhoto={Boolean(media?.steeringWheelDataUrl)}
+            hasCustomGaugePhoto={Boolean(media?.gaugeClusterDataUrl)}
+            hasCustomNaviPhoto={Boolean(media?.naviScreenDataUrl)}
+            hasAmbientLighting={ambientCaps.hasAmbientLighting}
+            draftConfig={layoutDraftConfig}
+            onChangeDraft={setLayoutDraftConfig}
+            onSave={handleSaveLayoutEditor}
+            onCancel={handleCancelLayoutEditor}
+          />
+        );
+      })()}
+
       {infotainmentOpen && activeDrivenCar && (() => {
         const sceneryKey =
           activeDrivenCar.parentsVehicleId &&
@@ -28439,18 +28589,10 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
                 setAddInteriorModalOpen(false);
                 setSceneryPhotosRev((v) => v + 1);
               }}
-              onApplyAndViewCockpit={(carId) => {
+              onApplyAndViewCockpit={() => {
                 setAddInteriorModalOpen(false);
                 setSceneryPhotosRev((v) => v + 1);
-                sceneryCameraModeRef.current = 'cockpit_3d';
-                setSceneryCameraMode('cockpit_3d');
-                if (vehicleCamRef.current.viewMode !== 'cockpit') {
-                  const nextCam = { ...vehicleCamRef.current, viewMode: 'cockpit' as const };
-                  vehicleCamRef.current = nextCam;
-                  setVehicleCamSettings(nextCam);
-                  saveVehicleCameraSettings(carId || activeOwnedCarId, nextCam);
-                }
-                showToast('ok', 'Aktywowano widok Twojego kokpitu w samochodzie!');
+                showToast('ok', 'Zapisano konfigurację wnętrza pojazdu!');
               }}
             />
           </div>
@@ -29037,6 +29179,15 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
           </div>
         );
       })()}
+
+      {!inPrison && (
+        <HeldItemActionPill
+          save={save}
+          onUpdateSave={onUpdateSave}
+          onToast={showToast}
+          inVehicle={isDrivingMode}
+        />
+      )}
 
       {!inPrison && !isDrivingMode && (
         <>
@@ -32666,7 +32817,11 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
             const partnerPick = partnerRideTargetPicker;
             setPartnerRideTargetPicker(null);
             setWorldMapModalOpen(false);
-            startGirlfriendRideToLocation(partnerPick, loc);
+            if (partnerPick.usePlayerOwnCar) {
+              startPartnerOwnCarDriveToLocation(partnerPick, loc);
+            } else {
+              startGirlfriendRideToLocation(partnerPick, loc);
+            }
             return;
           }
           setSelectedTarget({
@@ -32716,6 +32871,24 @@ export const LiveSceneView: React.FC<LiveSceneViewProps> = ({
         }}
         onSelectCustomDestination={(dest) => {
           const snapped = snapPointToNearestRoad(dest.x, dest.y);
+          if (partnerRideTargetPicker) {
+            const partnerPick = partnerRideTargetPicker;
+            setPartnerRideTargetPicker(null);
+            setWorldMapModalOpen(false);
+            const customLoc = {
+              id: 'custom' as const,
+              name: dest.label,
+              walkPoint: { x: dest.x, y: dest.y },
+              curbPoint: snapped.curbPoint,
+              carParkSpot: snapped.carParkSpot,
+            };
+            if (partnerPick.usePlayerOwnCar) {
+              startPartnerOwnCarDriveToLocation(partnerPick, customLoc);
+            } else {
+              startGirlfriendRideToLocation(partnerPick, customLoc);
+            }
+            return;
+          }
           setSelectedTarget({
             id: 'custom',
             label: dest.label,

@@ -998,9 +998,6 @@ export function evaluateVehicleTechnicalInspection(
   const issues: string[] = [];
   const tech = car.techPct ?? 100;
   const tires = car.tireHealthPct ?? 100;
-  const expiredInspection = Boolean(
-    car.inspectionValidUntilDate && car.inspectionValidUntilDate < currentDate
-  );
 
   if (tech < 55) {
     issues.push(`Poważne uszkodzenia mechaniczne / powypadkowe (${Math.round(tech)}% sprawności)`);
@@ -1009,9 +1006,6 @@ export function evaluateVehicleTechnicalInspection(
   }
   if (tires < 35) {
     issues.push(`Łyse lub zniszczone opony poniżej normy (${Math.round(tires)}% bieżnika)`);
-  }
-  if (expiredInspection) {
-    issues.push(`Brak ważnego badania technicznego (wygasło ${car.inspectionValidUntilDate})`);
   }
   if (car.registrationDetained) {
     issues.push('Pojazd figuruje w CEPIK z zatrzymanym dowodem rejestracyjnym');

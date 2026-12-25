@@ -72,7 +72,6 @@ import {
   endUberDriverWorkShift,
   washUberCar,
   renewUberCarOc,
-  performUberCarInspection,
   refuelUberCarByPlayer,
   repairUberCarByPlayer,
   getRealMapAddresses,
@@ -1442,7 +1441,7 @@ export const PhoneUberDriverApp: React.FC<PhoneUberDriverAppProps> = ({
                         : '✗ Brak dopuszczenia'}
                     </div>
                     <div
-                      className={`p-2 rounded-lg border flex items-center justify-between gap-1 ${
+                      className={`p-2 rounded-lg border flex items-center justify-between gap-1 col-span-2 ${
                         qual.carCheck.checks.ocOk
                           ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                           : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
@@ -1460,30 +1459,6 @@ export const PhoneUberDriverApp: React.FC<PhoneUberDriverAppProps> = ({
                           className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9px] font-black cursor-pointer"
                         >
                           Opłać {UBER_COSTS.ocRenewalPln} zł
-                        </button>
-                      )}
-                    </div>
-                    <div
-                      className={`p-2 rounded-lg border flex items-center justify-between gap-1 ${
-                        qual.carCheck.checks.inspectionOk
-                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                          : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
-                      }`}
-                    >
-                      <span>
-                        {qual.carCheck.checks.inspectionOk ? '✓ Przegląd SKP' : '✗ Brak przeglądu'}
-                      </span>
-                      {!qual.carCheck.checks.inspectionOk && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const res = performUberCarInspection(save, activeCar.id, payMethod);
-                            onUpdateSave(res.nextSave);
-                            showNotice(res.message, res.ok ? 'ok' : 'warn');
-                          }}
-                          className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9px] font-black cursor-pointer"
-                        >
-                          Zrób {UBER_COSTS.techInspectionPln} zł
                         </button>
                       )}
                     </div>

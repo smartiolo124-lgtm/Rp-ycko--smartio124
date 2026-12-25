@@ -8,13 +8,16 @@ import {
   Clock,
   FastForward,
   GraduationCap,
+  Heart,
   MapPin,
   MessageSquare,
   NotebookPen,
   Play,
   Search,
   SkipForward,
+  Sparkles,
   UserCheck,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -30,6 +33,8 @@ import {
   choosePrimaryOnlyEducation,
   enrollInSecondarySchool,
   interactWithSchoolFriend,
+  interactWithSchoolPeer,
+  meetNewSchoolPeer,
   previewSchoolTimeSkip,
   SchoolTimeSkipSelection,
   skipSchoolLesson,
@@ -40,6 +45,7 @@ import {
   getClassmateDialogue,
   getDailySchoolSchedule,
   getNormalizedSchoolSchedule,
+  getNormalizedSchoolSocial,
   getSchoolAttitudeLabel,
   getSecondaryProgramsByTrack,
   getSecondarySchoolProgramById,
@@ -53,7 +59,7 @@ import {
   SECONDARY_SCHOOL_PROGRAMS,
   SECONDARY_SCHOOL_TRACKS,
 } from '../game/school';
-import { SaveGame, SecondarySchoolTrackId } from '../game/types';
+import { SaveGame, SchoolPeerGender, SecondarySchoolTrackId } from '../game/types';
 
 interface SchoolInteriorModalProps {
   save: SaveGame;
@@ -91,13 +97,16 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
   const age = getExactAge(save.birthDate, save.currentDate);
   const exactAgeLabel = formatExactAgePL(save.birthDate, save.currentDate);
   const isAdult = age.years >= 18;
+  const isPrimarySchool = save.schoolTypeId === 'primary';
   const friendsRelOpt = getFriendsRelationOption(save.startPreferences?.friendsRelation);
   const isRecruitmentPending = Boolean(save.schoolEnrollmentPending || manualPickerOpen);
   const activeProgram = useMemo(
     () => getSecondarySchoolProgramById(save.secondarySchoolProgramId),
     [save.secondarySchoolProgramId]
   );
-  const targetDurationYears = save.secondarySchoolDurationYears ?? activeProgram?.durationYears ?? 4;
+  const targetDurationYears = isPrimarySchool
+    ? 8
+    : save.secondarySchoolDurationYears ?? activeProgram?.durationYears ?? 4;
   const skipPreview = useMemo(
     () => previewSchoolTimeSkip(save, skipSelection),
     [save, skipSelection]
@@ -108,6 +117,11 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
     [save.currentDate, save.secondarySchoolProgramId]
   );
   const schedState = useMemo(() => getNormalizedSchoolSchedule(save), [save]);
+  const schoolSocial = useMemo(() => getNormalizedSchoolSocial(save), [save]);
+  const activeSchoolPartner = useMemo(
+    () => schoolSocial.peers.find((p) => p.id === schoolSocial.activePartnerId) || null,
+    [schoolSocial]
+  );
 
   const completedCount = schedState.completedLessonIds.length;
   const skippedCount = schedState.skippedLessonIds.length;
@@ -230,6 +244,43 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
     }
   };
 
+  const handleMeetNewPeer = (preferredGender?: SchoolPeerGender) => {
+    const res = meetNewSchoolPeer(save, preferredGender);
+    if (res.error) {
+      setFeedback({ type: 'err', text: res.error });
+      return;
+    }
+    onUpdateSave(res.nextState);
+    setFeedback({ type: 'ok', text: res.message });
+    if (res.peer) {
+      setActiveDialogue({
+        name: `${res.peer.name} (${res.peer.classLabel})`,
+        text: `„Cześć! Jestem ${res.peer.name.split(' ')[0]}, miło Cię poznać! Chodzę do ${res.peer.classLabel}, a po szkole kręci mnie ${res.peer.hobby}.”`,
+      });
+    }
+  };
+
+  const handlePeerAction = (
+    peerId: string,
+    action: 'chat' | 'hangout' | 'notes' | 'flirt' | 'ask_relationship' | 'date_school' | 'breakup'
+  ) => {
+    const res = interactWithSchoolPeer(save, peerId, action);
+    if (res.error) {
+      setFeedback({ type: 'err', text: res.error });
+      if (res.dialogue) {
+        const p = schoolSocial.peers.find((x) => x.id === peerId);
+        if (p) setActiveDialogue({ name: p.name, text: res.dialogue });
+      }
+      return;
+    }
+    const p = schoolSocial.peers.find((x) => x.id === peerId);
+    onUpdateSave(res.nextState);
+    setFeedback({ type: 'ok', text: res.message });
+    if (p && res.dialogue) {
+      setActiveDialogue({ name: `${p.name} (${p.classLabel})`, text: res.dialogue });
+    }
+  };
+
   const displayedBoardLines = activeLesson
     ? activeLesson.boardLines
     : roomLesson
@@ -253,9 +304,11 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
               <h2 className="font-display text-lg sm:text-xl font-bold text-white truncate">
                 {isRecruitmentPending
                   ? 'Rekrutacja do Szkoły Średniej · Absolwent 8. klasy SP'
-                  : activeProgram
-                    ? `${activeProgram.trackLabel} · ${activeProgram.shortName}`
-                    : 'Szkoła Średnia & Kampus — Wnętrze Szkoły'}
+                  : isPrimarySchool
+                    ? 'Szkoła Podstawowa im. Bolesława Chrobrego'
+                    : activeProgram
+                      ? `${activeProgram.trackLabel} · ${activeProgram.shortName}`
+                      : 'Szkoła Średnia & Kampus — Wnętrze Szkoły'}
               </h2>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
                 <span className="inline-flex items-center gap-1">
@@ -334,7 +387,8 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
                 }`}
               >
                 <Users className="h-3.5 w-3.5" />
-                Znajomi ze szkoły ({SCHOOL_CLASSMATES.length})
+                Znajomi & Relacje ({SCHOOL_CLASSMATES.length + schoolSocial.peers.length})
+                {activeSchoolPartner && <Heart className="h-3 w-3 text-rose-400 fill-rose-400" />}
               </button>
               <button
                 type="button"
@@ -1160,12 +1214,235 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
             </div>
           )}
 
-          {/* TAB 2: SCHOOL CLASSMATES & FRIENDS */}
+          {/* TAB 2: SCHOOL CLASSMATES, NEW FRIENDS & DATING */}
           {!isRecruitmentPending && activeTab === 'friends' && (
-            <div className="space-y-4">
+            <div className="space-y-5">
+              {/* Meet New School Peers & Active Relationship */}
+              <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
+                      <UserPlus className="h-4 w-4 text-sky-400" />
+                      Poznawanie nowych znajomości w szkole
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Poznawaj nowe koleżanki i kolegów z równoległych klas, buduj przyjaźń albo sympatię — gdy zdobędziesz zaufanie, możesz zaproponować wspólne chodzenie (dziewczyna / chłopak).
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleMeetNewPeer()}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-2 text-xs font-bold text-white cursor-pointer"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      Poznaj kogoś losowo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMeetNewPeer('female')}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 px-3 py-2 text-xs font-bold text-white cursor-pointer"
+                    >
+                      👧 Poznaj koleżankę
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMeetNewPeer('male')}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-xs font-bold text-white cursor-pointer"
+                    >
+                      🧑 Poznaj kolegę
+                    </button>
+                  </div>
+                </div>
+
+                {activeSchoolPartner && (
+                  <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-bold text-rose-300 flex items-center gap-1.5">
+                        <Heart className="h-3.5 w-3.5 fill-rose-400 text-rose-400" />
+                        Związek ze szkoły · Twoja {activeSchoolPartner.gender === 'female' ? 'dziewczyna' : 'chłopak'}:{' '}
+                        <span className="text-white">{activeSchoolPartner.name}</span>
+                      </p>
+                      <p className="text-[11px] text-slate-300 font-mono tabular-nums">
+                        {activeSchoolPartner.classLabel} · {activeSchoolPartner.age} l. · Bliskość {activeSchoolPartner.closeness}% · Sympatia {activeSchoolPartner.romance}% · Spotkań: {activeSchoolPartner.datesCount}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handlePeerAction(activeSchoolPartner.id, 'date_school')}
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-rose-600 hover:bg-rose-500 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+                      >
+                        <Heart className="h-3.5 w-3.5" />
+                        Spotkanie po szkole
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePeerAction(activeSchoolPartner.id, 'breakup')}
+                        className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-300 cursor-pointer"
+                      >
+                        Zerwij
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {schoolSocial.peers.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-slate-700 bg-slate-900/50 p-4 text-center text-xs text-slate-400">
+                    Nie poznałeś jeszcze nikogo nowego z innych klas. Kliknij przycisk powyżej, aby zaczepić kogoś na szkolnym korytarzu!
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                    {schoolSocial.peers.map((peer) => {
+                      const isDating = peer.relation === 'dating';
+                      const relLabel =
+                        peer.relation === 'dating'
+                          ? peer.gender === 'female'
+                            ? '💕 Dziewczyna'
+                            : '💕 Chłopak'
+                          : peer.relation === 'close_friend'
+                            ? 'Bliska przyjaźń'
+                            : peer.relation === 'friend'
+                              ? peer.gender === 'female'
+                                ? 'Koleżanka'
+                                : 'Kolega'
+                              : peer.relation === 'ex'
+                                ? 'Była relacja'
+                                : 'Nowa znajomość';
+                      return (
+                        <div
+                          key={peer.id}
+                          className={`rounded-xl border p-4 space-y-3 ${
+                            isDating
+                              ? 'border-rose-500/60 bg-rose-950/20'
+                              : 'border-slate-800 bg-slate-900/80'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-3 min-w-0">
+                              <div
+                                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white"
+                                style={{ backgroundColor: peer.shirtColorHex }}
+                              >
+                                {peer.name
+                                  .split(' ')
+                                  .map((p) => p[0])
+                                  .join('')
+                                  .slice(0, 2)}
+                              </div>
+                              <div className="min-w-0">
+                                <h4 className="font-semibold text-sm text-white truncate">
+                                  {peer.name}
+                                </h4>
+                                <p className="text-[11px] text-slate-400">
+                                  {peer.classLabel} · {peer.age} lat · Hobby: {peer.hobby}
+                                </p>
+                                <p className="text-[11px] text-slate-300 mt-0.5">{peer.personality}</p>
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                isDating
+                                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                                  : 'bg-slate-800 text-slate-300 border border-slate-700'
+                              }`}
+                            >
+                              {relLabel}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-[11px] font-mono tabular-nums">
+                            <div>
+                              <div className="flex justify-between text-slate-400 mb-1">
+                                <span>Bliskość</span>
+                                <span className="text-sky-300">{peer.closeness}%</span>
+                              </div>
+                              <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                                <div className="h-full bg-sky-500" style={{ width: `${peer.closeness}%` }} />
+                              </div>
+                            </div>
+                            <div>
+                              <div className="flex justify-between text-slate-400 mb-1">
+                                <span>Sympatia</span>
+                                <span className="text-rose-300">{peer.romance}%</span>
+                              </div>
+                              <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                                <div className="h-full bg-rose-500" style={{ width: `${peer.romance}%` }} />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => handlePeerAction(peer.id, 'chat')}
+                              className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-100 cursor-pointer"
+                            >
+                              <MessageSquare className="h-3.5 w-3.5 text-sky-400" />
+                              Pogadaj
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handlePeerAction(peer.id, 'hangout')}
+                              className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-100 cursor-pointer"
+                            >
+                              Spędź przerwę
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handlePeerAction(peer.id, 'notes')}
+                              className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-100 cursor-pointer"
+                            >
+                              <NotebookPen className="h-3.5 w-3.5 text-emerald-400" />
+                              Notatki
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handlePeerAction(peer.id, 'flirt')}
+                              className="inline-flex items-center gap-1 rounded-lg bg-pink-950/60 hover:bg-pink-900/70 border border-pink-700/60 px-2.5 py-1.5 text-xs font-medium text-pink-200 cursor-pointer"
+                            >
+                              <Sparkles className="h-3.5 w-3.5 text-pink-400" />
+                              Okaż sympatię
+                            </button>
+                            {isDating ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handlePeerAction(peer.id, 'date_school')}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-rose-600 hover:bg-rose-500 px-2.5 py-1.5 text-xs font-bold text-white cursor-pointer"
+                                >
+                                  <Heart className="h-3.5 w-3.5" />
+                                  Spacer po szkole
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handlePeerAction(peer.id, 'breakup')}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-300 cursor-pointer"
+                                >
+                                  Zerwij
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handlePeerAction(peer.id, 'ask_relationship')}
+                                className="inline-flex items-center gap-1 rounded-lg bg-rose-600/85 hover:bg-rose-500 px-2.5 py-1.5 text-xs font-bold text-white cursor-pointer"
+                              >
+                                <Heart className="h-3.5 w-3.5" />
+                                Zaproponuj związek
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="font-display text-base font-bold text-white">Znajomi ze szkoły</h3>
+                  <h3 className="font-display text-base font-bold text-white">Znajomi z klasy (Stała ekipa)</h3>
                   <p className="text-xs text-slate-400">
                     Twoje relacje ze znajomymi: <strong className="text-amber-300">{friendsRelOpt.label}</strong>. Możesz pogadać na przerwie, pożyczyć notatki przed lekcją albo pokazać auto na szkolnym parkingu.
                   </p>
@@ -1255,14 +1532,18 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
                     Sekretariat Kampusu · Pani Barbara
                   </p>
                   <h3 className="mt-1 font-display text-xl font-bold text-white">
-                    {activeProgram
-                      ? `${activeProgram.trackLabel} · ${activeProgram.name}`
-                      : 'Kontynuacja szkoły i dane ucznia'}
+                    {isPrimarySchool
+                      ? `Szkoła Podstawowa · Klasa ${save.schoolYear}/8`
+                      : activeProgram
+                        ? `${activeProgram.trackLabel} · ${activeProgram.name}`
+                        : 'Kontynuacja szkoły i dane ucznia'}
                   </h3>
                   <p className="mt-1 text-xs sm:text-sm text-slate-400 leading-relaxed">
-                    {activeProgram
-                      ? `${activeProgram.subtitle} Dyplom po ukończeniu: ${activeProgram.graduationTitle}.`
-                      : 'Jeśli masz już 18 lat (lub więcej) i chcesz nadal chodzić na lekcje, rozwijać wiedzę, utrzymywać średnią ocen i spotykać znajomych ze szkoły — możesz w dowolnej chwili zapisać się na kontynuację nauki.'}
+                    {isPrimarySchool
+                      ? 'Uczęszczasz do obowiązkowej 8-letniej Szkoły Podstawowej. Po ukończeniu 8. klasy otworzy się rekrutacja do Liceum, Technikum i Zawodówki.'
+                      : activeProgram
+                        ? `${activeProgram.subtitle} Dyplom po ukończeniu: ${activeProgram.graduationTitle}.`
+                        : 'Jeśli masz już 18 lat (lub więcej) i chcesz nadal chodzić na lekcje, rozwijać wiedzę, utrzymywać średnią ocen i spotykać znajomych ze szkoły — możesz w dowolnej chwili zapisać się na kontynuację nauki.'}
                   </p>
                 </div>
                 <GraduationCap className="h-8 w-8 shrink-0 text-amber-400" />
@@ -1321,41 +1602,47 @@ export const SchoolInteriorModal: React.FC<SchoolInteriorModalProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
                 <div className="text-xs text-slate-400">
-                  {save.inSchool
-                    ? isAdult
-                      ? 'Jako osoba pełnoletnia (18+) sam decydujesz, czy kontynuujesz zajęcia w szkole.'
-                      : 'Możesz zmienić wybraną szkołę / kierunek albo zakończyć edukację na szkole podstawowej.'
-                    : save.graduatedHighSchool
-                      ? 'Ukończyłeś szkołę średnią. Możesz ponownie wybrać kierunek lub kontynuować naukę.'
-                      : 'Aktualnie nie chodzisz do szkoły (wykształcenie podstawowe). Możesz wybrać szkołę w dowolnym momencie.'}
+                  {isPrimarySchool
+                    ? 'Obowiązek szkolny: uczęszczaj na lekcje lub użyj Pominięcia czasu, aby przejść do kolejnych klas i ukończyć 8. klasę.'
+                    : save.inSchool
+                      ? isAdult
+                        ? 'Jako osoba pełnoletnia (18+) sam decydujesz, czy kontynuujesz zajęcia w szkole.'
+                        : 'Możesz zmienić wybraną szkołę / kierunek albo zakończyć edukację na szkole podstawowej.'
+                      : save.graduatedHighSchool
+                        ? 'Ukończyłeś szkołę średnią. Możesz ponownie wybrać kierunek lub kontynuować naukę.'
+                        : 'Aktualnie nie chodzisz do szkoły (wykształcenie podstawowe). Możesz wybrać szkołę w dowolnym momencie.'}
                 </div>
 
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setManualPickerOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 px-3.5 py-2.5 text-xs font-bold text-amber-200 cursor-pointer"
-                  >
-                    <GraduationCap className="h-4 w-4" />
-                    {save.inSchool ? 'Zmień szkołę / kierunek' : 'Wybierz szkołę i kierunek'}
-                  </button>
+                  {!isPrimarySchool && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setManualPickerOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 px-3.5 py-2.5 text-xs font-bold text-amber-200 cursor-pointer"
+                      >
+                        <GraduationCap className="h-4 w-4" />
+                        {save.inSchool ? 'Zmień szkołę / kierunek' : 'Wybierz szkołę i kierunek'}
+                      </button>
 
-                  {save.inSchool && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const res = choosePrimaryOnlyEducation(save);
-                        if (res.error) {
-                          setFeedback({ type: 'err', text: res.error });
-                          return;
-                        }
-                        onUpdateSave(res.nextState);
-                        setFeedback({ type: 'ok', text: res.message });
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/50 hover:bg-rose-900/60 px-3.5 py-2.5 text-xs font-semibold text-rose-200 cursor-pointer"
-                    >
-                      Nie chodzę do szkoły (tylko podstawówka)
-                    </button>
+                      {save.inSchool && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = choosePrimaryOnlyEducation(save);
+                            if (res.error) {
+                              setFeedback({ type: 'err', text: res.error });
+                              return;
+                            }
+                            onUpdateSave(res.nextState);
+                            setFeedback({ type: 'ok', text: res.message });
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/50 hover:bg-rose-900/60 px-3.5 py-2.5 text-xs font-semibold text-rose-200 cursor-pointer"
+                        >
+                          Nie chodzę do szkoły (tylko podstawówka)
+                        </button>
+                      )}
+                    </>
                   )}
 
                   {isAdult && (

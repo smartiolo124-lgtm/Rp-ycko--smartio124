@@ -170,7 +170,7 @@ export const DatingNpcDetailModal: React.FC<DatingNpcDetailModalProps> = ({
   const handleSummonCompanion = () => {
     if (isActiveCompanion) {
       onUpdateSave(dismissDatingCompanion(save));
-      setFeedback({ ok: true, text: `Pożegnałeś się z ${profile.name}.` });
+      setFeedback(null);
       return;
     }
     const res = summonDatingCompanion(save, profile.id, 'walking');
@@ -181,7 +181,11 @@ export const DatingNpcDetailModal: React.FC<DatingNpcDetailModalProps> = ({
   const handleRomanticAction = (actionId: DatingRomanticActionId) => {
     const res = performRomanticAction(save, profile.id, actionId);
     onUpdateSave(res.nextState);
-    setFeedback({ ok: res.accepted, text: res.reactionText });
+    if (actionId === 'end_meetup') {
+      setFeedback(null);
+    } else {
+      setFeedback({ ok: res.accepted, text: res.reactionText });
+    }
   };
 
   const handleWedding = (weddingType: DatingWeddingTypeId) => {
@@ -551,7 +555,7 @@ export const DatingNpcDetailModal: React.FC<DatingNpcDetailModalProps> = ({
               )}
 
               {/* Quick Romantic Gestures */}
-              <div className="rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/35 dark:bg-rose-950/20 p-2.5 space-y-2">
+              <div className="rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/35 dark:bg-rose-950/20 p-2.5 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
                     Bliskość i gesty ({partnerRole})
@@ -562,29 +566,80 @@ export const DatingNpcDetailModal: React.FC<DatingNpcDetailModalProps> = ({
                     </span>
                   )}
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {DATING_ROMANTIC_ACTION_SPECS.filter((act) => {
-                    if (act.id === 'end_meetup') return isActiveCompanion;
-                    if (act.id === 'release_hands') {
-                      return isActiveCompanion && dp?.activeCompanion?.mode === 'holding_hands';
-                    }
-                    return true;
-                  }).map((act) => (
-                    <button
-                      key={act.id}
-                      type="button"
-                      onClick={() => handleRomanticAction(act.id)}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[10px] font-semibold cursor-pointer ${
-                        act.id === 'hold_hands'
-                          ? 'border-rose-400 bg-rose-600 text-white hover:bg-rose-500'
-                          : 'border-rose-200 dark:border-rose-800/70 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:border-rose-400'
-                      }`}
-                    >
-                      <span>{act.emoji}</span>
-                      <span>{act.label}</span>
-                    </button>
-                  ))}
-                </div>
+
+                {/* Highlighted Intense Arousal Action */}
+                {DATING_ROMANTIC_ACTION_SPECS.filter((a) => a.category === 'intense').map((act) => (
+                  <button
+                    key={act.id}
+                    type="button"
+                    onClick={() => handleRomanticAction(act.id)}
+                    className="w-full rounded-xl border border-rose-500/80 bg-gradient-to-r from-rose-600 via-pink-600 to-fuchsia-600 hover:brightness-110 px-3 py-2 text-left text-white shadow-sm cursor-pointer transition-all"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
+                      <span>🔥 {act.label}</span>
+                      <span className="text-[10px] font-semibold text-rose-100">+Chemia 💦</span>
+                    </div>
+                    <p className="text-[9.5px] text-rose-100/90 mt-0.5">{act.description}</p>
+                  </button>
+                ))}
+
+                {(
+                  [
+                    { id: 'sweet', title: 'Słodkie i czułe 🫶', cls: 'border-pink-200 dark:border-pink-800/70 bg-white dark:bg-slate-900 hover:border-pink-400' },
+                    { id: 'pleasant', title: 'Miłe i przyjemne ✨', cls: 'border-amber-200 dark:border-amber-800/70 bg-white dark:bg-slate-900 hover:border-amber-400' },
+                    { id: 'sexy', title: 'Seksowne i uwodzące 💋', cls: 'border-rose-300 dark:border-rose-800/80 bg-rose-50/70 dark:bg-rose-950/35 hover:border-rose-500' },
+                  ] as const
+                ).map((group) => {
+                  const items = DATING_ROMANTIC_ACTION_SPECS.filter((a) => a.category === group.id);
+                  if (items.length === 0) return null;
+                  return (
+                    <div key={group.id} className="space-y-1">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        {group.title}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {items.map((act) => (
+                          <button
+                            key={act.id}
+                            type="button"
+                            onClick={() => handleRomanticAction(act.id)}
+                            title={act.description}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold cursor-pointer ${
+                              act.id === 'hold_hands'
+                                ? 'border-rose-500 bg-rose-600 text-white hover:bg-rose-500'
+                                : `${group.cls} text-slate-800 dark:text-slate-100`
+                            }`}
+                          >
+                            <span>{act.emoji}</span>
+                            <span>{act.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {isActiveCompanion && (
+                  <div className="flex flex-wrap gap-1.5 pt-1 border-t border-rose-200/70 dark:border-rose-900/40">
+                    {DATING_ROMANTIC_ACTION_SPECS.filter((act) => {
+                      if (act.id === 'end_meetup') return true;
+                      if (act.id === 'release_hands') {
+                        return dp?.activeCompanion?.mode === 'holding_hands';
+                      }
+                      return false;
+                    }).map((act) => (
+                      <button
+                        key={act.id}
+                        type="button"
+                        onClick={() => handleRomanticAction(act.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:border-rose-400 cursor-pointer"
+                      >
+                        <span>{act.emoji}</span>
+                        <span>{act.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Relationship Milestone Proposals */}

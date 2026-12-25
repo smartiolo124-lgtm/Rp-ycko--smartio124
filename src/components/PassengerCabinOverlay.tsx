@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Eye, MapPin, ShieldCheck, Sparkles } from 'lucide-react';
 import {
   computeSyncedCockpitDimensions,
+  getUnderDashBackdropCss,
   resolveCustomVehicleSceneryConfig,
 } from '../game/cars';
 import type { VehicleSeatId } from '../game/hitchhikeAndSeatSystem';
@@ -26,6 +27,7 @@ export interface PassengerCabinOverlayProps {
   customSteeringWheelUrl?: string | null;
   customGaugeUrl?: string | null;
   customNaviUrl?: string | null;
+  underDashBackdropId?: string | null;
   onOpenAddInterior?: () => void;
   onSwitchToTopDown: () => void;
 }
@@ -47,6 +49,7 @@ export const PassengerCabinOverlay: React.FC<PassengerCabinOverlayProps> = ({
   customSteeringWheelUrl = null,
   customGaugeUrl = null,
   customNaviUrl = null,
+  underDashBackdropId = null,
   onOpenAddInterior,
   onSwitchToTopDown,
 }) => {
@@ -195,8 +198,19 @@ export const PassengerCabinOverlay: React.FC<PassengerCabinOverlayProps> = ({
       {/* Custom cockpit photo + synchronized wheel/gauge/navi when seated in front of own car */}
       {customCockpitPhotoUrl && isFrontSeat && (
         <>
+          {/* Opaque under-dash & under-wheel backdrop strictly behind cockpit photo */}
           <div
-            className="absolute bottom-0 overflow-hidden"
+            data-under-dash-backdrop="passenger"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] border-t shadow-[0_-10px_28px_rgba(0,0,0,0.6)] transition-colors duration-200"
+            style={{
+              height: `${Math.max(22, Math.round((dashLayoutCfg.heightPct ?? 56) * 0.78))}%`,
+              borderTopLeftRadius: '34% 20px',
+              borderTopRightRadius: '34% 20px',
+              ...getUnderDashBackdropCss(underDashBackdropId, { isNight }),
+            }}
+          />
+          <div
+            className="absolute bottom-0 z-10 overflow-hidden"
             style={{
               left: `${50 + (dashLayoutCfg.xPct ?? 0)}%`,
               width: `${dashLayoutCfg.widthPct ?? 100}%`,

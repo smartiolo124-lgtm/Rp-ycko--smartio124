@@ -2103,7 +2103,11 @@ export function normalizeSaveGame(
     crimeSystem: normalizeCrimeSystemState(raw.crimeSystem),
     parentCarPromise: normalizedParentCarPromise,
     hasCompletedPrimarySchool:
-      typeof raw.hasCompletedPrimarySchool === 'boolean' ? raw.hasCompletedPrimarySchool : true,
+      typeof raw.hasCompletedPrimarySchool === 'boolean'
+        ? raw.hasCompletedPrimarySchool
+        : raw.schoolTypeId === 'primary'
+          ? false
+          : true,
     schoolEnrollmentPending: Boolean(raw.schoolEnrollmentPending),
     schoolRecruitmentFirstPromptDone:
       typeof raw.schoolRecruitmentFirstPromptDone === 'boolean'
@@ -2121,8 +2125,10 @@ export function normalizeSaveGame(
       typeof raw.secondarySchoolProgramName === 'string' ? raw.secondarySchoolProgramName : null,
     secondarySchoolDurationYears:
       typeof raw.secondarySchoolDurationYears === 'number' && Number.isFinite(raw.secondarySchoolDurationYears)
-        ? Math.max(3, Math.min(5, Math.round(raw.secondarySchoolDurationYears)))
-        : undefined,
+        ? Math.max(3, Math.min(8, Math.round(raw.secondarySchoolDurationYears)))
+        : raw.schoolTypeId === 'primary'
+          ? 8
+          : undefined,
     schoolSchedule:
       raw.schoolSchedule && typeof raw.schoolSchedule === 'object'
         ? {
@@ -2142,6 +2148,18 @@ export function normalizeSaveGame(
                 ? Math.max(0, Math.floor(raw.schoolSchedule.totalLessonsCompleted))
                 : 0,
             continuingAfter18: Boolean(raw.schoolSchedule.continuingAfter18),
+          }
+        : undefined,
+    schoolSocial:
+      raw.schoolSocial && typeof raw.schoolSocial === 'object'
+        ? {
+            peers: Array.isArray(raw.schoolSocial.peers)
+              ? raw.schoolSocial.peers.filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
+              : [],
+            activePartnerId:
+              typeof raw.schoolSocial.activePartnerId === 'string' ? raw.schoolSocial.activePartnerId : null,
+            lastMeetDate:
+              typeof raw.schoolSocial.lastMeetDate === 'string' ? raw.schoolSocial.lastMeetDate : undefined,
           }
         : undefined,
     relaySuitcaseTier: normalizedRelaySuitcaseTier,

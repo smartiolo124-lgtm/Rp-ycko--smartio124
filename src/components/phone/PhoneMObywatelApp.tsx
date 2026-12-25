@@ -1246,7 +1246,7 @@ export const PhoneMObywatelApp: React.FC<PhoneMObywatelAppProps> = ({
                           }}
                           className="w-full min-h-[38px] rounded-lg bg-amber-700 hover:bg-amber-600 text-white px-2.5 py-1.5 text-[10px] font-extrabold cursor-pointer transition-colors"
                         >
-                          Odbierz dowód po przeglądzie (250 zł)
+                          Odbierz zatrzymany dowód (250 zł)
                         </button>
                       ) : (
                         <p className="text-[10px] text-amber-800 font-semibold">

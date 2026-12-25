@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Hand,
   Lock,
   Plus,
   Shield,
@@ -22,6 +23,7 @@ import {
   useBackpackItem,
 } from '../game/engine';
 import { MAX_BACKPACK_CAPACITY, getZabkaItemById } from '../game/realEstate';
+import { isHoldableScenarioItem } from '../game/heldItem';
 import { getBestPlayerCamera } from '../game/mallAndWardrobe';
 import { getOwnedSafeSpec, getPlayerSafeState } from '../game/nightMuggingAndSafes';
 import { formatPLN } from '../game/catalog';
@@ -97,7 +99,28 @@ export const SceneryQuickInventory: React.FC<SceneryQuickInventoryProps> = ({
     if (res.message) {
       onToast('ok', res.message);
     }
-    onUpdateSave(res.nextState);
+    const stillHasItem = res.nextState.backpack.some(
+      (s) => s.itemId === itemId && s.quantity > 0
+    );
+    const nextState =
+      save.heldItemId === itemId && !stillHasItem
+        ? { ...res.nextState, heldItemId: null }
+        : res.nextState;
+    onUpdateSave(nextState);
+  };
+
+  const handleToggleHoldItem = (itemId: string) => {
+    gameAudio.playClick();
+    if (!isHoldableScenarioItem(itemId)) return;
+    const spec = getZabkaItemById(itemId);
+    if (save.heldItemId === itemId) {
+      onUpdateSave({ ...save, heldItemId: null });
+      if (spec) onToast('ok', `Schowano do ekwipunku: ${spec.icon} ${spec.name}.`);
+    } else {
+      onUpdateSave({ ...save, heldItemId: itemId });
+      setIsOpen(false);
+      if (spec) onToast('ok', `Wzięto do ręki: ${spec.icon} ${spec.name}.`);
+    }
   };
 
   const handleSellPart = (partId: string) => {
@@ -485,11 +508,14 @@ export const SceneryQuickInventory: React.FC<SceneryQuickInventoryProps> = ({
                   (spec.militariaSlot === 'balaclava' && equippedGear.balaclavaId === spec.id) ||
                   (spec.militariaSlot === 'gloves' && equippedGear.glovesId === spec.id);
 
+                const isHeld = save.heldItemId === spec.id;
+                const canHold = !isMilitaria && isHoldableScenarioItem(spec.id);
+
                 return (
                   <div
                     key={stack.itemId}
                     className={`flex items-center justify-between gap-2 rounded-xl border p-2 transition-colors ${
-                      isEquipped
+                      isEquipped || isHeld
                         ? 'border-emerald-500/50 bg-emerald-950/30'
                         : 'border-slate-800/80 bg-slate-900/50 hover:bg-slate-900/80'
                     }`}
@@ -508,6 +534,8 @@ export const SceneryQuickInventory: React.FC<SceneryQuickInventoryProps> = ({
                             <span className="text-emerald-400 font-bold">
                               {spec.militariaSlot === 'balaclava' ? '🥷 Założona na twarz' : '⚔️ W ręku gracza'}
                             </span>
+                          ) : isHeld ? (
+                            <span className="text-amber-300 font-bold">✋ Trzymasz w ręku</span>
                           ) : (
                             spec.effectSummary || spec.description
                           )}
@@ -515,29 +543,46 @@ export const SceneryQuickInventory: React.FC<SceneryQuickInventoryProps> = ({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleUseItem(stack.itemId)}
-                      className={`h-7 px-2.5 rounded-lg text-[10px] font-bold shadow cursor-pointer transition-all active:scale-95 shrink-0 whitespace-nowrap ${
-                        isEquipped
-                          ? 'border border-rose-500/50 bg-rose-950/70 hover:bg-rose-900 text-rose-200'
+                    <div className="flex items-center gap-1 shrink-0">
+                      {canHold && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleHoldItem(stack.itemId)}
+                          className={`h-7 px-2 rounded-lg text-[10px] font-bold border cursor-pointer transition-all active:scale-95 whitespace-nowrap inline-flex items-center gap-1 ${
+                            isHeld
+                              ? 'border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                              : 'border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-200'
+                          }`}
+                          title={isHeld ? 'Schowaj z ręki' : 'Weź do ręki w scenerii'}
+                        >
+                          <Hand className="w-3 h-3 shrink-0" />
+                          <span>{isHeld ? 'Schowaj' : 'Do ręki'}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleUseItem(stack.itemId)}
+                        className={`h-7 px-2.5 rounded-lg text-[10px] font-bold shadow cursor-pointer transition-all active:scale-95 shrink-0 whitespace-nowrap ${
+                          isEquipped
+                            ? 'border border-rose-500/50 bg-rose-950/70 hover:bg-rose-900 text-rose-200'
+                            : isMilitaria
+                              ? 'border border-emerald-500/50 bg-emerald-950/70 hover:bg-emerald-900 text-emerald-200'
+                              : 'border border-amber-500/50 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black'
+                        }`}
+                      >
+                        {isEquipped
+                          ? 'Zdejmij'
                           : isMilitaria
-                            ? 'border border-emerald-500/50 bg-emerald-950/70 hover:bg-emerald-900 text-emerald-200'
-                            : 'border border-amber-500/50 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black'
-                      }`}
-                    >
-                      {isEquipped
-                        ? 'Zdejmij'
-                        : isMilitaria
-                          ? spec.militariaSlot === 'balaclava'
-                            ? 'Załóż'
-                            : 'Wyposaż'
-                          : spec.category === 'food'
-                            ? 'Zjedz'
-                            : spec.category === 'drinks'
-                              ? 'Wypij'
-                              : 'Użyj'}
-                    </button>
+                            ? spec.militariaSlot === 'balaclava'
+                              ? 'Załóż'
+                              : 'Wyposaż'
+                            : spec.category === 'food'
+                              ? 'Zjedz'
+                              : spec.category === 'drinks'
+                                ? 'Wypij'
+                                : spec.actionVerb || 'Użyj'}
+                      </button>
+                    </div>
                   </div>
                 );
               })

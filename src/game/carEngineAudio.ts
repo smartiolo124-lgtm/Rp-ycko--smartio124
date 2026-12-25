@@ -1204,7 +1204,8 @@ function createCylinderPeriodicWave(ctx: AudioContext, kind: CylinderWaveKind): 
       amps = [1.0, 0.64, 0.66, 0.38, 0.26, 0.16, 0.1, 0.06];
       break;
     case 'v8_cross':
-      amps = [1.0, 0.86, 0.42, 0.48, 0.24, 0.2, 0.12, 0.08];
+      // Deep cross-plane V8 firing order: dominant 1st/2nd order + lumpy odd/even burble harmonics
+      amps = [1.0, 0.96, 0.62, 0.68, 0.34, 0.36, 0.2, 0.16, 0.09, 0.06];
       break;
     case 'v10_v12':
       amps = [1.0, 0.66, 0.82, 0.56, 0.44, 0.32, 0.22, 0.14, 0.08];
@@ -1263,9 +1264,18 @@ class CarEngineAudioEngine {
   private clatterPulseOsc: OscillatorNode | null = null;
   private clatterPulseGain: GainNode | null = null;
 
-  // Turbocharger Chain
+  // Secondary V8 Cross-Plane Burble / Exhaust Resonance Oscillator
+  private v8BurbleOsc: OscillatorNode | null = null;
+  private v8BurbleGain: GainNode | null = null;
+
+  // Shared seamless noise buffer (reused for BOV, pops, cold-start bark)
+  private noiseBufRef: AudioBuffer | null = null;
+
+  // Turbocharger Chain (Primary + Secondary Biturbo Spool + Intake Hiss)
   private turboOsc: OscillatorNode | null = null;
   private turboOscGain: GainNode | null = null;
+  private turboOsc2: OscillatorNode | null = null;
+  private turboOsc2Gain: GainNode | null = null;
   private turboHissSrc: AudioBufferSourceNode | null = null;
   private turboHissFilter: BiquadFilterNode | null = null;
   private turboHissGain: GainNode | null = null;
@@ -1312,6 +1322,25 @@ class CarEngineAudioEngine {
   private hybridIceActive = false;
   private hybridIceSwitchCooldownUntilMs = 0;
   private hybridIceBlend = 0; // 0 = pure EV, 1 = ICE running
+
+  // Interactive Garage & 3D Showroom acoustic preview state
+  private showroomActive = false;
+  private showroomCar: OwnedCar | null = null;
+  private showroomPreset: EngineAudioPreviewPreset = 'auto';
+  private showroomVenue: 'garage' | 'showroom' = 'garage';
+  private showroomRpm = 0;
+  private showroomMaxRpm = 7200;
+  private showroomBoostBar = 0;
+  private showroomThrottle = 0;
+  private showroomHoldGas = false;
+  private showroomBurstUntilMs = 0;
+  private showroomBurstStrength = 1;
+  private showroomRafId: number | null = null;
+  private showroomLastFrameMs = 0;
+  private showroomWarmTempC = 62;
+  private showroomPhase: 'off' | 'starting' | 'idle' | 'revving' | 'bov_overrun' = 'off';
+  private showroomPhaseUntilMs = 0;
+  private showroomListeners = new Set<(snap: ShowroomAudioSnapshot) => void>();
 
   constructor() {
     subscribeAudioVolumeSettings((s) => {
@@ -1502,8 +1531,19 @@ class CarEngineAudioEngine {
       this.idleLopeGain.connect(this.mainGain.gain);
       this.idleLopeOsc.start(now);
 
+      // Secondary cross-plane V8 burble & exhaust resonance oscillator
+      this.v8BurbleOsc = ctx.createOscillator();
+      this.v8BurbleOsc.setPeriodicWave(this.getWave(ctx, 'v8_cross'));
+      this.v8BurbleOsc.frequency.setValueAtTime(39, now);
+      this.v8BurbleGain = ctx.createGain();
+      this.v8BurbleGain.gain.setValueAtTime(0, now);
+      this.v8BurbleOsc.connect(this.v8BurbleGain);
+      this.v8BurbleGain.connect(this.shaper);
+      this.v8BurbleOsc.start(now);
+
       // Shared seamless 4s pink/brown noise buffer
       const noiseBuf = this.createSeamlessNoiseBuffer(ctx, 4);
+      this.noiseBufRef = noiseBuf;
 
       this.intakeNoiseSrc = ctx.createBufferSource();
       this.intakeNoiseSrc.buffer = noiseBuf;
@@ -1557,6 +1597,15 @@ class CarEngineAudioEngine {
       this.turboOsc.connect(this.turboOscGain);
       this.turboOscGain.connect(this.cabinFilter);
       this.turboOsc.start(now);
+
+      this.turboOsc2 = ctx.createOscillator();
+      this.turboOsc2.type = 'triangle';
+      this.turboOsc2.frequency.setValueAtTime(1580, now);
+      this.turboOsc2Gain = ctx.createGain();
+      this.turboOsc2Gain.gain.setValueAtTime(0, now);
+      this.turboOsc2.connect(this.turboOsc2Gain);
+      this.turboOsc2Gain.connect(this.cabinFilter);
+      this.turboOsc2.start(now);
 
       this.turboHissSrc = ctx.createBufferSource();
       this.turboHissSrc.buffer = noiseBuf;
@@ -1661,6 +1710,11 @@ class CarEngineAudioEngine {
     const wave = this.getWave(this.ctx, profile.waveKind);
     if (this.mainOsc) this.mainOsc.setPeriodicWave(wave);
     if (this.harmOsc) this.harmOsc.setPeriodicWave(wave);
+    if (this.v8BurbleOsc) {
+      this.v8BurbleOsc.setPeriodicWave(
+        this.getWave(this.ctx, profile.cylinders >= 8 ? 'v8_cross' : profile.waveKind)
+      );
+    }
     if (this.shaper) this.shaper.curve = makeWarmSaturationCurve(profile.driveShaperAmount);
     if (this.idleLopeOsc) {
       this.idleLopeOsc.frequency.setValueAtTime(
@@ -1675,7 +1729,7 @@ class CarEngineAudioEngine {
     if (engineGain <= 0) return;
     if (!this.ensureGraph() || !this.ctx || !this.masterGain) return;
 
-    const profile = car ? resolveVehicleAcousticProfile(car) : this.activeProfile;
+    const profile = car ? this.resolveProfileWithOverride(car) : this.activeProfile;
     if (!profile) return;
 
     this.shuttingDownUntilMs = 0;
@@ -1835,7 +1889,9 @@ class CarEngineAudioEngine {
     if (this.mainOsc) this.mainOsc.frequency.setTargetAtTime(14, now, rundownSec * 0.34);
     if (this.subOsc) this.subOsc.frequency.setTargetAtTime(9, now, rundownSec * 0.34);
     if (this.harmOsc) this.harmOsc.frequency.setTargetAtTime(24, now, rundownSec * 0.34);
+    if (this.v8BurbleGain) this.v8BurbleGain.gain.setTargetAtTime(0, now, rundownSec * 0.25);
     if (this.turboOscGain) this.turboOscGain.gain.setTargetAtTime(0, now, 0.12);
+    if (this.turboOsc2Gain) this.turboOsc2Gain.gain.setTargetAtTime(0, now, 0.1);
     if (this.turboHissGain) this.turboHissGain.gain.setTargetAtTime(0, now, 0.1);
     if (this.clatterPulseOsc) this.clatterPulseOsc.frequency.setTargetAtTime(11, now, rundownSec * 0.35);
     if (this.clatterVca && isDiesel) {
@@ -1907,24 +1963,70 @@ class CarEngineAudioEngine {
     try {
       const ctx = this.ctx;
       const now = ctx.currentTime;
-      const chirps = profile.isExotic || profile.id === 'petrol_r5' ? 4 : 3;
+      const dest = this.cabinFilter ?? ctx.destination;
+      const safeInt = clamp(intensity, 0.25, 1.45);
+      const isBiturbo = profile.forcedInduction === 'biturbo';
+
+      // 1. Pressurized Blow-Off Valve air release ("psshhhh") via swept bandpass noise
+      if (this.noiseBufRef) {
+        const whoosh = ctx.createBufferSource();
+        whoosh.buffer = this.noiseBufRef;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.Q.setValueAtTime(isBiturbo ? 2.1 : 1.7, now);
+        bp.frequency.setValueAtTime(3900 + safeInt * 1650, now);
+        bp.frequency.exponentialRampToValueAtTime(1250, now + 0.34);
+        const wg = ctx.createGain();
+        wg.gain.setValueAtTime(0.0005, now);
+        wg.gain.linearRampToValueAtTime(Math.max(0.001, 0.115 * safeInt * engineSub), now + 0.022);
+        wg.gain.exponentialRampToValueAtTime(0.0008, now + 0.36);
+        whoosh.connect(bp);
+        bp.connect(wg);
+        wg.connect(dest);
+        whoosh.start(now, Math.random() * 1.6, 0.38);
+      }
+
+      // 2. Compressor-surge impeller flutter ("stu-tu-tu-tu")
+      const chirps = isBiturbo || profile.isExotic || profile.id === 'petrol_r5' ? 5 : 4;
       for (let i = 0; i < chirps; i++) {
-        const t = now + i * 0.055;
+        const t = now + i * (0.056 + i * 0.006);
+        const decay = Math.pow(0.76, i);
+
+        // Filtered noise puff for mechanical realism
+        if (this.noiseBufRef) {
+          const puff = ctx.createBufferSource();
+          puff.buffer = this.noiseBufRef;
+          const pbp = ctx.createBiquadFilter();
+          pbp.type = 'bandpass';
+          pbp.Q.setValueAtTime(4.2, t);
+          const cf = (2400 - i * 260) * (0.92 + safeInt * 0.22);
+          pbp.frequency.setValueAtTime(cf, t);
+          pbp.frequency.exponentialRampToValueAtTime(cf * 0.68, t + 0.048);
+          const pg = ctx.createGain();
+          pg.gain.setValueAtTime(Math.max(0.0005, 0.068 * decay * safeInt * engineSub), t);
+          pg.gain.exponentialRampToValueAtTime(0.0008, t + 0.054);
+          puff.connect(pbp);
+          pbp.connect(pg);
+          pg.connect(dest);
+          puff.start(t, (i * 0.31) % 2.4, 0.06);
+        }
+
+        // Harmonic impeller chirp
         const osc = ctx.createOscillator();
         const g = ctx.createGain();
-        osc.type = 'sine';
-        const f = (1950 - i * 240) * (0.9 + intensity * 0.25);
+        osc.type = isBiturbo ? 'triangle' : 'sine';
+        const f = (1950 - i * 210) * (0.9 + safeInt * 0.24);
         osc.frequency.setValueAtTime(f, t);
         osc.frequency.exponentialRampToValueAtTime(f * 0.62, t + 0.048);
         g.gain.setValueAtTime(
-          Math.max(0.0005, 0.022 * Math.max(0.35, 1 - i * 0.22) * intensity * engineSub),
+          Math.max(0.0005, 0.026 * decay * safeInt * engineSub),
           t
         );
-        g.gain.exponentialRampToValueAtTime(0.001, t + 0.052);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + 0.052);
         osc.connect(g);
-        g.connect(this.cabinFilter ?? ctx.destination);
+        g.connect(dest);
         osc.start(t);
-        osc.stop(t + 0.055);
+        osc.stop(t + 0.056);
       }
     } catch {
       // ignore
@@ -1938,20 +2040,42 @@ class CarEngineAudioEngine {
     try {
       const ctx = this.ctx;
       const now = ctx.currentTime;
-      const count = intensity > 1.15 ? 4 : 3;
+      const dest = this.cabinFilter ?? ctx.destination;
+      const count = intensity > 1.15 ? 5 : 3;
       for (let i = 0; i < count; i++) {
-        const delay = i * (0.06 + Math.random() * 0.045);
+        const delay = i * (0.058 + Math.random() * 0.055);
+        const t = now + delay;
+        const popScale = Math.max(0.45, 1 - i * 0.14) * Math.min(1.4, intensity);
+
+        // Low exhaust combustion thump
         const osc = ctx.createOscillator();
         const g = ctx.createGain();
         osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(148 + Math.random() * 90, now + delay);
-        osc.frequency.exponentialRampToValueAtTime(36, now + delay + 0.058);
-        g.gain.setValueAtTime(Math.max(0.0005, 0.068 * Math.min(1.25, intensity) * engineSub), now + delay);
-        g.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.065);
+        osc.frequency.setValueAtTime(145 + Math.random() * 75, t);
+        osc.frequency.exponentialRampToValueAtTime(34, t + 0.068);
+        g.gain.setValueAtTime(Math.max(0.0005, 0.075 * popScale * engineSub), t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.074);
         osc.connect(g);
-        g.connect(this.cabinFilter ?? ctx.destination);
-        osc.start(now + delay);
-        osc.stop(now + delay + 0.072);
+        g.connect(dest);
+        osc.start(t);
+        osc.stop(t + 0.08);
+
+        // Sharp unburned-fuel crackle snap (noise burst)
+        if (this.noiseBufRef) {
+          const snap = ctx.createBufferSource();
+          snap.buffer = this.noiseBufRef;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.Q.setValueAtTime(1.5, t);
+          bp.frequency.setValueAtTime(620 + Math.random() * 780, t);
+          const sg = ctx.createGain();
+          sg.gain.setValueAtTime(Math.max(0.0005, 0.11 * popScale * engineSub), t);
+          sg.gain.exponentialRampToValueAtTime(0.001, t + 0.062);
+          snap.connect(bp);
+          bp.connect(sg);
+          sg.connect(dest);
+          snap.start(t, Math.random() * 2.2, 0.068);
+        }
       }
     } catch {
       // ignore
@@ -1974,11 +2098,13 @@ class CarEngineAudioEngine {
       return;
     }
 
-    const profile = resolveVehicleAcousticProfile(input.car);
+    const profile = this.resolveProfileWithOverride(input.car);
     if (
       this.activeCarId !== input.car.id ||
       !this.activeProfile ||
-      this.activeProfile.id !== profile.id
+      this.activeProfile.id !== profile.id ||
+      this.activeProfile.waveKind !== profile.waveKind ||
+      this.activeProfile.forcedInduction !== profile.forcedInduction
     ) {
       this.activeCarId = input.car.id;
       this.activeProfile = profile;
@@ -2179,6 +2305,20 @@ class CarEngineAudioEngine {
           smoothTc
         );
       }
+      if (this.v8BurbleOsc && this.v8BurbleGain) {
+        if (profile.waveKind === 'v8_cross' || profile.cylinders >= 8) {
+          // Slight cross-plane bank offset creates unmistakable lumpy V8 rumble & exhaust growl
+          const bankRatio = profile.waveKind === 'v8_cross' ? 0.746 : 0.992;
+          this.v8BurbleOsc.frequency.setTargetAtTime(Math.max(18, mainHz * bankRatio), now, smoothTc);
+          const burbleLevel =
+            (profile.waveKind === 'v8_cross' ? 0.34 : 0.16) *
+            (flapsOpen || isSport ? 1.28 : 1.0) *
+            (0.75 + throttle * 0.45);
+          this.v8BurbleGain.gain.setTargetAtTime(burbleLevel, now, smoothTc);
+        } else {
+          this.v8BurbleGain.gain.setTargetAtTime(0, now, 0.05);
+        }
+      }
 
       const loadBoost = 1 + throttle * 0.48;
       if (this.mainGain && this.subGain && this.harmGain && this.intakeGain && this.iceOutGain) {
@@ -2272,38 +2412,56 @@ class CarEngineAudioEngine {
         );
       }
 
-      // Turbocharger Whistle & Intake Hiss
+      // Turbocharger Whistle (Primary + Secondary Biturbo Spool) & Intake Hiss
       if (this.turboOsc && this.turboOscGain && this.turboHissFilter && this.turboHissGain) {
         if (profile.turboWhistleMix > 0) {
-          const turboSpool = currentBoost * (isSport ? 1.2 : 0.95);
-          const turboHz = 980 + currentBoost * 2450 + rpmRatio * 950;
-          this.turboOsc.frequency.setTargetAtTime(turboHz, now, 0.065);
+          const isBiturbo = profile.forcedInduction === 'biturbo';
+          const turboSpool = Math.pow(currentBoost, 0.85) * (isSport ? 1.28 : 1.0);
+          const turboHz = 960 + currentBoost * 2750 + rpmRatio * 1020;
+          this.turboOsc.frequency.setTargetAtTime(turboHz, now, 0.055);
           this.turboOscGain.gain.setTargetAtTime(
-            profile.turboWhistleMix * turboSpool * 0.075 * iceActiveBlend * engineSubMult,
+            profile.turboWhistleMix * turboSpool * (isBiturbo ? 0.088 : 0.078) * iceActiveBlend * engineSubMult,
             now,
-            0.065
+            0.055
           );
+          if (this.turboOsc2 && this.turboOsc2Gain) {
+            // Second harmonic turbine blade whistle — unmistakable twin-turbo spool depth
+            const secondHz = isBiturbo ? turboHz * 1.49 : turboHz * 2.02;
+            this.turboOsc2.frequency.setTargetAtTime(secondHz, now, 0.055);
+            this.turboOsc2Gain.gain.setTargetAtTime(
+              profile.turboWhistleMix *
+                turboSpool *
+                (isBiturbo ? 0.036 : 0.018) *
+                iceActiveBlend *
+                engineSubMult,
+              now,
+              0.055
+            );
+          }
           this.turboHissFilter.frequency.setTargetAtTime(
-            2350 + currentBoost * 1850,
+            2300 + currentBoost * 2150,
             now,
-            0.065
+            0.055
           );
           this.turboHissGain.gain.setTargetAtTime(
-            profile.turboHissMix * turboSpool * 0.065 * iceActiveBlend * engineSubMult,
+            profile.turboHissMix * turboSpool * (isBiturbo ? 0.085 : 0.07) * iceActiveBlend * engineSubMult,
             now,
-            0.065
+            0.055
           );
         } else {
           this.turboOscGain.gain.setTargetAtTime(0, now, 0.05);
+          if (this.turboOsc2Gain) this.turboOsc2Gain.gain.setTargetAtTime(0, now, 0.05);
           this.turboHissGain.gain.setTargetAtTime(0, now, 0.05);
         }
       }
     } else {
       // Pure EV or Hybrid gliding silently in EV mode: mute ICE/clatter/turbo cleanly
       if (this.iceOutGain) this.iceOutGain.gain.setTargetAtTime(0, now, 0.045);
+      if (this.v8BurbleGain) this.v8BurbleGain.gain.setTargetAtTime(0, now, 0.04);
       if (this.clatterVca) this.clatterVca.gain.setTargetAtTime(0, now, 0.04);
       if (this.clatterPulseGain) this.clatterPulseGain.gain.setTargetAtTime(0, now, 0.04);
       if (this.turboOscGain) this.turboOscGain.gain.setTargetAtTime(0, now, 0.04);
+      if (this.turboOsc2Gain) this.turboOsc2Gain.gain.setTargetAtTime(0, now, 0.04);
       if (this.turboHissGain) this.turboHissGain.gain.setTargetAtTime(0, now, 0.04);
     }
 
@@ -2519,6 +2677,7 @@ class CarEngineAudioEngine {
   }
 
   public stop(): void {
+    this.stopShowroomPreview(false);
     this.shuttingDownUntilMs = 0;
     this.hybridIceActive = false;
     this.hybridIceBlend = 0;
@@ -2526,6 +2685,369 @@ class CarEngineAudioEngine {
     this.activeCarId = null;
     this.activeProfile = null;
   }
+
+  // ---------------------------------------------------------------------------
+  // Garage & 3D Showroom Interactive Engine Sound Preview API
+  // ---------------------------------------------------------------------------
+  private resolveProfileWithOverride(car: OwnedCar): VehicleAcousticProfile {
+    const base = resolveVehicleAcousticProfile(car);
+    if (!this.showroomActive || this.showroomPreset === 'auto') {
+      return base;
+    }
+    if (this.showroomPreset === 'v8_biturbo') {
+      return {
+        ...base,
+        id: 'petrol_v8',
+        category: 'petrol',
+        waveKind: 'v8_cross',
+        cylinders: 8,
+        displacementCc: Math.max(3982, base.displacementCc),
+        forcedInduction: 'biturbo',
+        baseHzMin: 35,
+        baseHzMax: 295,
+        subMix: 0.78,
+        harmRatio: 1.5,
+        harmMix: 0.62,
+        intakeNoiseMix: 0.32,
+        clatterMix: 0,
+        turboWhistleMix: 0.42,
+        turboHissMix: 0.38,
+        filterBaseHz: 370,
+        filterSpanHz: 2150,
+        driveShaperAmount: 0.66,
+        masterLevel: 0.27,
+        idleLopeAmount: 0.22,
+        crackleCapable: true,
+      };
+    }
+    if (this.showroomPreset === 'v8_na') {
+      return {
+        ...base,
+        id: 'petrol_v8',
+        category: 'petrol',
+        waveKind: 'v8_cross',
+        cylinders: 8,
+        displacementCc: Math.max(4951, base.displacementCc),
+        forcedInduction: 'na',
+        baseHzMin: 34,
+        baseHzMax: 308,
+        subMix: 0.84,
+        harmRatio: 1.5,
+        harmMix: 0.68,
+        intakeNoiseMix: 0.36,
+        clatterMix: 0,
+        turboWhistleMix: 0,
+        turboHissMix: 0,
+        filterBaseHz: 400,
+        filterSpanHz: 2350,
+        driveShaperAmount: 0.7,
+        masterLevel: 0.275,
+        idleLopeAmount: 0.26,
+        crackleCapable: true,
+      };
+    }
+    // turbo_sport
+    return {
+      ...base,
+      id: base.cylinders >= 6 ? base.id : 'sport_turbo',
+      category: 'petrol',
+      waveKind: base.cylinders >= 6 ? base.waveKind : 'r5',
+      forcedInduction: 'biturbo',
+      turboWhistleMix: Math.max(0.46, base.turboWhistleMix),
+      turboHissMix: Math.max(0.42, base.turboHissMix),
+      driveShaperAmount: Math.max(0.56, base.driveShaperAmount),
+      masterLevel: Math.max(0.25, base.masterLevel),
+      crackleCapable: true,
+    };
+  }
+
+  public subscribeShowroom(listener: (snap: ShowroomAudioSnapshot) => void): () => void {
+    this.showroomListeners.add(listener);
+    listener(this.getShowroomSnapshot());
+    return () => {
+      this.showroomListeners.delete(listener);
+    };
+  }
+
+  public getShowroomSnapshot(): ShowroomAudioSnapshot {
+    const profile =
+      this.showroomCar ? this.resolveProfileWithOverride(this.showroomCar) : this.activeProfile;
+    const isV8 = (profile?.cylinders ?? 0) >= 8 || profile?.waveKind === 'v8_cross';
+    const hasTurbo =
+      profile?.forcedInduction === 'turbo' ||
+      profile?.forcedInduction === 'biturbo' ||
+      (profile?.turboWhistleMix ?? 0) > 0;
+    return {
+      active: this.showroomActive,
+      phase: this.showroomPhase,
+      preset: this.showroomPreset,
+      venue: this.showroomVenue,
+      rpm: Math.round(this.showroomRpm),
+      maxRpm: this.showroomMaxRpm,
+      boostBar: Number(this.showroomBoostBar.toFixed(2)),
+      throttle: Number(this.showroomThrottle.toFixed(2)),
+      isV8,
+      hasTurbo,
+      isBiturbo: profile?.forcedInduction === 'biturbo',
+      muted: this.isMuted(),
+    };
+  }
+
+  private emitShowroomSnapshot(): void {
+    if (this.showroomListeners.size === 0) return;
+    const snap = this.getShowroomSnapshot();
+    this.showroomListeners.forEach((fn) => fn(snap));
+  }
+
+  public setShowroomPreset(preset: EngineAudioPreviewPreset): void {
+    this.showroomPreset = preset;
+    if (this.showroomActive && this.showroomCar) {
+      this.activeCarId = null; // force re-applying topology for immediate V8 / Turbo switch
+      const prof = this.resolveProfileWithOverride(this.showroomCar);
+      this.showroomMaxRpm = prof.waveKind === 'v10_v12' ? 8400 : prof.cylinders >= 8 ? 7200 : prof.category === 'diesel' ? 5200 : 6900;
+      this.applyProfileTopology(prof);
+    }
+    this.emitShowroomSnapshot();
+  }
+
+  public startShowroomIdle(
+    car: OwnedCar,
+    preset: EngineAudioPreviewPreset = this.showroomPreset,
+    venue: 'garage' | 'showroom' = 'garage'
+  ): void {
+    if (getAudioChannelGain('master') <= 0 || getAudioSubchannelGain('engine') <= 0) {
+      updateAudioVolumeSettings({ masterMuted: false, engineMuted: false });
+    }
+    this.showroomPreset = preset;
+    this.showroomVenue = venue;
+    this.showroomCar = car;
+    this.showroomActive = true;
+    this.showroomHoldGas = false;
+    this.showroomBurstUntilMs = 0;
+    this.showroomWarmTempC = venue === 'garage' ? 48 : 72;
+
+    if (!this.ensureGraph() || !this.ctx) {
+      this.emitShowroomSnapshot();
+      return;
+    }
+    const prof = this.resolveProfileWithOverride(car);
+    this.showroomMaxRpm =
+      prof.waveKind === 'v10_v12'
+        ? 8400
+        : prof.cylinders >= 8
+          ? 7200
+          : prof.category === 'diesel'
+            ? 5200
+            : 6900;
+    this.activeCarId = null;
+    this.lastEngineRunning = false;
+    this.showroomRpm = prof.cylinders >= 8 ? 1480 : 1220;
+    this.showroomBoostBar = 0;
+    this.showroomThrottle = 0.08;
+    this.showroomPhase = 'starting';
+    this.showroomPhaseUntilMs = performance.now() + 950;
+    this.showroomLastFrameMs = performance.now();
+
+    // Realistic V8 cold-start exhaust bark on startup
+    if (prof.category === 'petrol' && prof.cylinders >= 8) {
+      this.playColdStartBark(prof);
+    }
+    this.ensureShowroomLoop();
+    this.emitShowroomSnapshot();
+  }
+
+  private playColdStartBark(profile: VehicleAcousticProfile): void {
+    const engineSub = getAudioSubchannelGain('engine');
+    if (engineSub <= 0 || !this.ctx || !this.noiseBufRef) return;
+    try {
+      const ctx = this.ctx;
+      const now = ctx.currentTime + 0.22;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBufRef;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(profile.cylinders >= 8 ? 520 : 680, now);
+      lp.frequency.exponentialRampToValueAtTime(190, now + 0.55);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, now);
+      g.gain.linearRampToValueAtTime(0.18 * engineSub, now + 0.06);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+      src.connect(lp);
+      lp.connect(g);
+      g.connect(this.cabinFilter ?? ctx.destination);
+      src.start(now, 0.2, 0.62);
+    } catch {
+      // ignore
+    }
+  }
+
+  public playShowroomRevBurst(
+    car: OwnedCar,
+    preset: EngineAudioPreviewPreset = this.showroomPreset,
+    venue: 'garage' | 'showroom' = this.showroomVenue,
+    strength = 1.0
+  ): void {
+    const alreadyRunning = this.showroomActive && this.showroomCar?.id === car.id;
+    if (!alreadyRunning) {
+      this.startShowroomIdle(car, preset, venue);
+    } else {
+      this.showroomPreset = preset;
+      this.showroomVenue = venue;
+    }
+    const nowMs = performance.now();
+    this.showroomBurstStrength = clamp(strength, 0.55, 1.0);
+    // Start burst immediately after crank if cold-starting, otherwise right away
+    this.showroomBurstUntilMs = nowMs + (alreadyRunning ? 1050 : 1450);
+    this.showroomPhase = 'revving';
+    this.ensureShowroomLoop();
+    this.emitShowroomSnapshot();
+  }
+
+  public setShowroomHoldGas(
+    active: boolean,
+    car?: OwnedCar,
+    preset?: EngineAudioPreviewPreset,
+    venue?: 'garage' | 'showroom'
+  ): void {
+    if (active && car && (!this.showroomActive || this.showroomCar?.id !== car.id)) {
+      this.startShowroomIdle(car, preset ?? this.showroomPreset, venue ?? this.showroomVenue);
+    }
+    this.showroomHoldGas = active;
+    if (active) {
+      this.showroomPhase = 'revving';
+    }
+    this.emitShowroomSnapshot();
+  }
+
+  public stopShowroomPreview(withRundown = true): void {
+    if (this.showroomRafId !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(this.showroomRafId);
+      this.showroomRafId = null;
+    }
+    if (!this.showroomActive) return;
+    const car = this.showroomCar;
+    this.showroomActive = false;
+    this.showroomHoldGas = false;
+    this.showroomBurstUntilMs = 0;
+    this.showroomThrottle = 0;
+    this.showroomBoostBar = 0;
+    this.showroomRpm = 0;
+    this.showroomPhase = 'off';
+    if (withRundown && car) {
+      this.triggerEngineShutoff(car, this.showroomWarmTempC);
+    } else {
+      this.silenceNow();
+    }
+    this.emitShowroomSnapshot();
+  }
+
+  private ensureShowroomLoop(): void {
+    if (typeof window === 'undefined') return;
+    if (this.showroomRafId !== null) return;
+    this.showroomLastFrameMs = performance.now();
+    const tick = () => {
+      if (!this.showroomActive || !this.showroomCar) {
+        this.showroomRafId = null;
+        return;
+      }
+      const nowMs = performance.now();
+      const dt = clamp((nowMs - this.showroomLastFrameMs) / 1000, 0.008, 0.08);
+      this.showroomLastFrameMs = nowMs;
+
+      const prof = this.resolveProfileWithOverride(this.showroomCar);
+      const idleRpm = prof.cylinders >= 8 ? 690 : prof.category === 'diesel' ? 760 : 810;
+      const inBurst = nowMs < this.showroomBurstUntilMs;
+      const wantThrottle = this.showroomHoldGas
+        ? 0.98
+        : inBurst
+          ? this.showroomBurstStrength
+          : 0;
+
+      // Smooth pedal response + flywheel inertia
+      const thRate = wantThrottle > this.showroomThrottle ? 8.5 : 14;
+      this.showroomThrottle += (wantThrottle - this.showroomThrottle) * Math.min(1, dt * thRate);
+
+      const targetRpm =
+        this.showroomPhase === 'starting' && nowMs < this.showroomPhaseUntilMs
+          ? idleRpm + 780 * Math.max(0, (this.showroomPhaseUntilMs - nowMs) / 950)
+          : idleRpm + this.showroomThrottle * (this.showroomMaxRpm * 0.94 - idleRpm);
+
+      const rpmRate = targetRpm > this.showroomRpm ? 4.8 : 2.9;
+      this.showroomRpm += (targetRpm - this.showroomRpm) * Math.min(1, dt * rpmRate);
+
+      // Rev limiter bounce when holding full gas near redline
+      if (this.showroomHoldGas && this.showroomRpm > this.showroomMaxRpm * 0.9) {
+        this.showroomRpm -= Math.random() * 240;
+      }
+
+      const rpmRatio = clamp(this.showroomRpm / this.showroomMaxRpm, 0, 1);
+      const hasTurbo =
+        prof.forcedInduction === 'turbo' ||
+        prof.forcedInduction === 'biturbo' ||
+        prof.turboWhistleMix > 0;
+      const maxBar = prof.forcedInduction === 'biturbo' ? 1.65 : prof.forcedInduction === 'turbo' ? 1.25 : 0;
+      const targetBar = hasTurbo
+        ? clamp((rpmRatio - 0.16) * (0.25 + this.showroomThrottle * 1.15), 0, 1) * maxBar
+        : 0;
+      const barRate = targetBar > this.showroomBoostBar ? 5.2 : 3.4;
+      this.showroomBoostBar += (targetBar - this.showroomBoostBar) * Math.min(1, dt * barRate);
+
+      // Phase tracking for live UI badge
+      if (this.showroomPhase === 'starting' && nowMs >= this.showroomPhaseUntilMs) {
+        this.showroomPhase = inBurst || this.showroomHoldGas ? 'revving' : 'idle';
+      } else if (wantThrottle > 0.25) {
+        this.showroomPhase = 'revving';
+      } else if (this.showroomPhase === 'revving' && wantThrottle <= 0.05) {
+        this.showroomPhase = 'bov_overrun';
+        this.showroomPhaseUntilMs = nowMs + 750;
+      } else if (this.showroomPhase === 'bov_overrun' && nowMs >= this.showroomPhaseUntilMs) {
+        this.showroomPhase = 'idle';
+      }
+
+      this.update({
+        car: this.showroomCar,
+        speedKmh: 0,
+        rpm: this.showroomRpm,
+        maxRpm: this.showroomMaxRpm,
+        throttle: this.showroomThrottle,
+        braking: false,
+        gearbox: 'N',
+        gearNum: 1,
+        engineRunning: true,
+        driveStyle: 'sport',
+        hasDriveModes: true,
+        exhaustFlapsOpen: true,
+        inCockpit: false,
+        viewMode: 'exterior',
+        windowsOpen: true,
+        inGarage: true, // authentic concrete garage / glass 3D showroom early reflections
+        engineTempC: this.showroomWarmTempC,
+        skipStarterCrank: false,
+        externalVolumeMult: this.showroomVenue === 'garage' ? 1.0 : 0.94,
+      });
+
+      this.emitShowroomSnapshot();
+      this.showroomRafId = window.requestAnimationFrame(tick);
+    };
+    this.showroomRafId = window.requestAnimationFrame(tick);
+  }
+}
+
+export type EngineAudioPreviewPreset = 'auto' | 'v8_biturbo' | 'v8_na' | 'turbo_sport';
+
+export interface ShowroomAudioSnapshot {
+  active: boolean;
+  phase: 'off' | 'starting' | 'idle' | 'revving' | 'bov_overrun';
+  preset: EngineAudioPreviewPreset;
+  venue: 'garage' | 'showroom';
+  rpm: number;
+  maxRpm: number;
+  boostBar: number;
+  throttle: number;
+  isV8: boolean;
+  hasTurbo: boolean;
+  isBiturbo: boolean;
+  muted: boolean;
 }
 
 export const carEngineAudio = new CarEngineAudioEngine();

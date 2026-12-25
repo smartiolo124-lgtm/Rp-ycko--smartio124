@@ -13,6 +13,7 @@ import {
   performWorkMonth,
 } from './engine';
 import { applyHappinessDelta } from './happiness';
+import { calculateInsuredMedicalCost } from './healthInsurance';
 import { getInteractiveJobsState, getZabkaCurrentShiftPay } from './interactiveJobs';
 import { getPoliceSystemState, POLICE_RANK_LADDER } from './policeSystem';
 import type { JobOffer, SaveGame } from './types';
@@ -220,6 +221,8 @@ export function getOlxActiveEmployments(save: SaveGame): OlxActiveEmploymentOpti
 
 export interface EmployerWorkScheduleRules {
   supportsShifts: boolean;
+  allowWeekends?: boolean;
+  isAbroad?: boolean;
   allowedShiftModes: Array<{
     id: 'single' | 'two_shift' | 'three_shift' | 'fixed';
     label: string;
@@ -254,18 +257,24 @@ export function getEmployerWorkScheduleRules(job: JobOffer): EmployerWorkSchedul
     job.shiftStartMinutes < 420 ||
     job.shiftHours >= 8;
 
-  const startH = Math.max(6, Math.min(12, Math.floor((job.shiftStartMinutes ?? 480) / 60)));
-  const baseHours = Math.max(6, Math.min(10, Math.round(job.shiftHours || 8)));
+  const isAbroadJob = Boolean(job.isAbroad);
+  const startH = Math.max(
+    isAbroadJob ? 5 : 6,
+    Math.min(12, Math.floor((job.shiftStartMinutes ?? 480) / 60))
+  );
+  const baseHours = Math.max(6, Math.min(isAbroadJob ? 12 : 10, Math.round(job.shiftHours || 8)));
   const minDailyHours = Math.max(6, Math.min(8, baseHours));
-  const maxDailyHours = Math.min(12, Math.max(baseHours + 2, 10));
-  const minStartHour = isShiftHeavy ? 6 : Math.max(7, startH - 1);
-  const maxEndHour = isShiftHeavy ? 22 : 20;
+  const maxDailyHours = isAbroadJob
+    ? Math.max(14, job.maxDailyHours ?? 14)
+    : Math.min(12, Math.max(baseHours + 2, 10));
+  const minStartHour = isAbroadJob ? 5 : isShiftHeavy ? 6 : Math.max(7, startH - 1);
+  const maxEndHour = isAbroadJob ? 23 : isShiftHeavy ? 22 : 20;
   const defaultStartHour = Math.max(minStartHour, Math.min(maxEndHour - minDailyHours, startH));
-  const defaultEndHour = Math.min(maxEndHour, defaultStartHour + minDailyHours);
+  const defaultEndHour = Math.min(maxEndHour, defaultStartHour + (isAbroadJob ? Math.min(baseHours, maxDailyHours) : minDailyHours));
 
   const allowedShiftModes: EmployerWorkScheduleRules['allowedShiftModes'] = isShiftHeavy
     ? [
-        { id: 'single', label: '1 zmiana (dzienna)', description: 'Stała zmiana dzienna w oknie pracodawcy' },
+        { id: 'single', label: '1 zmiana (dzienna)', description: isAbroadJob ? 'Stała zmiana dzienna (możliwe do 14h i weekendy)' : 'Stała zmiana dzienna w oknie pracodawcy' },
         { id: 'two_shift', label: '2 zmiany (poranna / popołudniowa)', description: 'Rotacja co tydzień rano i po południu' },
         { id: 'three_shift', label: '3 zmiany (system ciągły)', description: 'Poranna, popołudniowa i nocna (+20% dodatek nocny)' },
       ]
@@ -276,6 +285,8 @@ export function getEmployerWorkScheduleRules(job: JobOffer): EmployerWorkSchedul
 
   return {
     supportsShifts: isShiftHeavy,
+    allowWeekends: Boolean(job.allowWeekends || job.isAbroad),
+    isAbroad: isAbroadJob,
     allowedShiftModes,
     minStartHour,
     maxEndHour,
@@ -284,17 +295,36 @@ export function getEmployerWorkScheduleRules(job: JobOffer): EmployerWorkSchedul
     defaultStartHour,
     defaultEndHour,
     employerWindowLabel: `${String(minStartHour).padStart(2, '0')}:00–${String(maxEndHour).padStart(2, '0')}:00`,
-    noticePeriodOptions: [
-      '2 tygodnie (okres próbny / do 6 mies.)',
-      '1 miesiąc (standardowy okres wypowiedzenia)',
-      '3 miesiące (staż powyżej 3 lat / stanowisko kluczowe)',
-    ],
+    noticePeriodOptions: isAbroadJob
+      ? [
+          '1 tydzień (praca kontraktowa za granicą)',
+          '2 tygodnie (standardowy okres wypowiedzenia)',
+          '1 miesiąc (kontrakt długoterminowy)',
+        ]
+      : [
+          '2 tygodnie (okres próbny / do 6 mies.)',
+          '1 miesiąc (standardowy okres wypowiedzenia)',
+          '3 miesiące (staż powyżej 3 lat / stanowisko kluczowe)',
+        ],
   };
 }
 
-export function isOlxEmploymentCashUnregistered(emp: OlxActiveEmploymentOption): boolean {
+export function isOlxEmploymentCashUnregistered(
+  emp: OlxActiveEmploymentOption,
+  save?: SaveGame
+): boolean {
   if (emp.kind === 'zabka' || emp.kind === 'inpost') return true;
-  if (emp.kind === 'catalog' && emp.catalogJob?.category === 'dorywcza') return true;
+  if (emp.kind === 'catalog') {
+    if (
+      save?.olxEmploymentContract &&
+      emp.catalogJob &&
+      save.olxEmploymentContract.jobId === emp.catalogJob.id &&
+      save.olxEmploymentContract.contractType === 'na_czarno'
+    ) {
+      return true;
+    }
+    if (emp.catalogJob?.category === 'dorywcza') return true;
+  }
   return false;
 }
 
@@ -328,7 +358,7 @@ export function executeOlxOneMonthWorkPayout(
   const loyalty = getWorkMinigameLoyaltyBonus(nextMinigames);
   const prevLoyalty = getWorkMinigameLoyaltyBonus(prevMinigames);
   const unlockedNewLoyaltyTier = loyalty.tiersUnlocked > prevLoyalty.tiersUnlocked;
-  const paidInCash = isOlxEmploymentCashUnregistered(emp);
+  const paidInCash = isOlxEmploymentCashUnregistered(emp, save);
 
   const effectiveTimeBonusPct = completedFullTimer ? tier.timeBonusPct : 0;
   const effectiveAllowancesPct = completedFullTimer ? tier.allowancesPct : 0;
@@ -370,10 +400,54 @@ export function executeOlxOneMonthWorkPayout(
     const loyaltyBonusPln = round2((basePayroll.netPay * effectiveLoyaltyBonusPct) / 100);
     const dodatkiPln = round2(Math.max(0, totalPaid - basePayroll.netPay - premiaPln - loyaltyBonusPln));
 
-    const updatedNextState: SaveGame = {
+    let updatedNextState: SaveGame = {
       ...res.nextState,
       completedWorkMinigames: nextMinigames,
     };
+
+    // Optional workplace injury event (especially for 12–14h abroad / construction shifts)
+    let workInjuryNote = '';
+    const isAbroad = Boolean(job.isAbroad);
+    const activeHours =
+      save.olxEmploymentContract?.jobId === job.id && save.olxEmploymentContract.dailyHours
+        ? save.olxEmploymentContract.dailyHours
+        : job.shiftHours;
+    const injuryChance = isAbroad
+      ? activeHours >= 12
+        ? 0.16
+        : 0.1
+      : activeHours >= 12
+        ? 0.08
+        : 0.04;
+    if (Math.random() < injuryChance) {
+      const severity: 'minor' | 'moderate' | 'severe' =
+        Math.random() < 0.25 ? 'severe' : Math.random() < 0.6 ? 'moderate' : 'minor';
+      const baseInjuryCost = severity === 'severe' ? 6000 : severity === 'moderate' ? 3200 : 1400;
+      const billed = calculateInsuredMedicalCost(updatedNextState, baseInjuryCost, {
+        isWorkInjury: true,
+        severity,
+      });
+      if (billed.coveredByInsurance) {
+        workInjuryNote = ` 🏥 Uraz w pracy (${job.country || 'Polska'}): leczenie pokryte z umowy — 0 zł!`;
+      } else if (billed.costPln > 0) {
+        const payCash = Math.min(updatedNextState.cashBalance || 0, billed.costPln);
+        const remBank = round2(billed.costPln - payCash);
+        updatedNextState = {
+          ...updatedNextState,
+          cashBalance: round2((updatedNextState.cashBalance || 0) - payCash),
+        };
+        if (remBank > 0) {
+          updatedNextState = appendTransaction(updatedNextState, {
+            date: updatedNextState.currentDate,
+            title: `Rachunek za leczenie urazu w pracy (${billed.insurance.isAbroadUninsured ? `NA CZARNO · ${job.country || 'za granicą'}` : 'brak NFZ'})`,
+            counterparty: isAbroad ? `Szpital (${job.country || 'UE'})` : 'Szpital Miejski',
+            category: 'living',
+            amount: -remBank,
+          });
+        }
+        workInjuryNote = ` 🚨 Uraz w pracy (${billed.insurance.isAbroadUninsured ? 'BRAK UBEZPIECZENIA — na czarno!' : 'brak NFZ'}): ogromny koszt leczenia -${formatPLN(billed.costPln)}!`;
+      }
+    }
 
     const loyaltyNote =
       effectiveLoyaltyBonusPct > 0
@@ -383,8 +457,17 @@ export function executeOlxOneMonthWorkPayout(
       ? ` 🎉 Osiągnięto próg ${loyalty.tiersUnlocked * WORK_MINIGAME_BONUS_STEP} minigierek!`
       : '';
     const payDestLabel = paidInCash
-      ? 'Wypłacono w gotówce do ręki — nierejestrowane przez bank'
+      ? 'Wypłacono w gotówce do ręki — na czarno (nierejestrowane przez bank)'
       : `Przelano wynagrodzenie na konto bankowe (${save.olxEmploymentContract?.bankAccountIban || save.iban})`;
+
+    const overtimeNote =
+      res.underTableCashPln && res.underTableCashPln > 0
+        ? ` 💵 „Pod stołem” (nadgodziny/weekendy w gotówce): +${formatPLN(res.underTableCashPln)}.`
+        : '';
+    const expensesNote =
+      res.monthlyExpenses && res.monthlyExpenses.totalPln > 0
+        ? ` 🧾 Drobne wydatki w miesiącu: -${formatPLN(res.monthlyExpenses.totalPln)} (${res.monthlyExpenses.items.map((i) => `${i.icon} ${i.amountPln} zł`).join(', ')}).`
+        : '';
 
     return {
       nextState: updatedNextState,
@@ -394,13 +477,13 @@ export function executeOlxOneMonthWorkPayout(
       loyaltyBonusPct: effectiveLoyaltyBonusPct,
       loyaltyBonusPln,
       completedWorkMinigames: nextMinigames,
-      totalPaidPln: totalPaid,
+      totalPaidPln: totalPaid + (res.underTableCashPln || 0),
       paidInCash,
       message: `${payDestLabel} (${emp.employer} · 1 mies., ${tier.label}): +${formatPLN(totalPaid)}${
         effectiveTotalExtraPct > 0
           ? ` (podstawa ${formatPLN(basePayroll.netPay)} + premia ${formatPLN(premiaPln)} + dodatki ${formatPLN(dodatkiPln)}${loyaltyNote})`
           : ' (podstawowe wynagrodzenie)'
-      }.${tierNote}`,
+      }.${overtimeNote}${expensesNote}${workInjuryNote}${tierNote}`,
     };
   }
 

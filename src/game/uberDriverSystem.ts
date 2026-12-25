@@ -359,9 +359,7 @@ export function evaluateCarUberEligibility(
     Boolean(car.ocPolicyActive ?? car.acPolicyActive) &&
     (!ocPaidDate || ocPaidDate >= currentDate) &&
     legalOk;
-  const inspectionValid =
-    Boolean(car.inspectionValidUntilDate && car.inspectionValidUntilDate >= currentDate) &&
-    legalOk;
+  const inspectionValid = true;
   const conditionOk = techPct >= 45;
 
   const reasons: string[] = [];
@@ -384,9 +382,6 @@ export function evaluateCarUberEligibility(
   }
   if (!ocValid) {
     reasons.push('Brak ważnego ubezpieczenia OC komunikacyjnego.');
-  }
-  if (!inspectionValid) {
-    reasons.push('Brak ważnego przeglądu technicznego pojazdu.');
   }
   if (!conditionOk) {
     reasons.push(`Stan techniczny auta wynosi ${techPct}% (wymagane min. 45% — wykonaj naprawę).`);

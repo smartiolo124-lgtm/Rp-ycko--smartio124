@@ -213,19 +213,6 @@ export function detectCriticalSkipAlerts(before: SaveGame, after: SaveGame): Tim
         `Termin ważności ubezpieczenia AC kończy się ${car.acPaidUntilDate}.`
       );
     }
-    if (
-      car.inspectionValidUntilDate &&
-      isSameDayOrTomorrow(car.inspectionValidUntilDate, date) &&
-      !isSameDayOrTomorrow(prevCar?.inspectionValidUntilDate, before.currentDate)
-    ) {
-      push(
-        `insp_exp_${car.id}`,
-        'warning',
-        'Pojazd',
-        `Koniec przeglądu technicznego: ${carLabel}`,
-        `Przegląd ważny do ${car.inspectionValidUntilDate} — udaj się na stację diagnostyczną.`
-      );
-    }
   }
 
   const prevTheftActive = new Set(

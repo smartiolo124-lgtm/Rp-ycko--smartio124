@@ -3091,13 +3091,9 @@ export const DrivingSceneAI: React.FC<DrivingSceneAIProps> = ({
               onOpenInfotainment={() => setInfotainmentOpen(true)}
               keysState={keysUi}
               onTouchInput={setSteerKey}
-              cockpitCompactBar={cameraMode === 'cockpit_pov'}
-              cameraMode={cameraMode === 'cockpit_pov' ? 'cockpit_3d' : 'top_down'}
-              onToggleCameraMode={() =>
-                setCameraMode((m) => (m === 'cockpit_pov' ? 'exterior_2d' : 'cockpit_pov'))
-              }
-              onExitCar={() => handleComplete(false)}
-              currentDate={save?.currentDate}
+
+               onExitCar={() => handleComplete(false)}
+               currentDate={save?.currentDate}
             />
           </div>
         </div>

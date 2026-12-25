@@ -30,12 +30,14 @@ import {
   type DatingHomeVisitState,
   type DatingLookingFor,
   type DatingMatchRecord,
+  type DatingMaterialWish,
   type DatingNotificationItem,
   type DatingNpcIntentionId,
   type DatingNpcPhoto,
   type DatingNpcScheduleSlot,
   type DatingPhotoCategoryId,
   type DatingPhotoVisibility,
+  type DatingRomanticActionCategory,
   type DatingRomanticActionId,
   type DatingPlayerApproach,
   type DatingPlayerAvatarStyle,
@@ -522,6 +524,8 @@ function normalizeMatchRecord(raw: Partial<DatingMatchRecord>, extraSeed: number
     shownCarNames: Array.isArray(raw.shownCarNames) ? raw.shownCarNames : [],
     shownHomeName: raw.shownHomeName,
     npcLifeEventCurrent: raw.npcLifeEventCurrent,
+    pendingDateInvite: raw.pendingDateInvite ?? null,
+    pendingMaterialWish: raw.pendingMaterialWish ?? null,
   };
 }
 
@@ -570,6 +574,7 @@ export function getDefaultDatingPortalState(save?: SaveGame): DatingPortalState 
     settings: getDefaultDatingPortalSettings(),
     activeHomeVisit: null,
     activeCompanion: null,
+    lastDismissedCompanion: null,
     customNpcPhotos: {},
     pregnancy: null,
     children: [],
@@ -626,6 +631,13 @@ export function normalizeDatingPortalState(
     },
     activeHomeVisit: raw.activeHomeVisit?.active ? raw.activeHomeVisit : null,
     activeCompanion: raw.activeCompanion?.active ? raw.activeCompanion : null,
+    lastDismissedCompanion: raw.lastDismissedCompanion?.profileId
+      ? {
+          profileId: raw.lastDismissedCompanion.profileId,
+          dismissedDate: raw.lastDismissedCompanion.dismissedDate || save?.currentDate || '2026-09-01',
+          dismissedTimeMinutes: Number(raw.lastDismissedCompanion.dismissedTimeMinutes || 720),
+        }
+      : null,
     customNpcPhotos:
       raw.customNpcPhotos && typeof raw.customNpcPhotos === 'object' && !Array.isArray(raw.customNpcPhotos)
         ? raw.customNpcPhotos
@@ -757,8 +769,12 @@ export function doesNpcLikePlayerBack(save: SaveGame, profile: DatingProfile): b
     const carOk =
       Boolean(mat.bestCar) &&
       (mat.bestCar!.isLuxuryBrand ||
-        mat.bestCar!.valuePln >= (profile.luxuryUnlockMinCarPln ?? 120000));
-    const wealthOk = mat.totalLiquidPln >= (profile.luxuryUnlockMinWealthPln ?? 100000);
+        mat.bestCar!.valuePln >= Math.min(85000, profile.luxuryUnlockMinCarPln ?? 95000));
+    const wealthOk = mat.totalLiquidPln >= Math.min(35000, profile.luxuryUnlockMinWealthPln ?? 45000);
+    // Exploitative gold-diggers also occasionally swipe right just to test/tempt the player if player has decent funds
+    if (mat.totalLiquidPln >= 12000 && (dp.playerProfile.showCarShowcase || dp.playerProfile.showWealthBadge || hasCarPhoto || hasLuxPhoto)) {
+      return true;
+    }
     return (carOk || wealthOk) && (dp.playerProfile.showCarShowcase || dp.playerProfile.showWealthBadge || hasCarPhoto || hasLuxPhoto);
   }
   const prefsMatch = matchesWhoLikesMePrefs(profile, dp.whoLikesMe);
@@ -772,6 +788,312 @@ export function doesNpcLikePlayerBack(save: SaveGame, profile: DatingProfile): b
     return true;
   }
   return profile.likesPlayerBack;
+}
+
+const CUTE_SUFFIX_POOL = ['UwU', 'hshsshsh', '<3', '🫶', '👉👈'] as const;
+
+export function maybeAppendCuteMessageSuffix(
+  text: string,
+  profile: DatingProfile,
+  match?: DatingMatchRecord | null,
+  forceSweet = false
+): string {
+  const clean = text.trim();
+  if (!clean) return clean;
+  if (/(UwU|hshsshsh|<3|🫶|👉👈)\s*$/i.test(clean)) return clean;
+
+  const isSweetPersonality =
+    profile.personalityType === 'romantic' ||
+    profile.personalityType === 'shy' ||
+    profile.personalityType === 'submissive' ||
+    profile.personalityType === 'kind' ||
+    profile.chatStyle === 'warm' ||
+    profile.chatStyle === 'flirty';
+  const prob = forceSweet ? 0.62 : isSweetPersonality ? 0.36 : 0.16;
+  if (Math.random() > prob) return clean;
+  // Slightly higher chance when match is warm/friendly
+  if (!forceSweet && match && match.argumentActive) return clean;
+  const suffix = CUTE_SUFFIX_POOL[Math.floor(Math.random() * CUTE_SUFFIX_POOL.length)];
+  return `${clean} ${suffix}`;
+}
+
+export function isExploitativeMoneySeeker(
+  profile: DatingProfile,
+  match?: DatingMatchRecord | null
+): boolean {
+  const wantsMoney =
+    profile.personalityType === 'gold_digger' ||
+    profile.trueIntentions.includes('money_luxury') ||
+    profile.trueIntentions.includes('rich_partner') ||
+    profile.wealthPreference === 'luxury_seeker';
+  if (!wantsMoney) return false;
+  if (profile.trueIntentions.includes('true_love')) return false;
+  if (match && match.npcFeelsTowardPlayer === 'in_love' && match.stats.commitment >= 68) {
+    return false;
+  }
+  return true;
+}
+
+const MATERIAL_WISH_TEMPLATES: Array<{
+  emoji: string;
+  label: string;
+  category: DatingMaterialWish['category'];
+  costPln: number;
+  pitchWoman: string;
+  pitchMan: string;
+}> = [
+  {
+    emoji: '🛍️',
+    label: 'Perfumy z butiku',
+    category: 'gift',
+    costPln: 480,
+    pitchWoman: 'Kotku… widziałam dziś cudowne perfumy, które pachną dokładnie tak jak ja lubię na nocnych spotkaniach 😘 Kupisz mi je, a wieczorem Ci się słodko odwdzięczę? 💋',
+    pitchMan: 'Skarbie, wpadł mi w oko luksusowy zapach w butiku… sprawisz mi taki mały prezent? Obiecuję wyjątkowo gorący wieczór we dwoje 🔥',
+  },
+  {
+    emoji: '👜',
+    label: 'Elegancka torebka / zegarek',
+    category: 'shopping',
+    costPln: 980,
+    pitchWoman: 'Misiu, jesteś taki przystojny kiedy nie patrzysz na metkę 😉 Dorzucisz mi do nowej torebki? Wtedy na pewno założę tę krótką sukienkę specjalnie dla Ciebie 💃🔥',
+    pitchMan: 'Kochanie, marzy mi się nowy dodatek z salonu… przy Tobie czuję, że mogę wszystko. Rozpieścisz mnie dziś trochę? 💎😉',
+  },
+  {
+    emoji: '🥂',
+    label: 'Kolacja VIP z szampanem',
+    category: 'luxury_date',
+    costPln: 620,
+    pitchWoman: 'Mam dziś na Ciebie straszną ochotę… ale najpierw zabierz mnie na szampana do najlepszej restauracji, przystojniaku 🥂💋',
+    pitchMan: 'Wyglądasz dziś tak kusząco, że najchętniej porwałbym Cię na kolację z szampanem na Twój rachunek, a potem nie wypuścił z objęć 😉🥂',
+  },
+  {
+    emoji: '💳',
+    label: 'Kieszonkowe na zachcianki',
+    category: 'transfer',
+    costPln: 550,
+    pitchWoman: 'Hej kochanie 😘 Myślałam właśnie o Tobie i mam małą zachciankę w salonie beauty… przelejesz mi na drobiazgi? Będę potem cała dla Ciebie ❤️‍🔥',
+    pitchMan: 'Hej skarbie ✨ Brakuje mi dosłownie chwili luksusu dzisiaj — ogarniesz mi mały przelew, a wieczorem pokażę Ci jak bardzo potrafię być wdzięczny 😏🔥',
+  },
+];
+
+export function buildMaterialWishForMatch(
+  profile: DatingProfile,
+  currentDate: string,
+  variantIndex = 0
+): DatingMaterialWish {
+  const tpl = MATERIAL_WISH_TEMPLATES[Math.abs(variantIndex) % MATERIAL_WISH_TEMPLATES.length];
+  return {
+    id: uid('wish'),
+    emoji: tpl.emoji,
+    label: tpl.label,
+    category: tpl.category,
+    costPln: tpl.costPln,
+    seductivePitch: profile.gender === 'man' ? tpl.pitchMan : tpl.pitchWoman,
+    createdDate: currentDate,
+  };
+}
+
+export function triggerExploitativeSeduction(
+  save: SaveGame,
+  profileId: string
+): { nextState: SaveGame; triggered: boolean; feedback: string } {
+  const dp = ensureDatingPortalState(save);
+  const profile = getDatingProfileById(profileId, dp.extraSeed);
+  const match = dp.matches.find((m) => m.profileId === profileId && !m.blocked);
+  if (!profile || !match) {
+    return { nextState: save, triggered: false, feedback: 'Brak aktywnej relacji.' };
+  }
+  const wish = buildMaterialWishForMatch(profile, save.currentDate, match.messages.length + save.currentTimeMinutes);
+  const seductiveLines = [
+    `${profile.name} przysuwa się bardzo blisko, patrzy Ci prosto w oczy i szepcze na ucho: „${wish.seductivePitch}”`,
+    `${profile.name} gładzi Cię po dłoni i mruga zalotnie: „${wish.seductivePitch}”`,
+  ];
+  const line = seductiveLines[Math.floor(Math.random() * seductiveLines.length)];
+  const timeLabel = formatGameTime(save.currentTimeMinutes);
+
+  const nextMatch: DatingMatchRecord = {
+    ...match,
+    pendingMaterialWish: wish,
+    unread: true,
+    stats: applyStatDelta(match.stats, { attraction: 5, interest: 4 }),
+    playerPerspective: {
+      ...match.playerPerspective,
+      playerAttraction: clamp(match.playerPerspective.playerAttraction + 6, 0, 100),
+      playerInfatuation: clamp(match.playerPerspective.playerInfatuation + 7, 0, 100),
+    },
+    messages: [
+      ...match.messages.slice(-45),
+      {
+        id: uid('dmsg_sed'),
+        sender: 'girl',
+        text: wish.seductivePitch,
+        timeLabel,
+        date: save.currentDate,
+      },
+    ],
+  };
+
+  return {
+    nextState: {
+      ...save,
+      arousalLevel: clamp((save.arousalLevel ?? 0) + 14, 0, 100),
+      datingPortal: {
+        ...dp,
+        activeCompanion:
+          dp.activeCompanion?.active && dp.activeCompanion.profileId === profileId
+            ? {
+                ...dp.activeCompanion,
+                lastActionLabel: 'Uwodzi Cię 💎',
+                lastReactionText: line,
+                lastReactionAccepted: true,
+                mood: clamp(dp.activeCompanion.mood + 6, 0, 100),
+                animationToken: dp.activeCompanion.animationToken + 1,
+              }
+            : dp.activeCompanion,
+        matches: dp.matches.map((m) => (m.profileId === profileId ? nextMatch : m)),
+      },
+    },
+    triggered: true,
+    feedback: line,
+  };
+}
+
+export function fulfillMaterialWish(
+  save: SaveGame,
+  profileId: string,
+  payMethod: 'bank' | 'cash' = 'bank'
+): { nextState: SaveGame; paid: boolean; feedback: string } {
+  const dp = ensureDatingPortalState(save);
+  const profile = getDatingProfileById(profileId, dp.extraSeed);
+  const match = dp.matches.find((m) => m.profileId === profileId && !m.blocked);
+  const wish = match?.pendingMaterialWish;
+  if (!profile || !match || !wish) {
+    return { nextState: save, paid: false, feedback: 'Brak aktywnej zachcianki do spełnienia.' };
+  }
+  const cashNow = save.cash ?? 0;
+  const available = payMethod === 'cash' ? cashNow : save.bankBalance;
+  if (available < wish.costPln) {
+    return {
+      nextState: save,
+      paid: false,
+      feedback: `Brakuje środków (${payMethod === 'cash' ? 'gotówka' : 'konto'}): potrzeba ${formatPLN(wish.costPln)}.`,
+    };
+  }
+
+  const nextBank = payMethod === 'bank' ? save.bankBalance - wish.costPln : save.bankBalance;
+  const nextCash = payMethod === 'cash' ? cashNow - wish.costPln : cashNow;
+  const timeLabel = formatGameTime(save.currentTimeMinutes);
+  const rewardLine =
+    profile.gender === 'man'
+      ? `„Uwielbiam kiedy tak o mnie dbasz, kochanie! Chodź tu bliżej…” — ${profile.name} całuje Cię gorąco w szyję i szepcze obietnicę wyjątkowej nocy 🔥💋`
+      : `„Jejku, jesteś cudowny, kochanie! ❤️‍🔥” — ${profile.name} obejmuje Cię za szyję, całuje namiętnie i mruga kusząco: „Dzisiaj jestem cała Twoja…” 💋🔥`;
+
+  const nextStats = applyStatDelta(match.stats, {
+    attraction: 10,
+    interest: 12,
+    sympathy: 7,
+    attachment: 4,
+    commitment: 1,
+  });
+
+  const nextMatch: DatingMatchRecord = {
+    ...match,
+    pendingMaterialWish: null,
+    stats: nextStats,
+    npcFeelsTowardPlayer: computeNpcFeels(profile, nextStats, match.argumentActive),
+    playerPerspective: {
+      ...match.playerPerspective,
+      playerAttraction: clamp(match.playerPerspective.playerAttraction + 9, 0, 100),
+      playerInfatuation: clamp(match.playerPerspective.playerInfatuation + 12, 0, 100),
+    },
+    messages: [
+      ...match.messages.slice(-45),
+      {
+        id: uid('dmsg_wish_p'),
+        sender: 'system',
+        text: `💸 Spełniono zachciankę (${wish.emoji} ${wish.label}): -${formatPLN(wish.costPln)}`,
+        timeLabel,
+        date: save.currentDate,
+      },
+      {
+        id: uid('dmsg_wish_g'),
+        sender: 'girl',
+        text: rewardLine,
+        timeLabel,
+        date: save.currentDate,
+      },
+    ],
+  };
+
+  return {
+    nextState: {
+      ...save,
+      bankBalance: nextBank,
+      cash: nextCash,
+      happiness: clamp((save.happiness ?? 60) + 10, 0, 100),
+      stress: clamp((save.stress ?? 20) - 10, 0, 100),
+      arousalLevel: clamp((save.arousalLevel ?? 0) + 22, 0, 100),
+      datingPortal: {
+        ...dp,
+        activeCompanion:
+          dp.activeCompanion?.active && dp.activeCompanion.profileId === profileId
+            ? {
+                ...dp.activeCompanion,
+                lastActionLabel: 'Rozpieszczona prezentem 💎',
+                lastReactionText: rewardLine,
+                lastReactionAccepted: true,
+                mood: 100,
+                warmth: clamp(dp.activeCompanion.warmth + 12, 0, 100),
+                animationToken: dp.activeCompanion.animationToken + 1,
+              }
+            : dp.activeCompanion,
+        matches: dp.matches.map((m) => (m.profileId === profileId ? nextMatch : m)),
+      },
+    },
+    paid: true,
+    feedback: `${wish.emoji} Wydano ${formatPLN(wish.costPln)}! ${rewardLine}`,
+  };
+}
+
+export function declineMaterialWish(save: SaveGame, profileId: string): { nextState: SaveGame; feedback: string } {
+  const dp = ensureDatingPortalState(save);
+  const profile = getDatingProfileById(profileId, dp.extraSeed);
+  const match = dp.matches.find((m) => m.profileId === profileId);
+  if (!profile || !match || !match.pendingMaterialWish) {
+    return { nextState: save, feedback: 'Brak zachcianki do odrzucenia.' };
+  }
+  const reply = `„Oj, serio? Myślałam, że masz trochę więcej luzu z kasą… może następnym razem się wykażesz 😉”`;
+  const nextStats = applyStatDelta(match.stats, { interest: -6, sympathy: -4 });
+  const timeLabel = formatGameTime(save.currentTimeMinutes);
+
+  return {
+    nextState: {
+      ...save,
+      datingPortal: {
+        ...dp,
+        matches: dp.matches.map((m) =>
+          m.profileId === profileId
+            ? {
+                ...m,
+                pendingMaterialWish: null,
+                stats: nextStats,
+                messages: [
+                  ...m.messages.slice(-45),
+                  {
+                    id: uid('dmsg_wish_no'),
+                    sender: 'girl',
+                    text: reply,
+                    timeLabel,
+                    date: save.currentDate,
+                  },
+                ],
+              }
+            : m
+        ),
+      },
+    },
+    feedback: `${profile.name}: ${reply}`,
+  };
 }
 
 export function updateWhoLikesMePrefs(
@@ -1595,9 +1917,24 @@ function analyzeFreeTextReply(
     }
     return {
       replyText:
-        profile.chatStyle === 'flirty'
-          ? 'Oj, uważaj z takimi tekstami, bo naprawdę zaproszę Cię dziś bliżej siebie ;)'
-          : 'Miło to czytać... uśmiechnąłem/am się do ekranu. Kiedy w końcu widzimy się na żywo?',
+        isExploitativeMoneySeeker(profile, match)
+          ? maybeAppendCuteMessageSuffix(
+              'Mmm… przy Tobie od razu robi mi się cieplej 💋 Gdybyś zabrał mnie jeszcze na małe zakupy albo drinka, to już w ogóle bym oszalała ;)',
+              profile,
+              match
+            )
+          : profile.chatStyle === 'flirty'
+            ? maybeAppendCuteMessageSuffix(
+                'Oj, uważaj z takimi tekstami, bo naprawdę zaproszę Cię dziś bliżej siebie ;)',
+                profile,
+                match
+              )
+            : maybeAppendCuteMessageSuffix(
+                'Miło to czytać... uśmiechnąłem/am się do ekranu. Kiedy w końcu widzimy się na żywo?',
+                profile,
+                match,
+                true
+              ),
       willIgnore: false,
       delayMinutes: Math.max(4, baseDelay - 4),
       topicTag: 'flirt',
@@ -1634,11 +1971,21 @@ function analyzeFreeTextReply(
     const ready = match.datesCompleted >= 1 || (match.stats.trust >= minTrust && match.stats.sympathy >= minSymp);
     return {
       replyText: ready
-        ? 'Chętnie się podzielę! Kliknij przycisk „Zapytaj o numer telefonu” nad czatem, żeby zapisać go w Kontaktach i móc dzwonić 📱'
+        ? maybeAppendCuteMessageSuffix(
+            'Chętnie się podzielę! Kliknij przycisk „Zapytaj o numer telefonu” nad czatem, żeby zapisać go w Kontaktach i móc dzwonić 📱',
+            profile,
+            match,
+            true
+          )
         : profile.personalityType === 'shy'
-          ? 'Trochę się jeszcze peszę... popiszmy chwilę dłużej i na pewno dam Ci numer 🙈'
+          ? maybeAppendCuteMessageSuffix(
+              'Trochę się jeszcze peszę... popiszmy chwilę dłużej i na pewno dam Ci numer 🙈',
+              profile,
+              match,
+              true
+            )
           : profile.personalityType === 'gold_digger'
-            ? 'Numeru nie daję pierwszemu lepszemu. Pokaż najpierw, że grasz w wyższej lidze 💎'
+            ? 'Numeru nie daję pierwszemu lepszemu. Pokaż najpierw, że umiesz rozpieszczać… a kto wie co dalej 💎💋'
             : 'Chętnie, tylko daj mi jeszcze chwilkę, żebym poczuł/a się pewniej — popiszmy jeszcze trochę!',
       willIgnore: false,
       delayMinutes: 3,
@@ -1656,7 +2003,7 @@ function analyzeFreeTextReply(
       calm: 'Brzmi świetnie. Spokojne spotkanie to dokładnie to, na co mam ochotę ☕',
       laid_back: 'No pewnie! Zero spiny, wpadaj kiedy pasuje 😎',
       kind: 'Z przyjemnością! Bardzo ucieszy mnie nasze spotkanie 💛',
-      gold_digger: 'Okej, ale pamiętaj — liczę na porządne miejsce, nie byle jaki fast food 💎',
+      gold_digger: 'Oczywiście kochanie 😘 Wybierz elegancką restaurację lub butik — nie pożałujesz wieczoru ze mną 💎💋',
       jealous: 'Tak! Ale idziemy tylko we dwoje i żadnych innych telefonów w międzyczasie 🔥',
       romantic: 'Och, nie mogę się doczekać! Wyobrażam sobie ten wieczór 🌹',
       shy: 'Ojej... dobrze, pójdę z Tobą. Trochę się denerwuję, ale bardzo chcę 🙈',
@@ -1668,7 +2015,12 @@ function analyzeFreeTextReply(
       party: 'Mega! A potem może jeszcze skoczymy na miasto 🎉',
     };
     return {
-      replyText: linesByPers[profile.personalityType || 'calm'] || `${pSpec.emoji} Chętnie się spotkam!`,
+      replyText: maybeAppendCuteMessageSuffix(
+        linesByPers[profile.personalityType || 'calm'] || `${pSpec.emoji} Chętnie się spotkam!`,
+        profile,
+        match,
+        profile.personalityType === 'romantic' || profile.personalityType === 'shy' || profile.personalityType === 'kind'
+      ),
       willIgnore: false,
       delayMinutes: 3,
       topicTag: 'date_talk',
@@ -1677,11 +2029,29 @@ function analyzeFreeTextReply(
     };
   }
 
+  // Exploitative money-seeker active seduction in regular chat
+  if (isExploitativeMoneySeeker(profile, match)) {
+    const seductionReplies = [
+      `Uwielbiam z Tobą rozmawiać, przystojniaku 😘 Wiesz co poprawiłoby mi humor jeszcze bardziej? Mała niespodzianka albo drink na mieście tylko we dwoje… 💋`,
+      `Mam dziś dziwnie kokieteryjny nastrój 😉 Zabierzesz mnie kiedyś na zakupy, a ja zadbam o to, żebyś nie mógł oderwać ode mnie wzroku? 🔥💎`,
+      `Ciągle przeglądam fajne rzeczy w butiku i myślę, jak słodko bym Ci podziękowała za mały prezent… 😏💄`,
+    ];
+    return {
+      replyText: seductionReplies[match.messages.length % seductionReplies.length],
+      willIgnore: false,
+      delayMinutes: Math.max(4, baseDelay - 3),
+      topicTag: 'exploitative_seduction',
+      statDelta: { attraction: 7, interest: 6, sympathy: 4, attachment: 1 },
+      perspectiveDelta: { playerAttraction: 5, playerInfatuation: 7 },
+      revealClue: match.messages.length % 3 === 1,
+    };
+  }
+
   // Personality-flavored normal conversation
   const persReplyMap: Partial<Record<DatingPersonalityTypeId, string>> = {
     submissive: `Jak zawsze dobrze się Ciebie słucha... zrobimy tak, jak uznasz za najlepsze 🌸 ${profile.lifeEventsPool[match.messages.length % profile.lifeEventsPool.length]}`,
     jealous: `Dobrze, że piszesz! Mam nadzieję, że nie rozmawiasz teraz z nikim innym 😉 ${profile.lifeEventsPool[match.messages.length % profile.lifeEventsPool.length]}`,
-    gold_digger: `Ciekawe, ciekawe... a tak poza tym czym jeździsz i gdzie lubisz wychodzić? 💎`,
+    gold_digger: `Hej skarbie 😘 Zabierzesz mnie dziś na coś wyjątkowego, czy wolisz zrobić mi małą niespodziankę? 💎`,
     laid_back: `Haha, spoko vibe 😎 ${profile.lifeEventsPool[match.messages.length % profile.lifeEventsPool.length]}`,
     kind: `Jesteś naprawdę kochany/a, że pytasz 💛 ${profile.lifeEventsPool[match.messages.length % profile.lifeEventsPool.length]}`,
     shy: `Przepraszam, że czasem się zastanawiam co odpisać... bardzo lubię z Tobą pisać 🙈`,
@@ -1690,11 +2060,12 @@ function analyzeFreeTextReply(
     dominant: `Konkretnie i bez lania wody — lubię to. Kiedy przechodzimy od pisania do działania? 👑`,
     party: `Brzmi ekstra! Może zbierzemy energię na wspólne wyjście wieczorem? 🎉`,
   };
-  const baseNormalReply =
+  const baseNormalReplyRaw =
     (profile.personalityType && persReplyMap[profile.personalityType]) ||
     (profile.chatStyle === 'warm'
       ? `Podoba mi się jak piszesz. ${profile.lifeEventsPool[match.messages.length % profile.lifeEventsPool.length]}`
       : `Brzmi ciekawie! Opowiedz więcej, bo właśnie robię przerwę i mam chwilę na rozmowę.`);
+  const baseNormalReply = maybeAppendCuteMessageSuffix(baseNormalReplyRaw, profile, match);
 
   const maybeAutoInvite =
     match.phoneNumberExchanged &&
@@ -2939,6 +3310,20 @@ export const DATING_HOME_ACTION_SPECS: readonly HomeActionSpec[] = [
     description: 'Wtuleni zaśniecie obok siebie w łóżku — regeneruje Wypoczęcie i Energię.',
   },
   {
+    id: 'seductive_tease',
+    label: 'Kuszący flirt i bliskość na kanapie',
+    room: 'salon',
+    durationMinutes: 15,
+    description: 'Gorące spojrzenia, szept i zmysłowe zbliżenie poprawiające namiętność.',
+  },
+  {
+    id: 'intense_arousal_home',
+    label: 'Długie i mocne podniecenie 🔥',
+    room: 'sypialnia',
+    durationMinutes: 15,
+    description: 'Długa, intensywna gra zmysłów i głęboka reakcja ciała oraz emocji.',
+  },
+  {
     id: 'adult_intimacy',
     label: 'Dobrowolne intymne zbliżenie (18+)',
     room: 'sypialnia',
@@ -3067,6 +3452,24 @@ export function performHomeInteraction(
       stressDelta = -14;
       happyDelta = 9;
       break;
+    case 'seductive_tease':
+      reactionText = `${profile.name} przysuwa się bardzo blisko, patrzy Ci prosto w oczy i szepcze z uśmiechem: „Nie masz pojęcia, jak na mnie działasz…” 🔥`;
+      statDelta = { attraction: 14, interest: 8, attachment: 6 };
+      warmthGain = 14;
+      stressDelta = -11;
+      happyDelta = 9;
+      break;
+    case 'intense_arousal_home':
+      reactionText =
+        profile.gender === 'man'
+          ? `${profile.name} oddycha ciężko i mówi: „Czuję ogromne motylki w brzuchu i aż dreszcze w całym ciele… to jest tak przyjemne uczucie! 🔥❤️‍🔥”`
+          : `${profile.name} patrzy na Ciebie rozpalonym wzrokiem i szepcze: „Zrobiło mi się aż mokro w majtkach… czuję motylki w brzuchu, ale to jest niesamowicie przyjemne uczucie! 💦🔥”`;
+      statDelta = { attraction: 16, attachment: 13, interest: 10 };
+      warmthGain = 18;
+      moodGain = 14;
+      stressDelta = -18;
+      happyDelta = 15;
+      break;
     case 'adult_intimacy':
       reactionText = `Pełne zaufania, obopólne i czułe zbliżenie w sypialni pogłębiło Waszą więź jak nigdy wcześniej.`;
       statDelta = { attraction: 16, attachment: 16, trust: 10, commitment: 7 };
@@ -3092,13 +3495,17 @@ export function performHomeInteraction(
   };
 
   const arousalBoost =
-    actionId === 'adult_intimacy'
-      ? 35
-      : actionId === 'massage_romance'
-        ? 18
-        : actionId === 'hug_kiss'
-          ? 12
-          : 0;
+    actionId === 'intense_arousal_home'
+      ? 55
+      : actionId === 'adult_intimacy'
+        ? 38
+        : actionId === 'seductive_tease'
+          ? 28
+          : actionId === 'massage_romance'
+            ? 18
+            : actionId === 'hug_kiss'
+              ? 12
+              : 0;
 
   return {
     nextState: {
@@ -3279,24 +3686,32 @@ export function tickDatingSimulation(save: SaveGame, minutesPassed = 1): SaveGam
       const m = nextMatches[activeMatchIdx];
       const npc = catalog.find((p) => p.id === m.profileId);
       if (npc && !npc.trueIntentions.includes('not_interested')) {
-        const shouldProposeDate = m.phoneNumberExchanged && !m.pendingDateInvite && m.stats.interest >= 50;
+        const shouldSeduceForMoney = isExploitativeMoneySeeker(npc, m) && !m.pendingMaterialWish;
+        const nextWish = shouldSeduceForMoney
+          ? buildMaterialWishForMatch(npc, curDate, m.messages.length)
+          : m.pendingMaterialWish;
+        const shouldProposeDate = !shouldSeduceForMoney && m.phoneNumberExchanged && !m.pendingDateInvite && m.stats.interest >= 50;
         const proposedType = shouldProposeDate ? pickPreferredDateTypeForProfile(npc, save) : null;
         const inviteObj =
           shouldProposeDate && proposedType
             ? buildNpcDateInvite(npc, proposedType, curDate, formatGameTime(curTime), 'sms')
             : m.pendingDateInvite;
         const lifeLine = npc.lifeEventsPool[m.messages.length % npc.lifeEventsPool.length];
-        const proactiveMsg = inviteObj && shouldProposeDate
-          ? inviteObj.message
-          : m.stats.interest >= 58
-            ? `Hej! Właśnie o Tobie pomyślałam/em — ${lifeLine.charAt(0).toLowerCase()}${lifeLine.slice(1)} Co u Ciebie dzisiaj?`
-            : `Hej, jak mija dzień? U mnie spokojnie — ${lifeLine.charAt(0).toLowerCase()}${lifeLine.slice(1)}`;
+        const rawProactiveMsg = shouldSeduceForMoney && nextWish
+          ? nextWish.seductivePitch
+          : inviteObj && shouldProposeDate
+            ? inviteObj.message
+            : m.stats.interest >= 58
+              ? `Hej! Właśnie o Tobie pomyślałam/em — ${lifeLine.charAt(0).toLowerCase()}${lifeLine.slice(1)} Co u Ciebie dzisiaj?`
+              : `Hej, jak mija dzień? U mnie spokojnie — ${lifeLine.charAt(0).toLowerCase()}${lifeLine.slice(1)}`;
+        const proactiveMsg = maybeAppendCuteMessageSuffix(rawProactiveMsg, npc, m);
         nextMatches[activeMatchIdx] = {
           ...m,
           unread: true,
           npcLifeEventCurrent: lifeLine,
           lastInteractionDate: curDate,
           pendingDateInvite: inviteObj,
+          pendingMaterialWish: nextWish,
           messages: [
             ...m.messages,
             {
@@ -3314,9 +3729,11 @@ export function tickDatingSimulation(save: SaveGame, minutesPassed = 1): SaveGam
             profileId: npc.id,
             profileName: npc.name,
             type: shouldProposeDate ? 'date_invite' : 'message',
-            title: shouldProposeDate
-              ? `${npc.name} proponuje randkę!`
-              : `${npc.name} zaczął/ęła rozmowę`,
+            title: shouldSeduceForMoney
+              ? `${npc.name} kusi Cię wiadomością 💋`
+              : shouldProposeDate
+                ? `${npc.name} proponuje randkę!`
+                : `${npc.name} zaczął/ęła rozmowę`,
             body: proactiveMsg.slice(0, 90),
             date: curDate,
             timeLabel: formatGameTime(curTime),
@@ -3704,16 +4121,19 @@ export interface RomanticActionSpec {
   label: string;
   shortLabel: string;
   emoji: string;
+  category: DatingRomanticActionCategory;
   durationMinutes: number;
   description: string;
 }
 
 export const DATING_ROMANTIC_ACTION_SPECS: readonly RomanticActionSpec[] = [
+  // Słodkie i czułe
   {
     id: 'nice_talk',
     label: 'Miła rozmowa',
     shortLabel: 'Miła rozmowa',
     emoji: '💬',
+    category: 'sweet',
     durationMinutes: 4,
     description: 'Ciepła, szczera rozmowa poprawiająca bliskość i humor.',
   },
@@ -3722,6 +4142,7 @@ export const DATING_ROMANTIC_ACTION_SPECS: readonly RomanticActionSpec[] = [
     label: 'Powiedz komplement',
     shortLabel: 'Komplementy',
     emoji: '😊',
+    category: 'sweet',
     durationMinutes: 3,
     description: 'Szczery, ciepły komplement poprawiający sympatię.',
   },
@@ -3730,14 +4151,72 @@ export const DATING_ROMANTIC_ACTION_SPECS: readonly RomanticActionSpec[] = [
     label: 'Mów do niej zdrobniale',
     shortLabel: 'Zdrobniale',
     emoji: '🥰',
+    category: 'sweet',
     durationMinutes: 2,
     description: 'Czułe słowa jak „kochanie”, „skarbie”, „słoneczko” czy „kotku”.',
   },
+  {
+    id: 'sweet_gaze',
+    label: 'Czułe spojrzenie w oczy',
+    shortLabel: 'Czułe spojrzenie',
+    emoji: '🥺',
+    category: 'sweet',
+    durationMinutes: 2,
+    description: 'Urocze, długie spojrzenie w oczy z ciepłym uśmiechem.',
+  },
+  {
+    id: 'forehead_kiss',
+    label: 'Buzi w czółko',
+    shortLabel: 'W czółko',
+    emoji: '😚',
+    category: 'sweet',
+    durationMinutes: 2,
+    description: 'Przesłodki, opiekuńczy buziak w czoło.',
+  },
+  {
+    id: 'hand_kiss',
+    label: 'Pocałuj w dłoń',
+    shortLabel: 'W dłoń',
+    emoji: '🌹',
+    category: 'sweet',
+    durationMinutes: 2,
+    description: 'Szarmancki i uroczy pocałunek w dłoń.',
+  },
+  {
+    id: 'whisper_sweet',
+    label: 'Słodki szept na ucho',
+    shortLabel: 'Słodki szept',
+    emoji: '🫧',
+    category: 'sweet',
+    durationMinutes: 3,
+    description: 'Urocze, ciepłe słowa szeptane cichutko tuż przy uchu.',
+  },
+  {
+    id: 'give_jacket',
+    label: 'Okryj swoją bluzą / kurtką',
+    shortLabel: 'Oddaj bluzę',
+    emoji: '🧥',
+    category: 'sweet',
+    durationMinutes: 3,
+    description: 'Ciepły, opiekuńczy gest, po którym od razu czuje się wyjątkowo.',
+  },
+  {
+    id: 'carry_arms',
+    label: 'Weź na ręce / na barana',
+    shortLabel: 'Na ręce',
+    emoji: '🤍',
+    category: 'sweet',
+    durationMinutes: 4,
+    description: 'Zabawny, uroczy moment pełen śmiechu i bliskości.',
+  },
+
+  // Miłe, przyjemne i romantyczne
   {
     id: 'hold_hands',
     label: 'Złapmy się za rękę',
     shortLabel: 'Za rękę',
     emoji: '🤝',
+    category: 'pleasant',
     durationMinutes: 5,
     description: 'Splatajcie dłonie i idźcie blisko obok siebie.',
   },
@@ -3746,30 +4225,43 @@ export const DATING_ROMANTIC_ACTION_SPECS: readonly RomanticActionSpec[] = [
     label: 'Przytul się',
     shortLabel: 'Przytul',
     emoji: '🤗',
+    category: 'pleasant',
     durationMinutes: 5,
     description: 'Ciepłe, długie przytulenie na poprawę nastroju.',
   },
   {
-    id: 'touch_leg',
-    label: 'Złap za nogę',
-    shortLabel: 'Złap za nogę',
-    emoji: '🦵',
-    durationMinutes: 3,
-    description: 'Delikatne położenie dłoni na jej udzie lub kolanie.',
+    id: 'hair_stroke',
+    label: 'Gładź po włosach',
+    shortLabel: 'Po włosach',
+    emoji: '💆',
+    category: 'pleasant',
+    durationMinutes: 4,
+    description: 'Przesuwaj palcami po włosach i policzku dla błogiego relaksu.',
   },
   {
-    id: 'touch_her',
-    label: 'Dotykaj ją',
-    shortLabel: 'Dotykaj ją',
-    emoji: '✨',
-    durationMinutes: 4,
-    description: 'Czuły, zmysłowy dotyk dłoni, ramienia i talii.',
+    id: 'slow_dance',
+    label: 'Wolny taniec razem',
+    shortLabel: 'Wolny taniec',
+    emoji: '💃',
+    category: 'pleasant',
+    durationMinutes: 8,
+    description: 'Przytuleni kołyszecie się powoli w rytm muzyki.',
+  },
+  {
+    id: 'shoulder_massage',
+    label: 'Przyjemny masaż ramion',
+    shortLabel: 'Masaż ramion',
+    emoji: '🙌',
+    category: 'pleasant',
+    durationMinutes: 6,
+    description: 'Rozluźniający dotyk ramion i karku, który zdejmuje cały stres.',
   },
   {
     id: 'caress',
     label: 'Pomiziaj',
     shortLabel: 'Pomiziaj',
     emoji: '💞',
+    category: 'pleasant',
     durationMinutes: 4,
     description: 'Delikatne głaskanie po policzku, włosach i karku.',
   },
@@ -3778,22 +4270,16 @@ export const DATING_ROMANTIC_ACTION_SPECS: readonly RomanticActionSpec[] = [
     label: 'Pocałuj w policzek',
     shortLabel: 'W policzek',
     emoji: '😘',
+    category: 'pleasant',
     durationMinutes: 2,
     description: 'Delikatny, słodki buziak w policzek.',
-  },
-  {
-    id: 'kiss',
-    label: 'Pocałuj',
-    shortLabel: 'Pocałuj',
-    emoji: '💋',
-    durationMinutes: 3,
-    description: 'Romantyczny pocałunek (wymaga trochę chemii lub relacji).',
   },
   {
     id: 'walk_together',
     label: 'Pójdźmy razem na spacer',
     shortLabel: 'Spacer',
     emoji: '🚶',
+    category: 'pleasant',
     durationMinutes: 15,
     description: 'Przespacerujcie się razem ramię w ramię po okolicy.',
   },
@@ -3802,14 +4288,112 @@ export const DATING_ROMANTIC_ACTION_SPECS: readonly RomanticActionSpec[] = [
     label: 'Zróbmy wspólne zdjęcie',
     shortLabel: 'Selfie',
     emoji: '🤳',
+    category: 'pleasant',
     durationMinutes: 5,
     description: 'Wspólna pamiątka do zapisania wspomnień.',
   },
+
+  // Seksowne i uwodzące
+  {
+    id: 'seduce_words',
+    label: 'Uwodzicielskie słówka na ucho',
+    shortLabel: 'Uwodź słowem',
+    emoji: '😈',
+    category: 'sexy',
+    durationMinutes: 3,
+    description: 'Zmysłowy, pewny siebie flirt rozpalający wyobraźnię.',
+  },
+  {
+    id: 'waist_pull',
+    label: 'Przyciągnij za talię',
+    shortLabel: 'Za talię',
+    emoji: '🔥',
+    category: 'sexy',
+    durationMinutes: 3,
+    description: 'Zdecydowane objęcie w talii i spojrzenie z bliska.',
+  },
+  {
+    id: 'touch_leg',
+    label: 'Złap za nogę / udo',
+    shortLabel: 'Złap za udo',
+    emoji: '🦵',
+    category: 'sexy',
+    durationMinutes: 3,
+    description: 'Zmysłowe położenie dłoni na udzie lub kolanie.',
+  },
+  {
+    id: 'touch_her',
+    label: 'Dotykaj zmysłowo',
+    shortLabel: 'Zmysłowy dotyk',
+    emoji: '✨',
+    category: 'sexy',
+    durationMinutes: 4,
+    description: 'Gorący dotyk dłoni, bioder i pleców.',
+  },
+  {
+    id: 'neck_kiss',
+    label: 'Pocałuj w szyję',
+    shortLabel: 'W szyję',
+    emoji: '🫦',
+    category: 'sexy',
+    durationMinutes: 4,
+    description: 'Powolne, gorące pocałunki po szyi wywołujące dreszcze.',
+  },
+  {
+    id: 'kiss',
+    label: 'Pocałuj',
+    shortLabel: 'Pocałuj',
+    emoji: '💋',
+    category: 'sexy',
+    durationMinutes: 3,
+    description: 'Romantyczny pocałunek (wymaga trochę chemii lub relacji).',
+  },
+  {
+    id: 'passionate_kiss',
+    label: 'Namiętny, głęboki pocałunek',
+    shortLabel: 'Namiętny buziak',
+    emoji: '❤️‍🔥',
+    category: 'sexy',
+    durationMinutes: 5,
+    description: 'Długi, intensywny pocałunek bez tchu.',
+  },
+  {
+    id: 'sensual_massage',
+    label: 'Zmysłowy masaż pleców i bioder',
+    shortLabel: 'Zmysłowy masaż',
+    emoji: '💫',
+    category: 'sexy',
+    durationMinutes: 8,
+    description: 'Gorący, powolny dotyk rozgrzewający całe ciało.',
+  },
+  {
+    id: 'lap_tease',
+    label: 'Zmysłowe drażnienie i bliskość',
+    shortLabel: 'Gorący flirt',
+    emoji: '👠',
+    category: 'sexy',
+    durationMinutes: 6,
+    description: 'Intensywna gra zmysłów, muśnięcia i gorąca chemia między Wami.',
+  },
+
+  // Długie i mocne podniecenie
+  {
+    id: 'intense_arousal',
+    label: 'Długie i mocne podniecenie',
+    shortLabel: 'Mocne podniecenie',
+    emoji: '💦',
+    category: 'intense',
+    durationMinutes: 10,
+    description: 'Wywołaj długą, niezwykle przyjemną falę podniecenia i motylków w brzuchu.',
+  },
+
+  // Systemowe
   {
     id: 'release_hands',
     label: 'Puść rękę',
     shortLabel: 'Puść rękę',
     emoji: '✋',
+    category: 'system',
     durationMinutes: 0,
     description: 'Idźcie dalej swobodnie obok siebie.',
   },
@@ -3818,8 +4402,9 @@ export const DATING_ROMANTIC_ACTION_SPECS: readonly RomanticActionSpec[] = [
     label: 'Pożegnaj się',
     shortLabel: 'Pożegnaj',
     emoji: '👋',
+    category: 'system',
     durationMinutes: 2,
-    description: 'Ciepłe pożegnanie i zakończenie spotkania na żywo.',
+    description: 'Ciepłe pożegnanie — partnerka będzie dostępna do przywołania w aplikacji.',
   },
 ] as const;
 
@@ -3837,7 +4422,6 @@ export function summonDatingCompanion(
   const roleLabel = getPartnerRoleLabel(profile, match?.stage);
 
   if (!match) {
-    // Allow spontaneous quick meetup even if only liked/talking: auto-ensure basic talking record
     const likeRes = likeDatingProfile(save, profileId);
     const updatedDp = ensureDatingPortalState(likeRes.nextState);
     const createdMatch = updatedDp.matches.find((m) => m.profileId === profileId);
@@ -3854,7 +4438,12 @@ export function summonDatingCompanion(
       mode: initialMode,
       startedDate: save.currentDate,
       lastActionLabel: 'Spotkanie na żywo',
-      lastReactionText: `${profile.name} podbiega z uśmiechem: „Hej! Fajnie było w końcu zobaczyć się na żywo!”`,
+      lastReactionText: maybeAppendCuteMessageSuffix(
+        `${profile.name} podbiega z uśmiechem: „Hej! Fajnie było w końcu zobaczyć się na żywo!”`,
+        profile,
+        createdMatch,
+        true
+      ),
       lastReactionAccepted: true,
       mood: 70,
       warmth: 50,
@@ -3867,6 +4456,7 @@ export function summonDatingCompanion(
           ...updatedDp,
           activeHomeVisit: null,
           activeCompanion: companion,
+          lastDismissedCompanion: null,
         },
       },
       started: true,
@@ -3876,10 +4466,14 @@ export function summonDatingCompanion(
 
   const moodBase = clamp(Math.round((match.stats.sympathy + match.stats.interest) / 2), 35, 100);
   const warmthBase = clamp(Math.round((match.stats.trust + match.stats.attachment) / 2), 30, 100);
-  const greeting =
+  const greeting = maybeAppendCuteMessageSuffix(
     match.stage === 'relationship' || match.stage === 'engaged' || match.stage === 'cohabiting'
-      ? `${profile.name} biegnie do Ciebie z szerokim uśmiechem: „Hej kochanie! Tęskniłem/am, co robimy?”`
-      : `${profile.name} uśmiecha się i macha: „Hej! Super, że się odezwałeś — jestem już obok.”`;
+      ? `${profile.name} biegnie do Ciebie z szerokim uśmiechem: „Hej kochanie! Tęskniłam/em, co robimy?”`
+      : `${profile.name} uśmiecha się i macha: „Hej! Super, że się odezwałeś — jestem już obok.”`,
+    profile,
+    match,
+    true
+  );
 
   const companion: DatingCompanionState = {
     active: true,
@@ -3901,6 +4495,7 @@ export function summonDatingCompanion(
         ...dp,
         activeHomeVisit: null,
         activeCompanion: companion,
+        lastDismissedCompanion: null,
       },
     },
     started: true,
@@ -3916,6 +4511,23 @@ export function dismissDatingCompanion(save: SaveGame): SaveGame {
     datingPortal: {
       ...dp,
       activeCompanion: null,
+      lastDismissedCompanion: {
+        profileId: dp.activeCompanion.profileId,
+        dismissedDate: save.currentDate,
+        dismissedTimeMinutes: save.currentTimeMinutes,
+      },
+    },
+  };
+}
+
+export function clearDismissedCompanionRecall(save: SaveGame): SaveGame {
+  const dp = ensureDatingPortalState(save);
+  if (!dp.lastDismissedCompanion) return save;
+  return {
+    ...save,
+    datingPortal: {
+      ...dp,
+      lastDismissedCompanion: null,
     },
   };
 }
@@ -3978,6 +4590,11 @@ export function performRomanticAction(
         datingPortal: {
           ...dp,
           activeCompanion: null,
+          lastDismissedCompanion: {
+            profileId,
+            dismissedDate: save.currentDate,
+            dismissedTimeMinutes: save.currentTimeMinutes,
+          },
         },
       },
       accepted: true,
@@ -4017,17 +4634,18 @@ export function performRomanticAction(
     match.stage === 'engaged' ||
     match.stage === 'cohabiting' ||
     match.stage === 'married';
+  const isSweet = spec.category === 'sweet';
 
   switch (actionId) {
     case 'nice_talk': {
       const talkLines = isInCar
         ? [
             `Rozmawiacie swobodnie w trasie — ${profile.name} patrzy na Ciebie ciepło z fotela pasażera i śmieje się do łez. 💬❤️`,
-            `${profile.name} podkręca cicho radio i opowiada z uśmiechem o swoich planach: „Uwielbiam z Tobą tak rozmawiać.”`,
+            `${profile.name} podkręca cicho radio i opowiada z uśmiechem: „Uwielbiam z Tobą tak rozmawiać.”`,
             `Miła rozmowa podczas jazdy szybko skraca drogę — czujesz pełen luz i świetne porozumienie.`,
           ]
         : [
-            `${profile.name} słucha Cię z pełną uwagą i uśmiecha się ciepło: „Z Tobą można rozmawiać godzinami.” 💬❤️`,
+            `${profile.name} słucha Cię z pełną uwagą i uśmiecha się ciepło: „Z Tobą można rozmawiać godzinami.”`,
             `Rozmawiacie o życiu, muzyce i wspólnych planach — między Wami czuć naturalną bliskość.`,
             `${profile.name} śmieje się serdecznie z Twojej historii i przysuwa się trochę bliżej.`,
           ];
@@ -4042,9 +4660,9 @@ export function performRomanticAction(
     }
     case 'pet_names': {
       const petLines = [
-        `Mówisz czule: „Kochanie, skarbie...” — ${profile.name} od razu mięknie i rumieni się z uśmiechem: „Powtórz to jeszcze raz 🥰”`,
-        `Szepczesz czule „słoneczko” i „kotku” — ${profile.name} patrzy Ci w oczy zachwycona takim ciepłem! 💕`,
-        `${profile.name} uśmiecha się figlarnie słysząc Twoje zdrobnienia: „Uwielbiam, jak tak do mnie mówisz, skarbie ❤️”`,
+        `Mówisz czule: „Kochanie, skarbie...” — ${profile.name} od razu mięknie i rumieni się z uśmiechem: „Powtórz to jeszcze raz”`,
+        `Szepczesz czule „słoneczko” i „kotku” — ${profile.name} patrzy Ci w oczy zachwycona takim ciepłem!`,
+        `${profile.name} uśmiecha się słodko słysząc Twoje zdrobnienia: „Uwielbiam, jak tak do mnie mówisz”`,
       ];
       reactionText = petLines[Math.floor(Math.random() * petLines.length)];
       statDelta = { sympathy: 6, attraction: 7, attachment: 8, trust: 4 };
@@ -4055,8 +4673,77 @@ export function performRomanticAction(
       arousalDelta = 9;
       break;
     }
+    case 'sweet_gaze': {
+      const lines = [
+        `Patrzycie sobie długo w oczy — ${profile.name} lekko się rumieni i szepcze: „Masz najcieplejsze spojrzenie na świecie…”`,
+        `${profile.name} chowa na chwilę twarz w dłoniach z uroczym uśmiechem: „Przestań tak słodko patrzeć, bo się rozpłynę!”`,
+      ];
+      reactionText = lines[Math.floor(Math.random() * lines.length)];
+      statDelta = { sympathy: 7, attraction: 6, attachment: 8, trust: 5 };
+      happyDelta = 7;
+      stressDelta = -8;
+      warmthDelta = 11;
+      moodDelta = 9;
+      arousalDelta = 8;
+      break;
+    }
+    case 'forehead_kiss': {
+      reactionText = `Całujesz ${profile.name} czule w czółko — zamyka oczy z błogim uśmiechem: „To było takie kochane i bezpieczne…”`;
+      statDelta = { trust: 9, sympathy: 8, attachment: 9 };
+      happyDelta = 8;
+      stressDelta = -9;
+      warmthDelta = 12;
+      moodDelta = 10;
+      arousalDelta = 6;
+      break;
+    }
+    case 'hand_kiss': {
+      reactionText = `Unosisz dłoń ${profile.name} i delikatnie ją całujesz — „Ojejku, czuję się przy Tobie jak w filmie!”`;
+      statDelta = { sympathy: 7, attraction: 6, trust: 6, attachment: 6 };
+      happyDelta = 7;
+      stressDelta = -6;
+      warmthDelta = 9;
+      moodDelta = 8;
+      arousalDelta = 7;
+      break;
+    }
+    case 'whisper_sweet': {
+      reactionText = `Szepczesz ${profile.name} coś przesłodkiego tuż przy uchu — dostaje uroczych rumieńców i wtula się mocniej: „Jesteś najsłodszy/a na świecie…”`;
+      statDelta = { sympathy: 7, attraction: 7, attachment: 9 };
+      happyDelta = 8;
+      stressDelta = -8;
+      warmthDelta = 12;
+      moodDelta = 10;
+      arousalDelta = 10;
+      break;
+    }
+    case 'give_jacket': {
+      reactionText = `Zdejmujesz swoją bluzę i okrywasz nią ${profile.name} — od razu wtula się w materiał z Twoim zapachem: „Ale cieplutko… dziękuję skarbie!”`;
+      statDelta = { trust: 9, sympathy: 9, attachment: 10, commitment: 4 };
+      happyDelta = 8;
+      stressDelta = -9;
+      warmthDelta = 14;
+      moodDelta = 10;
+      arousalDelta = 5;
+      break;
+    }
+    case 'carry_arms': {
+      if (!isCommitted && match.stats.sympathy < 38) {
+        accepted = false;
+        reactionText = `${profile.name} śmieje się speszony/a: „Haha, może jak się jeszcze trochę lepiej poznamy!”`;
+      } else {
+        reactionText = `Podnosisz ${profile.name} na ręce — wybucha radosnym śmiechem i obejmuje Cię za szyję: „Wariat! Haha, nigdy mnie nie puszczaj!”`;
+        statDelta = { sympathy: 8, attraction: 8, attachment: 8, interest: 6 };
+        happyDelta = 10;
+        stressDelta = -10;
+        warmthDelta = 12;
+        moodDelta = 11;
+        arousalDelta = 10;
+      }
+      break;
+    }
     case 'hold_hands':
-      if (!isCommitted && match.stats.sympathy < 35 && match.stats.trust < 30) {
+      if (!isCommitted && match.stats.sympathy < 32 && match.stats.trust < 28) {
         accepted = false;
         reactionText = `${profile.name} uśmiecha się lekko zawstydzony/a: „Może najpierw jeszcze trochę pogadajmy, dobrze?”`;
       } else {
@@ -4079,7 +4766,7 @@ export function performRomanticAction(
         : `Puszczacie ręce i idziecie dalej swobodnie obok siebie.`;
       break;
     case 'hug':
-      if (!isCommitted && match.stats.sympathy < 30) {
+      if (!isCommitted && match.stats.sympathy < 28) {
         accepted = false;
         reactionText = `${profile.name} cofa się o pół kroku: „Wolę jeszcze chwilę się poznać, zanim się przytulimy.”`;
       } else {
@@ -4095,39 +4782,96 @@ export function performRomanticAction(
         arousalDelta = 7;
       }
       break;
+    case 'hair_stroke':
+      reactionText = `Gładzisz czule ${profile.name} po włosach i policzku — mruczy cicho z błogiego relaksu i uśmiecha się sennie. 💆💕`;
+      statDelta = { sympathy: 7, trust: 7, attachment: 8 };
+      happyDelta = 7;
+      stressDelta = -12;
+      warmthDelta = 12;
+      moodDelta = 9;
+      arousalDelta = 9;
+      break;
+    case 'slow_dance':
+      nextMode = isInCar ? 'in_car' : 'hugging';
+      reactionText = `Obejmujecie się i kołyszecie w rytm wyimaginowanej muzyki — ${profile.name} opiera czoło o Twoje ramię: „Chciałabym, żeby ta chwila trwała wiecznie…” 💃✨`;
+      statDelta = { attraction: 9, attachment: 11, sympathy: 8, commitment: 4 };
+      happyDelta = 10;
+      stressDelta = -13;
+      warmthDelta = 14;
+      moodDelta = 12;
+      arousalDelta = 14;
+      break;
+    case 'shoulder_massage':
+      reactionText = `Delikatnie masujesz spięte ramiona i kark ${profile.name} — od razu wzdycha z ulgą: „Masz cudowne dłonie, naprawdę…” 🙌✨`;
+      statDelta = { trust: 8, sympathy: 7, attraction: 7, attachment: 6 };
+      happyDelta = 8;
+      stressDelta = -15;
+      warmthDelta = 11;
+      moodDelta = 10;
+      arousalDelta = 11;
+      break;
+    case 'seduce_words': {
+      const seduceLines = [
+        `Nachylasz się do ucha ${profile.name} i szepczesz gorące, uwodzące wyznanie — aż drży od Twojego głosu i patrzy na Ciebie głodnym wzrokiem! 😈🔥`,
+        `Patrzysz ${profile.name} głęboko w oczy i rzucasz zmysłową obietnicę dzisiejszej nocy — uśmiecha się zadziornie i przygryza wargę: „Pokaż mi to później…” 🔥`,
+      ];
+      reactionText = seduceLines[Math.floor(Math.random() * seduceLines.length)];
+      statDelta = { attraction: 13, interest: 9, attachment: 7 };
+      happyDelta = 9;
+      stressDelta = -10;
+      warmthDelta = 13;
+      moodDelta = 11;
+      arousalDelta = 24;
+      break;
+    }
+    case 'waist_pull':
+      if (!isCommitted && match.stats.attraction < 38 && match.stats.sympathy < 38) {
+        accepted = false;
+        reactionText = `${profile.name} uśmiecha się z dystansem: „Trochę wolniej, przystojniaku!”`;
+      } else {
+        nextMode = isInCar ? 'in_car' : 'hugging';
+        reactionText = `Pewnym ruchem przyciągasz ${profile.name} za talię tuż do siebie — czujesz przyspieszony oddech i gorące spojrzenie z odległości kilku centymetrów! 🔥`;
+        statDelta = { attraction: 12, attachment: 8, interest: 6 };
+        happyDelta = 9;
+        stressDelta = -10;
+        warmthDelta = 13;
+        moodDelta = 11;
+        arousalDelta = 22;
+      }
+      break;
     case 'touch_leg':
-      if (!isCommitted && match.stats.attraction < 44 && match.stats.trust < 38) {
+      if (!isCommitted && match.stats.attraction < 42 && match.stats.trust < 36) {
         accepted = false;
         reactionText = `${profile.name} delikatnie odsuwa Twoją dłoń: „Ej, spokojnie — jeszcze trochę za wcześnie na taki dotyk.”`;
         statDelta = { trust: -2 };
       } else {
         nextMode = isInCar ? 'in_car' : prevComp.mode;
         reactionText = isInCar
-          ? `Kładziesz dłoń na jej udzie podczas jazdy — ${profile.name} wstrzymuje oddech, uśmiecha się zadziornie i przysuwa się bliżej! 🔥🦵`
-          : `Delikatnie dotykasz jej nogi i kładziesz dłoń na udzie — ${profile.name} patrzy na Ciebie gorącym wzrokiem. 🔥🦵`;
+          ? `Kładziesz dłoń na udzie podczas jazdy — ${profile.name} wstrzymuje oddech, uśmiecha się zadziornie i przysuwa się bliżej! 🔥🦵`
+          : `Delikatnie dotykasz nogi i kładziesz dłoń na udzie — ${profile.name} patrzy na Ciebie gorącym wzrokiem. 🔥🦵`;
         statDelta = { attraction: 12, attachment: 8, sympathy: 3 };
         happyDelta = 8;
         stressDelta = -10;
         warmthDelta = 12;
         moodDelta = 10;
-        arousalDelta = 22;
+        arousalDelta = 24;
       }
       break;
     case 'touch_her':
-      if (!isCommitted && match.stats.attraction < 42 && match.stats.sympathy < 40) {
+      if (!isCommitted && match.stats.attraction < 40 && match.stats.sympathy < 38) {
         accepted = false;
         reactionText = `${profile.name} uśmiecha się nieśmiało: „Najpierw złapmy trochę więcej bliskości rozmową.”`;
       } else {
         nextMode = isInCar ? 'in_car' : 'hugging';
         reactionText = isInCar
-          ? `Gładzisz delikatnie jej dłoń, ramię i talię na fotelu obok — ${profile.name} aż zamyka na chwilę oczy z przyjemności! ✨🔥`
-          : `Czułym dotykiem przesuwasz dłonią po jej ramieniu i talii — ${profile.name} wtula się w Ciebie z przyspieszonym oddechem. ✨🔥`;
+          ? `Gładzisz delikatnie dłoń, ramię i talię na fotelu obok — ${profile.name} aż zamyka na chwilę oczy z przyjemności! ✨🔥`
+          : `Czułym dotykiem przesuwasz dłonią po ramieniu i talii — ${profile.name} wtula się w Ciebie z przyspieszonym oddechem. ✨🔥`;
         statDelta = { attraction: 11, attachment: 9, sympathy: 5 };
         happyDelta = 8;
         stressDelta = -11;
         warmthDelta = 13;
         moodDelta = 11;
-        arousalDelta = 19;
+        arousalDelta = 21;
       }
       break;
     case 'caress':
@@ -4136,7 +4880,7 @@ export function performRomanticAction(
         reactionText = `${profile.name} lekko się peszy: „Jeszcze nie jestem gotowa na takie czułości.”`;
       } else {
         nextMode = isInCar ? 'in_car' : prevComp.mode;
-        reactionText = `Delikatnie miziasz ją po policzku, włosach i karku — ${profile.name} mruczy z zachwytu i opiera głowę o Twoją dłoń. 💞🔥`;
+        reactionText = `Delikatnie miziasz po policzku, włosach i karku — ${profile.name} mruczy z zachwytu i opiera głowę o Twoją dłoń. 💞🔥`;
         statDelta = { attraction: 10, attachment: 10, trust: 6, sympathy: 6 };
         happyDelta = 9;
         stressDelta = -12;
@@ -4145,8 +4889,23 @@ export function performRomanticAction(
         arousalDelta = 17;
       }
       break;
+    case 'neck_kiss':
+      if (!isCommitted && match.stats.attraction < 44 && match.stats.trust < 36) {
+        accepted = false;
+        reactionText = `${profile.name} lekko drży, ale uśmiecha się niepewnie: „Poczekaj jeszcze chwilę…”`;
+      } else {
+        nextMode = isInCar ? 'in_car' : 'hugging';
+        reactionText = `Całujesz powoli szyję i obojczyk ${profile.name} — wyrywa się cichy jęk rozkoszy i dłonie zaciskają się na Twoich ramionach! 🫦🔥`;
+        statDelta = { attraction: 14, attachment: 10, interest: 8 };
+        happyDelta = 10;
+        stressDelta = -13;
+        warmthDelta = 15;
+        moodDelta = 12;
+        arousalDelta = 28;
+      }
+      break;
     case 'kiss_cheek':
-      if (!isCommitted && match.stats.sympathy < 42 && match.stats.attraction < 42) {
+      if (!isCommitted && match.stats.sympathy < 40 && match.stats.attraction < 40) {
         accepted = false;
         reactionText = `${profile.name} rumieni się i uśmiecha niepewnie: „Trochę za szybko, dajmy sobie chwilkę.”`;
       } else {
@@ -4161,7 +4920,7 @@ export function performRomanticAction(
       }
       break;
     case 'kiss':
-      if (!isCommitted && (match.stats.attraction < 50 || match.stats.trust < 42)) {
+      if (!isCommitted && (match.stats.attraction < 48 || match.stats.trust < 40)) {
         accepted = false;
         reactionText = `${profile.name} szczerze się uśmiecha: „Zostańmy na razie przy trzymaniu za rękę i buziaku w policzek.”`;
         statDelta = { trust: -2 };
@@ -4175,9 +4934,72 @@ export function performRomanticAction(
         stressDelta = -12;
         warmthDelta = 14;
         moodDelta = 12;
-        arousalDelta = 18;
+        arousalDelta = 20;
       }
       break;
+    case 'passionate_kiss':
+      if (!isCommitted && (match.stats.attraction < 50 || match.stats.trust < 42)) {
+        accepted = false;
+        reactionText = `${profile.name} uśmiecha się z lekkim rumieńcem: „Spokojnie, najpierw zwykły pocałunek!”`;
+      } else {
+        nextMode = isInCar ? 'in_car' : 'hugging';
+        reactionText = `Namiętny, głęboki pocałunek zupełnie odbiera Wam obojgu dech — ${profile.name} aż miękną nogi i szepcze: „Jesteś niesamowity…” ❤️‍🔥💋`;
+        statDelta = { attraction: 15, attachment: 13, sympathy: 6, commitment: 5 };
+        happyDelta = 12;
+        stressDelta = -15;
+        warmthDelta = 16;
+        moodDelta = 14;
+        arousalDelta = 32;
+      }
+      break;
+    case 'sensual_massage':
+      nextMode = isInCar ? 'in_car' : 'hugging';
+      reactionText = `Twoje dłonie powoli masują plecy i biodra ${profile.name} — skóra aż płonie od dotyku, a wzrok mówi wszystko: „Nie przestawaj…” 💫🔥`;
+      statDelta = { attraction: 13, attachment: 11, trust: 7 };
+      happyDelta = 11;
+      stressDelta = -16;
+      warmthDelta = 15;
+      moodDelta = 13;
+      arousalDelta = 29;
+      break;
+    case 'lap_tease':
+      if (!isCommitted && match.stats.attraction < 48) {
+        accepted = false;
+        reactionText = `${profile.name} mruga zadziornie: „Oj, rozkręćmy najpierw chemię jeszcze odrobinę!”`;
+      } else {
+        nextMode = isInCar ? 'in_car' : 'hugging';
+        reactionText = isInCar
+          ? `${profile.name} nachyla się nad konsolą, przesuwa dłonią po Twojej klatce i uśmiecha się wyzywająco: „Zjedź na chwilę na bok…” 👠🔥`
+          : `${profile.name} przyciska się do Ciebie całym ciałem i wodzi palcami po Twoim karku: „Czujesz to samo co ja?” 👠🔥`;
+        statDelta = { attraction: 15, interest: 10, attachment: 9 };
+        happyDelta = 11;
+        stressDelta = -14;
+        warmthDelta = 16;
+        moodDelta = 13;
+        arousalDelta = 34;
+      }
+      break;
+    case 'intense_arousal': {
+      nextMode = isInCar ? 'in_car' : 'hugging';
+      const intenseWomanLines = [
+        `${profile.name} drży lekko w Twoich ramionach i szepcze bez tchu: „Zrobiło mi się aż mokro w majtkach… czuję motylki w brzuchu, ale to jest niesamowicie przyjemne uczucie! 💦🔥”`,
+        `${profile.name} zaciska dłoń na Twojej koszulce z wypiekami na twarzy: „Mam takie mocne motylki w brzuchu… zrobiło mi się mokro w majtkach, ale to jest tak przyjemne uczucie, że nie chcę przestawać! ❤️‍🔥💦”`,
+        `${profile.name} zamyka oczy z błogim westchnieniem: „Całe ciało mi mrowi, aż zrobiło mi się mokro w majtkach… czuję ogromne motylki w brzuchu i to jest cudowne uczucie! 🔥💋”`,
+      ];
+      const intenseManLines = [
+        `${profile.name} patrzy na Ciebie gorącym wzrokiem i szepcze cicho: „Czuję tak mocne motylki w brzuchu i dreszcze w całym ciele… to jest niezwykle przyjemne uczucie! 🔥❤️‍🔥”`,
+        `${profile.name} przyciska Cię mocno do siebie z przyspieszonym oddechem: „Rozpaliłeś/aś mnie na maksa… mam takie motylki w brzuchu, ale to jest niesamowicie przyjemne uczucie! 🔥💦”`,
+      ];
+      const pool = profile.gender === 'man' ? intenseManLines : intenseWomanLines;
+      reactionText = pool[Math.floor(Math.random() * pool.length)];
+      statDelta = { attraction: 16, attachment: 13, interest: 11, sympathy: 6 };
+      happyDelta = 15;
+      stressDelta = -18;
+      warmthDelta = 18;
+      moodDelta = 15;
+      arousalDelta = 55;
+      break;
+    }
     case 'walk_together':
       nextMode = isInCar ? 'in_car' : prevComp.mode === 'holding_hands' ? 'holding_hands' : 'walking';
       reactionText = isInCar
@@ -4215,6 +5037,10 @@ export function performRomanticAction(
       moodDelta = 6;
       arousalDelta = 2;
       break;
+  }
+
+  if (accepted && isSweet) {
+    reactionText = maybeAppendCuteMessageSuffix(reactionText, profile, match, true);
   }
 
   const nextStats = applyStatDelta(match.stats, statDelta);

@@ -2942,7 +2942,7 @@ export function renderLiveWorldCockpit3D(
     });
   }
 
-  // Uber / Partner / Private Chauffeur vehicle
+  // Uber / Partner / Family / Private Chauffeur vehicle
   if (uber.active) {
     pushVehicle3D({
       x: uber.x,
@@ -2955,7 +2955,9 @@ export function renderLiveWorldCockpit3D(
         ? uber.paintHex || '#0f172a'
         : uber.isPartnerRide
           ? uber.paintHex || '#9f1239'
-          : '#e2e8f0',
+          : uber.isFamilyRide
+            ? uber.paintHex || '#334155'
+            : '#e2e8f0',
     });
   }
 

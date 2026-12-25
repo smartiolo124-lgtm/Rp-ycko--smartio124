@@ -28,6 +28,7 @@ import { formatPLN } from '../../game/catalog';
 import {
   blockOrUnblockMatch,
   canInviteHome,
+  clearDismissedCompanionRecall,
   createOrUpdatePlayerProfile,
   DATING_DATE_SPECS,
   DATING_GOAL_SPECS,
@@ -35,6 +36,7 @@ import {
   DATING_MAX_AGE,
   DATING_MIN_AGE,
   DATING_TRAIT_SPECS,
+  declineMaterialWish,
   deleteDatingConversation,
   deletePlayerDatingProfile,
   dismissDatingCompanion,
@@ -43,6 +45,7 @@ import {
   evaluatePlayerMaterialShowcase,
   exchangePhoneNumber,
   filterDatingProfiles,
+  fulfillMaterialWish,
   generateMatchingLikesNow,
   getDatingCatalog,
   getDatingProfileById,
@@ -57,6 +60,7 @@ import {
   getRelationshipStageLabel,
   getSharedGirlProfileHints,
   getTraitLabel,
+  isExploitativeMoneySeeker,
   likeDatingProfile,
   markAllDatingNotificationsRead,
   markDatingMatchRead,
@@ -72,6 +76,7 @@ import {
   startHomeVisit,
   summonDatingCompanion,
   toggleDatingTraitFilter,
+  triggerExploitativeSeduction,
   updateDatingFilters,
   updateDatingPortalSettings,
   updateWhoLikesMePrefs,
@@ -209,6 +214,10 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
   const activeCompanionProfile = dp.activeCompanion?.active
     ? getDatingProfileById(dp.activeCompanion.profileId, dp.extraSeed) ?? null
     : null;
+  const lastDismissedProfile =
+    !dp.activeCompanion?.active && dp.lastDismissedCompanion?.profileId
+      ? getDatingProfileById(dp.lastDismissedCompanion.profileId, dp.extraSeed) ?? null
+      : null;
 
   const lastBannerProfile = dp.lastMatchBannerProfileId
     ? getDatingProfileById(dp.lastMatchBannerProfileId, dp.extraSeed) ?? null
@@ -353,10 +362,42 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
               type="button"
               onClick={() => {
                 onUpdateSave(dismissDatingCompanion(save));
-                showToast(`Pożegnałeś się z ${activeCompanionProfile.name}.`);
               }}
               className="rounded-md bg-black/25 hover:bg-black/40 px-1.5 py-0.5 text-[10px] cursor-pointer"
               title="Pożegnaj"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Companion Recall Banner after quiet farewell */}
+      {!dp.activeCompanion?.active && lastDismissedProfile && !dp.activeHomeVisit?.active && (
+        <div className="px-3 py-1.5 bg-gradient-to-r from-rose-700/95 to-pink-600/95 text-white text-[11px] font-semibold flex items-center justify-between gap-2 shrink-0">
+          <span className="truncate flex items-center gap-1.5">
+            <span>❤️</span>
+            <span className="truncate">
+              Pożegnano: {lastDismissedProfile.name}
+            </span>
+          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const res = summonDatingCompanion(save, lastDismissedProfile.id, 'walking');
+                onUpdateSave(res.nextState);
+                showToast(res.feedback);
+              }}
+              className="rounded-md bg-white text-rose-700 hover:bg-rose-50 px-2 py-0.5 text-[10px] font-extrabold cursor-pointer whitespace-nowrap"
+            >
+              Przywołaj z powrotem
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSave(clearDismissedCompanionRecall(save))}
+              className="rounded-md bg-black/25 hover:bg-black/40 px-1.5 py-0.5 text-[10px] cursor-pointer"
+              title="Ukryj przywołanie"
             >
               ×
             </button>
@@ -1280,7 +1321,76 @@ export const PhoneDatingPortalApp: React.FC<PhoneDatingPortalAppProps> = ({
                     );
                   })()}
 
+                  {/* Pending Material Wish Banner (Exploitative Gold-Digger Seduction) */}
+                  {selectedMatch.pendingMaterialWish && (() => {
+                    const wish = selectedMatch.pendingMaterialWish;
+                    return (
+                      <div className="rounded-xl border border-amber-400/80 bg-gradient-to-br from-amber-50 to-rose-50 dark:from-amber-950/50 dark:to-rose-950/40 p-2.5 space-y-1.5 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-extrabold text-amber-900 dark:text-amber-200">
+                            {wish.emoji} {wish.label}
+                          </span>
+                          <span className="font-mono font-bold text-rose-700 dark:text-rose-300">
+                            {formatPLN(wish.costPln)}
+                          </span>
+                        </div>
+                        <p className="text-[10px] italic text-slate-700 dark:text-slate-200">
+                          „{wish.seductivePitch}”
+                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = fulfillMaterialWish(save, selectedMatchProfile.id, 'bank');
+                              onUpdateSave(res.nextState);
+                              showToast(res.feedback);
+                            }}
+                            className="flex-1 rounded-lg bg-rose-600 hover:bg-rose-500 py-1.5 text-[10px] font-bold text-white cursor-pointer"
+                          >
+                            Spełnij ❤️💸 (Konto)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = fulfillMaterialWish(save, selectedMatchProfile.id, 'cash');
+                              onUpdateSave(res.nextState);
+                              showToast(res.feedback);
+                            }}
+                            className="rounded-lg bg-amber-600 hover:bg-amber-500 px-2.5 py-1.5 text-[10px] font-bold text-white cursor-pointer"
+                          >
+                            Gotówka
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = declineMaterialWish(save, selectedMatchProfile.id);
+                              onUpdateSave(res.nextState);
+                              showToast(res.feedback);
+                            }}
+                            className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-[10px] font-semibold cursor-pointer"
+                          >
+                            Odmów
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    {isExploitativeMoneySeeker(selectedMatchProfile, selectedMatch) &&
+                      !selectedMatch.pendingMaterialWish && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = triggerExploitativeSeduction(save, selectedMatchProfile.id);
+                            onUpdateSave(res.nextState);
+                            showToast(res.feedback);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-400 dark:border-amber-600 bg-gradient-to-r from-amber-500 to-rose-500 px-2 py-1 text-[10px] font-bold text-white whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          💎 Zobacz zachciankę
+                        </button>
+                      )}
                     {!selectedMatch.phoneNumberExchanged ? (
                       <button
                         type="button"

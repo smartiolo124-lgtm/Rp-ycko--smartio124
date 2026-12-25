@@ -40,6 +40,8 @@ const ACTION_ICONS: Record<DatingHomeActionId, React.FC<{ className?: string }>>
   hug_kiss: Heart,
   massage_romance: Sparkles,
   sleep_together: BedDouble,
+  seductive_tease: Sparkles,
+  intense_arousal_home: Flame,
   adult_intimacy: Flame,
 };
 

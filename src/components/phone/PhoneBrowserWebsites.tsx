@@ -19,8 +19,9 @@ import {
   ThumbsUp,
   Truck,
 } from 'lucide-react';
-import { formatPLN, formatWeekdayPL } from '../../game/catalog';
+import { formatPLN, formatWeekdayPL, getExactAge } from '../../game/catalog';
 import {
+  askParentsToBuyItem,
   buyDarknetFirearmItem,
   getCryptoCardState,
   getPlayerBackpack,
@@ -322,6 +323,11 @@ export const PhoneBrowserWebsites: React.FC<PhoneBrowserWebsitesProps> = ({
     return set;
   }, [orderSummary]);
 
+  const isUnderage = useMemo(
+    () => getExactAge(save.birthDate, save.currentDate).years < 18,
+    [save.birthDate, save.currentDate]
+  );
+
   const handleOrderSingle = (storeName: string, kind: OnlineOrderItemKind, itemId: string) => {
     if (!onUpdateSave) return;
     const res = placeOnlineStoreOrder(save, kind, itemId, 'bank', storeName, siteKey);
@@ -331,6 +337,25 @@ export const PhoneBrowserWebsites: React.FC<PhoneBrowserWebsitesProps> = ({
       onUpdateSave(res.nextState);
       setFeedback({ type: 'ok', text: res.message || 'Zamówiono z dostawą do domu!' });
     }
+  };
+
+  const handleAskParentsOnline = (
+    storeName: string,
+    kind: OnlineOrderItemKind,
+    itemId: string
+  ) => {
+    if (!onUpdateSave) return;
+    const res = askParentsToBuyItem(save, {
+      channel: 'online',
+      kind,
+      itemId,
+      storeName,
+      storeKey: siteKey,
+    });
+    if (res.nextState !== save) {
+      onUpdateSave(res.nextState);
+    }
+    setFeedback({ type: res.approved ? 'ok' : 'err', text: res.message });
   };
 
   // =========================================================================
@@ -849,13 +874,24 @@ export const PhoneBrowserWebsites: React.FC<PhoneBrowserWebsitesProps> = ({
                     <Truck className="w-3.5 h-3.5" /> Zamówione — odbiór w domu
                   </span>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleOrderSingle('ElectroNet.pl', 'electronics', item.id)}
-                    className="w-full rounded-lg bg-sky-600 hover:bg-sky-500 text-white py-2 text-[11px] font-bold cursor-pointer"
-                  >
-                    Zamów do domu ({formatPLN(item.price + shipping)})
-                  </button>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOrderSingle('ElectroNet.pl', 'electronics', item.id)}
+                      className="w-full min-h-[38px] rounded-lg bg-sky-600 hover:bg-sky-500 text-white py-2 text-[11px] font-bold cursor-pointer"
+                    >
+                      Zamów do domu ({formatPLN(item.price + shipping)})
+                    </button>
+                    {isUnderage && (
+                      <button
+                        type="button"
+                        onClick={() => handleAskParentsOnline('ElectroNet.pl', 'electronics', item.id)}
+                        className="w-full min-h-[40px] rounded-lg border border-amber-500/55 bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 py-1.5 text-[11px] font-bold cursor-pointer"
+                      >
+                        👨‍👩‍👧 Zapytaj rodziców o zakup ({formatPLN(item.price)})
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             );
@@ -943,13 +979,24 @@ export const PhoneBrowserWebsites: React.FC<PhoneBrowserWebsitesProps> = ({
                     <Truck className="w-3.5 h-3.5" /> W drodze do domu
                   </span>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleOrderSingle('DomowaSila.pl', 'home_gym', item.id)}
-                    className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white py-2 text-[11px] font-bold cursor-pointer"
-                  >
-                    Zamów do domu ({formatPLN(item.price + shipping)})
-                  </button>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOrderSingle('DomowaSila.pl', 'home_gym', item.id)}
+                      className="w-full min-h-[38px] rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white py-2 text-[11px] font-bold cursor-pointer"
+                    >
+                      Zamów do domu ({formatPLN(item.price + shipping)})
+                    </button>
+                    {isUnderage && (
+                      <button
+                        type="button"
+                        onClick={() => handleAskParentsOnline('DomowaSila.pl', 'home_gym', item.id)}
+                        className="w-full min-h-[40px] rounded-lg border border-amber-500/55 bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 py-1.5 text-[11px] font-bold cursor-pointer"
+                      >
+                        👨‍👩‍👧 Zapytaj rodziców o zakup ({formatPLN(item.price)})
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             );
@@ -1144,23 +1191,40 @@ export const PhoneBrowserWebsites: React.FC<PhoneBrowserWebsitesProps> = ({
                     <Truck className="w-3.5 h-3.5" /> Paczka zamówiona (odbiór w domu)
                   </span>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleOrderSingle(
-                        isThrift ? 'LumpexOnline.pl' : 'ModaMix.pl',
-                        'clothing',
-                        item.id
-                      )
-                    }
-                    className={`w-full rounded-lg py-1.5 text-[11px] font-bold text-white cursor-pointer ${
-                      isThrift
-                        ? 'bg-emerald-600 hover:bg-emerald-500'
-                        : 'bg-amber-600 hover:bg-amber-500'
-                    }`}
-                  >
-                    Zamów do domu ({formatPLN(item.price + shipping)})
-                  </button>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleOrderSingle(
+                          isThrift ? 'LumpexOnline.pl' : 'ModaMix.pl',
+                          'clothing',
+                          item.id
+                        )
+                      }
+                      className={`w-full min-h-[38px] rounded-lg py-1.5 text-[11px] font-bold text-white cursor-pointer ${
+                        isThrift
+                          ? 'bg-emerald-600 hover:bg-emerald-500'
+                          : 'bg-amber-600 hover:bg-amber-500'
+                      }`}
+                    >
+                      Zamów do domu ({formatPLN(item.price + shipping)})
+                    </button>
+                    {isUnderage && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleAskParentsOnline(
+                            isThrift ? 'LumpexOnline.pl' : 'ModaMix.pl',
+                            'clothing',
+                            item.id
+                          )
+                        }
+                        className="w-full min-h-[40px] rounded-lg border border-amber-500/55 bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 py-1.5 text-[11px] font-bold cursor-pointer"
+                      >
+                        👨‍👩‍👧 Zapytaj rodziców o zakup ({formatPLN(item.price)})
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             );

@@ -334,6 +334,7 @@ export interface SavedModelDraftConfig {
   upholsteryId: string;
   customUpholsteryHex?: string;
   customInteriorAccentHex?: string;
+  underDashBackdropId?: string;
   extraIds: string[];
   safetyPackageIds?: SafetyPackageId[];
   cargoVariantIndex?: number;
@@ -346,6 +347,7 @@ export interface CarPriceBreakdown {
   wheelPatternPrice: number;
   wheelFinishPrice: number;
   upholsteryPrice: number;
+  underDashBackdropPrice?: number;
   extrasPrice: number;
   safetyPackagesPrice: number;
   totalPrice: number;
@@ -419,6 +421,9 @@ export interface CarConfiguration {
   interiorHex: string;
   interiorAccentHex: string;
   interiorMaterial?: 'cloth' | 'eco_leather' | 'leather' | 'alcantara' | 'exclusive';
+  underDashBackdropId?: string;
+  underDashBackdropName?: string;
+  underDashBackdropHex?: string;
   extraIds?: string[];
   extraNames?: string[];
   safetyPackageIds?: SafetyPackageId[];
@@ -551,6 +556,7 @@ export interface OwnedCar {
   acMonthlyPremium?: number;
   acAutoRenew?: boolean;
   acTier?: AcInsuranceTier;
+  unlockedUnderDashBackdropIds?: string[];
   // Leasing / Financing metadata
   financingType?: 'cash' | 'credit' | 'leasing';
   creditDownPaymentPct?: number;
@@ -2323,6 +2329,314 @@ export const CAR_ENGINES = [
   { id: 'factory', name: 'Silnik fabryczny', drive: 'AWD' as const, hpMultiplier: 1.0, priceDelta: 0 },
 ];
 
+export type UnderDashBackdropPattern = 'solid' | 'alcantara' | 'carbon' | 'brushed';
+
+export interface UnderDashBackdropOption {
+  id: string;
+  name: string;
+  shortName: string;
+  hex: string;
+  hexEnd: string;
+  borderHex: string;
+  isLight: boolean;
+  pattern: UnderDashBackdropPattern;
+  price: number;
+  description: string;
+}
+
+export const DEFAULT_UNDER_DASH_BACKDROP_ID = 'ciemne_obsydian';
+
+export const UNDER_DASH_BACKDROP_CATALOG: UnderDashBackdropOption[] = [
+  {
+    id: 'ciemne_obsydian',
+    name: 'Ciemne obsydianowe (Standard)',
+    shortName: 'Ciemne',
+    hex: '#0c1018',
+    hexEnd: '#04060a',
+    borderHex: '#1f2937',
+    isLight: false,
+    pattern: 'solid',
+    price: 0,
+    description: 'Fabryczne ciemne tło maskujące pustą przestrzeń pod deską rozdzielczą i kierownicą.',
+  },
+  {
+    id: 'czern_aksamitna',
+    name: 'Czerń aksamitna (Alcantara)',
+    shortName: 'Aksamitna czerń',
+    hex: '#16161b',
+    hexEnd: '#08080b',
+    borderHex: '#27272a',
+    isLight: false,
+    pattern: 'alcantara',
+    price: 450,
+    description: 'Głęboko czarne, matowe wykończenie w stylu alcantary bez refleksów świetlnych.',
+  },
+  {
+    id: 'grafit_mat',
+    name: 'Grafit matowy (Titanium)',
+    shortName: 'Grafit',
+    hex: '#2b323d',
+    hexEnd: '#141820',
+    borderHex: '#475569',
+    isLight: false,
+    pattern: 'solid',
+    price: 550,
+    description: 'Nowoczesne wykończenie w chłodnym ciemnoszarym odcieniu.',
+  },
+  {
+    id: 'biala_perla',
+    name: 'Białe perłowe',
+    shortName: 'Białe',
+    hex: '#f8fafc',
+    hexEnd: '#dfe6f0',
+    borderHex: '#cbd5e1',
+    isLight: true,
+    pattern: 'solid',
+    price: 1200,
+    description: 'Czyste, jasne białe tło nadające wnętrzu nowoczesny i prestiżowy kontrast.',
+  },
+  {
+    id: 'kremowe_ekskluzywne',
+    name: 'Kremowe ekskluzywne',
+    shortName: 'Kremowe',
+    hex: '#f6efe0',
+    hexEnd: '#e2d2b4',
+    borderHex: '#cbb896',
+    isLight: true,
+    pattern: 'alcantara',
+    price: 1350,
+    description: 'Ciepły kremowy odcień inspirowany luksusowymi limuzynami.',
+  },
+  {
+    id: 'kosc_sloniowa',
+    name: 'Kość słoniowa (Ivory)',
+    shortName: 'Ivory',
+    hex: '#fbf7ee',
+    hexEnd: '#e8dbc2',
+    borderHex: '#d4c3a3',
+    isLight: true,
+    pattern: 'solid',
+    price: 1450,
+    description: 'Szlachetny odcień kości słoniowej idealny do jasnych tapicerek.',
+  },
+  {
+    id: 'bez_piaskowy',
+    name: 'Beż piaskowy',
+    shortName: 'Beżowe',
+    hex: '#dfd2b8',
+    hexEnd: '#bba782',
+    borderHex: '#a38f6d',
+    isLight: true,
+    pattern: 'alcantara',
+    price: 1100,
+    description: 'Stonowany, ciepły beż świetnie współgrający z drewnem i skórą.',
+  },
+  {
+    id: 'szampan_zloty',
+    name: 'Szampańskie złoto',
+    shortName: 'Szampańskie',
+    hex: '#ebe1cc',
+    hexEnd: '#c8b48b',
+    borderHex: '#b39d72',
+    isLight: true,
+    pattern: 'brushed',
+    price: 1950,
+    description: 'Subtelny metaliczny szampan o eleganckim satynowym połysku.',
+  },
+  {
+    id: 'koniak_skorzany',
+    name: 'Koniakowy skórzany',
+    shortName: 'Koniak',
+    hex: '#8f4c24',
+    hexEnd: '#512811',
+    borderHex: '#a86438',
+    isLight: false,
+    pattern: 'alcantara',
+    price: 1800,
+    description: 'Klasyczny brąz koniakowy spotykany w autach klasy GT i premium.',
+  },
+  {
+    id: 'braz_czekoladowy',
+    name: 'Brąz czekoladowy (Espresso)',
+    shortName: 'Espresso',
+    hex: '#4f3224',
+    hexEnd: '#261710',
+    borderHex: '#6b4735',
+    isLight: false,
+    pattern: 'solid',
+    price: 1400,
+    description: 'Ciemny, głęboki odcień palonej kawy i czekolady.',
+  },
+  {
+    id: 'terakota_miedz',
+    name: 'Terakota miedziana',
+    shortName: 'Terakota',
+    hex: '#9a3b18',
+    hexEnd: '#541e0b',
+    borderHex: '#b85028',
+    isLight: false,
+    pattern: 'alcantara',
+    price: 1650,
+    description: 'Odważny, ciepły akcent miedzianej terakoty.',
+  },
+  {
+    id: 'czerwien_karminowa',
+    name: 'Czerwień karminowa (Sport)',
+    shortName: 'Czerwone',
+    hex: '#8f1d1d',
+    hexEnd: '#430909',
+    borderHex: '#b91c1c',
+    isLight: false,
+    pattern: 'alcantara',
+    price: 1650,
+    description: 'Sportowa, intensywna czerwień nawiązująca do włoskich supersamochodów.',
+  },
+  {
+    id: 'bordo_krolewskie',
+    name: 'Bordo królewskie (Burgundy)',
+    shortName: 'Bordo',
+    hex: '#611e31',
+    hexEnd: '#2c0c16',
+    borderHex: '#882c47',
+    isLight: false,
+    pattern: 'solid',
+    price: 1750,
+    description: 'Szlachetne, głębokie bordo idealne do czarnych i kremowych wnętrz.',
+  },
+  {
+    id: 'granat_nocny',
+    name: 'Granat nocny (Navy)',
+    shortName: 'Granatowe',
+    hex: '#1c2f66',
+    hexEnd: '#0b1433',
+    borderHex: '#2f4b99',
+    isLight: false,
+    pattern: 'alcantara',
+    price: 1350,
+    description: 'Elegancki, głęboki granat dający spokojny kontrast pod kierownicą.',
+  },
+  {
+    id: 'blekit_lodowy',
+    name: 'Błękit lodowy',
+    shortName: 'Błękitne',
+    hex: '#dbeafe',
+    hexEnd: '#b4d1f7',
+    borderHex: '#93c5fd',
+    isLight: true,
+    pattern: 'solid',
+    price: 1500,
+    description: 'Chłodny, jasny błękit rozświetlający dolną strefę kokpitu.',
+  },
+  {
+    id: 'zielen_butelkowa',
+    name: 'Zieleń butelkowa (British Racing)',
+    shortName: 'Zielone',
+    hex: '#175731',
+    hexEnd: '#072b16',
+    borderHex: '#227a45',
+    isLight: false,
+    pattern: 'alcantara',
+    price: 1600,
+    description: 'Ikoniczna ciemna zieleń brytyjskich limuzyn i coupe.',
+  },
+  {
+    id: 'pudrowy_roz',
+    name: 'Pudrowy róż (Rose Quartz)',
+    shortName: 'Różowe',
+    hex: '#f4dce5',
+    hexEnd: '#d9b1c1',
+    borderHex: '#d29bb2',
+    isLight: true,
+    pattern: 'solid',
+    price: 1550,
+    description: 'Miękki, stylowy pudrowy róż o satynowym wykończeniu.',
+  },
+  {
+    id: 'lawenda_satyna',
+    name: 'Lawenda satynowa',
+    shortName: 'Lawendowe',
+    hex: '#ead9ff',
+    hexEnd: '#c7aaef',
+    borderHex: '#b48ee8',
+    isLight: true,
+    pattern: 'solid',
+    price: 1550,
+    description: 'Delikatny pastelowy odcień lawendy dla unikalnego wnętrza.',
+  },
+  {
+    id: 'karbon_3d',
+    name: 'Włókno węglowe (Carbon 3D)',
+    shortName: 'Carbon 3D',
+    hex: '#1d2129',
+    hexEnd: '#0a0c10',
+    borderHex: '#3f4756',
+    isLight: false,
+    pattern: 'carbon',
+    price: 2400,
+    description: 'Sportowy splot włókna węglowego 3D pod deską i kierownicą.',
+  },
+  {
+    id: 'szczotkowane_alu',
+    name: 'Szczotkowane aluminium',
+    shortName: 'Aluminium',
+    hex: '#d5dde7',
+    hexEnd: '#99a8bb',
+    borderHex: '#64748b',
+    isLight: true,
+    pattern: 'brushed',
+    price: 2100,
+    description: 'Jasna, metaliczna faktura szczotkowanego aluminium.',
+  },
+];
+
+export function getUnderDashBackdropById(id?: string | null): UnderDashBackdropOption {
+  if (id) {
+    const found = UNDER_DASH_BACKDROP_CATALOG.find((opt) => opt.id === id);
+    if (found) return found;
+  }
+  return UNDER_DASH_BACKDROP_CATALOG[0];
+}
+
+export function getUnderDashBackdropCss(
+  id?: string | null,
+  options?: { isNight?: boolean }
+): { backgroundColor: string; backgroundImage: string; borderColor: string } {
+  const opt = getUnderDashBackdropById(id);
+  const nightShade = options?.isNight
+    ? opt.isLight
+      ? 'linear-gradient(180deg, rgba(2,6,23,0.34) 0%, rgba(2,6,23,0.48) 100%), '
+      : 'linear-gradient(180deg, rgba(2,6,23,0.22) 0%, rgba(2,6,23,0.36) 100%), '
+    : '';
+  const baseGrad = `linear-gradient(180deg, ${opt.hex} 0%, ${opt.hexEnd} 100%)`;
+
+  if (opt.pattern === 'carbon') {
+    return {
+      backgroundColor: opt.hexEnd,
+      backgroundImage: `${nightShade}repeating-linear-gradient(45deg, rgba(255,255,255,0.06) 0 3px, rgba(0,0,0,0.28) 3px 6px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.04) 0 2px, transparent 2px 6px), ${baseGrad}`,
+      borderColor: opt.borderHex,
+    };
+  }
+  if (opt.pattern === 'brushed') {
+    return {
+      backgroundColor: opt.hexEnd,
+      backgroundImage: `${nightShade}repeating-linear-gradient(0deg, rgba(255,255,255,0.12) 0 1px, rgba(0,0,0,0.06) 1px 3px), ${baseGrad}`,
+      borderColor: opt.borderHex,
+    };
+  }
+  if (opt.pattern === 'alcantara') {
+    return {
+      backgroundColor: opt.hexEnd,
+      backgroundImage: `${nightShade}radial-gradient(rgba(255,255,255,0.05) 1px, transparent 1px), ${baseGrad}`,
+      borderColor: opt.borderHex,
+    };
+  }
+  return {
+    backgroundColor: opt.hexEnd,
+    backgroundImage: `${nightShade}${baseGrad}`,
+    borderColor: opt.borderHex,
+  };
+}
+
 export function getSpriteSpecForCar(
   _config: Pick<CarConfiguration, 'brand' | 'modelId' | 'bodyType' | 'modelName'>
 ): Car2DSpriteSpec | null {
@@ -2351,6 +2665,7 @@ export function getDefaultDraftForModel(model: CarModelSpec): SavedModelDraftCon
     upholsteryId: defaultUpholstery,
     customUpholsteryHex: undefined,
     customInteriorAccentHex: undefined,
+    underDashBackdropId: DEFAULT_UNDER_DASH_BACKDROP_ID,
     extraIds: [],
     safetyPackageIds: [],
     cargoVariantIndex: model.cargoBodyVariants?.length ? 0 : undefined,
@@ -2443,6 +2758,7 @@ export function sanitizeDraftForModel(
     upholsteryId,
     customUpholsteryHex: draft.customUpholsteryHex,
     customInteriorAccentHex: draft.customInteriorAccentHex,
+    underDashBackdropId: getUnderDashBackdropById(draft.underDashBackdropId).id,
     extraIds: cleanExtras,
     safetyPackageIds: cleanSafety,
     cargoVariantIndex,
@@ -2473,6 +2789,7 @@ export function calculateModelConfiguration(
   const wheelPattern = catalog.wheelPatterns.find((p) => p.id === draft.wheelPatternId) ?? catalog.wheelPatterns[0];
   const wheelFinish = catalog.wheelFinishes.find((f) => f.id === draft.wheelFinishId) ?? catalog.wheelFinishes[0];
   const upholstery = catalog.upholsteries.find((u) => u.id === draft.upholsteryId) ?? catalog.upholsteries[0];
+  const underDashBackdrop = getUnderDashBackdropById(draft.underDashBackdropId);
   const activeExtras = draft.extraIds
     .map((id) => catalog.extras.find((e) => e.id === id))
     .filter((e): e is BrandExtraOption => Boolean(e));
@@ -2497,6 +2814,7 @@ export function calculateModelConfiguration(
     wheelPattern.price +
     wheelFinish.price +
     upholstery.price +
+    underDashBackdrop.price +
     extrasPrice +
     safetyPackagesPrice;
 
@@ -2507,6 +2825,7 @@ export function calculateModelConfiguration(
     wheelPatternPrice: wheelPattern.price,
     wheelFinishPrice: wheelFinish.price,
     upholsteryPrice: upholstery.price,
+    underDashBackdropPrice: underDashBackdrop.price,
     extrasPrice,
     safetyPackagesPrice,
     totalPrice,
@@ -2626,6 +2945,9 @@ export function calculateModelConfiguration(
       draft.customInteriorAccentHex ||
       (draft.extraIds.includes('audi_stitching') ? '#dc2626' : upholstery.accentHex),
     interiorMaterial: upholstery.material,
+    underDashBackdropId: underDashBackdrop.id,
+    underDashBackdropName: underDashBackdrop.name,
+    underDashBackdropHex: underDashBackdrop.hex,
     extraIds: [...draft.extraIds],
     extraNames: [
       ...activeExtras.map((e) => e.name),
@@ -3453,6 +3775,59 @@ export function resolveCustomVehicleSceneryConfig(
       opacityPct: raw?.exteriorDashboard?.opacityPct ?? 92,
       xPct: raw?.exteriorDashboard?.xPct ?? 50,
     },
+    turnSignals: {
+      xPct: raw?.turnSignals?.xPct ?? 50,
+      yPct: raw?.turnSignals?.yPct ?? 95,
+      scalePct: raw?.turnSignals?.scalePct ?? 100,
+      customized: raw?.turnSignals?.customized ?? false,
+    },
+    pedals: {
+      xPct: raw?.pedals?.xPct ?? 90,
+      yPct: raw?.pedals?.yPct ?? 90,
+      scalePct: raw?.pedals?.scalePct ?? 100,
+      customized: raw?.pedals?.customized ?? false,
+    },
+    shifter: {
+      xPct: raw?.shifter?.xPct ?? 90,
+      yPct: raw?.shifter?.yPct ?? 77,
+      scalePct: raw?.shifter?.scalePct ?? 100,
+      customized: raw?.shifter?.customized ?? false,
+    },
+    ignition: {
+      xPct: raw?.ignition?.xPct ?? 45,
+      yPct: raw?.ignition?.yPct ?? 84,
+      scalePct: raw?.ignition?.scalePct ?? 100,
+      customized: raw?.ignition?.customized ?? false,
+    },
+    controlsHud: {
+      xPct: raw?.controlsHud?.xPct ?? 50,
+      yPct: raw?.controlsHud?.yPct ?? 90,
+      scalePct: raw?.controlsHud?.scalePct ?? 100,
+      customized: raw?.controlsHud?.customized ?? false,
+    },
+    builtInCockpit: {
+      dash: {
+        xPct: raw?.builtInCockpit?.dash?.xPct ?? 0,
+        yPct: raw?.builtInCockpit?.dash?.yPct ?? 0,
+        widthPct: raw?.builtInCockpit?.dash?.widthPct ?? 100,
+        heightPct: raw?.builtInCockpit?.dash?.heightPct ?? 50,
+        scalePct: raw?.builtInCockpit?.dash?.scalePct ?? 100,
+        customized: raw?.builtInCockpit?.dash?.customized ?? false,
+      },
+      wheel: {
+        xPct: raw?.builtInCockpit?.wheel?.xPct ?? 29,
+        yPct: raw?.builtInCockpit?.wheel?.yPct ?? 86,
+        scalePct: raw?.builtInCockpit?.wheel?.scalePct ?? 100,
+        customized: raw?.builtInCockpit?.wheel?.customized ?? false,
+      },
+      cluster: {
+        xPct: raw?.builtInCockpit?.cluster?.xPct ?? 31,
+        yPct: raw?.builtInCockpit?.cluster?.yPct ?? 70,
+        scalePct: raw?.builtInCockpit?.cluster?.scalePct ?? 100,
+        customized: raw?.builtInCockpit?.cluster?.customized ?? false,
+      },
+    },
+    mirrorsCustomized: raw?.mirrorsCustomized ?? false,
   };
 }
 

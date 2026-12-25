@@ -222,9 +222,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             {save.schoolEnrollmentPending
               ? 'Po 8. klasie · wybierz szkołę'
               : save.inSchool
-                ? save.secondarySchoolProgramName
-                  ? `${save.secondarySchoolProgramName} (${save.schoolYear}/${save.secondarySchoolDurationYears ?? 4} kl.)`
-                  : `${eduOpt.shortLabel} (${save.schoolYear}. kl.)`
+                ? save.schoolTypeId === 'primary'
+                  ? `Szkoła Podstawowa (${save.schoolYear}/8 kl.)`
+                  : save.secondarySchoolProgramName
+                    ? `${save.secondarySchoolProgramName} (${save.schoolYear}/${save.secondarySchoolDurationYears ?? 4} kl.)`
+                    : `${eduOpt.shortLabel} (${save.schoolYear}. kl.)`
                 : activeJob
                   ? activeJob.title
                   : `${eduOpt.shortLabel} · Bez pracy`}

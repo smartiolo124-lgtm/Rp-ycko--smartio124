@@ -544,21 +544,22 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
 
   const viewBoxParams = useMemo(() => {
     const z = Math.max(1, Math.min(28, mapZoom));
-    const vw = totalWorldW / z;
-    const vh = totalWorldH / z;
+    const baseSquareSpan = Math.max(totalWorldW, totalWorldH);
+    const vw = baseSquareSpan / z;
+    const vh = baseSquareSpan / z;
     const minCx = WORLD_X_MIN + vw / 2;
     const maxCx = WORLD_W - vw / 2;
     const minCy = WORLD_Y_MIN + vh / 2;
     const maxCy = WORLD_H - vh / 2;
-    const cx = Math.max(minCx, Math.min(maxCx, viewCenter.x));
-    const cy = Math.max(minCy, Math.min(maxCy, viewCenter.y));
+    const cx = vw >= totalWorldW ? worldCenterX : Math.max(minCx, Math.min(maxCx, viewCenter.x));
+    const cy = vh >= totalWorldH ? worldCenterY : Math.max(minCy, Math.min(maxCy, viewCenter.y));
     return {
       x: cx - vw / 2,
       y: cy - vh / 2,
       w: vw,
       h: vh,
     };
-  }, [mapZoom, viewCenter, totalWorldW, totalWorldH]);
+  }, [mapZoom, viewCenter, totalWorldW, totalWorldH, worldCenterX, worldCenterY]);
 
   const clientToWorld = (clientX: number, clientY: number): { x: number; y: number } | null => {
     const svg = svgRef.current;
@@ -736,7 +737,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-1.5 sm:p-4 select-none">
-      <div className="relative flex flex-col w-full max-w-6xl h-[96vh] sm:h-[92vh] rounded-2xl border border-sky-500/40 bg-slate-900/95 shadow-2xl overflow-hidden text-slate-100">
+      <div className="relative flex flex-col w-full max-w-[1400px] h-[96vh] rounded-2xl border border-sky-500/40 bg-slate-900/95 shadow-2xl overflow-hidden text-slate-100">
         {/* Top Header (compact on mobile so the map gets maximum screen height) */}
         <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 px-2.5 py-2 sm:px-3.5 sm:py-2.5 border-b border-slate-800 bg-slate-950/85 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -1297,18 +1298,21 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                 </div>
               )}
 
-              {/* Enlarged SVG Full World Map View (expands fullscreen when clicked!) */}
+              {/* Enlarged 1000x1000 SVG Full World Map View (leaves empty space if map is smaller) */}
               <div
                 className={
                   isFullScreenMap
                     ? 'fixed inset-0 z-[150] bg-[#080e17] overflow-hidden'
-                    : 'relative w-full h-[54vh] min-h-[360px] sm:h-[58vh] sm:min-h-[430px] lg:h-auto lg:min-h-0 lg:flex-1 rounded-xl border border-slate-800 bg-[#0b1520] overflow-hidden'
+                    : 'relative w-full h-[64vh] min-h-[420px] sm:h-[70vh] sm:min-h-[520px] lg:h-auto lg:min-h-0 lg:flex-1 rounded-xl border border-slate-800 bg-[#080e17] overflow-hidden'
                 }
               >
+                <div className="w-full h-full overflow-auto flex items-start justify-start xl:items-center xl:justify-center bg-[#080e17]">
                 <svg
                   ref={svgRef}
+                  width={1000}
+                  height={1000}
                   viewBox={`${viewBoxParams.x} ${viewBoxParams.y} ${viewBoxParams.w} ${viewBoxParams.h}`}
-                  preserveAspectRatio={mapZoom > 1 ? 'xMidYMid slice' : 'xMidYMid meet'}
+                  preserveAspectRatio="xMidYMid meet"
                   onPointerDown={handleSvgPointerDown}
                   onPointerMove={handleSvgPointerMove}
                   onPointerUp={handleSvgPointerUp}
@@ -1318,7 +1322,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                     pinchRef.current = null;
                     dragRef.current = null;
                   }}
-                  className={`w-full h-full touch-none ${mapZoom > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'}`}
+                  className={`w-[1000px] h-[1000px] min-w-[1000px] min-h-[1000px] shrink-0 block bg-[#080e17] touch-none ${mapZoom > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'}`}
                 >
                   {/* Open backdrop across Baltic Sea (North), Germany (West), Poland & Slovakia (South) */}
                   <rect x={WORLD_X_MIN} y={WORLD_Y_MIN} width={totalWorldW} height={totalWorldH} fill="#080e17" />
@@ -2458,6 +2462,7 @@ export const WorldMapGpsModal: React.FC<WorldMapGpsModalProps> = ({
                     />
                   </g>
                 </svg>
+                </div>
 
                 {/* Top-left Quick Country Focus + Fullscreen Toggle */}
                 <div className="absolute top-2 left-2 z-10 flex flex-wrap items-center gap-1 max-w-[72%]">

@@ -11,7 +11,6 @@ import {
   ChevronRight,
   ChevronUp,
   DoorOpen,
-  Eye,
   Flame,
   Fuel,
   Gauge,
@@ -45,7 +44,11 @@ import {
   OwnedCar,
   resolveCustomVehicleSceneryConfig,
 } from '../game/cars';
-import { CustomAmbientLedConfig } from '../game/types';
+import {
+  CustomAmbientLedConfig,
+  CustomSceneWidgetLayout,
+  CustomVehicleSceneryConfig,
+} from '../game/types';
 import { resolveVehiclePhysicsSpec } from '../game/vehiclePhysics';
 import { AmbientLedStylePanel } from './AmbientLedStylePanel';
 import { AudioMixerPanel } from './AudioMixerPanel';
@@ -54,10 +57,8 @@ import {
   DEFAULT_DRIVING_CONTROLS_SETTINGS,
   THROTTLE_RESPONSE_META,
   THROTTLE_RESPONSE_ORDER,
-  type DrivingCameraViewMode,
   type DrivingControlsSettings,
   type ThrottleResponseMode,
-  type VehicleCameraSettings,
 } from './drivingCameraPrefs';
 
 export type GearboxPosition = 'P' | 'R' | 'N' | 'D' | 'S';
@@ -2097,19 +2098,13 @@ export interface DrivingBottomCockpitDockProps {
   phoneMaxChargeCap?: number;
   onToggleCarCharge?: () => void;
   carToolsExtra?: React.ReactNode;
-  cameraMode?: 'top_down' | 'cockpit_3d';
-  cockpitCompactBar?: boolean;
-  onToggleCameraMode?: () => void;
   engineAudioMuted?: boolean;
   onToggleEngineAudio?: () => void;
-  cameraSettings?: VehicleCameraSettings;
-  onChangeCameraSettings?: (next: VehicleCameraSettings) => void;
   onResetCameraSettings?: () => void;
   controlsSettings?: DrivingControlsSettings;
   onChangeControlsSettings?: (next: DrivingControlsSettings) => void;
   cameraPanelOpen?: boolean;
   onToggleCameraPanel?: () => void;
-  onSelectCameraView?: (mode: DrivingCameraViewMode | 'top_down') => void;
   onOpenRoadsideFuel?: () => void;
   seatbeltFastened?: boolean;
   seatbeltAction?: {
@@ -2122,6 +2117,9 @@ export interface DrivingBottomCockpitDockProps {
   carMeetAppeal?: CarMeetAppealSummary | null;
   currentDate?: string;
   onOpenAddInterior?: () => void;
+  customSceneryConfig?: CustomVehicleSceneryConfig | null;
+  layoutEditActive?: boolean;
+  onToggleLayoutEditor?: () => void;
 }
 
 export type DashboardWarningId =
@@ -2293,17 +2291,6 @@ export function computeVehicleDashboardWarnings(params: {
         ? 'Koła uszkodzone po uderzeniu — wymagana wizyta w serwisie.'
         : `Niski stan opon (${Math.round(tireHealth)}%) — wymagana wymiana lub serwis.`,
       blink: critTires,
-    });
-  }
-
-  // 8. TECHNICAL INSPECTION OVERDUE
-  if (currentDate && car.inspectionValidUntilDate && car.inspectionValidUntilDate < currentDate) {
-    warnings.push({
-      id: 'inspection',
-      severity: 'warning',
-      shortLabel: 'BT',
-      title: 'Brak ważnego przeglądu technicznego',
-      detail: `Przegląd wygasł: ${car.inspectionValidUntilDate}. Ryzyko mandatu.`,
     });
   }
 
@@ -2497,19 +2484,13 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   phoneMaxChargeCap = 100,
   onToggleCarCharge,
   carToolsExtra,
-  cameraMode = 'top_down',
-  cockpitCompactBar = false,
-  onToggleCameraMode,
   engineAudioMuted = false,
   onToggleEngineAudio,
-  cameraSettings,
-  onChangeCameraSettings,
   onResetCameraSettings,
   controlsSettings,
   onChangeControlsSettings,
   cameraPanelOpen = false,
   onToggleCameraPanel,
-  onSelectCameraView,
   onOpenRoadsideFuel,
   seatbeltFastened = false,
   seatbeltAction = null,
@@ -2518,7 +2499,26 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   carMeetAppeal = null,
   currentDate,
   onOpenAddInterior,
+  customSceneryConfig = null,
+  layoutEditActive = false,
+  onToggleLayoutEditor,
 }) => {
+  const widgetStyle = (
+    layout?: CustomSceneWidgetLayout | null
+  ): React.CSSProperties | undefined => {
+    if (!layout?.customized) {
+      return layoutEditActive ? { pointerEvents: 'none' } : undefined;
+    }
+    return {
+      position: 'fixed',
+      left: `${Math.max(5, Math.min(95, layout.xPct))}%`,
+      top: `${Math.max(5, Math.min(96, layout.yPct))}%`,
+      transform: `translate(-50%, -50%) scale(${Math.max(0.5, Math.min(1.95, (layout.scalePct ?? 100) / 100)).toFixed(3)})`,
+      transformOrigin: 'center center',
+      zIndex: 34,
+      pointerEvents: layoutEditActive ? 'none' : 'auto',
+    };
+  };
   const dashWarnings = computeVehicleDashboardWarnings({
     car,
     fuelPct,
@@ -2660,25 +2660,16 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
   const brakeH = Math.round(46 * btnScale);
   const gasH = Math.round(62 * btnScale);
 
-  const curCam: VehicleCameraSettings = cameraSettings ?? {
-    viewMode: 'cockpit',
-    zoom: 1,
-    heightOffset: 0,
-    distanceOffset: 0,
-    pitchDeg: 0,
-  };
   const curCtrl: DrivingControlsSettings = controlsSettings ?? {
     buttonSize: 1,
     buttonOpacity: 0.68,
     throttleResponse: 'high',
   };
 
-  const activeCameraTab: DrivingCameraViewMode | 'top_down' =
-    cameraMode === 'top_down' ? 'top_down' : curCam.viewMode;
-
   const gearboxCapsule = (
     <div
       className="inline-flex items-center gap-[1px] sm:gap-0.5 rounded-full bg-[#090d14]/82 border border-white/[0.14] p-0.5 backdrop-blur-md shadow-[0_4px_14px_rgba(0,0,0,0.45)]"
+      style={widgetStyle(customSceneryConfig?.shifter)}
       role="group"
       aria-label="Skrzynia biegów"
     >
@@ -2745,133 +2736,6 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           </button>
         </div>
       </div>
-
-      {/* View Mode Switcher */}
-      <div className="space-y-1">
-        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-          Tryb kamery
-        </div>
-        <div className="grid grid-cols-4 gap-1">
-          {(
-            [
-              { id: 'cockpit', label: 'KOKPIT' },
-              { id: 'hood', label: 'MASKA' },
-              { id: 'exterior', label: 'ZEWNĘTRZNY' },
-              { id: 'top_down', label: 'MAPA 2D' },
-            ] as const
-          ).map((item) => {
-            const active = activeCameraTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  if (onSelectCameraView) {
-                    onSelectCameraView(item.id);
-                  } else if (item.id === 'top_down') {
-                    if (cameraMode !== 'top_down') onToggleCameraMode?.();
-                  } else {
-                    if (cameraMode === 'top_down') onToggleCameraMode?.();
-                    onChangeCameraSettings?.({ ...curCam, viewMode: item.id });
-                  }
-                }}
-                className={`h-8 rounded-lg border text-[9.5px] font-extrabold tracking-tight transition-all cursor-pointer active:scale-95 whitespace-nowrap px-1 ${
-                  active
-                    ? 'border-sky-400/80 bg-sky-600 text-white shadow-[0_0_12px_rgba(2,132,199,0.45)]'
-                    : 'border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] text-slate-300'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Live 3D Cockpit & Hood Camera Sliders */}
-      {cameraMode === 'cockpit_3d' && onChangeCameraSettings && (
-        <div className="space-y-2 pt-1 border-t border-white/[0.08]">
-          <div className="space-y-0.5">
-            <div className="flex items-center justify-between text-[10.5px]">
-              <span className="font-semibold text-slate-200">Zoom (przybliżenie)</span>
-              <span className="font-mono font-bold text-sky-300 tabular-nums">
-                {Math.round(curCam.zoom * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0.75}
-              max={1.45}
-              step={0.05}
-              value={curCam.zoom}
-              onChange={(e) =>
-                onChangeCameraSettings({ ...curCam, zoom: Number(e.target.value) })
-              }
-              className="w-full accent-sky-400 cursor-pointer h-1.5"
-            />
-          </div>
-
-          <div className="space-y-0.5">
-            <div className="flex items-center justify-between text-[10.5px]">
-              <span className="font-semibold text-slate-200">Pozycja kamery (góra / dół)</span>
-              <span className="font-mono font-bold text-sky-300 tabular-nums">
-                {curCam.heightOffset >= 0 ? `+${curCam.heightOffset.toFixed(1)}` : curCam.heightOffset.toFixed(1)}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={-3.0}
-              max={4.5}
-              step={0.25}
-              value={curCam.heightOffset}
-              onChange={(e) =>
-                onChangeCameraSettings({ ...curCam, heightOffset: Number(e.target.value) })
-              }
-              className="w-full accent-sky-400 cursor-pointer h-1.5"
-            />
-          </div>
-
-          <div className="space-y-0.5">
-            <div className="flex items-center justify-between text-[10.5px]">
-              <span className="font-semibold text-slate-200">Odległość od kierownicy</span>
-              <span className="font-mono font-bold text-sky-300 tabular-nums">
-                {curCam.distanceOffset >= 0 ? `+${curCam.distanceOffset.toFixed(1)}` : curCam.distanceOffset.toFixed(1)}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={-5.0}
-              max={6.0}
-              step={0.25}
-              value={curCam.distanceOffset}
-              onChange={(e) =>
-                onChangeCameraSettings({ ...curCam, distanceOffset: Number(e.target.value) })
-              }
-              className="w-full accent-sky-400 cursor-pointer h-1.5"
-            />
-          </div>
-
-          <div className="space-y-0.5">
-            <div className="flex items-center justify-between text-[10.5px]">
-              <span className="font-semibold text-slate-200">Kąt widzenia (nachylenie)</span>
-              <span className="font-mono font-bold text-sky-300 tabular-nums">
-                {curCam.pitchDeg >= 0 ? `+${curCam.pitchDeg.toFixed(1)}°` : `${curCam.pitchDeg.toFixed(1)}°`}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={-8.0}
-              max={10.0}
-              step={0.5}
-              value={curCam.pitchDeg}
-              onChange={(e) =>
-                onChangeCameraSettings({ ...curCam, pitchDeg: Number(e.target.value) })
-              }
-              className="w-full accent-sky-400 cursor-pointer h-1.5"
-            />
-          </div>
-        </div>
-      )}
 
       {/* Touch Controls Size & Opacity */}
       {onChangeControlsSettings && (
@@ -3415,7 +3279,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             </button>
           )}
           <div className="pointer-events-none flex flex-wrap sm:flex-col items-center justify-center gap-1 max-w-full">
-            <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5">
+            <div
+              className="pointer-events-auto flex items-center gap-1 sm:gap-1.5"
+              style={widgetStyle(customSceneryConfig?.ignition)}
+            >
               <button
                 type="button"
                 onClick={onToggleEngine}
@@ -3526,7 +3393,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
 
             <div
               className="pointer-events-auto inline-flex items-center gap-[1px] sm:gap-0.5 rounded-2xl border border-white/[0.18] px-1 py-0.5 sm:py-1 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.55)] shrink-0"
-              style={{ backgroundColor: `rgba(11, 15, 22, ${Math.max(0.62, btnOpacity)})` }}
+              style={{
+                backgroundColor: `rgba(11, 15, 22, ${Math.max(0.62, btnOpacity)})`,
+                ...widgetStyle(customSceneryConfig?.controlsHud),
+              }}
               role="toolbar"
               aria-label="Szybkie funkcje pojazdu"
             >
@@ -3548,50 +3418,6 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                 </button>
               )}
 
-              {/* Direct one-tap camera switchers: Widok z kokpitu & Kamera 2D od góry */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (onSelectCameraView) {
-                    onSelectCameraView('cockpit');
-                  } else {
-                    if (cameraMode === 'top_down') onToggleCameraMode?.();
-                    onChangeCameraSettings?.({ ...curCam, viewMode: 'cockpit' });
-                  }
-                }}
-                title="Widok z kokpitu (wnętrze pojazdu)"
-                aria-pressed={activeCameraTab === 'cockpit'}
-                className={`h-6.5 sm:h-8 px-1.5 sm:px-2 rounded-xl inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-black uppercase tracking-tight transition-all active:scale-95 cursor-pointer whitespace-nowrap ${
-                  activeCameraTab === 'cockpit'
-                    ? 'bg-sky-600 text-white border border-sky-300/70 shadow-[0_0_10px_rgba(2,132,199,0.5)]'
-                    : 'text-slate-200 hover:bg-white/10'
-                }`}
-              >
-                <Eye className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                <span>Kokpit</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (onSelectCameraView) {
-                    onSelectCameraView('top_down');
-                  } else if (cameraMode !== 'top_down') {
-                    onToggleCameraMode?.();
-                  }
-                }}
-                title="Kamera 2D od góry"
-                aria-pressed={activeCameraTab === 'top_down'}
-                className={`h-6.5 sm:h-8 px-1.5 sm:px-2 rounded-xl inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-black uppercase tracking-tight transition-all active:scale-95 cursor-pointer whitespace-nowrap ${
-                  activeCameraTab === 'top_down'
-                    ? 'bg-emerald-600 text-white border border-emerald-300/70 shadow-[0_0_10px_rgba(16,185,129,0.5)]'
-                    : 'text-slate-200 hover:bg-white/10'
-                }`}
-              >
-                <MapIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                <span>2D</span>
-              </button>
-
               {onOpenAddInterior && (
                 <button
                   type="button"
@@ -3604,6 +3430,27 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
                 >
                   <span>🎨</span>
                   <span className="hidden sm:inline">Interior</span>
+                </button>
+              )}
+
+              {onToggleLayoutEditor && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsDrawerOpen(false);
+                    if (cameraPanelOpen) onToggleCameraPanel?.();
+                    onToggleLayoutEditor();
+                  }}
+                  title="Konfiguruj rozmiary i pozycje elementów bezpośrednio w scenerii"
+                  aria-pressed={layoutEditActive}
+                  className={`h-6.5 sm:h-8 px-1.5 sm:px-2 rounded-xl inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-black tracking-tight border transition-all active:scale-95 cursor-pointer whitespace-nowrap ${
+                    layoutEditActive
+                      ? 'border-emerald-300 bg-emerald-600 text-white shadow-[0_0_10px_rgba(16,185,129,0.5)]'
+                      : 'border-emerald-400/45 bg-emerald-950/70 hover:bg-emerald-900/85 text-emerald-200'
+                  }`}
+                >
+                  <Sliders className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Układ</span>
                 </button>
               )}
 
@@ -3664,7 +3511,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
             {onToggleTurnSignal && (
               <div
                 className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-white/[0.18] px-1.5 py-0.5 sm:px-2 sm:py-1 backdrop-blur-md shadow-[0_8px_22px_rgba(0,0,0,0.6)] ring-1 ring-black/45"
-                style={{ backgroundColor: `rgba(10, 14, 21, ${Math.max(0.76, btnOpacity)})` }}
+                style={{
+                  backgroundColor: `rgba(10, 14, 21, ${Math.max(0.76, btnOpacity)})`,
+                  ...widgetStyle(customSceneryConfig?.turnSignals),
+                }}
                 role="group"
                 aria-label="Kierunkowskazy i światła awaryjne"
               >
@@ -3857,7 +3707,10 @@ export const DrivingBottomCockpitDock: React.FC<DrivingBottomCockpitDockProps> =
           <div className="sm:order-3 pointer-events-auto flex flex-col items-end gap-1 sm:gap-1.5 touch-none shrink-0">
             {gearboxCapsule}
 
-            <div className="flex items-end gap-1.5">
+            <div
+              className="flex items-end gap-1.5"
+              style={widgetStyle(customSceneryConfig?.pedals)}
+            >
               {/* HAMULEC */}
               <button
                 type="button"

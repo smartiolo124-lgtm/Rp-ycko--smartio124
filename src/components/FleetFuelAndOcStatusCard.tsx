@@ -397,16 +397,8 @@ export const FleetFuelAndOcStatusCard: React.FC<FleetFuelAndOcStatusCardProps> =
                     </div>
                   </div>
 
-                  {/* Additional Micro Badges (AC + Przegląd + Wynajem P2P) */}
+                  {/* Additional Micro Badges (AC + Wynajem P2P) */}
                   <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono text-slate-400 pt-0.5 border-t border-slate-100 dark:border-slate-800/60">
-                    <span>
-                      Przegląd:{' '}
-                      <strong className="text-slate-600 dark:text-slate-300 font-medium">
-                        {car.inspectionValidUntilDate
-                          ? formatShortDatePL(car.inspectionValidUntilDate)
-                          : 'Bezterminowy'}
-                      </strong>
-                    </span>
                     <span>
                       Autocasco (AC):{' '}
                       <strong

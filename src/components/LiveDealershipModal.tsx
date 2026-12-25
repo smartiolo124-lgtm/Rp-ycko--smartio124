@@ -42,6 +42,10 @@ import {
   SHOWROOM_MODELS,
   ShowroomBrandName,
   STANDARD_GSR2_SAFETY_SYSTEMS,
+  DEFAULT_UNDER_DASH_BACKDROP_ID,
+  getUnderDashBackdropById,
+  getUnderDashBackdropCss,
+  UNDER_DASH_BACKDROP_CATALOG,
 } from '../game/cars';
 import { resolveVehiclePhysicsSpec } from '../game/vehiclePhysics';
 import {
@@ -74,6 +78,7 @@ import { calculateLeasingQuote, getBrandWarrantySpec } from '../game/carService'
 import { LiveDealershipSpec } from '../game/liveWorld';
 import { CarLoanApplication, SaveGame } from '../game/types';
 import { Car2DThumbnail, Car2DViewer, Wheel2DPreview } from './Car2DViewer';
+import { EngineSoundPreviewBar } from './EngineSoundPreviewBar';
 import { CarPerspectiveImportModal } from './CarPerspectiveImportModal';
 import { VehicleSpecsSummaryCard } from './VehicleSpecsSummaryCard';
 import {
@@ -2110,6 +2115,24 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                         onCapturePhoto={(dataUrl, title) => handleCapturePhoto(title, dataUrl)}
                       />
 
+                      <EngineSoundPreviewBar
+                        car={{
+                          id: `preview_salon_${activeModel.id}`,
+                          source: 'showroom',
+                          year: Number(save.currentDate.slice(0, 4)) || 2026,
+                          mileageKm: 0,
+                          purchasePrice: configured.totalPrice,
+                          currentValue: configured.totalPrice,
+                          monthlyUpkeep: configured.monthlyUpkeep,
+                          acquiredDate: save.currentDate,
+                          techPct: 100,
+                          scenery: 'showroom',
+                          plateNumber: 'SALON PL',
+                          config: configured.config,
+                        }}
+                        venue="showroom"
+                      />
+
                       <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-4 space-y-3">
                         <p className="text-xs text-slate-300 leading-relaxed">
                           {activeModel.description}
@@ -2158,6 +2181,20 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                               <p className="text-[10px] uppercase tracking-wide text-slate-400">Tapicerka</p>
                               <p className="text-xs font-semibold text-slate-100 truncate">
                                 {configured.config.interiorName}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2.5 min-w-0 sm:col-span-3 pt-2 border-t border-slate-800/80">
+                            <span
+                              className="h-7 w-7 rounded-md border shrink-0 shadow-inner"
+                              style={getUnderDashBackdropCss(configured.config.underDashBackdropId)}
+                            />
+                            <div className="min-w-0">
+                              <p className="text-[10px] uppercase tracking-wide text-slate-400">
+                                Tło pod deską i kierownicą (kokpit)
+                              </p>
+                              <p className="text-xs font-semibold text-slate-100 truncate">
+                                {getUnderDashBackdropById(configured.config.underDashBackdropId).name}
                               </p>
                             </div>
                           </div>
@@ -2653,6 +2690,59 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                               })}
                             </div>
                           </div>
+                          <div className="space-y-1.5 pt-2 border-t border-slate-800">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <p className="text-[11px] font-medium text-slate-300">
+                                Tło pod deską i kierownicą (kokpit):
+                              </p>
+                              <span className="font-mono text-[11px] text-sky-300 tabular-nums shrink-0">
+                                {(configured.breakdown.underDashBackdropPrice ?? 0) > 0
+                                  ? `+${formatPLN(configured.breakdown.underDashBackdropPrice ?? 0)}`
+                                  : '0 zł (Standard)'}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-400 leading-snug">
+                              Ciemne tło w cenie — opcjonalnie wybierz białe, kremowe, koniak, bordo, karbon 3D lub inne.
+                            </p>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-52 overflow-y-auto pr-1 pt-0.5">
+                              {UNDER_DASH_BACKDROP_CATALOG.map((opt) => {
+                                const curId =
+                                  activeDraft.underDashBackdropId ||
+                                  DEFAULT_UNDER_DASH_BACKDROP_ID;
+                                const picked = curId === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    title={opt.description}
+                                    onClick={() =>
+                                      updateModelDraft(activeModel, {
+                                        underDashBackdropId: opt.id,
+                                      })
+                                    }
+                                    className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors cursor-pointer ${
+                                      picked
+                                        ? 'border-sky-400 bg-sky-500/20 text-white'
+                                        : 'border-slate-800 bg-slate-900/80 text-slate-200 hover:border-slate-600'
+                                    }`}
+                                  >
+                                    <span
+                                      className="h-5 w-5 rounded border shrink-0 shadow-inner"
+                                      style={getUnderDashBackdropCss(opt.id)}
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-[10.5px] font-semibold truncate">
+                                        {opt.shortName}
+                                      </p>
+                                      <p className="text-[9.5px] font-mono text-slate-400 truncate">
+                                        {opt.price > 0 ? `+${formatPLN(opt.price)}` : '0 zł'}
+                                      </p>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
                         </div>
                       </div>
 
@@ -2828,6 +2918,16 @@ export const LiveDealershipModal: React.FC<LiveDealershipModalProps> = ({
                             <span className="font-mono text-white tabular-nums shrink-0">
                               {configured.breakdown.upholsteryPrice > 0
                                 ? `+${formatPLN(configured.breakdown.upholsteryPrice)}`
+                                : '0 zł'}
+                            </span>
+                          </div>
+                          <div className="flex justify-between py-1.5">
+                            <span className="text-slate-400 truncate pr-2">
+                              Tło pod deską: {getUnderDashBackdropById(configured.config.underDashBackdropId).shortName}
+                            </span>
+                            <span className="font-mono text-white tabular-nums shrink-0">
+                              {(configured.breakdown.underDashBackdropPrice ?? 0) > 0
+                                ? `+${formatPLN(configured.breakdown.underDashBackdropPrice ?? 0)}`
                                 : '0 zł'}
                             </span>
                           </div>

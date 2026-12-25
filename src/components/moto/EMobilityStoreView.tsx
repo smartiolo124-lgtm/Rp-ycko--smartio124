@@ -19,7 +19,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { calculateMonthlyInstallment, formatPLN } from '../../game/catalog';
+import { calculateMonthlyInstallment, formatPLN, getExactAge } from '../../game/catalog';
+import { askParentsToBuyItem } from '../../game/engine';
 import {
   computeMotoConfigSpecs,
   getMotoModelsByStore,
@@ -61,6 +62,11 @@ export const EMobilityStoreView: React.FC<EMobilityStoreViewProps> = ({ save, on
   const [paymentMethod, setPaymentMethod] = useState<MotoPaymentMethod>('bank');
   const [installmentMonths, setInstallmentMonths] = useState<3 | 6 | 12 | 24>(12);
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  const isUnderage = useMemo(
+    () => getExactAge(save.birthDate, save.currentDate).years < 18,
+    [save.birthDate, save.currentDate]
+  );
 
   const notify = (text: string, isError?: boolean) => {
     setToast({ text, isError });
@@ -140,6 +146,28 @@ export const EMobilityStoreView: React.FC<EMobilityStoreViewProps> = ({ save, on
     });
     onUpdateSave(next);
     notify(`Dodano akcesorium: ${acc.name}.`);
+  };
+
+  const handleAskParentsForVehicle = (model: MotoCatalogModel) => {
+    const res = askParentsToBuyItem(save, {
+      channel: 'emobility_vehicle',
+      modelId: model.id,
+    });
+    if (res.nextState !== save) {
+      onUpdateSave(res.nextState);
+    }
+    notify(res.message, !res.approved);
+  };
+
+  const handleAskParentsForAccessory = (accId: string) => {
+    const res = askParentsToBuyItem(save, {
+      channel: 'emobility_accessory',
+      accessoryId: accId,
+    });
+    if (res.nextState !== save) {
+      onUpdateSave(res.nextState);
+    }
+    notify(res.message, !res.approved);
   };
 
   const cartSubtotal = cartItems.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
@@ -323,24 +351,36 @@ export const EMobilityStoreView: React.FC<EMobilityStoreViewProps> = ({ save, on
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => handleQuickAddToCart(inspectedModel)}
-                    disabled={getMotoModelStock(save, inspectedModel.id) <= 0}
-                    className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-1.5 border border-slate-700"
-                  >
-                    <ShoppingCart className="w-4 h-4" />
-                    Do koszyka
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfigModel(inspectedModel)}
-                    className="min-h-[42px] px-3 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5"
-                  >
-                    <SlidersHorizontal className="w-4 h-4" />
-                    Konfiguruj / Kup
-                  </button>
+                <div className="space-y-2 pt-1">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleQuickAddToCart(inspectedModel)}
+                      disabled={getMotoModelStock(save, inspectedModel.id) <= 0}
+                      className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-1.5 border border-slate-700"
+                    >
+                      <ShoppingCart className="w-4 h-4" />
+                      Do koszyka
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfigModel(inspectedModel)}
+                      className="min-h-[42px] px-3 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5"
+                    >
+                      <SlidersHorizontal className="w-4 h-4" />
+                      Konfiguruj / Kup
+                    </button>
+                  </div>
+                  {isUnderage && (
+                    <button
+                      type="button"
+                      disabled={getMotoModelStock(save, inspectedModel.id) <= 0}
+                      onClick={() => handleAskParentsForVehicle(inspectedModel)}
+                      className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-amber-500/60 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 text-amber-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      👨‍👩‍👧 Zapytaj rodziców o zakup ({formatPLN(inspectedModel.promoPrice ?? inspectedModel.basePrice)})
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -467,37 +507,49 @@ export const EMobilityStoreView: React.FC<EMobilityStoreViewProps> = ({ save, on
                           )}
                         </div>
 
-                        <div className="flex items-end justify-between gap-2 pt-1 border-t border-slate-800/80">
-                          <div className="tabular-nums">
-                            {m.promoPrice && (
-                              <div className="text-[10px] line-through text-slate-500">
-                                {formatPLN(m.basePrice)}
+                          <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
+                            <div className="flex items-end justify-between gap-2">
+                              <div className="tabular-nums">
+                                {m.promoPrice && (
+                                  <div className="text-[10px] line-through text-slate-500">
+                                    {formatPLN(m.basePrice)}
+                                  </div>
+                                )}
+                                <div className="text-sm font-black text-cyan-300">
+                                  {formatPLN(effPrice)}
+                                </div>
                               </div>
-                            )}
-                            <div className="text-sm font-black text-cyan-300">
-                              {formatPLN(effPrice)}
+                              <div className="flex gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickAddToCart(m)}
+                                  disabled={stock <= 0}
+                                  title="Dodaj do koszyka"
+                                  className="min-h-[34px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white text-[11px] font-bold"
+                                >
+                                  +Koszyk
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfigModel(m)}
+                                  disabled={stock <= 0}
+                                  className="min-h-[34px] px-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-slate-950 text-[11px] font-black"
+                                >
+                                  Szczegóły
+                                </button>
+                              </div>
                             </div>
+                            {isUnderage && (
+                              <button
+                                type="button"
+                                disabled={stock <= 0}
+                                onClick={() => handleAskParentsForVehicle(m)}
+                                className="w-full min-h-[36px] px-2.5 rounded-lg border border-amber-500/55 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 text-amber-200 text-[11px] font-bold cursor-pointer"
+                              >
+                                👨‍👩‍👧 Zapytaj rodziców o zakup
+                              </button>
+                            )}
                           </div>
-                          <div className="flex gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleQuickAddToCart(m)}
-                              disabled={stock <= 0}
-                              title="Dodaj do koszyka"
-                              className="min-h-[34px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white text-[11px] font-bold"
-                            >
-                              +Koszyk
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfigModel(m)}
-                              disabled={stock <= 0}
-                              className="min-h-[34px] px-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-slate-950 text-[11px] font-black"
-                            >
-                              Szczegóły
-                            </button>
-                          </div>
-                        </div>
                       </div>
                     </div>
                   );
@@ -528,22 +580,33 @@ export const EMobilityStoreView: React.FC<EMobilityStoreViewProps> = ({ save, on
                     <p className="text-[11px] text-slate-400 mt-1">{acc.shortDesc}</p>
                   </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-800">
-                    <div className="tabular-nums">
-                      {acc.promoPrice && (
-                        <span className="text-[10px] line-through text-slate-500 mr-1.5">
-                          {formatPLN(acc.price)}
-                        </span>
-                      )}
-                      <span className="text-sm font-black text-cyan-300">{formatPLN(eff)}</span>
+                  <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <div className="tabular-nums">
+                        {acc.promoPrice && (
+                          <span className="text-[10px] line-through text-slate-500 mr-1.5">
+                            {formatPLN(acc.price)}
+                          </span>
+                        )}
+                        <span className="text-sm font-black text-cyan-300">{formatPLN(eff)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleAddAccessory(acc.id)}
+                        className="min-h-[34px] px-3 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-[11px] font-black"
+                      >
+                        Dodaj do koszyka
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleAddAccessory(acc.id)}
-                      className="min-h-[34px] px-3 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-[11px] font-black"
-                    >
-                      Dodaj do koszyka
-                    </button>
+                    {isUnderage && !owned && (
+                      <button
+                        type="button"
+                        onClick={() => handleAskParentsForAccessory(acc.id)}
+                        className="w-full min-h-[36px] px-2.5 rounded-lg border border-amber-500/55 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-[11px] font-bold cursor-pointer"
+                      >
+                        👨‍👩‍👧 Zapytaj rodziców o zakup
+                      </button>
+                    )}
                   </div>
                 </div>
               );

@@ -62,7 +62,7 @@ interface PhoneOlxJobsTabProps {
 }
 
 type OlxJobKind = 'etat' | 'dorywcza' | 'map';
-type JobFilterType = 'all' | 'etat' | 'dorywcza' | 'map' | 'eligible' | 'chauffeur';
+type JobFilterType = 'all' | 'abroad' | 'etat' | 'dorywcza' | 'map' | 'eligible' | 'chauffeur';
 
 interface InterviewOption {
   id: string;
@@ -96,6 +96,12 @@ interface UnifiedOlxJob {
   requiresCleanKrk: boolean;
   catalogJob?: JobOffer;
   mapJobType?: 'zabka' | 'inpost';
+  isAbroad?: boolean;
+  country?: string;
+  countryFlag?: string;
+  allowWeekends?: boolean;
+  maxDailyHours?: number;
+  supportsBlackMarketContract?: boolean;
   interview: InterviewPrompt;
 }
 
@@ -257,6 +263,9 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({
     chosenLabel: string;
     employerReply: string;
   } | null>(null);
+  const [selectedContractChoice, setSelectedContractChoice] = useState<'umowa' | 'na_czarno'>('umowa');
+  const [selectedAbroadHours, setSelectedAbroadHours] = useState<number>(12);
+  const [selectedAbroadWeekends, setSelectedAbroadWeekends] = useState<boolean>(true);
 
   const effectiveDurationMin = selectedDurationMinutes ?? localDurationMin;
   const setEffectiveDurationMin = (m: OlxWorkDurationMinutes) => {
@@ -283,24 +292,41 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({
     const catalogItems: UnifiedOlxJob[] = JOBS_CATALOG.map((job) => {
       const payroll = calculateJobPayroll(save, job);
       const isEtat = job.category === 'etat';
+      const isAbroad = Boolean(job.isAbroad);
       return {
         id: job.id,
         kind: job.category,
         title: job.title,
         employer: job.employer,
-        city: JOB_CITY_MAP[job.id] || 'Metropolia Centralna',
+        city: job.cityLabel || JOB_CITY_MAP[job.id] || 'Metropolia Centralna',
         payLabel: `${formatPLN(payroll.netPay)} netto / mies.`,
-        paySubLabel: `${formatPLN(job.grossMonthly)} brutto`,
+        paySubLabel: isAbroad
+          ? `do ${job.maxDailyHours ?? 14}h · ${job.supportsBlackMarketContract ? 'Umowa / Na czarno' : formatPLN(job.grossMonthly)}`
+          : `${formatPLN(job.grossMonthly)} brutto`,
         sortSalary: payroll.netPay,
-        scheduleLabel: `${job.workDaysLabel} · ${formatJobScheduleHours(job)} (${job.shiftHours}h)`,
-        contractLabel: isEtat ? 'Umowa o pracę (Etat)' : 'Praca dodatkowa (gotówka)',
-        payoutChannel: isEtat ? 'Przelew na konto' : 'Gotówka (nierejestrowane)',
+        scheduleLabel: `${job.workDaysLabel} · ${formatJobScheduleHours(job)} (${job.shiftHours}h${isAbroad ? `–${job.maxDailyHours ?? 14}h` : ''})`,
+        contractLabel: isAbroad
+          ? `${job.countryFlag || '🌍'} Za granicą · Umowa lub Na czarno`
+          : isEtat
+            ? 'Umowa o pracę (Etat · leczenie 0 zł)'
+            : 'Praca dodatkowa (gotówka)',
+        payoutChannel: isAbroad
+          ? 'Konto (umowa) lub Gotówka (na czarno)'
+          : isEtat
+            ? 'Przelew na konto · NFZ 0 zł'
+            : 'Gotówka (nierejestrowane)',
         description: job.description,
         minAge: job.minAge,
         minKnowledge: job.minKnowledge,
         minCreditScore: job.minCreditScore,
-        requiresCleanKrk: isEtat,
+        requiresCleanKrk: isEtat && !isAbroad,
         catalogJob: job,
+        isAbroad,
+        country: job.country,
+        countryFlag: job.countryFlag,
+        allowWeekends: job.allowWeekends,
+        maxDailyHours: job.maxDailyHours,
+        supportsBlackMarketContract: job.supportsBlackMarketContract,
         interview: buildInterviewPrompt(job.id, job.category, job.employer),
       };
     });
@@ -391,12 +417,13 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({
   const filteredOffers = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = allOffers.filter((offer) => {
+      if (filterType === 'abroad' && !offer.isAbroad) return false;
       if (filterType === 'etat' && offer.kind !== 'etat') return false;
       if (filterType === 'dorywcza' && offer.kind !== 'dorywcza') return false;
       if (filterType === 'map' && offer.kind !== 'map') return false;
       if (filterType === 'eligible' && !checkEligibility(offer).eligible) return false;
       if (!q) return true;
-      return `${offer.title} ${offer.employer} ${offer.city} ${offer.contractLabel} ${offer.description}`
+      return `${offer.title} ${offer.employer} ${offer.city} ${offer.country ?? ''} ${offer.contractLabel} ${offer.description}`
         .toLowerCase()
         .includes(q);
     });
@@ -409,6 +436,8 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({
       return b.sortSalary - a.sortSalary;
     });
   }, [allOffers, filterType, query, sortBy, ageYears, save.knowledge, save.creditScore, convicted, inPrison]);
+
+  const abroadCount = useMemo(() => allOffers.filter((o) => o.isAbroad).length, [allOffers]);
 
   const selectedOffer = useMemo(
     () => (selectedJobId ? allOffers.find((o) => o.id === selectedJobId) ?? null : null),
@@ -424,6 +453,10 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({
     setSelectedJobId(jobId);
     setStage('details');
     setInterviewOutcome(null);
+    setSelectedContractChoice('umowa');
+    const offerObj = JOBS_CATALOG.find((j) => j.id === jobId);
+    setSelectedAbroadHours(offerObj?.isAbroad ? Math.min(14, Math.max(10, offerObj.shiftHours)) : 8);
+    setSelectedAbroadWeekends(Boolean(offerObj?.allowWeekends));
   };
 
   const handleSelectInterviewAnswer = (offer: UnifiedOlxJob, option: InterviewOption) => {
@@ -500,6 +533,84 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({
         chosenLabel: option.label,
         reply: option.employerReply,
         systemMessage: res.message,
+      });
+      setStage('result');
+      return;
+    }
+
+    // For abroad jobs when player explicitly chose "na czarno" -> immediate cash agreement (no formal contract / no insurance)
+    if (
+      offer.catalogJob &&
+      offer.supportsBlackMarketContract &&
+      selectedContractChoice === 'na_czarno'
+    ) {
+      if (isPlayerInPrison(save)) {
+        setInterviewOutcome({
+          ok: false,
+          chosenLabel: option.label,
+          reply: 'Zgłoś się po wyjściu na wolność.',
+          systemMessage: 'Zatrudnienie jest zablokowane w więzieniu.',
+        });
+        setStage('result');
+        return;
+      }
+      const res = hireForJob(save, offer.id);
+      if (res.error) {
+        setInterviewOutcome({
+          ok: false,
+          chosenLabel: option.label,
+          reply: 'Niestety, nie możemy teraz Cię przyjąć.',
+          systemMessage: res.error,
+        });
+        setStage('result');
+        return;
+      }
+      const rules = getEmployerWorkScheduleRules(offer.catalogJob);
+      const clampedHours = Math.max(rules.minDailyHours, Math.min(rules.maxDailyHours, selectedAbroadHours));
+      const startHour = 6;
+      const endHour = Math.min(23, startHour + clampedHours);
+      const nextState: SaveGame = {
+        ...res.nextState,
+        olxEmploymentContract: {
+          jobId: offer.id,
+          employer: offer.employer,
+          jobTitle: offer.title,
+          category: offer.catalogJob.category,
+          payoutMethod: 'cash',
+          shiftMode: 'single',
+          shiftModeLabel: `Praca na czarno (${clampedHours}h${selectedAbroadWeekends ? ' + weekendy' : ''})`,
+          workStartHour: startHour,
+          workEndHour: endHour,
+          dailyHours: clampedHours,
+          employerMinHours: rules.minDailyHours,
+          employerWindowLabel: rules.employerWindowLabel,
+          noticePeriodLabel: 'Bez umowy (z dnia na dzień)',
+          signedAtDate: save.currentDate,
+          signerName: save.playerName,
+          contractType: 'na_czarno',
+          isAbroad: Boolean(offer.isAbroad),
+          country: offer.country,
+          workWeekends: selectedAbroadWeekends,
+        },
+        overtimeAgreement:
+          selectedAbroadWeekends
+            ? {
+                jobId: offer.id,
+                extraHoursPerShift: Math.max(0, clampedHours - offer.catalogJob.shiftHours),
+                workSaturday: true,
+                workSunday: true,
+                underTableCash: true,
+                agreedAtDate: save.currentDate,
+              }
+            : res.nextState.overtimeAgreement,
+      };
+      onUpdateSave(nextState);
+      const bmPayroll = calculateJobPayroll(nextState, offer.catalogJob);
+      setInterviewOutcome({
+        ok: true,
+        chosenLabel: option.label,
+        reply: `${option.employerReply} Płacimy do ręki bez papierów — ${formatPLN(bmPayroll.netPay)} netto/mies.!`,
+        systemMessage: `Przyjęto do pracy NA CZARNO (${offer.country || 'Polska'} · ${clampedHours}h/dzień${selectedAbroadWeekends ? ' + weekendy' : ''}). Szacowana wypłata w gotówce: ${formatPLN(bmPayroll.netPay)}/mies. ⚠️ Brak ubezpieczenia zdrowotnego — leczenie i urazy płacisz z własnej kieszeni!`,
       });
       setStage('result');
       return;
@@ -596,6 +707,10 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({
         noticePeriodLabel: terms.noticePeriodLabel,
         signedAtDate: save.currentDate,
         signerName: terms.signerName,
+        contractType: 'umowa',
+        isAbroad: Boolean(offer.isAbroad),
+        country: offer.country,
+        workWeekends: Boolean(offer.allowWeekends && selectedAbroadWeekends),
       },
       signedLegalDocuments: [nextDoc, ...(res.nextState.signedLegalDocuments ?? [])].slice(0, 40),
     };
@@ -707,6 +822,142 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({
                   {selectedOffer.description}
                 </p>
               </div>
+
+              {/* Contract Type & 14h / Weekend selector for abroad jobs */}
+              {selectedOffer.catalogJob && selectedOffer.supportsBlackMarketContract && (() => {
+                const job = selectedOffer.catalogJob!;
+                const umowaHours = Math.max(8, Math.min(14, selectedAbroadHours));
+                const tempUmowaSave: SaveGame = {
+                  ...save,
+                  olxEmploymentContract: {
+                    jobId: job.id,
+                    employer: job.employer,
+                    jobTitle: job.title,
+                    category: job.category,
+                    payoutMethod: 'bank',
+                    shiftMode: 'single',
+                    shiftModeLabel: '1 zmiana',
+                    workStartHour: 6,
+                    workEndHour: 6 + umowaHours,
+                    dailyHours: umowaHours,
+                    employerMinHours: 6,
+                    employerWindowLabel: '05:00–23:00',
+                    noticePeriodLabel: '2 tygodnie',
+                    signedAtDate: save.currentDate,
+                    signerName: save.playerName,
+                    contractType: 'umowa',
+                    isAbroad: true,
+                    country: job.country,
+                    workWeekends: selectedAbroadWeekends,
+                  },
+                };
+                const tempBlackSave: SaveGame = {
+                  ...save,
+                  olxEmploymentContract: {
+                    ...tempUmowaSave.olxEmploymentContract!,
+                    payoutMethod: 'cash',
+                    contractType: 'na_czarno',
+                  },
+                };
+                const umowaNet = calculateJobPayroll(tempUmowaSave, job).netPay;
+                const blackNet = calculateJobPayroll(tempBlackSave, job).netPay;
+                const bonusDiff = Math.max(0, Math.round(blackNet - umowaNet));
+                return (
+                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-indigo-400/50 dark:border-indigo-700/60 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-slate-900 dark:text-white">
+                        {selectedOffer.countryFlag || '🌍'} Wybór formy zatrudnienia
+                      </p>
+                      <span className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-500/15 px-1.5 py-0.5 rounded">
+                        do 14h · weekendy
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedContractChoice('umowa')}
+                        className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                          selectedContractChoice === 'umowa'
+                            ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/45'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950'
+                        }`}
+                      >
+                        <div className="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                          🛡️ Na umowę
+                        </div>
+                        <div className="font-mono text-xs font-black text-slate-900 dark:text-white mt-0.5">
+                          {formatPLN(umowaNet)}
+                        </div>
+                        <div className="text-[9.5px] text-emerald-700 dark:text-emerald-400 mt-1 leading-tight">
+                          Bezpłatne leczenie (0 zł) · przelew na konto
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedContractChoice('na_czarno')}
+                        className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                          selectedContractChoice === 'na_czarno'
+                            ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/45'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950'
+                        }`}
+                      >
+                        <div className="text-[11px] font-extrabold text-rose-700 dark:text-rose-300">
+                          💵 Na czarno
+                        </div>
+                        <div className="font-mono text-xs font-black text-slate-900 dark:text-white mt-0.5">
+                          {formatPLN(blackNet)}
+                        </div>
+                        <div className="text-[9.5px] text-rose-600 dark:text-rose-400 mt-1 leading-tight">
+                          +{formatPLN(bonusDiff)} więcej · brak ubezpieczenia!
+                        </div>
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-600 dark:text-slate-300 font-semibold">
+                          Zmiana dzienna:
+                        </span>
+                        <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                          {selectedAbroadHours}h / dzień (maks. 14h)
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={8}
+                        max={14}
+                        step={1}
+                        value={selectedAbroadHours}
+                        onChange={(e) => setSelectedAbroadHours(Number(e.target.value))}
+                        className="w-full accent-indigo-600 cursor-pointer"
+                      />
+                      <label className="flex items-center justify-between gap-2 text-[11px] cursor-pointer">
+                        <span className="text-slate-600 dark:text-slate-300">
+                          Praca w weekendy (sobota + niedziela)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={selectedAbroadWeekends}
+                          onChange={(e) => setSelectedAbroadWeekends(e.target.checked)}
+                          className="accent-indigo-600 w-4 h-4 cursor-pointer"
+                        />
+                      </label>
+                    </div>
+
+                    {selectedContractChoice === 'na_czarno' ? (
+                      <div className="rounded-lg border border-rose-400/50 bg-rose-50 dark:bg-rose-950/50 p-2 text-[10.5px] text-rose-800 dark:text-rose-200 leading-snug">
+                        🚨 <strong>Ryzyko:</strong> Praca na czarno daje dużo wyższą gotówkę bez podatków, ale <strong>nie masz ubezpieczenia zdrowotnego</strong>. W razie urazu, wizyty w szpitalu lub wypadku zapłacisz ogromne rachunki za leczenie (nawet 15 000–48 000 zł)!
+                      </div>
+                    ) : (
+                      <div className="rounded-lg border border-emerald-400/50 bg-emerald-50 dark:bg-emerald-950/40 p-2 text-[10.5px] text-emerald-800 dark:text-emerald-200 leading-snug">
+                        🛡️ <strong>Pełne ubezpieczenie:</strong> Z podpisaną umową leczysz się w szpitalu i po urazach za <strong>0 zł</strong> (zarówno w Polsce, jak i za granicą).
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Requirements Checklist */}
               <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 space-y-2">
@@ -954,6 +1205,7 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({
           {(
             [
               ['all', `Wszystkie (${allOffers.length})`],
+              ['abroad', `🌍 Za granicą (${abroadCount})`],
               ['eligible', 'Dostępne dla mnie'],
               ['dorywcza', 'Dorywcze'],
               ['etat', 'Etaty'],
@@ -969,10 +1221,14 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({
                 filterType === fid
                   ? fid === 'chauffeur'
                     ? 'bg-amber-500 text-slate-950 font-extrabold'
-                    : 'bg-teal-600 text-white font-semibold'
+                    : fid === 'abroad'
+                      ? 'bg-indigo-600 text-white font-extrabold'
+                      : 'bg-teal-600 text-white font-semibold'
                   : fid === 'chauffeur'
                     ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold hover:bg-amber-500/25 border border-amber-500/30'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    : fid === 'abroad'
+                      ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-bold hover:bg-indigo-500/25 border border-indigo-500/30'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
               }`}
             >
               {label}
@@ -1016,9 +1272,9 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({
                 Twoje aktualne zatrudnienie · Praca 1 mies.
               </span>
               <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 px-1.5 py-0.5 rounded">
-                {allActiveEmployments.every((e) => isOlxEmploymentCashUnregistered(e))
+                {allActiveEmployments.every((e) => isOlxEmploymentCashUnregistered(e, save))
                   ? 'Gotówka (nierej.)'
-                  : allActiveEmployments.some((e) => isOlxEmploymentCashUnregistered(e))
+                  : allActiveEmployments.some((e) => isOlxEmploymentCashUnregistered(e, save))
                     ? 'Konto / Gotówka'
                     : 'Przelew na konto'}
               </span>
@@ -1192,9 +1448,17 @@ export const PhoneOlxJobsTab: React.FC<PhoneOlxJobsTabProps> = ({
                 </div>
 
                 <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-                  <span>{offer.kind === 'etat' ? 'Etat' : offer.kind === 'dorywcza' ? 'Dorywcza' : 'Na mapie'}</span>
+                  <span>
+                    {offer.isAbroad
+                      ? `${offer.countryFlag || '🌍'} Za granicą`
+                      : offer.kind === 'etat'
+                        ? 'Etat (NFZ 0 zł)'
+                        : offer.kind === 'dorywcza'
+                          ? 'Dorywcza'
+                          : 'Na mapie'}
+                  </span>
                   <span aria-hidden="true">·</span>
-                  <span>{offer.payoutChannel}</span>
+                  <span>{offer.isAbroad ? 'do 14h · weekendy' : offer.payoutChannel}</span>
                   <span aria-hidden="true">·</span>
                   <span>od {offer.minAge} lat</span>
                 </div>

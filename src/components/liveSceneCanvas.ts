@@ -445,6 +445,8 @@ export interface DrawableCharacter {
   cannabisExpr?: 'relaxed' | 'yawn' | 'chuckle';
   /** Normalized progress [0..1] of current yawn/chuckle animation */
   cannabisExprProgress?: number;
+  /** Non-weapon consumable/accessory held in player's hand */
+  heldItemKind?: 'cigarette' | 'vape' | 'beer' | 'bottle' | 'coffee' | 'can' | 'food' | 'medicine' | null;
 }
 
 export interface CannabisCanvasVisualParams {
@@ -625,9 +627,12 @@ export interface DrawableUberVehicle {
   angle: number;
   phase: 'pickup' | 'boarding' | 'driving' | 'dropoff' | 'leaving';
   isPartnerRide?: boolean;
+  isPartnerOwnCarRide?: boolean;
   partnerName?: string;
   isChauffeurRide?: boolean;
   chauffeurName?: string;
+  isFamilyRide?: boolean;
+  familyDriverLabel?: string;
   carLabel?: string;
   paintHex?: string;
   carClass?: 'compact' | 'sedan' | 'suv' | 'sport';
@@ -3385,6 +3390,77 @@ function drawTopDownCharacter(
       ctx.arc(16.6, -0.8, 1.8, 0, Math.PI * 2);
       ctx.fill();
     }
+  } else if (char.heldItemKind && !char.hiddenInVehicle) {
+    // Held accessory / drink / food / cigarette in right hand
+    ctx.save();
+    ctx.translate(6.5, 6.2);
+    switch (char.heldItemKind) {
+      case 'cigarette':
+        ctx.fillStyle = '#f8fafc';
+        drawRoundedRect(ctx, -1, -1.1, 7.2, 2.2, 0.8);
+        ctx.fill();
+        ctx.fillStyle = '#d97706';
+        drawRoundedRect(ctx, -1, -1.1, 2.4, 2.2, 0.6);
+        ctx.fill();
+        break;
+      case 'vape':
+        ctx.fillStyle = '#1e293b';
+        drawRoundedRect(ctx, -1.2, -2.2, 6.2, 3.6, 1.1);
+        ctx.fill();
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(3.2, -1.1, 1.1, 1.1);
+        break;
+      case 'beer':
+        ctx.fillStyle = '#92400e';
+        drawRoundedRect(ctx, -1.6, -2.6, 4.4, 7.2, 1.3);
+        ctx.fill();
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(-0.7, -3.9, 2.6, 1.8);
+        ctx.fillStyle = '#fde68a';
+        ctx.fillRect(-1.1, -0.4, 3.4, 2.2);
+        break;
+      case 'bottle':
+        ctx.fillStyle = '#0284c7';
+        drawRoundedRect(ctx, -1.6, -2.5, 4.2, 6.8, 1.3);
+        ctx.fill();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillRect(-0.8, -3.8, 2.6, 1.6);
+        break;
+      case 'coffee':
+        ctx.fillStyle = '#f8fafc';
+        drawRoundedRect(ctx, -2, -2.5, 4.8, 5.4, 1);
+        ctx.fill();
+        ctx.fillStyle = '#92400e';
+        ctx.fillRect(-2, -0.6, 4.8, 1.9);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(-2.3, -3.2, 5.4, 1.2);
+        break;
+      case 'can':
+        ctx.fillStyle = '#22c55e';
+        drawRoundedRect(ctx, -1.8, -2.4, 4.2, 5.6, 1);
+        ctx.fill();
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(-1.6, -2.8, 3.8, 0.9);
+        break;
+      case 'medicine':
+        ctx.fillStyle = '#f8fafc';
+        drawRoundedRect(ctx, -1.8, -2.2, 4.4, 4.8, 1);
+        ctx.fill();
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(-0.4, -1.1, 1.6, 2.6);
+        ctx.fillRect(-0.9, -0.5, 2.6, 1.4);
+        break;
+      case 'food':
+      default:
+        ctx.fillStyle = '#d97706';
+        drawRoundedRect(ctx, -2.4, -2.1, 6.2, 4.2, 1.8);
+        ctx.fill();
+        ctx.fillStyle = '#dc2626';
+        drawRoundedRect(ctx, -1.4, -1, 4.4, 2, 0.9);
+        ctx.fill();
+        break;
+    }
+    ctx.restore();
   }
 
   ctx.restore();
@@ -6138,7 +6214,7 @@ function drawExpresswaysAndHighway(
       ctx.fillText('🔧 HALA MECHANIKA (4 STANOWISKA)', ac.x + 794, ac.y + ac.h - 76);
       ctx.fillStyle = '#cbd5e1';
       ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('NAPRAWY CZĘŚCI · PRZEGLĄDY · KOLEJKA', ac.x + 794, ac.y + ac.h - 54);
+      ctx.fillText('NAPRAWY CZĘŚCI · TUNING · KOLEJKA', ac.x + 794, ac.y + ac.h - 54);
 
       // Roof Main Landmark Banner
       ctx.fillStyle = '#020617';
@@ -12084,6 +12160,11 @@ export interface RenderLiveWorldArgs {
     x: number;
     y: number;
     mode: 'standing' | 'walking' | 'holding_hands' | 'hugging' | 'in_car';
+    playerAngle?: number;
+    isMoving?: boolean;
+    walkPhase?: number;
+    partnerSkinHex?: string;
+    partnerShirtHex?: string;
   } | null;
   /** Player's & company's trucks operating in the live world (parked at base or executing AI dispatches) */
   companyLiveTrucks?: CompanyLiveTruckDrawable[];
@@ -18278,12 +18359,14 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     }
   }
 
-  // Uber Sedan, Partner Ride Car, or Private Chauffeur VIP Limousine/Vehicle
+  // Uber Sedan, Partner Ride Car, Family Car, or Private Chauffeur VIP Limousine/Vehicle
   if (uber.active) {
     const isChauffeur = Boolean(uber.isChauffeurRide);
     const isPartner = Boolean(uber.isPartnerRide);
-    const vehLen = isChauffeur ? uber.length ?? 84 : 76;
-    const vehWid = isChauffeur ? uber.width ?? 38 : 36;
+    const isFamily = Boolean(uber.isFamilyRide);
+    const useCustomSpecs = Boolean(isChauffeur || uber.isPartnerOwnCarRide || isFamily);
+    const vehLen = useCustomSpecs ? uber.length ?? 80 : 76;
+    const vehWid = useCustomSpecs ? uber.width ?? 37 : 36;
     drawTopDownCar(ctx, {
       x: uber.x,
       y: uber.y,
@@ -18294,21 +18377,25 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
         ? uber.paintHex || '#0f172a'
         : isPartner
           ? uber.paintHex || '#9f1239'
-          : '#09090b',
-      carClass: isChauffeur ? uber.carClass ?? 'sedan' : 'sedan',
+          : isFamily
+            ? uber.paintHex || '#334155'
+            : '#09090b',
+      carClass: useCustomSpecs ? uber.carClass ?? 'sedan' : 'sedan',
       headlightsOn: uber.phase !== 'pickup' || !isChauffeur ? true : false,
-      drlOn: isChauffeur,
+      drlOn: useCustomSpecs,
       braking: uber.phase === 'boarding' || uber.phase === 'dropoff',
       highlight: true,
       highlightColor: isChauffeur
         ? 'rgba(251, 191, 36, 0.92)'
         : isPartner
           ? 'rgba(251, 113, 133, 0.92)'
-          : 'rgba(255, 255, 255, 0.85)',
-      uberRoofSign: !isPartner && !isChauffeur,
-      windowTintPct: isChauffeur ? uber.windowTintPct ?? 78 : 0,
-      customTopDownImg: isChauffeur ? uber.customTopDownImg ?? null : null,
-      customTopDownRotationDeg: isChauffeur ? uber.customTopDownRotationDeg ?? 0 : 0,
+          : isFamily
+            ? 'rgba(56, 189, 248, 0.92)'
+            : 'rgba(255, 255, 255, 0.85)',
+      uberRoofSign: !isPartner && !isChauffeur && !isFamily,
+      windowTintPct: useCustomSpecs ? uber.windowTintPct ?? 0 : 0,
+      customTopDownImg: useCustomSpecs ? uber.customTopDownImg ?? null : null,
+      customTopDownRotationDeg: useCustomSpecs ? uber.customTopDownRotationDeg ?? 0 : 0,
     });
   }
 
@@ -19302,6 +19389,11 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     const walkSway = isWeirdo
       ? Math.sin(nowSec * 6 + ped.erraticPhase) * 0.28
       : 0;
+    const isCompanionLinked = Boolean(ped.isDatingNpc && ped.isActiveCompanion && datingCompanionLink);
+    const isPartnerWalkingOrHolding = Boolean(
+      isCompanionLinked &&
+        (datingCompanionLink?.mode === 'holding_hands' || datingCompanionLink?.mode === 'walking')
+    );
     const facingAngle =
       isTakingPhoto &&
       typeof ped.photoTargetX === 'number' &&
@@ -19311,7 +19403,11 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
             typeof ped.attentionTargetX === 'number' &&
             typeof ped.attentionTargetY === 'number'
           ? Math.atan2(ped.attentionTargetY - ped.y, ped.attentionTargetX - ped.x)
-          : (ped.direction === 1 ? 0 : Math.PI) + walkSway;
+          : isCompanionLinked && datingCompanionLink?.mode === 'hugging'
+            ? Math.atan2(player.y - ped.y, player.x - ped.x)
+            : isPartnerWalkingOrHolding && typeof datingCompanionLink?.playerAngle === 'number'
+              ? datingCompanionLink.playerAngle
+              : (ped.direction === 1 ? 0 : Math.PI) + walkSway;
     ctx.rotate(facingAngle);
 
     // Shadow
@@ -19320,8 +19416,14 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     ctx.ellipse(1, 2, 9, 10, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Stride feet (stationary stance while taking a photo)
-    const stride = isTakingPhoto ? 1.5 : Math.sin(ped.erraticPhase * 9) * 5;
+    // Stride feet (synced smoothly when walking with player)
+    const stride = isTakingPhoto
+      ? 1.5
+      : isCompanionLinked
+        ? (datingCompanionLink?.isMoving
+            ? Math.sin(datingCompanionLink?.walkPhase ?? nowSec * 6) * 5.2
+            : Math.sin(nowSec * 1.8) * 0.4)
+        : Math.sin(ped.erraticPhase * 9) * 5;
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
     ctx.ellipse(stride, -4.5, 4, 2.2, 0, 0, Math.PI * 2);
@@ -19336,6 +19438,30 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
       ctx.strokeStyle = '#0f172a';
       ctx.lineWidth = 0.9;
       ctx.stroke();
+    }
+
+    // Animated outer & walking arms for Blisko.pl companion
+    if (ped.isDatingNpc) {
+      const compArmSwing = isCompanionLinked && !datingCompanionLink?.isMoving ? 0 : -stride * 0.9;
+      const partnerSkin = (isCompanionLinked && datingCompanionLink?.partnerSkinHex) || '#f1c27d';
+      if (!(isCompanionLinked && datingCompanionLink?.mode === 'holding_hands')) {
+        // Left arm (-y side)
+        ctx.fillStyle = ped.shirtHex;
+        drawRoundedRect(ctx, -3 + compArmSwing, -12, 8.5, 3.6, 1.8);
+        ctx.fill();
+        ctx.fillStyle = partnerSkin;
+        ctx.beginPath();
+        ctx.arc(5.5 + compArmSwing, -10.2, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Outer / right arm (+y side) swings naturally with stride
+      ctx.fillStyle = ped.shirtHex;
+      drawRoundedRect(ctx, -3 - compArmSwing, 8.4, 8.5, 3.6, 1.8);
+      ctx.fill();
+      ctx.fillStyle = partnerSkin;
+      ctx.beginPath();
+      ctx.arc(5.5 - compArmSwing, 10.2, 2.1, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // Shoulders
@@ -19797,37 +19923,94 @@ export function renderLiveWorldCanvas(args: RenderLiveWorldArgs): void {
     }
   }
 
-  // Romantic link between player and active Blisko.pl partner (holding hands / hugging)
+  // Romantic link between player and active Blisko.pl partner (animated hand-holding / hugging)
   if (!isInsideHome && datingCompanionLink && !player.hiddenInVehicle) {
+    const dxLink = datingCompanionLink.x - player.x;
+    const dyLink = datingCompanionLink.y - player.y;
+    const dist = Math.hypot(dxLink, dyLink);
     const mx = (player.x + datingCompanionLink.x) / 2;
     const my = (player.y + datingCompanionLink.y) / 2;
-    const dist = Math.hypot(datingCompanionLink.x - player.x, datingCompanionLink.y - player.y);
-    if (dist < 110) {
+    if (dist < 110 && dist > 1) {
       ctx.save();
       if (datingCompanionLink.mode === 'holding_hands') {
-        // Warm joined hands line + hand clasp node
-        ctx.strokeStyle = 'rgba(251, 113, 133, 0.9)';
-        ctx.lineWidth = 4;
+        const nx = dxLink / dist;
+        const ny = dyLink / dist;
+        const pAng = datingCompanionLink.playerAngle ?? 0;
+        const fx = Math.cos(pAng);
+        const fy = Math.sin(pAng);
+        const isMoving = Boolean(datingCompanionLink.isMoving);
+        const swingPhase = datingCompanionLink.walkPhase ?? nowSec * 4.5;
+        const armSwingOffset = isMoving
+          ? Math.sin(swingPhase) * 4.8 + Math.sin(nowSec * 3.2) * 0.7
+          : Math.sin(nowSec * 2.1) * 1.5;
+        const bobLift = isMoving ? -Math.abs(Math.cos(swingPhase)) * 1.8 : Math.sin(nowSec * 2.1) * 0.5;
+
+        // Inner shoulder anchors on player and partner facing each other
+        const px = player.x + nx * 8;
+        const py = player.y + ny * 8;
+        const cx = datingCompanionLink.x - nx * 8;
+        const cy = datingCompanionLink.y - ny * 8;
+
+        // Animated clasped hands midpoint swaying rhythmically with their walk
+        const hx = mx + fx * (3.5 + armSwingOffset);
+        const hy = my + fy * (3.5 + armSwingOffset) + bobLift;
+
+        // Soft warm romantic aura behind clasped hands
+        ctx.fillStyle = 'rgba(251, 113, 133, 0.22)';
+        ctx.beginPath();
+        ctx.arc(hx, hy, 8 + Math.sin(nowSec * 3.6) * 1.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Player inner arm reaching to clasped hands
+        ctx.strokeStyle = player.outfitShirtHex || '#334155';
+        ctx.lineWidth = 4.2;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(player.x, player.y + 1);
-        ctx.lineTo(datingCompanionLink.x, datingCompanionLink.y + 1);
+        ctx.moveTo(px, py);
+        ctx.lineTo(hx, hy);
         ctx.stroke();
 
-        ctx.fillStyle = '#fde2c8';
+        // Partner inner arm reaching to clasped hands
+        ctx.strokeStyle = datingCompanionLink.partnerShirtHex || '#e11d48';
+        ctx.lineWidth = 3.9;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.arc(mx, my + 1, 3.6, 0, Math.PI * 2);
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(hx, hy);
+        ctx.stroke();
+
+        // Overlapping clasped hands
+        const pSkin = player.skinHex || '#f1c27d';
+        const cSkin = datingCompanionLink.partnerSkinHex || '#fde2c8';
+        ctx.fillStyle = pSkin;
+        ctx.beginPath();
+        ctx.arc(hx - nx * 1.1, hy - ny * 1.1, 2.7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = cSkin;
+        ctx.beginPath();
+        ctx.arc(hx + nx * 1.1, hy + ny * 1.1, 2.7, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#fb7185';
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 3.6, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Gently bobbing heart between hands
-        const hy = my - 18 + Math.sin(nowSec * 3.8) * 3.2;
+        // Animated bobbing heart(s) over joined hands
+        const heartPhase = (nowSec * 1.6) % 1;
+        const hyMain = hy - 15 - (isMoving ? heartPhase * 9 : Math.abs(Math.sin(nowSec * 2.8)) * 4);
+        ctx.globalAlpha = isMoving ? Math.max(0.25, 1 - heartPhase * 0.75) : 0.95;
         ctx.fillStyle = '#fb7185';
         ctx.font = '11px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('❤️', mx, hy);
+        ctx.fillText('❤️', hx, hyMain);
+        if (isMoving) {
+          const secondPhase = (nowSec * 1.6 + 0.5) % 1;
+          ctx.globalAlpha = Math.max(0.2, 1 - secondPhase * 0.8);
+          ctx.font = '9px sans-serif';
+          ctx.fillText('💕', hx + Math.sin(nowSec * 4) * 5, hy - 12 - secondPhase * 11);
+        }
+        ctx.globalAlpha = 1;
       } else if (datingCompanionLink.mode === 'hugging') {
         const pulse = 0.55 + Math.sin(nowSec * 4.5) * 0.25;
         ctx.strokeStyle = `rgba(244, 63, 94, ${pulse})`;

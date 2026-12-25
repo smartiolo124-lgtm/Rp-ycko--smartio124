@@ -10,7 +10,6 @@ import {
 import {
   computeOverdoseRiskProfile,
   ensurePsychoactiveState,
-  getMicroDoseUnits,
   isStronglyAddictiveSubstance,
   takeMoreCravedSubstance,
   takePsychoactiveDose,
@@ -172,7 +171,7 @@ describe('Strongly Addictive Substances, Tolerance & Gray Craving Mechanics', ()
     expect(st?.tolerance).toBeGreaterThan(0);
   });
 
-  it('auto-buys & micro-doses when hooked with funds, shows notice + supports taking more, and grays scenery when unable', () => {
+  it('does not auto-buy or auto-dose when hooked, instead triggering unfulfilled craving and gray scenery until manually dosed', () => {
     let save = createNewSaveGame(1, 'Piotr Test', 25, DEFAULT_START_PREFERENCES);
     const p0 = ensurePsychoactiveState(save);
     save = {
@@ -203,46 +202,28 @@ describe('Strongly Addictive Substances, Tolerance & Gray Craving Mechanics', ()
 
     const afterTick = tickPsychoactiveMinutes(save, 15);
     const pTick = ensurePsychoactiveState(afterTick);
-    const expectedMicro = getMicroDoseUnits('kokaina');
 
-    expect(pTick.autoDoseNotice).not.toBeNull();
-    expect(pTick.autoDoseNotice?.substanceId).toBe('kokaina');
-    expect(pTick.autoDoseNotice?.doseUnits).toBe(expectedMicro);
-    expect(pTick.autoDoseNotice?.purchasedUnits).toBeGreaterThan(0);
-    expect(pTick.unfulfilledCraving).toBeNull();
-    expect(afterTick.cashBalance).toBeLessThan(1000);
+    // Automatic purchasing & dosing must never happen
+    expect(pTick.autoDoseNotice).toBeNull();
+    expect(afterTick.cashBalance).toBe(1000);
+    expect(afterTick.bankBalance).toBe(1000);
+    expect(pTick.inventory.kokaina).toBe(0);
+    expect(pTick.stats.kokaina?.totalUses).toBe(1);
 
-    // Clicking "Zażyj więcej" consumes/takes an extra dose and clears notice
-    const moreRes = takeMoreCravedSubstance(afterTick, 'kokaina');
-    expect(ensurePsychoactiveState(moreRes.nextState).stats.kokaina?.totalUses).toBe(3);
-    expect(ensurePsychoactiveState(moreRes.nextState).autoDoseNotice).toBeNull();
+    // Craving activates and turns scenery gray until the player manually doses
+    expect(pTick.unfulfilledCraving).not.toBeNull();
+    expect(pTick.unfulfilledCraving?.substanceId).toBe('kokaina');
 
-    // Now strip money & stash and let high finish -> scenery turns gray due to unfulfilled craving
-    const brokeSave = {
-      ...moreRes.nextState,
-      cashBalance: 0,
-      bankBalance: 0,
-      balance: 0,
-      currentTimeMinutes: moreRes.nextState.currentTimeMinutes + 180,
-      psychoactive: {
-        ...ensurePsychoactiveState(moreRes.nextState),
-        inventory: { kokaina: 0 },
-        activeSessions: [],
-        anonMarket: {
-          ...ensurePsychoactiveState(moreRes.nextState).anonMarket,
-          walletBalancePln: 0,
-        },
-      },
-    };
-
-    const cravingState = tickPsychoactiveMinutes(brokeSave, 15);
-    const pCraving = ensurePsychoactiveState(cravingState);
-    expect(pCraving.unfulfilledCraving).not.toBeNull();
-    expect(pCraving.unfulfilledCraving?.substanceId).toBe('kokaina');
-
-    const fx = computePsychoactiveSceneFx(cravingState, 10);
+    const fx = computePsychoactiveSceneFx(afterTick, 10);
     expect(fx.cravingGrayscalePct).toBeGreaterThanOrEqual(75);
     expect(fx.cssFilter).toContain('grayscale(');
+
+    // Manual intake satisfies craving and keeps autoDoseNotice null
+    const manualRes = takeMoreCravedSubstance(afterTick, 'kokaina');
+    const pManual = ensurePsychoactiveState(manualRes.nextState);
+    expect(pManual.stats.kokaina?.totalUses).toBe(2);
+    expect(pManual.autoDoseNotice).toBeNull();
+    expect(pManual.unfulfilledCraving).toBeNull();
   });
 
   it('increases overdose threshold and lowers poisoning/overdose risk as tolerance builds up', () => {

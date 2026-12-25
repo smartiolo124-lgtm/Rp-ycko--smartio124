@@ -13,6 +13,7 @@ import {
   MapPin,
   Radio,
   RefreshCw,
+  Search,
   ShieldAlert,
   Siren,
   TrendingUp,
@@ -77,9 +78,17 @@ import {
   MAX_JOB_WARNINGS,
   requestJobPromotion,
 } from '../game/jobCareerSystem';
+import {
+  calculateMonthlyWorkExpenses,
+  evaluateJobHiring,
+  getPlayerEducationProfile,
+  getPlayerExperienceProfile,
+  JobHiringEvaluation,
+} from '../game/jobHiringAndExpenses';
 import { Workplace2DResult } from '../game/workplace2dBlueprints';
 import { Car2DThumbnail } from './Car2DViewer';
 import { CareerHistoryPanel } from './CareerHistoryPanel';
+import { EmployerOvertimePanel } from './EmployerOvertimePanel';
 import { RelayTheftMinigameModal } from './RelayTheftMinigameModal';
 import { Workplace2DShiftModal } from './Workplace2DShiftModal';
 
@@ -103,6 +112,9 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
   const [activeHeistTarget, setActiveHeistTarget] = useState<RelayTheftTarget | null>(null);
   const [suitcasePayMethod, setSuitcasePayMethod] = useState<'bank' | 'cash'>('bank');
   const [active2DWork, setActive2DWork] = useState<ActiveWork2DLaunch | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sectorFilter, setSectorFilter] = useState<string>('all');
+  const [onlyAvailable, setOnlyAvailable] = useState(false);
 
   const age = getExactAge(save.birthDate, save.currentDate);
   const nextMonthDate = addMonthsISO(save.currentDate, 1);
@@ -115,6 +127,20 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
   const ownedSuitcaseTier = getPlayerRelaySuitcaseTier(save);
   const ownedSuitcaseSpec = getTheftSuitcaseSpec(ownedSuitcaseTier);
 
+  const educationProfile = useMemo(() => getPlayerEducationProfile(save), [save.schoolDiplomas, save.graduatedHighSchool, save.inSchool, save.knowledge]);
+  const experienceProfile = useMemo(
+    () => getPlayerExperienceProfile(save),
+    [save.monthsWorkedTotal, save.completedWorkMinigames, save.careerHistory, save.interactiveJobs]
+  );
+
+  const sectorOptions = useMemo(() => {
+    const set = new Set<string>();
+    JOBS_CATALOG.forEach((j) => {
+      if (j.sector) set.add(j.sector);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pl'));
+  }, []);
+
   const etatJobs = useMemo(() => JOBS_CATALOG.filter((j) => j.category === 'etat'), []);
   const casualJobs = useMemo(() => JOBS_CATALOG.filter((j) => j.category === 'dorywcza'), []);
 
@@ -125,12 +151,14 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
 
   const checkEligibility = (
     job: JobOffer
-  ): { ok: boolean; blockedByRecord?: boolean; reason?: string } => {
+  ): { ok: boolean; blockedByRecord?: boolean; reason?: string; hiring: JobHiringEvaluation } => {
+    const hiring = evaluateJobHiring(save, job);
     const firedInfo = isJobBlockedByFiring(save, job.id);
     if (firedInfo.blocked) {
       return {
         ok: false,
         reason: `🚪 Zwolniono Cię dyscyplinarnie (${firedInfo.reason}) — powrót możliwy po ${firedInfo.untilDate}.`,
+        hiring,
       };
     }
     if (job.category === 'etat' && hasConviction) {
@@ -139,6 +167,7 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
         blockedByRecord: true,
         reason:
           '🚫 Brak zaświadczenia o niekaralności — figurujesz w rejestrze „Sprawdź swoje wyroki” (mObywatel). Nie możesz pracować na etacie.',
+        hiring,
       };
     }
     if (job.category === 'etat' && mediaPenalty.hasScandal) {
@@ -147,6 +176,7 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
           ok: false,
           blockedByRecord: true,
           reason: `📰 Artykuł w „Newsy” (jazda po alkoholu) obniżył reputację — brak dostępu do wysokopłatnych etatów (≥ ${formatPLN(mediaPenalty.blockedGrossThreshold)} brutto).`,
+          hiring,
         };
       }
       const reqWithScandal = Math.min(100, job.minKnowledge + mediaPenalty.extraKnowledgeRequired);
@@ -154,26 +184,42 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
         return {
           ok: false,
           reason: `📰 Obniżona reputacja po artykule w „Newsy” — wymagana Wiedza: ${reqWithScandal} pkt (masz ${save.knowledge})`,
+          hiring,
         };
       }
     }
-    if (inPrison) return { ok: false, reason: 'Odbywasz karę w więzieniu (SKAZANY)' };
-    if (age.years < job.minAge) return { ok: false, reason: `Wymagany wiek: ${job.minAge}+ lat` };
-    if (save.knowledge < job.minKnowledge)
-      return {
-        ok: false,
-        reason: `Wymagana Wiedza: ${job.minKnowledge} pkt (masz ${save.knowledge})`,
-      };
+    if (inPrison) return { ok: false, reason: 'Odbywasz karę w więzieniu (SKAZANY)', hiring };
+    if (age.years < job.minAge) return { ok: false, reason: `Wymagany wiek: ${job.minAge}+ lat`, hiring };
     if (job.minCreditScore && save.creditScore < job.minCreditScore) {
       return {
         ok: false,
         reason: `Wymagany BIK: ${job.minCreditScore} pkt (masz ${save.creditScore})`,
+        hiring,
       };
     }
-    if (save.energy < 15)
-      return { ok: false, reason: 'Za niska Energia (< 15) — odpocznij w Przeglądzie' };
-    return { ok: true };
+    if (!hiring.canApply || !hiring.willBeHired) {
+      return {
+        ok: false,
+        reason: hiring.summaryHint,
+        hiring,
+      };
+    }
+    return { ok: true, hiring };
   };
+
+  const matchesFilters = (job: JobOffer): boolean => {
+    if (sectorFilter !== 'all' && (job.sector || 'Inne') !== sectorFilter) return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      const hay = `${job.title} ${job.employer} ${job.sector || ''} ${job.description}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    if (onlyAvailable && !checkEligibility(job).ok) return false;
+    return true;
+  };
+
+  const filteredEtatJobs = etatJobs.filter(matchesFilters);
+  const filteredCasualJobs = casualJobs.filter(matchesFilters);
 
   const handleHireClick = (job: JobOffer) => {
     const res = hireForJob(save, job.id);
@@ -238,12 +284,22 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
       const paid = res.finalNetPay ?? fallbackPayroll.netPay;
       const bonusPart =
         res.bonusPln && res.bonusPln > 0 ? ` (w tym premia 2D +${formatPLN(res.bonusPln)})` : '';
+      const underTablePart =
+        res.underTableCashPln && res.underTableCashPln > 0
+          ? ` · 💵 „Pod stołem”: +${formatPLN(res.underTableCashPln)} gotówką`
+          : '';
+      const expensePart =
+        res.monthlyExpenses && res.monthlyExpenses.totalPln > 0
+          ? ` · 🧾 Drobne wydatki: -${formatPLN(res.monthlyExpenses.totalPln)} (${res.monthlyExpenses.items
+              .map((i) => `${i.icon} ${i.amountPln} zł`)
+              .join(', ')})`
+          : '';
       const alertSuffix = outcome.alertText ? ` · ${outcome.alertText}` : '';
       setNotice({
         type: outcome.fired || outcome.warningAdded ? 'err' : 'ok',
         text: `Przepracowano 1 miesiąc jako „${job.title}” (${formatDatePL(save.currentDate)} → ${formatDatePL(res.nextState.currentDate)}). Wypłata netto: +${formatPLN(paid)}${bonusPart} (${
           job.category === 'dorywcza' ? 'gotówką do portfela' : 'przelewem na konto bankowe'
-        }).${alertSuffix}`,
+        })${underTablePart}${expensePart}.${alertSuffix}`,
       });
       setActive2DWork(null);
       return;
@@ -824,6 +880,15 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
         </section>
       )}
 
+      {currentJob && !inPrison && (
+        <EmployerOvertimePanel
+          save={save}
+          job={currentJob}
+          onUpdateSave={onUpdateSave}
+          onNotice={setNotice}
+        />
+      )}
+
       {mediaPenalty.hasScandal && !hasConviction && (
         <section className="rounded-xl border border-amber-400/60 bg-amber-50 dark:bg-amber-950/35 p-4 flex items-start gap-3 text-xs text-amber-900 dark:text-amber-200">
           <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
@@ -1349,7 +1414,79 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
 
       {/* LEGAL JOB SECTIONS */}
       {selectedCategory !== 'illegal_walizka' && selectedCategory !== 'career_history' && (
-        <div className="space-y-10">
+        <div className="space-y-8">
+          {/* Job Market Profile & Filters */}
+          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-slate-900 dark:text-slate-100">
+                  🔎 Rynek pracy ({JOBS_CATALOG.length} ofert: {etatJobs.length} etatów · {casualJobs.length} dorywczych)
+                </span>
+                <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                  🎓 {educationProfile.shortLabel}
+                </span>
+                <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                  🧰 Doświadczenie: {experienceProfile.totalMonths} mies.
+                </span>
+                <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                  ⚡ Energia: {Math.round(save.energy)}%
+                </span>
+              </div>
+              {(searchQuery || sectorFilter !== 'all' || onlyAvailable) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSectorFilter('all');
+                    setOnlyAvailable(false);
+                  }}
+                  className="text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
+                >
+                  Wyczyść filtry
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
+              <div className="relative md:col-span-6">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Szukaj stanowiska, firmy lub branży (np. kierowca, sklep, IT, magazyn)..."
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <select
+                  value={sectorFilter}
+                  onChange={(e) => setSectorFilter(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                >
+                  <option value="all">Wszystkie branże ({JOBS_CATALOG.length})</option>
+                  {sectorOptions.map((sec) => (
+                    <option key={sec} value={sec}>
+                      {sec}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="md:col-span-3">
+                <button
+                  type="button"
+                  onClick={() => setOnlyAvailable((v) => !v)}
+                  className={`w-full rounded-lg border px-3 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                    onlyAvailable
+                      ? 'border-emerald-500 bg-emerald-600 text-white'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-emerald-400'
+                  }`}
+                >
+                  {onlyAvailable ? '✓ Tylko dostępne dla mnie' : 'Pokaż tylko dostępne'}
+                </button>
+              </div>
+            </div>
+          </section>
+
           {/* SECTION 1: FULL-TIME JOBS (PRACA NA ETACIE) */}
           {(selectedCategory === 'all' || selectedCategory === 'etat') && (
             <section className="space-y-4">
@@ -1360,10 +1497,10 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                   </div>
                   <div>
                     <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-                      💼 Praca na etacie (Wymagana niekaralność z mObywatela)
+                      💼 Praca na etacie ({filteredEtatJobs.length}/{etatJobs.length})
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Umowa o pracę · Wypłata netto przelewem na konto bankowe · Weryfikacja KRK
+                      Umowa o pracę · Wypłata netto przelewem na konto bankowe · Zatrudnienie zależy od energii, doświadczenia i wykształcenia
                     </p>
                   </div>
                 </div>
@@ -1385,8 +1522,13 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                 </span>
               </div>
 
+              {filteredEtatJobs.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  Brak ofert etatowych spełniających wybrane filtry.
+                </div>
+              ) : (
               <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                {etatJobs.map((job) => {
+                {filteredEtatJobs.map((job) => {
                   const eligibility = checkEligibility(job);
                   const previewState: SaveGame = {
                     ...save,
@@ -1394,6 +1536,9 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                       save.currentJobId === job.id ? save.monthsWorkedCurrentJob + 1 : 1,
                   };
                   const payroll = calculateJobPayroll(previewState, job);
+                  const estExpenses = calculateMonthlyWorkExpenses(save, job, {
+                    commuteMode: save.workCommuteMode ?? 'walk',
+                  });
                   const isCurrent = save.currentJobId === job.id && !hasConviction;
 
                   return (
@@ -1483,12 +1628,58 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                          {job.sector && <span className="font-semibold text-slate-700 dark:text-slate-300">{job.sector}</span>}
                           <span>Wiek: {job.minAge}+</span>
                           <span>Wiedza: {job.minKnowledge}+</span>
                           {job.minCreditScore && <span>BIK: {job.minCreditScore}+</span>}
                           <span>Energia: -{job.energyCost}</span>
                           <span>Stres: +{job.stressGain}</span>
                           <span>Rozwój: +{job.knowledgeGain} Wiedzy</span>
+                        </div>
+
+                        {/* Hiring factors & monthly expenses preview */}
+                        <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-2.5 space-y-1.5 text-[11px]">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="font-bold text-slate-700 dark:text-slate-200">
+                              Ocena rekrutacji:{' '}
+                              <span
+                                className={
+                                  eligibility.hiring.hiringScorePct >= 70
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : eligibility.hiring.hiringScorePct >= 50
+                                      ? 'text-amber-600 dark:text-amber-400'
+                                      : 'text-rose-600 dark:text-rose-400'
+                                }
+                              >
+                                {eligibility.hiring.hiringScorePct}%
+                              </span>
+                            </span>
+                            <span className="text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                              Wydatki/mies.: -{formatPLN(estExpenses.totalPln)}
+                              {estExpenses.hasFuel ? ' ⛽' : ''}
+                              {estExpenses.hasSmoking ? ' 🚬' : ''}
+                              {estExpenses.hasAlcohol ? ' 🍺' : ''}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {eligibility.hiring.factors.map((f) => (
+                              <span
+                                key={f.key}
+                                title={f.note}
+                                className={`rounded px-1.5 py-0.5 font-medium ${
+                                  f.impact === 'bonus'
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                    : f.impact === 'ok'
+                                      ? 'bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                                      : f.impact === 'warn'
+                                        ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                        : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                }`}
+                              >
+                                {f.label}: {f.value}
+                              </span>
+                            ))}
+                          </div>
                         </div>
 
                         {renderCareerProgressBar(job, isCurrent)}
@@ -1547,6 +1738,7 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                   );
                 })}
               </div>
+              )}
             </section>
           )}
 
@@ -1560,7 +1752,7 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                   </div>
                   <div>
                     <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-                      🛠️ Prace dorywcze / Bez weryfikacji niekaralności
+                      🛠️ Prace dorywcze / Bez KRK ({filteredCasualJobs.length}/{casualJobs.length})
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       Dniówki i zlecenia do ręki · Wypłata netto gotówką do portfela · Dostępne
@@ -1574,8 +1766,13 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                 </span>
               </div>
 
+              {filteredCasualJobs.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  Brak prac dorywczych spełniających wybrane filtry.
+                </div>
+              ) : (
               <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                {casualJobs.map((job) => {
+                {filteredCasualJobs.map((job) => {
                   const eligibility = checkEligibility(job);
                   const previewState: SaveGame = {
                     ...save,
@@ -1583,6 +1780,9 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                       save.currentJobId === job.id ? save.monthsWorkedCurrentJob + 1 : 1,
                   };
                   const payroll = calculateJobPayroll(previewState, job);
+                  const estExpenses = calculateMonthlyWorkExpenses(save, job, {
+                    commuteMode: save.workCommuteMode ?? 'walk',
+                  });
                   const isCurrent = save.currentJobId === job.id;
 
                   return (
@@ -1658,12 +1858,58 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                          {job.sector && <span className="font-semibold text-slate-700 dark:text-slate-300">{job.sector}</span>}
                           <span>Wiek: {job.minAge}+</span>
                           <span>Wiedza: {job.minKnowledge}+</span>
                           <span>Energia: -{job.energyCost}</span>
                           <span>Stres: +{job.stressGain}</span>
                           <span>Rozwój: +{job.knowledgeGain} Wiedzy</span>
                         </div>
+
+                        <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-2.5 space-y-1.5 text-[11px]">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="font-bold text-slate-700 dark:text-slate-200">
+                              Ocena rekrutacji:{' '}
+                              <span
+                                className={
+                                  eligibility.hiring.hiringScorePct >= 70
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : eligibility.hiring.hiringScorePct >= 50
+                                      ? 'text-amber-600 dark:text-amber-400'
+                                      : 'text-rose-600 dark:text-rose-400'
+                                }
+                              >
+                                {eligibility.hiring.hiringScorePct}%
+                              </span>
+                            </span>
+                            <span className="text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                              Wydatki/mies.: -{formatPLN(estExpenses.totalPln)}
+                              {estExpenses.hasFuel ? ' ⛽' : ''}
+                              {estExpenses.hasSmoking ? ' 🚬' : ''}
+                              {estExpenses.hasAlcohol ? ' 🍺' : ''}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {eligibility.hiring.factors.map((f) => (
+                              <span
+                                key={f.key}
+                                title={f.note}
+                                className={`rounded px-1.5 py-0.5 font-medium ${
+                                  f.impact === 'bonus'
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                    : f.impact === 'ok'
+                                      ? 'bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                                      : f.impact === 'warn'
+                                        ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                        : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                }`}
+                              >
+                                {f.label}: {f.value}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
                         {renderCareerProgressBar(job, isCurrent)}
                       </div>
 
@@ -1711,6 +1957,7 @@ export const WorkView: React.FC<WorkViewProps> = ({ save, onUpdateSave }) => {
                   );
                 })}
               </div>
+              )}
             </section>
           )}
         </div>

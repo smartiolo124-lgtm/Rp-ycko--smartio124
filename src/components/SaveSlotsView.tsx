@@ -96,7 +96,7 @@ const MONTHS_PL = [
   'Grudzień',
 ];
 
-const FIXED_STARTING_AGE = 14;
+const DEFAULT_STARTING_AGE = 10;
 
 export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
   store,
@@ -114,12 +114,13 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
   const [startSection, setStartSection] = useState<'all' | 'continue' | 'new'>('all');
   const [isLaunching, setIsLaunching] = useState(false);
   const launchTimerRef = useRef<number | null>(null);
+  const [startingAge, setStartingAge] = useState<number>(DEFAULT_STARTING_AGE);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [familyRelation, setFamilyRelation] = useState<FamilyRelationId>('normalne');
   const [parentsWealth, setParentsWealth] = useState<ParentsWealthId>('sredni');
   const [familyProfile, setFamilyProfile] = useState<FamilyProfileState>(() =>
-    generateRandomFamilyProfile({ playerAge: FIXED_STARTING_AGE }).familyProfile
+    generateRandomFamilyProfile({ playerAge: DEFAULT_STARTING_AGE }).familyProfile
   );
   const [parentsVehicles, setParentsVehicles] = useState<ParentsVehicleSpec[]>([]);
   const [parentsVehicle, setParentsVehicle] = useState<ParentsVehicleSpec>(() =>
@@ -172,7 +173,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
       : `${firstName.trim()} ${lastName.trim()}`.trim();
 
     const famGen = generateRandomFamilyProfile({
-      playerAge: FIXED_STARTING_AGE,
+      playerAge: startingAge,
       playerName: targetName || undefined,
     });
 
@@ -216,6 +217,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
 
   const handleStartCreate = (slotId: SlotId) => {
     setCreatingSlot(slotId);
+    setStartingAge(DEFAULT_STARTING_AGE);
     setBirthMonth(9);
     setBirthDay(1);
     setAutoDrivingLicenseEnabled(false);
@@ -231,7 +233,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     setFirstName(generated.firstName);
     setLastName(generated.lastName);
     const famGen = generateRandomFamilyProfile({
-      playerAge: FIXED_STARTING_AGE,
+      playerAge: startingAge,
       playerName: `${generated.firstName} ${generated.lastName}`,
     });
     setFamilyProfile(famGen.familyProfile);
@@ -271,7 +273,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
         : null,
   };
 
-  const livePreview = computeStartingPreview(FIXED_STARTING_AGE, currentPreferences);
+  const livePreview = computeStartingPreview(startingAge, currentPreferences);
   const famOpt = getFamilyRelationOption(familyRelation);
   const wealthOpt = getParentsWealthOption(parentsWealth);
   const friendsOpt = getFriendsRelationOption(friendsRelation);
@@ -294,23 +296,29 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
       return;
     }
     const fullName = `${trimmedFirst} ${trimmedLast}`;
+    const femaleLast =
+      trimmedLast.endsWith('ski') || trimmedLast.endsWith('cki') || trimmedLast.endsWith('dzki')
+        ? `${trimmedLast.slice(0, -1)}a`
+        : trimmedLast;
+    const maleLast =
+      trimmedLast.endsWith('ska') || trimmedLast.endsWith('cka') || trimmedLast.endsWith('dzka')
+        ? `${trimmedLast.slice(0, -1)}i`
+        : trimmedLast;
     const alignedFamily: FamilyProfileState = {
       ...familyProfile,
       surname: trimmedLast,
       mama: {
         ...familyProfile.mama,
-        lastName:
-          trimmedLast.endsWith('ski') || trimmedLast.endsWith('cki') || trimmedLast.endsWith('dzki')
-            ? `${trimmedLast.slice(0, -1)}a`
-            : trimmedLast,
+        lastName: femaleLast,
       },
       tata: {
         ...familyProfile.tata,
-        lastName:
-          trimmedLast.endsWith('ska') || trimmedLast.endsWith('cka') || trimmedLast.endsWith('dzka')
-            ? `${trimmedLast.slice(0, -1)}i`
-            : trimmedLast,
+        lastName: maleLast,
       },
+      siblings: (familyProfile.siblings ?? []).map((sib) => ({
+        ...sib,
+        lastName: sib.gender === 'siostra' ? femaleLast : maleLast,
+      })),
     };
     const slotToLaunch = creatingSlot;
     const prefsToLaunch: CharacterStartPreferences = {
@@ -319,6 +327,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
     };
     const birthM = birthMonth;
     const birthD = birthDay;
+    const ageToLaunch = startingAge;
     const moodToLaunch = startingMood;
 
     setNotice(null);
@@ -332,7 +341,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
       onCreateSlot(
         slotToLaunch,
         fullName,
-        FIXED_STARTING_AGE,
+        ageToLaunch,
         prefsToLaunch,
         9,
         birthM,
@@ -1057,7 +1066,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
               </div>
             </section>
 
-            {/* 02. Stały start: 14 lat i ukończona 8. klasa */}
+            {/* 02. Start od 10 lat (lub 14 lat) i etap edukacji */}
             <section className="space-y-4 pt-6 border-t border-slate-200 dark:border-slate-800">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div>
@@ -1065,21 +1074,40 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                     02. Wiek startowy i etap edukacji
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Każdy nowy profil startuje zawsze w wieku 14 lat z ukończoną 8. klasą szkoły podstawowej. Po wejściu do gry podejdź do szkoły na mapie, aby wybrać zawodówkę, technikum lub liceum i swój kierunek.
+                    {startingAge < 14
+                      ? 'Nowy profil startuje w wieku 10 lat w 4. klasie Szkoły Podstawowej. Poznaj znajomych w szkole, dorastaj, proś rodziców o zakupy i podwiezienie autem!'
+                      : 'Start w wieku 14 lat z ukończoną 8. klasą szkoły podstawowej — od razu wybierasz szkołę średnią.'}
                   </p>
                 </div>
                 <span className="font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                  14 lat · po 8. klasie
+                  {startingAge < 14 ? `${startingAge} lat · 4. klasa SP` : '14 lat · po 8. klasie'}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 items-end">
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-4 py-3">
-                  <p className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">Wykształcenie startowe</p>
-                  <p className="mt-1 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    <GraduationCap className="w-4 h-4 text-amber-500" />
-                    Ukończona 8. klasa SP
-                  </p>
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Wiek na start
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {[
+                      { age: 10, label: '10 lat (SP kl. 4)' },
+                      { age: 14, label: '14 lat (po 8. kl.)' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.age}
+                        type="button"
+                        onClick={() => setStartingAge(opt.age)}
+                        className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer transition-all ${
+                          startingAge === opt.age
+                            ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 ring-1 ring-emerald-500'
+                            : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="space-y-1.5">
@@ -1116,7 +1144,18 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                 </div>
               </div>
 
-              {/* Szkoła średnia: wybór szkoły lub pominięcie */}
+              {startingAge < 14 ? (
+                <div className="rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 p-4 space-y-1">
+                  <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <GraduationCap className="w-4 h-4 text-sky-500" />
+                    4. klasa Szkoły Podstawowej (Start 10 lat)
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    Zaczynasz naukę w Szkole Podstawowej (klasy 4–8). W środku szkoły możesz poznawać nowych kolegów i koleżanki oraz wejść w szkolny związek, a po ukończeniu 8. klasy wybierzesz Liceum, Technikum lub Zawodówkę.
+                  </p>
+                </div>
+              ) : (
+              /* Szkoła średnia: wybór szkoły lub pominięcie */
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-4">
                 <div className="space-y-0.5">
                   <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -1257,7 +1296,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                         <div className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-right shrink-0">
                           <span className="block text-[10px] text-slate-400">Wiek gracza w scenerii</span>
                           <span className="font-mono text-sm font-bold text-white tabular-nums">
-                            {FIXED_STARTING_AGE} lat
+                            {startingAge} lat
                           </span>
                         </div>
                       </div>
@@ -1271,6 +1310,7 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                   </p>
                 )}
               </div>
+              )}
 
               {/* Opcjonalne automatyczne prawo jazdy */}
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-3">
@@ -1336,8 +1376,8 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                             : '';
                       return (
                         <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
-                          {chosenSpec.minAgeYears <= FIXED_STARTING_AGE
-                            ? `Wybrano ${chosenSpec.shortLabel}${prereqNote} — odblokuje się natychmiast po starcie gry (masz ${FIXED_STARTING_AGE} lat).`
+                          {chosenSpec.minAgeYears <= startingAge
+                            ? `Wybrano ${chosenSpec.shortLabel}${prereqNote} — odblokuje się natychmiast po starcie gry (masz ${startingAge} lat).`
                             : `Wybrano ${chosenSpec.shortLabel}${prereqNote} — zda się i aktywuje automatycznie w dniu ${chosenSpec.minAgeYears}. urodzin.`}
                         </p>
                       );
@@ -1495,6 +1535,25 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
                       </div>
                     ))}
                   </div>
+                  {(familyProfile.siblings ?? []).length > 0 ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      {(familyProfile.siblings ?? []).map((sib) => (
+                        <div key={sib.id} className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-xs flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="font-semibold text-slate-900 dark:text-slate-100">
+                              {sib.gender === 'siostra' ? '👧 Siostra' : '🧑 Brat'}: {sib.firstName}
+                            </span>
+                            <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {sib.occupation} {sib.hasDrivingLicense ? '· Prawo jazdy' : ''}
+                            </span>
+                          </div>
+                          <span className="font-mono text-[11px] text-slate-500 shrink-0">{sib.age} l.</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Rodzeństwo: brak (jedynak)</p>
+                  )}
                 </div>
 
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2">
@@ -1706,9 +1765,9 @@ export const SaveSlotsView: React.FC<SaveSlotsViewProps> = ({
         {/* Footer Info */}
         <div className="border-t border-slate-200 dark:border-slate-800 pt-6 grid grid-cols-1 gap-4 md:grid-cols-3 text-xs text-slate-600 dark:text-slate-400">
           <div>
-            <p className="font-semibold text-slate-800 dark:text-slate-200 mb-1">Start 14-latka po 8. klasie</p>
+            <p className="font-semibold text-slate-800 dark:text-slate-200 mb-1">Start od 10 lat (Szkoła Podstawowa)</p>
             <p>
-              Rozpoczynasz dokładnie w wieku 14 lat z losowym bagażem życiowym. Gdy pierwszy raz podejdziesz do szkoły na mapie, wybierzesz zawodówkę, technikum lub liceum i swój kierunek.
+              Domyślnie rozpoczynasz w wieku 10 lat w 4. klasie podstawówki. Możesz poznawać kolegów i koleżanki w szkole, pytać rodziców o zakupy i prosić rodzinę o podwiezienie.
             </p>
           </div>
           <div>

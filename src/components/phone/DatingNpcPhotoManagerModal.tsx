@@ -11,6 +11,7 @@ import {
   type DatingProfile,
 } from '../../game/datingPortal';
 import type { SaveGame } from '../../game/types';
+import { DatingPhotoCropperModal } from './DatingPhotoCropperModal';
 
 interface DatingNpcPhotoManagerModalProps {
   save: SaveGame;
@@ -32,6 +33,7 @@ export const DatingNpcPhotoManagerModal: React.FC<DatingNpcPhotoManagerModalProp
   const [makeMain, setMakeMain] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingCropSrc, setPendingCropSrc] = useState<string | null>(null);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -39,20 +41,25 @@ export const DatingNpcPhotoManagerModal: React.FC<DatingNpcPhotoManagerModalProp
     setUploading(true);
     setError(null);
     try {
-      const compressed = await compressExternalImageFile(file, 520, 0.78);
-      const next = addCustomNpcPhoto(save, profile.id, {
-        dataUrl: compressed,
-        caption: caption.trim() || `${profile.name} — prywatne`,
-        makeMain,
-      });
-      onUpdateSave(next);
-      setCaption('');
+      const prepared = await compressExternalImageFile(file, 1100, 0.9);
+      setPendingCropSrc(prepared);
     } catch {
       setError('Nie udało się wczytać zdjęcia. Wybierz plik JPG, PNG lub WebP.');
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
+  };
+
+  const handleConfirmCropped = (croppedDataUrl: string) => {
+    const next = addCustomNpcPhoto(save, profile.id, {
+      dataUrl: croppedDataUrl,
+      caption: caption.trim() || `${profile.name} — prywatne`,
+      makeMain,
+    });
+    onUpdateSave(next);
+    setCaption('');
+    setPendingCropSrc(null);
   };
 
   return (
@@ -207,6 +214,15 @@ export const DatingNpcPhotoManagerModal: React.FC<DatingNpcPhotoManagerModalProp
           </button>
         </div>
       </div>
+
+      {pendingCropSrc && (
+        <DatingPhotoCropperModal
+          imageSrc={pendingCropSrc}
+          targetName={profile.name}
+          onConfirm={handleConfirmCropped}
+          onCancel={() => setPendingCropSrc(null)}
+        />
+      )}
     </div>
   );
 };

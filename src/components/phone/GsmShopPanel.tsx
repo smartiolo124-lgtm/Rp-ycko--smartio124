@@ -19,8 +19,9 @@ import {
   Wrench,
   Zap,
 } from 'lucide-react';
-import { formatPLN } from '../../game/catalog';
+import { formatPLN, getExactAge } from '../../game/catalog';
 import {
+  askParentsToBuyItem,
   buyOrEquipSmartphone,
   getActivePhoneRecord,
   getOwnedPhonesList,
@@ -72,6 +73,7 @@ export const GsmShopPanel: React.FC<GsmShopPanelProps> = ({
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const isStorefront = variant === 'storefront';
+  const isUnderage = getExactAge(save.birthDate, save.currentDate).years < 18;
   const effectivePayMethod: 'bank' | 'cash' = isStorefront ? paymentMethod : 'bank';
   const effectiveServicePayMethod: 'bank' | 'cash' = isStorefront ? servicePayMethod : 'bank';
   const ownedList = getOwnedPhonesList(save);
@@ -131,6 +133,27 @@ export const GsmShopPanel: React.FC<GsmShopPanelProps> = ({
     setServicePhoneId(selectedModel.id);
     setNotice({ ok: true, text: res.message || 'Kupiono smartfon!' });
     setSelectedModelId(null);
+  };
+
+  const handleAskParentsForPhone = (
+    phoneId: string,
+    colorId: PhoneColorId = DEFAULT_PHONE_COLOR_ID,
+    insuranceTier: PhoneInsuranceTier = 'brak'
+  ) => {
+    const res = askParentsToBuyItem(save, {
+      channel: 'gsm',
+      phoneId,
+      colorId,
+      insuranceTier,
+    });
+    if (res.nextState !== save) {
+      onUpdateSave(res.nextState);
+    }
+    setNotice({ ok: res.approved, text: res.message });
+    if (res.approved) {
+      setServicePhoneId(phoneId);
+      setSelectedModelId(null);
+    }
   };
 
   const handleSellPhone = (phoneId: string, payout: 'cash' | 'bank') => {
@@ -658,6 +681,22 @@ export const GsmShopPanel: React.FC<GsmShopPanelProps> = ({
                       ? `${existing ? 'Kup nową konfigurację' : 'Kup smartfon'} — ${formatPLN(totalPrice)} (${effectivePayMethod === 'cash' ? 'Gotówka' : 'BLIK / mBank'})`
                       : `Za mało środków (${effectivePayMethod === 'cash' ? 'Gotówka' : 'mBank'}) — potrzeba ${formatPLN(totalPrice)}`}
                   </button>
+
+                  {isUnderage && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleAskParentsForPhone(
+                          selectedModel.id,
+                          selectedColorId,
+                          selectedInsurance
+                        )
+                      }
+                      className="w-full min-h-[44px] rounded-xl border border-amber-500/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-200 text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      👨‍👩‍👧 Zapytaj rodziców o zakup ({formatPLN(totalPrice)})
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -785,14 +824,25 @@ export const GsmShopPanel: React.FC<GsmShopPanelProps> = ({
                         </button>
                       </>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => openConfigurator(phone.id)}
-                        className="w-full rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 py-2 text-xs font-bold cursor-pointer inline-flex items-center justify-center gap-1.5"
-                      >
-                        <Palette className="w-3.5 h-3.5" />
-                        Wybierz kolor i ubezpieczenie (od {formatPLN(phone.price)})
-                      </button>
+                      <div className="w-full space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openConfigurator(phone.id)}
+                          className="w-full min-h-[38px] rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 py-2 text-xs font-bold cursor-pointer inline-flex items-center justify-center gap-1.5"
+                        >
+                          <Palette className="w-3.5 h-3.5" />
+                          Wybierz kolor i ubezpieczenie (od {formatPLN(phone.price)})
+                        </button>
+                        {isUnderage && (
+                          <button
+                            type="button"
+                            onClick={() => handleAskParentsForPhone(phone.id)}
+                            className="w-full min-h-[40px] rounded-lg border border-amber-500/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-200 py-1.5 text-[11px] font-bold cursor-pointer"
+                          >
+                            👨‍👩‍👧 Zapytaj rodziców o zakup ({formatPLN(phone.price)})
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>

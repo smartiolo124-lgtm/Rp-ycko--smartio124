@@ -109,6 +109,7 @@ import { CarPerspectiveImportModal } from './CarPerspectiveImportModal';
 import { CarPerspectiveGalleryModal } from './CarPerspectiveGalleryModal';
 import { ActiveTab, SaveGame } from '../game/types';
 import { Car2DThumbnail, Car2DViewer, Wheel2DPreview } from './Car2DViewer';
+import { EngineSoundPreviewBar } from './EngineSoundPreviewBar';
 import { GarageWorkshopPanel } from './GarageWorkshopPanel';
 import { PolishRoadType } from './DriverCockpitOverlay';
 import {
@@ -1725,7 +1726,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 items-start">
-                <div className="xl:col-span-8">
+                <div className="xl:col-span-8 space-y-3">
                   <Car2DViewer
                     config={activeOwnedCar.config}
                     scenery={activeOwnedCar.scenery}
@@ -1738,6 +1739,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                       handleCapturePhoto(title, activeOwnedCar.scenery, dataUrl)
                     }
                   />
+                  <EngineSoundPreviewBar car={activeOwnedCar} venue="garage" />
                 </div>
 
                 {/* Owned Car Quick Details, Live 2D Tuning & Actions */}
@@ -1782,6 +1784,18 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
                           <span className="text-slate-500 dark:text-slate-400 shrink-0">Tapicerka</span>
                           <span className="text-right font-medium text-slate-800 dark:text-slate-200">
                             {activeOwnedCar.config.interiorName}
+                          </span>
+                        </div>
+                      )}
+                      {activeOwnedCar.config.underDashBackdropName && (
+                        <div className="flex justify-between gap-2 py-2 text-xs">
+                          <span className="text-slate-500 dark:text-slate-400 shrink-0">Tło pod deską</span>
+                          <span className="inline-flex items-center gap-1.5 text-right font-medium text-slate-800 dark:text-slate-200">
+                            <span
+                              className="w-3 h-3 rounded-sm border border-black/25 shrink-0"
+                              style={{ backgroundColor: activeOwnedCar.config.underDashBackdropHex || '#0c1018' }}
+                            />
+                            <span className="truncate max-w-[160px]">{activeOwnedCar.config.underDashBackdropName}</span>
                           </span>
                         </div>
                       )}
@@ -3380,7 +3394,7 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
       {/* MODE 3: 2D CANVAS INSPECTION OF USED OLX CAR */}
       {mode === 'olx' && liveOlxListing && (
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 items-start">
-          <div className="xl:col-span-8">
+          <div className="xl:col-span-8 space-y-3">
             <Car2DViewer
               config={liveOlxListing.config}
               scenery={olxScenery}
@@ -3390,6 +3404,31 @@ export const GarageShowroomView: React.FC<GarageShowroomViewProps> = ({
               onCapturePhoto={(dataUrl, title) =>
                 handleCapturePhoto(`OLX: ${title}`, olxScenery, dataUrl)
               }
+            />
+            <EngineSoundPreviewBar
+              car={{
+                id: `preview_olx_${liveOlxListing.id}`,
+                source: 'olx',
+                year: liveOlxListing.year,
+                mileageKm: liveOlxListing.mileageKm,
+                purchasePrice: liveOlxListing.currentPrice,
+                currentValue: liveOlxListing.currentPrice,
+                monthlyUpkeep: 0,
+                acquiredDate: save.currentDate,
+                techPct:
+                  liveOlxListing.condition === 'Idealny'
+                    ? 98
+                    : liveOlxListing.condition === 'Bardzo dobry'
+                      ? 92
+                      : liveOlxListing.condition === 'Dobry'
+                        ? 82
+                        : 68,
+                scenery: olxScenery,
+                plateNumber: 'OLX PL',
+                config: liveOlxListing.config,
+              }}
+              venue="garage"
+              compact
             />
           </div>
 

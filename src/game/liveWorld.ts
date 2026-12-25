@@ -7589,7 +7589,7 @@ export const ENTERABLE_BUILDINGS: EnterableBuildingSpec[] = [
     rect: TORUN_WORKSHOP_RECT,
     doorSide: 'north',
     clerkLabel: 'Szef Serwisu Auto-Zachód',
-    actionLabel: '🔧 Mechanik, Przeglądy i Tuning — Auto-Zachód',
+    actionLabel: '🔧 Mechanik, Serwis i Tuning — Auto-Zachód',
   }),
   makeEnterableSpec({
     id: 'zlotopolice_shop',

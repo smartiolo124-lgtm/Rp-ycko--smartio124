@@ -484,6 +484,17 @@ export interface DatingMatchRecord {
   shownHomeName?: string;
   npcLifeEventCurrent?: string;
   pendingDateInvite?: DatingPendingDateInvite | null;
+  pendingMaterialWish?: DatingMaterialWish | null;
+}
+
+export interface DatingMaterialWish {
+  id: string;
+  emoji: string;
+  label: string;
+  category: 'gift' | 'shopping' | 'luxury_date' | 'transfer';
+  costPln: number;
+  seductivePitch: string;
+  createdDate: string;
 }
 
 export interface DatingPendingDateInvite {
@@ -547,6 +558,8 @@ export type DatingHomeActionId =
   | 'cook_eat'
   | 'massage_romance'
   | 'sleep_together'
+  | 'seductive_tease'
+  | 'intense_arousal_home'
   | 'adult_intimacy';
 
 export interface DatingHomeVisitState {
@@ -565,18 +578,36 @@ export interface DatingHomeVisitState {
 
 export type DatingCompanionMode = 'standing' | 'walking' | 'holding_hands' | 'hugging' | 'in_car';
 
+export type DatingRomanticActionCategory = 'sweet' | 'pleasant' | 'sexy' | 'intense' | 'system';
+
 export type DatingRomanticActionId =
   | 'nice_talk'
   | 'compliment'
   | 'pet_names'
+  | 'sweet_gaze'
+  | 'forehead_kiss'
+  | 'hand_kiss'
+  | 'whisper_sweet'
+  | 'give_jacket'
+  | 'carry_arms'
   | 'hold_hands'
   | 'release_hands'
   | 'hug'
+  | 'hair_stroke'
+  | 'slow_dance'
+  | 'shoulder_massage'
   | 'touch_leg'
   | 'touch_her'
   | 'caress'
   | 'kiss_cheek'
   | 'kiss'
+  | 'seduce_words'
+  | 'waist_pull'
+  | 'neck_kiss'
+  | 'passionate_kiss'
+  | 'sensual_massage'
+  | 'lap_tease'
+  | 'intense_arousal'
   | 'walk_together'
   | 'couple_selfie'
   | 'end_meetup';
@@ -680,6 +711,11 @@ export interface DatingPortalState {
   settings: DatingPortalSettings;
   activeHomeVisit?: DatingHomeVisitState | null;
   activeCompanion?: DatingCompanionState | null;
+  lastDismissedCompanion?: {
+    profileId: string;
+    dismissedDate: string;
+    dismissedTimeMinutes: number;
+  } | null;
   customNpcPhotos?: Record<string, DatingNpcPhoto[]>;
   pregnancy?: DatingPregnancyState | null;
   children?: DatingChildRecord[];

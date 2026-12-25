@@ -1665,6 +1665,39 @@ export interface JobOffer {
   workDays: number[]; // JS getUTCDay() 0=Sun..6=Sat
   workDaysLabel: string; // e.g. 'Pn–Pt', 'Pn–Sob', 'Sob–Nd'
   description: string;
+  /** Optional minimum education tier (0=Podstawowe, 1=W trakcie szkoły, 2=Zawodowe, 3=Średnie/Matura, 4=Policealne, 5=Wyższe). */
+  minEducationRank?: number;
+  /** Optional recommended/minimum total work experience in months. */
+  minExperienceMonths?: number;
+  /** Optional Polish sector label for filtering and hiring relevance. */
+  sector?: string;
+  /** True when the offer is abroad ("Za granicą" on OLX). */
+  isAbroad?: boolean;
+  /** Country name in Polish (e.g. 'Niemcy', 'Holandia', 'Norwegia'). */
+  country?: string;
+  /** Country flag emoji (e.g. '🇩🇪'). */
+  countryFlag?: string;
+  /** Optional city label displayed on OLX listing. */
+  cityLabel?: string;
+  /** True when employer permits working on Saturdays and Sundays. */
+  allowWeekends?: boolean;
+  /** Maximum configurable shift length per day (e.g. 14 for abroad jobs). */
+  maxDailyHours?: number;
+  /** True when candidate can choose between formal contract ("umowa") and undeclared ("na_czarno"). */
+  supportsBlackMarketContract?: boolean;
+  /** Net cash multiplier applied when working "na czarno" (e.g. 1.35 = +35% more in hand, no insurance). */
+  blackMarketPayMultiplier?: number;
+}
+
+export interface OvertimeAgreement {
+  jobId: string;
+  /** Extra hours per shift agreed with employer: 0 (standard), 2 (10h+), 4 (12h), 6 (14h). */
+  extraHoursPerShift: number;
+  workSaturday: boolean;
+  workSunday: boolean;
+  /** Whether extra unlawful hours / weekends are paid "pod stołem" in cash. */
+  underTableCash: boolean;
+  agreedAtDate: string;
 }
 
 export interface WorkShiftOverlayEvent {
@@ -2010,6 +2043,7 @@ export interface FamilyProfileState {
   father?: ParentProfileSpec;
   mama: ParentProfileSpec;
   tata: ParentProfileSpec;
+  siblings?: FamilySiblingSpec[];
   businesses: ParentBusinessSpec[];
   familySavingsPln?: number;
   familyDebtPln?: number;
@@ -2019,6 +2053,49 @@ export interface FamilyProfileState {
   householdDebtPln: number;
   totalMonthlyIncomePln: number;
   totalMonthlyExpensesPln: number;
+}
+
+export type FamilySiblingGender = 'siostra' | 'brat';
+
+export interface FamilySiblingSpec {
+  id: string;
+  gender: FamilySiblingGender;
+  relationLabel: 'Siostra' | 'Brat';
+  firstName: string;
+  lastName: string;
+  age: number;
+  occupation: string;
+  hasDrivingLicense: boolean;
+  relationshipWarmth: number;
+}
+
+export type SchoolPeerGender = 'female' | 'male';
+export type SchoolPeerRelationKind = 'acquaintance' | 'friend' | 'close_friend' | 'dating' | 'ex';
+
+export interface SchoolSocialPeer {
+  id: string;
+  name: string;
+  gender: SchoolPeerGender;
+  age: number;
+  classLabel: string;
+  personality: string;
+  hobby: string;
+  avatarColorHex: string;
+  hairColorHex: string;
+  shirtColorHex: string;
+  relation: SchoolPeerRelationKind;
+  closeness: number;
+  romance: number;
+  metDate: string;
+  lastInteractedDate?: string;
+  lastDialogue?: string;
+  datesCount: number;
+}
+
+export interface SchoolSocialState {
+  peers: SchoolSocialPeer[];
+  activePartnerId: string | null;
+  lastMeetDate?: string;
 }
 
 export type PoliceTheftKind =
@@ -2804,6 +2881,7 @@ export interface SaveGame {
   secondarySchoolDurationYears?: number;
   schoolActionCountToday: number;
   schoolSchedule?: SchoolDailyScheduleState;
+  schoolSocial?: SchoolSocialState;
 
   // Work
   currentJobId: string | null;
@@ -2829,6 +2907,11 @@ export interface SaveGame {
     signerName: string;
     workPeriodStartDate?: string;
     workPeriodEndDate?: string;
+    /** Formal signed contract ('umowa' = insured, 0 zł treatment) vs undeclared cash work ('na_czarno' = higher pay, no health insurance). */
+    contractType?: 'umowa' | 'na_czarno';
+    isAbroad?: boolean;
+    country?: string;
+    workWeekends?: boolean;
   } | null;
   workSchedulePeriods?: Record<
     string,
@@ -2980,6 +3063,8 @@ export interface SaveGame {
   fridgeItems?: BackpackItemStack[];
   underBedGear?: BackpackItemStack[];
   equippedGear?: EquippedMilitariaGear;
+  heldItemId?: string | null;
+  overtimeAgreement?: OvertimeAgreement | null;
   murderCount?: number;
   ownedOutfitIds?: OutfitId[];
   equippedOutfitId?: OutfitId;
@@ -3124,6 +3209,12 @@ export interface SaveGame {
   // Crime system activation, accepted terms & per-profile toggle (disabled by default)
   crimeSystem?: import('./crimeActivation').CrimeSystemActivationState;
 
+  // Underage parent purchase approvals & monthly allowance cap
+  parentPurchaseMonth?: string;
+  parentPurchaseMonthSpentPln?: number;
+  parentPurchaseLastDate?: string;
+  parentPurchaseApprovedCount?: number;
+
   // Events & Last Skip Summary
   events: LifeEventItem[];
   lastSummary: TimeSummary | null;
@@ -3193,6 +3284,26 @@ export interface CustomCockpitTopClusterConfig {
   scalePct: number; // 70..135 (default 100)
 }
 
+export interface CustomSceneWidgetLayout {
+  xPct: number; // 4..96 viewport X center (%)
+  yPct: number; // 4..96 viewport Y center (%)
+  scalePct: number; // 45..200 scale (%)
+  customized?: boolean; // when true, uses absolute viewport coordinates instead of default dock slot
+}
+
+export interface BuiltInCockpitLayoutConfig {
+  dash?: {
+    xPct: number; // -25..25
+    yPct: number; // -20..20
+    widthPct: number; // 50..130
+    heightPct: number; // 28..82
+    scalePct: number; // 60..145
+    customized?: boolean;
+  };
+  wheel?: CustomSceneWidgetLayout;
+  cluster?: CustomSceneWidgetLayout;
+}
+
 export interface CustomVehicleSceneryConfig {
   cockpitApplied: boolean;
   topDownApplied: boolean;
@@ -3247,6 +3358,14 @@ export interface CustomVehicleSceneryConfig {
     opacityPct: number; // 35..100
     xPct: number; // 15..85
   };
+  // Per-vehicle live drag-and-resize HUD & control widget layouts (cockpit & 2D view)
+  turnSignals?: CustomSceneWidgetLayout;
+  pedals?: CustomSceneWidgetLayout;
+  shifter?: CustomSceneWidgetLayout;
+  ignition?: CustomSceneWidgetLayout;
+  controlsHud?: CustomSceneWidgetLayout;
+  builtInCockpit?: BuiltInCockpitLayoutConfig;
+  mirrorsCustomized?: boolean;
 }
 
 export interface ActiveFreightRental {
